@@ -81,12 +81,14 @@ fn health_history_is_capped_and_list_reads_latest_snapshot() {
         }
         tx.commit().unwrap();
     }
-    for probed_at in SERVICE_HEALTH_RETENTION + 1..=SERVICE_HEALTH_RETENTION + 25 {
+    // The first write and the first of the next interval compact.
+    let last = SERVICE_HEALTH_RETENTION + super::schema::HEALTH_COMPACT_EVERY as i64 + 1;
+    for probed_at in SERVICE_HEALTH_RETENTION + 1..=last {
         store
             .record_health_snapshot(
                 &id,
                 &HealthSnapshot {
-                    status: if probed_at == SERVICE_HEALTH_RETENTION + 25 {
+                    status: if probed_at == last {
                         HealthStatus::Down
                     } else {
                         HealthStatus::Healthy
@@ -129,10 +131,7 @@ fn health_history_is_capped_and_list_reads_latest_snapshot() {
 
     let service = store.list(None, None).unwrap().pop().unwrap();
     assert_eq!(service.health.status, HealthStatus::Down);
-    assert_eq!(
-        service.health.probed_at,
-        Some(SERVICE_HEALTH_RETENTION + 25)
-    );
+    assert_eq!(service.health.probed_at, Some(last));
 }
 
 #[test]

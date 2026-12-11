@@ -11,7 +11,7 @@ export function updateRestartDescription(row: Pick<UpdateRow, "group" | "state" 
 
 /** A failed check is not an updater state: the indicator only knows offers and update runs. */
 export function updateIndicator(rows: readonly UpdateRow[], options: { busy: boolean; checking: boolean; failed: boolean; appStaged: boolean }) {
-  const offers = rows.some(row => !row.channelError && row.state === "available");
+  const offers = rows.some(row => !row.channelError && row.state === "available" && row.canApply !== false);
   const failed = options.failed || rows.some(row => row.state === "failed");
   const updating = options.busy || rows.some(row => row.state === "active");
   const visible = offers || failed || updating || options.appStaged;
@@ -44,8 +44,6 @@ export function updateCheckDetails(snapshot: UpdateAvailabilitySnapshot): CheckD
     source, line: `${updateSourceLabel(source)}: ${updateSourceMessage(message)}`,
   }))];
 }
-
-export const COULD_NOT_CHECK = "Couldn't check right now.";
 
 export function classifyUpdateStatus(snapshot: UpdateAvailabilitySnapshot) {
   const information = new Map<string, string>();

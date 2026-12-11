@@ -416,7 +416,7 @@ fn management_requires_owner_or_live_orchestrator_credentials() {
     let forged_general = mux.create_tab(&workspace).unwrap();
     {
         let tab = mux.get_tab_mut(&forged_general).unwrap();
-        tab.title = crate::service::general_agent::GENERAL_TAB_TITLE.into();
+        tab.title = crate::service::general_agent::DEFAULT_GENERAL_NAME.into();
         tab.role = Some(crate::multiplexer::types::AgentRole::Manager);
     }
     crate::service::general_agent::ensure_general_workspace(&mut mux, false);

@@ -26,6 +26,12 @@ const WARNING_COLLECTIONS = new Map([
   ['Rust tests / rust embeddings', 'tests-embeddings-macOS-aarch64-apple-darwin'],
 ]);
 const baseName = name => [...TEST_STEPS.keys()].find(base => name === base || name.startsWith(base + ' ('));
+// A platform shard job "(macOS) (2/3)" reports under its own collection, "tests-platform-macOS-2of3-<target>".
+const warningCollection = name => {
+  const collection = WARNING_COLLECTIONS.get(baseName(name));
+  const shard = /^Rust tests \/ rust platform \((?:macOS|Windows)\) \((\d+)\/(\d+)\)$/.exec(name);
+  return shard ? collection.replace(/^(tests-platform-(?:macOS|Windows))-/, `$1-${shard[1]}of${shard[2]}-`) : collection;
+};
 
 export function parseTestWaiver(body = '') {
   const lines = body.split(/\r?\n/).filter(line => /^Release-Test-Waiver:/.test(line));
@@ -87,7 +93,7 @@ export function verifyTestWaiver({ waiver, run, jobs, attempts, sha, repository,
       onlyFailedSteps(job, [REPORT_STEPS.get(job.name)]);
       if (job.name === 'rust-warnings / report') {
         const incomplete = [...warningLog.matchAll(/(?:^|\n)(?:\S+ )?Rust warning evidence incomplete: ([^\r\n]+)/g)];
-        const allowed = named.map(job => WARNING_COLLECTIONS.get(baseName(job.name)));
+        const allowed = named.map(job => warningCollection(job.name));
         if (/Rust warning evidence missing:/.test(warningLog) || incomplete.length !== 1 ||
             incomplete[0][1].split(', ').some(collection => !allowed.includes(collection))) {
           throw new Error('Warning report has unrelated or unverifiable incomplete evidence');
@@ -112,8 +118,9 @@ export function verifyTestWaiver({ waiver, run, jobs, attempts, sha, repository,
     admission?.sha === sha && admission.repository === repository && String(admission.run_id) === String(run.id) &&
     admission.run_attempt === run.run_attempt && JSON.stringify(admission.test_waiver) === JSON.stringify(recordedWaiver);
   if ((!draft?.draft && !recovering) || ![`qualification-${tag}-${run.id}`, tag].includes(draft.tag_name) ||
-      draft.target_commitish !== sha || !draft.body?.includes(`<!-- qualification:${JSON.stringify({ source_sha: sha, run_id: String(run.id) })} -->`) ||
-      !draft.body.includes('<!-- qualification-complete -->')) throw new Error('Missing complete own-run hidden draft');
+      draft.target_commitish !== sha || !draft.body?.includes(`<!-- qualification:${JSON.stringify({ source_sha: sha, run_id: String(run.id) })} -->`)) {
+    throw new Error('Missing complete own-run hidden draft');
+  }
   for (const platform of PLATFORMS) {
     const receipt = receipts.find(row => row.platform === platform);
     if (!receipt || receipts.filter(row => row.platform === platform).length !== 1 || receipt.schema !== 1 ||
@@ -123,6 +130,23 @@ export function verifyTestWaiver({ waiver, run, jobs, attempts, sha, repository,
   return { version: 2, sha, repository, workflow: run.path, run_id: run.id, run_attempt: run.run_attempt,
     test_waiver: recordedWaiver,
     verified_jobs: effective.map(job => ({ id: job.id, name: job.name, conclusion: job.conclusion, run_attempt: job.run_attempt })) };
+}
+
+// The releases/tags endpoint hides drafts; only the authenticated releases list returns them.
+function* qualificationRelease(root, tag, runId) {
+  const releases = [];
+  for (let page = 1; ; page++) {
+    if (page > 10) throw new Error('Release inventory exceeds bound');
+    const batch = yield { route: `${root}/releases?per_page=100&page=${page}` };
+    releases.push(...batch);
+    if (batch.length < 100) break;
+  }
+  for (const name of [`qualification-${tag}-${runId}`, tag]) {
+    const matches = releases.filter(release => release.tag_name === name);
+    if (matches.length > 1) throw new Error(`Ambiguous qualification release ${name}`);
+    if (matches.length) return matches[0];
+  }
+  throw new Error('Missing complete own-run hidden draft');
 }
 
 export function* testWaiverEvidence(sha, waiver, repository, publicationRecovery = false) {
@@ -149,8 +173,7 @@ export function* testWaiverEvidence(sha, waiver, repository, publicationRecovery
   let warningLog = '';
   const warningJob = latestQualificationJobs(jobs, run, sha).find(job => job.name === 'rust-warnings / report');
   if (warningJob?.conclusion === 'failure') warningLog = yield { route: `${root}/actions/jobs/${warningJob.id}/logs`, raw: true };
-  let draft = yield { route: `${root}/releases/tags/qualification-${tag}-${run.id}`, optional: true };
-  if (!draft) draft = yield { route: `${root}/releases/tags/${tag}` };
+  const draft = yield* qualificationRelease(root, tag, run.id);
   const assets = [];
   for (let page = 1; ; page++) {
     if (page > 10) throw new Error('Draft asset inventory exceeds bound');

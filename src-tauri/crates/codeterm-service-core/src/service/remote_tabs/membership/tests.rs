@@ -23,7 +23,7 @@ fn project(sources: Vec<Value>, member: &RemoteTeamMember) -> Vec<Value> {
         authenticated: true,
         reachable: false,
         availability: "reconnecting",
-        tabs: member_sources(sources, std::slice::from_ref(member)),
+        tabs: member_sources(sources, std::slice::from_ref(member), &Default::default()),
         controllers: std::collections::HashMap::from([("worker".into(), "leader".into())]),
     };
     merge_ordinary_tab_projection(&[], &[peer])

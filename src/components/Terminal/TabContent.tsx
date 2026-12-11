@@ -1,6 +1,8 @@
+import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import {isRemoteTaskTab} from "../../lib/remoteExecution";
-import { transcriptWindowKey, useTranscriptWindow } from "./transcriptStore";
-import { ErrorNotice } from "../shared/ErrorNotice";
+import { transcriptWindowKey, useTranscriptWindowSelector } from "./transcriptStore";
+import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
+import { SessionResumeRecovery } from "./recovery/SessionResumeRecovery";
 import { RestoreStatePanel } from "./RestoreStatePanel";
 import { DeferredPresence } from "../shared/DeferredPresence";
 import { dockedTabFailure, headerRestoreStageView, restoreActivityVisible, restorePanelOwnsBody, restoreStageView, transcriptLoadingStageView } from "../../lib/restoreStageView";
@@ -11,7 +13,9 @@ import { runtimeSessionUnavailable } from "../../lib/agentRuntimeState";
 import { useWakeOnOpen } from "./useWakeOnOpen";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { TerminalTab } from "./TerminalTab";
-import { useLayoutEffect, useRef } from "react";
+import { RemoteSetupPending } from "./RemoteSetupPending";
+import { useContext, useEffect, useLayoutEffect, useRef } from "react";
+import { TransientTabChatContext } from "./transientTabChat";
 import { useBodyPainted } from "./useBodyPainted";
 import { consumePendingCommand, consumePendingCwd } from "../../lib/pendingCommands";
 import { RestoredShell } from "./RestoredShell";
@@ -28,10 +32,15 @@ import type {
   FontConfig,
   TerminalConfigSettings,
 } from "../../lib/types";
-import { usageTrackingEnabled, tabUsageSource } from "./usageTracking";
+import { hasUsageTrackingSetting, usageTrackingEnabled, tabUsageSource } from "./usageTracking";
 import { configureRemoteTabTransport } from "../../lib/remoteTabTransport";
 import { useHeaderTabMenu } from "./useHeaderTabMenu";
-import { SurfaceTabHost } from "./SurfaceTabHost";
+import { workspaceAppsSelectionStore } from "../../lib/workspaceApps";
+import { surfaceAppIdForTab } from "../Apps/workspaceAppHostModel";
+import { SurfaceIcon } from "../Surface/surfaceIcon";
+import { displayTitleForTab } from "../../store/multiplexer/tree";
+import { FloatingTabCompactHeader, useTabWindowContext } from "./TabWindowChrome";
+import { Lock } from "lucide-react";
 import { RemoteTaskTab, RemoteTaskUnavailable } from "./RemoteTaskTab";
 import { surfaceBacking } from "../../lib/surfaceTab";
 import { hasSleepingTranscript } from "../../lib/tabSleep";
@@ -56,6 +65,27 @@ interface TabContentProps {
   isVisible: boolean;
 }
 
+function SurfaceAppTabHandoff({
+  tab,
+  workspaceId,
+  isVisible,
+}: {
+  tab: Tab;
+  workspaceId?: string | null;
+  isVisible: boolean;
+}) {
+  const targetWorkspaceId = workspaceId ?? tab.workspace_id ?? "";
+  const appId = surfaceAppIdForTab(tab.id);
+  const peerId = tab.remote_peer_id ?? null;
+  useEffect(() => {
+    if (!isVisible) return;
+    if (workspaceAppsSelectionStore.get().activeAppId !== appId) {
+      workspaceAppsSelectionStore.openApp(targetWorkspaceId, appId, peerId);
+    }
+  }, [isVisible, targetWorkspaceId, appId, peerId]);
+  return null;
+}
+
 export function TabContent({
   tab,
   isFocused,
@@ -71,6 +101,7 @@ export function TabContent({
   isVisible,
   api,
 }: TabContentProps) {
+  const transientChat = useContext(TransientTabChatContext);
   if (tab?.remote_peer_id) configureRemoteTabTransport(api);
   const lock = useTabLock(tab);
   const uiMode = useCurrentTabUiMode(tab?.id);
@@ -80,10 +111,12 @@ export function TabContent({
   const descriptor = useAgentDescriptor(providerId);
   const { providers, loading, error: providersError } = useAgentProviders();
   const sessionId = tab?.agent_session_id || (tab?.backing?.kind === "chat_backend" ? tab.backing.session_id : null);
-  const cached = useTranscriptWindow(transcriptWindowKey(tab?.id ?? "", sessionId ?? null)).transcript;
-  const hasCachedTranscript = cached.authority?.sourceSessionId === sessionId
-    && cached.authority?.sessionBindingNonce === (tab?.session_binding_nonce ?? null)
-    && cached.segments.some(segment => segment.rows.length > 0);
+  const bindingNonce = tab?.session_binding_nonce ?? null;
+  // A boolean selection: streamed rows must not re-render the whole tab chrome.
+  const hasCachedTranscript = useTranscriptWindowSelector(transcriptWindowKey(tab?.id ?? "", sessionId ?? null), ({ transcript }) =>
+    transcript.authority?.sourceSessionId === sessionId
+    && transcript.authority?.sessionBindingNonce === bindingNonce
+    && transcript.segments.some(segment => segment.rows.length > 0));
   const restore = restoreStageView(tab ?? {}, wake);
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyPainted = useBodyPainted(bodyRef, tab?.id ?? "");
@@ -94,8 +127,12 @@ export function TabContent({
   if (bodyPainted) initialBody.current.waiting = false;
   const headerTabMenu = useHeaderTabMenu(tab, workspaceId, descriptor);
   const launchProfileId = tab?.agent_runtime_config?.launchProfile;
-  const usageSource = tabUsageSource(providerId, tab?.backing?.kind === "chat_backend", descriptor?.agent_runtime?.usage,
-    typeof launchProfileId === "string" ? {id:launchProfileId, limitsSource:descriptor?.agent_runtime?.launchProfiles?.[launchProfileId]?.limitsSource} : undefined);
+  const usageSource = tabUsageSource(
+    providerId,
+    tab?.backing?.kind === "chat_backend",
+    Boolean(descriptor?.agent_runtime?.usage) || hasUsageTrackingSetting(descriptor?.settings_schema ?? []),
+    typeof launchProfileId === "string" ? {id:launchProfileId, limitsSource:descriptor?.agent_runtime?.launchProfiles?.[launchProfileId]?.limitsSource} : undefined,
+  );
   const trackingDescriptor = useAgentDescriptor(usageSource?.trackingProvider ?? null);
   useLayoutEffect(() => {
     if (tab?.close_restore?.record_id) {
@@ -104,11 +141,25 @@ export function TabContent({
     }
   }, [tab?.id, tab?.close_restore?.record_id]);
 
+  const tabWindow = useTabWindowContext();
+  const showCompactWindowHeader = tabWindow !== null && tabWindow.mode !== "full";
+
   if (!tab) return null;
   if (!isTabVisible(tab)) return null;
   if (lock.locked) return <TabWrapper tabId={tab.id} isVisible={isVisible}>
-    <LockBadge view={lock} />
-    <LockedOverlay view={lock} onActivate={() => openLockedPlans(lock)} />
+    <div className="flex h-full flex-col">
+      {showCompactWindowHeader && (
+        <FloatingTabCompactHeader
+          title={displayTitleForTab(tab)}
+          icon={<Lock size={16} strokeWidth={1.8} />}
+          chrome={tabWindow}
+        />
+      )}
+      <div className="relative min-h-0 flex-1">
+        <LockBadge view={lock} />
+        <LockedOverlay view={lock} onActivate={() => openLockedPlans(lock)} />
+      </div>
+    </div>
   </TabWrapper>;
   const sleepingTranscript = (hasSleepingTranscript(tab) || hasCachedTranscript) && restore.phase !== "ready";
   const loadRefused = runtimeSessionUnavailable(tab.agent_runtime_state);
@@ -125,10 +176,28 @@ export function TabContent({
   const restorePanel = <RestoreStatePanel view={initialBody.current.waiting && restore.phase === "ready" ? transcriptLoadingStageView(tab) : restore} />;
 
   // Never mount the local first-run picker for a remote peer's protected Main tab.
-  if (isFirstRunGeneralTab(tab) && !tab.remote_peer_id) {
+  if (isFirstRunGeneralTab(tab) && tab.remote_peer_id) {
     return (
       <TabWrapper tabId={tab.id} isVisible={isVisible}>
-        <FirstRunGeneralPicker providers={providers} providersLoading={loading} providersError={providersError} home={workspaceId ? { workspaceId, tabId: tab.id } : undefined} />
+        <RemoteSetupPending machineName={tab.remote_peer_name || "This machine"} />
+      </TabWrapper>
+    );
+  }
+  if (isFirstRunGeneralTab(tab)) {
+    return (
+      <TabWrapper tabId={tab.id} isVisible={isVisible}>
+        <div className="flex h-full flex-col">
+          {showCompactWindowHeader && (
+            <FloatingTabCompactHeader
+              title={displayTitleForTab(tab)}
+              icon={<SurfaceIcon backing={null} size={16} />}
+              chrome={tabWindow}
+            />
+          )}
+          <div className="min-h-0 flex-1">
+            <FirstRunGeneralPicker providers={providers} providersLoading={loading} providersError={providersError} home={workspaceId ? { workspaceId, tabId: tab.id } : undefined} />
+          </div>
+        </div>
       </TabWrapper>
     );
   }
@@ -137,9 +206,7 @@ export function TabContent({
   if (surface) {
     return (
       <TabWrapper tabId={tab.id} isVisible={isVisible}>
-        <div className="flex h-full flex-col">
-          <div className="min-h-0 flex-1"><SurfaceTabHost tab={tab} backing={surface} api={api} isVisible={isVisible} /></div>
-        </div>
+        <SurfaceAppTabHandoff tab={tab} workspaceId={workspaceId} isVisible={isVisible} />
       </TabWrapper>
     );
   }
@@ -193,7 +260,7 @@ export function TabContent({
   return (
     <TabWrapper tabId={tab.id} isVisible={isVisible}>
       <div className="flex h-full w-full flex-col" style={{ ["--ct-tab-top-bar-control-h" as string]: `${TAB_BAR_CONTROL_H}px` }}>
-        <TabTopBar
+        {!transientChat && <TabTopBar
           tabId={tab.id}
           shellTab={tab}
           cwd={cwd}
@@ -207,19 +274,17 @@ export function TabContent({
           watcherLastStatus={tab.watcher?.last_status ?? null}
           tabMenu={headerTabMenu ?? undefined}
           isActive={isVisible}
+          isFocused={isFocused}
           restore={headerRestore}
-        />
+        />}
+        <RecoveryScope key={tab.id}>
         <div className="ct-tab-content-body relative flex min-h-0 flex-1 flex-col" style={{ background: theme.background }}>
-          <div data-testid="session-status-row" className="ct-tab-content-status flex max-h-[40%] shrink-0 flex-col overflow-y-auto">
-            <DeferredPresence present={showSessionFailure}>
-              <section aria-label="Session status" className="mx-auto flex w-full max-w-2xl justify-center px-4 py-2">
-                <div className="w-full"><ErrorNotice error={restore.detail} operation="resuming this session" /></div>
-              </section>
-            </DeferredPresence>
-          </div>
           <div ref={bodyRef} className="min-h-0 flex-1" inert={showRestore || undefined} aria-hidden={showRestore || undefined}>{body}</div>
           {!chatOwnsStartup && <DeferredPresence present={showRestore && isVisible} className="absolute inset-0 z-20">{restorePanel}</DeferredPresence>}
+          {showSessionFailure && <SessionResumeRecovery tabId={tab.id} reason={restore.detail} readOnly={isReadOnlyTab(tab)} />}
+          <RecoveryDock fallback />
         </div>
+        </RecoveryScope>
       </div>
     </TabWrapper>
   );

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, Bot, Brain, Check, Loader2, Radar, Settings } from "lucide-react";
+import { Activity, Bot, Brain, Check, ListChecks, Loader2, Settings } from "lucide-react";
 import type { ApiConfig } from "../../lib/types";
 import { useAskGeneral } from "../../help/useAskGeneral";
 import { BusySpinner } from "../shared/BusyState";
@@ -8,7 +8,7 @@ import { ActivityFeed } from "../Supporter/ActivityFeed";
 import { SupporterAllowanceRow } from "../Usage/SupporterAllowanceRow";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 
-const ASK_PROMPT = "Tell me about Domios's Spinal Cord (the Supporter Agent): what it does for me day to day (memory recall that answers first, noticing a stuck tab, quiet team heartbeats that wake the Orchestrator only when something changed), why it is worth turning on, and what connecting it takes. Keep it short and convincing, then offer to set it up for me yourself. If I say yes, connect it. Answer in my native language, the one I usually write to you in.";
+const ASK_PROMPT = "Tell me about Domios's Spinal Cord (the Supporter Agent): what it does for me day to day (memory recall that answers first, Blueprint decisions, quiet team heartbeats that wake the Orchestrator only when something changed), why it is worth turning on, and what connecting it takes. Keep it short and convincing, then offer to set it up for me yourself. If I say yes, connect it.";
 
 const POPOVER_WIDTH = 340;
 const GLINT_MIN_MS = 5000;
@@ -36,24 +36,40 @@ interface SpinalStatus {
   calls_last_day?: number;
 }
 
+const VERTEBRA_BONES = [
+  { x: 1.5, y: 0.5, width: 7 },
+  { x: 1, y: 6.2, width: 8 },
+  { x: 1.5, y: 11.9, width: 7 },
+] as const;
+
+/**
+ * Each bone is its own full-size SVG layer, so the vector edges match the old single SVG while the
+ * reflex and glint animate only the layer's transform and its flash copy's opacity (compositor-only).
+ */
 function Vertebrae({ className }: { className?: string }) {
   return (
-    <svg className={`ct-spinal-vertebrae ${className ?? ""}`} viewBox="0 0 10 16" aria-hidden="true">
-      <rect x="1.5" y="0.5" width="7" height="3.6" rx="1.6" />
-      <rect x="1" y="6.2" width="8" height="3.6" rx="1.6" />
-      <rect x="1.5" y="11.9" width="7" height="3.6" rx="1.6" />
-    </svg>
+    <span className={`ct-spinal-vertebrae ${className ?? ""}`} aria-hidden="true">
+      {VERTEBRA_BONES.map((bone) => (
+        <span key={bone.y} className="ct-spinal-bone">
+          {["", " ct-spinal-bone__flash"].map((variant) => (
+            <svg key={variant} className={`ct-spinal-bone__shape${variant}`} viewBox="0 0 10 16">
+              <rect x={bone.x} y={bone.y} width={bone.width} height="3.6" rx="1.6" />
+            </svg>
+          ))}
+        </span>
+      ))}
+    </span>
   );
 }
 
 const AGENTS = ["General", "Team", "Workers"] as const;
-const SENSES = ["Memory", "Tab health", "Heartbeats"] as const;
+const SENSES = ["Memory", "Blueprints", "Heartbeats"] as const;
 const ROWS = [22, 70, 118] as const;
 const BONES = [10, 32, 54, 76, 98, 120] as const;
 
 function SpinalGraphic() {
   return (
-    <svg className="ct-spinal-graphic" viewBox="0 0 280 152" role="img" aria-label="Signals from your agents travel along the spinal cord to memory, tab health and team heartbeats">
+    <svg className="ct-spinal-graphic" viewBox="0 0 280 152" role="img" aria-label="Signals from your agents travel along the spinal cord to memory, Blueprints and team heartbeats">
       {ROWS.map((y, index) => {
         const spineY = BONES[index * 2 + 1] + 6;
         const inbound = `M58 ${y} C 96 ${y}, 104 ${spineY}, 131 ${spineY}`;
@@ -147,7 +163,7 @@ export function SpinalCordButton({ api }: { api: ApiConfig | undefined }) {
               <p className="ct-spinal-pop__pulse"><span className="ct-spinal-pop__beat ct-live-pulse" aria-hidden="true" />Live · {data?.calls_last_day ?? 0} reflexes today</p>
               <div className="ct-spinal-pop__feed">
                 <h3>Recent reflexes</h3>
-                <ActivityFeed api={api} embedded />
+                <ActivityFeed api={api} embedded memoryOnly />
               </div>
             </>
           ) : (
@@ -155,11 +171,11 @@ export function SpinalCordButton({ api }: { api: ApiConfig | undefined }) {
               <SpinalGraphic />
               <ul className="ct-spinal-pop__points">
                 <li><Brain size={14} aria-hidden="true" />Helps memory find the best matches</li>
-                <li><Radar size={14} aria-hidden="true" />Notices a tab that got stuck</li>
+                <li><ListChecks size={14} aria-hidden="true" />Evaluates choices in Blueprints</li>
                 <li><Activity size={14} aria-hidden="true" />Helps teams work and Orchestrators orchestrate</li>
               </ul>
               <p className="ct-spinal-pop__nudge">Want it? Ask your General — he explains it and can connect it all for you.</p>
-              <button type="button" className="ct-spinal-pop__ask" data-ask-state={state} disabled={state === "sending"} onClick={() => void ask(ASK_PROMPT)}>
+              <button type="button" className="ct-spinal-pop__ask" data-ask-state={state} disabled={state === "sending"} onClick={() => void ask(ASK_PROMPT, "Should I set up the Spinal Cord?")}>
                 {state === "sending" ? <BusySpinner icon={Loader2} size={14} /> : state === "sent" ? <Check size={14} aria-hidden="true" /> : <Bot size={14} aria-hidden="true" />}
                 {state === "sent" ? "Sent — the General is on it" : state === "error" ? "The General is not reachable" : "Ask the General"}
               </button>

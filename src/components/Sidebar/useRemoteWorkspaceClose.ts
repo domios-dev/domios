@@ -6,6 +6,7 @@ import type { TransportClient } from "../../lib/transportClient";
 import { WebApiError, webRequestContext } from "../../lib/webApi";
 import type { TeamCloseResource } from "./teamCloseResources";
 import type { GeneralAvailability } from "../../store/multiplexer/pairedWorkspaceProjection";
+import { workspaceCloseNeedsConfirm } from "../shared/closeConfirmModel";
 
 export interface RemoteWorkspaceCloseTarget {
   peerId: string;
@@ -22,10 +23,11 @@ export interface RemoteWorkspaceCloseConfirmation extends RemoteWorkspaceCloseTa
   blueprints: string[];
   teams: TeamCloseResource[];
   warnings?: string[];
+  remoteMemberCount?: number;
 }
 
 type RemoteWorkspaceCloseInventory = Pick<RemoteWorkspaceCloseConfirmation,
-  "workspaceName" | "agentTitles" | "crons" | "blueprints" | "teams" | "warnings">;
+  "workspaceName" | "agentTitles" | "crons" | "blueprints" | "teams" | "warnings" | "remoteMemberCount">;
 
 export interface RemoteWorkspaceClosePort {
   readInventory(peerId: string, workspaceId: string, signal: AbortSignal): Promise<RemoteWorkspaceCloseInventory>;
@@ -35,6 +37,7 @@ export interface RemoteWorkspaceClosePort {
 
 export type RemoteWorkspaceCloseRequestResult =
   | { kind: "ready" }
+  | { kind: "closed_immediate"; outcome: RemoteWorkspaceCloseResult }
   | { kind: "offline" }
   | { kind: "protected" }
   | { kind: "stale" }
@@ -105,6 +108,7 @@ export const remoteWorkspaceClosePort: RemoteWorkspaceClosePort = {
       blueprints: preview.blueprints,
       teams,
       warnings,
+      remoteMemberCount: preview.remote_members.length,
     };
   },
   async closeWorkspace(peerId, workspaceId) {
@@ -159,6 +163,29 @@ export function useRemoteWorkspaceClose(
     });
   }, []);
 
+  const executeRemoteClose = useCallback(async (
+    target: RemoteWorkspaceCloseConfirmation,
+  ): Promise<RemoteWorkspaceCloseResult> => {
+    if (availabilityForPeer(target.peerId) !== "online") return { kind: "offline", target };
+    let closeError: string | null = null;
+    try {
+      await port.closeWorkspace(target.peerId, target.workspaceId);
+    } catch (error) {
+      closeError = errorMessage(error);
+    }
+    let exists: boolean;
+    try {
+      exists = await port.workspaceExists(target.peerId, target.workspaceId);
+    } catch (error) {
+      return { kind: "unknown", target, detail: [closeError, `Workspace close status could not be checked: ${errorMessage(error)}`].filter(Boolean).join("\n") };
+    }
+    if (exists) {
+      return { kind: "still_present", target, detail: closeError ?? "The peer still reports this workspace after the close request." };
+    }
+    onClosed(target.peerId, target.workspaceId);
+    return closeError ? { kind: "closed_with_warning", target, detail: closeError } : { kind: "closed", target };
+  }, [availabilityForPeer, onClosed, port]);
+
   const request = useCallback(async (
     target: RemoteWorkspaceCloseTarget,
     isStillSelected: () => boolean,
@@ -182,6 +209,12 @@ export function useRemoteWorkspaceClose(
       const inventory = await port.readInventory(target.peerId, target.workspaceId, controller.signal);
       if (isStale()) return { kind: "stale" };
       const confirmation = { ...target, ...inventory };
+      if (!workspaceCloseNeedsConfirm(confirmation)) {
+        generation.current++;
+        if (inventoryRead.current === controller) inventoryRead.current = null;
+        const outcome = await executeRemoteClose(confirmation);
+        return { kind: "closed_immediate", outcome };
+      }
       pendingRef.current = confirmation;
       setPending(confirmation);
       return { kind: "ready" };
@@ -191,7 +224,7 @@ export function useRemoteWorkspaceClose(
     } finally {
       if (inventoryRead.current === controller) inventoryRead.current = null;
     }
-  }, [availabilityForPeer, port]);
+  }, [availabilityForPeer, executeRemoteClose, port]);
 
   const cancel = useCallback(() => {
     generation.current++;
@@ -209,25 +242,8 @@ export function useRemoteWorkspaceClose(
     inventoryRead.current = null;
     pendingRef.current = null;
     setPending(null);
-    if (availabilityForPeer(target.peerId) !== "online") return { kind: "offline", target };
-    let closeError: string | null = null;
-    try {
-      await port.closeWorkspace(target.peerId, target.workspaceId);
-    } catch (error) {
-      closeError = errorMessage(error);
-    }
-    let exists: boolean;
-    try {
-      exists = await port.workspaceExists(target.peerId, target.workspaceId);
-    } catch (error) {
-      return { kind: "unknown", target, detail: [closeError, `Workspace close status could not be checked: ${errorMessage(error)}`].filter(Boolean).join("\n") };
-    }
-    if (exists) {
-      return { kind: "still_present", target, detail: closeError ?? "The peer still reports this workspace after the close request." };
-    }
-    onClosed(target.peerId, target.workspaceId);
-    return closeError ? { kind: "closed_with_warning", target, detail: closeError } : { kind: "closed", target };
-  }, [availabilityForPeer, onClosed, port]);
+    return executeRemoteClose(target);
+  }, [executeRemoteClose]);
 
   return { pending, request, cancel, confirm };
 }

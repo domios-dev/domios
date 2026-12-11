@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chatScrollBookmark, chatScrollRestoreTarget } from "./chatScrollMemory";
-import { chatAnchorShift, chatShiftAnchorAt, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerDriftForViewport, chatSpacerFold, chatSpacerHeight,
+import { chatAnchorShift, chatRenderTopSpacer, chatShiftAnchorAt, chatSpacerAfterLayout, chatSpacerDriftAfterShift, chatSpacerDriftForViewport, chatSpacerFold, chatSpacerHeight,
   shouldAbsorbChatShift, chatSpacerTranslation, unrecordedRowsAbove } from "./chatSpacerDrift";
 
 test("a row above the anchor that grew before its resize notification landed is still owed its shift", () => {
@@ -129,4 +129,27 @@ test("a day separator leaving the anchor row for a prepended page is absorbed as
   const before = { id: "a", top: 500, contentTop: 528 };
   const afterPrepend = { id: "a", top: 900, contentTop: 900 };
   assert.equal(chatAnchorShift(before, afterPrepend), 372);
+});
+
+test("mounting above during a user scroll holds the previous top spacer until layout measures the new rows", () => {
+  // Base drops by 1200px while mounting unmeasured rows above; holding previousSpacer prevents a transient scrollHeight shrink.
+  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false, mountingAbove: true }), 1200);
+  // Outside an owned scroll, when pinned, or when unmounting above, the spacer follows base + drift directly.
+  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: false, pinned: false, mountingAbove: true }), 0);
+  assert.equal(chatRenderTopSpacer({ base: 0, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: true, mountingAbove: true }), 0);
+  assert.equal(chatRenderTopSpacer({ base: 1600, drift: 0, previousSpacer: 1200, userScrolling: true, pinned: false, mountingAbove: false }), 1600);
+});
+
+test("chatSpacerAfterLayout computes exact drift from a held currentOffset without intermediate shrink", () => {
+  // Previous spacer was held at 1200px while base dropped from 1200 to 0 and newly mounted rows added 400px (+400 shift).
+  // Exact compensating drift is 1200 - 400 - 0 = +800px (spacer shrinks directly from 1200 to 800, total height stays 1200).
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 400, absorb: true, viewportHeight: 600, scrollTop: 1500, currentOffset: 1200 }),
+    { drift: 800, scrollBy: 0 },
+  );
+  // Same when newly mounted rows are taller than estimated (2400px added, base dropped from 1200 to 0 -> drift = -1200).
+  assert.deepEqual(
+    chatSpacerAfterLayout({ base: 0, drift: 0, shift: 2400, absorb: true, viewportHeight: 600, scrollTop: 1500, currentOffset: 1200 }),
+    { drift: -1200, scrollBy: 0 },
+  );
 });

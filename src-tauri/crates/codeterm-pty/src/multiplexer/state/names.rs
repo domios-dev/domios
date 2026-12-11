@@ -154,32 +154,54 @@ pub fn generate_tab_name() -> String {
     capitalize(name)
 }
 
+/// Two tab titles collide when they match trimmed and case-insensitively.
+pub fn title_key(title: &str) -> String {
+    title.trim().to_lowercase()
+}
+
 pub fn generate_unique_tab_name<'a>(existing: impl IntoIterator<Item = &'a str>) -> String {
-    let occupied: HashSet<&str> = existing.into_iter().collect();
-    let pool_size = NOTABLES.len() + ADJECTIVES.len();
+    let occupied: HashSet<String> = existing.into_iter().map(title_key).collect();
+    unique_pool_name(&occupied)
+}
 
-    for _ in 0..pool_size.saturating_mul(2).max(1) {
-        let candidate = generate_tab_name();
-        if !occupied.contains(candidate.as_str()) {
-            return candidate;
-        }
-    }
+/// A random free notable, else a random free adjective, else the first free `Tab<n>`.
+pub fn unique_pool_name(occupied: &HashSet<String>) -> String {
+    free_pool_name(occupied).unwrap_or_else(|| {
+        (2..)
+            .map(|index| format!("Tab{index}"))
+            .find(|candidate| !occupied.contains(&title_key(candidate)))
+            .expect("unbounded Tab<n> names")
+    })
+}
 
-    for name in NOTABLES.iter().chain(ADJECTIVES) {
-        let candidate = capitalize(name);
-        if !occupied.contains(candidate.as_str()) {
-            return candidate;
-        }
-    }
+fn free_pool_name(occupied: &HashSet<String>) -> Option<String> {
+    let mut rng = rand::thread_rng();
+    [NOTABLES, ADJECTIVES].into_iter().find_map(|names| {
+        let free: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| !occupied.contains(*name))
+            .collect();
+        free.choose(&mut rng).map(|name| capitalize(name))
+    })
+}
 
-    let mut index = 2;
-    loop {
-        let candidate = format!("Tab{index}");
-        if !occupied.contains(candidate.as_str()) {
-            return candidate;
-        }
-        index += 1;
+/// `requested` when its key is free. Otherwise a requested pool name becomes another free pool
+/// name, and any other title (or an exhausted pool) takes the first free ` 2`, ` 3`, ... suffix.
+pub fn distinct_title(requested: &str, occupied: &HashSet<String>) -> String {
+    let key = title_key(requested);
+    if !occupied.contains(&key) {
+        return requested.to_string();
     }
+    let pooled = NOTABLES.contains(&key.as_str()) || ADJECTIVES.contains(&key.as_str());
+    if let Some(name) = pooled.then(|| free_pool_name(occupied)).flatten() {
+        return name;
+    }
+    let base = requested.trim();
+    (2..)
+        .map(|index| format!("{base} {index}"))
+        .find(|candidate| !occupied.contains(&title_key(candidate)))
+        .expect("unbounded numeric suffixes")
 }
 
 #[cfg(test)]

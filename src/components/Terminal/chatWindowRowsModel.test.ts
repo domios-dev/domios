@@ -79,6 +79,8 @@ const invisibleMessages = [
 ] satisfies NormalizedChatMessage[];
 assert.deepEqual(chatWindowRows(invisibleMessages.map((msg) => ({ msg }))), []);
 assert.deepEqual(chatWindowRows([{ msg: { id: "aborted", type: "system", systemSubtype: "turn_aborted", content: "" } }]).map(({ msg }) => msg.id), ["aborted"]);
+assert.deepEqual(chatWindowRows([{ msg: { id: "interrupted", type: "system", systemSubtype: "turn_interrupted", content: "" } }]).map(({ msg }) => msg.id), ["interrupted"]);
+assert.deepEqual(chatWindowRows([{ msg: { id: "model-switch", type: "system", systemSubtype: "model_switch", content: "" } }]).map(({ msg }) => msg.id), ["model-switch"]);
 
 const queuedMessage = {
   id: "queued-message",
@@ -86,4 +88,11 @@ const queuedMessage = {
   content: "queued payload",
   timelineMarker: { kind: "queued" },
 } satisfies NormalizedChatMessage;
-assert.deepEqual(chatWindowRows([{ msg: queuedMessage }]).map(({ msg }) => msg.id), ["queued-message"]);
+const singleQueued = [{ msg: queuedMessage }];
+assert.equal(chatWindowRows(singleQueued), singleQueued, "returns input unchanged when nothing filters or collapses");
+
+const repeatedFailures = chatWindowRows([
+  { msg: { id: "f1", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
+  { msg: { id: "f2", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
+] as { msg: NormalizedChatMessage }[]);
+assert.deepEqual(repeatedFailures.map(({ msg }) => [msg.id, msg.repeatCount]), [["f2", 2]]);

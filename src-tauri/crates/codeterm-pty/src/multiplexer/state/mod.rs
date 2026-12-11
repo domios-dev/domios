@@ -23,6 +23,7 @@ mod status_view;
 mod tab;
 mod tab_runtime;
 mod task_keys;
+mod unique_titles;
 mod wire_snapshot;
 mod workspace;
 
@@ -33,7 +34,7 @@ pub use closed::{
     RECENTLY_CLOSED_CAP, RECENTLY_CLOSED_VIEW_LIMIT,
 };
 pub use locks::{LimitGateChange, MuxLocks};
-pub use snapshot::SnapshotMergeReport;
+pub use snapshot::{is_shutdown_failure, SnapshotMergeReport};
 pub use status_view::{
     effective_tab_status, resolved_tab_status, snapshot_with_status_until, tab_status_label,
 };
@@ -321,6 +322,21 @@ impl MultiplexerState {
         Ok(team.clone())
     }
 
+    pub fn set_team_workspace(&mut self, id: &str, workspace_id: String) -> Result<Team, String> {
+        if let Some(refusal) = self.item_write_lock(codeterm_entitlements::LimitKey::Teams, id) {
+            return Err(refusal.to_string());
+        }
+        if !self.workspaces.iter().any(|ws| ws.id == workspace_id) {
+            return Err(format!("Destination workspace not found: {workspace_id}"));
+        }
+        let team = self
+            .teams
+            .get_mut(id)
+            .ok_or_else(|| format!("Team {id} not found"))?;
+        team.workspace_id = workspace_id;
+        Ok(team.clone())
+    }
+
     pub fn set_team_lifecycle(
         &mut self,
         id: &str,
@@ -427,10 +443,13 @@ impl MultiplexerState {
             spawned_by_tab_id: None,
             neighbor_authority: None,
             ownership: None,
+            remote_origin_peer_id: None,
             title_level: TitleLevel::Default,
             chat_view: false,
             pending_prompt: None,
             pending_prompt_kind: None,
+            pending_prompt_text_entry: false,
+            pending_prompt_link: None,
             agent_state: None,
             turn_resume: None,
             auto_approve: false,
@@ -440,6 +459,7 @@ impl MultiplexerState {
             connected_services: vec![],
             agent_set_at: None,
             exit_suspected_at: None,
+            lost_turn: None,
             agent_booting: false,
             hidden: false,
             audience: Default::default(),

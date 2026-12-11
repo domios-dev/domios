@@ -11,11 +11,21 @@ browser.localStorage.setItem("codeterm.sidebar.selected-workspace", "already-sel
 assert.deepEqual(loadClientPageSelection(), { workspaceId: "already-selected", tabId: null });
 saveClientPageSelection({ workspaceId: "own-workspace", tabId: "own-tab" });
 assert.deepEqual(loadClientPageSelection(), { workspaceId: "own-workspace", tabId: "own-tab" });
+browser.history.replaceState(null, "", "/");
 browser.localStorage.setItem(peerKey, "remote");
 assert.equal(loadClientPageSelection(), null);
 saveClientPageSelection({ workspaceId: "peer-workspace", tabId: "peer-tab" });
+browser.history.replaceState(null, "", "/");
 browser.localStorage.removeItem(peerKey);
 assert.deepEqual(loadClientPageSelection(), { workspaceId: "own-workspace", tabId: "own-tab" });
 browser.localStorage.setItem(peerKey, "remote");
 assert.deepEqual(loadClientPageSelection(), { workspaceId: "peer-workspace", tabId: "peer-tab" });
 console.log("client page selection storage checks passed");
+
+browser.history.replaceState(null, "", "/?ws=deep&tab=linked&other=kept#part");
+assert.deepEqual(loadClientPageSelection(), { workspaceId: "deep", tabId: "linked" });
+saveClientPageSelection({ workspaceId: "changed", tabId: "chosen" });
+assert.equal(browser.location.search, "?ws=changed&tab=chosen&other=kept");
+assert.equal(browser.location.hash, "#part");
+assert.equal(browser.localStorage.getItem("codeterm.sidebar.selected-workspace:remote"), "changed");
+assert.equal(browser.localStorage.getItem("codeterm.sidebar.selected-tab:remote"), "chosen");

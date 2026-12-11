@@ -37,6 +37,7 @@ vi.mock("../../lib/useAgentDescriptor", () => ({ useAgentDescriptor: () => undef
     { id: "other-token", display_name: "Other Model", group: "Published models" },
   ] },
   { id: "other", display_name: "Other", transport: "pty", available_models: [] },
+  { id: "profile-runtime", display_name: "Profile Runtime", transport: "chat_backend", agent_runtime: { launchProfiles: { installed: { binary: "opaque-bin", args: [] } } }, available_models: [] },
 ] }));
 
 const tab = { id: "owned", agent_type: "source", title: "Baton" } as Tab;
@@ -59,12 +60,44 @@ function button(label: string) {
   return button;
 }
 
+function harnessGroup() {
+  return document.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Harness"]');
+}
+
+function harnesses() {
+  const group = harnessGroup();
+  return Array.from(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])
+    .filter((radio) => radio.closest('[role="radiogroup"]') === group);
+}
+
+function radioName(radio: HTMLButtonElement): string {
+  return (radio.getAttribute("aria-label") ?? radio.textContent ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/,?\s*(?:Current|Not installed)$/, "");
+}
+
+function harness(name: string) {
+  return harnesses().find((radio) => radioName(radio) === name);
+}
+
+function models(harnessName: string) {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${harnessName} model"] [role="radio"]`));
+}
+
+function model(harnessName: string, name: string) {
+  return models(harnessName).find((radio) => radioName(radio) === name);
+}
+
+function effort(name: string) {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tablist"][aria-label="Effort"] [role="tab"]'))
+    .find((option) => option.textContent === name);
+}
+
 const completedSentence = "Baton now continues on Target · Sonnet 5.5.";
 
 function expectCompletion() {
-  const dialog = document.querySelector('[role="dialog"]');
-  expect(dialog?.querySelector('[role="status"]')?.textContent).toBe(completedSentence);
-  expect(Array.from(dialog?.querySelectorAll("button") ?? [], (entry) => entry.textContent)).toEqual(["Close"]);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 }
 
 function mockStatusReads(read: () => ProviderSwitchStatus | Promise<ProviderSwitchStatus>) {
@@ -111,22 +144,74 @@ it("confirmation sends one target selection and shows its result", async () => {
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
     const dialog = document.querySelector('[role="dialog"]');
-    expect(document.getElementById(dialog?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Switch provider");
+    expect(document.getElementById(dialog?.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Switch harness");
     expect(document.getElementById(dialog?.getAttribute("aria-describedby") ?? "")?.textContent)
-      .toBe("Baton continues with another provider, using recent messages and task context. The full history stays here.");
-    expect(document.querySelector('[aria-label="Agent provider: Target"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="Agent model: Sonnet 5.5"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="Agent effort: Effort"]')).not.toBeNull();
+      .toBe("Baton continues on another harness, using recent messages and task context. The full history stays here.");
+    expect(harness("Target")?.getAttribute("aria-checked")).toBe("true");
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
+    expect(effort("Effort")?.getAttribute("aria-selected")).toBe("true");
     expect(send).not.toHaveBeenCalled();
     await act(async () => { const confirm = button("Switch"); confirm.click(); confirm.click(); });
-    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", force: false });
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", expectedSource: { provider: "source", session_id: null, nonce: null }, force: false });
     await act(async () => root.render(<ProviderSwitchDialog tab={{ ...tab, agent_type: "target" }} initialProviderId="target" onClose={() => {}} />));
-    for (const name of ["Agent provider: Target", "Agent model: Sonnet 5.5", "Agent effort: Effort"]) {
-      expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.disabled).toBe(true);
-    }
+    // While switching, only the submitted target is shown and nothing in the picker can change it.
+    expect(harnesses().map(radioName)).toEqual(["Target"]);
+    expect(harness("Target")?.disabled).toBe(true);
+    expect(model("Target", "Sonnet 5.5")?.disabled).toBe(true);
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
+    expect(effort("Effort")?.disabled).toBe(true);
     expect(dialog?.textContent).not.toContain("No models published");
     await act(async () => finish(result));
     expectCompletion();
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("sends an explicitly selected prior session and closes after success", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const close = vi.fn();
+  const send = vi.fn(async () => result);
+  __setTabProviderApiForTest({ switchProvider: send });
+  __setInvokeForTest(async <T,>(command: string) => {
+    if (command === "provider_switch_sessions") return [
+      { session_id: "recent-session", model: "model-token", session_name: null, last_used_ms: 2 },
+      { session_id: "old-session", model: "model-token", session_name: null, last_used_ms: 1 },
+    ] as T;
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const withHistory = { ...tab, cwd: "cwd", context_epoch_archives: [
+    { provider: "target", cwd: "cwd", session_id: "old-session", visit: { tab_id: "owned" } },
+    { provider: "target", cwd: "cwd", session_id: "recent-session", visit: { tab_id: "owned" } },
+  ] } as unknown as Tab;
+  try {
+    await act(async () => root.render(<ProviderSwitchDialog tab={withHistory} initialProviderId="target" onClose={close} />));
+    const picker = document.querySelector<HTMLSelectElement>('select[aria-label="Previous session"]')!;
+    expect(picker.value).toBe("");
+    await act(async () => { picker.value = "old-session"; picker.dispatchEvent(new Event("change", { bubbles: true })); });
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", resumeSessionId: "old-session", expectedSource: { provider: "source", session_id: null, nonce: null }, force: false });
+    expect(close).toHaveBeenCalledOnce();
+    expectCompletion();
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("stages the listed latest session by default and closes on success", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const close = vi.fn();
+  const send = vi.fn(async () => result);
+  __setTabProviderApiForTest({ switchProvider: send });
+  __setInvokeForTest(async <T,>(command: string) => {
+    if (command === "provider_switch_sessions") return [{ session_id: "latest", model: "model-token", session_name: null, last_used_ms: 1 }] as T;
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const withHistory = { ...tab, cwd: "cwd", context_epoch_archives: [{ provider: "target", cwd: "cwd", session_id: "latest", visit: { tab_id: "owned" } }] } as unknown as Tab;
+  try {
+    await act(async () => root.render(<ProviderSwitchDialog tab={withHistory} initialProviderId="target" onClose={close} />));
+    expect(document.querySelector<HTMLSelectElement>('select[aria-label="Previous session"]')?.value).toBe("");
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", resumeSessionId: "latest", expectLatest: true, expectedSource: { provider: "source", session_id: null, nonce: null }, force: false });
+    expect(close).toHaveBeenCalledOnce();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -137,87 +222,72 @@ it("keeps the default selected without marking it current on a different provide
   try {
     const runningTab = { ...tab, agent_session_model: "model-token" };
     await act(async () => root.render(<ProviderSwitchDialog tab={runningTab} initialProviderId="grouped" onClose={() => {}} />));
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Agent model: Shared Model"]');
-    expect(trigger).not.toBeNull();
-    await act(async () => trigger?.click());
-
-    const options = Array.from(document.querySelectorAll('[role="option"]'));
-    expect(options.map((option) => option.getAttribute("aria-label"))).toEqual(["Shared Model", "Other Model"]);
-    expect(options.find((option) => option.getAttribute("aria-selected") === "true")?.getAttribute("aria-label")).toBe("Shared Model");
+    const options = models("Grouped Target");
+    expect(options.map(radioName)).toEqual(["Shared Model", "Other Model"]);
+    expect(options.filter((option) => option.getAttribute("aria-checked") === "true")).toEqual([model("Grouped Target", "Shared Model")]);
+    // The running model id matches, but it runs on Source, so nothing under Grouped Target is "Current".
+    expect(options.some((option) => option.textContent?.includes("Current"))).toBe(false);
+    expect(harness("Grouped Target")?.textContent).not.toContain("Current");
+    expect(harness("Source")?.textContent).toContain("Current");
   } finally {
     await act(async () => root.unmount());
     host.remove();
   }
 });
 
-it("exposes the selected value and menu state, and changes selection by keyboard", async () => {
+it("exposes the selected harness and model as radios, and changes the model in place", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
+  const send = vi.fn(async () => result);
+  __setTabProviderApiForTest({ switchProvider: send });
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Agent model: Sonnet 5.5"]');
-    expect(trigger).not.toBeNull();
-    expect(trigger?.getAttribute("aria-haspopup")).toBe("menu");
-    expect(trigger?.getAttribute("aria-expanded")).toBe("false");
-    const menuId = trigger?.getAttribute("aria-controls");
-    expect(menuId).toBeTruthy();
-    expect(document.getElementById(menuId!)?.hidden).toBe(true);
-
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    expect(trigger?.getAttribute("aria-expanded")).toBe("true");
-    const menu = document.getElementById(menuId!);
-    expect(menu?.getAttribute("role")).toBe("menu");
-    expect(menu?.closest('[aria-modal="true"]')).toBe(document.querySelector('[role="dialog"]'));
-    const sonnet = Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])
-      .find((item) => item.textContent?.includes("Sonnet 5.5"));
-    const haiku = Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])
-      .find((item) => item.textContent?.includes("Haiku 5.5"));
+    const group = harnessGroup();
+    expect(group?.closest('[aria-modal="true"]')).toBe(document.querySelector('[role="dialog"]'));
+    expect(harnesses().filter((radio) => radio.getAttribute("aria-checked") === "true")).toEqual([harness("Target")]);
+    const sonnet = model("Target", "Sonnet 5.5");
+    const haiku = model("Target", "Haiku 5.5");
     expect(sonnet?.getAttribute("aria-checked")).toBe("true");
     expect(haiku?.getAttribute("aria-checked")).toBe("false");
-    expect(document.activeElement).toBe(sonnet);
+    // Native, focusable buttons: Tab reaches each choice and Enter/Space activates it.
+    for (const radio of [harness("Target"), sonnet, haiku]) {
+      expect(radio?.tagName).toBe("BUTTON");
+      expect(radio?.disabled).toBe(false);
+      expect(radio?.tabIndex).toBe(0);
+    }
 
-    await act(async () => {
-      sonnet?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-      expect(document.activeElement).toBe(haiku);
-      haiku?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    });
-    const updatedTrigger = document.querySelector<HTMLButtonElement>('button[aria-label="Agent model: Haiku 5.5"]');
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(updatedTrigger);
+    await act(async () => { haiku?.focus(); haiku?.click(); });
+    expect(model("Target", "Haiku 5.5")?.getAttribute("aria-checked")).toBe("true");
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(model("Target", "Haiku 5.5"));
+    // Haiku publishes no reasoning efforts, so the effort control goes away with the old model.
+    expect(effort("Effort")).toBeUndefined();
 
-    await act(async () => updatedTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })));
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("true");
-    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(updatedTrigger);
-
-    await act(async () => updatedTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    const selectedHaiku = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
-      .find((item) => item.textContent?.includes("Haiku 5.5"));
-    expect(selectedHaiku?.getAttribute("aria-checked")).toBe("true");
-    await act(async () => selectedHaiku?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    expect(updatedTrigger?.getAttribute("aria-expanded")).toBe("false");
-    expect(document.activeElement).toBe(updatedTrigger);
+    await act(async () => harness("Other")?.click());
+    expect(harness("Other")?.getAttribute("aria-checked")).toBe("true");
+    expect(harness("Target")?.getAttribute("aria-checked")).toBe("false");
+    expect(models("Target")).toEqual([]);
+    await act(async () => harness("Target")?.click());
+    expect(model("Target", "Sonnet 5.5")?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => model("Target", "Haiku 5.5")?.click());
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "haiku-token", reasoningEffort: undefined, expectedSource: { provider: "source", session_id: null, nonce: null }, force: false });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("waiting follows the idle event and never submits while working", async () => {
+it("offers only Cancel and Switch while the tab works, and Switch stops the turn", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const send = vi.fn(async () => result);
   __setTabProviderApiForTest({ switchProvider: send });
   state.status = "Working";
-  const render = () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />);
   try {
-    await act(async () => render());
-    await act(async () => button("Wait for idle").click());
-    expect(send).not.toHaveBeenCalled();
-    for (const name of ["Agent provider: Target", "Agent model: Sonnet 5.5", "Agent effort: Effort"]) {
-      expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.disabled).toBe(true);
-    }
-    state.status = "Idle";
-    await act(async () => render());
-    expect(send).toHaveBeenCalledTimes(1);
+    await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
+    const labels = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] .flex.justify-end button')].map((b) => b.textContent);
+    expect(labels).toEqual(["Cancel", "Switch"]);
+    expect(document.body.textContent).not.toContain("Wait for idle");
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", expect.objectContaining({ force: true }));
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -229,8 +299,8 @@ it("explicit stop is carried and refusals stay visible without retry", async () 
   state.status = "Working";
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
-    await act(async () => button("Stop and switch").click());
-    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", force: true });
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("owned", "target", { model: "model-token", reasoningEffort: "effort-token", expectedSource: { provider: "source", session_id: null, nonce: null }, force: true });
     expect(document.querySelector('[role="status"]')?.textContent).toContain("opaque-refusal");
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -252,8 +322,8 @@ it("keeps matching early terminal evidence when another same-tab operation repor
     await act(async () => publishStatus(completed));
     await act(async () => publishStatus({ ...acceptedStatus, operation_id: "other-operation", phase: "failed", error: "foreign failure" }));
     await act(async () => accept(acceptedStatus));
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(completedSentence);
-    expect(document.querySelector('[role="status"]')?.textContent).not.toContain("foreign failure");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('[role="status"]')?.textContent ?? "").not.toContain("foreign failure");
     expectCompletion();
     expect(readStatus).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); }
@@ -275,7 +345,7 @@ it("ignores another operation's terminal event in the accessible dialog while th
     expect(document.querySelector('[role="status"]')?.textContent).toContain("Switching to Target…");
     expect(document.querySelector('[role="status"]')?.hasAttribute("aria-busy")).toBe(false);
     await act(async () => publishStatus({ ...acceptedStatus, phase: "completed", outcome: result }));
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(completedSentence);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expectCompletion();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -300,7 +370,7 @@ it("reconciles a completed remote operation before its peer status stream is rea
     expect(readStatus).toHaveBeenCalledExactlyOnceWith("provider_switch_status", {
       tabId: remoteTab.id, operationId: acceptedStatus.operation_id, wait: false,
     });
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(completedSentence);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expectCompletion();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -477,7 +547,7 @@ it("clears status uncertainty when a recovered snapshot repeats the same running
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(document.querySelector('[role="status"]')?.textContent).toContain("Switching to Target…");
     await act(async () => publishStatus({ ...running, phase: "completed", outcome: result }));
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(completedSentence);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -507,7 +577,7 @@ it("allows one retry after a failure event while the accepted status read is hel
     expect(send).toHaveBeenCalledTimes(2);
     expectCompletion();
     await act(async () => resolveHeldRead(acceptedStatus));
-    expect(document.querySelector('[role="status"]')?.textContent).toBe(completedSentence);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -577,11 +647,10 @@ it("disables unavailable targets with a reason and refuses submission from a sta
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="unavailable" onClose={() => {}} />));
     expect(button("Switch").disabled).toBe(true);
-    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label^="Agent provider:"]');
-    await act(async () => trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    const unavailable = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(item => item.textContent?.includes("Unavailable target"));
+    const unavailable = harness("Unavailable target");
     expect(unavailable?.disabled).toBe(true);
-    expect(unavailable?.textContent).toContain("not installed");
+    expect(harness("Target")?.disabled).toBe(false);
+    expect(unavailable?.textContent).toContain("Not installed");
     await act(async () => { unavailable?.click(); button("Switch").click(); });
     expect(send).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); host.remove(); }
@@ -598,7 +667,7 @@ it("installs an unavailable target in its terminal tab and leaves the dialog", a
   });
   try {
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="unavailable" onClose={onClose} />));
-    await act(async () => button("Install in terminal").click());
+    await act(async () => button("Install").click());
     expect(install).toHaveBeenCalledExactlyOnceWith({ providerId: "unavailable" });
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(navigation.show).toHaveBeenCalledExactlyOnceWith({ workspaceId: "installer-workspace", tabId: "installer-tab" });
@@ -632,7 +701,7 @@ it("keeps technical details collapsed and copies them without the Error prefix",
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
     await act(async () => button("Switch").click());
     const disclosure = button("Details");
-    const picker = document.querySelector('[aria-label="Agent provider: Target"]');
+    const picker = harnessGroup();
     const sentence = document.getElementById(picker?.getAttribute("aria-describedby") ?? "");
     expect(sentence).not.toBeNull();
     expect(sentence?.closest('[aria-live="polite"]')).not.toBeNull();
@@ -689,14 +758,88 @@ it("keeps the tab restart cooldown when the target harness changes", async () =>
     await act(async () => root.render(<ProviderSwitchDialog tab={tab} initialProviderId="target" onClose={() => {}} />));
     await act(async () => button("Switch").click());
     expect(button("Switch in 19 s").disabled).toBe(true);
-    const picker = document.querySelector<HTMLButtonElement>('button[aria-label="Agent provider: Target"]');
-    await act(async () => picker?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    const other = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
-      .find((item) => item.textContent?.includes("Other"));
+    const other = harness("Other");
     expect(other).not.toBeUndefined();
     await act(async () => other?.click());
-    expect(document.querySelector('button[aria-label="Agent provider: Other"]')).not.toBeNull();
+    expect(harness("Other")?.getAttribute("aria-checked")).toBe("true");
+    expect(harness("Target")?.getAttribute("aria-checked")).toBe("false");
     expect(button("Switch in 19 s").disabled).toBe(true);
     expect(send).toHaveBeenCalledTimes(1);
+  } finally { await act(async () => root.unmount()); host.remove(); }
+});
+
+it("sends the selected installed launch profile for General Agent and omits it when switching back", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const send = vi.fn(async () => result);
+  __setTabProviderApiForTest({ switchProvider: send });
+  __setListenForTest(async <T,>(event: string, handler: (value: { payload: T }) => void) => {
+    if (event === "provider-switch-status") publishStatus = (status) => handler({ payload: status as T });
+    return () => {};
+  });
+  __setInvokeForTest(async <T,>(command: string) => {
+    if (command === "provider_launch_profiles") {
+      return [{
+        id: "installed",
+        install: "detected",
+        auth: "authenticated",
+        canInstall: false,
+        ownerConfigured: false,
+        configOptions: [
+          { id: "model", name: "Model", category: "model", options: [{ value: "model-alpha", name: "Model Alpha" }] },
+          { id: "thought_level", name: "Effort", category: "thought_level", options: [{ value: "low", name: "Low" }] },
+        ],
+      }] as T;
+    }
+    throw new Error(`Unexpected command ${command}`);
+  });
+  const pickProfileOption = async (control: string, option: string) => {
+    const trigger = Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-label]"))
+      .find((candidate) => (candidate.getAttribute("aria-label") ?? "").startsWith(`${control}:`));
+    expect(trigger).toBeDefined();
+    await act(async () => {
+      trigger!.dispatchEvent(new window.Event("pointerdown", { bubbles: true, cancelable: true }));
+    });
+    const item = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]'))
+      .find((candidate) => candidate.textContent?.trim() === option);
+    expect(item).toBeDefined();
+    await act(async () => item!.click());
+  };
+  const generalTab = {
+    id: "main-tab",
+    agent_type: "source",
+    title: "Domios",
+    protected: true,
+    role: "Manager",
+    role_profile: "general_agent",
+  } as Tab;
+  try {
+    await act(async () => root.render(<ProviderSwitchDialog key="to-profile" tab={generalTab} initialProviderId="profile-runtime" onClose={() => {}} />));
+    expect(harness("Profile Runtime")?.getAttribute("aria-checked")).toBe("true");
+    await pickProfileOption("Agent model", "Model Alpha");
+    await pickProfileOption("Agent effort", "Low");
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("main-tab", "profile-runtime", {
+      model: "model-alpha",
+      reasoningEffort: "low",
+      launchProfile: "installed",
+      expectedSource: { provider: "source", session_id: null, nonce: null },
+      force: false,
+    });
+
+    send.mockClear();
+    const profiledGeneralTab = {
+      ...generalTab,
+      agent_type: "profile-runtime",
+      agent_runtime_config: { launchProfile: "installed" },
+    } as Tab;
+    await act(async () => root.render(<ProviderSwitchDialog key="to-target" tab={profiledGeneralTab} initialProviderId="target" onClose={() => {}} />));
+    await act(async () => button("Switch").click());
+    expect(send).toHaveBeenCalledExactlyOnceWith("main-tab", "target", {
+      model: "model-token",
+      reasoningEffort: "effort-token",
+      expectedSource: { provider: "profile-runtime", session_id: null, nonce: null },
+      force: false,
+    });
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

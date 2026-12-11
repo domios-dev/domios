@@ -72,6 +72,7 @@ pub enum RuntimeEvent {
         thread_id: String,
         used_tokens: u64,
         window_tokens: u64,
+        compaction_threshold_tokens: Option<u64>,
         cost_micros: Option<u64>,
     },
     UsageUpdated {
@@ -149,6 +150,7 @@ pub struct RuntimeMaps {
     requests: HashMap<String, bool>,
     evidence: HashMap<String, (String, String, Option<String>)>,
     refused_claims: HashMap<String, RefusedClaim>,
+    pub(in crate::service::agent_runtime) late_inputs: super::turn_requests::late::RetainedInputs,
     routed_inputs: HashMap<String, (String, ChatMsg)>,
     digest_members: HashMap<String, Vec<String>>,
     usage: HashMap<String, TokenUsage>,
@@ -358,8 +360,14 @@ impl RuntimeMaps {
     }
 
     pub fn take_evidence(&mut self, send_id: &str) -> Option<(String, String, Option<String>)> {
+        self.late_inputs.remove(send_id);
         self.refused_claims.remove(send_id);
         self.evidence.remove(send_id)
+    }
+
+    pub(in crate::service::agent_runtime) fn forget_input_claim(&mut self, send_id: &str) {
+        self.take_evidence(send_id);
+        self.routed_inputs.remove(send_id);
     }
 }
 
@@ -535,11 +543,13 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             thread_id,
             used_tokens,
             window_tokens,
+            compaction_threshold_tokens,
             cost_micros,
         } => RuntimeEvent::ContextUpdated {
             thread_id: thread_id.clone(),
             used_tokens: *used_tokens,
             window_tokens: *window_tokens,
+            compaction_threshold_tokens: *compaction_threshold_tokens,
             cost_micros: *cost_micros,
         },
         AgentRuntimeEvent::Usage { thread_id, usage } => RuntimeEvent::UsageUpdated {

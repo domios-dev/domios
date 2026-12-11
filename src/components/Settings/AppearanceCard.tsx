@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
-import { Check, FlaskConical, Info, Palette } from "lucide-react";
+import { useEffect, useState, type CSSProperties } from "react";
+import { FlaskConical, Info, Palette } from "lucide-react";
 import { deriveColor } from "../../lib/colors";
-import { DEFAULT_APPEARANCE, type AppearanceProposal } from "../../lib/appearance";
-import { APPEARANCE_CHANGED, OPEN_APPEARANCE, appearanceError, changeAppearance, listenAppearanceCommit, readAppearanceProposal, type AppearanceTarget, type OpenAppearance } from "../../lib/appearanceClient";
+import { appearanceLookStyle, DEFAULT_APPEARANCE, type AppearanceProposal } from "../../lib/appearance";
+import { APPEARANCE_CHANGED, OPEN_APPEARANCE, appearanceError, changeAppearance, isStaleAppearance, listenAppearanceCommit, proposeAppearance, readAppearance, readAppearanceProposal, type AppearanceTarget, type OpenAppearance } from "../../lib/appearanceClient";
 import { bindAppearancePress, clearAppearancePress, indicateAppearancePress } from "../../lib/appearanceMotion";
 import { useAccountMachineNames, useMeshMachineChoices, useMeshPeerName } from "../../lib/useMeshMachineIdentities";
 import { cleanMachineName } from "../../lib/machineIdentity";
-import { effectiveWallpaper, WALLPAPER_PATTERNS, wallpaperDefaultOpacity, wallpaperSummary } from "../../lib/chatWallpaper";
+import { effectiveWallpaper, WALLPAPER_PATTERNS, wallpaperDefaultOpacity, wallpaperRenderStyle, wallpaperSummary } from "../../lib/chatWallpaper";
 import { isLightColor } from "../../lib/themeCss";
 import { relayTarget } from "../../lib/webApi";
 import { Button } from "../shared/Button";
@@ -63,11 +63,13 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
   const [record, setRecord] = useState<AppearanceProposal>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  // A stale proposal is re-proposed against the current look on Apply; the card then follows the fresh one.
+  const [liveId, setLiveId] = useState(id);
   const recordMachine = record?.machine.id ?? machine;
   useEffect(() => {
     let active = true;
     let release: (() => void) | undefined;
-    const refresh = () => readAppearanceProposal({ machine, peer }, id).then(
+    const refresh = () => readAppearanceProposal({ machine, peer }, liveId).then(
       value => { if (active) { setRecord(value); setError(""); } },
       () => { if (active) setError("Appearance proposal is unavailable."); },
     );
@@ -78,12 +80,12 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
     const onChange = (event: Event) => {
       const next = (event as CustomEvent<{ receipt: AppearanceProposal }>).detail?.receipt;
       if (next?.machine.id !== recordMachine) return;
-      if (next?.id === id) setRecord(next);
+      if (next?.id === liveId) setRecord(next);
       else if (next) setRecord(current => current && { ...current, can_undo: false });
     };
     window.addEventListener(APPEARANCE_CHANGED, onChange);
     return () => { active = false; release?.(); window.removeEventListener(APPEARANCE_CHANGED, onChange); };
-  }, [id, machine, peer, recordMachine]);
+  }, [liveId, machine, peer, recordMachine]);
 
   if (!record) return <p role="status">{error || "Reading appearance proposal…"}</p>;
   const { state, look } = record;
@@ -95,8 +97,10 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
   const hidesThemeWallpaper = hasThemeWallpaper && look.wallpaper !== null;
   const exposesThemeWallpaper = hasThemeWallpaper && look.wallpaper === null && record.previous.wallpaper !== null;
   const appliedTime = record.applied_at === null ? "" : new Date(record.applied_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const stateText = state === "proposed" ? (peer ? `For ${name}` : "Proposal")
-    : state === "undone" ? (record.tweak ? "↶ Undone" : `↶ Undone · back to ${record.previous.theme.name}`)
+  // A local proposal needs no label: the Apply button already says what it is.
+  const stateText = state === "proposed" ? (peer ? `For ${name}` : "")
+    // A plain status, not an action, and only what is certain: the look may have changed since this was undone.
+    : state === "undone" ? "Undone"
     : record.can_undo ? `✓ Applied${peer ? ` to ${name}` : ""}${appliedTime ? ` · ${appliedTime}` : ""}` : "Replaced by a newer look";
   const themeWallpaperName = themeWallpaper?.pattern === "none" ? undefined
     : WALLPAPER_PATTERNS.find(pattern => pattern.id === themeWallpaper?.pattern)?.label
@@ -117,37 +121,79 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
     record.contrast.filter(value => value.name === name).sort((a, b) => a.ratio - b.ratio).slice(0, 1));
   const run = async (action: "apply" | "undo" | "use-theme-wallpaper", button: HTMLButtonElement) => {
     if (busy) return;
+    const wanted = action === "use-theme-wallpaper" ? { ...look, wallpaper: null } : look;
     if (action !== "undo") {
       indicateAppearancePress(button);
-      bindAppearancePress(button, id, action === "use-theme-wallpaper" ? { ...look, wallpaper: null } : look, peer ?? relayTarget()?.id);
+      bindAppearancePress(button, liveId, wanted, peer ?? relayTarget()?.id);
     }
     setBusy(true);
     setError("");
-    try { setRecord(await changeAppearance(target, id, action)); }
-    catch (failure) { clearAppearancePress(button); setError(appearanceError(failure)); }
+    try { setRecord(await changeAppearance(target, liveId, action)); }
+    catch (failure) {
+      // The look moved on since this proposal: apply the same look on top of what is current now, quietly.
+      if (action !== "undo" && isStaleAppearance(failure)) {
+        try {
+          const current = await readAppearance(target);
+          const fresh = await proposeAppearance(target, wanted, current.look, record.rationale || undefined);
+          bindAppearancePress(button, fresh.id, fresh.look, peer ?? relayTarget()?.id);
+          setLiveId(fresh.id);
+          setRecord(await changeAppearance(target, fresh.id, "apply"));
+          return;
+        } catch (retry) { failure = retry; }
+      }
+      clearAppearancePress(button);
+      setError(appearanceError(failure));
+    }
     finally { setBusy(false); }
   };
   const openLab = () => window.dispatchEvent(new CustomEvent<OpenAppearance>(OPEN_APPEARANCE, { detail: { ...target, proposal: id } }));
+  // The card wears the look it proposes: its own palette, roundness and wallpaper, so the owner sees it, not reads it.
+  const light = isLightColor(theme.background);
+  // Palette, roundness, border and shadow strength all come from the look, so the preview shows them instead of labels.
+  const lookStyle = record.tweak ? undefined : (appearanceLookStyle(look) as CSSProperties);
+  const stageWallpaper = wallpaperRenderStyle(theme, look.wallpaper ?? undefined, light) as CSSProperties;
+  const readable = record.contrast.every(check => check.ratio >= check.floor);
   return (
-    <section role="group" aria-label={`Appearance ${state}: ${theme.name}`} className="ct-appearance-card" data-state={state} data-appearance-proposal={id}>
-      {!record.tweak && <div className="ct-appearance-card__body">
-        <div className="ct-appearance-card__detail">
-          <div>
-            <h3><Palette size={14} aria-hidden="true" />{theme.name}</h3>
-            {record.rationale && <p>{record.rationale}</p>}
-          </div>
-          {exposesThemeWallpaper && <p>This look uses the theme wallpaper and clears the machine override.</p>}
-          <div className="ct-appearance-card__swatches">{swatches.map(([label, value]) =>
-            <span key={label} role="img" aria-label={`${label} ${value}`}><i style={{ background: value }} aria-hidden="true" />{label}</span>)}</div>
-          {ratios.length > 0 && <div className="ct-appearance-card__ratios">
-            {ratios.map(check => <span key={check.name}>{check.name} <b>{check.ratio.toFixed(1)}:1</b></span>)}
-            {record.contrast.every(check => check.ratio >= check.floor) && <span className="ct-appearance-card__readable"><Check size={12} aria-hidden="true" />all readable</span>}
-          </div>}
-          <div className="ct-appearance-card__changes">
-            {changes(record, wallpaperLabel).map(change => <span key={change}>{change}</span>)}
+    <section role="group" aria-label={`Appearance ${state}: ${theme.name}`} className="ct-appearance-card" data-state={state} data-appearance-proposal={id}
+      data-look-preview={record.tweak ? undefined : ""} style={lookStyle}>
+      {!record.tweak && <div className="ct-appearance-stage">
+        <div className="ct-chat-wallpaper" style={stageWallpaper} aria-hidden="true" />
+        <div className="ct-appearance-stage__title">
+          <h3><Palette size={15} aria-hidden="true" />{theme.name}</h3>
+          {record.rationale && <p>{record.rationale}</p>}
+        </div>
+        {/* A miniature window, tilted like a thumbnail, so it reads as a preview and never as a place to type. */}
+        <div className="ct-appearance-stage__window" aria-hidden="true">
+          <div className="ct-appearance-stage__bar"><i /><i /><i /></div>
+          <div className="ct-appearance-stage__chat">
+            <span className="ct-appearance-stage__me">How does it look?</span>
+            <p>Messages, <code>code</code> and status read like this.</p>
+            <div className="ct-appearance-stage__status">
+              <span><i style={{ background: theme.green }} />Done</span>
+              <span><i style={{ background: theme.yellow }} />Waiting</span>
+              <span><i style={{ background: theme.red }} />Failed</span>
+            </div>
+            <div className="ct-appearance-stage__composer"><b /><i /></div>
           </div>
         </div>
+        <div className="ct-appearance-card__swatches ct-appearance-stage__swatches">{swatches.map(([label, value]) =>
+          <span key={label} role="img" aria-label={`${label} ${value}`} title={`${label} ${value}`}><i style={{ background: value }} aria-hidden="true" /></span>)}</div>
       </div>}
+      {/* Below the preview only what it cannot show: a readability failure, the text size, the wallpaper note. */}
+      {!record.tweak && (() => {
+        const unseen = changes(record, wallpaperLabel).filter(change => change.startsWith("Interface text"));
+        const failing = ratios.length > 0 && !readable;
+        if (!exposesThemeWallpaper && !failing && unseen.length === 0) return null;
+        return <div className="ct-appearance-card__body">
+          <div className="ct-appearance-card__detail">
+            {exposesThemeWallpaper && <p>This look uses the theme wallpaper and clears the machine override.</p>}
+            {failing && <div className="ct-appearance-card__ratios">
+              {ratios.map(check => <span key={check.name}>{check.name} <b>{check.ratio.toFixed(1)}:1</b></span>)}
+            </div>}
+            {unseen.length > 0 && <div className="ct-appearance-card__changes">{unseen.map(change => <span key={change}>{change}</span>)}</div>}
+          </div>
+        </div>;
+      })()}
       {!record.tweak && hidesThemeWallpaper && <div className="ct-appearance-card__wallpaper">
         <Info size={13} aria-hidden="true" />
         <p>This look includes {themeWallpaperName ? `${themeWallpaperName} wallpaper` : "a theme wallpaper"}, but the machine’s wallpaper ({overrideWallpaper}) stays on top.{" "}
@@ -165,7 +211,7 @@ function AppearanceCard({ id, machine }: { id: string; machine: string }) {
         {state !== "applied" && !record.tweak && <Button variant={state === "undone" ? "outline" : "primary"}
           disabled={busy} onClick={event => void run("apply", event.currentTarget)}>{applyLabel}</Button>}
         <Button variant="ghost" onClick={openLab}><FlaskConical size={13} aria-hidden="true" /> Open in Lab</Button>
-        <small className="ct-appearance-card__state" role="status">{stateText}</small>
+        {stateText && <small className="ct-appearance-card__state" role="status">{stateText}</small>}
       </footer>
     </section>
   );

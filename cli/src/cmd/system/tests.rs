@@ -98,6 +98,7 @@ fn windows_task_runs_supervisor_not_app_directly() {
         r"C:\Users\me\.domios\bin\codeterm.exe",
         r"C:\Users\me\AppData\Local\Domios\domios-app.exe",
     );
+    assert!(command.starts_with(r"%SystemRoot%\System32\conhost.exe --headless powershell.exe "));
     assert!(command.contains("system"));
     assert!(command.contains("supervise"));
     assert!(command.contains("--binary"));

@@ -1,3 +1,5 @@
+use std::io::Write;
+
 use serde_json::{json, Value};
 
 use crate::args::team::TeamAction;
@@ -6,6 +8,7 @@ use crate::client::{RpcClient, SocketCallError};
 pub mod channel;
 pub mod check;
 pub mod exchange;
+pub mod specialization;
 pub mod template_start;
 
 pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction) {
@@ -57,6 +60,10 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction)
             exchange::delete(client, json_output, args);
             return;
         }
+        TeamAction::Specialization { action } => {
+            specialization::handle(client, json_output, action);
+            return;
+        }
         other => other,
     };
     let caller_tab_id = (!client.is_remote())
@@ -75,6 +82,17 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction)
                 "caller_tab_id": caller_tab_id,
             })),
         ),
+        TeamAction::Move {
+            team_id,
+            workspace_id,
+        } => client.call_detailed(
+            "team.move",
+            Some(move_team_params(
+                &team_id,
+                &workspace_id,
+                caller_tab_id.as_deref(),
+            )),
+        ),
         TeamAction::Close { team_id, force } => client.call_detailed(
             "team.close",
             Some(close_team_params(&team_id, caller_tab_id.as_deref(), force)),
@@ -84,6 +102,11 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction)
                 .map_err(SocketCallError::Transport)
                 .and_then(|params| client.call_detailed("team.adopt_plan", Some(params)))
         }
+        TeamAction::ReleaseMember { team_id, member } => super::remote_team::call(
+            client,
+            "team.release_member",
+            json!({ "team_id": team_id, "member": member, "caller_tab_id": caller_tab_id }),
+        ),
         TeamAction::AdoptAgent {
             team_id,
             tab_id,
@@ -126,7 +149,8 @@ pub fn handle(client: &mut dyn RpcClient, json_output: bool, action: TeamAction)
         | TeamAction::Export(_)
         | TeamAction::Import(_)
         | TeamAction::Recall(_)
-        | TeamAction::DeleteTemplate(_) => {
+        | TeamAction::DeleteTemplate(_)
+        | TeamAction::Specialization { .. } => {
             unreachable!("these verbs return before the socket verbs")
         }
         TeamAction::Check { .. } => unreachable!("team check runs before socket discovery"),
@@ -172,20 +196,90 @@ pub(crate) fn finish(json_output: bool, result: Result<Value, SocketCallError>) 
 }
 
 fn handle_pair(client: &mut dyn RpcClient, json_output: bool, params: Value) {
-    match client.call_detailed("orchestration.new", Some(params)) {
+    let result = client.call_detailed("orchestration.new", Some(params));
+    if let Some(code) = render_pair_outcome(
+        json_output,
+        result,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    ) {
+        std::process::exit(code);
+    }
+}
+
+fn render_pair_outcome(
+    json_output: bool,
+    result: Result<Value, SocketCallError>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Option<i32> {
+    match result {
         Ok(value) => {
-            crate::cmd::print::exit_if_cli_refusal(json_output, &value);
-            if json_output {
-                println!(
-                    "{}",
-                    crate::cmd::output::encode(&value).unwrap_or_else(|_| "null".into())
+            if value.is_null() {
+                let error = crate::cmd::print::CliError::new(
+                    "daemon returned an empty response for team pair",
                 );
-            } else {
-                print_pair(&value);
+                crate::cmd::print::write_cli_error(json_output, &error, out, err);
+                return Some(crate::cmd::print::CLI_ERROR_EXIT_CODE);
             }
+            if crate::cmd::print::is_cli_refusal(&value) {
+                let message =
+                    crate::cmd::print::refusal_message(&value).unwrap_or("command was refused");
+                if json_output {
+                    if value.get("ok").and_then(Value::as_bool) == Some(false) {
+                        let _ = writeln!(
+                            out,
+                            "{}",
+                            crate::cmd::output::encode(&value).unwrap_or_else(|_| {
+                                crate::cmd::plan_output::error_envelope_with_data(
+                                    message, None, None,
+                                )
+                                .to_string()
+                            })
+                        );
+                    } else {
+                        let error = crate::cmd::print::CliError {
+                            message: message.to_string(),
+                            code: None,
+                            data: Some(value),
+                        };
+                        crate::cmd::print::write_cli_error(true, &error, out, err);
+                    }
+                } else {
+                    let _ = writeln!(err, "Error: {message}");
+                }
+                return Some(crate::cmd::print::CLI_ERROR_EXIT_CODE);
+            }
+            if json_output {
+                match crate::cmd::output::encode(&value) {
+                    Ok(encoded) => {
+                        let _ = writeln!(out, "{encoded}");
+                    }
+                    Err(error) => {
+                        let cli_err = crate::cmd::print::CliError::new(format!(
+                            "failed to serialize team pair response: {error}"
+                        ));
+                        crate::cmd::print::write_cli_error(true, &cli_err, out, err);
+                        return Some(crate::cmd::print::CLI_ERROR_EXIT_CODE);
+                    }
+                }
+            } else {
+                write_pair_human(&value, out, err);
+            }
+            None
         }
         Err(error) => {
-            crate::cmd::model_error::exit_with_socket_error(json_output, error);
+            if json_output {
+                let cli_err = crate::cmd::print::CliError::from(error);
+                crate::cmd::print::write_cli_error(true, &cli_err, out, err);
+            } else {
+                let _ = writeln!(
+                    err,
+                    "{}",
+                    crate::cmd::model_error::render_socket_error(&error)
+                );
+            }
+            Some(crate::cmd::print::CLI_ERROR_EXIT_CODE)
         }
     }
 }
@@ -245,21 +339,33 @@ pub(crate) fn pair_params(
     params
 }
 
-fn print_pair(value: &Value) {
+fn write_pair_human(value: &Value, out: &mut impl Write, err: &mut impl Write) {
     let plan_id = value.get("plan_id").and_then(Value::as_str).unwrap_or("?");
     let orch_tab = value
         .get("orchestrator_tab_id")
         .and_then(Value::as_str)
         .unwrap_or("?");
-    println!("Plan: {plan_id}");
-    println!("Orchestrator: Tab {orch_tab}");
+    let _ = writeln!(out, "Plan: {plan_id}");
+    let _ = writeln!(out, "Orchestrator: Tab {orch_tab}");
     match value.get("planner_tab_id").and_then(Value::as_str) {
-        Some(planner_tab) => println!("Planner: Tab {planner_tab}"),
-        None => println!("Planner: none (the Orchestrator drafts the plan)"),
+        Some(planner_tab) => {
+            let _ = writeln!(out, "Planner: Tab {planner_tab}");
+        }
+        None => {
+            let _ = writeln!(out, "Planner: none (the Orchestrator drafts the plan)");
+        }
     }
     if let Some(warning) = value.get("warning").and_then(Value::as_str) {
-        eprintln!("Warning: {warning}");
+        let _ = writeln!(err, "Warning: {warning}");
     }
+}
+
+fn move_team_params(team_id: &str, workspace_id: &str, caller_tab_id: Option<&str>) -> Value {
+    json!({
+        "team_id": team_id,
+        "workspace_id": workspace_id,
+        "caller_tab_id": caller_tab_id,
+    })
 }
 
 fn adopt_plan_params(
@@ -387,8 +493,17 @@ fn print_human(value: &Value) {
         println!("{summary}");
         return;
     }
+    if let Some(lines) = move_team_lines(value) {
+        for line in lines {
+            println!("{line}");
+        }
+        return;
+    }
     if let Some(team) = value.get("team") {
         print_team(team);
+        for line in team_specialization_lines(value) {
+            println!("{line}");
+        }
         if let Some(inventory) = value.get("inventory") {
             print_close_inventory(inventory);
         }
@@ -413,6 +528,43 @@ fn print_human(value: &Value) {
         .and_then(Value::as_str)
         .unwrap_or("?");
     println!("Adopted plan {plan_id} into Team {team_id}.");
+}
+
+fn move_team_lines(value: &Value) -> Option<Vec<String>> {
+    let from = value.get("from_workspace_id").and_then(Value::as_str)?;
+    let to = value.get("to_workspace_id").and_then(Value::as_str)?;
+    let team = value.get("team")?;
+    let team_id = team.get("id").and_then(Value::as_str).unwrap_or("?");
+    let name = team
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(|name| format!(" ({name})"))
+        .unwrap_or_default();
+    let moved_tabs = value
+        .get("moved_tabs")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let updated_plans = value
+        .get("updated_plans")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let updated_crons = value
+        .get("updated_crons")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let mut lines = vec![format!(
+        "Moved Team {team_id}{name}: {from} -> {to} (tabs={moved_tabs}, plans={updated_plans}, crons={updated_crons})."
+    )];
+    if let Some(warnings) = value.get("warnings").and_then(Value::as_array) {
+        for warning in warnings.iter().filter_map(Value::as_str) {
+            lines.push(format!("Warning: {warning}"));
+        }
+    }
+    Some(lines)
 }
 
 fn forced_close_lines(value: &Value) -> Vec<String> {
@@ -610,6 +762,56 @@ fn team_member_role_label(member: &Value) -> String {
         .and_then(Value::as_str)
         .unwrap_or("-")
         .to_string()
+}
+
+pub(crate) fn team_specialization_lines(value: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(lead) = value.get("managed_by").filter(|item| item.is_object()) {
+        let source = lead.get("source").and_then(Value::as_str).unwrap_or("?");
+        let profile = lead.get("profile").and_then(Value::as_str).unwrap_or("?");
+        let harness = lead.get("harness").and_then(Value::as_str).unwrap_or("?");
+        let rev = lead.get("revision").and_then(Value::as_u64).unwrap_or(0);
+        let summary = lead
+            .get("summary")
+            .and_then(Value::as_str)
+            .map(|text| format!(" — {text}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "Managed by: {source} / {profile} (harness={harness}, rev={rev}){summary}"
+        ));
+    }
+    let others: Vec<&Value> = value
+        .get("specializations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| {
+            value
+                .get("managed_by")
+                .and_then(|lead| lead.get("role"))
+                .and_then(Value::as_str)
+                != item.get("role").and_then(Value::as_str)
+        })
+        .collect();
+    if !others.is_empty() {
+        lines.push("Role specializations:".into());
+        for item in others {
+            let role = item.get("role").and_then(Value::as_str).unwrap_or("?");
+            let source = item.get("source").and_then(Value::as_str).unwrap_or("?");
+            let profile = item.get("profile").and_then(Value::as_str).unwrap_or("?");
+            let harness = item.get("harness").and_then(Value::as_str).unwrap_or("?");
+            let rev = item.get("revision").and_then(Value::as_u64).unwrap_or(0);
+            let summary = item
+                .get("summary")
+                .and_then(Value::as_str)
+                .map(|text| format!("\t{text}"))
+                .unwrap_or_default();
+            lines.push(format!(
+                "  {role}\t{source}\t{profile}\tharness={harness}\trev={rev}{summary}"
+            ));
+        }
+    }
+    lines
 }
 
 fn print_team(team: &Value) {

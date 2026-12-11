@@ -161,10 +161,30 @@ fn waits_for_orchestrator(reason: Option<CuratorFailure>) -> bool {
     )
 }
 
+/// A Team holds one Curator seat; a live Curator tab blocks a new round until it leaves.
+pub(super) fn curator_seat_occupied(service: &ServiceContext, team_id: &Option<String>) -> bool {
+    let Some(plan_id) = team_id
+        .as_deref()
+        .and_then(|team| service.plan_store.plan_id_for_team(team))
+    else {
+        return false;
+    };
+    let Ok(plan) = service.plan_store.curator_authority_projection(&plan_id) else {
+        return true;
+    };
+    service.mux.read().all_tabs().any(|tab| {
+        &tab.team_id == team_id
+            && tab.role_profile.as_deref() == Some("curator")
+            && (tab.agent_type.is_some() || tab.agent_booting)
+            && !super::recovery::is_orphan(plan.running.as_ref(), &tab.id)
+    })
+}
+
 fn reconcile_idle_loop(
     state: &mut ControlLoop,
     mirror_failure: Option<CuratorFailure>,
     group_close: Option<u64>,
+    seat_occupied: bool,
     now: u64,
 ) {
     match mirror_failure {
@@ -176,18 +196,26 @@ fn reconcile_idle_loop(
         state.next_at = None;
         return;
     }
-    if group_close.is_some_and(|at| {
-        state
-            .last_synthesis_group_close_at
-            .is_none_or(|prior| at > prior)
-    }) {
+    // An occupied seat only re-defers the round; the seat's tab events re-run this reconcile.
+    if !seat_occupied
+        && group_close.is_some_and(|at| {
+            state
+                .last_synthesis_group_close_at
+                .is_none_or(|prior| at > prior)
+        })
+    {
         let wake = now.saturating_add(1000);
         state.next_at = Some(state.next_at.map_or(wake, |next| next.min(wake)));
     }
     let window = state.window();
     let bound = now.saturating_add(window.delay(Some(u64::MAX)) * 1000);
     let first = now.saturating_add(window.delay(None) * 1000);
-    state.next_at = Some(state.next_at.unwrap_or(first).min(bound));
+    let next = state
+        .next_at
+        .filter(|next| state.manual_run_requested || *next > now)
+        .unwrap_or(first)
+        .min(bound);
+    state.next_at = Some(next);
 }
 
 #[cfg(test)]
@@ -350,8 +378,18 @@ impl CuratorSchedulingExt for ServiceContext {
                         )
                 });
             if ended.is_some() || now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS {
-                let deadline = now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS;
-                let reason = if deadline {
+                let restart_reconcile = ended.as_ref().is_some_and(|r| {
+                    r.status == CronRunStatus::Cancelled
+                        && r.cancel_reason
+                            == Some(
+                                codeterm_service_core::cron::store::CronCancelReason::RestartReconcile,
+                            )
+                });
+                let deadline =
+                    !restart_reconcile && now.saturating_sub(run.started_at) >= CURATOR_TIMEOUT_MS;
+                let reason = if restart_reconcile {
+                    "restart_reconcile"
+                } else if deadline {
                     "deadline"
                 } else {
                     "run_ended_without_finish"
@@ -362,7 +400,7 @@ impl CuratorSchedulingExt for ServiceContext {
                     tab_id: run.tab_id.clone(),
                     started_at: run.started_at,
                     ended_at: now,
-                    outcome: if deadline {
+                    outcome: if restart_reconcile || deadline {
                         codeterm_types::plan::CuratorOutcome::Partial
                     } else {
                         codeterm_types::plan::CuratorOutcome::Failed
@@ -383,10 +421,13 @@ impl CuratorSchedulingExt for ServiceContext {
                     loop_state.last_synthesis_group_close_at = run.synthesis_group_close_at;
                 }
                 loop_state.running = None;
-                loop_state.consecutive_failures += 1;
-                loop_state.fallback_reason = Some(CuratorFailure::ConsecutiveFailures);
+                if !restart_reconcile {
+                    loop_state.consecutive_failures += 1;
+                    loop_state.fallback_reason = Some(CuratorFailure::ConsecutiveFailures);
+                }
                 loop_state.last_real_round_at = Some(now);
-                loop_state.next_at = Some(now + loop_state.delay(None) * 1000);
+                let next = now.saturating_add(loop_state.delay(None) * 1000);
+                loop_state.next_at = Some(next);
                 let applied = self
                     .plan_store
                     .edit_curator_round(&plan.id, now, |p| {
@@ -402,7 +443,39 @@ impl CuratorSchedulingExt for ServiceContext {
                         .publish_internal("curator-reconcile", json!({"plan_id":plan.id}));
                     return Ok(());
                 }
+                if eligible && !waits_for_orchestrator(loop_state.fallback_reason) {
+                    if let Some(id) = &loop_state.cron_id {
+                        let existing = { cron.lock().get(id).cloned() };
+                        if let Some(mut job) = existing {
+                            if !cron.lock().is_job_running(&job.id)
+                                && (job.next_run != Some(next)
+                                    || job.next_occurrence_at != Some(next)
+                                    || !job.enabled)
+                            {
+                                job.enabled = true;
+                                job.next_run = Some(next);
+                                job.next_occurrence_at = Some(next);
+                                job.schedule = next.to_string();
+                                commit(cron, |_| {
+                                    Ok(Prepared::new(CronChange::Patch(job.clone()), ()))
+                                })
+                                .map_err(|e| e.to_string())?;
+                                self.wake_curator_schedule();
+                            }
+                        }
+                    }
+                }
+                if let Some(tab) = round.tab_id.as_deref() {
+                    let present = self.mux.read().get_tab(tab).is_some();
+                    if present {
+                        super::recovery::recover_pad(self, &plan.id, tab, now)?;
+                        super::recovery::close_orphan(self, &plan.id, tab)?;
+                    }
+                }
                 self.journal_curator(&plan.id, &round);
+                self.emit_committed_plan_changed(&plan.id);
+                self.events
+                    .publish_internal("curator-reconcile", json!({"plan_id":plan.id}));
                 return Ok(());
             }
         }
@@ -426,7 +499,13 @@ impl CuratorSchedulingExt for ServiceContext {
                     Some(refusal.reason)
                 }
             };
-            reconcile_idle_loop(&mut loop_state, failure, read.group_close(), now);
+            reconcile_idle_loop(
+                &mut loop_state,
+                failure,
+                read.group_close(),
+                curator_seat_occupied(self, &plan.team_id),
+                now,
+            );
         }
         if !eligible || waits_for_orchestrator(loop_state.fallback_reason) {
             loop_state.next_at = None;
@@ -436,6 +515,7 @@ impl CuratorSchedulingExt for ServiceContext {
                     if job.enabled {
                         job.enabled = false;
                         job.next_run = None;
+                        job.next_occurrence_at = None;
                         commit(cron, |_| {
                             Ok(Prepared::new(CronChange::Patch(job.clone()), ()))
                         })
@@ -453,19 +533,25 @@ impl CuratorSchedulingExt for ServiceContext {
             let job_running = existing
                 .as_ref()
                 .is_some_and(|job| cron.lock().is_job_running(&job.id));
+            let team_workspace = plan
+                .team_id
+                .as_deref()
+                .and_then(|team| self.mux.read().team_workspace(team));
             if !job_running
-                && existing
-                    .as_ref()
-                    .is_none_or(|job| job.next_run != Some(next) || !job.enabled)
+                && existing.as_ref().is_none_or(|job| {
+                    job.next_run != Some(next)
+                        || job.next_occurrence_at != Some(next)
+                        || !job.enabled
+                        || team_workspace
+                            .as_deref()
+                            .is_some_and(|workspace| job.workspace_id != workspace)
+                        || job.cwd.as_deref() != Some(plan.project_path.as_str())
+                })
             {
-                let workspace = plan
-                    .team_id
-                    .as_deref()
-                    .and_then(|team| self.mux.read().team_workspace(team))
-                    .ok_or("Team workspace absent")?;
+                let workspace = team_workspace.ok_or("Team workspace absent")?;
                 let params = CronCreateParams {
                     name: format!("curator:{}", plan.id),
-                    workspace_id: workspace,
+                    workspace_id: workspace.clone(),
                     team_id: plan.team_id.clone(),
                     detach_from_team: false,
                     schedule: next.to_string(),
@@ -493,7 +579,10 @@ impl CuratorSchedulingExt for ServiceContext {
                 let job = commit(cron, |store| {
                     if let Some(mut job) = existing.clone() {
                         job.enabled = true;
+                        job.workspace_id = workspace.clone();
+                        job.cwd = Some(plan.project_path.clone());
                         job.next_run = Some(next);
+                        job.next_occurrence_at = Some(next);
                         job.schedule = next.to_string();
                         Ok(Prepared::new(CronChange::Patch(job.clone()), job))
                     } else {
@@ -581,12 +670,7 @@ impl CuratorSchedulingExt for ServiceContext {
         {
             return Ok(None);
         }
-        let occupied = self.mux.read().all_tabs().any(|tab| {
-            tab.team_id == plan.team_id
-                && tab.role_profile.as_deref() == Some("curator")
-                && (tab.agent_type.is_some() || tab.agent_booting)
-        });
-        if occupied {
+        if curator_seat_occupied(self, &plan.team_id) {
             self.plan_store
                 .edit_curator_state(&plan.id, now, |plan| {
                     let delay = plan.control_loop.delay(None);

@@ -3,16 +3,22 @@ use std::sync::Arc;
 use ts_rs::TS;
 
 mod activity;
+mod boot_stage;
 mod runtime_state;
 mod shell;
 pub use shell::{CloseRestoreTabState, ShellActivity, ShellCommandState, ShellPurpose};
+mod lost_turn;
+pub use lost_turn::LostTurn;
 mod managed_tab;
 mod model_identity;
 mod neighbor;
 pub use neighbor::NeighborAuthority;
 mod restorable_launch;
 pub use managed_tab::ManagedTab;
-pub use restorable_launch::{ExitedChatBinding, RuntimePromptSource};
+pub use restorable_launch::{
+    ExitedChatBinding, RuntimePromptSource, SessionStoreBinding, SessionStoreEntry,
+    SessionStoreRootRole,
+};
 mod turn_resume;
 pub use model_identity::{
     LaunchModelReport, ModelFallbackNotice, ModelIdentityMismatch, PendingModelSwitchObservation,
@@ -32,7 +38,10 @@ pub use turn_resume::{
 pub use codeterm_types::pty::{AgentRole, PendingPrompt, PromptOption, PromptSection};
 
 mod workspace;
-pub use workspace::{ContextEpochArchive, ContextEpochBoundary, ContextEpochTransport, Workspace};
+pub use workspace::{
+    ContextEpochArchive, ContextEpochBoundary, ContextEpochTransport, ProviderSessionVisit,
+    Workspace,
+};
 
 /// Why a tab is being closed. A `PolicyWorker` close (system/exhaustion) of a
 /// task-owning worker overrides the hidden-skip so it lands in recently-closed.
@@ -635,6 +644,9 @@ pub struct Tab {
     /// survived. Read as a presence marker, never as a clock.
     #[serde(skip, default)]
     pub exit_suspected_at: Option<std::time::Instant>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lost_turn: Option<LostTurn>,
     /// True while launch_agent boots the agent TUI in this tab. A booting
     /// TUI silently swallows bracket-paste input, so sends wait this out.
     /// Published so the UI classifies liveness from the same evidence the
@@ -816,6 +828,10 @@ pub struct Tab {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub ownership: Option<codeterm_types::pty::RemoteOwnership>,
+    /// Immutable mesh peer id that originated this tab or an ancestor; never cleared by ownership release.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub remote_origin_peer_id: Option<String>,
     /// Title naming priority level.
     #[serde(default)]
     pub title_level: TitleLevel,
@@ -829,6 +845,12 @@ pub struct Tab {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub pending_prompt_kind: Option<codeterm_types::pty::PromptKind>,
+    // The active prompt accepts one typed answer in Chat, issued by the linked page.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending_prompt_text_entry: bool,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[ts(optional)]
+    pub pending_prompt_link: Option<String>,
     /// Live 3-state agent classification (working / idle / question + subtype),
     /// computed from the PTY stream by the shared state engine and surfaced to
     /// the chat view. Persisted only with the tab-owned session identity.
@@ -915,6 +937,7 @@ pub struct Tab {
 pub enum TabDescriptionOrigin {
     #[default]
     Default,
+    Session,
     Task,
     User,
 }
@@ -1153,6 +1176,7 @@ impl Tab {
             session_id: session_id.to_string(),
             transport,
             boundary,
+            visit: None,
         });
     }
 }

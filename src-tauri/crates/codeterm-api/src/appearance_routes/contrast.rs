@@ -397,9 +397,9 @@ fn wallpaper_surfaces(
     let defaults = match pattern {
         ChatPattern::Dots => {
             if light {
-                0.035
+                0.0175
             } else {
-                0.028
+                0.014
             }
         }
         ChatPattern::Image => 0.30,
@@ -412,12 +412,19 @@ fn wallpaper_surfaces(
         }
         ChatPattern::Grid | ChatPattern::Icon if wallpaper.is_some() => {
             if light {
-                0.06
+                0.03
             } else {
-                0.05
+                0.025
             }
         }
-        ChatPattern::Grid | ChatPattern::Icon | ChatPattern::Svg => {
+        ChatPattern::Grid | ChatPattern::Icon => {
+            if light {
+                0.0175
+            } else {
+                0.014
+            }
+        }
+        ChatPattern::Svg => {
             if light {
                 0.035
             } else {
@@ -426,23 +433,23 @@ fn wallpaper_surfaces(
         }
         ChatPattern::Doodles if wallpaper.is_none() => {
             if light {
-                0.06
+                0.03
             } else {
-                0.085
+                0.0425
             }
         }
         _ if painted => {
             if light {
-                0.16
+                0.08
             } else {
-                0.22
+                0.11
             }
         }
         _ => {
             if light {
-                0.06
+                0.03
             } else {
-                0.085
+                0.0425
             }
         }
     };

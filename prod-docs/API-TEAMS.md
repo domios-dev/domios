@@ -60,10 +60,13 @@ To move a roleless tab already in another Team, the source Orchestrator first ru
 
 `domios team adopt-agent <team> <tab>` attaches a running roleless agent or a plain shell to a Team you belong to. A shell joins the Team's utility shells and keeps its process (for example a dev server); describe it with `domios tab describe`.
 
+A remote member shows its peer's live title, description and activity, or `offline` while the peer is unreachable. It leaves the Team when its tab is closed through `tab close --mesh`, or when the reachable peer confirms the tab is gone. `domios team release-member <team> <member>` (Orchestrator or local owner) removes a record without asking the peer.
+
 `domios team adopt-agent <team> <tab> --peer <peer>` adopts an unbound remote Worker into the local Team and re-points reports to its live Orchestrator. `domios agent reparent <tab> --to <local-orchestrator> [--peer <peer>]` moves an unbound local or remote Worker without restarting its session. Both origin-side operations require the current parent's authenticated session and nonce, or the local owner. The destination cannot pull a Worker. Remote operations require Full-access pairing; `--mesh` cannot replace `--peer`. Task-bound Workers refuse these commands: use their Plan ownership path.
 
 | Method | Path | Body | Description |
 |--------|------|------|-------------|
+| POST | `/api/teams/{team_id}/members/release` | `{member}` | Release a recorded remote member without contacting its peer; local Team Orchestrator or owner authority is required. |
 | POST | `/api/teams/{team_id}/adopt-remote` | `{tab_id, peer}` | Adopt an exact remote Worker into this local Team; caller identity comes from Domios identity headers. |
 | POST | `/api/agents/reparent` | `{tab_id, to, peer?}` | Re-parent an unbound Worker to a live local Orchestrator, preserving its session. |
 | GET | `/api/teams/{team_id}/member-inventory` | — | Local and durable remote member rows, pending remote transfers and the remote close reservation. |
@@ -71,6 +74,10 @@ To move a roleless tab already in another Team, the source Orchestrator first ru
 Success includes `team_id`, `tab_id` and, for remote Workers, `peer`, `operation_id` and the exact-session `member`. An uncertain remote response or a failed local commit retains the durable operation; repeating the same request as its authenticated caller recovers it without a second transfer. Conflicting requests refuse until that operation resolves. A peer cannot invoke these origin-side APIs to adopt a local tab; only the signed worker-side mesh operation described in API-AGENTS can change its own origin's Worker.
 
 `team show` and member inventory include remote members with peer, remote tab, session and provider identity; report expiry never removes their membership. They also appear as ordinary remote Team tabs. Offline and unpaired members remain visible as unavailable. A replacement session cannot inherit the old member's control surface. Pending transfer intent blocks lifecycle changes of its source caller and destination; Team close refuses unresolved transfers.
+
+## Move Team (POST /api/teams/{team_id}/move)
+
+Accepts `{workspace_id}` (or `{to_workspace_id}`), matched by workspace ID or name; socket RPC is `team.move`. Moves all local member tabs of the Team (including sleeping Workers and utility tabs) through the shared workspace tab-move path, updates the Team's `workspace_id`, relocates bound plans (`project_path`, `canonical_project_path`) and task lane workspace fields (`workspace_id`, `workspace_name`), and updates Team and Curator cron jobs (`workspace_id`, `cwd`) to the destination workspace. Protected workspaces such as General are refused. Local owner, General Agent, and same-Team Orchestrator/Planner Manager callers are authorized; Workers and foreign tabs return `403`. Moving the last member tab of a Team via `POST /api/workspaces/move-tab` (`workspace.move_tab`) is refused with `409` and instructs the caller to use `domios team move <team_id> <to_workspace_id>`.
 
 ## Close Team (POST /api/teams/{team_id}/close)
 
@@ -136,6 +143,7 @@ Team staffing and closing use the authority and confirmation rules above.
 | POST | `/api/tabs/{id}/make-planner` | Promote the selected tab to Planner. |
 | POST | `/api/teams/{team_id}/close` | Close a Team and its owned resources. |
 | POST | `/api/teams/{team_id}/members` | Add a Team member. |
+| POST | `/api/teams/{team_id}/move` | Move a Team and its bound resources to another workspace. |
 | POST | `/api/teams/{team_id}/rename` | Rename a Team. |
 
 ## Team templates
@@ -163,4 +171,4 @@ Team staffing and closing use the authority and confirmation rules above.
 
 Exchange errors are HTTP 400 (bad request), 404 (unknown template) or 422 (refused package) with `{code, message, diagnostics?}`.
 
-<!-- revision: 18 -->
+<!-- revision: 21 -->

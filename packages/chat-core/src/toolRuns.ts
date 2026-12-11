@@ -196,7 +196,10 @@ export function groupToolRuns(items: TimelineItem[], options?: GroupToolRunsOpti
   };
 
   for (const item of items) {
-    if (item.kind === "message" && item.message.type === "thinking") {
+    // Some runtimes (Rotterdom) write an empty assistant row after each tool step. It shows nothing, so it rides
+    // along like same-session thinking instead of splitting one run of calls into many.
+    const blankReply = item.kind === "message" && item.message.type === "assistant" && !item.message.content.trim();
+    if (item.kind === "message" && (item.message.type === "thinking" || blankReply)) {
       if (identity && (item.message.sourceSessionId ?? "") === identity.sessionId) {
         trailingThoughts.push(item);
         continue;

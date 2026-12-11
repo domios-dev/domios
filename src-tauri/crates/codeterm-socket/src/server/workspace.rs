@@ -249,12 +249,16 @@ pub(super) fn dispatch(
             let tab_id = get_string_param(params, "tab_id")?;
             let from_id = get_string_param(params, "from_workspace_id")?;
             let to_id = get_string_param(params, "to_workspace_id")?;
-            svc.move_tab(&tab_id, &from_id, &to_id)
-                .map_err(|e| JsonRpcError {
-                    code: -32602,
-                    message: e,
-                    data: None,
-                })?;
+            svc.move_tab(&tab_id, &from_id, &to_id).map_err(|message| {
+                let data = message
+                    .contains("domios team move ")
+                    .then(|| serde_json::json!({ "code": "conflict" }));
+                JsonRpcError {
+                    code: if data.is_some() { -32000 } else { -32602 },
+                    message,
+                    data,
+                }
+            })?;
             Ok(serde_json::json!({"ok": true}))
         }
 

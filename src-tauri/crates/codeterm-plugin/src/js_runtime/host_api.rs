@@ -135,10 +135,15 @@ pub(super) struct PluginSandbox {
     write_roots: Vec<PathBuf>,
     project_read_roots: Vec<PathBuf>,
     project_write_roots: Vec<PathBuf>,
+    /// Whether the plugin holds the persisted `project_write: true` grant.
+    project_write_grant_enabled: bool,
     denied_writes: Vec<PathBuf>,
     /// Read-roots granted at runtime for tab cwds the HOST hands the plugin
     /// (bubble/glance ctx). Never fed from plugin-authored values (view args).
     granted_read_roots: parking_lot::Mutex<Vec<PathBuf>>,
+    /// Write-roots granted at runtime for host-supplied tab workspaces when
+    /// `project_write_grant_enabled` is true. Never fed from plugin-authored values.
+    granted_write_roots: parking_lot::Mutex<Vec<PathBuf>>,
     /// Files inside a read root the plugin still may not read — every declared
     /// credential file. Declaring a credential is what revokes direct access.
     denied_reads: Vec<PathBuf>,
@@ -159,6 +164,8 @@ pub(super) struct PluginSandbox {
     token_mode: TokenMode,
     /// Whether `host.secret*` is permitted.
     secrets_allowed: bool,
+    /// Manifest + persisted `secrets` grant without the `unrestricted` dev bypass.
+    declared_secrets_allowed: bool,
     /// `agent_commands` grant — gates routing a spawned agent's `domios plugin <id> <verb>` to `onAgentCommand`.
     agent_commands_allowed: bool,
     /// `surfaces` grant — gates `host.surface.call` driving the calling agent's authorized surface.
@@ -177,6 +184,7 @@ pub(super) struct PluginSandbox {
     settings_json: parking_lot::Mutex<String>,
     /// Late-bound handle to the host `ServiceContext` (the VM is built before it exists).
     svc: LateRef<dyn PluginHostCtx>,
+    vm_instance: OnceLock<String>,
 }
 
 impl PluginSandbox {
@@ -188,8 +196,10 @@ impl PluginSandbox {
             write_roots: Vec::new(),
             project_read_roots: Vec::new(),
             project_write_roots: Vec::new(),
+            project_write_grant_enabled: false,
             denied_writes: Vec::new(),
             granted_read_roots: parking_lot::Mutex::new(Vec::new()),
+            granted_write_roots: parking_lot::Mutex::new(Vec::new()),
             denied_reads: Vec::new(),
             credentials: Vec::new(),
             denials: std::sync::atomic::AtomicU64::new(0),
@@ -200,6 +210,7 @@ impl PluginSandbox {
             transfer: super::host_transfer::TransferRuntime::default(),
             token_mode: TokenMode::None,
             secrets_allowed: true,
+            declared_secrets_allowed: false,
             agent_commands_allowed: true,
             surfaces_allowed: true,
             manage_workspaces_allowed: true,
@@ -210,6 +221,7 @@ impl PluginSandbox {
             receiver_status_query: None,
             settings_json: parking_lot::Mutex::new("null".to_string()),
             svc: LateRef::new(),
+            vm_instance: OnceLock::new(),
         }
     }
 
@@ -220,8 +232,10 @@ impl PluginSandbox {
             write_roots,
             project_read_roots: Vec::new(),
             project_write_roots: Vec::new(),
+            project_write_grant_enabled: false,
             denied_writes: Vec::new(),
             granted_read_roots: parking_lot::Mutex::new(Vec::new()),
+            granted_write_roots: parking_lot::Mutex::new(Vec::new()),
             denied_reads: Vec::new(),
             credentials: Vec::new(),
             denials: std::sync::atomic::AtomicU64::new(0),
@@ -232,6 +246,7 @@ impl PluginSandbox {
             transfer: super::host_transfer::TransferRuntime::default(),
             token_mode: TokenMode::None,
             secrets_allowed: false,
+            declared_secrets_allowed: false,
             agent_commands_allowed: false,
             surfaces_allowed: false,
             manage_workspaces_allowed: false,
@@ -242,6 +257,7 @@ impl PluginSandbox {
             receiver_status_query: None,
             settings_json: parking_lot::Mutex::new("null".to_string()),
             svc: LateRef::new(),
+            vm_instance: OnceLock::new(),
         }
     }
 
@@ -265,6 +281,7 @@ impl PluginSandbox {
         self.exec_allow = perms.subprocess.allow.clone();
         self.net_allow = perms.network.allow.clone();
         self.secrets_allowed = self.unrestricted || perms.secrets;
+        self.declared_secrets_allowed = perms.secrets;
         self.agent_commands_allowed = self.unrestricted || perms.agent_commands;
         self.surfaces_allowed = self.unrestricted || perms.surfaces;
         self.manage_workspaces_allowed = self.unrestricted || perms.manage_workspaces;
@@ -300,6 +317,14 @@ impl PluginSandbox {
         &self.plugin_id
     }
 
+    pub(super) fn set_vm_instance(&self, instance: &str) {
+        let _ = self.vm_instance.set(instance.to_owned());
+    }
+
+    pub(super) fn vm_instance(&self) -> Option<&str> {
+        self.vm_instance.get().map(String::as_str)
+    }
+
     /// How many sandbox capabilities this plugin has been denied so far. Read
     /// before and after a plugin call: a rise means the call failed because the
     /// plugin is confined, not because its data source is down.
@@ -330,7 +355,19 @@ impl PluginSandbox {
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(bin);
-        self.exec_allow.iter().any(|b| b == bin || b == basename)
+        self.exec_allow.iter().any(|allowed| {
+            if allowed == bin || allowed == basename {
+                return true;
+            }
+            #[cfg(windows)]
+            if std::path::Path::new(allowed).extension().is_none() {
+                if let Some((stem, extension)) = basename.rsplit_once('.') {
+                    return extension.eq_ignore_ascii_case("exe")
+                        && allowed.eq_ignore_ascii_case(stem);
+                }
+            }
+            false
+        })
     }
 
     /// May the plugin reach `host` (host or `host:port`) via `host.fetch`?
@@ -351,6 +388,10 @@ impl PluginSandbox {
 
     pub(super) fn secrets_allowed(&self) -> bool {
         self.secrets_allowed
+    }
+
+    pub(super) fn declared_secrets_allowed(&self) -> bool {
+        self.declared_secrets_allowed
     }
 
     /// Whether the plugin holds the `agent_commands` grant (inverse-seam routing).
@@ -386,7 +427,9 @@ impl PluginSandbox {
         }
         match permission {
             "local_recording" => self.local_recording_allowed,
-            "project_write" => !self.project_write_roots.is_empty(),
+            "project_write" => {
+                self.project_write_grant_enabled || !self.project_write_roots.is_empty()
+            }
             "manage_workspaces" => self.manage_workspaces_allowed,
             "spawn_agents" => self.spawn_agents_allowed,
             "agent_commands" => self.agent_commands_allowed,
@@ -449,15 +492,7 @@ impl PluginSandbox {
     /// Oldest grant is evicted past this; a tab rarely visits this many cwds.
     const MAX_GRANTED_CWD_ROOTS: usize = 32;
 
-    /// Record a host-supplied tab cwd so reads under it pass `can_read`.
-    /// Callers must only pass paths the host itself assembled (bubble/glance
-    /// ctx) — never plugin-authored values, or the sandbox self-widens.
-    pub(super) fn grant_cwd_read_root(&self, cwd: &str) {
-        if self.unrestricted || !Path::new(cwd).is_absolute() {
-            return;
-        }
-        let path = PathBuf::from(cwd);
-        let mut roots = self.granted_read_roots.lock();
+    fn push_granted_root(roots: &mut Vec<PathBuf>, path: PathBuf) {
         if let Some(pos) = roots.iter().position(|p| p == &path) {
             let refreshed = roots.remove(pos);
             roots.push(refreshed);
@@ -466,6 +501,52 @@ impl PluginSandbox {
         roots.push(path);
         if roots.len() > Self::MAX_GRANTED_CWD_ROOTS {
             roots.remove(0);
+        }
+    }
+
+    /// Record a host-supplied tab cwd so reads under it pass `can_read`.
+    /// Callers must only pass paths the host itself assembled (bubble/glance
+    /// ctx) — never plugin-authored values, or the sandbox self-widens.
+    pub(super) fn grant_cwd_read_root(&self, cwd: &str) {
+        if self.unrestricted || !Path::new(cwd).is_absolute() {
+            return;
+        }
+        let mut roots = self.granted_read_roots.lock();
+        Self::push_granted_root(&mut roots, PathBuf::from(cwd));
+    }
+
+    /// Record a host-supplied tab workspace cwd: always grants reads under it,
+    /// and also grants writes when the plugin holds the persisted `project_write`
+    /// grant. Callers must only pass host-owned tab cwds, never plugin-authored values.
+    pub(in crate::js_runtime) fn grant_tab_workspace(&self, cwd: &Path) {
+        if let Some(root) = Self::tab_workspace_root(cwd) {
+            self.grant_tab_workspace_root(root);
+        }
+    }
+
+    /// The canonical directory a host-owned tab workspace path grants, or `None`
+    /// when it is relative, climbs with `..`, or is not an existing directory.
+    pub(in crate::js_runtime) fn tab_workspace_root(cwd: &Path) -> Option<PathBuf> {
+        if !cwd.is_absolute()
+            || cwd
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return None;
+        }
+        let canonical = std::fs::canonicalize(cwd).ok()?;
+        canonical.is_dir().then_some(canonical)
+    }
+
+    /// Grant a root already resolved by `tab_workspace_root`, without touching the filesystem.
+    pub(in crate::js_runtime) fn grant_tab_workspace_root(&self, canonical: PathBuf) {
+        if !self.unrestricted {
+            let mut reads = self.granted_read_roots.lock();
+            Self::push_granted_root(&mut reads, canonical.clone());
+        }
+        if self.project_write_grant_enabled {
+            let mut writes = self.granted_write_roots.lock();
+            Self::push_granted_root(&mut writes, canonical);
         }
     }
 

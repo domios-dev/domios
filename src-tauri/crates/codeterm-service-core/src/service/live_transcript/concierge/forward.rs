@@ -49,6 +49,7 @@ impl ServiceContext {
                                 action: "ignore".into(),
                                 target_tab_id: None,
                                 message: None,
+                                source_range: None,
                                 rationale:
                                     "Concierge acknowledged the range without forwarding it.".into(),
                             },
@@ -173,6 +174,7 @@ fn record(
     let forward = receipt(epoch_id, range, target_tab_id, target_title, body, None);
     let decision = Decision {
         action: "send".into(),
+        source_range: Some(range),
         target_tab_id: Some(forward.target_tab_id.clone()),
         message: Some(forward.sent_text.clone()),
         rationale: "Concierge forwarded an addressed transcript request.".into(),
@@ -228,6 +230,7 @@ pub(super) fn receipt(
         forward_id: uuid::Uuid::new_v4().to_string(),
         epoch_id,
         range,
+        source_range: range,
         at_ms: wall_now_ms(),
         target_tab_id: target_tab_id.to_owned(),
         target_title,

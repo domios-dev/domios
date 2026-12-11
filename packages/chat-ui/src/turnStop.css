@@ -1,0 +1,52 @@
+/* Why a turn stopped: a calm callout, not red prose. A tinted mark, a readable title, the next step in muted text. */
+.ct-turn-stop {
+  --stop-tone: var(--ct-yellow);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--ct-radius-md, 10px);
+  background: color-mix(in srgb, var(--stop-tone) 6%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--stop-tone) 16%, transparent);
+}
+.ct-turn-stop[data-tone="error"] { --stop-tone: var(--ct-red); }
+.ct-turn-stop__mark { flex: none; margin-top: 1px; color: color-mix(in srgb, var(--stop-tone) 80%, var(--ct-muted-fg)); }
+.ct-turn-stop__body { flex: 1; min-width: 0; }
+.ct-turn-stop__header { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ct-turn-stop__title { color: var(--ct-fg); font-size: 13px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.ct-turn-stop__count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  color: color-mix(in srgb, var(--stop-tone, var(--ct-yellow)) 85%, var(--ct-fg));
+  background: color-mix(in srgb, var(--stop-tone, var(--ct-yellow)) 14%, transparent);
+}
+.ct-turn-stop__hint { margin-top: 2px; color: var(--ct-muted-fg); font-size: 12px; line-height: 1.45; }
+.ct-turn-stop__details { margin-top: 6px; font-size: 11.5px; color: var(--ct-muted-fg); }
+.ct-turn-stop__details > summary { cursor: pointer; width: fit-content; list-style: none; }
+.ct-turn-stop__details > summary::-webkit-details-marker { display: none; }
+.ct-turn-stop__details > summary:hover { color: var(--ct-fg); }
+.ct-turn-stop__details > code { display: block; margin-top: 4px; font-family: var(--ct-font-mono); overflow-wrap: anywhere; }
+.ct-turn-stop__action { flex: none; align-self: center; }
+
+/* A Stop the person pressed: their own action, so a quiet note on their side of the chat. */
+.ct-turn-stop-owner {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  width: 100%;
+  margin-bottom: 12px;
+  color: var(--ct-muted-fg);
+  font-size: var(--ct-font-size-meta, 11px);
+  line-height: 16px;
+}

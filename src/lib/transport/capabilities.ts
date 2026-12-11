@@ -171,18 +171,21 @@ export function createCapabilitiesTransport(client: CapabilitiesClient) {
     plugin_manager_snapshot: (a) => readPluginSnapshot(client, { peerId: () => relayTarget()?.id ?? null, signal: a.signal as AbortSignal | undefined }),
     plugin_tab_menu: () => webJson("GET", "/api/plugins/tab-menu"),
     plugin_tab_menu_action: (a) => webJson("POST", "/api/plugins/tab-menu/action", a),
+    plugin_tray: (a = {}) => webJson("GET", "/api/plugins/tray", undefined, { signal: a.signal as AbortSignal | undefined }),
+    plugin_tray_action: (a) => webJson("POST", `/api/plugins/${enc(s(a, "pluginId"))}/tray/action`, {
+      actionId: s(a, "actionId"),
+      ...(a.itemId !== undefined ? { itemId: a.itemId } : {}),
+    }),
     plugin_remote_task_call: (a) => client.localJson("POST", "/api/plugins/remote-task-call", a),
     plugin_recording_suggestion: (a) => client.localJson("POST", "/api/plugins/recording-suggestion", a),
     plugin_view_call: (a) => webJson("POST", "/api/plugins/view-call", a),
-    provider_cli_status: (a) => peerScoped(a, "GET", `/api/agents/providers/${enc(s(a, "providerId"))}/cli` + (a.refresh === true ? "?refresh=true" : "")),
+    provider_cli_status: (a) => peerScoped(a, "GET", `/api/agents/providers/${enc(s(a, "providerId"))}/cli` + (a.updates === true ? "?updates=true" : a.refresh === true ? "?refresh=true" : "")),
     push_channel_roster: (a = {}) => peerScoped(a, "GET", "/api/notifications/channels"),
     read_html_preview_file: async (a) => {
       const file = await webJson<{ data: string }>("POST", `/api/tabs/${previewTab(a)}/preview/read`, { path: a.path, kind: "page", ...canvasSource(a) });
       return file.data;
     },
     read_local_preview_file: (a) => webJson("POST", `/api/tabs/${previewTab(a)}/preview/read`, { path: a.path, kind: a.kind, ...canvasSource(a) }),
-    write_local_canvas_file: (a) => webJson("POST", `/api/tabs/${previewTab(a)}/preview/canvas/write`, { path: a.path, base: a.base, document: a.document }),
-    watch_local_canvas_file: (a) => webJson("POST", `/api/tabs/${previewTab(a)}/preview/canvas/watch`, { path: a.path, watch: a.watch === true }),
     read_workspace_essence_maps: (a) => {
       const paths = Array.isArray(a.projectPaths) ? a.projectPaths : [];
       return webJson("POST", "/api/essence-maps", { path: paths });

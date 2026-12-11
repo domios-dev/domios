@@ -1,5 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
+mod shutdown_failure;
+pub use shutdown_failure::is_shutdown_failure;
+
 use super::{MultiplexerSnapshot, MultiplexerState};
 use crate::multiplexer::types::{Tab, TabAudience, TabBacking, TabType, TitleLevel, Workspace};
 
@@ -210,10 +213,13 @@ impl MultiplexerState {
                     provisioned_cwd: normalized_snapshot_cwd(p.provisioned_cwd.as_deref()),
                     session_binding_nonce: p.session_binding_nonce.clone(),
                     reported_session_binding_nonce: p.reported_session_binding_nonce.clone(),
-                    agent_state: p.agent_state.clone(),
+                    agent_state: p.agent_state.as_ref().map(|state| state.durable()),
                     turn_resume: p.turn_resume.clone(),
                     boot_stage: p.boot_stage,
-                    boot_failure_reason: p.boot_failure_reason.clone(),
+                    boot_failure_reason: p
+                        .boot_stage
+                        .filter(|stage| stage.carries_reason())
+                        .and_then(|_| p.boot_failure_reason.clone()),
                     reasoning_effort: p.reasoning_effort_identity.clone(),
                     restorable_launch: p.restorable_launch.clone(),
                     context_epochs: p.context_epoch_archives.clone(),
@@ -234,6 +240,7 @@ impl MultiplexerState {
                 report_target_tab_id: tab.and_then(|p| p.report_target_tab_id.clone()),
                 report_target_mesh_peer: tab.and_then(|p| p.report_target_mesh_peer.clone()),
                 ownership: tab.and_then(|p| p.ownership.clone()),
+                remote_origin_peer_id: tab.and_then(|p| p.remote_origin_peer_id.clone()),
                 can_spawn: tab.map(|p| p.can_spawn).unwrap_or(false),
                 depth: tab.map(|p| p.depth).unwrap_or(0),
                 chat_view: tab.map(|p| p.chat_view),
@@ -629,6 +636,7 @@ fn install_leaf(
         report_target_tab_id,
         report_target_mesh_peer,
         ownership,
+        remote_origin_peer_id,
         can_spawn,
         depth,
         chat_view,
@@ -650,6 +658,8 @@ fn install_leaf(
     else {
         return None;
     };
+    let healed = agent_identity.as_ref().map(shutdown_failure::heal);
+    let agent_identity = &healed;
 
     let restored_backing = restored_leaf_backing(
         chatbackend_plugin_id.as_deref(),
@@ -841,10 +851,15 @@ fn install_leaf(
             spawned_by_tab_id: spawned_by_tab_id.clone(),
             neighbor_authority: neighbor_authority.clone(),
             ownership: ownership.clone(),
+            remote_origin_peer_id: remote_origin_peer_id
+                .clone()
+                .or_else(|| ownership.as_ref().map(|owner| owner.peer_id.clone())),
             title_level: restored_level,
             chat_view: chat_view.unwrap_or(false),
             pending_prompt: None,
             pending_prompt_kind: None,
+            pending_prompt_text_entry: false,
+            pending_prompt_link: None,
             agent_state: None,
             turn_resume: agent_identity
                 .as_ref()
@@ -856,6 +871,7 @@ fn install_leaf(
             connected_services: vec![],
             agent_set_at: None,
             exit_suspected_at: None,
+            lost_turn: None,
             agent_booting: false,
             hidden: false,
             audience: *audience,

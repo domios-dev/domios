@@ -1,6 +1,6 @@
 import { parseProviderNotInstalled } from "./providerNotInstalled";
 
-export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation";
+export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation" | "open-terminal";
 export interface ErrorDescription {
   title: string;
   cause: string;
@@ -14,8 +14,8 @@ export interface ErrorContext { operation?: string; cwd?: string | null; provide
 const AUTHORED_CAUSE = "authored_cause";
 
 /** Marks a cause Domios wrote for the owner, so every error surface shows it as written; it travels as plain text through string-typed error channels. */
-export function authoredCause(message: string): string {
-  return JSON.stringify({ code: AUTHORED_CAUSE, message });
+export function authoredCause(message: string, raw?: string): string {
+  return JSON.stringify(raw ? { code: AUTHORED_CAUSE, message, raw } : { code: AUTHORED_CAUSE, message });
 }
 
 export function isAuthoredCause(input: unknown): boolean {
@@ -28,6 +28,11 @@ export function isMissingRuntimeConversation(input: unknown): boolean {
   const {raw, code} = unpack(input);
   // Transport errors prefix the daemon's message with the route and status, e.g. "... HTTP 409: ConversationMissing: ...".
   return code === "conversationMissing" || /(?:^|:\s)ConversationMissing:/.test(raw);
+}
+
+export function isSessionStoreUnavailable(input: unknown): boolean {
+  const { raw, code } = unpack(input);
+  return code === "session_store_unavailable" || code === "sessionStoreUnavailable" || /(?:^|:\s)Session store unavailable \(/.test(raw);
 }
 
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
@@ -76,7 +81,59 @@ function serialize(input: unknown): string {
   try { return JSON.stringify(input) ?? String(input); } catch { return String(input); }
 }
 
-function unpack(input: unknown): { raw: string; code: string; status: unknown; message: string; cause?: string; detailRaw?: string; reported?: string } {
+interface UnpackedError {
+  raw: string;
+  code: string;
+  status: unknown;
+  message: string;
+  cause?: string;
+  detailRaw?: string;
+  reported?: string;
+  tabState?: string;
+  promptQuestion?: string;
+  promptKind?: string;
+  recoveryCapability?: string;
+}
+
+const TERMINAL_PROMPT_TITLE = "Waiting for an answer in the terminal";
+const TERMINAL_AUTH_TITLE = "Sign-in needed in the terminal";
+const ALIVE_AWAITING_INSPECTION_CAUSE = "The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.";
+const GENERIC_TERMINAL_PROMPT_CAUSE = "The agent is waiting for an answer in its terminal. Open the terminal to answer it.";
+const TERMINAL_AUTH_CAUSE = "The agent is waiting for sign-in in its terminal. Open the terminal to continue.";
+const STARTUP_WAIT_KINDS = new Set(["agent_startup_failed", "worker_ack_startup_failed", "agent_startup_overdue"]);
+const STRUCTURED_PROMPT_WAIT_KINDS = new Set(["startup_awaiting_prompt", "interactive_prompt_waiting"]);
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed || undefined;
+}
+
+function classifyStartupPromptWait(unpacked: UnpackedError): { title: string; cause: string } | null {
+  const kind = unpacked.code.toLowerCase();
+  const promptKind = unpacked.promptKind?.toLowerCase();
+  if (promptKind === "rate_limit" || promptKind === "ratelimited") return null;
+  const authPrompt = kind === "startup_awaiting_auth" || promptKind === "auth" || promptKind === "waiting_on_auth";
+  const title = authPrompt ? TERMINAL_AUTH_TITLE : TERMINAL_PROMPT_TITLE;
+  const defaultPromptCause = authPrompt ? TERMINAL_AUTH_CAUSE : GENERIC_TERMINAL_PROMPT_CAUSE;
+  const aliveAwaitingInspection = unpacked.tabState?.toLowerCase() === "alive_awaiting_inspection";
+  if (authPrompt || STRUCTURED_PROMPT_WAIT_KINDS.has(kind)) {
+    return { title, cause: unpacked.promptQuestion ?? defaultPromptCause };
+  }
+  if (STARTUP_WAIT_KINDS.has(kind)) {
+    if (unpacked.promptQuestion) return { title, cause: unpacked.promptQuestion };
+    if (aliveAwaitingInspection || unpacked.recoveryCapability === "interactive_child_pty") {
+      return { title, cause: ALIVE_AWAITING_INSPECTION_CAUSE };
+    }
+    return null;
+  }
+  if (aliveAwaitingInspection) {
+    return { title, cause: unpacked.promptQuestion ?? ALIVE_AWAITING_INSPECTION_CAUSE };
+  }
+  return null;
+}
+
+function unpack(input: unknown): UnpackedError {
   const object = record(input);
   const raw = input == null ? "" : typeof input === "string" ? input : typeof object?.body === "string" ? object.body
     : input instanceof Error ? input.message : typeof object?.raw === "string" ? object.raw
@@ -87,11 +144,17 @@ function unpack(input: unknown): { raw: string; code: string; status: unknown; m
     try { parsed = record(JSON.parse(raw.slice(start))) ?? object; } catch { /* Transport messages may not be JSON. */ }
   }
   const detail = record(parsed?.error) ?? parsed;
+  const recovery = record(object?.recovery) ?? record(detail?.recovery);
   return { raw, code: String(object?.code ?? object?.kind ?? detail?.code ?? detail?.kind ?? ""), status: detail?.status ?? object?.status,
     message: typeof detail?.message === "string" ? detail.message : raw,
     cause: typeof detail?.cause === "string" ? detail.cause : undefined,
     detailRaw: typeof detail?.raw === "string" ? detail.raw : undefined,
-    reported: typeof detail?.message === "string" ? detail.message : undefined };
+    reported: typeof detail?.message === "string" ? detail.message : undefined,
+    tabState: nonEmptyString(object?.tab_state) ?? nonEmptyString(detail?.tab_state),
+    promptQuestion: nonEmptyString(object?.prompt_question) ?? nonEmptyString(detail?.prompt_question)
+      ?? nonEmptyString(object?.question) ?? nonEmptyString(detail?.question),
+    promptKind: nonEmptyString(object?.prompt_kind) ?? nonEmptyString(detail?.prompt_kind),
+    recoveryCapability: nonEmptyString(recovery?.capability) };
 }
 
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
@@ -102,6 +165,7 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
     binding_mismatch: "The conversation no longer matches this tab.",
     protocol_error: "The agent could not complete the connection.",
     conversationMissing: MISSING_CONVERSATION_TITLE,
+    session_store_unavailable: "The recorded session store for this conversation is unavailable.",
     deadline: "The agent did not respond in time.",
   };
   const summary = Object.prototype.hasOwnProperty.call(summaries, code) ? summaries[code] : "The connection to the agent could not be completed.";
@@ -112,21 +176,24 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
 }
 
 export function isPendingRuntimeDeadline(input: unknown): boolean {
-  const { raw, code } = unpack(input);
+  const unpacked = unpack(input);
+  const { raw, code } = unpacked;
   const kind = code.toLowerCase();
   if (kind === "during_turn_switch_incident" || /mid-turn model switch incident/i.test(raw) || RUNTIME_RECOVERY_REQUIRED.test(raw)) return false;
+  if (classifyStartupPromptWait(unpacked)) return false;
   if (kind) return ["runtime_deadline", "deadline", "deadline_exceeded"].includes(kind);
   if (/^(?:SpawnFailed|ProcessExited|PipeEof|PipeFailure|InvalidFrame|HookFailed|Refused|PrewriteRefused|Superseded)\b/i.test(raw.trim())) return false;
   return /\bdeadline\b|runtime did not respond in time/i.test(raw);
 }
 
 export function describeError(input: unknown, context: ErrorContext = {}): ErrorDescription {
-  const { raw, code, status, message, cause, detailRaw } = unpack(input);
+  const unpacked = unpack(input);
+  const { raw, code, status, message, cause, detailRaw } = unpacked;
   const switching = context.operation === "switching providers" || code.startsWith("provider_switch_") || /\bprovider_switch_\w+/.test(raw);
   const details = switching ? message.replace(/^Error:\s*/, "").slice(0, 2048) : raw;
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
   const kind = code.toLowerCase();
-  if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: "" };
+  if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: detailRaw ?? "" };
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
     return result("This action could not be sent yet.", "", ["retry"], true);
   }
@@ -141,7 +208,13 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     if (kind === "provider_switch_in_progress" || /\bprovider_switch_in_progress\b/.test(raw)) {
       return result("The tab is restarting or switching providers", "Wait for it to finish, then try again.", ["retry"]);
     }
-    if (/\bprovider_switch_(?:binding_refused|binding_missing|superseded)\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
+    if (kind === "provider_switch_binding_refused" || /\bprovider_switch_binding_refused\b/i.test(raw)) {
+      return result("The task binding could not be carried", "The current task attempt could not be verified for this switch. Check the details before switching again.", []);
+    }
+    if (kind === "provider_switch_binding_missing" || /\bprovider_switch_binding_missing\b/i.test(raw)) {
+      return result("The conversation binding is unavailable", "The switch requires a verified session binding. Check the details before switching again.", []);
+    }
+    if (/\bprovider_switch_superseded\b|runtime transcript binding (?:is not current|changed)/i.test(raw)) {
       return result("The conversation changed before the switch", "Reopen this dialog and try again.", ["retry"]);
     }
     if (/\bprovider_switch_(?:busy|background_work)\b/.test(raw)) {
@@ -158,6 +231,20 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     }
     if (kind === "provider_switch_unavailable" || /\bprovider_switch_unavailable\b|Provider not installed:/i.test(raw)) {
       return result(context.providerName ? `${context.providerName} isn't installed on this machine` : "The target provider is unavailable", "Install it, then switch again.", ["check-executable", "retry"]);
+    }
+    if (kind === "provider_switch_handoff_failed" || /\bprovider_switch_handoff_failed\b/.test(raw)) {
+      if (/\bsubmit_unconfirmed\b/.test(raw)) {
+        return result(
+          "Switched harness, but handoff confirmation timed out",
+          "The tab is already on the new harness and the handoff was sent — check the tab instead of switching again.",
+          [],
+        );
+      }
+      return result(
+        "Switched harness, but the handoff message was not delivered",
+        "The tab is already on the new harness — send a message in the tab to continue.",
+        [],
+      );
     }
     return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
   }
@@ -188,12 +275,15 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result(waiting ? "An unrecognized confirmation is waiting" : "Model switch did not apply",
       waiting ? "The harness is waiting on a confirmation Domios could not recognize. Review the tab's terminal." : "The harness did not confirm the model switch. Review the incident details.", []);
   }
+  const startupPrompt = classifyStartupPromptWait(unpacked);
+  if (startupPrompt) return result(startupPrompt.title, startupPrompt.cause, ["open-terminal", "retry"]);
   const known = Object.prototype.hasOwnProperty.call(knownNotices, kind) ? knownNotices[kind] : undefined;
   if (known) return result(known[0], known[1], ["retry"]);
+  if (kind === "panel_load_failed") return result("This panel could not load", "Its code did not arrive, and the browser keeps that failure until the interface reloads. The rest of Domios is still running.", []);
   if (kind === "frontend_crash") return result("The interface could not render", "The daemon and terminals may still be running. Reload the interface, or leave this location to open safely on this machine.", []);
   if (kind === "plugin_load_failed") return result("The plugin could not load", "This plugin is unavailable. Review the details, then update or reinstall it before trying again.", ["retry"]);
   if (kind === "plugin_reload_failed") return result("The plugin could not reload", "The previous version is still running. Review the details and retry after fixing the plugin.", ["retry"]);
-  if (kind === "plugin_removed") return result("This chat's plugin was removed", "Open a new session with an installed harness to continue.", []);
+  if (kind === "plugin_removed" || kind === "chat_backend_plugin_removed") return result("This chat's plugin was removed", "Open a new session with an installed harness to continue.", []);
   if (kind === "mesh_partial_failure") return result("Some mesh resources could not be refreshed", "The last known resources remain visible. Refresh the connection before acting on stale results.", ["retry"]);
   if (kind === "close_inventory_unavailable" || inferred && /close (?:inventory|status)/i.test(context.operation ?? "")) {
     return result("The close status could not be checked", "Domios could not check which resources are still open. Retry before closing the workspace or Team.", ["retry"]);
@@ -232,11 +322,21 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result("The program could not be found", "The shell or agent program is unavailable. Check that it is installed and its path is correct.", ["check-executable", "retry"]);
   }
   const runtime = inferred ? runtimeFailures.find(([pattern]) => pattern.test(raw)) : undefined;
+  if (isSessionStoreUnavailable(input)) {
+    return result(
+      "The recorded session store is unavailable",
+      "History is shown read-only. Restore the expected store location, then retry to resume this session.",
+      ["retry"],
+    );
+  }
   // The start-new-conversation action already says what to do, so no cause repeats it.
   if (isMissingRuntimeConversation(input)) return result(MISSING_CONVERSATION_TITLE, "", ["start-new-conversation"]);
   if (runtime) return result(runtime[1], runtime[2], ["retry"]);
   if (kind === "spawn_failed" || inferred && spawn) {
     return result("The tab could not start", "Domios could not start the shell or agent. Check its program and starting folder, then try again.", ["retry"]);
+  }
+  if (kind === "chat_backend_inbound_plain_text_required_before_admission" || /\bchat_backend_inbound_plain_text_required_before_admission\b/.test(raw)) {
+    return result("This harness accepts plain text only", "Remove attachments before sending, or update the harness to support attachments.", []);
   }
   return result(`Something went wrong while ${context.operation ?? "completing this operation"}`,
     "The operation could not finish. Review the details before trying again.", ["retry"]);

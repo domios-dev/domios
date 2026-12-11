@@ -20,8 +20,17 @@ pub type RouteError = (StatusCode, String);
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/teams/{team_id}/rename", post(team::rename))
+        .route("/api/teams/{team_id}/move", post(team::move_team))
         .route("/api/teams/{team_id}/close", post(team::close))
         .route("/api/teams/{team_id}/members", post(team::member))
+        .route(
+            "/api/teams/{team_id}/specializations",
+            get(team::specializations),
+        )
+        .route(
+            "/api/teams/{team_id}/roles/{role}/specialization",
+            get(team::role_specialization).post(team::revise_role_specialization),
+        )
         .route("/api/orchestration/new", post(team::pair))
         .route(
             "/api/tabs/{id}/make-orchestrator",

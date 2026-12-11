@@ -41,6 +41,31 @@ fn unattributed_close_of_team_coordinator_names_the_exact_team_close_command() {
 }
 
 #[test]
+fn refused_protected_close_leaves_the_runtime_untouched() {
+    static STOPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    fn count_stop(_: &crate::service::ServiceContext, _: &str) -> Result<(), String> {
+        STOPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    let (mut mux, general) = crate::multiplexer::state::MultiplexerState::new();
+    mux.get_tab_mut(&general).expect("initial Tab").protected = true;
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    assert!(fixture
+        .service
+        .register_host_extension(std::sync::Arc::new(super::RuntimeStopOverride(count_stop)))
+        .is_ok());
+
+    let error = fixture
+        .service
+        .close_tab(&general)
+        .expect_err("a protected Tab cannot close");
+
+    assert_eq!(error, "Cannot close protected Tab");
+    assert_eq!(STOPS.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert!(fixture.service.mux.read().get_tab(&general).is_some());
+}
+
+#[test]
 fn orchestrator_is_coordinator() {
     assert!(is_coordinator(
         Some(AgentRole::Manager),

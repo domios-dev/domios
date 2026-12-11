@@ -1,11 +1,12 @@
 import type { Tab, TabAgentState, TabStatus } from "./types";
 import type { BackgroundProcessEntry } from "./backgroundProcesses";
 import { groupBackgroundProcesses } from "./backgroundProcessGroups";
-import { runtimeResponseDeadlinePending } from "./agentRuntimeState";
+import { effectiveRestoreState, runtimeResponseDeadlinePending } from "./agentRuntimeState";
 import { providerErrorReason } from "./providerSignals";
 import { shellStateLabel } from "./shellCommandState";
-import { tabFailure, tabLaunched, tabSessionBound, type TabFailure } from "./tabFailure";
+import { activeBootFailureReason, tabFailure, tabLaunched, tabSessionBound, type TabFailure } from "./tabFailure";
 import { liveRuntimePrompt } from "./promptAnswers";
+import { getAgentDescriptor } from "./agentDescriptorCache";
 
 export function runtimeBackgroundProcesses(
   tab: TabActivityInput | null | undefined,
@@ -149,6 +150,12 @@ export function hasExitedChatRecipient(tab: TabActivityInput | null | undefined)
   return Boolean(tab?.exited_chat_recipient) && !tab?.agent_type;
 }
 
+/** The session whose transcript the chat shows: the bound one, else the exited one awaiting Resume. */
+export function chatSessionId(tab: TabActivityInput | null | undefined): string | null {
+  const exited = hasExitedChatRecipient(tab) && !tab?.agent_booting ? tab?.exited_chat_recipient?.session_id : null;
+  return tab?.agent_session_id ?? exited ?? null;
+}
+
 function boundSessionRetiresShellStartup(tab: TabActivityInput | null | undefined): boolean {
   return tab?.agent_booting === false
     && Boolean(tab.agent_session_id?.trim())
@@ -186,7 +193,8 @@ export function tabActivity(tab: TabActivityInput | null | undefined, status?: T
   const runtimeFailed = tab?.backing?.kind === "chat_backend"
     && (tab.agent_runtime_state?.state === "degraded"
       || (tab.agent_runtime_state?.state === "unloaded" && Boolean(tab.agent_runtime_state.reason)))
-    && !runtimeResponseDeadlinePending(tab.agent_runtime_state, tab.boot_failure_reason);
+    && !runtimeResponseDeadlinePending(tab.agent_runtime_state, activeBootFailureReason(tab))
+    && effectiveRestoreState(tab.agent_runtime_state)?.kind !== "recovering";
   const authoritativeStatus = orphanedPermission && status === "Waiting"
     ? tab?.agent_runtime_state?.active_turn_started_at_ms != null ? "Working" : "Idle"
     : status ?? "Idle";
@@ -198,8 +206,10 @@ export function tabActivity(tab: TabActivityInput | null | undefined, status?: T
   else if (utility && shell) kind = shell.activity === "running" ? "working" : "idle";
   else if (sessionBound && authoritativeStatus === "Working") kind = "working";
   else kind = "idle";
+  const descriptor = getAgentDescriptor(tab?.agent_type);
   const failure = kind === "failed" ? tabFailure({ status, bootStage: tab?.boot_stage, runtime: tab?.agent_runtime_state,
-    launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend" }) : undefined;
+    launched: tabLaunched(tab), chatBacked: tab?.backing?.kind === "chat_backend",
+    runtimeDeclared: descriptor ? Boolean(descriptor.agent_runtime) : undefined }) : undefined;
   const background = liveBackgroundCounts(tab, sessionBound);
   const quiet = kind === "idle" && live?.state === "quiet";
   const state = quiet ? "quiet" : kind === "working" ? "working" : kind === "waiting-on-user" ? "question" : "idle";

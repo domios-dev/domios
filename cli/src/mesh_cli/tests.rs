@@ -216,19 +216,17 @@ fn remote_worker_record_body_skips_without_report_target_or_tab() {
 }
 
 #[test]
-fn check_maps_to_get_check() {
-    let (m, p, b) = cli_command_to_api(&update_cmd(None, None));
-    assert_eq!(m, "GET");
-    assert_eq!(p, "/api/update/check");
-    assert!(b.is_none());
-}
-
-#[test]
-fn check_force_maps_to_query_param() {
-    let (m, p, _) =
-        cli_command_to_api(&update_cmd(Some(UpdateAction::Check { force: true }), None));
-    assert_eq!(m, "GET");
-    assert_eq!(p, "/api/update/check?force=true");
+fn every_typed_check_bypasses_the_peer_cache() {
+    for action in [
+        None,
+        Some(UpdateAction::Check { force: false }),
+        Some(UpdateAction::Check { force: true }),
+    ] {
+        let (m, p, b) = cli_command_to_api(&update_cmd(action, None));
+        assert_eq!(m, "GET");
+        assert_eq!(p, "/api/update/check?force=true");
+        assert!(b.is_none());
+    }
 }
 
 #[test]
@@ -316,10 +314,10 @@ fn role_inspection_is_refused_over_mesh_for_every_subcommand() {
 }
 
 #[test]
-fn capabilities_is_not_misrouted_to_identify() {
-    let (m, reason, b) = cli_command_to_api(&Commands::Capabilities);
+fn capabilities_uses_socket_rpc_not_identify() {
+    assert!(super::is_socket_relayed(&Commands::Capabilities));
+    let (m, _, b) = cli_command_to_api(&Commands::Capabilities);
     assert_eq!(m, super::api_map::UNSUPPORTED_OVER_MESH);
-    assert!(reason.contains("socket-only"), "reason: {reason}");
     assert!(b.is_none());
 }
 

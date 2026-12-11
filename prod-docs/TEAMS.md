@@ -81,7 +81,20 @@ Sync changes only instructions, atomically saves them and then refreshes the cac
 
 - **Managers** are started by the Orchestrator with `domios agent spawn --role <name>`: built-in or custom, one live instance per name per Team (a second is refused with `team_role_already_live`). A manager is a Team member parented to the Orchestrator and never takes a task binding.
 - **Workers** are dispatched with `domios plan task dispatch <plan> <task> --role <name>`. Team-registered Workers and builtin worker, qa, reviewer and release_manager are accepted. Manager and unknown names refuse before spawning. Without `--role` dispatch uses `worker` only when the Team lists it.
+- **Sleeping idle Workers**: while a finished idle Worker waits for a later merge or QA wave, the Orchestrator puts it to sleep with `domios agent sleep --tab <id>` to free its live process and fold it into the Team Workers' collapsed `Sleeping` area while preserving its session history, lane, and bindings. Opening the tab or sending to it with `domios send` wakes it automatically into the same session if QA bounces a defect; once merged and verified, close the Worker permanently.
 - **Authority** follows the built-in manager names only: `orchestrator`, `planner`, `cartographer` and `curator` of kind manager keep their Domios duties. A custom manager has none: it cannot spawn, approve or edit plans, accept or release tasks, or staff the Team. It advises, does what the Orchestrator asks, and asks the Orchestrator for anything else. Package text never grants authority.
+
+## Move a Team
+
+To relocate an existing Team into another workspace without splitting its tabs, card, plan binding, or crons:
+
+```
+domios team move <team-id> <workspace-id>
+```
+
+- Moves every member tab of the Team (including sleeping Workers and utility tabs), updates the Team record and sidebar card, updates bound plan project paths and task lane workspace references, and retargets the Team's cron and Curator jobs (`workspace_id` and `cwd`) to the destination workspace.
+- Callable by the local owner, the General Agent, or the Team's own Orchestrator/Planner Manager; destination must be a non-protected project workspace (not General).
+- `domios workspace move-tab` refuses to move the last remaining member tab of a Team out of its workspace and directs the caller to `domios team move <team-id> <workspace-id>` so a Team is never left split.
 
 ## Peer Mains
 
@@ -119,9 +132,50 @@ Coordinators bake a Team whose way of working should be reused. Distil only what
    The result holds the exact `team.yaml`, the Includes list (each item has an opt-out id) and the scrub report. Show the owner the YAML and the report; secrets appear only as names.
 4. Save or export: repeat without `--dry-run`, adding `--opt-out <id>` per item the owner leaves out, `--license <spdx>` when the owner names one, and `--save` to put it in My templates. `--format yaml` (default) writes one file; a PNG icon or other binary files need `--format team` (ZIP) or `--format folder`.
 
-The bake writes the `roles` map with `kind` first in each role and keeps each role's full instructions, models (a role without a model stays without one), effort and start, the runbook inside the orchestrator's instructions, the Team's knowledge files, seeded memory, plan skills and Blueprints. When the Team was started from a template, `derived_from` records that template's name and version.
+The bake writes the `roles` map with `kind` first in each role and keeps each role's full instructions, models (a role without a model stays without one), effort and start, the runbook inside the orchestrator's instructions, the Team's knowledge files, seeded memory, plan skills, Blueprints and bundled Team Apps (`x-domios.apps`). When the Team was started from a template, `derived_from` records that template's name and version.
 
 **The scrub report** says what left the package: machine names (placements become needs), personal and workspace paths (rewritten to the literal `{workspace}`), secret values (the name stays and becomes a secret ask), and chats/history. Prose, authors and the license are kept as written. Nothing is interpolated: `{workspace}` and `[secret NAME]` are plain text.
+
+## Bundle a Workspace App with a Team
+
+To ship an interactive UI or dashboard inside a Team template:
+
+1. **Build and save a Team-scoped app** attached to the Team before baking:
+   ```
+   domios app open --dir ./app --scope team --team <team-id> --save --slug <slug> \
+     --title "<title>" --icon <icon> --description "<description>"
+   ```
+   If the app needs local server logic, declare a managed backend (`--backend-cmd node --backend-arg server.mjs --backend-mount /api --backend-health /api/health`) instead of spawning a separate shell.
+2. **Keep the app portable and themed:** call relative `./api/...` URLs from the UI (never `http://127.0.0.1:<port>` or absolute `/api/...`), bind the backend strictly to `127.0.0.1` using `DOMIOS_APP_PORT` or `PORT`, and style with live `--ct-*` CSS theme tokens injected by Domios.
+3. **Bake the Team** with `domios team distill` (use `--format team` or `--format folder` when the app includes binary assets or multi-file bundles). Domios embeds `x-domios.apps`, writes app files under `apps/<slug>/...` in standard `files:`, automatically strips `node_modules`, `.venv`, and build caches while preserving manifests/lockfiles, and adds an automatic `npm ci --omit=dev` / `npm install --omit=dev` setup step when `node_modules` is stripped from a managed-backend Node app.
+4. **Start & consent:** on Team start, Domios previews bundled apps, backends, and setup commands for owner consent, registers opted-in apps in the Workspace Apps catalog (`scope: team`, `bundled_by_team`) instead of copying app files into `teams/<id>/knowledge/`, and protects them from standalone deletion (`403 app_bundled_with_team`).
+
+See `domios docs WORKSPACE-APPS` for the full app CLI, bridge, and Managed Backend contract, and TEAM-FORMAT (linked above) for the `x-domios.apps` package schema.
+
+## Harness specializations
+
+A Team role (such as `orchestrator` or a specialist Worker) can bind a declarative harness specialization from Rotterdom's bundled profiles (`bundled`), another installed plugin (`plugin:<plugin-id>`), or a Team-authored definition (`team`) persisted in the Team's `roles.json` and preserved across `domios team distill`, `export`, and `import`.
+
+1. **Inspect available profiles and Team bindings:**
+   ```
+   domios plugin rotterdom profile list
+   domios plugin rotterdom profile show <profile>
+   domios team show <team-id>
+   domios team specialization show <team-id> --role orchestrator
+   ```
+   `domios team show` surfaces which plugin or Team specialization manages the Team (`source`, `profile`, `revision`, and `summary`).
+2. **Author or revise a Team role specialization:**
+   Write a JSON or YAML specialization profile (`id`, `harness`, optional `displayName`, `summary`, `basePrompt`, `promptMode: normal|full_custom`, `context` with `mode: compact|limited` and optional `compactInstructions`, and `tools` with `policy: default|exclusive`, `allow`, and `deny`) and apply it with monotonic revision auditing:
+   ```
+   domios team specialization revise <team-id> --role orchestrator --harness rotterdom --profile <profile-id> --source team --profile-file <path> --reason "<why>"
+   ```
+   Use `--expected-revision <n>` to guard against concurrent edits, or omit `--profile-file` when binding `--source bundled` or `--source plugin:<plugin-id>`. Revisions require local owner or same-Team manager authority, never broaden host or plugin grants, and take effect on the next fresh session.
+3. **Spawn a specialized Rotterdom lead or Worker:**
+   ```
+   domios agent spawn rotterdom --role orchestrator --workspace <workspace-id> --description "<activity>"
+   domios agent spawn rotterdom --role worker --parent-tab <parent-tab-id> --preset <profile-id> --description "<activity>"
+   ```
+   With `tools.policy: "exclusive"`, only the listed built-in, Domios, `plugin:<id>:<verb>`, `blueprint:<ref>`, or `mcp:<name>` tools are offered (`deny` always wins). A specialized Team lead can spawn helpers through `agent_spawn` when its `exclusive` allowlist permits it and its Domios role allows spawning. Unknown profiles or ungranted plugins fail closed.
 
 ## Move templates
 
@@ -132,4 +186,4 @@ The bake writes the `roles` map with `kind` first in each role and keeps each ro
 
 Operations a build does not provide yet answer `template_unavailable` and change nothing.
 
-<!-- revision: 14 -->
+<!-- revision: 19 -->

@@ -27,6 +27,54 @@ pub(super) fn run_after_user_carry(service: &ServiceContext, head: &UserSendReco
     }
 }
 
+#[cfg(test)]
+pub(crate) type BeforeDeferredModelRecord = Arc<dyn Fn(&ServiceContext, &str, &str) + Send + Sync>;
+
+#[cfg(test)]
+static BEFORE_DEFERRED_MODEL_RECORD: std::sync::OnceLock<
+    Mutex<std::collections::HashMap<String, BeforeDeferredModelRecord>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+pub(crate) struct DeferredModelRecordBoundary(String);
+
+#[cfg(test)]
+impl DeferredModelRecordBoundary {
+    pub fn install(tab_id: &str, hook: BeforeDeferredModelRecord) -> Self {
+        BEFORE_DEFERRED_MODEL_RECORD
+            .get_or_init(Default::default)
+            .lock()
+            .insert(tab_id.to_string(), hook);
+        Self(tab_id.to_string())
+    }
+}
+
+#[cfg(test)]
+impl Drop for DeferredModelRecordBoundary {
+    fn drop(&mut self) {
+        BEFORE_DEFERRED_MODEL_RECORD
+            .get_or_init(Default::default)
+            .lock()
+            .remove(&self.0);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn run_before_deferred_model_record(
+    service: &ServiceContext,
+    tab_id: &str,
+    send_id: &str,
+) {
+    let hook = BEFORE_DEFERRED_MODEL_RECORD
+        .get_or_init(Default::default)
+        .lock()
+        .get(tab_id)
+        .cloned();
+    if let Some(hook) = hook {
+        hook(service, tab_id, send_id);
+    }
+}
+
 pub fn note_dispatched_for_test(service: &ServiceContext, tab: &str) {
     let authority = service.user_send_authority(tab).unwrap();
     assert!(service.note_user_launch_dispatched(&authority));
@@ -294,6 +342,9 @@ pub fn await_owner_idle(fixture: &ServiceFixture, tab_id: &str) {
         .pending_delivery_payloads
         .user_sends
         .tab(tab_id);
+    let requested_dispatch = owner.dispatch_generation.load(Ordering::Acquire);
+    let caught_up =
+        || owner.drained_dispatch_generation.load(Ordering::Acquire) >= requested_dispatch;
     let (idle_tx, idle_rx) = mpsc::sync_channel(1);
     let callback_tx = idle_tx.clone();
     let _boundary = OwnerIdleBoundary::install(
@@ -304,7 +355,7 @@ pub fn await_owner_idle(fixture: &ServiceFixture, tab_id: &str) {
     );
     if !owner.running.load(Ordering::Acquire)
         && (owner.revoked.load(Ordering::Acquire)
-            || owner.waiting_for_dispatch.load(Ordering::Acquire))
+            || owner.waiting_for_dispatch.load(Ordering::Acquire) && caught_up())
     {
         fixture
             .service
@@ -319,7 +370,9 @@ pub fn await_owner_idle(fixture: &ServiceFixture, tab_id: &str) {
         idle_rx
             .recv_timeout(TEST_DEADLINE)
             .expect("user owner reaches its idle boundary");
-        if !owner.running.load(Ordering::Acquire) {
+        if !owner.running.load(Ordering::Acquire)
+            && (owner.revoked.load(Ordering::Acquire) || caught_up())
+        {
             fixture
                 .service
                 .ready_user_send_tasks

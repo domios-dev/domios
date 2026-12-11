@@ -5,7 +5,9 @@ mod chat_wallpaper;
 mod digests;
 mod theme_palette;
 
-pub use appearance::{AppearanceLook, AppearanceProposal, AppearanceState, AppearanceTuning};
+pub use appearance::{
+    AppearanceActor, AppearanceLook, AppearanceProposal, AppearanceState, AppearanceTuning,
+};
 pub use chat_background::{ChatBackground, ChatGradient, ChatGradientKind, ChatIcon, ChatPattern};
 pub use chat_wallpaper::{
     wallpaper_asset_format, ChatWallpaper, WallpaperFill, WallpaperFillMode, WallpaperFillPreset,
@@ -23,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use codeterm_notify_types::{NotifyDestination, NotifyLevel};
 
+pub use super::apps::AppsConfig;
 pub use super::dream_hygiene::DreamHygieneConfig;
 pub use super::model_defaults::ModelDefaultsConfig;
 pub use super::neighbors::NeighborsConfig;
@@ -106,6 +109,11 @@ pub struct AppConfig {
     pub kpi: KpiConfig,
     #[serde(default)]
     pub model_defaults: ModelDefaultsConfig,
+    #[serde(default)]
+    #[ts(skip)]
+    pub apps: AppsConfig,
+    #[serde(default = "default_true")]
+    pub prompt_suggestions_enabled: bool,
 }
 
 impl Default for AppConfig {
@@ -145,6 +153,8 @@ impl Default for AppConfig {
             runaway: RunawayConfig::default(),
             kpi: KpiConfig::default(),
             model_defaults: ModelDefaultsConfig::default(),
+            apps: AppsConfig::default(),
+            prompt_suggestions_enabled: true,
         }
     }
 }
@@ -203,6 +213,10 @@ pub struct ProviderConfig {
     /// Default: None → false (disabled). Only meaningful for providers that
     /// declare a `usage_parser()`; ignored otherwise.
     pub usage_tracking_enabled: Option<bool>,
+    /// Recorded per-provider store root overrides (e.g. XDG_DATA_HOME, XDG_CONFIG_HOME).
+    /// Explicit overrides live only in Domios config, never inherited ad hoc from shell env.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub store_overrides: BTreeMap<String, String>,
     /// Free-form per-provider settings the schema can declare without
     /// requiring a Rust struct field. Pluggable.
     #[serde(flatten)]
@@ -595,6 +609,7 @@ pub struct GeneralAgentConfig {
     pub capability_hints: bool,
     pub enabled: bool,
     pub agent_provider: String,
+    pub launch_profile: Option<String>,
     pub model: Option<String>,
     pub reasoning_effort: Option<String>,
     pub auto_restart: bool,
@@ -603,6 +618,8 @@ pub struct GeneralAgentConfig {
     /// False until the user confirms a provider on the first-run picker.
     #[serde(default = "default_first_run_complete_for_deserialize")]
     pub first_run_complete: bool,
+    /// The General agent's name, shown as its tab title. Blank falls back to "Domios".
+    pub name: String,
 }
 
 fn default_first_run_complete_for_deserialize() -> bool {
@@ -615,12 +632,14 @@ impl Default for GeneralAgentConfig {
             capability_hints: true,
             enabled: true,
             agent_provider: "claude".to_string(),
+            launch_profile: None,
             model: None,
             reasoning_effort: None,
             auto_restart: true,
             max_restart_attempts: 5,
             restart_delay_s: 5,
             first_run_complete: false,
+            name: "Domios".to_string(),
         }
     }
 }

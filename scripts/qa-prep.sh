@@ -96,6 +96,7 @@ run_stages() {
   fi
 
   "$REPO/node_modules/.bin/vite" build || fail_stage "dist"
+  node "$REPO/scripts/build-core-apps.mjs" || fail_stage "core-apps"
   ct_write_provenance "web-dist" "dev" "$(ct_host_triple)" "" "" \
     "dist/index.html" "dist/.codeterm-provenance.json"
   echo "[qa-prep] dist: ok ($(du -sh "$REPO/dist" 2>/dev/null | cut -f1))"

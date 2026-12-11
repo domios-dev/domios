@@ -366,6 +366,8 @@ mod windows {
         )
     }
 
+    /// The image name keeps the spelling the host was launched with, which is an 8.3
+    /// short path under a short-named profile, so it is resolved like `expected`.
     fn query_executable_path(handle: HANDLE, pid: u32) -> Result<PathBuf, String> {
         let mut path = vec![0u16; 32_768];
         let mut len = path.len() as u32;
@@ -375,7 +377,8 @@ mod windows {
             )));
         }
         path.truncate(len as usize);
-        Ok(PathBuf::from(String::from_utf16_lossy(&path)))
+        let image = PathBuf::from(String::from_utf16_lossy(&path));
+        Ok(std::fs::canonicalize(&image).unwrap_or(image))
     }
 
     #[cfg(test)]

@@ -416,17 +416,17 @@ function activityLabel(tool) {
 }
 
 // plugins/provider-shared/runPromptStep.ts
-function bytes(text7) {
+function bytes(text8) {
   let count2 = 0;
-  for (const point of text7) {
+  for (const point of text8) {
     const code = point.codePointAt(0);
     count2 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
   }
   return count2;
 }
-function bounded(text7) {
-  if (bytes(JSON.stringify(text7)) <= 60 * 1024) return text7;
-  let points = Array.from(text7);
+function bounded(text8) {
+  if (bytes(JSON.stringify(text8)) <= 60 * 1024) return text8;
+  let points = Array.from(text8);
   while (bytes(JSON.stringify(points.join("") + "\n[truncated]")) > 60 * 1024) points = points.slice(0, Math.floor(points.length * 0.9));
   return points.join("") + "\n[truncated]";
 }
@@ -788,8 +788,8 @@ function* rolloutCarriesMarker(path, id, marker) {
     if (payload.role !== "developer" && payload.role !== "user") continue;
     const content = Array.isArray(payload.content) ? payload.content : [];
     for (let j = 0; j < content.length; j++) {
-      const text7 = content[j] && content[j].text;
-      if (typeof text7 === "string" && text7.indexOf(marker) !== -1) return true;
+      const text8 = content[j] && content[j].text;
+      if (typeof text8 === "string" && text8.indexOf(marker) !== -1) return true;
     }
   }
   return false;
@@ -1198,8 +1198,8 @@ function cloudExports(hostRef) {
       if (discovery.availability.status === "unavailable") throw new Error(discovery.availability.reason);
       return yield* get().openSession(ctx);
     },
-    sendMessage: function* (session, text7) {
-      return yield* get().sendMessage(session, text7);
+    sendMessage: function* (session, text8) {
+      return yield* get().sendMessage(session, text8);
     },
     poll: function* (session, cursor) {
       return yield* get().poll(session, cursor);
@@ -1209,6 +1209,25 @@ function cloudExports(hostRef) {
       return yield* get().viewCall(method, args, context);
     }
   };
+}
+
+// plugins/provider-shared/textCut.ts
+var isHigh = (unit) => unit >= 55296 && unit <= 56319;
+var isLow = (unit) => unit >= 56320 && unit <= 57343;
+function headUnits(text8, units) {
+  if (units >= text8.length) return text8;
+  const end = Math.max(0, units);
+  return end > 0 && isHigh(text8.charCodeAt(end - 1)) && isLow(text8.charCodeAt(end)) ? text8.slice(0, end - 1) : text8.slice(0, end);
+}
+function clipCodePoints(text8, limit, marker = "\u2026") {
+  if (text8.length <= limit) return text8;
+  let kept = 0;
+  let count2 = 0;
+  for (const point of text8) {
+    if (++count2 > limit) break;
+    if (count2 <= limit - [...marker].length) kept += point.length;
+  }
+  return count2 > limit ? text8.slice(0, kept) + marker : text8;
 }
 
 // plugins/provider-codex/src/agentTask.ts
@@ -1232,13 +1251,13 @@ function readUsage(value) {
     };
   }
 }
-function taskOutput(text7, threadId, usage3) {
+function taskOutput(text8, threadId, usage3) {
   try {
-    const parsed = JSON.parse(text7);
+    const parsed = JSON.parse(text8);
     if (parsed !== null && typeof parsed === "object") return parsed;
   } catch {
   }
-  return { text: text7, threadId, ...usage3 && { usage: usage3 } };
+  return { text: text8, threadId, ...usage3 && { usage: usage3 } };
 }
 function readResult(result, maxTokens) {
   if (/^codex timed out after \d+ms$/.test(result.error ?? "")) {
@@ -1246,10 +1265,10 @@ function readResult(result, maxTokens) {
   }
   if (result.truncated || result.outputTooLarge) return failed("Codex task transcript exceeded the capture limit");
   if (result.done !== true || result.code !== 0 || result.error) {
-    return failed(result.error?.slice(0, 512) ?? "Codex task process failed");
+    return failed(result.error != null ? headUnits(result.error, 512) : "Codex task process failed");
   }
   let threadId;
-  let text7;
+  let text8;
   let completed = false;
   let usage3;
   for (const line of (result.stdout ?? "").split("\n")) {
@@ -1269,14 +1288,14 @@ function readResult(result, maxTokens) {
         return failed("Codex task turn failed");
       case "item.completed":
         if (event.item?.type === "agent_message" && typeof event.item.text === "string") {
-          text7 = event.item.text;
+          text8 = event.item.text;
         }
         break;
     }
   }
-  if (!threadId || !completed || !text7?.trim()) return failed("Codex task completed without a final answer");
+  if (!threadId || !completed || !text8?.trim()) return failed("Codex task completed without a final answer");
   if (usage3 && usage3.input_tokens + usage3.output_tokens > maxTokens) return failed("Codex task token budget exceeded");
-  const output = taskOutput(text7, threadId, usage3);
+  const output = taskOutput(text8, threadId, usage3);
   if (JSON.stringify(output).length * 3 > 65e3) return failed("Codex task result exceeds the output limit");
   return { status: "done", output };
 }
@@ -1340,7 +1359,7 @@ ${input.input}` : input.task,
       if (run.job) yield* ioValue({ op: "execClose", job: run.job });
       return interrupted;
     }
-    if (!jobId) return failed(error?.slice(0, 512) ?? "Codex task could not start");
+    if (!jobId) return failed(error != null ? headUnits(error, 512) : "Codex task could not start");
     const result = yield* ioValue({ op: "awaitJob", job: jobId });
     return stopped(run) ?? readResult(result, input.maxTokens);
   } catch {
@@ -1379,7 +1398,7 @@ function boundedString(value) {
   );
   const bytes2 = utf8Bytes2(scrubbed);
   if (bytes2 <= STRING_BYTES) return scrubbed;
-  return `${scrubbed.slice(0, 2048)}
+  return `${headUnits(scrubbed, 2048)}
 [content truncated: ${bytes2} bytes total]`;
 }
 function sanitizeHistory(value) {
@@ -1477,8 +1496,8 @@ var serverRequestMethods = [
 // plugins/provider-codex/src/fileDiffs.ts
 var LINE_MARKERS = " +-\\";
 var HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-function splitLines(text7) {
-  const lines = text7.split("\n");
+function splitLines(text8) {
+  const lines = text8.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
 }
@@ -1651,6 +1670,72 @@ function reconcileHistoryQuestions(threadId, raw, previous) {
   return previous.map((question) => answer.itemId === question.itemId && answersMatch(question.questions, answer.answers) ? { ...question, resolved: true } : question);
 }
 
+// plugins/provider-codex/src/actionTitle.ts
+var MAX_TITLE_CHARS = 48;
+function clip2(value) {
+  const compact2 = value.replace(/\s+/g, " ").trim();
+  if (compact2.length <= MAX_TITLE_CHARS) return compact2;
+  return headUnits(compact2, MAX_TITLE_CHARS - 3).trimEnd() + "...";
+}
+function text3(value) {
+  return typeof value === "string" ? value : "";
+}
+function baseName(path) {
+  const trimmed = path.replace(/[\\/]+$/, "");
+  return trimmed.split(/[\\/]/).pop() || trimmed;
+}
+function commandHead(command) {
+  const tokens2 = command.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  const width = tokens2.length > 1 && tokens2[1].charAt(0) !== "-" && tokens2[1].charAt(0) !== '"' ? 2 : 1;
+  return tokens2.slice(0, width).join(" ");
+}
+function actionTitle(fields) {
+  const summary = text3(fields.tool_summary);
+  const detail = text3(fields.tool_detail);
+  if (fields.tool_kind === "command") {
+    const more = /\(\+(\d+) more\)$/.exec(summary);
+    return clip2(commandHead(detail || summary) + (more ? ` +${more[1]}` : ""));
+  }
+  if (fields.tool_kind === "read" && summary) return clip2(`Read ${baseName(summary)}`);
+  if (fields.tool_kind === "edit") {
+    const edits = Array.isArray(fields.tool_edits) ? fields.tool_edits : [];
+    const paths = edits.map((edit) => text3(edit && edit.path)).filter((path, index, all) => path && all.indexOf(path) === index);
+    if (paths.length > 0) return clip2(`Patched ${baseName(paths[0])}` + (paths.length > 1 ? ` +${paths.length - 1}` : ""));
+  }
+  return clip2(summary || "Tool activity");
+}
+
+// plugins/provider-codex/src/commandActions.ts
+function text4(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+function unique(values) {
+  return values.filter((value, index) => value && values.indexOf(value) === index);
+}
+function parsedCommandFields(raw) {
+  if (!Array.isArray(raw) || raw.length === 0) return {};
+  const actions = raw.map((entry) => entry && typeof entry === "object" && !Array.isArray(entry) ? entry : {});
+  if (actions.every((action) => action.type === "read")) {
+    const paths = unique(actions.map((action) => text4(action.path) || text4(action.name)));
+    if (paths.length === 0) return {};
+    const names = unique(actions.map((action) => text4(action.name) || baseName(text4(action.path))));
+    const summary = paths[0] + (paths.length > 1 ? ` +${paths.length - 1}` : "");
+    return {
+      toolKind: "read",
+      toolSummary: summary,
+      toolDetail: paths.join("\n"),
+      toolTitle: actionTitle({ tool_kind: "read", tool_summary: names[0] }) + (names.length > 1 ? ` +${names.length - 1}` : "")
+    };
+  }
+  if (actions.every((action) => action.type === "search" || action.type === "listFiles")) {
+    const subjects = unique(actions.map((action) => text4(action.query) || text4(action.path)));
+    const summary = subjects.length ? subjects[0] + (subjects.length > 1 ? ` +${subjects.length - 1}` : "") : "";
+    if (!summary) return { toolKind: "search" };
+    return { toolKind: "search", toolSummary: summary, toolTitle: actionTitle({ tool_kind: "search", tool_summary: `Search ${summary}` }) };
+  }
+  return {};
+}
+
 // plugins/provider-codex/src/runtimeMessages.ts
 function json(value) {
   return JSON.parse(JSON.stringify(value));
@@ -1730,6 +1815,7 @@ function runtimeItem(raw, seq, previous) {
       else if (previous?.toolResult !== void 0) row3.toolResult = previous.toolResult;
       if (typeof item.exitCode === "number") row3.toolExitCode = item.exitCode;
       if (item.status === "interrupted") row3.toolInterrupted = true;
+      Object.assign(row3, parsedCommandFields(item.commandActions));
       break;
     case "fileChange": {
       const diffs = runtimeFileDiffs(item.changes);
@@ -1836,41 +1922,6 @@ function runtimeItems(raw, seq) {
   return row3 ? [row3] : [];
 }
 
-// plugins/provider-codex/src/actionTitle.ts
-var MAX_TITLE_CHARS = 48;
-function clip2(value) {
-  const compact2 = value.replace(/\s+/g, " ").trim();
-  if (compact2.length <= MAX_TITLE_CHARS) return compact2;
-  return compact2.substring(0, MAX_TITLE_CHARS - 3).trimEnd() + "...";
-}
-function text3(value) {
-  return typeof value === "string" ? value : "";
-}
-function baseName(path) {
-  const trimmed = path.replace(/[\\/]+$/, "");
-  return trimmed.split(/[\\/]/).pop() || trimmed;
-}
-function commandHead(command) {
-  const tokens2 = command.replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-  const width = tokens2.length > 1 && tokens2[1].charAt(0) !== "-" && tokens2[1].charAt(0) !== '"' ? 2 : 1;
-  return tokens2.slice(0, width).join(" ");
-}
-function actionTitle(fields) {
-  const summary = text3(fields.tool_summary);
-  const detail = text3(fields.tool_detail);
-  if (fields.tool_kind === "command") {
-    const more = /\(\+(\d+) more\)$/.exec(summary);
-    return clip2(commandHead(detail || summary) + (more ? ` +${more[1]}` : ""));
-  }
-  if (fields.tool_kind === "read" && summary) return clip2(`Read ${baseName(summary)}`);
-  if (fields.tool_kind === "edit") {
-    const edits = Array.isArray(fields.tool_edits) ? fields.tool_edits : [];
-    const paths = edits.map((edit) => text3(edit && edit.path)).filter((path, index, all) => path && all.indexOf(path) === index);
-    if (paths.length > 0) return clip2(`Patched ${baseName(paths[0])}` + (paths.length > 1 ? ` +${paths.length - 1}` : ""));
-  }
-  return clip2(summary || "Tool activity");
-}
-
 // plugins/provider-codex/src/agentActivity.ts
 var AGENT_STATES = {
   started: "started",
@@ -1883,7 +1934,7 @@ var AGENT_STATES = {
   shutdown: "closed",
   closed: "closed"
 };
-function text4(value) {
+function text5(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 function record3(value) {
@@ -1896,7 +1947,7 @@ function row2(uuid, blocks, ts, timestamp2) {
 function agentBlock(fields, summary, turnId) {
   const input = {};
   for (const key in fields) if (fields[key]) input[key] = fields[key];
-  const flowId = text4(turnId);
+  const flowId = text5(turnId);
   return { kind: "tool_use", data: {
     name: "agent_activity",
     input,
@@ -1908,7 +1959,7 @@ function agentBlock(fields, summary, turnId) {
 }
 function thoughtRow(id, summaries, ts, timestamp2) {
   const blocks = summaries.filter((summary) => typeof summary === "string" && summary.trim() !== "").map((summary) => ({ kind: "thinking", data: { text: summary } }));
-  return row2(text4(id) ? `reasoning-${text4(id)}` : "", blocks, ts, timestamp2);
+  return row2(text5(id) ? `reasoning-${text5(id)}` : "", blocks, ts, timestamp2);
 }
 function reasoningItemRow(item, ts, timestamp2) {
   return thoughtRow(item.id, Array.isArray(item.summary_text) ? item.summary_text : [], ts, timestamp2);
@@ -1922,12 +1973,12 @@ function reasoningResponseRow(payload, ts, timestamp2) {
   return thoughtRow(payload.id, summaries, ts, timestamp2);
 }
 function subAgentRow(item, id, turnId, ts, timestamp2) {
-  const agentId = text4(item.agent_thread_id);
-  const agentPath = text4(item.agent_path);
+  const agentId = text5(item.agent_thread_id);
+  const agentPath = text5(item.agent_path);
   if (!agentId && !agentPath) return null;
-  const state = AGENT_STATES[text4(item.kind)] ?? "unknown";
+  const state = AGENT_STATES[text5(item.kind)] ?? "unknown";
   const block = agentBlock({ agent_id: agentId, agent_path: agentPath, agent_state: state }, agentPath || agentId, turnId);
-  return row2(text4(id) ? `agent-${text4(id)}` : "", [block], ts, timestamp2);
+  return row2(text5(id) ? `agent-${text5(id)}` : "", [block], ts, timestamp2);
 }
 function collabCallRow(item, turnId, ts, timestamp2) {
   const receivers = Array.isArray(item.receiver_thread_ids) ? item.receiver_thread_ids : [];
@@ -1936,22 +1987,22 @@ function collabCallRow(item, turnId, ts, timestamp2) {
   const seen = [];
   const blocks = [];
   for (const receiver of receivers) {
-    const agentId = text4(receiver);
+    const agentId = text5(receiver);
     if (!agentId || seen.indexOf(agentId) !== -1) continue;
     seen.push(agentId);
-    const agentPath = text4(agents.find((entry) => entry !== null && text4(entry.thread_id) === agentId)?.agent_path);
-    const state = AGENT_STATES[text4(record3(states?.[agentId])?.status)] ?? "unknown";
+    const agentPath = text5(agents.find((entry) => entry !== null && text5(entry.thread_id) === agentId)?.agent_path);
+    const state = AGENT_STATES[text5(record3(states?.[agentId])?.status)] ?? "unknown";
     blocks.push(agentBlock({ agent_id: agentId, agent_path: agentPath, agent_state: state }, agentPath || agentId, turnId));
   }
-  return row2(text4(item.id) ? `collab-${text4(item.id)}` : "", blocks, ts, timestamp2);
+  return row2(text5(item.id) ? `collab-${text5(item.id)}` : "", blocks, ts, timestamp2);
 }
 function agentMessageRow(payload, ts, timestamp2) {
-  const from = text4(payload.author);
-  const to = text4(payload.recipient);
+  const from = text5(payload.author);
+  const to = text5(payload.recipient);
   if (!from || !to || from === to) return null;
   const turnId = record3(payload.internal_chat_message_metadata_passthrough)?.turn_id;
   const block = agentBlock({ message_from: from, message_to: to }, `${from} \u2192 ${to}`, turnId);
-  return row2(text4(payload.id) ? `agent-message-${text4(payload.id)}` : "", [block], ts, timestamp2);
+  return row2(text5(payload.id) ? `agent-message-${text5(payload.id)}` : "", [block], ts, timestamp2);
 }
 
 // plugins/provider-codex/src/execWrapper.ts
@@ -2083,7 +2134,7 @@ function compactCommand(command) {
 }
 function clipSummary(value, limit = MAX_SUMMARY_CHARS) {
   if (value.length <= limit) return value;
-  return value.substring(0, Math.max(1, limit - 3)).trimEnd() + "...";
+  return headUnits(value, Math.max(1, limit - 3)).trimEnd() + "...";
 }
 function commandSummary(commands) {
   const compact2 = commands.map(compactCommand).filter(Boolean);
@@ -2121,7 +2172,7 @@ function summarizeExecScript(raw) {
 }
 
 // plugins/provider-codex/src/richResults.ts
-function text5(value) {
+function text6(value) {
   return typeof value === "string" ? value : "";
 }
 function record4(value) {
@@ -2130,12 +2181,12 @@ function record4(value) {
 function webFields(source) {
   const action = record4(source.action);
   const rich = { kind: "web" };
-  const query = text5(source.query) || text5(action?.query);
+  const query = text6(source.query) || text6(action?.query);
   if (query) rich.query = query;
-  const actionName = text5(source.action) || text5(action?.type);
+  const actionName = text6(source.action) || text6(action?.type);
   if (actionName) rich.action = actionName;
-  if (text5(action?.url)) rich.url = text5(action?.url);
-  if (text5(action?.pattern)) rich.pattern = text5(action?.pattern);
+  if (text6(action?.url)) rich.url = text6(action?.url);
+  if (text6(action?.pattern)) rich.pattern = text6(action?.pattern);
   if (Array.isArray(source.results)) rich.resultCount = source.results.length;
   return rich;
 }
@@ -2153,14 +2204,14 @@ function resultMessage(uuid, id, name, rich, summary, detail, failed2, turnId, t
       tool_title: summary,
       ...detail ? { tool_detail: detail } : {},
       tool_rich_result: rich,
-      ...text5(turnId) ? { tool_flow_id: text5(turnId) } : {},
+      ...text6(turnId) ? { tool_flow_id: text6(turnId) } : {},
       tool_status: failed2 ? "error" : "success"
     } }]
   };
 }
 function webSearchEndResult(payload, ts, timestamp2) {
   const source = record4(payload);
-  const id = text5(source?.call_id);
+  const id = text6(source?.call_id);
   if (!source || !id) return null;
   const rich = webFields(source);
   const summary = rich.query || rich.url || "";
@@ -2169,12 +2220,12 @@ function webSearchEndResult(payload, ts, timestamp2) {
 }
 function imageGenerationEndResult(payload, ts, timestamp2) {
   const source = record4(payload);
-  const id = text5(source?.call_id);
+  const id = text6(source?.call_id);
   if (!source || !id) return null;
   const rich = { kind: "image", origin: "generated" };
-  const status = text5(source.status);
-  const path = text5(source.saved_path);
-  const prompt = text5(source.revised_prompt);
+  const status = text6(source.status);
+  const path = text6(source.saved_path);
+  const prompt = text6(source.revised_prompt);
   if (status) rich.status = status;
   if (path) rich.path = path;
   if (prompt) rich.prompt = prompt;
@@ -2182,15 +2233,15 @@ function imageGenerationEndResult(payload, ts, timestamp2) {
   return resultMessage(`result-${id}`, id, "image_generation", rich, summary, path || prompt, status === "failed" || status === "error", source.turn_id, ts, timestamp2);
 }
 function imageViewResult(item, ts, timestamp2, turnId) {
-  const id = text5(item.id);
-  const path = text5(item.path);
+  const id = text6(item.id);
+  const path = text6(item.path);
   if (!id || !path) return null;
   const rich = { kind: "image", origin: "viewed", path };
   return resultMessage(`activity-${id}`, id, "image_view", rich, baseName(path) || path, path, false, turnId, ts, timestamp2);
 }
 function extensionResult(item, ts, timestamp2, turnId) {
-  const id = text5(item.id);
-  if (!id || !text5(item.kind).startsWith("web.")) return null;
+  const id = text6(item.id);
+  if (!id || !text6(item.kind).startsWith("web.")) return null;
   const rich = webFields(item);
   const summary = rich.query || rich.url || rich.action || "";
   if (!summary) return null;
@@ -2204,13 +2255,13 @@ function parsedReadTitle(value) {
   for (const entry of value) {
     if (!entry || typeof entry !== "object") return "";
     const parsed = entry;
-    const name = text6(parsed.name) || baseName(text6(parsed.path));
+    const name = text7(parsed.name) || baseName(text7(parsed.path));
     if (parsed.type !== "read" || !name) return "";
     if (names.indexOf(name) === -1) names.push(name);
   }
   return actionTitle({ tool_summary: `Read ${names[0]}` + (names.length > 1 ? ` +${names.length - 1}` : "") });
 }
-function text6(value) {
+function text7(value) {
   return typeof value === "string" ? value : "";
 }
 function exactOutcomeNumber(value, nonnegative) {
@@ -2239,16 +2290,16 @@ function commandOutcome(item) {
 function completedActivity(value, ts, timestamp2, turnId) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const item = value;
-  const id = text6(item.id);
+  const id = text7(item.id);
   if (!id) return null;
-  const flow = text6(turnId) ? { tool_flow_id: text6(turnId) } : {};
+  const flow = text7(turnId) ? { tool_flow_id: text7(turnId) } : {};
   const message = { role: "assistant", uuid: `activity-${id}`, blocks: [], ts, timestamp: timestamp2 };
   if (item.type === "CommandExecution") {
     const command = commandText(item.command);
     if (!command || item.status !== "completed" && item.status !== "failed") return null;
     const exitCode = exactOutcomeNumber(item.exit_code, false);
     const failed2 = item.status === "failed" || exitCode !== void 0 && exitCode !== 0;
-    const output = text6(item.aggregated_output) || [text6(item.stdout), text6(item.stderr)].filter(Boolean).join("\n");
+    const output = text7(item.aggregated_output) || [text7(item.stdout), text7(item.stderr)].filter(Boolean).join("\n");
     const fields2 = { tool_kind: "command", tool_summary: command, tool_detail: command };
     const outcome2 = commandOutcome(item);
     message.blocks = [
@@ -2289,7 +2340,7 @@ function completedActivity(value, ts, timestamp2, turnId) {
         ...diffs.length > 0 ? { file_diffs: diffs } : {},
         tool_status: failed2 ? "error" : "success"
       } },
-      { kind: "tool_result", data: { tool_use_id: id, content: [text6(item.stdout), text6(item.stderr)].filter(Boolean).join("\n"), is_error: failed2 } }
+      { kind: "tool_result", data: { tool_use_id: id, content: [text7(item.stdout), text7(item.stderr)].filter(Boolean).join("\n"), is_error: failed2 } }
     ];
     return message;
   }
@@ -2436,7 +2487,7 @@ function runtimeBinaryVersion(userAgent) {
 }
 function initializedResult(state) {
   const binaryVersion = typeof state.binaryVersion === "string" ? state.binaryVersion : void 0;
-  return { kind: "initialized", ...binaryVersion ? { binaryVersion } : {} };
+  return { kind: "initialized", sessionCapabilities: { compact: true }, ...binaryVersion ? { binaryVersion } : {} };
 }
 
 // plugins/provider-shared/outputLimit.ts
@@ -2598,7 +2649,7 @@ function loginResponse(state, value) {
 function loginFailureReason(message, fallback) {
   const reason = typeof message === "string" ? message.replace(/\bhttps?:\/\/\S+/gi, "<link>").replace(/\s+/g, " ").trim() : "";
   if (!reason) return fallback;
-  return `${fallback.replace(/\. Try again\.$/, "")}: ${reason.length > 240 ? `${reason.slice(0, 239)}\u2026` : reason}`;
+  return `${fallback.replace(/\. Try again\.$/, "")}: ${reason.length > 240 ? `${headUnits(reason, 239)}\u2026` : reason}`;
 }
 function loginCompleted(value) {
   const loginId = text2(value.loginId);
@@ -2897,7 +2948,7 @@ function restoreContextItems(raw) {
     entries.set(entry.key, entry);
   }
   const context = value;
-  const item = (role, text7) => ({ type: "message", role, content: [{ type: "input_text", text: text7 }] });
+  const item = (role, text8) => ({ type: "message", role, content: [{ type: "input_text", text: text8 }] });
   const items = context.instructions ? [item("developer", context.instructions)] : [];
   for (const entry of entries.values()) items.push(item(entry.kind === "application" ? "developer" : "user", entry.value));
   if (!items.length) invalid2("Empty restoreContext");
@@ -3252,6 +3303,38 @@ function update(previous, activity) {
   if (TERMINAL_STATES.includes(String(input.agent_state)) && !TERMINAL_STATES.includes(String(patch.agent_state))) delete patch.agent_state;
   return { ...previous, toolInput: { ...input, ...patch } };
 }
+var MAX_ACTIONS = 24;
+var SUMMARY_CHARS = 160;
+var DETAIL_CHARS = 400;
+function clip3(value, limit) {
+  const line = value.replace(/\s+/g, " ").trim();
+  return clipCodePoints(line, limit);
+}
+function firstLines(value) {
+  const lines = (value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines.length ? lines[0] + (lines.length > 1 ? ` +${lines.length - 1}` : "") : "";
+}
+function recordAgentAction(state, items, thread, raw, method) {
+  const owner = state.rows[thread];
+  const previous = owner ? items[owner] : void 0;
+  const item = object2(raw);
+  const id = text2(item.id);
+  if (!previous || !id) return void 0;
+  const row3 = runtimeItem(item, 0);
+  if (!row3 || row3.type !== "tool_call" || !row3.toolKind || row3.toolKind === "agent") return void 0;
+  const summary = clip3(row3.toolTitle || firstLines(row3.toolSummary) || row3.toolName || "", SUMMARY_CHARS);
+  if (!summary) return void 0;
+  const detail = row3.toolDetail ? clip3(row3.toolDetail, DETAIL_CHARS) : "";
+  const failed2 = row3.toolError === true || ["failed", "declined", "interrupted"].includes(String(item.status));
+  const status = method === "item/started" ? "pending" : failed2 ? "error" : "success";
+  const action = { id, kind: row3.toolKind, summary, ...detail && detail !== summary ? { detail } : {}, status };
+  const input = object2(previous.toolInput);
+  const actions = list(input.agent_actions).map(object2);
+  const index = actions.findIndex((entry) => entry.id === id);
+  if (index >= 0 && JSON.stringify(actions[index]) === JSON.stringify(action)) return void 0;
+  const next = index >= 0 ? actions.map((entry, at) => at === index ? action : entry) : [...actions, action].slice(-MAX_ACTIONS);
+  return { ...previous, toolInput: { ...input, agent_actions: next } };
+}
 function reduceRuntimeAgents(state, items, parents, parent, raw, seq) {
   const item = object2(raw);
   if (item.type !== "collabAgentToolCall" && item.type !== "subAgentActivity") return void 0;
@@ -3292,14 +3375,19 @@ function capAgentPayload(input, cap) {
   const fields = ["agent_result", "agent_description"].filter((key) => typeof input[key] === "string" && input[key].length > 0).sort((a, b) => input[b].length - input[a].length);
   for (const key of fields) {
     if (utf8Bytes2(JSON.stringify(bounded2)) <= cap) break;
-    const text7 = bounded2[key];
-    const body = text7.startsWith(TRUNCATED) ? text7.slice(TRUNCATED.length) : text7;
+    const text8 = bounded2[key];
+    const body = text8.startsWith(TRUNCATED) ? text8.slice(TRUNCATED.length) : text8;
     const room = cap - utf8Bytes2(JSON.stringify({ ...bounded2, [key]: "" })) - utf8Bytes2(JSON.stringify(TRUNCATED));
     const keep = Math.max(0, Math.floor(room / 6));
     let start = Math.max(0, body.length - keep);
     const unit = body.charCodeAt(start), previous = body.charCodeAt(start - 1);
     if (unit >= 56320 && unit <= 57343 && previous >= 55296 && previous <= 56319) start++;
     bounded2[key] = TRUNCATED + body.slice(start);
+  }
+  while (Array.isArray(bounded2.agent_actions) && bounded2.agent_actions.length > 0 && utf8Bytes2(JSON.stringify(bounded2)) > cap) {
+    const rest = bounded2.agent_actions.slice(1);
+    if (rest.length) bounded2.agent_actions = rest;
+    else delete bounded2.agent_actions;
   }
   return bounded2;
 }
@@ -3549,7 +3637,7 @@ function mapItem(state, method, params) {
     case "item/commandExecution/outputDelta":
     case "item/fileChange/outputDelta":
       row3.type = "tool_call";
-      row3.toolKind = method === "item/commandExecution/outputDelta" ? "command" : "edit";
+      row3.toolKind = previous?.toolKind ?? (method === "item/commandExecution/outputDelta" ? "command" : "edit");
       row3.toolId = id;
       row3.toolResult = (row3.toolResult ?? "") + delta;
       break;
@@ -3605,6 +3693,10 @@ function runtimeReduce(ctx, raw, frames) {
         state.agents ?? (state.agents = { rows: /* @__PURE__ */ Object.create(null), ordinal: 0 });
         const agents = reduceRuntimeAgents(state.agents, state.items, state.parents, params.threadId, params.item, state.seq + 1);
         if (agents) for (const activity of agents) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, activity, params) });
+        else {
+          const owner = recordAgentAction(state.agents, state.items, params.threadId, params.item, frame.method);
+          if (owner) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, owner, params) });
+        }
       }
       const threadId2 = params.threadId;
       const turnId2 = text2(object2(params.turn).id) ?? text2(params.turnId);
@@ -5344,8 +5436,8 @@ function questionForMenu(lines, firstLine) {
   }
   return "Permission required";
 }
-function normalizeLines(text7) {
-  return String(text7 || "").replace(/\r*\n|\r/g, "\n").split("\n");
+function normalizeLines(text8) {
+  return String(text8 || "").replace(/\r*\n|\r/g, "\n").split("\n");
 }
 function lastMeaningfulLineIndex(lines) {
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -5416,8 +5508,8 @@ function parseCodexUsage(rawText, nowMs) {
       raw_text: raw
     };
   }
-  const text7 = raw.split("\r").join("").split("\u2588").join(" ").split("\u2591").join(" ");
-  const lines = text7.split("\n");
+  const text8 = raw.split("\r").join("").split("\u2588").join(" ").split("\u2591").join(" ");
+  const lines = text8.split("\n");
   const limits = parseCodexLimits(lines, nowMs);
   const session = limits.find((line) => line.family === "general") ?? limits.find((line) => line.family === "legacy-session");
   const weekly = limits.find((line) => line.family === "weekly");
@@ -5519,8 +5611,8 @@ function codexPctToUsed(value, mode) {
   return Math.min(100, Math.max(0, pct));
 }
 var CODEX_MODEL_NAME_RE = /\b(?:gpt|opus|haiku|sonnet|claude|codex|o\d|gemini)\b.*\d+\.\d+/i;
-function codexLimitFamily(text7, sectionHeader) {
-  const lower = String(text7 || "").toLowerCase();
+function codexLimitFamily(text8, sectionHeader) {
+  const lower = String(text8 || "").toLowerCase();
   const hasGeneral = /\bgeneral\b/.test(lower);
   const hasWeekly = /\bweekly\b/.test(lower);
   const hasSession = /\b5(?:\s*|-\s*)(?:h|hour|hours)\b/.test(lower);
@@ -5660,7 +5752,7 @@ function availableUpdate(currentVersion, result, compatibility) {
   if (response?.status !== 200) return null;
   const metadata = record5(response.body);
   let latestVersion = typeof metadata?.version === "string" ? metadata.version : null;
-  if (!compatibility && !latestVersion) return null;
+  if (!compatibility && (!latestVersion || !versionParts(latestVersion))) return null;
   if (compatibility) {
     if (!metadata?.versions || typeof metadata.versions !== "object") return null;
     latestVersion = newestSupportedVersion(Object.keys(metadata.versions), compatibility);
@@ -5803,23 +5895,23 @@ function withDataUrl(image, url) {
   if (!match) return image;
   return { ...image, mediaType: match[1], data: match[2] };
 }
-function extractInlineImages(text7, images) {
-  return text7.replace(INLINE_IMAGE, (_whole, name, path) => {
+function extractInlineImages(text8, images) {
+  return text8.replace(INLINE_IMAGE, (_whole, name, path) => {
     images.push(imageFromTag(name, path));
     return "";
   });
 }
-function stripPlaceholders(text7, images) {
-  if (images.length === 0) return text7;
+function stripPlaceholders(text8, images) {
+  if (images.length === 0) return text8;
   const names = new Set(images.map((image) => image.name).filter(Boolean));
-  return text7.replace(PLACEHOLDER, (token) => names.has(token) ? "" : token).split("\n").map((line) => line.replace(/[ \t]{2,}/g, " ").trim()).join("\n").trim();
+  return text8.replace(PLACEHOLDER, (token) => names.has(token) ? "" : token).split("\n").map((line) => line.replace(/[ \t]{2,}/g, " ").trim()).join("\n").trim();
 }
 function parseCodexUserContent(content) {
   const images = [];
   if (typeof content === "string") {
     return { text: stripPlaceholders(extractInlineImages(content, images), images), images };
   }
-  let text7 = "";
+  let text8 = "";
   let open = null;
   for (const item of content ?? []) {
     if (!item) continue;
@@ -5844,10 +5936,10 @@ function parseCodexUserContent(content) {
       open = null;
       continue;
     }
-    text7 += extractInlineImages(item.text, images);
+    text8 += extractInlineImages(item.text, images);
   }
   if (open) images.push(open);
-  return { text: stripPlaceholders(text7, images), images };
+  return { text: stripPlaceholders(text8, images), images };
 }
 function codexImageBlock(image) {
   const source = { media_type: image.mediaType };
@@ -6075,31 +6167,31 @@ function hasAdequateCodexHookTimeout(entry) {
     return typeof timeout === "number" && Number.isFinite(timeout) && timeout >= CODEX_HOOK_TIMEOUT_SECS;
   });
 }
-function codexHookContentHash(text7) {
+function codexHookContentHash(text8) {
   let hash = 2166136261;
-  for (let i = 0; i < text7.length; i++) {
-    hash ^= text7.charCodeAt(i);
+  for (let i = 0; i < text8.length; i++) {
+    hash ^= text8.charCodeAt(i);
     hash = hash + ((hash << 1) + (hash << 4) + (hash << 7) + (hash << 8) + (hash << 24)) >>> 0;
   }
   return ("0000000" + hash.toString(16)).slice(-8);
 }
-function isOwnedCodexHookScriptContent(text7) {
-  return text7.indexOf(CODETERM_CODEX_HOOK_MARKER) !== -1;
+function isOwnedCodexHookScriptContent(text8) {
+  return text8.indexOf(CODETERM_CODEX_HOOK_MARKER) !== -1;
 }
-function isCurrentCodexHookScriptContent(text7) {
-  if (!isOwnedCodexHookScriptContent(text7)) return false;
-  if (text7.indexOf("codeterm-profile-cleanup-v1") !== -1) return false;
-  if (text7.indexOf("codeterm-%CODETERM_TAB_ID%.config.toml") !== -1) return false;
-  if (/:\d{2,5}/.test(text7)) return false;
-  if (text7.indexOf("CODETERM_API_PORT") !== -1 || /127\.0\.0\.1|localhost/i.test(text7)) return false;
+function isCurrentCodexHookScriptContent(text8) {
+  if (!isOwnedCodexHookScriptContent(text8)) return false;
+  if (text8.indexOf("codeterm-profile-cleanup-v1") !== -1) return false;
+  if (text8.indexOf("codeterm-%CODETERM_TAB_ID%.config.toml") !== -1) return false;
+  if (/:\d{2,5}/.test(text8)) return false;
+  if (text8.indexOf("CODETERM_API_PORT") !== -1 || /127\.0\.0\.1|localhost/i.test(text8)) return false;
   for (let i = 0; i < CODEX_HOOK_SCRIPT_CONTRACT.length; i++) {
-    if (text7.indexOf(CODEX_HOOK_SCRIPT_CONTRACT[i]) === -1) return false;
+    if (text8.indexOf(CODEX_HOOK_SCRIPT_CONTRACT[i]) === -1) return false;
   }
   return true;
 }
 function* isOwnedCodexWindowsHookScript(path) {
-  const text7 = yield* host.io.fs.readFile(path);
-  return typeof text7 === "string" && isOwnedCodexHookScriptContent(text7);
+  const text8 = yield* host.io.fs.readFile(path);
+  return typeof text8 === "string" && isOwnedCodexHookScriptContent(text8);
 }
 
 // plugins/provider-codex/src/appServer.ts
@@ -6144,9 +6236,9 @@ function parseAppServerSession(raw) {
   const init = responses[1];
   if (!init) {
     if (stderrIndicatesMissingAppServer(stderr)) {
-      return { kind: "unavailable", reason: "codex CLI does not support app-server: " + stderr.slice(0, 400) };
+      return { kind: "unavailable", reason: "codex CLI does not support app-server: " + headUnits(stderr, 400) };
     }
-    return { kind: "failed", reason: "codex app-server exited before responding" + (stderr ? ": " + stderr.slice(0, 400) : "") };
+    return { kind: "failed", reason: "codex app-server exited before responding" + (stderr ? ": " + headUnits(stderr, 400) : "") };
   }
   if (init.error) {
     if (isMethodNotFound(init.error)) return { kind: "unavailable", reason: "codex app-server does not support initialize" };
@@ -6832,8 +6924,8 @@ function* restoreIntegrationFiles(snapshots) {
 function* codexHookTrustContext(hooksPath) {
   const cfg = codexConfigPath2();
   if (!cfg || !(yield* host.io.fs.fileExists(cfg))) return null;
-  const text7 = String((yield* host.io.fs.readFile(cfg)) || "");
-  const block = findCodexHookTrustBlock(text7, hooksPath);
+  const text8 = String((yield* host.io.fs.readFile(cfg)) || "");
+  const block = findCodexHookTrustBlock(text8, hooksPath);
   if (block == null) return null;
   const hooks = (yield* host.io.fs.readJson(hooksPath))?.hooks;
   const labels = [];
@@ -6841,13 +6933,13 @@ function* codexHookTrustContext(hooksPath) {
   if ((hooks?.Stop || []).some(isCodetermCodexHook)) labels.push("stop");
   const script = codexWindowsHookScriptPath();
   const scriptText = script && (yield* host.io.fs.fileExists(script)) ? String((yield* host.io.fs.readFile(script)) || "") : "";
-  const trustFingerprint = codexHookContentHash(hookTrustConfigSections(text7));
+  const trustFingerprint = codexHookContentHash(hookTrustConfigSections(text8));
   const hookFingerprint = codexHookContentHash([
     ownedContentHash(hooks?.SessionStart, hooks?.Stop, scriptText),
     labels.join(",")
   ].join(String.fromCharCode(0)));
   const fingerprint = codexHookContentHash([trustFingerprint, hookFingerprint].join(String.fromCharCode(0)));
-  return { config: text7, block, labels, fingerprint, hookFingerprint, trustFingerprint };
+  return { config: text8, block, labels, fingerprint, hookFingerprint, trustFingerprint };
 }
 function hookTrustConfigSections(config) {
   const sections = [];
@@ -6939,39 +7031,39 @@ function* refreshCodexHookTrustState(hooksPath, then = (verdict) => verdict) {
 function* enableExistingCodexHookTrust(hooksPath) {
   const cfg = codexConfigPath2();
   if (!cfg || !(yield* host.io.fs.fileExists(cfg))) return { state: "missing", changed: false, write_failed: false };
-  const text7 = String((yield* host.io.fs.readFile(cfg)) || "");
-  if (!text7) return { state: "missing", changed: false, write_failed: false };
-  const span = findCodexHookTrustBlockSpan(text7, hooksPath);
+  const text8 = String((yield* host.io.fs.readFile(cfg)) || "");
+  if (!text8) return { state: "missing", changed: false, write_failed: false };
+  const span = findCodexHookTrustBlockSpan(text8, hooksPath);
   if (!span) return { state: "missing", changed: false, write_failed: false };
-  const block = text7.substring(span.start, span.end);
+  const block = text8.substring(span.start, span.end);
   if (!/(?:^|\n)\s*enabled\s*=\s*false\s*(?:\n|$)/.test(block)) {
     const current = yield* codexHookTrustState(hooksPath);
     const state = current === "enabled" || current === "trusted" ? current : "unknown";
     return { state, changed: false, write_failed: false };
   }
   const nextBlock = block.replace(/(^|\n)(\s*enabled\s*=\s*)false(\s*(?:\n|$))/, "$1$2true$3");
-  const next = text7.substring(0, span.start) + nextBlock + text7.substring(span.end);
+  const next = text8.substring(0, span.start) + nextBlock + text8.substring(span.end);
   return (yield* host.io.fs.writeFile(cfg, next)) ? { state: "enabled", changed: true, write_failed: false } : { state: "unknown", changed: false, write_failed: true };
 }
 function* disableOwnedCodexHookTrust(hooksPath) {
   const cfg = codexConfigPath2();
   if (!cfg || !(yield* host.io.fs.fileExists(cfg))) return true;
-  const text7 = yield* host.io.fs.readFile(cfg);
-  if (typeof text7 !== "string") return false;
-  const span = findCodexHookTrustBlockSpan(text7, hooksPath);
+  const text8 = yield* host.io.fs.readFile(cfg);
+  if (typeof text8 !== "string") return false;
+  const span = findCodexHookTrustBlockSpan(text8, hooksPath);
   if (!span) return true;
-  const block = text7.substring(span.start, span.end);
+  const block = text8.substring(span.start, span.end);
   const nextBlock = block.replace(/(^|\n)(\s*enabled\s*=\s*)true(\s*(?:\n|$))/, "$1$2false$3");
   if (nextBlock === block) return true;
-  const next = text7.substring(0, span.start) + nextBlock + text7.substring(span.end);
+  const next = text8.substring(0, span.start) + nextBlock + text8.substring(span.end);
   return yield* host.io.fs.writeFile(cfg, next);
 }
-function findCodexHookTrustBlock(text7, hooksPath) {
-  const span = findCodexHookTrustBlockSpan(text7, hooksPath);
-  return span ? text7.substring(span.start, span.end) : null;
+function findCodexHookTrustBlock(text8, hooksPath) {
+  const span = findCodexHookTrustBlockSpan(text8, hooksPath);
+  return span ? text8.substring(span.start, span.end) : null;
 }
-function findCodexHookTrustBlockSpan(text7, hooksPath) {
-  const lines = text7.split("\n");
+function findCodexHookTrustBlockSpan(text8, hooksPath) {
+  const lines = text8.split("\n");
   const marker = normalizeCodexHookKey(hooksPath + ":session_start:");
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -6980,7 +7072,7 @@ function findCodexHookTrustBlockSpan(text7, hooksPath) {
     const rawKey = hookTrustKeyFromHeader(trimmed);
     if (rawKey !== null && normalizeCodexHookKey(rawKey).startsWith(marker)) {
       const start = offset;
-      let end = text7.length;
+      let end = text8.length;
       let scanOffset = offset + line.length + 1;
       for (let j = i + 1; j < lines.length; j++) {
         const t = lines[j].trim();
@@ -7130,23 +7222,23 @@ var plugin = {
   detectFromTitle(title) {
     return TITLE_RE.test(String(title || ""));
   },
-  detectFromOutput(text7) {
-    const t = String(text7 || "");
+  detectFromOutput(text8) {
+    const t = String(text8 || "");
     for (let i = 0; i < OUTPUT_FINGERPRINTS.length; i++) {
       if (t.indexOf(OUTPUT_FINGERPRINTS[i]) !== -1) return true;
     }
     return false;
   },
   screenHasTui(screen) {
-    const text7 = String(screen || "");
-    const lower = text7.toLowerCase();
+    const text8 = String(screen || "");
+    const lower = text8.toLowerCase();
     for (let i = 0; i < TUI_FRAGMENTS.length; i++) {
       if (lower.indexOf(TUI_FRAGMENTS[i]) !== -1) return true;
     }
-    return hasPromptAndStatusFooter(text7);
+    return hasPromptAndStatusFooter(text8);
   },
-  isOutputNoise(text7) {
-    const trimmed = String(text7 || "").trim();
+  isOutputNoise(text8) {
+    const trimmed = String(text8 || "").trim();
     if (!trimmed) return true;
     for (let i = 0; i < trimmed.length; i++) {
       const c = trimmed[i];
@@ -7161,8 +7253,8 @@ var plugin = {
     return c.indexOf("Would you like") !== -1 || c.indexOf("approve") !== -1 || c.indexOf("run the following") !== -1 || c.indexOf("make the following") !== -1 || c.indexOf("grant these permissions") !== -1 || // screen off the auto-approve path; the universal numbered parser then extracts.
     c.indexOf("to confirm") !== -1 || c.indexOf("esc to go back") !== -1 || c.indexOf("Select Model") !== -1 || c.indexOf("Select Reasoning") !== -1 || c.indexOf("\u203A") !== -1 || c.indexOf("\u276F") !== -1;
   },
-  detectEvents(text7) {
-    const t = String(text7 || "");
+  detectEvents(text8) {
+    const t = String(text8 || "");
     const events = [];
     if (t.indexOf("Would you like to run the following command") !== -1 || t.indexOf("Would you like to make the following edits") !== -1 || t.indexOf("Do you want to approve network access") !== -1 || t.indexOf("Would you like to grant these permissions") !== -1) {
       events.push("permission_request");
@@ -7170,11 +7262,12 @@ var plugin = {
     return events;
   },
   updatePromptSafeChoice,
-  parsePrompt(text7) {
-    return parseCodexPrompt(String(text7 || ""));
+  pureScreenParsers: () => true,
+  parsePrompt(text8) {
+    return parseCodexPrompt(String(text8 || ""));
   },
-  parseDirectoryTrustPrompt(text7) {
-    return parseCodexFolderTrustPrompt(String(text7 || ""));
+  parseDirectoryTrustPrompt(text8) {
+    return parseCodexFolderTrustPrompt(String(text8 || ""));
   },
   buildPromptResponse(optionIndex, screen) {
     return responseKeysForIndex(optionIndex, String(screen || ""));
@@ -7546,8 +7639,8 @@ function hasUsefulFunctionCall(name, input, args) {
 function isInternalOrchestrationCall(name) {
   return name === "send_message" || name === "spawn_agent" || name === "followup_task" || name === "interrupt_agent" || name === "list_agents";
 }
-function classifyCodexSystemText(text7) {
-  const trimmed = String(text7 || "").trim();
+function classifyCodexSystemText(text8) {
+  const trimmed = String(text8 || "").trim();
   if (!trimmed) return null;
   if (trimmed.indexOf("<turn_aborted>") === 0 && trimmed.indexOf("</turn_aborted>") !== -1) {
     return "turn_aborted";
@@ -7670,29 +7763,29 @@ function parseSessionDelta(chunk, context) {
     if (p.type === "message") {
       const role = p.role === "assistant" ? "assistant" : p.role === "user" ? "user" : null;
       if (!role) continue;
-      let text7 = "";
+      let text8 = "";
       let images = [];
       if (role === "user") {
-        ({ text: text7, images } = parseCodexUserContent(p.content));
+        ({ text: text8, images } = parseCodexUserContent(p.content));
       } else if (Array.isArray(p.content)) {
         for (let j = 0; j < p.content.length; j++) {
           const c = p.content[j];
-          if (c && typeof c.text === "string") text7 += c.text;
+          if (c && typeof c.text === "string") text8 += c.text;
         }
       } else if (typeof p.content === "string") {
-        text7 = p.content;
+        text8 = p.content;
       }
       if (images.length > 0) {
-        const textBlocks = text7 ? [{ kind: "text", data: { text: text7 } }] : [];
+        const textBlocks = text8 ? [{ kind: "text", data: { text: text8 } }] : [];
         out.push({ role, blocks: [...textBlocks, ...images.map(codexImageBlock)], ts, timestamp: tsIso });
         continue;
       }
-      if (!text7) continue;
-      const systemSubtype = classifyCodexSystemText(text7);
+      if (!text8) continue;
+      const systemSubtype = classifyCodexSystemText(text8);
       if (systemSubtype) {
         out.push({
           role: "system",
-          blocks: [{ kind: "text", data: { text: text7, subtype: systemSubtype } }],
+          blocks: [{ kind: "text", data: { text: text8, subtype: systemSubtype } }],
           sourceType: v.type,
           sourceSubtype: systemSubtype,
           ts,
@@ -7700,7 +7793,7 @@ function parseSessionDelta(chunk, context) {
         });
         continue;
       }
-      out.push({ role, blocks: [{ kind: "text", data: { text: text7 } }], ts, timestamp: tsIso });
+      out.push({ role, blocks: [{ kind: "text", data: { text: text8 } }], ts, timestamp: tsIso });
     } else if (p.type === "function_call") {
       let input = {};
       try {
@@ -7796,10 +7889,10 @@ function parseSessionDelta(chunk, context) {
   stampRows(previousRow);
   return { messages: out };
 }
-function parseSessionMessages(text7) {
+function parseSessionMessages(text8) {
   const out = [];
   let hadInvalid = false;
-  for (const { value: v } of sessionRecords(text7)) {
+  for (const { value: v } of sessionRecords(text8)) {
     if (!isValidCodexSessionMessage(v)) {
       if (!hadInvalid) {
         if (typeof console !== "undefined") console.warn("[codex-plugin] parseSessionMessages: skipped invalid JSONL entry");

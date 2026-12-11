@@ -75,7 +75,7 @@ describe("meshMachineListModel", () => {
 
   it("groups machines in spec order and applies per-group sorting rules", () => {
     const expiredRecent = { ...lenovoRow, installation_id: "inst-exp-1", display_name: "Old ThinkPad", membership_expires_at: NOW - 10, authenticated_at: NOW - 120 };
-    const expiredOlder = { ...lenovoRow, installation_id: "inst-exp-2", display_name: "Archive Box", membership_expires_at: NOW - 10, authenticated_at: NOW - 7200 };
+    const expiredOlder = { ...lenovoRow, installation_id: "inst-exp-2", display_name: "Archive Box", membership_expires_at: NOW - 7200, authenticated_at: NOW - 7200 };
     const signedOutMid = { ...lenovoRow, installation_id: "inst-so-1", display_name: "Mini", presence: "signed_out" as const, authenticated_at: NOW - 600 };
     const offlineNewer = { ...lenovoRow, installation_id: "inst-off-1", display_name: "Work laptop", authenticated_at: NOW - 300, endpoint: null };
     const offlineOlder = { ...lenovoRow, installation_id: "inst-off-2", display_name: "Garage Pi", authenticated_at: NOW - 3600, endpoint: null };

@@ -13,7 +13,7 @@ const fixtures = JSON.parse(readFileSync(new URL("../../../tests/fixtures/messag
 const hostMarkup = ["<domios", "<tip>", "pasted by Domios", "<pasted_content"];
 const frameKinds: Record<FrameKind, true> = {
   tab: true, report: true, system: true, reminder: true, mesh: true, telegram: true, pebble: true,
-  plugin: true, plugin_config: true, system_prompt: true, voice: true, neighbor: true,
+  plugin: true, plugin_config: true, system_prompt: true, voice: true, neighbor: true, app: true,
 };
 const expectedRows: Record<string, number> = {
   "system header with trailing Windows path": 1, "owner merged screenshot": 2, "voice transcript echo": 1, paste: 1, attachment: 1,

@@ -1,0 +1,486 @@
+/* ============================================================================
+ * Multi-Project Switcher & Empty Projects Page
+ * ============================================================================
+ * Strictly consumes --ct-* / --vs-* tokens. Zero hex colors, zero ALL CAPS,
+ * zero 9-10px text, 360px popover, 6px background attention dot, dot+word activity.
+ */
+
+@keyframes vs-proj-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.vs-proj-switcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--ct-font-ui, var(--vs-font-ui));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-proj-switcher *,
+.vs-proj-switcher *::before,
+.vs-proj-switcher *::after,
+.vs-empty-projects *,
+.vs-empty-projects *::before,
+.vs-empty-projects *::after {
+  box-sizing: border-box;
+}
+
+/* ============================================================================
+ * Trigger Button: Truncated Title + 6px Attention Dot + Chevron
+ * ============================================================================ */
+
+.vs-proj-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  min-width: 0;
+  max-width: min(320px, 100%);
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel)),
+    border-color var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel));
+}
+
+.vs-proj-trigger:hover,
+.vs-proj-trigger[aria-expanded="true"] {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+  border-color: var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}
+
+.vs-proj-trigger-icon, .vs-proj-trigger-caption { flex-shrink: 0; color: var(--vs-muted-fg); }
+.vs-proj-trigger-caption { font-weight: 500; }
+
+.vs-proj-trigger-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.vs-proj-trigger-chevron {
+  display: inline-flex;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  flex-shrink: 0;
+}
+
+/* 6px background attention dot (reply -> --ct-accent, failed -> --ct-err) */
+.vs-proj-attention-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--ct-accent, var(--vs-accent));
+}
+
+.vs-proj-attention-dot.is-failed {
+  background: var(--ct-err, var(--vs-err));
+}
+
+/* ============================================================================
+ * 360px Popover
+ * ============================================================================ */
+
+.vs-proj-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 65;
+  width: 360px;
+  max-width: calc(100vw - 16px);
+  max-height: min(460px, calc(100vh - 64px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  box-shadow: var(--ct-shadow, var(--vs-shadow));
+  overflow: hidden;
+}
+
+.vs-proj-search-wrap {
+  position: relative;
+  padding: 8px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  flex-shrink: 0;
+}
+
+.vs-proj-search-icon {
+  position: absolute;
+  left: 17px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.vs-proj-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 30px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-input-border, var(--ct-border, var(--vs-input-border)));
+  background: var(--ct-bg, var(--vs-input-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.vs-proj-search-input::placeholder {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-proj-search-input:focus {
+  border-color: var(--ct-accent, var(--vs-accent));
+}
+
+.vs-proj-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vs-proj-empty-list {
+  padding: 20px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+/* ============================================================================
+ * Project Row (Shared between Popover & EmptyProjectsPage)
+ * ============================================================================ */
+
+.vs-proj-row-wrap {
+  position: relative;
+  border-radius: 6px;
+}
+
+.vs-proj-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  transition: background var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel));
+}
+
+.vs-proj-row:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+}
+
+.vs-proj-row.is-active {
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+}
+
+.vs-proj-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.vs-proj-check-slot {
+  width: 16px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--ct-accent, var(--vs-accent));
+}
+
+.vs-proj-row-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vs-proj-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vs-proj-row-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vs-proj-row-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-proj-row-meta {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-proj-mono {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+}
+
+/* Single priority live activity dot + word */
+.vs-proj-activity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vs-proj-activity-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--ct-accent, var(--vs-accent));
+  animation: vs-proj-breathe 1.6s var(--ct-ease-liquid-breathe, var(--vs-ease-liquid-breathe)) infinite;
+}
+
+.vs-proj-activity-dot.is-failed {
+  background: var(--ct-err, var(--vs-err));
+  animation: none;
+}
+
+.vs-proj-menu-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vs-proj-menu-btn:hover,
+.vs-proj-menu-btn[aria-expanded="true"] {
+  background: var(--ct-bg-active, var(--vs-surface-active));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+/* Row Dropdown Menu */
+/* Portaled to the body with fixed coordinates (AnchoredRowMenu), so the list never clips it. */
+.vs-proj-row-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 152px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  box-shadow: var(--ct-shadow, var(--vs-shadow));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vs-proj-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vs-proj-menu-item:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+}
+
+.vs-proj-menu-item.is-danger {
+  color: var(--ct-err, var(--vs-err));
+}
+
+.vs-proj-menu-item.is-danger:hover {
+  background: color-mix(in srgb, var(--ct-err, var(--vs-err)) 12%, transparent);
+}
+
+/* Inline Rename & Inline Delete Confirm */
+.vs-proj-inline-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+}
+
+.vs-proj-confirm-text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-proj-inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* Bottom "New project" row (NOT primary) */
+.vs-proj-footer {
+  padding: 4px;
+  border-top: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  flex-shrink: 0;
+}
+
+.vs-proj-new-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel));
+}
+
+.vs-proj-new-row:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+}
+
+/* ============================================================================
+ * EmptyProjectsPage (Full Page when No Project Is Open)
+ * ============================================================================ */
+
+.vs-empty-projects {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: var(--ct-font-ui, var(--vs-font-ui));
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 48px 24px;
+}
+
+.vs-empty-projects-inner {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.vs-empty-projects-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}
+
+.vs-empty-projects-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-empty-projects-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+}
+
+.vs-empty-projects-zero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 40px 20px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  text-align: center;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-size: 13px;
+}

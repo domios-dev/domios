@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { AgentStateIndicator } from "../../../src/components/Terminal/AgentStateIndicator";
+import { agentIdentity, AgentStateIndicator } from "../../../src/components/Terminal/AgentStateIndicator";
+import { ComposerToolbarProvider } from "../../../src/components/Terminal/composerToolbar";
 import { ChatComposer } from "../../../src/components/Terminal/ChatComposer";
-import { TabStatusLineModelPicker } from "../../../src/components/Terminal/StatusLineModelPicker";
 import { getAgentDescriptor } from "../../../src/lib/agentDescriptorCache";
 import { tabActivity } from "../../../src/lib/tabActivity";
 import type { Tab, TabStatus } from "../../../src/lib/types";
@@ -77,23 +77,23 @@ export function ChatBottomBar({ tab, status = null, draft, attachments = [], sho
     <div ref={root} className={narrow ? "gallery-fill gallery-fill--narrow" : "gallery-fill"}>
       <div data-composer-height-surface className="ct-chat-bottom-bar shrink-0">
         <div ref={setContextSlot} className="ct-ctx-slot" />
-        {showStatus && <div className="ct-composer-status w-full">
-          <AgentStateIndicator
+        {/* As in TabSessionChat: the composer card carries the agent's identity (model picker) and live status in
+            its own toolbar, not in a row above it. */}
+        <ComposerToolbarProvider tab={tab} status={showStatus ? <AgentStateIndicator
+            tab={tab}
             activity={activity}
             providerName={provider?.display_name}
+            identityElsewhere
             model={tab.agent_session_model}
             reasoningEffort={tab.reasoning_effort_identity}
             className="ct-composer-lane mx-auto w-full"
-            onStop={noop}
             onCancel={noop}
-            onOpenTerminal={noop}
-            renderIdentity={(label) => <TabStatusLineModelPicker tab={tab} label={label} />}
-          />
-        </div>}
+          /> : undefined}
+          label={agentIdentity(provider?.display_name ?? tab.agent_type ?? "", tab.agent_session_model, tab.reasoning_effort_identity)}
+          onStop={activity.canStop ? noop : undefined}>
         <ChatComposer
           tabId={tab.id}
           tabProvider={tab.agent_type ?? null}
-          currentPtyId={tab.pty_id}
           pendingPrompt={null}
           attachments={attachments}
           addAttachments={noop}
@@ -108,6 +108,7 @@ export function ChatBottomBar({ tab, status = null, draft, attachments = [], sho
           contextSlot={contextSlot}
           isActive={false}
         />
+        </ComposerToolbarProvider>
       </div>
     </div>
   </ProductProviders>;

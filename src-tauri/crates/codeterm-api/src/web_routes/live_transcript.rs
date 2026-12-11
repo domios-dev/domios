@@ -38,6 +38,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/live-transcript/{tab}/pause", post(pause))
         .route("/api/live-transcript/{tab}/resume", post(resume))
         .route("/api/live-transcript/{tab}/route", post(route))
+        .route("/api/live-transcript/{tab}/trigger", post(trigger))
         .route("/api/live-transcript/{tab}/feedback", post(feedback))
         .route("/api/live-transcript/{tab}/training-log", get(training_log))
         .route_layer(middleware::from_fn(owner_only));
@@ -603,4 +604,13 @@ async fn route(
         Ok(json!({ "accepted": true }))
     })
     .await
+}
+
+async fn trigger(State(state): State<AppState>, Path(tab): Path<String>) -> Response {
+    let outcome = state
+        .svc
+        .trigger_live_transcript_now(&tab)
+        .await
+        .map_err(conflict)?;
+    Ok(Json(json!(outcome)))
 }

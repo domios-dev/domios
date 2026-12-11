@@ -26,15 +26,40 @@ impl ServiceContext {
 
     pub async fn spawn_agent_with_state_change(
         &self,
+        params: SpawnAgentParams,
+        ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+        emit_state_change: bool,
+    ) -> Result<SpawnResult, String> {
+        self.spawn_agent_with_state_change_and_admission(params, ready_tx, emit_state_change, false)
+            .await
+    }
+
+    pub(crate) async fn spawn_ai_helper_agent(
+        &self,
+        params: SpawnAgentParams,
+    ) -> Result<SpawnResult, String> {
+        self.spawn_agent_with_state_change_and_admission(params, None, true, true)
+            .await
+    }
+
+    async fn spawn_agent_with_state_change_and_admission(
+        &self,
         mut params: SpawnAgentParams,
         ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
         emit_state_change: bool,
+        ai_helper: bool,
     ) -> Result<SpawnResult, String> {
         self.neighbors()
             .inherit_neighbor_agent_spawn(&mut params)
             .await?;
+        crate::service::spawn::inherit_remote_origin_agent_spawn(self, &mut params, None);
         self.validate_remote_spawn(&params)?;
         crate::service::execution_sandbox::enforce_delegation_ceiling(self, &params, None)?;
+        let general_admission =
+            crate::service::general_agent::general_workspace_admission_for_params(
+                &params, ai_helper,
+            );
+        self.validate_agent_spawn_workspace_with_admission(&params, general_admission)?;
         params.title = spawn_title::normalize_agent_title(params.title.take());
         spawn_title::validate_agent_tab_title(
             params.title.as_deref(),
@@ -121,10 +146,17 @@ impl ServiceContext {
                 let role_profile = params.role_profile.clone();
                 let model = params.model.clone();
                 let bind_params = params.clone();
-                let spec = crate::service::spawn::SpawnTabSpec::from_agent_params_with_chatbackends(
-                    self.chatbackend_registry.as_ref(),
-                    params,
-                );
+                let mut spec =
+                    crate::service::spawn::SpawnTabSpec::from_agent_params_with_chatbackends(
+                        self.chatbackend_registry.as_ref(),
+                        params,
+                    );
+                if ai_helper {
+                    if let Some(agent) = spec.agent_launch_mut() {
+                        agent.launch_purpose =
+                            crate::service::unattended_launch::LaunchPurpose::AiHelper;
+                    }
+                }
                 let svc = self.clone();
                 let handle = codeterm_plugin::js_runtime::spawn_blocking(move || {
                     svc.spawn_tab_with_ready_and_state_change(spec, ready_tx, emit_state_change)
@@ -213,26 +245,27 @@ impl ServiceContext {
                 params.reasoning_effort.as_deref(),
             )?;
             // 1. Find workspace — explicit workspace_id wins over the parent's workspace.
-            let (ws_id, ws_cwd, ws_provisioned_cwd) = {
-                let mux = self.mux.read();
-                let id = crate::service::spawn::resolve_spawn_workspace_id(
-                    params.workspace_id.clone(),
-                    params.parent_tab_id.as_deref(),
-                    crate::service::spawn::params_caller_tab_id(&params),
-                    |pid| mux.find_workspace_for_tab(pid),
-                    mux.get_active_workspace().map(|w| w.id.clone()),
-                    mux.list_workspaces().first().map(|w| w.id.clone()),
-                )?;
-                let workspace = mux.get_workspace(&id);
-                let cwd = workspace.and_then(|ws| ws.cwd.clone());
-                let provisioned_cwd = workspace.and_then(|ws| ws.provisioned_cwd.clone());
-                (id, cwd, provisioned_cwd)
-            };
+            let resolved_ws =
+                self.resolve_guarded_agent_workspace_for_params(&params, general_admission)?;
+            let (ws_id, ws_cwd, ws_provisioned_cwd) =
+                (resolved_ws.id, resolved_ws.cwd, resolved_ws.provisioned_cwd);
+            let team_resolution = crate::service::team_membership::resolve_agent_team_attachment(
+                &self.mux.read(),
+                params.team_id.as_deref(),
+                params.creator_tab_id.as_deref(),
+                &ws_id,
+                params.detach_from_team,
+                params.role.is_some(),
+            )?;
+            let team_attachment = team_resolution.attachment;
 
             let (resolved_cwd, cwd_warning) = Self::resolve_agent_cwd(&params.cwd, &ws_cwd);
             let warning = crate::service::spawn::merge_spawn_warnings(
-                crate::service::spawn::merge_spawn_warnings(cwd_warning, cli_warning),
-                model_resolution.warning.clone(),
+                crate::service::spawn::merge_spawn_warnings(
+                    crate::service::spawn::merge_spawn_warnings(cwd_warning, cli_warning),
+                    model_resolution.warning.clone(),
+                ),
+                team_resolution.warning,
             );
             params.cwd = resolved_cwd;
             {
@@ -282,6 +315,15 @@ impl ServiceContext {
                     initialize_ordinary_pty_agent_tab(tab, &params);
                     tab.taskless_authorized_gates = params.authorized_gates.clone();
                 }
+                crate::service::spawn::inherit_remote_origin_from_callers(
+                    &mut mux,
+                    &result,
+                    &[
+                        params.spawned_by_tab_id.as_deref(),
+                        params.creator_tab_id.as_deref(),
+                        params.parent_tab_id.as_deref(),
+                    ],
+                );
                 if params.activate.unwrap_or(false) {
                     mux.set_tab_focus_requested(&result, true);
                 }
@@ -336,6 +378,25 @@ impl ServiceContext {
                     emit_state_change,
                 ) {
                     // A post-creation hierarchy failure must not leave an orphan tab.
+                    if tab_created_by_spawn {
+                        let _ = self
+                            .close_tab_with_reason_async(&tab_id, TabCloseReason::SpawnRollback)
+                            .await;
+                    }
+                    return Err(error);
+                }
+            }
+            if let Some(attachment) = &team_attachment {
+                let applied = {
+                    let mut mux = self.mux.write();
+                    crate::service::team_membership::apply_agent_team_attachment(
+                        &mut mux,
+                        attachment,
+                        &tab_id,
+                        params.parent_tab_id.as_deref(),
+                    )
+                };
+                if let Err(error) = applied {
                     if tab_created_by_spawn {
                         let _ = self
                             .close_tab_with_reason_async(&tab_id, TabCloseReason::SpawnRollback)

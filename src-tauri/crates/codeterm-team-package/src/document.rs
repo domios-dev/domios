@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::specialization::RoleSpecialization;
 use crate::OrderedMap;
 
 /// One Agentic Team Protocol package document: the typed form of `team.yaml`, in protocol field order.
@@ -30,6 +31,13 @@ pub struct TeamDocument {
     pub project: Option<ProjectNeed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requires: Option<PackageRequires>,
+    /// `false` runs the team without plans or tasks: the orchestrator spawns its workers directly.
+    #[serde(
+        default = "planning_default",
+        skip_serializing_if = "is_planning_default"
+    )]
+    #[ts(as = "Option<bool>", optional)]
+    pub planning: bool,
     #[serde(default, skip_serializing_if = "OrderedMap::is_empty")]
     #[schemars(with = "BTreeMap<String, PackageInput>")]
     #[ts(as = "HashMap<String, PackageInput>")]
@@ -50,6 +58,14 @@ pub struct TeamDocument {
     #[schemars(with = "BTreeMap<String, TeamRole>")]
     #[ts(as = "HashMap<String, TeamRole>")]
     pub roles: OrderedMap<TeamRole>,
+}
+
+fn planning_default() -> bool {
+    true
+}
+
+fn is_planning_default(planning: &bool) -> bool {
+    *planning
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -331,6 +347,8 @@ pub struct TeamRole {
     pub model: Option<ModelPreference>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub specialization: Option<RoleSpecialization>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -389,6 +407,7 @@ impl TeamRole {
             start: None,
             model: None,
             reasoning: None,
+            specialization: None,
             skills: Vec::new(),
             tools: Vec::new(),
             files: Vec::new(),

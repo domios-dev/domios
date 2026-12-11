@@ -27,7 +27,6 @@ impl Drop for TestSupporterOverrideGuard {
     }
 }
 
-use super::startup_nudge::StartupNudge;
 use super::tab_transport::TabTransport;
 use super::ServiceContext;
 use crate::service::supporter::registry::SupporterRegistry;
@@ -38,7 +37,6 @@ pub(crate) mod coordinator;
 pub(crate) use candidates::{allows_prompt as candidate_allows_prompt, CandidateVerdict};
 mod delivery;
 mod identity;
-mod idle_readiness;
 mod observer;
 mod privacy;
 pub(super) mod scheduler;
@@ -46,8 +44,9 @@ pub mod sentinel_request;
 
 pub use codeterm_supporter::diagnostics::project_diagnostics as project_observation_diagnostics;
 #[cfg(test)]
-use observer::{choice_model, observation_answers, observe_guarded};
-pub(crate) use observer::{prepare_observation, spawn_observer};
+use observer::{
+    choice_model, observation_answers, observe_guarded, prepare_observation, spawn_observer,
+};
 pub(crate) fn forget_observations(tab: &str) {
     admission::forget(tab);
 }
@@ -100,8 +99,11 @@ pub(crate) fn criteria() -> &'static BTreeMap<String, String> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ObservationTrigger {
+    #[cfg(test)]
     SpawnReady,
+    #[cfg(test)]
     SpawnDeadline,
+    #[cfg(test)]
     StartupEscalation,
     #[cfg(test)]
     PromptCandidate,
@@ -110,8 +112,11 @@ pub(crate) enum ObservationTrigger {
     PromptEstablished,
     PromptConfirmation,
     SentinelRequest,
+    #[cfg(test)]
     WorkerIdle,
+    #[cfg(test)]
     BusyNoOutput,
+    #[cfg(test)]
     TabExit,
     UserDeliveryReadiness,
 }
@@ -119,8 +124,11 @@ pub(crate) enum ObservationTrigger {
 impl ObservationTrigger {
     fn event(self) -> ObservationEvent {
         match self {
+            #[cfg(test)]
             Self::SpawnReady => ObservationEvent::SpawnReady,
+            #[cfg(test)]
             Self::SpawnDeadline => ObservationEvent::SpawnDeadline,
+            #[cfg(test)]
             Self::StartupEscalation => ObservationEvent::StartupEscalation,
             #[cfg(test)]
             Self::PromptCandidate => ObservationEvent::PromptCandidate,
@@ -129,8 +137,11 @@ impl ObservationTrigger {
             | Self::PromptEstablished
             | Self::PromptConfirmation
             | Self::SentinelRequest => ObservationEvent::PromptCandidate,
+            #[cfg(test)]
             Self::WorkerIdle => ObservationEvent::WorkerIdle,
+            #[cfg(test)]
             Self::BusyNoOutput => ObservationEvent::BusyNoOutput,
+            #[cfg(test)]
             Self::TabExit => ObservationEvent::TabExit,
             Self::UserDeliveryReadiness => ObservationEvent::PromptCandidate,
         }
@@ -138,8 +149,11 @@ impl ObservationTrigger {
 
     fn label(self) -> &'static str {
         match self {
+            #[cfg(test)]
             Self::SpawnReady => "launch_ready",
+            #[cfg(test)]
             Self::SpawnDeadline => "startup_deadline",
+            #[cfg(test)]
             Self::StartupEscalation => "startup_escalation",
             #[cfg(test)]
             Self::PromptCandidate => "prompt_candidate",
@@ -148,15 +162,30 @@ impl ObservationTrigger {
             | Self::PromptEstablished
             | Self::PromptConfirmation
             | Self::SentinelRequest => "prompt_candidate",
+            #[cfg(test)]
             Self::WorkerIdle => "worker_idle_without_report",
+            #[cfg(test)]
             Self::BusyNoOutput => "busy_without_output",
+            #[cfg(test)]
             Self::TabExit => "tab_exit",
             Self::UserDeliveryReadiness => "user_delivery_readiness",
         }
     }
 
+    fn is_exit(self) -> bool {
+        match self {
+            #[cfg(test)]
+            Self::TabExit => true,
+            _ => false,
+        }
+    }
+
     fn is_spawn(self) -> bool {
-        matches!(self, Self::SpawnReady | Self::SpawnDeadline)
+        match self {
+            #[cfg(test)]
+            Self::SpawnReady | Self::SpawnDeadline => true,
+            _ => false,
+        }
     }
 
     fn producer(self) -> identity::correlation::Producer {
@@ -192,7 +221,11 @@ impl ObservationTrigger {
     }
 
     fn after_startup_deadline(self) -> bool {
-        matches!(self, Self::SpawnDeadline)
+        match self {
+            #[cfg(test)]
+            Self::SpawnDeadline => true,
+            _ => false,
+        }
     }
 }
 
@@ -656,51 +689,6 @@ impl ServiceContext {
         TestSupporterOverrideGuard(key)
     }
 
-    pub(crate) fn observe_launch_settlement_tab_state(
-        &self,
-        tab_id: &str,
-        settlement: &crate::service::launch_readiness::LaunchSettlement,
-    ) {
-        let ga_tab = { self.mux.read().get_tab(tab_id).cloned() };
-        if let Some(tab) = ga_tab {
-            self.general_agent_watchdog_event(
-                &tab,
-                super::general_agent::WatchdogEvent::LaunchSettlement,
-            );
-        }
-        let trigger = match settlement {
-            crate::service::launch_readiness::LaunchSettlement::Ready => {
-                ObservationTrigger::SpawnReady
-            }
-            crate::service::launch_readiness::LaunchSettlement::Provisional { stage, .. }
-                if *stage == codeterm_types::pty::BootStage::LaunchDeadlineElapsed =>
-            {
-                ObservationTrigger::SpawnDeadline
-            }
-            _ => return,
-        };
-        let structural = self.classify_startup_nudge_for_hierarchy_report(tab_id);
-        self.observe_tab_state(tab_id, trigger, structural.reason());
-    }
-
-    pub(crate) fn observe_tab_state(
-        &self,
-        tab_id: &str,
-        trigger: ObservationTrigger,
-        structural_verdict: &str,
-    ) {
-        let settings = self.supporter_decision_config();
-        let _ = spawn_observer(
-            self,
-            &settings,
-            settings.active_id().unwrap_or(""),
-            settings.deadline_ms,
-            tab_id,
-            trigger,
-            structural_verdict,
-        );
-    }
-
     pub(crate) fn observe_user_delivery_readiness(
         &self,
         tab_id: &str,
@@ -731,119 +719,6 @@ impl ServiceContext {
                 == Some(observation.pty_session_generation)
             && self.user_delivery_pty_session_generation(&observation.tab_id)
                 == Ok(observation.pty_session_generation)
-    }
-
-    pub(crate) fn capture_exit_tab_observation(
-        &self,
-        tab_id: &str,
-    ) -> Option<(DecisionQuestionsRequest, TabStateMetadata)> {
-        let config = self.supporter_decision_config();
-        let tokens = supporter::read_token_snapshot(
-            &supporter::runtime_with_notifications(self),
-            &crate::service::supporter::registry::token_store(),
-            config.active_id().unwrap_or(""),
-        );
-        if !supporter::supporter_connected(&config, &self.supporter_models, &tokens) {
-            return None;
-        }
-        let adapter = supporter::configured_model(&config, &self.supporter_models)?;
-        let mut prepared = prepare_observation(
-            self,
-            tab_id,
-            ObservationTrigger::TabExit,
-            "provider_process_exit",
-        )
-        .ok()?;
-        prepared.1.envelope.as_mut()?.adapter = Some(adapter);
-        Some(prepared)
-    }
-
-    pub(crate) fn observe_captured_tab_exit(
-        &self,
-        tab_id: &str,
-        captured: Option<(DecisionQuestionsRequest, TabStateMetadata)>,
-    ) {
-        let Some(prepared) = captured else {
-            return;
-        };
-        let config = self.configuration().supporter;
-        observer::enqueue_prepared(
-            self,
-            &config,
-            config.active_id().unwrap_or(""),
-            config.deadline_ms,
-            tab_id,
-            ObservationTrigger::TabExit,
-            "provider_process_exit",
-            prepared,
-        );
-    }
-
-    pub(crate) fn shadow_tab_state(&self, tab_id: &str, structural: StartupNudge) {
-        self.observe_tab_state(
-            tab_id,
-            ObservationTrigger::SpawnDeadline,
-            structural.reason(),
-        );
-    }
-
-    pub(crate) fn observe_worker_idle_without_report(&self, tab_id: &str) {
-        let (general, role, task_binding, parent_tab_id, plan_id) = {
-            let mux = self.mux.read();
-            let Some(tab) = mux.get_tab(tab_id) else {
-                return;
-            };
-            if !idle_readiness::idle_observation_ready(
-                tab.launch_session_authenticated(),
-                tab.agent_booting,
-                tab.boot_stage,
-            ) {
-                return;
-            }
-            (
-                super::general_agent::is_general_agent(tab),
-                tab.role,
-                tab.task_binding.is_some(),
-                tab.parent_tab_id
-                    .clone()
-                    .or_else(|| tab.spawned_by_tab_id.clone()),
-                tab.task_binding
-                    .as_ref()
-                    .and_then(|binding| binding.plan_id.clone()),
-            )
-        };
-        if general {
-            self.observe_tab_state(tab_id, ObservationTrigger::WorkerIdle, "general_agent_idle");
-            return;
-        }
-        if role != Some(codeterm_types::agent::AgentRole::Worker) || !task_binding {
-            return;
-        }
-        let owner = match plan_id.as_deref() {
-            Some(plan) => match self.plan_store.plan_identity_projection(plan) {
-                Ok(identity) => identity.owner.tab_id,
-                Err(crate::service::plan::PlanError::NotFound) => None,
-                Err(error) => {
-                    log::warn!("[tab-state] worker owner lookup failed tab={tab_id}: {error}");
-                    return;
-                }
-            },
-            None => None,
-        };
-        let parent = owner.or(parent_tab_id);
-        let last_turn_output = state::last_output_epoch_seconds(tab_id);
-        if parent.as_deref().is_some_and(|parent| {
-            self.report_store
-                .lock()
-                .has_report_from_after(parent, tab_id, last_turn_output)
-        }) {
-            return;
-        }
-        self.observe_tab_state(
-            tab_id,
-            ObservationTrigger::WorkerIdle,
-            "worker_idle_without_report",
-        );
     }
 }
 

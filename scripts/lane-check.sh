@@ -17,7 +17,8 @@ configure_lane_cache() {
     echo "[lane-check] ERROR: sccache unavailable; install it before running lane-check" >&2
     return 2
   fi
-  ct_sccache_with_lock ct_ensure_shared_sccache_locked
+  ct_sccache_with_lock ct_ensure_shared_sccache_locked || return $?
+  if declare -F ct_apply_sccache_priority >/dev/null; then ct_apply_sccache_priority; fi
 }
 
 configure_lane_workspace_wrapper() {

@@ -15,6 +15,7 @@ export { PlanRiver } from "./PlanRiver";
 export { resolveMissionControlLod, MC_LOD_FAR_MAX, MC_LOD_MID_MAX, type MissionControlLodLevel } from "./missionControlLod";
 export { MissionControlBoard } from "./MissionControlBoard";
 export { MissionControlPlanSurface } from "./MissionControlPlanSurface";
+export { TeamAppsView, type TeamAppsViewProps } from "./TeamAppsView";
 export { MissionControlPrototype } from "./MissionControlPrototype";
 export { useReducedMotion } from "./useReducedMotion";
 export { MissionControlStage } from "./MissionControlStage";

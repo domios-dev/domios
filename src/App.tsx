@@ -1,4 +1,4 @@
-import { WorkspacePaneState } from "./components/shared/FolderPaneState";
+import { AppProviders } from "./AppProviders";
 import { firstRunLocked, firstRunSelection } from "./lib/firstRunGate";
 import { FirstRunGeneralPicker } from "./components/AgentPicker/FirstRunGeneralPicker";
 import { Loader } from "./components/shared/Loader";
@@ -11,7 +11,7 @@ import { emitFeatureUsed } from "./lib/productAnalytics";
 import { localJson } from "./lib/webApi";
 import { frontendBootDiagnostic } from "./lib/frontendBootDiagnostic";
 import { useFrontendApp } from "./lib/frontendUpdate/useFrontendApp";
-import { memo, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, type ComponentProps } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { invoke, IS_WEB } from "./lib/bridge";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { buildTeamActions } from "./lib/teamActions";
@@ -23,14 +23,13 @@ import { Titlebar } from "./components/Titlebar/Titlebar";
 import { Sidebar } from "./components/Sidebar/Sidebar";
 import { SidebarDrawer } from "./components/Sidebar/SidebarDrawer";
 import { NewSessionPickerHost } from "./components/Terminal/NewSessionPickerHost";
-import { TabContent } from "./components/Terminal/TabContent";
+import { WorkspaceTabLayer, useWorkspaceTabPrewarm } from "./components/Terminal/WorkspaceTabLayer";
 import { ChatWallpaperContext, useChatWallpaperAssetLease } from "./components/Terminal/ChatWallpaperBackdrop";
-import { LiveTranscriptHost } from "./components/Terminal/LiveTranscriptPanel";
-import { useLiveTranscriptHost } from "./components/Terminal/useLiveTranscriptPanel";
 import { LocalRecordingCaptureStatus } from "./components/Terminal/voice/LocalRecordingCaptureStatus";
 import { LocalRecordingSetup } from "./components/Terminal/voice/LocalRecordingSetup";
 import { useLocalRecordingCapture } from "./components/Terminal/voice/useLocalRecordingCapture";
 import { deferredComponent } from "./components/shared/deferredComponent";
+import { MemoryPanelSkeleton, MeshPanelSkeleton, NeighborsSkeleton } from "./components/shared/PanelSkeletons";
 import { isSettingsLinkId, type SettingsLinkId } from "./components/Settings/sections";
 import { ChatBlockHostProvider, GuideNavigationProvider } from "@codeterm/chat-ui";
 import { appChatBlockHost } from "./lib/chatBlocks/appChatBlockHost";
@@ -51,36 +50,35 @@ import { CommandPalette, buildDefaultCommands } from "./components/CommandPalett
 import { useAppNotices } from "./hooks/useAppNotices";
 import { useDocumentPerfState } from "./hooks/useDocumentPerfState";
 import { StorageUnavailableToast } from "./components/StorageUnavailableToast";
+import { SecureInputProvider } from "./components/SecureInput/SecureInputContext";
 import { SecureInputRequestHost } from "./components/SecureInput/SecureInputRequestHost";
 import { UpdateProgressLayer } from "./components/UpdateProgressLayer";
 import { PlansProvider } from "./components/Canvas/PlansProvider";
 import { PlanSidePanelHost } from "./components/Canvas/PlanSidePanelHost";
-import { canvasFocusStore, useCanvasFocusOpen, useCanvasFocusTarget, useCanvasWorkspaceDismissed, useCanvasWorkspaceOpen } from "./components/Canvas/canvasFocusStore";
+import { canvasFocusStore, useCanvasFocusOpen, useCanvasFocusTarget, useCanvasWorkspaceDismissed, useCanvasWorkspaceOpen, useCanvasWorkspaceTarget } from "./components/Canvas/canvasFocusStore";
+import { resolveWorkspaceCanvasVisibility } from "./components/Canvas/workspacePlanEntry";
 import type { JobsTarget } from "./components/Jobs/JobsView";
 import { useReturnToChat } from "./hooks/useReturnToChat";
 import type { ReturnTo } from "./lib/returnTo";
 import { OPEN_JOB_EVENT, type OpenJobDetail } from "./components/Jobs/openJobEvent";
 import { jobsEntryFilter, jobsOpenEntry, type JobsOpenScope } from "./components/Jobs/jobsLayout";
 import { cronSelectionStore, useCronSelection } from "./components/Cron/cronSelectionStore";
-import { PageDataProvider } from "./hooks/PageDataProvider";
+import { useWorkspaceAppsSelection, workspaceAppsSelectionStore } from "./lib/workspaceApps";
+import { WorkspaceAppHostLayer } from "./components/Apps/WorkspaceAppHostLayer";
+import { useWorkspaceAppWindowMode } from "./components/Apps/workspaceAppWindowStore";
 import { useConfig } from "./hooks/useConfig";
 import { useAppearanceMotion } from "./hooks/useAppearanceMotion";
 import { useNotificationSound } from "./hooks/useNotificationSound";
 import { useKeyboardInset } from "./hooks/useKeyboardInset";
 import { useSidebarViewport } from "./hooks/useSidebarViewport";
-import { useTabPrewarm } from "./hooks/terminal/useTabPrewarm";
-import { needsBackendPrewarm, workspacePrewarmInput } from "./hooks/terminal/workspacePrewarmModel";
 import { usageTrackingOverrides } from "./components/Terminal/usageTracking";
 import { useAgentProviderCachePublisher, useAgentProviders } from "./hooks/useAgentProviders";
 import { usePluginProviderMetaSync } from "./hooks/usePluginProviderMeta";
-import { UpdatePanelProvider } from "./hooks/useUpdatePanel";
-import { UpdateProvider } from "./hooks/useUpdate";
 import { usePluginActivity } from "./lib/usePluginActivity";
 import { createNoticePublisher } from "./lib/notices";
 import { useWorkspaceBrowseTarget } from "./lib/workspaceBrowseTarget";
 import { resolveRemoteWorkspaceForShortcut, useRemoteWorkspaceManagement } from "./components/Sidebar/remoteWorkspaceManagement";
 import {
-  MultiplexerProvider,
   useMultiplexer,
   useMuxSelector,
   usePairedWorkspaceInventory,
@@ -102,27 +100,26 @@ import { wallpaperRenderStyle } from "./lib/chatWallpaper";
 import { appearanceLookKey, appearanceLookStyle } from "./lib/appearance";
 import { OPEN_APPEARANCE, type OpenAppearance } from "./lib/appearanceClient";
 import { generalAgentTab } from "./lib/generalAgent";
+import type { TransientChatMount } from "./components/Terminal/transientTabChat";
 import { useAppearanceLabSession } from "./components/Settings/AppearanceLabSession";
 import { AppearanceLabHost } from "./components/Settings/AppearanceLabHost";
 import { fontSizeToUiFontScale } from "./lib/uiFontScale";
 import { DEV_BUILD } from "./lib/devBuild";
 import { FreeLimitPlansModal } from "./components/billing/FreeLimitPlansModal";
 import { useSessionRevocationScreen } from "./components/Settings/useSessionRevocationScreen";
-import { useAccount } from "./components/Settings/useAccount";
 import { useAccountMeshLimitNotice } from "./components/MeshPanel/accountMeshLimitNotice";
 import type { MeshTab } from "./components/MeshPanel/types";
 import { precheckFreeLimit } from "./components/billing/freeLimitGate";
 import { neighborsEnabled } from "./components/Neighbors/neighborsSwitch";
-// TODO: Agent Swarm Visualization — future feature import { SwarmOverlay } from "./components/Swarm/SwarmOverlay";
 
 /** One stable empty list, so a config still loading does not hand the chime a
  *  fresh array on every render. */
 const EMPTY_LEVELS: AgentLevelChoice[] = [];
 
 const SettingsPanel = deferredComponent(async () => ({ default: (await import("./components/Settings/SettingsPanel")).SettingsPanel }));
-const MemoryPanel = deferredComponent(async () => ({ default: (await import("./components/MemoryPanel/MemoryPanel")).MemoryPanel }));
-const MeshPanel = deferredComponent(async () => ({ default: (await import("./components/MeshPanel/MeshPanel")).MeshPanel }));
-const NeighborsView = deferredComponent(async () => ({ default: (await import("./components/Neighbors/NeighborsView")).NeighborsView }));
+const MemoryPanel = deferredComponent(async () => ({ default: (await import("./components/MemoryPanel/MemoryPanel")).MemoryPanel }), <MemoryPanelSkeleton />);
+const MeshPanel = deferredComponent(async () => ({ default: (await import("./components/MeshPanel/MeshPanel")).MeshPanel }), <MeshPanelSkeleton />);
+const NeighborsView = deferredComponent(async () => ({ default: (await import("./components/Neighbors/NeighborsView")).NeighborsView }), <NeighborsSkeleton />);
 const NeighborConversationView = deferredComponent(async () => ({ default: (await import("./components/Neighbors/NeighborConversationView")).NeighborConversationView }));
 const ExtensionsView = deferredComponent(async () => ({ default: (await import("./components/Extensions/ExtensionsView")).ExtensionsView }));
 const AnalyticsSupporterSection = deferredComponent(async () => ({ default: (await import("./components/Supporter/AnalyticsSupporterSection")).AnalyticsSupporterSection }));
@@ -130,12 +127,6 @@ const CanvasView = deferredComponent(async () => ({ default: (await import("./co
 const EssenceMapCanvas = deferredComponent(async () => ({ default: (await import("./components/Canvas/EssenceMapCanvas")).EssenceMapCanvas }));
 const JobsView = deferredComponent(async () => ({ default: (await import("./components/Jobs/JobsView")).JobsView }));
 const CronWorkspaceView = deferredComponent(async () => ({ default: (await import("./components/Cron/CronWorkspaceView")).CronWorkspaceView }));
-
-/** Selects its own tab, so live telemetry re-renders this tab's content and never the app shell. */
-const MountedTabContent = memo(function MountedTabContent({ tabId, ...props }: Omit<ComponentProps<typeof TabContent>, "tab"> & { tabId: string }) {
-  const tab = useMuxSelector(useCallback((state: ExtendedState) => state.tabs[tabId], [tabId]));
-  return <TabContent tab={tab} {...props} />;
-});
 
 function jsonEquals<T>(a: T, b: T): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -182,7 +173,6 @@ function AppInner() {
   });
   const { inset: keyboardInset, keyboardOpen } = useKeyboardInset();
   const backendState = useMuxSelector(selectWholeState, appShellStateEqual);
-  const transcriptOwner = useLiveTranscriptHost()?.ownerId;
   const { config, updateConfig, ready: configReady, loading: configLoading } = useConfig();
   const machineAppearance = useMachineAppearance(config, configReady);
   const nextWallpaperAsset = useWallpaperAssetResult(machineAppearance.peerId,
@@ -235,7 +225,11 @@ function AppInner() {
   }, [setMainView]);
   useBackDismissal(mainView === "analytics" && analyticsAvailable, closeAnalytics);
   const activeViewTab = state.active_workspace_id ? state.activeTabIds[state.active_workspace_id] ?? undefined : undefined;
-  const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId, activeViewTab, machineAppearance.peerId);
+  const appsSelection = useWorkspaceAppsSelection();
+  const activeAppWindowMode = useWorkspaceAppWindowMode(appsSelection.activeAppId ?? "");
+  const workspaceAppsOpen = appsSelection.activeAppId !== null;
+  const workspaceAppsCoverMain = appsSelection.activeAppId !== null && activeAppWindowMode === "full";
+  const lab = useAppearanceLabSession(mainView === "workspace" && !pluginViewId && !automationWorkspaceId && !workspaceMapWorkspaceId && !workspaceAppsCoverMain, activeViewTab, machineAppearance.peerId);
   const enterLab = useCallback((showWallpaper = false, proposal?: OpenAppearance) => {
     if (lockedRef.current) return;
     const main = generalAgentTab(state);
@@ -249,6 +243,7 @@ function AppInner() {
     setWorkspaceMapWorkspaceId(null);
     canvasFocusStore.close();
     cronSelectionStore.close();
+    workspaceAppsSelectionStore.close();
     setMainView("workspace");
     closeSidebarOnMobile();
     window.dispatchEvent(new CustomEvent("codeterm:focus-tab", { detail: main }));
@@ -484,7 +479,7 @@ function AppInner() {
       } else if (panel?.startsWith("settings:") && isSettingsLinkId(panel.slice("settings:".length))) {
         openSettings(panel.slice("settings:".length) as SettingsLinkId);
       } else if (panel === "mesh") {
-        setMeshTabRequest((prev) => ({ tab: detail?.meshTab === "network" ? "network" : "inventory", newMachine: detail?.newMachine === true, cloudTopUp: detail?.cloudTopUp === true, seq: (prev?.seq ?? 0) + 1 }));
+        setMeshTabRequest((prev) => ({ tab: detail?.meshTab === "activity" ? "activity" : "inventory", newMachine: detail?.newMachine === true, cloudTopUp: detail?.cloudTopUp === true, seq: (prev?.seq ?? 0) + 1 }));
         setMeshOpen(true);
         closeSidebarOnMobile();
       } else if (panel === "neighbors") {
@@ -575,36 +570,30 @@ function AppInner() {
     closePluginView();
     setMainView("analytics");
   }, [closeAnalytics, closePluginView, mainView, setMainView]);
-  const prewarmBackendTab = useCallback(async (tabId: string) => {
-    const current = stateRef.current;
-    const tab = current.tabs[tabId];
-    if (!needsBackendPrewarm(tab)) return;
-    await invoke("spawn_pty", {
-      tabId: tab.id,
-      cwd: tab.cwd ?? undefined,
-      cols: 120,
-      rows: 30,
-    }).catch((error) => {
-      console.warn(`[prewarm] failed to activate backend for tab ${tabId}:`, error);
-    });
-  }, []);
-  const prewarmTabIds = useTabPrewarm({
-    ...workspacePrewarmInput(locked ? undefined : activeWs, activeTab?.id ?? null, state.tabs),
-    liveTabIds: state.workspaces.flatMap((ws) => ws.tabs),
-    prewarmTab: prewarmBackendTab,
+  const prewarmTabIds = useWorkspaceTabPrewarm({
+    locked,
+    activeWorkspace: activeWs,
+    activeTabId: activeTab?.id ?? null,
+    workspaces: state.workspaces,
+    tabs: state.tabs,
   });
-  const showWorkspaceCanvas =
-    initialRouteReady(state.generation) && mainView === "workspace" && !pluginViewId && activeWs != null && !activeTab;
   const workspaceCanvasOpen = useCanvasWorkspaceOpen();
   const workspaceCanvasDismissed = useCanvasWorkspaceDismissed();
-  const showInlineWorkspaceCanvas = showWorkspaceCanvas && !workspaceCanvasDismissed;
-  const showOverlayWorkspaceCanvas =
-    workspaceCanvasOpen &&
-    !!activeTab &&
-    mainView === "workspace" &&
-    !pluginViewId &&
-    activeWs != null;
-  const workspaceCanvasVisible = showInlineWorkspaceCanvas || showOverlayWorkspaceCanvas;
+  const workspaceCanvasTarget = useCanvasWorkspaceTarget();
+  const {
+    inline: showInlineWorkspaceCanvas,
+    overlay: showOverlayWorkspaceCanvas,
+    visible: workspaceCanvasVisible,
+  } = resolveWorkspaceCanvasVisibility({
+    initialReady: initialRouteReady(state.generation),
+    mainView,
+    pluginViewOpen: Boolean(pluginViewId),
+    hasActiveWorkspace: activeWs != null,
+    hasActiveTab: Boolean(activeTab),
+    workspaceCanvasOpen,
+    workspaceCanvasDismissed,
+    workspaceTarget: workspaceCanvasTarget,
+  });
   const cronSelection = useCronSelection();
   const closeWorkspaceMap = useCallback(() => {
     setWorkspaceMapWorkspaceId(null);
@@ -621,6 +610,7 @@ function AppInner() {
     canvasFocusStore.closeWorkspace();
     canvasFocusStore.close();
     cronSelectionStore.close();
+    workspaceAppsSelectionStore.close();
     setWorkspaceMapWorkspaceId(null);
     setMainView("workspace");
     setAutomationWorkspaceId(workspaceId);
@@ -632,38 +622,53 @@ function AppInner() {
     const onOpenJob = (event: Event) => {
       if (lockedRef.current) return;
       const detail = (event as CustomEvent<OpenJobDetail>).detail;
+      if (detail?.peerId && detail.target.cronId) {
+        closePluginView();
+        setAutomationWorkspaceId(null);
+        setWorkspaceMapWorkspaceId(null);
+        canvasFocusStore.closeWorkspace();
+        canvasFocusStore.close();
+        workspaceAppsSelectionStore.close();
+        setMainView("workspace");
+        cronSelectionStore.open({
+          cronId: detail.target.cronId,
+          workspaceId: detail.workspaceId,
+          peerId: detail.peerId,
+          peerName: detail.peerName,
+        });
+        closeSidebarOnMobile();
+        return;
+      }
       if (detail?.workspaceId) openWorkspaceAutomation(detail.workspaceId, detail.target, "workspace", detail.returnTo);
     };
     window.addEventListener(OPEN_JOB_EVENT, onOpenJob);
     return () => window.removeEventListener(OPEN_JOB_EVENT, onOpenJob);
-  }, [openWorkspaceAutomation]);
+  }, [closePluginView, closeSidebarOnMobile, openWorkspaceAutomation, setMainView]);
   const openWorkspaceMap = useCallback((workspaceId: string) => {
-    setAutomationWorkspaceId(null);
-    closePluginView();
-    setActiveWorkspace(workspaceId);
-    canvasFocusStore.closeWorkspace();
-    cronSelectionStore.close();
-    setMainView("workspace");
-    setWorkspaceMapWorkspaceId(workspaceId);
-    closeSidebarOnMobile();
+    setAutomationWorkspaceId(null); closePluginView(); setActiveWorkspace(workspaceId);
+    canvasFocusStore.closeWorkspace(); cronSelectionStore.close(); workspaceAppsSelectionStore.close();
+    setMainView("workspace"); setWorkspaceMapWorkspaceId(workspaceId); closeSidebarOnMobile();
   }, [closePluginView, closeSidebarOnMobile, setActiveWorkspace]);
+  const clearOverlaysForApps = useCallback(() => {
+    setAutomationWorkspaceId(null); closePluginView(); closeWorkspaceMap();
+    canvasFocusStore.closeWorkspace(); canvasFocusStore.close(); cronSelectionStore.close();
+    setMainView("workspace"); closeSidebarOnMobile();
+  }, [closePluginView, closeSidebarOnMobile, closeWorkspaceMap, setAutomationWorkspaceId, setMainView]);
   const openMemoryFromSidebar = useCallback(() => { setMemoryOpen(true); closeSidebarOnMobile(); }, [closeSidebarOnMobile, setMemoryOpen]);
   const openMeshFromSidebar = useCallback(() => { setMeshOpen(true); closeSidebarOnMobile(); }, [closeSidebarOnMobile, setMeshOpen]);
   const openNeighborsFromSidebar = useCallback(() => { setMainView("neighbors"); closeSidebarOnMobile(); }, [closeSidebarOnMobile, setMainView]);
   const handleNavigateToTab = useCallback(() => {
-    setAutomationWorkspaceId(null);
-    closeWorkspaceMap();
-    canvasFocusStore.closeWorkspace();
-    cronSelectionStore.close();
-    setMainView("workspace");
-    closeSidebarOnMobile();
+    setAutomationWorkspaceId(null); closeWorkspaceMap(); canvasFocusStore.closeWorkspace();
+    cronSelectionStore.close(); workspaceAppsSelectionStore.close();
+    setMainView("workspace"); closeSidebarOnMobile();
   }, [closeSidebarOnMobile, closeWorkspaceMap]);
+  const [guideChatMount, setGuideChatMount] = useState<TransientChatMount | null>(null);
+  const generalChat = generalAgentTab(state);
   useEffect(() => {
     if (mainView !== "workspace") setWorkspaceMapWorkspaceId(null);
-  }, [mainView]);
-  useEffect(() => {
     if (mainView !== "workspace" || cronSelection) setAutomationWorkspaceId(null);
-  }, [mainView, cronSelection, setAutomationWorkspaceId]);
+    if (cronSelection) workspaceAppsSelectionStore.close();
+  }, [mainView, cronSelection, setAutomationWorkspaceId, setWorkspaceMapWorkspaceId]);
   useEffect(() => {
     if (!activeTab) canvasFocusStore.resetWorkspaceDismissed();
   }, [activeTab]);
@@ -688,14 +693,6 @@ function AppInner() {
       closeTab(activeWs.id, activeTab.id);
     }
   }, [activeWs, activeTab, closeTab]);
-
-  const handlePtySpawned = useCallback(
-    (tabId: string, ptyId: string) => {
-      invoke("mux_link_pty", { tabId, ptyId }).catch(() => {});
-      setTabPty(tabId, ptyId);
-    },
-    [setTabPty],
-  );
 
   const { pickFolder, folderPicker } = useFolderPicker();
   const handleNewWorkspace = useCallback(async () => {
@@ -750,7 +747,7 @@ function AppInner() {
   );
 
   const activeWorkspaceId = activeWs?.id ?? null;
-  const workspaceCanvasActive = workspaceCanvasVisible || !!cronSelection || workspaceMapWorkspaceId !== null || automationWorkspaceId !== null;
+  const workspaceCanvasActive = workspaceCanvasVisible || !!cronSelection || workspaceMapWorkspaceId !== null || automationWorkspaceId !== null || workspaceAppsOpen;
   const cycleTab = (direction: 1 | -1) => {
     const ws = stateRef.current.workspaces.find((w) => w.id === stateRef.current.active_workspace_id);
     if (!ws) return false;
@@ -846,6 +843,7 @@ function AppInner() {
 
   return (
     <GuideNavigationProvider sections={GUIDE_SECTIONS} onOpen={openGuide}>
+    <SecureInputProvider>
     <ChatBlockHostProvider value={appChatBlockHost}>
     <MachineAppearanceContext.Provider value={{ ...machineAppearance, viewerTheme: stableTheme }}>
     <ChatWallpaperContext.Provider value={wallpaperStyle}>
@@ -903,42 +901,53 @@ function AppInner() {
       <div className="flex flex-1 min-h-0 relative">
         <LocalRecordingCaptureStatus state={larkCapture.state} />
         {larkCapture.setupPluginId && <LocalRecordingSetup pluginId={larkCapture.setupPluginId} onClose={larkCapture.closeSetup} />}
-        {sidebarMounted && (
-          <>
-            {/* Narrow shell: the sidebar overlays the content with a tap-to-close
-                backdrop; wide shell it participates in the flex row as before. */}
-            <div
-              className={`shell-wide:hidden fixed inset-0 z-30 bg-black/40 ct-sidebar-backdrop ${sidebarShown ? "is-open" : ""}`}
-              onClick={closeSidebar}
-              aria-hidden={!sidebarShown}
-              style={{ pointerEvents: sidebarOpen ? "auto" : "none" }}
-            />
-            <SidebarDrawer phone={phoneViewport} shown={sidebarShown}>
-              <Sidebar
-                firstRunActive={locked}
-                onCollapse={closeSidebar}
-                onCollapsedChange={setSidebarRailCollapsed}
-                expandRequest={sidebarExpandRequest}
-                onOpenMemory={openMemoryFromSidebar}
-                onOpenMesh={openMeshFromSidebar}
-                onOpenNeighbors={openNeighborsFromSidebar}
-                activeNeighborChat={mainView === "neighbor" ? neighborChat : null}
-                onNavigateToTab={handleNavigateToTab}
-                mainView={mainView}
-                config={config}
-                uiFontScale={uiFontScale}
-                workspaceCanvasActive={workspaceCanvasActive}
-                onOpenWorkspaceMap={openWorkspaceMap}
-                onOpenWorkspaceAutomation={openWorkspaceAutomation}
-                teamActions={teamActions}
-                restoring={!interfaceReady}
-              />
-            </SidebarDrawer>
-          </>
-        )}
         <NewSessionPickerHost firstRunActive={locked} agentsConfig={config.agents} />
 
-        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+        {/* The first-run gate shows its own workspace; apps keep the owner's layout and stay out of it. */}
+        <WorkspaceAppHostLayer
+          mainView={mainView}
+          navigationReady={navigationReady && !locked}
+          workspaces={state.workspaces}
+          activeWorkspaceId={locked ? null : state.active_workspace_id}
+          tabs={state.tabs}
+          onActivateWorkspace={setActiveWorkspace}
+          onClearOverlays={clearOverlaysForApps}
+          sidebar={
+            sidebarMounted ? (
+              <>
+                {/* Narrow shell: the sidebar overlays the content with a tap-to-close
+                    backdrop; wide shell it participates in the flex row below Top dock. */}
+                <div
+                  className={`shell-wide:hidden fixed inset-0 z-30 bg-black/40 ct-sidebar-backdrop ${sidebarShown ? "is-open" : ""}`}
+                  onClick={closeSidebar}
+                  aria-hidden={!sidebarShown}
+                  style={{ pointerEvents: sidebarOpen ? "auto" : "none" }}
+                />
+                <SidebarDrawer phone={phoneViewport} shown={sidebarShown}>
+                  <Sidebar
+                    firstRunActive={locked}
+                    onCollapse={closeSidebar}
+                    onCollapsedChange={setSidebarRailCollapsed}
+                    expandRequest={sidebarExpandRequest}
+                    onOpenMemory={openMemoryFromSidebar}
+                    onOpenMesh={openMeshFromSidebar}
+                    onOpenNeighbors={openNeighborsFromSidebar}
+                    activeNeighborChat={mainView === "neighbor" ? neighborChat : null}
+                    onNavigateToTab={handleNavigateToTab}
+                    mainView={mainView}
+                    config={config}
+                    uiFontScale={uiFontScale}
+                    workspaceCanvasActive={workspaceCanvasActive}
+                    onOpenWorkspaceMap={openWorkspaceMap}
+                    onOpenWorkspaceAutomation={openWorkspaceAutomation}
+                    teamActions={teamActions}
+                    restoring={!interfaceReady}
+                  />
+                </SidebarDrawer>
+              </>
+            ) : null
+          }
+        >
         <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
           {locked ? (configLoading ? <Loader label="Loading settings" deferred={false} />
             : firstRunSettings ? <SettingsPanel config={config} onUpdateConfig={updateConfig} initialSection="general" onClose={() => setFirstRunSettings(false)} />
@@ -956,6 +965,14 @@ function AppInner() {
                 config={config}
                 onUpdateConfig={updateConfig}
                 onClose={closeSettingsView}
+                generalChat={generalChat ? {
+                  tabId: generalChat.tabId,
+                  mount: setGuideChatMount,
+                  open: () => {
+                    setActiveTab(generalChat.workspaceId, generalChat.tabId);
+                    handleNavigateToTab();
+                  },
+                } : undefined}
                 initialSection={settingsVisit?.section}
                 guideRequest={settingsVisit?.guide}
                 onOpenAppearance={enterLab}
@@ -1101,57 +1118,35 @@ function AppInner() {
           )}
           {cronSelection && mainView === "workspace" && (
             <div className="absolute inset-0" style={{ zIndex: 24 }}>
-              <CronWorkspaceView cronId={cronSelection.cronId} />
+              <CronWorkspaceView cronId={cronSelection.cronId} peerId={cronSelection.peerId} peerName={cronSelection.peerName} />
             </div>
           )}
           {state.storageUnavailable ? (
             <div className="absolute inset-0" data-testid="storage-unavailable-empty" />
           ) : state.workspaces.length > 0 ? (
-            state.workspaces.map((ws) => <WorkspacePaneState key={ws.id} workspace={ws} visible={mainView === "workspace" && !pluginViewId && ws.id === state.active_workspace_id}>
-              {ws.tabs.map((tabId) => {
-                const tab = state.tabs[tabId];
-                if (!tab) return null;
-                const isActiveTab = ws.id === state.active_workspace_id && tabId === state.activeTabIds[ws.id];
-                // lazy — mount it on boot so its chat/SSE state is live.
-                const isMainTab =
-                  ws.protected === true && tab.protected === true;
-                const shouldMountTab = isActiveTab || isMainTab || prewarmTabIds.has(tabId) || transcriptOwner === tabId;
-                if (!shouldMountTab) return null;
-                const isVisible = mainView === "workspace" && !pluginViewId && isActiveTab && !workspaceCanvasVisible;
-                return (
-              <div
-                key={tabId}
-                className="absolute inset-0"
-                data-appearance-lab-chat={isVisible ? "" : undefined}
-                data-motion={isVisible ? undefined : "paused"}
-                data-layer-hidden={isVisible ? undefined : "true"}
-                inert={!isVisible || !!automationWorkspaceId || undefined}
-                style={{
-                  zIndex: isVisible ? 1 : 0,
-                  opacity: isVisible ? 1 : 0,
-                  pointerEvents: isVisible ? "auto" : "none",
-                  visibility: isVisible ? "visible" : "hidden",
-                }}
-              >
-                <MountedTabContent
-                  tabId={tabId}
-                  isFocused={state.focused_tab_id === tabId}
-                  onFocusTab={setFocusedTab}
-                  onPtySpawned={handlePtySpawned}
-                  theme={stableTheme}
-                  fontConfig={stableFontConfig}
-                  terminalConfig={stableTerminalConfig}
-                  usageEnabledByProvider={usageEnabledByProvider}
-                  api={stableApiConfig}
-                  workspaceCwd={ws.cwd ?? null}
-                  workspaceId={ws.id}
-                  uiFontScale={uiFontScale}
-                  isVisible={isVisible}
-                />
-              </div>
-                );
-              })}</WorkspacePaneState>
-            )
+            <WorkspaceTabLayer
+              workspaces={state.workspaces}
+              tabs={state.tabs}
+              activeWorkspaceId={state.active_workspace_id}
+              activeTabIds={state.activeTabIds}
+              focusedTabId={state.focused_tab_id}
+              prewarmTabIds={prewarmTabIds}
+              workspaceViewActive={mainView === "workspace" && !pluginViewId}
+              portalTabId={generalChat?.tabId}
+              chatPortal={mainView === "settings" ? guideChatMount : null}
+              workspaceCanvasVisible={workspaceCanvasVisible}
+              coveredByOverlay={!!automationWorkspaceId || workspaceAppsCoverMain}
+              onFocusTab={setFocusedTab}
+              onReturnTabToFull={(workspaceId, tabId) => { setActiveTab(workspaceId, tabId); handleNavigateToTab(); }}
+              onNewTab={handleNewTab}
+              onTabPty={setTabPty}
+              theme={stableTheme}
+              fontConfig={stableFontConfig}
+              terminalConfig={stableTerminalConfig}
+              usageEnabledByProvider={usageEnabledByProvider}
+              api={stableApiConfig}
+              uiFontScale={uiFontScale}
+            />
           ) : mainView === "workspace" ? (
             <CanvasView mode="workspace" api={stableApiConfig} />
           ) : null}
@@ -1159,7 +1154,7 @@ function AppInner() {
           <AppearanceLabHost config={config} session={lab.session} onProject={lab.project} onClose={exitLab} />
           </>}
         </main>
-        </div>
+        </WorkspaceAppHostLayer>
       </div>
       </ServerConnectionLayer>
       </AppChatBlockServices>
@@ -1167,12 +1162,8 @@ function AppInner() {
 
       <CommandPalette commands={paletteCommands} disabled={locked} />
       {folderPicker}
-
-
       <StorageUnavailableToast active={state.storageUnavailable === true} />
-
       <NavigationBackBar onBack={handleBackToMemory} />
-
       <UpdateProgressLayer />
       <SecureInputRequestHost />
       <FreeLimitPlansModal />
@@ -1180,21 +1171,15 @@ function AppInner() {
     </ChatWallpaperContext.Provider>
     </MachineAppearanceContext.Provider>
     </ChatBlockHostProvider>
+    </SecureInputProvider>
     </GuideNavigationProvider>
   );
 }
 
 export function App() {
-  const { model } = useAccount();
-  const pairedCacheAccount = model.kind === "signed_in" ? model.identity.uid
-    : model.kind === "pending" ? false : null;
   return (
-    <MultiplexerProvider pairedCacheAccount={pairedCacheAccount}>
-      <PageDataProvider>
-      <UpdateProvider>
-        <UpdatePanelProvider><LiveTranscriptHost><AppInner /></LiveTranscriptHost></UpdatePanelProvider>
-      </UpdateProvider>
-      </PageDataProvider>
-    </MultiplexerProvider>
+    <AppProviders>
+      <AppInner />
+    </AppProviders>
   );
 }

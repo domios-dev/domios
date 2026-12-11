@@ -629,7 +629,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compact": true
+            }
           },
           "events": [
             {

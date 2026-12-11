@@ -26,6 +26,8 @@ export async function selectTabInPage(page, workspace, tab, deadlineMs) {
   await page.evaluate(untilScript(`() => ${action("workspace-ready")}`, deadlineMs, "owned workspace control"), deadlineMs);
   await page.evaluate(action("workspace"), deadlineMs);
   await page.evaluate(untilScript(`() => [...document.querySelectorAll('[data-testid="workspace-detail"]')].some(node => node.dataset.workspaceId === ${JSON.stringify(workspace)} && node.getClientRects().length > 0)`, deadlineMs, "owned workspace selected"), deadlineMs);
+  await page.evaluate(action("tab-reveal"), deadlineMs);
+  await page.evaluate(untilScript(`() => ${action("tab-ready")}`, deadlineMs, `owned tab ${tab} row`), deadlineMs);
   await page.evaluate(action("tab"), deadlineMs);
   await page.evaluate(untilScript(`() => ${action("mounted")}`, deadlineMs, `owned tab ${tab} selected and mounted`), deadlineMs);
 }

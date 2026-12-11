@@ -10,8 +10,8 @@ export interface FrontendSelection {
   tabId: string | null;
   hasWorkspace(id: string): boolean;
   hasTab(id: string): boolean;
-  selectWorkspace(id: string): void;
-  selectTab(workspaceId: string, tabId: string): void;
+  selectWorkspace(id: string, opts?: { background?: boolean }): void;
+  selectTab(workspaceId: string, tabId: string, opts?: { background?: boolean }): void;
   pageSnapshot?: PageSelectionSnapshot;
 }
 
@@ -30,16 +30,18 @@ export function useFrontendApp(selection: FrontendSelection): boolean {
       const checkpoint = frontendSignals.checkpointView();
       if (selection.pageSnapshot) {
         const saved = loadClientPageSelection();
-        savedSelection.current = saved;
         const route = initialPageSelection(selection.pageSnapshot, saved);
+        savedSelection.current = route.active_workspace_id
+          ? { workspaceId: route.active_workspace_id, tabId: route.focused_tab_id } : null;
+        if (savedSelection.current) saveClientPageSelection(savedSelection.current);
         if (route.active_workspace_id) {
-          selection.selectWorkspace(route.active_workspace_id);
+          selection.selectWorkspace(route.active_workspace_id, { background: true });
           const tabId = route.activeTabIds[route.active_workspace_id];
-          if (tabId) selection.selectTab(route.active_workspace_id, tabId);
+          if (tabId) selection.selectTab(route.active_workspace_id, tabId, { background: true });
         }
       } else if (checkpoint.activeWorkspaceId && selection.hasWorkspace(checkpoint.activeWorkspaceId)) {
-        selection.selectWorkspace(checkpoint.activeWorkspaceId);
-        if (checkpoint.activeTabId && selection.hasTab(checkpoint.activeTabId)) selection.selectTab(checkpoint.activeWorkspaceId, checkpoint.activeTabId);
+        selection.selectWorkspace(checkpoint.activeWorkspaceId, { background: true });
+        if (checkpoint.activeTabId && selection.hasTab(checkpoint.activeTabId)) selection.selectTab(checkpoint.activeWorkspaceId, checkpoint.activeTabId, { background: true });
       }
       setRestored(true);
       return;

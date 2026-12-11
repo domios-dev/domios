@@ -125,13 +125,13 @@ test("a busy apply closes the picker and cancel or Escape clears its staged requ
     await act(async () => button("Apply").click());
     assert.equal(view.picker(), null);
     await view.setPendingSelection({ model: "fast", effort: null });
-    assert.match(view.trigger()!.getAttribute("aria-label")!, /Fast.*after this turn/);
+    assert.match(view.trigger()!.getAttribute("aria-label")!, /Fast.*after turn/);
     await act(async () => view.trigger()!.click());
     await act(async () => button("Cancel").click());
     assert.deepEqual(requests, ["fast", "cancel:tab"]);
     assert.equal(view.picker(), null);
     await view.setPendingSelection();
-    assert.doesNotMatch(view.trigger()!.getAttribute("aria-label")!, /after this turn/);
+    assert.doesNotMatch(view.trigger()!.getAttribute("aria-label")!, /after turn/);
     await act(async () => view.trigger()!.click());
     await act(async () => view.picker()!.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", bubbles: true })));
     assert.deepEqual(requests, ["fast", "cancel:tab", "cancel:tab"]);
@@ -350,7 +350,7 @@ test("live commands switch immediately without restart confirmation", async () =
   }
 });
 
-test("a failed live command closes the picker and offers restart through a toast", async () => {
+test("a failed live command keeps its failure and explicit restart in the picker without a toast", async () => {
   const fallback: unknown[][] = [];
   __setTabModelApiForTest({
     switchModel: async () => { throw new Error("opaque failure"); },
@@ -361,15 +361,14 @@ test("a failed live command closes the picker and offers restart through a toast
     await act(async () => view.trigger()!.click());
     await act(async () => view.option("Fast").click());
     await act(async () => button("Apply").click());
-    assert.equal(view.picker(), null);
-    assert.equal(document.body.querySelector('[role="alert"]'), null);
-    assert.equal(toasts.length, 1);
-    assert.equal(toasts[0].title, "Model switch did not apply");
-    assert.equal(toasts[0].body, "opaque failure");
+    assert.ok(view.picker());
+    assert.match(document.body.querySelector('[role="alert"]')?.textContent ?? "", /opaque failure/);
+    assert.equal(view.trigger()!.textContent, "Deep · high");
+    assert.deepEqual(toasts, []);
     assert.deepEqual(fallback, []);
-    const restart = toasts[0].local_actions?.find((action) => action.label === "Restart and resume");
-    assert.ok(restart);
-    await act(async () => restart.run());
+    await act(async () => button("Restart and resume instead").click());
+    assert.deepEqual(fallback, []);
+    await act(async () => button("Restart and switch").click());
     assert.deepEqual(fallback, [["tab", "fast", undefined, undefined]]);
   } finally {
     await view.unmount();
@@ -377,7 +376,7 @@ test("a failed live command closes the picker and offers restart through a toast
   }
 });
 
-test("runtime refusal toast shows the provider reason without restart", async () => {
+test("runtime refusal stays local with the provider reason and no unsupported restart", async () => {
   __setTabModelApiForTest({
     switchModel: async () => { throw new TransportError(409, "/api/tabs/owned/agent/model", JSON.stringify({
       reason: "runtime_control_refused", error: "Provider refused: settings unavailable",
@@ -388,10 +387,11 @@ test("runtime refusal toast shows the provider reason without restart", async ()
     await act(async () => view.trigger()!.click());
     await act(async () => view.option("Fast").click());
     await act(async () => button("Apply").click());
-    assert.equal(toasts.length, 1);
-    assert.equal(toasts[0].body, "Provider refused: settings unavailable");
-    assert.equal(toasts[0].local_actions, undefined);
-    assert.equal(view.picker(), null);
+    assert.deepEqual(toasts, []);
+    assert.ok(view.picker());
+    assert.match(document.body.querySelector('[role="alert"]')?.textContent ?? "", /Provider refused: settings unavailable/);
+    assert.equal(view.trigger()!.textContent, "Deep · high");
+    assert.equal(document.body.textContent?.includes("Restart and resume instead"), false);
   } finally {
     await view.unmount();
     __setTabModelApiForTest(null);
@@ -549,7 +549,7 @@ test("tab picker retains the observed model when the streaming label ends", asyn
       pending_model_switch_observation: { launched_model: "fast" },
     }} label="Vendor" />));
     assert.equal(host.querySelector('button[aria-haspopup="dialog"]')?.getAttribute("aria-label"),
-      "Change model, currently Fast · after this turn");
+      "Change model, currently Fast · after turn");
     await act(async () => root.render(<TabStatusLineModelPicker tab={{ ...tab,
       agent_session_model: "fast",
     }} label="Vendor" />));
@@ -641,7 +641,7 @@ test("Enter commits the staged effort once and shows it in the status line", asy
 });
 
 for (const fails of [false, true]) {
-  test(`Apply closes the picker, shows Applying with the draft, and ${fails ? "rolls back on failure with a toast" : "retains it on success"}`, async () => {
+  test(`Apply closes the picker, shows Applying with the draft, and ${fails ? "rolls back with a local failure" : "retains it on success"}`, async () => {
     let resolve!: () => void;
     let reject!: (error: Error) => void;
     const response = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
@@ -667,8 +667,9 @@ for (const fails of [false, true]) {
       await act(async () => { if (fails) reject(new Error("refused")); else resolve(); });
       if (fails) {
         assert.equal(view.trigger()!.textContent, "Deep · high");
-        assert.equal(view.picker(), null);
-        assert.equal(toasts.length, 1);
+        assert.ok(view.picker());
+        assert.match(document.body.querySelector('[role="alert"]')?.textContent ?? "", /refused/);
+        assert.deepEqual(toasts, []);
       } else {
         assert.equal(view.trigger()!.textContent, "Deep · low");
         assert.equal(view.picker(), null);
@@ -801,7 +802,8 @@ test("sent switches expose pending confirmation and cannot cancel an already wri
  const view=await mount(descriptor("live_command"));
  try {
   await view.setPendingSelection({model:"fast",effort:null,confirmation_pending:true});
-  assert.match(view.trigger()!.getAttribute("aria-label")!, /Switch sent; confirms when this turn ends/);
+  assert.match(view.trigger()!.getAttribute("aria-label")!, /confirming/);
+  assert.match(view.trigger()!.title, /Confirms when this turn ends/);
   assert.equal(toasts.length,0);
   await act(async () => view.trigger()!.click());
   await act(async () => button("Cancel").click());
@@ -821,13 +823,27 @@ test("catalogue-free runtime lists only the bound agent model declaration", asyn
     assert.equal(view.trigger()!.textContent, "First declared · high");
     await act(async () => view.trigger()!.click());
     assert.deepEqual(Array.from(document.body.querySelectorAll('[role="option"]')).map(row => row.textContent?.includes("declared")), [true,true]);
-    assert.ok(document.body.querySelector('[aria-label="Refresh models"]'));
+    assert.equal(document.body.querySelector<HTMLButtonElement>('[aria-label="Model refresh unavailable"]')?.disabled, true);
     assert.equal(view.option("Deep"), undefined);
     assert.equal(view.option("Unrelated"), undefined);
     // Applying a declared model goes through the runtime controls API, never the catalogue switch
     // (runtimeModelControls.test.tsx covers that path).
     assert.deepEqual(calls, []);
   } finally { await view.unmount(); __setTabModelApiForTest(null); }
+});
+
+test("profile-scoped models cannot invoke the provider-wide refresh", async () => {
+  const refreshed: string[] = [];
+  __setModelCatalogueRefreshApiForTest({ refresh: async id => { refreshed.push(id); return { refreshed: true }; } });
+  const provider = { ...descriptor("live"), agent_runtime: { launchProfiles: {} } } as ProviderDescriptor;
+  const view = await mount(provider);
+  try {
+    await act(async () => view.trigger()!.click());
+    const refresh = document.body.querySelector<HTMLButtonElement>('[aria-label="Model refresh unavailable"]')!;
+    assert.equal(refresh.disabled, true);
+    await act(async () => refresh.click());
+    assert.deepEqual(refreshed, []);
+  } finally { await view.unmount(); __setModelCatalogueRefreshApiForTest(null); }
 });
 
 test("catalogue-free runtime keeps unclassified choices inside a neutral model bubble", async () => {
@@ -895,4 +911,68 @@ test("an empty runtime catalogue preserves the tab model and exposes catalogue r
     assert.equal(advanced.querySelector("summary")?.textContent, "Advanced");
     assert.equal(button("Apply").disabled, true);
   } finally { await view.unmount(); }
+});
+
+test("real provider fallback surfaces its reason beside the actual model without fighting it", async () => {
+  const { setAgentDescriptors } = await import("../../lib/agentDescriptorCache");
+  const { TabStatusLineModelPicker } = await import("./StatusLineModelPicker");
+  const provider: ProviderDescriptor = {
+    ...descriptor("live_command"),
+    id: "claude-fallback-fixture",
+    display_name: "Claude Code",
+    available_models: [
+      { id: "opus", display_name: "Opus 5.5" },
+      { id: "sonnet", display_name: "Sonnet 5.5" },
+    ],
+  };
+  setAgentDescriptors([provider]);
+  let switches = 0;
+  __setTabModelApiForTest({
+    switchModel: async () => { switches += 1; },
+    restartAndSwitchModel: async () => { switches += 1; },
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const fallbackTab = {
+    id: "general",
+    pty_id: "pty-1",
+    agent_type: provider.id,
+    agent_requested_model: "opus",
+    agent_provider_resolved_model: "sonnet",
+    agent_session_model: "sonnet",
+    model_identity_mismatch: {
+      requested_model: "opus",
+      provider_resolved_model: "opus",
+      actual_model: "sonnet",
+      reason: "Opus limit reached",
+    },
+  } as unknown as Tab;
+  try {
+    await act(async () => root.render(
+      <MultiplexerActionsContext.Provider value={toastActions}>
+        <TabStatusLineModelPicker tab={fallbackTab} label="Claude Code · Sonnet 5.5" />
+      </MultiplexerActionsContext.Provider>,
+    ));
+    assert.equal(host.querySelector('[data-testid="status-model-trigger"]')?.textContent, "Sonnet 5.5");
+    assert.equal(host.querySelector('[data-testid="status-model-fallback"]'), null);
+    assert.match(host.querySelector('[data-testid="status-model-trigger"]')?.getAttribute("title") ?? "", /Opus limit reached/);
+    assert.equal(switches, 0, "surfacing a provider fallback must never force a switch back");
+
+    await act(async () => root.render(
+      <MultiplexerActionsContext.Provider value={toastActions}>
+        <TabStatusLineModelPicker
+          tab={{ ...fallbackTab, agent_session_model: "opus", model_identity_mismatch: undefined }}
+          label="Claude Code · Opus 5.5"
+        />
+      </MultiplexerActionsContext.Provider>,
+    ));
+    assert.equal(host.querySelector('[data-testid="status-model-trigger"]')?.textContent, "Opus 5.5");
+    assert.equal(host.querySelector('[data-testid="status-model-fallback"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    setAgentDescriptors([]);
+    __setTabModelApiForTest(null);
+  }
 });

@@ -1,0 +1,8 @@
+@aus-analysis 1
+@sound smp1 "tone-220hz.wav" dur=2.000s sr=48000 ch=1 peak=-1.0dBFS rms=-17.7dBFS
+@analysis ana1 frame=2048 hop=512 window=hann
+summary: centroid=3104Hz rolloff85=5477Hz flatness=0.14 noise_ratio=0.06 zcr=0.333 class=pitched-percussive
+f0: median=220.2Hz (A3 +1c) confidence=0.95 voiced=0.27 drift=4c
+envelope: attack=0ms peak@8ms decay_-20dB=674ms sustain=-22dB release_tail=1.10s
+images: spectrogram=renders/demo/images/smp1.spectrogram.png waveform=renders/demo/images/smp1.waveform.png
+suggest: engine=additive because pitched, 3 distinct harmonic partials with per-partial decay, low noise

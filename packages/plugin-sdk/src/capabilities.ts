@@ -11,6 +11,7 @@ export type PreTrustOutcome = import("./gen/PreTrustOutcome").PreTrustOutcome;
 import type { ChatMsg } from "./gen/ChatMsg";
 import type { ModelProviderConfig } from "./modelProviders";
 import type { ProviderAuthStatus,ProviderSessionObservations } from "./providerSignals";
+import type { SessionIdentity, SessionSpecialization } from "./specializations";
 
 /** Manifest spawn.turnEvidenceNormalization; applies symmetrically to exact user-turn matching. */
 export type TurnEvidenceNormalization = OptionalWireFields<import("./gen/TurnEvidenceNormalization").TurnEvidenceNormalization, "unwrapPastedContentWrapper" | "collapseHorizontalWhitespace" | "dropSupplementaryCharacters" | "dropLineBreaks">;
@@ -110,13 +111,23 @@ export type ParsedUsage =
   | {kind: "cumulative"; timestamp: number; total: CumulativeUsage; last: UsageTokens | null};
 export type UsageAccounting = "transcript" | "runtime_turn" | "unreported";
 
+export interface CompletedUsage {
+  response_id: string;
+  timestamp: number;
+  tokens: UsageTokens;
+  model?: string;
+}
+
 export interface AgentProvider {
   usageAccounting?(): UsageAccounting;
+  runtimeUsageAccounting?(context: import("./agentRuntime").RuntimeContext): UsageAccounting;
   usageSqlQuery?(scoped: boolean): string | null;
   parseUsageRecord?(record: unknown, now: number): ParsedUsage | null;
   sessionResume?(): SessionResumeCapability;
   authStatusProbe?(): import("./gen/AuthStatusProbe").AuthStatusProbe | null;
   tracksBackgroundWork?(): boolean;
+  /** True when parsePrompt and parseDirectoryTrustPrompt read only their screen argument: no module state, host calls or clock. The host then reuses a result for an identical screen. */
+  pureScreenParsers?(): boolean;
   parseBackgroundWork?(record: unknown): import("./gen/BackgroundWorkObservation").BackgroundWorkObservation[];
   parseBackgroundToolCalls?(record: unknown): import("./gen/BackgroundToolCall").BackgroundToolCall[];
   reasoningEffortLaunchArgsForModel?(model: string | null, effort: string): string[];
@@ -145,6 +156,10 @@ export interface AgentProvider {
   /** Implement only when a resumed session drops the launch-time system prompt. */
   buildResumeCommandWithContext?(params: ResumeParams): string | null;
   buildPromptResponse?(optionIndex: number, screen?: string): string[];
+  /** The live screen accepts one typed answer (a sign-in code); `link` is the page that issues it. */
+  promptTextEntry?(screen: string): { link: string | null } | null;
+  /** Base64 steps typing one answer plus Enter on this exact live screen, or `null` to refuse. */
+  textPromptResponse?(text: string, screen: string): string[] | null;
   /** Directory-trust dialog on the live screen: one base64 key, `[]` to hold it, `null` when none is shown. */
   directoryTrustPromptResponse?(screen: string): string[] | null;
   /** Best-effort persistence for an exact folder already authorized by the host. */
@@ -225,6 +240,8 @@ export interface AgentProvider {
   structuredToolFileDiffs?(part: unknown): FileDiff[] | null;
   usesStructuredChat?(): boolean;
   readStructuredChat?(cwd: string, sessionId: string, cursor?: string | null): unknown;
+  /** The store file every session writes to; the host re-reads when it or a sibling like `-wal` changes. */
+  sessionStorePath?(): string | null;
   checkIntegration?(): unknown;
   installIntegration?(apiPort: number, options: (OptionalWireFields<import("./gen/IntegrationInstallOptions").IntegrationInstallOptions, "repair">)): unknown;
   uninstallIntegration?(): unknown;
@@ -485,8 +502,17 @@ export type WatcherVerdict = OptionalWireFields<import("./gen/WatcherVerdict").W
 
 export interface ChatBackendOpenSessionCtx {
   tabId: string;
+  bindingNonce?: string;
+  /** Host-owned identity facts for layer 1; never supplied from profile config. */
+  identity?: SessionIdentity;
+  /** Host-validated specialization descriptor for plugin or Team bindings; absent uses bundled selection. */
+  specialization?: SessionSpecialization;
   config: unknown;
+  /** Opaque host-owned Domios context; keep separate from the replaceable custom section. */
   systemPrompt?: string;
+  customPrompt?: string;
+  /** Explicit `ctx.promptMode` overrides `specialization.promptMode`, which overrides the profile default. */
+  promptMode?: "normal" | "full_custom";
   preset?: string;
   model?: string;
   mode?: SessionMode;
@@ -496,8 +522,9 @@ export interface ChatBackendOpenSessionCtx {
 // Live state of an open session (mirrors Rust ChatSessionInfo). `model` absent ⇒ no per-session model.
 export type ChatSessionInfo = OptionalWireFields<import("./gen/ChatSessionInfo").ChatSessionInfo, "model">;
 
-// `spawnable` makes the backend user-openable; `watcher` opts into host-driven watcher ticks.
-export type ChatBackendCapability = OptionalWireCases<import("./gen/ChatBackendCapability").ChatBackendCapability, "spawnable" | "watcher" | "sessionConfig" | "agentTasks" | "contextOwner">;
+// `spawnable` makes the backend user-openable; `watcher` opts into host-driven watcher ticks; `compact` opts into manual compaction;
+// `historyPage` lets the host page older rows of the backend's own log on scroll-to-top.
+export type ChatBackendCapability = OptionalWireCases<import("./gen/ChatBackendCapability").ChatBackendCapability, "spawnable" | "watcher" | "sessionConfig" | "agentTasks" | "contextOwner" | "compact" | "historyPage">;
 
 export type AgentTaskInput = import("./gen/AgentTaskInput").AgentTaskInput;
 
@@ -505,17 +532,37 @@ export type AgentTaskResult = OptionalWireFields<import("./gen/AgentTaskResult")
 
 export type ChatBackendCloseReceipt = import("./gen/ChatBackendCloseReceipt").ChatBackendCloseReceipt;
 
+export type {InboundBoundary, InboundBoundaryIdentity, InboundBoundaryClaim, ConsumeInboundBoundary, InboundBoundaryReceipt, ChatBackendCompactReceipt} from "./chatBackend";
+
+// Rows strictly older than the request cursor, oldest first, with their live `id`s; `cursor: null` = no older rows.
+export interface ChatBackendHistoryPage {
+  messages: NormalizedChatMessage[];
+  cursor: string | null;
+}
+
 export interface ChatBackend {
+  completedUsage?(sessionId: string): CompletedUsage[];
+  inboundBoundary?(sessionId: string): import("./chatBackend").InboundBoundary | null;
+  consumeInboundBoundary?(sessionId: string, request: import("./chatBackend").ConsumeInboundBoundary): import("./chatBackend").InboundBoundaryReceipt;
+  inboundBoundaryStatus?(sessionId: string, boundaryId: string): import("./chatBackend").InboundBoundaryReceipt;
   runAgentTask?(input: AgentTaskInput): AgentTaskResult;
   abortAgentTask?(runId: string): void;
   openSession(ctx: ChatBackendOpenSessionCtx): ({sessionId: NonNullable<import("./gen/OpenOut").OpenOut["sessionId"]>});
-  sendMessage(sessionId: string, text: string): void;
+  sendMessage(sessionId: string, text: string, attachments?: import("./gen/ChatAttachment").ChatAttachment[]): void;
+  // Optional manual context compaction, enabled when manifest declares `capabilities.chatBackend.compact: true`.
+  // Runs under the host's 10-minute compaction call deadline to allow LLM summarisation; overlapping calls on one session are refused.
+  compactSession?(sessionId: string, instructions?: string): import("./chatBackend").ChatBackendCompactReceipt;
+  // Optional Stop: cancel the session's in-flight turn. Nothing or `true` means cancelled; omit if turns cannot stop.
+  cancelTurn?(sessionId: string): void | boolean | {cancelled: boolean};
   // Optional turn-advance, called each tick before `poll` so an async backend drains its tickets. Best-effort; omit if synchronous.
   pump?(sessionId: string): void;
   poll(
     sessionId: string,
     cursor?: string | null,
   ): (Omit<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>, "messages" | "done"> & {messages: NormalizedChatMessage[]; done?: NonNullable<Extract<import("./gen/PollOut").PollOut, {messages: unknown}>["done"]>});
+  // Called on scroll to top, or once to fill a short view, only when the manifest declares `capabilities.chatBackend.historyPage: true`.
+  // `cursor: null` asks for rows older than `poll` still returns; `limit` is 1..200 and a page may exceed it by 16 rows.
+  historyPage?(sessionId: string, cursor: string | null, limit: number): ChatBackendHistoryPage;
   // Confirmed respawn requires an exact session receipt after all owned processes exit.
   closeSession(sessionId: string): void | ChatBackendCloseReceipt;
   listModels?(): Model[];
@@ -632,6 +679,86 @@ export interface AgentCommandHandler {
   onAgentCommand(ctx: AgentCommandCtx): ({result: NonNullable<import("./gen/AgentCommandOut").AgentCommandOut["result"]>; catalogueChanged?: import("./gen/AgentCommandOut").AgentCommandOut["catalogueChanged"]}) | ({error: NonNullable<import("./gen/AgentCommandOut").AgentCommandOut["error"]>});
 }
 
+// ── onPluginInput (closed plugin-input secure input consumer) ──
+
+export type PluginInputKind = "password" | "code" | "token" | "key";
+export type PluginInputMode = "one_shot" | "persistent";
+
+export interface PluginInputSlotDecl {
+  id: string;
+  kind: PluginInputKind;
+  mode: PluginInputMode;
+  reason: string;
+  /** Required for persistent slots (`domios:plugin:<plugin-id>:<key>`); must be omitted for one_shot slots. */
+  vaultName?: string;
+}
+
+export interface PluginInputContext {
+  slot: string;
+  kind: PluginInputKind;
+  requestId: string;
+  value: string;
+}
+
+export type PluginInputResult =
+  | { ok: true }
+  | { ok: false; error?: string; uncertain?: boolean };
+
+export interface PluginInputHandler {
+  onPluginInput(ctx: PluginInputContext): PluginInputResult;
+}
+
+// ── titlebarTray (plugin.json `capabilities.titlebarTray`) ──
+
+export type TitlebarTrayCapability =
+  | boolean
+  | {
+      icon?: string;
+      label?: string;
+      refreshMs?: number;
+    };
+
+export type TrayTone = "idle" | "active" | "warning" | "error" | Tone;
+
+export interface TrayMetric {
+  label: string;
+  value: string;
+}
+
+export interface TrayAction {
+  id: string;
+  label: string;
+  tone?: TrayTone;
+}
+
+export interface TrayItem {
+  id: string;
+  title: string;
+  detail?: string;
+  tone?: TrayTone;
+  actions?: TrayAction[];
+}
+
+export interface TrayStatusSnapshot {
+  visible?: boolean;
+  badge?: string;
+  tone?: TrayTone;
+  tooltip?: string;
+  title?: string;
+  subtitle?: string;
+  metrics?: TrayMetric[];
+  items?: TrayItem[];
+  actions?: TrayAction[];
+}
+
+export interface TitlebarTrayProvider {
+  trayStatus?(): TrayStatusSnapshot | null | import("./io").HostIoSteps<TrayStatusSnapshot | null>;
+  trayAction?(
+    actionId: string,
+    itemId?: string,
+  ): void | TrayStatusSnapshot | null | import("./io").HostIoSteps<void | TrayStatusSnapshot | null>;
+}
+
 // ── The default-export shape: every capability method optional ──
 
 export interface PluginModule
@@ -646,7 +773,9 @@ export interface PluginModule
     Partial<ChatPreprocessor>,
     Partial<WebhookReceiver>,
     Partial<AgentCommandHandler>,
+    Partial<PluginInputHandler>,
     Partial<SurfaceAgentHandler>,
+    Partial<TitlebarTrayProvider>,
     Partial<ModelProviderConfig> {
   onPermissionChanged?(event: PermissionChangedEvent): void | import("./gen/HostError").HostError;
   statusBubble?(ctx: TabContext): StatusBubble | null;

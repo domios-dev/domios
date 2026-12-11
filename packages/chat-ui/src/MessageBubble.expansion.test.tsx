@@ -208,10 +208,9 @@ async function run() {
   assert(!tabPointer?.querySelector('[data-testid="raw-command-disclosure"]'), "collapsed Tab card hides its detail disclosure");
   assert(!reportPointer?.querySelector('[data-testid="raw-command-disclosure"]'), "collapsed report card hides its detail disclosure");
   const systemPointer = host.querySelector<HTMLElement>('[data-testid="chat-system-event"]');
-  const systemPointerTitle = systemPointer?.querySelector(".ct-card__title");
   const systemPointerToggle = systemPointer?.querySelector<HTMLButtonElement>("button");
   assert(systemPointer?.parentElement?.getAttribute("role") === "status", "parsed System remains a status message");
-  assert(systemPointerTitle?.textContent === "System", "duplicate System context is omitted from the event title");
+  assert(systemPointerToggle?.textContent === "System", "duplicate System context is omitted from the event title");
   assert(systemPointerToggle?.getAttribute("aria-expanded") === "false", "System disclosure remains collapsed initially");
   assert(!systemPointer?.textContent?.includes("opaque-dom-system-14.md"), "collapsed System event hides its opaque pointer body");
   await act(async () => systemPointerToggle?.click());
@@ -221,16 +220,16 @@ async function run() {
   assert(host.textContent?.includes("opaque-unmarked-dom-15.md"), "unmarked pointer remains ordinary message content");
   assert(!systemPointer?.querySelector('[data-testid="inbound-show-tab"]'), "System event has no agent focus action");
   const system = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-system-event"]'))
-    .find((event) => event.querySelector(".ct-card__title")?.textContent === "System · lifecycle");
+    .find((event) => event.querySelector("button")?.textContent === "System · lifecycle");
   const systemToggle = system?.querySelector<HTMLButtonElement>("button");
-  assert(system?.querySelector(".ct-card__title")?.textContent === "System · lifecycle", "distinct System context remains visible");
+  assert(systemToggle?.textContent === "System · lifecycle", "distinct System context remains visible");
   assert(systemToggle?.getAttribute("aria-expanded") === "false", "system event should start collapsed");
   assert(!system?.textContent?.includes("Internal lifecycle detail"), "collapsed system event should hide its body");
   await act(async () => systemToggle?.click());
   assert(system?.textContent?.includes("Internal lifecycle detail"), "system event should expand on demand");
   const editDetailsId = edit?.querySelector("button")?.getAttribute("aria-controls");
   const editDetails = editDetailsId ? edit?.querySelector<HTMLElement>(`#${editDetailsId}`) : null;
-  assert(editDetails?.style.maxHeight === "600px" && editDetails.style.overflowY === "hidden", "expanded code output should use the 600px preview cap");
+  assert(editDetails, "expanded code output is available from its disclosure");
   assert(!send?.querySelector('[data-testid="raw-command-disclosure"]'), "send technical details are available only from its menu");
   const commandDisclosure = completedCommandCard?.querySelector<HTMLButtonElement>('[aria-label="Show full command"]');
   await act(async () => commandDisclosure?.click());

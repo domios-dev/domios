@@ -1,18 +1,6 @@
-import { InlineErrorNotice } from "../shared/ErrorNotice";
-import { X } from "lucide-react";
-
-const message = "Terminal input failed. Check the connection.";
+import { RecoveryNotice } from "./recovery/RecoveryNotice";
 
 export function InputWriteFailureLine({ onDismiss }: { onDismiss: () => void }) {
-  return (
-    <div role="status" aria-label={message} title={message}
-      className="flex min-w-0 shrink-0 items-center gap-1 px-2 text-xs leading-4"
-      style={{ color: "var(--ct-muted-fg)" }}>
-      <InlineErrorNotice error={{ code: "terminal_input_failed", raw: "" }} />
-      <button type="button" aria-label="Dismiss terminal input status" onClick={onDismiss}
-        className="shrink-0" style={{ color: "var(--ct-muted-fg)" }}>
-        <X size={12} aria-hidden="true" />
-      </button>
-    </div>
-  );
+  return <RecoveryNotice cause="input" severity="grey" explainedBy="runtime" testId="input-write-failure"
+    title="Terminal input failed" detail="Check the connection before sending again." details="terminal_input_failed" onDismiss={onDismiss} />;
 }

@@ -1,0 +1,650 @@
+/* ============================================================================
+ * Full-Viewport 8-Section Settings Surface
+ * ============================================================================
+ * Strictly consumes --ct-* / --vs-* tokens. Zero hex colors, zero ALL CAPS,
+ * zero 9-10px text, 200px left section nav, calm list/detail rows, dot+word status.
+ */
+
+.vs-settings-root {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: var(--ct-font-ui, var(--vs-font-ui));
+  font-size: 13px;
+  line-height: 1.4;
+  overflow: hidden;
+}
+
+.vs-settings-root *,
+.vs-settings-root *::before,
+.vs-settings-root *::after {
+  box-sizing: border-box;
+}
+
+/* ============================================================================
+ * Top Header
+ * ============================================================================ */
+
+.vs-settings-topbar {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-titlebar-bg, var(--vs-titlebar-bg));
+  flex-shrink: 0;
+}
+
+.vs-settings-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vs-settings-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ============================================================================
+ * Shell: 200px Left Nav + Right Content Pane
+ * ============================================================================ */
+
+.vs-settings-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.vs-settings-nav {
+  width: 200px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  border-right: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-sidebar-bg, var(--vs-sidebar-bg));
+  overflow-y: auto;
+}
+
+.vs-settings-nav-item {
+  width: 100%;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel)),
+    color var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel));
+}
+
+.vs-settings-nav-item:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-nav-item.is-active {
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.vs-settings-content {
+  width: min(980px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ============================================================================
+ * Section Header & Split List/Detail Layout
+ * ============================================================================ */
+
+.vs-settings-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}
+
+.vs-settings-section-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vs-settings-split {
+  display: grid;
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 820px) {
+  .vs-settings-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.vs-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+}
+
+.vs-settings-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ct-fg, var(--vs-fg));
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel)),
+    border-color var(--ct-duration-fast, var(--vs-duration-fast)) var(--ct-ease-decel, var(--vs-ease-decel));
+}
+
+.vs-settings-row:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+}
+
+.vs-settings-row.is-selected {
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+  border-color: var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}
+
+.vs-settings-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vs-settings-row-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ct-fg, var(--vs-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vs-settings-row-meta {
+  font-size: 11px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ============================================================================
+ * Detail Card, Forms, Shared Calm Rows & Empty State
+ * ============================================================================ */
+
+.vs-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+}
+
+.vs-settings-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}
+
+.vs-settings-card-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-subhead {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vs-settings-form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 680px) {
+  .vs-settings-form-grid,
+  .vs-settings-form-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.vs-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vs-settings-field-full {
+  grid-column: 1 / -1;
+}
+
+.vs-settings-label {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+  padding: 4px 0;
+}
+
+.vs-settings-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ct-fg, var(--vs-fg));
+  cursor: pointer;
+}
+
+.vs-settings-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 36px 20px;
+  border-radius: 8px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  text-align: center;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-size: 13px;
+}
+
+.vs-settings-divider {
+  height: 1px;
+  background: var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  margin: 4px 0;
+}
+
+.vs-settings-mono {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+.vs-settings-muted {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-size: 12px;
+}
+
+/* ============================================================================
+ * Secret Reference Row (Zero Secret Paste Fields)
+ * ============================================================================ */
+
+.vs-settings-secret-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+}
+
+.vs-settings-secret-text {
+  font-size: 12px;
+  color: var(--ct-fg, var(--vs-fg));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* ============================================================================
+ * Dot + Word Status & Inline Validation / Test Result
+ * ============================================================================ */
+
+.vs-settings-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ct-fg, var(--vs-fg));
+  white-space: nowrap;
+}
+
+.vs-settings-status-muted {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-settings-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--ct-muted, var(--vs-muted));
+}
+
+.vs-settings-dot.is-ok {
+  background: var(--ct-ok, var(--vs-ok));
+}
+
+.vs-settings-dot.is-warn {
+  background: var(--ct-warn, var(--vs-warn));
+}
+
+.vs-settings-dot.is-err {
+  background: var(--ct-err, var(--vs-err));
+}
+
+.vs-settings-dot.is-accent {
+  background: var(--ct-accent, var(--vs-accent));
+}
+
+.vs-settings-inline-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg, var(--vs-bg));
+  font-size: 12px;
+}
+
+.vs-settings-inline-result p {
+  margin: 0;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-details {
+  font-size: 12px;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-settings-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-settings-details summary:hover {
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-pointer-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+  background: var(--ct-bg-elev, var(--vs-surface-elevated));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vs-settings-pointer-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.vs-settings-pointer-path {
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-size: 11px;
+  color: var(--ct-fg, var(--vs-fg));
+  flex-shrink: 0;
+}
+
+.vs-settings-pointer-msg {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+/* ============================================================================
+ * Engine Manifest Read-Only Spec Rows & Recipes Sub-List
+ * ============================================================================ */
+
+.vs-settings-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.vs-settings-kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 2px;
+  border-radius: 0;
+  border: none;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border-subtle)));
+  background: transparent;
+  font-size: 12px;
+}
+
+.vs-settings-kv-row:last-child {
+  border-bottom: none;
+}
+
+.vs-settings-kv-key {
+  font-weight: 500;
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-kv-val {
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  text-align: right;
+}
+
+.vs-settings-recipe-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 2px;
+  border-radius: 0;
+  border: none;
+  border-bottom: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border-subtle)));
+  background: transparent;
+}
+
+.vs-settings-recipe-row:last-child {
+  border-bottom: none;
+}
+
+/* Muted Remove button at rest; turns red ONLY on hover, focus-visible, or confirm */
+.vs-settings-remove-btn {
+  border: 1px solid var(--ct-border-default, var(--ct-border, var(--vs-border)));
+  background: transparent;
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-settings-remove-btn:hover:not(:disabled),
+.vs-settings-remove-btn:focus-visible:not(:disabled) {
+  border-color: color-mix(in srgb, var(--ct-err, var(--vs-err)) 55%, transparent);
+  background: color-mix(in srgb, var(--ct-err, var(--vs-err)) 10%, transparent);
+  color: var(--ct-err, var(--vs-err));
+}
+
+/* Read-only derived value (e.g. Aspect derived from width x height) */
+.vs-settings-readonly-val {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: color-mix(in srgb, var(--ct-fg, var(--vs-fg)) 3%, transparent);
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+/* Multi-select Engine Picker inside Render Node */
+.vs-settings-engine-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.vs-settings-engine-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.vs-settings-engine-option:hover {
+  background: var(--ct-bg-hover, var(--vs-surface-hover));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+.vs-settings-engine-option.is-checked {
+  border-color: var(--ct-border-default, var(--vs-border));
+  background: var(--ct-bg-selected, var(--vs-surface-selected));
+  color: var(--ct-fg, var(--vs-fg));
+}
+
+/* Combined single-row secret reference control */
+.vs-settings-secret-combined {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ct-border-subtle, var(--vs-border-subtle));
+  background: var(--ct-bg, var(--vs-bg));
+  color: var(--ct-muted-fg, var(--vs-muted-fg));
+}
+
+.vs-settings-secret-inline-status {
+  font-size: 12px;
+  color: var(--ct-fg, var(--vs-fg));
+  white-space: nowrap;
+}
+
+.vs-settings-recipe-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vs-settings-json-textarea {
+  min-height: 180px;
+  font-family: var(--ct-font-mono, var(--vs-font-mono));
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.vs-settings-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vs-settings-subsection + .vs-settings-subsection {
+  padding-top: 14px;
+  border-top: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}
+
+.vs-settings-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ct-border-subtle, var(--ct-border, var(--vs-border)));
+}

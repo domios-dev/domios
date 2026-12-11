@@ -239,6 +239,24 @@ fn setup_cloud_peer(
     Arc<FakeWakeProvisioning>,
     Arc<FakeCloudChannel>,
 ) {
+    setup_cloud_peer_with_seed(fixture, instance_id, endpoint, initial_state, true, None)
+}
+
+fn setup_cloud_peer_with_seed(
+    fixture: &ServiceFixture,
+    instance_id: &str,
+    endpoint: CloudEndpoint,
+    initial_state: CloudLifecycleState,
+    seed_endpoint_record: bool,
+    stored_endpoint: Option<CloudEndpoint>,
+) -> (
+    AppState,
+    String,
+    tempfile::TempDir,
+    Arc<CloudMachineController>,
+    Arc<FakeWakeProvisioning>,
+    Arc<FakeCloudChannel>,
+) {
     let state = crate::test_support::app_state(fixture);
     state.config.lock().api.token = Some("owner-secret".into());
     state.config.lock().mesh.enabled = true;
@@ -271,7 +289,9 @@ fn setup_cloud_peer(
                 last_active_ms: None,
             },
         );
-        mesh.insert_cloud_endpoint_for_test("cloud-inst-wake".into(), endpoint.clone());
+        if seed_endpoint_record {
+            mesh.insert_cloud_endpoint_for_test("cloud-inst-wake".into(), endpoint.clone());
+        }
     }
 
     let store_dir = tempfile::tempdir().unwrap();
@@ -286,7 +306,7 @@ fn setup_cloud_peer(
             sleep_mode: CloudSleepMode::Stop,
             installation_id: Some("cloud-inst-wake".into()),
             peer_instance_id: Some("cloud-peer-wake".into()),
-            endpoint: None,
+            endpoint: stored_endpoint,
             rate_per_hour: None,
             created_at_ms: 1_000,
             last_awake_at_ms: None,
@@ -850,4 +870,63 @@ async fn confirmed_hot_wake_reattaches_finished_route_and_flushes_held_send_once
     .expect("hot wake should attach and settle within the fixture deadline");
     route_runtime.abort();
     watcher.abort();
+}
+
+#[tokio::test]
+async fn hot_wake_dials_managed_provider_proxy_without_cached_endpoint_record() {
+    crate::register_api_extensions();
+    let fixture = ServiceFixture::new(MultiplexerState::new().0);
+    let endpoint = CloudEndpoint::ProviderProxy {
+        host: "cloud-restart.fly.dev".into(),
+    };
+    let (home, _, _dir, _controller, provisioning, _channel) = setup_cloud_peer_with_seed(
+        &fixture,
+        "home-restart-wake",
+        endpoint.clone(),
+        CloudLifecycleState::Asleep,
+        false,
+        Some(endpoint.clone()),
+    );
+    assert!(home.mesh.lock().endpoint_records().is_empty());
+    *provisioning.ingress_ready_at.lock() = Some(1_795_797_555);
+    let machine_id = "cloud-sleeper-1";
+    let installation_id = "cloud-inst-wake";
+
+    let (dialed, mut attempts) = tokio::sync::mpsc::unbounded_channel();
+    let route_runtime = crate::cloud_mesh_runtime::start_routes(&home.svc, home.mesh.clone(), {
+        let mesh = home.mesh.clone();
+        move |id, route, deadline| {
+            let mesh = mesh.clone();
+            let dialed = dialed.clone();
+            async move {
+                dialed.send((id.clone(), route, deadline)).unwrap();
+                mesh.lock().attach_reverse_stream_for_test(id, [19; 32]);
+                std::future::pending::<bool>().await
+            }
+        }
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let wake = tokio::spawn({
+            let home = home.clone();
+            async move { wake_machine_for_use(&home, machine_id).await }
+        });
+        provisioning.release_wake();
+        let confirmed = attempts.recv().await.unwrap();
+        assert_eq!(confirmed.0, installation_id);
+        assert_eq!(confirmed.1, endpoint);
+        assert!(confirmed.2 > Duration::from_secs(30));
+        assert_eq!(
+            wake.await.unwrap().unwrap().state,
+            CloudLifecycleState::Awake
+        );
+        assert!(home
+            .mesh
+            .lock()
+            .attached_reverse_streams()
+            .contains(installation_id));
+    })
+    .await
+    .expect("hot wake without cached endpoint_records should dial managed provider_proxy");
+    route_runtime.abort();
 }

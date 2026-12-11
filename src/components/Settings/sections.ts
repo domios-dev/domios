@@ -48,15 +48,15 @@ export const SECTION_ICONS: Record<SectionId, LucideIcon> = {
 // The curated, user-facing nav list — order is the order shown in the menu and panel.
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "account", label: "Account", desc: "Sign in and manage your identity", icon: SECTION_ICONS.account },
-  { id: "general", label: "General", desc: "Theme, fonts, messengers, keybindings", icon: SECTION_ICONS.general },
+  { id: "general", label: "General", desc: "Theme, fonts and shortcuts", icon: SECTION_ICONS.general },
   { id: "mesh", label: "Mesh", desc: "Manage your machines", icon: SECTION_ICONS.mesh },
-  { id: "notifications", label: "Notifications", desc: "The bell, desktop alerts, sound, and where each level may go", icon: SECTION_ICONS.notifications },
-  { id: "agents", label: "Agents", desc: "General Agent, agent access, and per-harness config", icon: SECTION_ICONS.agents },
+  { id: "notifications", label: "Notifications", desc: "Alerts, sound and routing", icon: SECTION_ICONS.notifications },
+  { id: "agents", label: "Agents", desc: "Defaults and access per agent", icon: SECTION_ICONS.agents },
   { id: "secrets", label: "Secrets", desc: "Secret store, backend, and vault access", icon: SECTION_ICONS.secrets },
   { id: "jobs", label: "Jobs", desc: "Crons and Blueprints on this machine", icon: SECTION_ICONS.jobs },
-  { id: "logs", label: "Logs", desc: "App diagnostics — live, filterable, scoped", icon: SECTION_ICONS.logs },
+  { id: "logs", label: "Logs", desc: "Live app diagnostics", icon: SECTION_ICONS.logs },
   { id: "guide", label: "Guide", desc: "What Domios is and how to work with it", icon: SECTION_ICONS.guide },
-  { id: "about", label: "Check for updates", desc: "Version, updates, creator", icon: SECTION_ICONS.about },
+  { id: "about", label: "About", desc: "Version and updates", icon: SECTION_ICONS.about },
 ];
 
 export function sectionTitle(id: SectionId): string {

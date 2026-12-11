@@ -611,6 +611,37 @@ impl ServiceContext {
         {
             let mut mux = self.mux.write();
             mux.require_focusable_tab(tab_id)?;
+            if from_workspace_id != to_workspace_id {
+                if let Some(team) = mux
+                    .get_tab(tab_id)
+                    .and_then(|tab| tab.team_id.as_deref())
+                    .and_then(|team_id| mux.get_team(team_id))
+                    .cloned()
+                {
+                    if from_workspace_id == team.workspace_id
+                        && to_workspace_id != team.workspace_id
+                    {
+                        let in_source = mux.find_workspace_for_tab(tab_id).as_deref()
+                            == Some(from_workspace_id);
+                        let other_members_in_source = mux
+                            .team_member_tab_ids(&team.id)
+                            .into_iter()
+                            .any(|member_id| {
+                                member_id != tab_id
+                                    && mux.find_workspace_for_tab(&member_id).as_deref()
+                                        == Some(from_workspace_id)
+                            });
+                        if in_source && !other_members_in_source {
+                            return Err(format!(
+                                "Tab {tab_id} is the last member of Team {} in workspace {from_workspace_id}; \
+                                 moving it alone would split the Team from its record, plan binding, and crons. \
+                                 Run `domios team move {} {to_workspace_id}` instead.",
+                                team.id, team.id
+                            ));
+                        }
+                    }
+                }
+            }
             mux.move_tab(tab_id, from_workspace_id, to_workspace_id)?;
             let fallback = mux.get_workspace(from_workspace_id).and_then(|workspace| {
                 let active = workspace.active_tab_id.as_deref()?;
@@ -697,16 +728,19 @@ impl ServiceContext {
     pub fn create_named_tab(&self, workspace_id: &str, title: &str) -> Result<String, String> {
         super::tab::validate_tab_title(title)?;
         let gate = self.limit_gate();
-        let tab_id = {
+        let (tab_id, applied) = {
             let mut mux = self.mux.write();
             super::billing::admit_new_tab(&gate, &mux)?;
             let tab_id = mux.create_tab(workspace_id)?;
             mux.rename_tab(&tab_id, title)?;
             let _ = mux.set_active_tab(workspace_id, &tab_id);
-            tab_id
+            let applied = mux
+                .get_tab(&tab_id)
+                .map_or_else(|| title.to_string(), |tab| tab.title.clone());
+            (tab_id, applied)
         };
         self.record_kpi_tab_created(&tab_id, crate::agent::kpi_ledger::TabCreatedKind::Terminal);
-        self.emit_tab_title_pinned(&tab_id, title);
+        self.emit_tab_title_pinned(&tab_id, &applied);
         self.emit_state_changed(MuxEmitCause::Workspace);
         session_persist::persist_session_after_mutation(self, SessionPersistUrgency::Prompt)?;
         Ok(tab_id)
@@ -781,6 +815,7 @@ impl ServiceContext {
             owner.live_tab_id
         };
         self.settle_reopened_transcript(&tab_id);
+        self.settle_reopened_runtime(&tab_id);
         self.emit_state_changed(MuxEmitCause::Workspace);
         Ok(tab_id)
     }
@@ -802,6 +837,7 @@ impl ServiceContext {
         };
         for owner in lineage {
             self.settle_reopened_transcript(&owner.live_tab_id);
+            self.settle_reopened_runtime(&owner.live_tab_id);
         }
         self.emit_state_changed(MuxEmitCause::Workspace);
         Ok(result)
@@ -819,8 +855,15 @@ impl ServiceContext {
             r
         };
         self.settle_reopened_transcript(&result.1);
+        self.settle_reopened_runtime(&result.1);
         self.emit_state_changed(MuxEmitCause::Workspace);
         Ok(result)
+    }
+
+    pub(super) fn settle_reopened_runtime(&self, live_tab_id: &str) {
+        if let Err(reason) = super::agent_runtime::restore::tab(self, live_tab_id) {
+            log::warn!("[agent-runtime-restore] reopened tab={live_tab_id}: {reason}");
+        }
     }
 
     fn settle_reopened_transcript(&self, live_tab_id: &str) {

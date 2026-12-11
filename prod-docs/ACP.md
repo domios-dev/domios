@@ -12,6 +12,7 @@ explicit profile; a model id does not select an agent executable.
 
 | Profile | Requirements and setup |
 |---|---|
+| `antigravity` | The built-in profile starts the official Antigravity CLI as `agy acp`. Install `agy` using the [official CLI quickstart](https://antigravity.google/docs/getting-started/?tab=cli), then select this profile. The independently published ACP registry server is a separate agent and is not the built-in CLI. |
 | `gemini-cli` | Install Gemini CLI separately so Domios can resolve `gemini`. The profile starts `gemini --acp` from a Domios-owned folder while its sessions open in the tab's folder, so the chat cleanup Gemini runs on each start never deletes another Gemini tab's saved session; your own `~/.gemini` settings are not changed. Gemini labels its shell rows `[current working directory …]` with that Domios-owned launch folder, because the label comes from Gemini's own process; the commands still run in the tab's project folder. A resumed session reads your user settings but not the project's `.gemini/settings.json`. A `gemini` you start yourself in that project can still prune Domios sessions it cannot resume, such as one that has no messages yet. Authenticate using the agent's declared methods below. There is no built-in installer for this profile. |
 | `deepseek-harness` | In the Spawn picker, select ACP and this profile, choose **Install profile**, confirm the exact package, then **Confirm setup**. The pinned package is `@deepseek-ai/dsh@0.2.1-rc.5`, with `--profile acp`. Installation requires Node.js, npm and access to the npm registry. The installed runtime uses Node and the installed script, rather than fetching a package on every launch. |
 | `local` | An owner-confirmed installed ACP executable and argument array. Configure it through the Spawn picker as described below. The placeholder `local-acp-command` is not an installed agent. |
@@ -186,7 +187,10 @@ domios agent acp registry install REGISTRY_ID
 These commands fetch the bounded ACP v1 index directly. Installation creates an
 owner profile with the registry id, declared arguments, non-secret environment and
 icon reference. Review the publisher and distribution before installing. Existing
-profile names are refused; remove an owner profile before replacing it.
+profile names are refused; remove an owner profile before replacing it. If a registry
+id collides with a built-in profile, install that independent agent separately and
+create a differently named local profile with `domios agent acp add NAME --binary PATH`
+and its documented ACP arguments.
 
 - `npx`: install the registry's exact version through the same integrity-checked
   npm installer as DeepSeek Harness. Requires Node.js and npm. Runtime launches
@@ -196,10 +200,15 @@ profile names are refused; remove an owner profile before replacing it.
   builds and Python downloads are disabled. Packages with multiple executables
   require manual installation and a local profile instead.
 - Binary: select the current OS/architecture and require its declared SHA-256.
-  Verify the download before reading its declared executable. Archive distributions
-  require a compatible `tar`; only the executable is materialized. Distributions
-  needing additional adjacent resources require manual installation. The installed
-  executable checksum is rechecked before use.
+  Verify the download before extracting its declared executable and adjacent files
+  into a managed tree. ZIP, tar and gzip-compressed tar are supported; unsafe paths,
+  links, unsupported entry types and resource-limit violations are refused. The
+  installed tree is checked before use. For xz, bzip2 or zstd tar archives,
+  install the agent separately using its publisher's instructions and configure its
+  executable as a local profile. Inventory reports the receipt and managed path;
+  starting the profile verifies the complete tree. If publication was interrupted,
+  setup reports an unknown state until recovery. Retry the same registry install to
+  recover it; if recovery reports uncertainty, preserve the files for inspection.
 
 Unpinned package tags/ranges, missing binary checksums, unsafe executable paths,
 reserved environment names and unsupported distributions refuse installation.
@@ -396,4 +405,4 @@ an agent cannot change its own or another tab's mode this way.
   the current index and refuses unsupported distributions; neither proves agent
   authentication or compatibility.
 
-<!-- revision: 20 -->
+<!-- revision: 21 -->

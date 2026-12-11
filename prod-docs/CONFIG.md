@@ -118,6 +118,13 @@ server_url = "https://vault.bitwarden.com"   # Public vault, or self-hosted Vaul
 
 [kpi]
 enabled = true                   # Local orchestration-economics ledger; false opts out
+
+[apps]
+# Optional per-machine apps folder for apps/, apps-data/ and runtime/apps/ (default: <data_dir>).
+# Change via Settings -> General -> Apps folder, `domios app root set <PATH>`, or `domios config set apps.root <PATH>`.
+# root = "/path/to/domios-apps"
+# Port of the Workspace App origins (default: api.port + 10000; 0 = ephemeral each start).
+# origin_port = 17685
 ```
 
 ## Terminal transport diagnostics
@@ -237,4 +244,16 @@ Domios account sign-in and product analytics settings: `domios docs ACCOUNT`.
 
 **Docker server:** See the distribution's packaging/docker/README.md for setup and recovery.
 Docs vectors build only on the first enabled hybrid-doc search. With docs hybrid search disabled, startup does not load a model for docs; BM25 remains available while an enabled vector build warms. Actual mem vector search still loads its model on demand.
-<!-- revision: 137 -->
+## Apps folder
+
+`apps.root` sets the per-machine root directory for saved Workspace Apps (`apps/`), per-app persistent data (`apps-data/`, including `DOMIOS_APP_DATA_DIR` and `revealPath`), and managed ephemeral runtime apps (`runtime/apps/`). When unset or `null`, it defaults to `<data_dir>`.
+
+Changing `apps.root` through **Settings → General → Apps folder**, `domios app root set <PATH>` (`--default` to reset), or `domios config set apps.root <PATH>` runs a verified safe move: running app backends stop, files copy and verify by count, byte size, and SHA-256 hash, the root switches atomically, and backends restart on the new folder. The previous folder is kept intact until the owner clicks **Delete** in Settings. Moving back onto it (including `--default`) replaces it with the current files as long as it is unchanged since the move; an edited folder is refused. Targets inside the current folder, non-empty unrelated folders, and unwritable locations are refused with typed errors. Only the owner or the local General agent (only when asked by the owner) may change `apps.root`; other agent tabs are refused (`403`). Inspect the active paths with `domios app root show` or `domios config get apps.root`.
+
+## App origin port
+
+Each Workspace App runs on its own origin. Origins are named by the app's id and share one port, `apps.origin_port`, so an app keeps its origin, and with it its browser storage, across restarts. When the key is unset, the port is `api.port + 10000` (prod 17685, DEV 17686). Set it with `domios config set apps.origin_port <PORT>` (owner or local General agent; `null` restores the default, `0` picks an ephemeral port every start). The new port takes effect on the next Domios start. If the port is taken, apps run on an ephemeral port for that run, and their storage starts fresh. The daemon log and `domios app root show` (`origin_port_warning`) both report the fallback. A pinned port is `1024`-`65535` and never this instance's API port; `api.port` cannot later be moved onto it.
+
+Per platform: on Windows every app is `http://<app-label>.localhost:<origin_port>` on one listener. On Linux every app gets its own loopback address `127.0.x.y` on `origin_port`; when another process holds an address the next one is probed, and an app that finds none falls back to `127.0.0.1` on an ephemeral port. On macOS only `127.0.0.1` exists, so every app runs on its own ephemeral port: app origins, and with them app browser storage, do not survive a restart there. `domios app root show` reports the `strategy` and whether origins are `stable_across_restarts`.
+
+<!-- revision: 141 -->

@@ -2,6 +2,8 @@ use rusqlite::Connection;
 
 pub const SCHEMA_VERSION: u32 = 3;
 pub const SERVICE_HEALTH_RETENTION: i64 = 10_000;
+/// History may exceed retention by at most this many rows between compactions.
+pub(super) const HEALTH_COMPACT_EVERY: u64 = 256;
 
 pub(super) const COMPACT_SERVICE_HEALTH_SQL: &str = r#"
     DELETE FROM service_health

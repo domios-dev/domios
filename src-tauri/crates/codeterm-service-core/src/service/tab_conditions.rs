@@ -93,12 +93,18 @@ pub(crate) struct ConditionNotice {
     pub title: String,
     pub body: String,
     pub hint: Option<String>,
+    /// Automatic recovery stopped: a user owner gets one record, not a log line.
+    pub recovery_stopped: bool,
 }
 
 /// Where one raised condition went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ConditionRoute {
     Logged,
+    /// One owner record that resolves with the condition.
+    Notified {
+        id: String,
+    },
     /// Reported to the owning agent tab instead of the user.
     Reported {
         to: String,
@@ -135,6 +141,15 @@ impl ServiceContext {
                     == ConditionTransition::AlreadyAnnounced
                 {
                     return ConditionRoute::AlreadyReported;
+                }
+                if notice.recovery_stopped {
+                    let id = self.create_tab_condition_failure(
+                        tab_id,
+                        condition,
+                        notice.title,
+                        notice.body,
+                    );
+                    return ConditionRoute::Notified { id };
                 }
                 self.log_system_notice(notice.title, Some(notice.body), Some("warning"));
                 return ConditionRoute::Logged;

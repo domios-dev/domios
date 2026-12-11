@@ -298,3 +298,38 @@ pub fn authorize_failed_start_restart(
     }
     record_spawn(svc, tab, provider, nonce)
 }
+
+pub fn authorize_revived_restart(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    nonce: &str,
+) -> Result<(), String> {
+    if !super::liveness::revivable(svc, tab) {
+        return Err("Runtime revival binding changed".into());
+    }
+    record_spawn(svc, tab, provider, nonce)
+}
+
+pub fn restore_after_failed_switch_retirement(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    nonce: &str,
+) -> Result<(), String> {
+    let eligible = svc.mux.read().get_tab(tab).is_some_and(|target| {
+        target.agent_type.as_deref() == Some(provider)
+            && target.session_binding_nonce.as_deref() == Some(nonce)
+            && !target.launch_session_authenticated()
+            && target.boot_stage == Some(codeterm_types::pty::BootStage::SpawnFailed)
+            && matches!(
+                &target.backing,
+                crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, .. }
+                    if plugin_id == provider
+            )
+    });
+    if !eligible {
+        return Err("Runtime rollback launch binding changed".into());
+    }
+    record_spawn(svc, tab, provider, nonce)
+}

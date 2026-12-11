@@ -107,33 +107,47 @@ pub fn provider_launch_task(
 }
 
 pub(crate) fn agent_system_prompt(assignment: Option<&str>) -> String {
-    agent_system_prompt_with_plugins(
+    agent_system_prompt_with_sections(
         assignment,
         crate::service::plugin_prompt::built_in_plugins_section().as_deref(),
+        crate::service::workspace_apps::core_prompt::section_for_audience(
+            crate::service::workspace_apps::core_prompt::PromptAudience::Managers,
+        )
+        .as_deref(),
     )
 }
 
-fn primer_sections(built_in_plugins: Option<&str>) -> Vec<String> {
+fn primer_sections(built_in_plugins: Option<&str>, core_apps: Option<&str>) -> Vec<String> {
     let mut sections = vec![
         crate::prompts::AGENT_CODETERM_PRIMER.trim().to_string(),
         crate::prompts::AGENT_ROUTING_CONTRACT.trim().to_string(),
     ];
     sections.extend(built_in_plugins.map(str::to_string));
+    sections.extend(core_apps.map(str::to_string));
     sections
 }
 
+#[cfg(test)]
 fn agent_system_prompt_with_plugins(
     assignment: Option<&str>,
     built_in_plugins: Option<&str>,
 ) -> String {
-    let mut sections = primer_sections(built_in_plugins);
+    agent_system_prompt_with_sections(assignment, built_in_plugins, None)
+}
+
+fn agent_system_prompt_with_sections(
+    assignment: Option<&str>,
+    built_in_plugins: Option<&str>,
+    core_apps: Option<&str>,
+) -> String {
+    let mut sections = primer_sections(built_in_plugins, core_apps);
     sections.extend([
         crate::prompts::UTILITY_TAB_GUIDANCE.trim().to_string(),
         crate::prompts::AGENT_PAD_RULE.trim().to_string(),
         crate::prompts::RICH_RENDERING_GUIDANCE.trim().to_string(),
     ]);
     if let Some(assignment) = assignment.filter(|text| !text.trim().is_empty()) {
-        sections.push(format!("## Assignment\n\n{assignment}"));
+        sections.push(format!("{ASSIGNMENT_HEADING}\n\n{assignment}"));
     }
     sections.join("\n\n")
 }
@@ -157,21 +171,44 @@ fn worker_agent_system_prompt_from_identity(
     role_profile: Option<&str>,
     team_id: Option<&str>,
 ) -> String {
-    worker_agent_system_prompt_with_plugins(
+    worker_agent_system_prompt_with_sections(
         identity,
         assignment,
         role_profile,
         team_id,
         crate::service::plugin_prompt::built_in_plugins_section().as_deref(),
+        crate::service::workspace_apps::core_prompt::section_for_audience(
+            crate::service::workspace_apps::core_prompt::PromptAudience::Workers,
+        )
+        .as_deref(),
     )
 }
 
+#[cfg(test)]
 fn worker_agent_system_prompt_with_plugins(
     identity: Option<&str>,
     assignment: &str,
     role_profile: Option<&str>,
     team_id: Option<&str>,
     built_in_plugins: Option<&str>,
+) -> String {
+    worker_agent_system_prompt_with_sections(
+        identity,
+        assignment,
+        role_profile,
+        team_id,
+        built_in_plugins,
+        None,
+    )
+}
+
+fn worker_agent_system_prompt_with_sections(
+    identity: Option<&str>,
+    assignment: &str,
+    role_profile: Option<&str>,
+    team_id: Option<&str>,
+    built_in_plugins: Option<&str>,
+    core_apps: Option<&str>,
 ) -> String {
     let mut sections = vec![crate::service::persona::guidance_for(
         crate::service::persona::Occasion::WorkerLaunchIdentity,
@@ -180,14 +217,83 @@ fn worker_agent_system_prompt_with_plugins(
         role_profile,
         identity,
     )];
-    sections.extend(primer_sections(built_in_plugins));
+    sections.extend(primer_sections(built_in_plugins, core_apps));
     sections.push(crate::prompts::WORKER_CODETERM_CONTEXT.trim().to_string());
     sections.push(crate::prompts::AGENT_PAD_RULE.trim().to_string());
     sections.push(crate::prompts::RICH_RENDERING_GUIDANCE.trim().to_string());
     if !assignment.trim().is_empty() {
-        sections.push(format!("## Assignment\n\n{}", assignment.trim()));
+        sections.push(format!("{ASSIGNMENT_HEADING}\n\n{}", assignment.trim()));
     }
     sections.join("\n\n")
+}
+
+const ASSIGNMENT_HEADING: &str = "## Assignment";
+
+/// Byte range of the shared sections in a composed launch prompt: from the primer
+/// heading, matched on its last word so pre-rename primers still match, to the assignment.
+fn shared_section_range(prompt: &str) -> Option<std::ops::Range<usize>> {
+    let marker = crate::prompts::AGENT_CODETERM_PRIMER
+        .lines()
+        .next()?
+        .trim()
+        .rsplit(' ')
+        .next()?;
+    let mut offset = 0;
+    let start = prompt.split_inclusive('\n').find_map(|line| {
+        let at = offset;
+        offset += line.len();
+        let line = line.trim_end();
+        (line.starts_with("## ") && line.rsplit(' ').next() == Some(marker)).then_some(at)
+    })?;
+    let end = prompt[start..]
+        .find(&format!("\n\n{ASSIGNMENT_HEADING}\n\n"))
+        .map_or(prompt.len(), |at| start + at);
+    Some(start..end)
+}
+
+fn shared_tail_offset(section: &str) -> Option<usize> {
+    [
+        crate::prompts::WORKER_CODETERM_CONTEXT,
+        crate::prompts::UTILITY_TAB_GUIDANCE,
+        crate::prompts::AGENT_PAD_RULE,
+    ]
+    .into_iter()
+    .filter_map(|prompt| prompt.trim().lines().next())
+    .filter_map(|heading| section.find(&format!("\n\n{heading}")))
+    .min()
+}
+
+/// Keep a saved launch prompt's task-owned identity and assignment while replacing its
+/// shared sections with those of `current`; a prompt without them stays as saved.
+pub fn refresh_shared_prompt_sections(saved: &str, current: &str) -> String {
+    let (Some(stale), Some(fresh)) = (shared_section_range(saved), shared_section_range(current))
+    else {
+        return saved.to_string();
+    };
+    let stale_body = &saved[stale.start..stale.end];
+    let fresh_body = &current[fresh.start..fresh.end];
+    let authority_sep = format!("\n\n{}", crate::service::orchestrator::ROLE_AUTHORITY);
+    if let Some(role_start) = stale_body.find(&authority_sep) {
+        if let (Some(stale_tail), Some(fresh_tail)) = (
+            shared_tail_offset(&stale_body[role_start..]).map(|off| role_start + off),
+            shared_tail_offset(fresh_body),
+        ) {
+            return format!(
+                "{}{}{}{}{}",
+                &saved[..stale.start],
+                &fresh_body[..fresh_tail],
+                &stale_body[role_start..stale_tail],
+                &fresh_body[fresh_tail..],
+                &saved[stale.end..]
+            );
+        }
+    }
+    format!(
+        "{}{}{}",
+        &saved[..stale.start],
+        fresh_body,
+        &saved[stale.end..]
+    )
 }
 
 pub fn restorable_identity_task(

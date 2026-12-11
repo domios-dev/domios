@@ -1,10 +1,11 @@
 import net from 'node:net';
 import { createHash, randomUUID } from 'node:crypto';
-import { fork, spawn } from 'node:child_process';
-import { realpathSync, rmSync } from 'node:fs';
+import { fork, spawn, spawnSync } from 'node:child_process';
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acquireLaunchFileLock } from './dev-launch-file-lock.mjs';
+import { busyLaunchMessage, recoveryCommand, tabState } from './dev-launch-refusals.mjs';
 
 export function launchLockSocket(root) {
   const physical = realpathSync.native(root);
@@ -12,6 +13,20 @@ export function launchLockSocket(root) {
   const key = createHash('sha256').update(identity).digest('hex');
   return process.platform === 'win32' ? `\\\\.\\pipe\\domios-dev-launch-${key}`
     : path.join('/tmp', `domios-launch-${key.slice(0, 40)}.sock`);
+}
+
+const ownerRecordPath = root => path.join(root, '.dev-launch.owner.json');
+
+function describeBusyLaunch(root, environment = process.env) {
+  let record = null;
+  try { record = JSON.parse(readFileSync(ownerRecordPath(root), 'utf8')); } catch {}
+  let state = 'unknown';
+  if (record?.tab) {
+    const probe = spawnSync('codeterm', ['tab', 'inspect', '--json', '--tab', record.tab],
+      { encoding: 'utf8', timeout: 5000, windowsHide: true });
+    state = tabState(probe.status, probe.stdout);
+  }
+  return busyLaunchMessage({ root, record, state, recovery: recoveryCommand(environment, process.platform) });
 }
 
 export async function acquireLaunchOwner(root, { releaseOnReady = false } = {}) {
@@ -63,7 +78,8 @@ export async function acquireLaunchOwner(root, { releaseOnReady = false } = {}) 
       server.once('error', reject);
       server.listen(socket, resolve);
     });
-  } catch (error) { await fileLock.release(); throw error; }
+    writeFileSync(ownerRecordPath(root), JSON.stringify({ pid: process.pid, tab: process.env.CODETERM_TAB_ID ?? null }));
+  } catch (error) { server.close(); await fileLock.release(); throw error; }
   fileLock.child.once('close', () => {
     if (!closing) {
       for (const socket of sockets) socket.destroy();
@@ -160,7 +176,10 @@ async function main() {
       const deadline = setTimeout(() => { broker.kill(); reject(Error('DEV launch owner handoff deadline')); }, 20000);
       broker.once('message', message => {
         clearTimeout(deadline);
-        if (message.error) reject(Object.assign(Error(message.error), { code: message.code, exitCode: message.exitCode }));
+        if (message.error) {
+          const detail = message.code === 'DEV_LAUNCH_BUSY' ? describeBusyLaunch(root) : message.error;
+          reject(Object.assign(Error(detail), { code: message.code, exitCode: message.exitCode }));
+        }
         else resolve(message);
       });
       broker.once('error', error => { clearTimeout(deadline); reject(error); });

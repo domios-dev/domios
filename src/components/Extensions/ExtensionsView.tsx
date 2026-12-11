@@ -1,15 +1,31 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { RefreshCw, Search, Upload } from "lucide-react";
 import { useOptionalUpdatePanel } from "../../hooks/useUpdatePanel";
-import { InlineErrorNotice } from "../shared/ErrorNotice";
-import { BackPill } from "../shared/BackPill";
-import { Chip } from "../shared/Chip";
-/**
- * Extensions — a VS Code-like plugin manager (list + marketplace on the left, detail
- * on the right). Catalog merge/filter logic lives in `pluginCatalog.ts` (pure, tested);
- * this owns state + side effects over `plugin_manager_snapshot` / `plugin_manager_action`.
- */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { DEV_BUILD } from "../../lib/devBuild";
 import { invoke } from "../../lib/bridge";
+import { DEV_BUILD } from "../../lib/devBuild";
+import {
+  ensurePluginSnapshot,
+  runPluginSnapshotAction,
+  usePluginSnapshotStore,
+} from "../../lib/pluginSnapshotStore";
+import type { AppConfig, PluginActivity } from "../../lib/types";
+import type { PluginActivityDisplayMap } from "../../lib/usePluginActivity";
+import { relayTarget, WebApiError } from "../../lib/webApi";
+import {
+  exportDomplForTarget,
+  importDomplForTarget,
+  previewDomplImportForTarget,
+  triggerBlobDownload,
+} from "../../lib/workspaceAppsDomapp";
+import type { DomplImportPreview } from "../../lib/workspaceAppsTypes";
+import { useWorkspaceBrowseTarget } from "../../lib/workspaceBrowseTarget";
+import { channelFormError } from "../Channels/channelForm";
+import { InlineErrorNotice } from "../shared/ErrorNotice";
+import { BusySpinner } from "../shared/BusyState";
+import { Segmented, type SegmentedOption } from "../shared/Segmented";
+import { SELECT_EXTENSION_EVENT, takePendingExtensionSelection } from "../Titlebar/extensionsTrayLogic";
+import { PeerPluginList } from "./PeerPluginList";
+import { pluginActionPayload } from "./pluginActions";
 import {
   buildCatalog,
   filterCatalog,
@@ -17,49 +33,270 @@ import {
   type CatalogEntry,
   type CatalogFilter,
 } from "./pluginCatalog";
-import { PluginList } from "./PluginList";
-import { PluginDetailPanel, type ActionKind, type ActionOptions } from "./PluginDetailPanel";
-import { type AppConfigShape } from "./shared";
-import { pluginActionPayload } from "./pluginActions";
+import type { ActionKind, ActionOptions } from "./PluginDetailPanel";
 import { loadPluginSettings, savePluginSettings, type PluginSettings } from "./pluginSettingsApi";
-import type { ChannelRecord } from "./types";
-import type { AppConfig, PluginActivity } from "../../lib/types";
-import type { PluginActivityDisplayMap } from "../../lib/usePluginActivity";
-import { SELECT_EXTENSION_EVENT, takePendingExtensionSelection } from "../Titlebar/extensionsTrayLogic";
-import { RefreshCw } from "lucide-react";
-import { ChannelAddForm } from "../Channels/ChannelParts";
-import { channelFormError } from "../Channels/channelForm";
+import type { AppConfigShape } from "./shared";
+import { StoreAppImportSheet } from "./StoreAppImportSheet";
+import { StoreAppsTab, useGlobalStoreApps } from "./StoreAppsTab";
+import { StoreSheetHostContext } from "./HubDetailSheet";
 import {
-  ensurePluginSnapshot,
-  runPluginSnapshotAction,
-  usePluginSnapshotStore,
-} from "../../lib/pluginSnapshotStore";
+  sectionSearchPlaceholder,
+  type AppsFilter,
+  type StoreSection,
+  type TeamsFilter,
+} from "./storeModel";
+import { StorePluginsTab } from "./StorePluginsTab";
+import { StoreTeamsTab } from "./StoreTeamsTab";
+import { PluginUpdateStatusBar } from "./PluginUpdateStatusBar";
+import { usePluginUpdates } from "./usePluginUpdates";
+import "./storeView.css";
+import "./storeSheet.css";
+
+const SECTION_OPTIONS: readonly SegmentedOption<StoreSection>[] = [
+  { value: "apps", label: "Apps" },
+  { value: "teams", label: "Teams" },
+  { value: "plugins", label: "Plugins" },
+];
+
+const APPS_FILTERS: ReadonlyArray<{ key: AppsFilter; label: string }> = [
+  { key: "all", label: "All" },
+  { key: "running", label: "Running" },
+  { key: "general", label: "General" },
+  { key: "teams", label: "Teams" },
+  { key: "agents", label: "Agents" },
+];
+
+const TEAMS_FILTERS: ReadonlyArray<{ key: TeamsFilter; label: string }> = [
+  { key: "all", label: "All" },
+  { key: "yours", label: "Your teams" },
+  { key: "templates", label: "Templates" },
+];
+
+export const OPEN_STORE_SECTION_EVENT = "codeterm:open-store-section";
+
+let pendingStoreSection: StoreSection | null = null;
+
+export function requestStoreSection(section: StoreSection): void {
+  pendingStoreSection = section;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(OPEN_STORE_SECTION_EVENT, { detail: { section } }));
+  }
+}
+
+function consumePendingStoreSection(): StoreSection | null {
+  const next = pendingStoreSection;
+  pendingStoreSection = null;
+  return next;
+}
+
+function isStoreSection(value: unknown): value is StoreSection {
+  return value === "apps" || value === "teams" || value === "plugins";
+}
 
 export function ExtensionsView({
   visible,
   pluginActivities,
   pluginActivityDisplayMap,
+  initialSection = "plugins",
 }: {
   visible: boolean;
   pluginActivities: Map<string, PluginActivity>;
   pluginActivityDisplayMap: PluginActivityDisplayMap;
+  initialSection?: StoreSection;
 }) {
   const updatePanel = useOptionalUpdatePanel();
   const snapshotState = usePluginSnapshotStore();
   const snapshot = snapshotState.snapshot;
   const hasCachedSnapshot = useRef(snapshotState.lastSuccessfulSnapshot !== null);
   hasCachedSnapshot.current = snapshotState.lastSuccessfulSnapshot !== null;
-  const [config, setConfig] = useState<AppConfigShape | null>(null);
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<CatalogFilter>("all");
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+
   const [initialSelection] = useState(() => takePendingExtensionSelection() ?? null);
-  const [selectedId, setSelectedId] = useState<string | null>(initialSelection);
+  const [section, setSection] = useState<StoreSection>(() =>
+    initialSelection !== null ? "plugins" : consumePendingStoreSection() ?? initialSection,
+  );
+  const [query, setQuery] = useState("");
+  const [pluginFilter, setPluginFilter] = useState<CatalogFilter>("all");
+  const [appsFilter, setAppsFilter] = useState<AppsFilter>("all");
+  const [teamsFilter, setTeamsFilter] = useState<TeamsFilter>("all");
+
+  const [selectedPluginId, setSelectedPluginId] = useState<string | null>(initialSelection);
   const [selectedChannel, setSelectedChannel] = useState<string | null>(null);
+  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
+  const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+
+  const [config, setConfig] = useState<AppConfigShape | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [appsChannelNotice, setAppsChannelNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [addChannelOpen, setAddChannelOpen] = useState(false);
-  const [narrowDetailOpen, setNarrowDetailOpen] = useState(initialSelection !== null);
   const [pluginSettings, setPluginSettings] = useState<{ pluginId: string; values: PluginSettings } | null>(null);
+  const [sheetHost, setSheetHost] = useState<HTMLDivElement | null>(null);
+  const [scrolled, setScrolled] = useState(false);
+  const [teamsRefreshNonce, setTeamsRefreshNonce] = useState(0);
+  const [peerPluginsNonce, setPeerPluginsNonce] = useState(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const scrollSentinelRef = useRef<HTMLDivElement | null>(null);
+  const appImportDropRef = useRef<((file: File) => void) | null>(null);
+  const pluginImportInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingDroppedApp, setPendingDroppedApp] = useState<File | null>(null);
+  const [pluginImportFile, setPluginImportFile] = useState<File | null>(null);
+  const [pluginImportLoading, setPluginImportLoading] = useState(false);
+  const [pluginImportPreview, setPluginImportPreview] = useState<DomplImportPreview | null>(null);
+  const [pluginImportInstalling, setPluginImportInstalling] = useState(false);
+  const [pluginImportError, setPluginImportError] = useState<string | null>(null);
+  const [exportingPluginId, setExportingPluginId] = useState<string | null>(null);
+
+  const browseTarget = useWorkspaceBrowseTarget();
+  const relayPeerId = relayTarget()?.id ?? null;
+  const storePeerId = browseTarget && browseTarget.id !== relayPeerId ? browseTarget.id : null;
+
+  const extractPackageError = useCallback((err: unknown): string => {
+    if (err instanceof WebApiError) {
+      try {
+        const parsed = JSON.parse(err.body) as { message?: string };
+        if (parsed && typeof parsed.message === "string" && parsed.message.trim()) {
+          return parsed.message.trim();
+        }
+      } catch {
+        // fall through
+      }
+    }
+    return err instanceof Error ? err.message : String(err);
+  }, []);
+
+  const startPluginImportFile = useCallback(
+    async (file: File) => {
+      setSelectedPluginId(null);
+      setSelectedChannel(null);
+      setPluginImportFile(file);
+      setPluginImportPreview(null);
+      setPluginImportError(null);
+      setPluginImportLoading(true);
+      try {
+        const preview = await previewDomplImportForTarget(file, storePeerId);
+        setPluginImportPreview(preview);
+      } catch (err) {
+        setPluginImportError(extractPackageError(err));
+      } finally {
+        setPluginImportLoading(false);
+      }
+    },
+    [extractPackageError, storePeerId],
+  );
+
+  const cancelPluginImport = useCallback(() => {
+    if (pluginImportInstalling) return;
+    setPluginImportFile(null);
+    setPluginImportPreview(null);
+    setPluginImportError(null);
+    setPluginImportLoading(false);
+  }, [pluginImportInstalling]);
+
+  useEffect(() => {
+    if (section === "apps" && pendingDroppedApp && appImportDropRef.current) {
+      const next = pendingDroppedApp;
+      setPendingDroppedApp(null);
+      appImportDropRef.current(next);
+    }
+  }, [section, pendingDroppedApp]);
+
+  const handleStoreDrop = useCallback((event: DragEvent<HTMLDivElement>) => {
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    const dompl = files.find((f) => f.name.toLowerCase().endsWith(".dompl"));
+    if (dompl) {
+      event.preventDefault();
+      setSection("plugins");
+      void startPluginImportFile(dompl);
+      return;
+    }
+    const domapp = files.find((f) => f.name.toLowerCase().endsWith(".domapp"));
+    if (!domapp) return;
+    if (section === "apps") return;
+    event.preventDefault();
+    setSection("apps");
+    setPendingDroppedApp(domapp);
+  }, [section, startPluginImportFile]);
+
+  const handleStoreDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
+    if (section === "apps") return;
+    const hasFiles = Array.from(event.dataTransfer?.types ?? []).includes("Files");
+    if (!hasFiles) return;
+    event.preventDefault();
+  }, [section]);
+
+  useEffect(() => {
+    const root = scrollContainerRef.current;
+    const sentinel = scrollSentinelRef.current;
+    if (!root || !sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setScrolled(!entry.isIntersecting);
+      },
+      { root, threshold: 0 },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    setSelectedAppId(null);
+  }, [storePeerId]);
+
+  const appsData = useGlobalStoreApps(
+    visible && (section === "apps" || section === "teams" || selectedPluginId !== null),
+    storePeerId,
+  );
+
+  const confirmPluginImport = useCallback(async () => {
+    if (!pluginImportFile || !pluginImportPreview || pluginImportInstalling) return;
+    setPluginImportInstalling(true);
+    setPluginImportError(null);
+    try {
+      const res = await importDomplForTarget(
+        pluginImportFile,
+        { decisionId: pluginImportPreview.consent.decision_id ?? undefined },
+        storePeerId,
+      );
+      setPluginImportFile(null);
+      setPluginImportPreview(null);
+      setPluginImportError(null);
+      await ensurePluginSnapshot({ force: true });
+      setPeerPluginsNonce((n) => n + 1);
+      await appsData.refresh();
+      if (res.id) {
+        setSelectedPluginId(res.id);
+      }
+    } catch (err) {
+      setPluginImportError(extractPackageError(err));
+    } finally {
+      setPluginImportInstalling(false);
+    }
+  }, [
+    appsData,
+    extractPackageError,
+    pluginImportFile,
+    pluginImportInstalling,
+    pluginImportPreview,
+    storePeerId,
+  ]);
+
+  const handleExportPlugin = useCallback(
+    async (entry: Pick<CatalogEntry, "id">) => {
+      setExportingPluginId(entry.id);
+      setLocalError(null);
+      try {
+        const { blob, filename } = await exportDomplForTarget(entry.id, storePeerId);
+        triggerBlobDownload(blob, filename);
+      } catch (err) {
+        setLocalError(extractPackageError(err));
+      } finally {
+        setExportingPluginId(null);
+      }
+    },
+    [extractPackageError, storePeerId],
+  );
 
   const refreshConfig = useCallback(async () => {
     try {
@@ -82,44 +319,100 @@ export function ExtensionsView({
   useEffect(() => {
     const onSelect = (e: Event) => {
       takePendingExtensionSelection();
-      const id = (e as CustomEvent<{ id: string | null }>).detail?.id ?? null;
-      setSelectedId(id);
+      const detail = (e as CustomEvent<{ id?: string | null; section?: StoreSection }>).detail;
+      if (isStoreSection(detail?.section)) {
+        setSection(detail.section);
+      } else {
+        setSection("plugins");
+      }
+      const id = detail?.id ?? null;
+      setSelectedPluginId(id);
       setSelectedChannel(null);
-      setNarrowDetailOpen(id !== null);
+    };
+    const onOpenSection = (e: Event) => {
+      const next = (e as CustomEvent<{ section?: unknown }>).detail?.section;
+      if (isStoreSection(next)) {
+        pendingStoreSection = null;
+        setSection(next);
+        setQuery("");
+        setSelectedPluginId(null);
+        setSelectedChannel(null);
+        setSelectedAppId(null);
+        setSelectedTeamId(null);
+      }
     };
     window.addEventListener(SELECT_EXTENSION_EVENT, onSelect);
-    return () => window.removeEventListener(SELECT_EXTENSION_EVENT, onSelect);
+    window.addEventListener(OPEN_STORE_SECTION_EVENT, onOpenSection);
+    return () => {
+      window.removeEventListener(SELECT_EXTENSION_EVENT, onSelect);
+      window.removeEventListener(OPEN_STORE_SECTION_EVENT, onOpenSection);
+    };
   }, []);
 
-  const catalog = useMemo(() => buildCatalog(snapshot).map(entry => updatePanel ? { ...entry, updateAvailable: updatePanel.pluginHasUpdate(entry.id) } : entry), [snapshot, updatePanel]);
-  const visibleEntries = useMemo(() => filterCatalog(catalog, query, filter), [catalog, query, filter]);
+  const catalog = useMemo(
+    () =>
+      buildCatalog(snapshot).map((entry) =>
+        updatePanel ? { ...entry, updateAvailable: updatePanel.pluginHasUpdate(entry.id) } : entry,
+      ),
+    [snapshot, updatePanel],
+  );
+  const visibleEntries = useMemo(
+    () => filterCatalog(catalog, query, pluginFilter),
+    [catalog, query, pluginFilter],
+  );
   const updates = useMemo(() => updateCount(catalog), [catalog]);
-  const selected = selectedId ? catalog.find((e) => e.id === selectedId) ?? null : null;
+  const selectedPlugin = selectedPluginId
+    ? catalog.find((entry) => entry.id === selectedPluginId) ?? null
+    : null;
+  const clearLocalError = useCallback(() => setLocalError(null), []);
+  const pluginUpdates = usePluginUpdates({
+    catalog,
+    storePeerId,
+    updatePanel,
+    setBusy,
+    clearLocalError,
+  });
+  const clearCheckError = pluginUpdates.clearCheckError;
 
   const saveSetting = useCallback(async (pluginId: string, values: PluginSettings) => {
-    setPluginSettings((prev) => (prev?.pluginId === pluginId ? { pluginId, values: { ...prev.values, ...values } } : prev));
+    setPluginSettings((prev) =>
+      prev?.pluginId === pluginId ? { pluginId, values: { ...prev.values, ...values } } : prev,
+    );
     try {
       const saved = await savePluginSettings(pluginId, values);
       setPluginSettings({ pluginId, values: saved });
       setLocalError(null);
     } catch (e) {
-      setLocalError(`Couldn't save ${pluginId} setting: ${String(e)}`);
+      const message = `Couldn't save ${pluginId} setting: ${String(e)}`;
+      setLocalError(message);
+      throw new Error(message);
     }
   }, []);
 
-  const settingsPluginId = visible && selected?.installed && (selected.settingsSchema?.length ?? 0) > 0 ? selected.id : null;
+  const settingsPluginId =
+    visible && selectedPlugin?.installed && (selectedPlugin.settingsSchema?.length ?? 0) > 0
+      ? selectedPlugin.id
+      : null;
+
   useEffect(() => {
     if (!settingsPluginId) return;
     let current = true;
     loadPluginSettings(settingsPluginId).then(
-      (values) => { if (current) setPluginSettings({ pluginId: settingsPluginId, values }); },
-      (e: unknown) => { if (current) setLocalError(`Couldn't load ${settingsPluginId} settings: ${String(e)}`); },
+      (values) => {
+        if (current) setPluginSettings({ pluginId: settingsPluginId, values });
+      },
+      (e: unknown) => {
+        if (current) setLocalError(`Couldn't load ${settingsPluginId} settings: ${String(e)}`);
+      },
     );
-    return () => { current = false; };
+    return () => {
+      current = false;
+    };
   }, [settingsPluginId]);
 
   const runAction = useCallback(
     async (key: string, action: Record<string, unknown>): Promise<boolean> => {
+      clearCheckError();
       setBusy(key);
       setLocalError(null);
       try {
@@ -132,7 +425,7 @@ export function ExtensionsView({
         setBusy(null);
       }
     },
-    [],
+    [clearCheckError],
   );
 
   const onPluginAction = useCallback(
@@ -147,8 +440,9 @@ export function ExtensionsView({
       const pluginText = installedCount === 1 ? "1 installed plugin" : `${installedCount} installed plugins`;
       if (!window.confirm(`Delete channel "${channel}" and remove ${pluginText} from it?`)) return;
       void runAction(`remove-channel:${channel}`, { kind: "remove-channel", channel, force: true });
+      if (selectedChannel === channel) setSelectedChannel(null);
     },
-    [runAction],
+    [runAction, selectedChannel],
   );
 
   const channelPluginCounts = useMemo(() => {
@@ -162,16 +456,6 @@ export function ExtensionsView({
     return new Map([...byChannel.entries()].map(([channel, ids]) => [channel, ids.size]));
   }, [catalog]);
 
-  const selectedChannelRecord = selectedChannel
-    ? snapshot.channels.find((channel) => channel.name === selectedChannel) ?? null
-    : null;
-
-  useEffect(() => {
-    if (filter !== "channels") return;
-    if (selectedChannel && snapshot.channels.some((channel) => channel.name === selectedChannel)) return;
-    setSelectedChannel(snapshot.channels[0]?.name ?? null);
-  }, [filter, selectedChannel, snapshot.channels]);
-
   const addChannel = useCallback(
     async ({ name, url }: { name: string; url: string }): Promise<boolean> => {
       const trimmedName = name.trim();
@@ -183,7 +467,6 @@ export function ExtensionsView({
       }
       const added = await runAction("add-channel", { kind: "add-channel", url: trimmedUrl, name: trimmedName });
       if (!added) return false;
-      setSelectedChannel(trimmedName);
       const refreshed = await runAction("refresh-channel", { kind: "refresh-channel", channel: trimmedName });
       if (!refreshed) return false;
       setSelectedChannel(trimmedName);
@@ -193,228 +476,428 @@ export function ExtensionsView({
     [runAction],
   );
 
-  const error = localError ?? snapshotState.error;
+  const handleSectionChange = useCallback((next: StoreSection) => {
+    setSection(next);
+    setQuery("");
+    setSelectedPluginId(null);
+    setSelectedChannel(null);
+    setSelectedAppId(null);
+    setSelectedTeamId(null);
+  }, []);
+
+  const checkForPluginUpdates = pluginUpdates.checkForUpdates;
+
+  const handleRefresh = useCallback(() => {
+    if (section === "plugins" && storePeerId) {
+      setPeerPluginsNonce((n) => n + 1);
+      return;
+    }
+    if (section === "plugins") {
+      void checkForPluginUpdates();
+      return;
+    }
+    if (section === "apps") {
+      if (storePeerId) {
+        void appsData.refresh();
+        return;
+      }
+      setBusy("refresh-apps-channel");
+      setAppsChannelNotice(null);
+      void runPluginSnapshotAction({ kind: "refresh-channel", channel: "codeterm-plugins" })
+        .then(() => {
+          setAppsChannelNotice(null);
+        })
+        .catch(() => {
+          const hasCached = (appsData.response.available?.length ?? 0) > 0;
+          setAppsChannelNotice(
+            hasCached
+              ? "Offline — showing cached official apps."
+              : "Offline — official app catalog could not be refreshed.",
+          );
+        })
+        .finally(() => {
+          void appsData.refresh();
+          setBusy(null);
+        });
+      return;
+    }
+    void appsData.refresh();
+    setTeamsRefreshNonce((n) => n + 1);
+  }, [appsData, checkForPluginUpdates, section, storePeerId]);
+
+  const pluginFilters: ReadonlyArray<{ key: CatalogFilter; label: string }> = useMemo(
+    () => [
+      { key: "all", label: "All" },
+      { key: "installed", label: "Installed" },
+      { key: "marketplace", label: "Marketplace" },
+      { key: "updates", label: updates > 0 ? `Updates ${updates}` : "Updates" },
+      { key: "channels", label: "Channels" },
+    ],
+    [updates],
+  );
+
+  const pluginError = localError ?? snapshotState.error;
+  const refreshBusy =
+    section === "plugins"
+      ? storePeerId
+        ? false
+        : busy === "refresh-channel" || snapshotState.refreshing || pluginUpdates.checking || pluginUpdates.updating
+      : busy === "refresh-apps-channel" || appsData.loading;
 
   return (
-    <div className="h-full overflow-hidden" style={{ background: "var(--ct-bg)", color: "var(--ct-fg)" }} data-testid="extensions-view">
-      <div className="mx-auto flex h-full max-w-[1100px] flex-col px-3 pt-3 sm:px-4 sm:pt-4 md:px-6 md:pt-6">
-        {snapshotState.loading && (
-          <div data-testid="extensions-loading" style={{ fontSize: 12.5, color: "var(--ct-muted)", marginBottom: 12, flex: "none" }}>
-            Loading plugins…
-          </div>
-        )}
-        {error && (
-          <div data-testid="extensions-error"><InlineErrorNotice error={error} operation="loading plugins" role="alert" actions={[{ label: "Retry", onClick: () => { void ensurePluginSnapshot({ force: true }).catch(() => undefined); } }]} /></div>
-        )}
-        {snapshotState.refreshing && snapshotState.lastSuccessfulSnapshot && (
-          <div data-testid="extensions-stale-refresh" style={{ fontSize: 12, color: "var(--ct-muted)", marginBottom: 12, flex: "none" }}>
-            Refreshing cached plugins…
-          </div>
-        )}
+    <div
+      className="store-pane"
+      data-testid="extensions-view"
+      data-store-section={section}
+      onDragOver={handleStoreDragOver}
+      onDrop={handleStoreDrop}
+    >
+      <StoreSheetHostContext.Provider value={sheetHost}>
+        <div
+          ref={scrollContainerRef}
+          className="store-scroll"
+          onScroll={(event) => {
+            const next = event.currentTarget.scrollTop > 0;
+            if (next !== scrolled) setScrolled(next);
+          }}
+        >
+          <div ref={scrollSentinelRef} className="store-scroll-sentinel" aria-hidden="true" />
+          <div className="store-sticky-header" data-scrolled={scrolled ? "true" : undefined}>
+            <div className="store-inner">
+              <div className="store-top">
+                <div className="store-row-1">
+                  <div className="store-switcher-area">
+                    <Segmented
+                      value={section}
+                      options={SECTION_OPTIONS}
+                      onChange={handleSectionChange}
+                      height={32}
+                      aria-label="Store section"
+                      data-testid="store-section-switcher"
+                    />
+                  </div>
 
-        <div className="flex min-h-0 flex-1 gap-0 md:gap-5" data-narrow-view={narrowDetailOpen ? "detail" : "list"}>
-          <div
-            className={`${narrowDetailOpen ? "hidden md:flex" : "flex"} min-h-0 w-full flex-col md:w-80 md:flex-none`}
-            data-testid="extensions-sidebar"
-          >
-            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 4 }}>
-              <button
-                data-testid="extensions-refresh"
-                title="Force refresh channels"
-                disabled={busy === "refresh-channel" || snapshotState.refreshing}
-                onClick={() => {
-                  setBusy("refresh-channel");
-                  void runPluginSnapshotAction({ kind: "refresh-channel" })
-                    .catch((e) => setLocalError(`Couldn't refresh channels: ${String(e)}`))
-                    .finally(() => setBusy(null));
-                }}
-                style={{
-                  background: "transparent",
-                  border: "none",
-                  cursor: busy === "refresh-channel" || snapshotState.refreshing ? "default" : "pointer",
-                  color: "var(--ct-muted)",
-                  padding: 4,
-                  borderRadius: 4,
-                  display: "flex",
-                  alignItems: "center",
-                  opacity: busy === "refresh-channel" || snapshotState.refreshing ? 0.4 : 1,
-                }}
-              >
-                <RefreshCw size={13} />
-              </button>
-            </div>
-            <div style={{ flex: 1, minHeight: 0 }}>
-              <PluginList
-                entries={visibleEntries}
-                selectedId={selectedId}
-                onSelect={(id) => {
-                  setSelectedId(id);
-                  setSelectedChannel(null);
-                  setNarrowDetailOpen(true);
-                }}
-                query={query}
-                onQuery={setQuery}
-                filter={filter}
-                onFilter={(next) => {
-                  setFilter(next);
-                  setNarrowDetailOpen(false);
-                }}
-                updateCount={updates}
-                onRemoveChannel={onRemoveChannel}
-                activities={pluginActivities}
-                activityDisplayMap={pluginActivityDisplayMap}
-                channels={snapshot.channels}
-                selectedChannel={selectedChannel}
-                channelPluginCounts={channelPluginCounts}
-                onSelectChannel={(name) => {
-                  setSelectedChannel(name);
-                  setSelectedId(null);
-                  setNarrowDetailOpen(true);
-                }}
-              />
-            </div>
-          </div>
+                  <div className="store-search-area">
+                    <span className="store-search-wrap">
+                      <span className="store-search-icon" aria-hidden="true">
+                        <Search size={13} strokeWidth={2} />
+                      </span>
+                      <input
+                        type="search"
+                        className="store-search-input"
+                        data-testid="extensions-search"
+                        value={query}
+                        onChange={(event) => setQuery(event.target.value)}
+                        placeholder={sectionSearchPlaceholder(section)}
+                        aria-label={sectionSearchPlaceholder(section)}
+                      />
+                    </span>
+                    {section === "plugins" ? (
+                      <button
+                        type="button"
+                        className="store-btn-sec store-refresh-btn"
+                        data-testid="extensions-refresh"
+                        aria-busy={!storePeerId && pluginUpdates.checking ? true : undefined}
+                        disabled={refreshBusy}
+                        onClick={handleRefresh}
+                      >
+                        <span aria-hidden="true" className="store-btn-icon">
+                          <BusySpinner icon={RefreshCw} size={13} spinning={!storePeerId && pluginUpdates.checking} />
+                        </span>
+                        <span>
+                          {storePeerId
+                            ? "Refresh plugins"
+                            : pluginUpdates.checking
+                              ? "Checking…"
+                              : "Check for updates"}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="store-icon-btn"
+                        data-testid="extensions-refresh"
+                        title={`Refresh ${section}`}
+                        aria-label={`Refresh ${section}`}
+                        disabled={refreshBusy}
+                        onClick={handleRefresh}
+                      >
+                        <RefreshCw size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-          <div
-            className={`${narrowDetailOpen ? "flex" : "hidden md:flex"} min-w-0 flex-1 flex-col overflow-y-auto pb-6 md:border-l md:pl-5`}
-            style={{ borderColor: "var(--ct-border-subtle, rgba(255,255,255,0.06))" }}
-            data-testid="extensions-detail-tab"
-          >
-            <div className="mb-3 md:hidden">
-              <BackPill label="Plugins" testId="extensions-detail-back" onBack={() => setNarrowDetailOpen(false)} />
-            </div>
-            {filter === "channels" ? (
-              <ChannelDetailPanel
-                channel={selectedChannelRecord}
-                pluginCount={selectedChannelRecord ? channelPluginCounts.get(selectedChannelRecord.name) ?? 0 : 0}
-                busy={busy}
-                addOpen={addChannelOpen}
-                onAddOpenChange={setAddChannelOpen}
-                onAdd={addChannel}
-              />
-            ) : selected ? (
-              <PluginDetailPanel
-                entry={selected}
-                config={config}
-                settings={pluginSettings?.pluginId === selected.id ? pluginSettings.values : null}
-                busy={busy}
-                activity={pluginActivities.get(selected.id)}
-                activityDisplayMap={pluginActivityDisplayMap}
-                onAction={onPluginAction}
-                onHostGrant={(pluginId, host, allow) => {
-                  void runAction(`settings:${pluginId}`, {
-                    kind: "settings",
-                    pluginId,
-                    allowHosts: allow ? [host] : [],
-                    disallowHosts: allow ? [] : [host],
-                  });
-                }}
-                onSave={saveSetting}
-                onUpdateFullConfig={async (next: AppConfig) => {
-                  try {
-                    await invoke("update_config", { config: next });
-                    setConfig(next as unknown as AppConfigShape);
-                    setLocalError(null);
-                  } catch (e) {
-                    setLocalError(`Couldn't save settings: ${String(e)}`);
-                  }
-                }}
-                onGone={() => {
-                  setSelectedId(null);
-                  void ensurePluginSnapshot({ force: true });
-                }}
-              />
-            ) : selectedId ? (
-              <div data-testid="extensions-detail-error">
-                <InlineErrorNotice
-                  error={snapshotState.error ?? new Error(`Plugin details for ${selectedId} are unavailable.`)}
-                  operation="loading plugin details"
-                  role="alert"
-                  actions={[{ label: "Retry", onClick: () => { void ensurePluginSnapshot({ force: true }).catch(() => undefined); } }]}
-                />
+                <div className="store-row-2">
+                  {section === "plugins" && (
+                    <>
+                      {!storePeerId && <div className="store-filter-row" role="tablist" aria-label="Plugin filters">
+                        {pluginFilters.map((item) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            role="tab"
+                            className="store-filter-tab"
+                            data-testid="extensions-filter"
+                            data-extension-filter={item.key}
+                            aria-selected={pluginFilter === item.key}
+                            onClick={() => {
+                              setPluginFilter(item.key);
+                              setSelectedPluginId(null);
+                              setSelectedChannel(null);
+                            }}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>}
+                      <button
+                        type="button"
+                        className="store-btn-sec store-import-btn"
+                        data-testid="store-plugins-import-btn"
+                        onClick={() => pluginImportInputRef.current?.click()}
+                      >
+                        <Upload size={13} strokeWidth={2} aria-hidden="true" />
+                        <span>Import plugin…</span>
+                      </button>
+                    </>
+                  )}
+
+                  {section === "apps" && (
+                    <div className="store-filter-row" role="tablist" aria-label="App filters">
+                      {APPS_FILTERS.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="tab"
+                          className="store-filter-tab"
+                          data-testid="store-apps-filter"
+                          data-app-filter={item.key}
+                          aria-selected={appsFilter === item.key}
+                          onClick={() => {
+                            setAppsFilter(item.key);
+                            setSelectedAppId(null);
+                          }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {section === "teams" && (
+                    <div className="store-filter-row" role="tablist" aria-label="Team filters">
+                      {TEAMS_FILTERS.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          role="tab"
+                          className="store-filter-tab"
+                          data-testid="store-teams-filter"
+                          data-team-filter={item.key}
+                          aria-selected={teamsFilter === item.key}
+                          onClick={() => {
+                            setTeamsFilter(item.key);
+                            setSelectedTeamId(null);
+                          }}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {section === "plugins" && !storePeerId && (
+                  <PluginUpdateStatusBar
+                    state={pluginUpdates.state}
+                    updatableCount={pluginUpdates.updatable.length}
+                    onCheckForUpdates={() => void pluginUpdates.checkForUpdates()}
+                    onUpdateAll={() => void pluginUpdates.updateAll()}
+                    onDismiss={pluginUpdates.dismiss}
+                  />
+                )}
               </div>
-            ) : (
-              <EmptyState count={catalog.length} />
+            </div>
+          </div>
+
+          <div className="store-inner store-content">
+            {section === "plugins" && browseTarget && storePeerId && (
+              <>
+                {localError && (
+                  <div className="store-notice-slot">
+                    <InlineErrorNotice
+                      error={localError}
+                      operation="managing plugins"
+                      role="alert"
+                      actions={[{ label: "Dismiss", onClick: () => setLocalError(null) }]}
+                    />
+                  </div>
+                )}
+                <PeerPluginList
+                  peerId={storePeerId}
+                  peerName={browseTarget.name}
+                  query={query}
+                  refreshNonce={peerPluginsNonce}
+                  exportingId={exportingPluginId}
+                  onExport={(id) => void handleExportPlugin({ id })}
+                />
+              </>
+            )}
+
+            {section === "plugins" && !storePeerId && (
+              <>
+                {snapshotState.loading && (
+                  <div className="store-empty-copy" data-testid="extensions-loading">
+                    Loading plugins…
+                  </div>
+                )}
+                {pluginError && (localError !== null || pluginUpdates.state.phase !== "check_error") && (
+                  <div className="store-notice-slot" data-testid="extensions-error">
+                    {localError ? (
+                      <InlineErrorNotice
+                        error={localError}
+                        operation="managing plugins"
+                        role="alert"
+                        actions={[{ label: "Dismiss", onClick: () => setLocalError(null) }]}
+                      />
+                    ) : (
+                      <InlineErrorNotice
+                        error={snapshotState.error}
+                        operation="loading plugins"
+                        role="alert"
+                        actions={[
+                          {
+                            label: "Retry",
+                            onClick: () => {
+                              void ensurePluginSnapshot({ force: true }).catch(() => undefined);
+                            },
+                          },
+                        ]}
+                      />
+                    )}
+                  </div>
+                )}
+                {snapshotState.refreshing && snapshotState.lastSuccessfulSnapshot && (
+                  <div className="store-empty-copy" data-testid="extensions-stale-refresh">
+                    Refreshing cached plugins…
+                  </div>
+                )}
+                <StorePluginsTab
+                  entries={visibleEntries}
+                  filter={pluginFilter}
+                  query={query}
+                  onClearSearch={() => setQuery("")}
+                  selectedId={selectedPluginId}
+                  onSelectId={(id) => {
+                    setSelectedPluginId(id);
+                    setSelectedChannel(null);
+                  }}
+                  selectedEntry={selectedPlugin}
+                  snapshotError={snapshotState.error}
+                  onRetrySnapshot={() => {
+                    void ensurePluginSnapshot({ force: true }).catch(() => undefined);
+                  }}
+                  config={config}
+                  settings={selectedPlugin && pluginSettings?.pluginId === selectedPlugin.id ? pluginSettings.values : null}
+                  busy={busy}
+                  pluginActivities={pluginActivities}
+                  pluginActivityDisplayMap={pluginActivityDisplayMap}
+                  onPluginAction={onPluginAction}
+                  onHostGrant={(pluginId, host, allow) => {
+                    void runAction(`settings:${pluginId}`, {
+                      kind: "settings",
+                      pluginId,
+                      allowHosts: allow ? [host] : [],
+                      disallowHosts: allow ? [] : [host],
+                    });
+                  }}
+                  onSaveSetting={saveSetting}
+                  onUpdateFullConfig={async (next: AppConfig) => {
+                    try {
+                      await invoke("update_config", { config: next });
+                      setConfig(next as unknown as AppConfigShape);
+                      setLocalError(null);
+                    } catch (e) {
+                      setLocalError(`Couldn't save settings: ${String(e)}`);
+                    }
+                  }}
+                  onPluginGone={() => {
+                    setSelectedPluginId(null);
+                    void ensurePluginSnapshot({ force: true });
+                  }}
+                  channels={snapshot.channels}
+                  selectedChannel={selectedChannel}
+                  onSelectChannel={(name) => {
+                    setSelectedChannel(name);
+                    setSelectedPluginId(null);
+                  }}
+                  channelPluginCounts={channelPluginCounts}
+                  onRemoveChannel={onRemoveChannel}
+                  addChannelOpen={addChannelOpen}
+                  onAddChannelOpenChange={setAddChannelOpen}
+                  onAddChannel={addChannel}
+                  appsData={appsData}
+                  onExportPlugin={(entry) => void handleExportPlugin(entry)}
+                  exportingPluginId={exportingPluginId}
+                />
+              </>
+            )}
+
+            {section === "apps" && (
+              <StoreAppsTab
+                data={appsData}
+                peerId={storePeerId}
+                filter={appsFilter}
+                query={query}
+                onClearSearch={() => setQuery("")}
+                onShowAll={() => setAppsFilter("all")}
+                selectedId={selectedAppId}
+                onSelectId={setSelectedAppId}
+                importDropHandlerRef={appImportDropRef}
+                channelRefreshNotice={appsChannelNotice}
+              />
+            )}
+
+            {section === "teams" && (
+              <StoreTeamsTab
+                visible={visible && section === "teams"}
+                refreshNonce={teamsRefreshNonce}
+                appsData={appsData}
+                filter={teamsFilter}
+                query={query}
+                onClearSearch={() => setQuery("")}
+                selectedId={selectedTeamId}
+                onSelectId={setSelectedTeamId}
+              />
             )}
           </div>
         </div>
-      </div>
-    </div>
-  );
-}
-
-function ChannelDetailPanel({
-  channel,
-  pluginCount,
-  busy,
-  addOpen,
-  onAddOpenChange,
-  onAdd,
-}: {
-  channel: ChannelRecord | null;
-  pluginCount: number;
-  busy: string | null;
-  addOpen: boolean;
-  onAddOpenChange: (open: boolean) => void;
-  onAdd: (input: { name: string; url: string }) => Promise<boolean>;
-}) {
-  return (
-    <div style={{ minHeight: "100%", display: "flex", flexDirection: "column", gap: 18 }} data-testid="extensions-channel-detail">
-      {channel ? (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
-          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, minWidth: 0 }}>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontSize: 17, fontWeight: 640, letterSpacing: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{channel.name}</div>
-              <div style={{ color: "var(--ct-muted)", fontSize: 12.5, marginTop: 3 }}>{channel.system ? "Official channel" : "Custom channel"}</div>
-            </div>
-            <Chip variant={channel.system ? "default" : "muted"} className="flex-none">
-              {channel.system ? "Official" : "Custom"}
-            </Chip>
-          </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }} data-testid="extensions-channel-attributes">
-            <Attribute label="URL" value={channel.url} wide />
-            <Attribute label="Type" value={channel.kind} />
-            <Attribute label="Trust" value={channel.system ? "verified" : "unverified"} />
-            <Attribute label="Plugins" value={String(pluginCount)} />
-            <Attribute label="Source" value={channel.system ? "official" : "custom"} />
-            <Attribute label="Cache path" value={channel.path ?? null} wide />
-          </div>
-        </div>
-      ) : (
-        <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--ct-muted)", fontSize: 13 }} data-testid="extensions-channel-empty">
-          No channel selected.
-        </div>
-      )}
-      <div className="mt-auto border-t border-[var(--ct-border-subtle)] pt-3.5">
-        <ChannelAddForm testIdPrefix="extensions-channel" nameRequired busy={busy !== null} open={addOpen} onOpenChange={onAddOpenChange} onAdd={onAdd} />
-      </div>
-    </div>
-  );
-}
-
-function Attribute({ label, value, wide = false }: { label: string; value: string | number | null | undefined; wide?: boolean }) {
-  if (value === null || value === undefined || value === "") return null;
-  return (
-    <div style={{ minWidth: 0, gridColumn: wide ? "1 / -1" : undefined }}>
-      <div className="mb-1 text-[11px] font-medium text-[var(--ct-muted-fg)]">{label}</div>
-      <div
-        className="truncate rounded-lg border border-[var(--ct-border-subtle)] bg-[color-mix(in_srgb,var(--ct-fg)_2.5%,var(--ct-bg))] px-2.5 py-1.5 text-xs text-[var(--ct-fg)]"
-        title={String(value)}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-
-function EmptyState({ count }: { count: number }) {
-  return (
-    <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", color: "var(--ct-muted)", textAlign: "center", padding: 24 }} data-testid="extensions-empty-state">
-      <div style={{ fontSize: 13.5, marginBottom: 4 }}>Select a plugin</div>
-      <div style={{ fontSize: 12 }}>
-        {count} plugin{count === 1 ? "" : "s"} available - pick one to see its details and actions.
-      </div>
+        <input
+          ref={pluginImportInputRef}
+          type="file"
+          accept=".dompl,application/zip"
+          className="store-hidden-file-input"
+          data-testid="store-plugins-import-input"
+          aria-label="Import .dompl file"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) void startPluginImportFile(file);
+          }}
+        />
+        <StoreAppImportSheet
+          open={pluginImportFile !== null}
+          fileName={pluginImportFile?.name ?? null}
+          loading={pluginImportLoading}
+          pluginPreview={pluginImportPreview}
+          installing={pluginImportInstalling}
+          error={pluginImportError}
+          onConfirm={() => void confirmPluginImport()}
+          onCancel={cancelPluginImport}
+        />
+      </StoreSheetHostContext.Provider>
+      <div ref={setSheetHost} />
     </div>
   );
 }

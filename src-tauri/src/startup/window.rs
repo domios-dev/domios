@@ -13,34 +13,58 @@ pub(crate) fn setup_window_styling(window: &codeterm_client_shell::app_runtime::
     }
 
     #[cfg(target_os = "macos")]
-    {
-        use objc2_app_kit::{NSWindow, NSWindowStyleMask, NSWindowTitleVisibility};
-        let ns_win_raw = match window.ns_window() {
-            Ok(h) => h,
-            Err(_) => {
-                log::warn!("[window] ns_window() failed — skipping macOS styling");
-                return;
-            }
-        };
-        let ns_win = ns_win_raw as *mut objc2::runtime::AnyObject;
-        unsafe {
-            let ns_window: &NSWindow = &*(ns_win as *const NSWindow);
-            let mut mask = ns_window.styleMask();
-            mask |= NSWindowStyleMask::Titled;
-            mask |= NSWindowStyleMask::FullSizeContentView;
-            ns_window.setStyleMask(mask);
-            ns_window.setTitlebarAppearsTransparent(true);
-            ns_window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-            ns_window.setHasShadow(true);
-            use objc2::msg_send;
-            for i in 0..3_isize {
-                let btn: *mut objc2::runtime::AnyObject =
-                    msg_send![ns_window, standardWindowButton: i];
-                if !btn.is_null() {
-                    let _: () = msg_send![btn, setHidden: true];
-                }
+    style_macos_window(window);
+}
+
+/// AppKit accepts window changes only on the main thread; an async command (app pop-out) runs
+/// on a runtime worker, where setStyleMask threw and aborted the client. Off the main thread the
+/// styling is queued to it, ahead of any later show of this window.
+#[cfg(target_os = "macos")]
+fn style_macos_window(window: &codeterm_client_shell::app_runtime::WebviewWindow) {
+    if objc2::MainThreadMarker::new().is_some() {
+        apply_macos_styling(window);
+        return;
+    }
+    let target = window.clone();
+    if let Err(error) = window.run_on_main_thread(move || apply_macos_styling(&target)) {
+        log::warn!("[window] macOS styling not scheduled: {error}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_styling(window: &codeterm_client_shell::app_runtime::WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowStyleMask, NSWindowTitleVisibility};
+    debug_assert!(
+        objc2::MainThreadMarker::new().is_some(),
+        "NSWindow styling off the main thread"
+    );
+    let ns_win_raw = match window.ns_window() {
+        Ok(h) => h,
+        Err(_) => {
+            log::warn!("[window] ns_window() failed — skipping macOS styling");
+            return;
+        }
+    };
+    let ns_win = ns_win_raw as *mut objc2::runtime::AnyObject;
+    let styled = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+        let ns_window: &NSWindow = &*(ns_win as *const NSWindow);
+        let mut mask = ns_window.styleMask();
+        mask |= NSWindowStyleMask::Titled;
+        mask |= NSWindowStyleMask::FullSizeContentView;
+        ns_window.setStyleMask(mask);
+        ns_window.setTitlebarAppearsTransparent(true);
+        ns_window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        ns_window.setHasShadow(true);
+        use objc2::msg_send;
+        for i in 0..3_isize {
+            let btn: *mut objc2::runtime::AnyObject = msg_send![ns_window, standardWindowButton: i];
+            if !btn.is_null() {
+                let _: () = msg_send![btn, setHidden: true];
             }
         }
+    }));
+    if let Err(exception) = styled {
+        log::error!("[window] macOS styling raised {exception:?}");
     }
 }
 
@@ -88,6 +112,7 @@ pub(crate) fn build_system_tray(
             "retry-daemon" => super::frontend_shell::retry(app),
             "show" => super::desktop_lifecycle::activate(app),
             "quit" => {
+                crate::app_windows::close_all_app_windows(app);
                 app.exit(0);
             }
             _ => {}

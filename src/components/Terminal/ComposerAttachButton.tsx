@@ -1,4 +1,4 @@
-import { Paperclip } from "lucide-react";
+import { Plus } from "lucide-react";
 import { COMPOSER_BUTTON_BASE } from "./composerButton";
 
 export function ComposerAttachButton({
@@ -13,16 +13,12 @@ export function ComposerAttachButton({
       type="button"
       data-testid="composer-attach-button"
       title="Attach file"
+      aria-label="Attach file"
       disabled={uploading}
       onClick={onClick}
-      className={`${COMPOSER_BUTTON_BASE} ct-composer-round-button ct-composer-control rounded-full border shadow-none disabled:opacity-40`}
-      style={{
-        background: "var(--ct-surface, #161b22)",
-        border: "1px solid var(--ct-border)",
-        color: "var(--ct-fg, #c9d1d9)",
-      }}
+      className={`${COMPOSER_BUTTON_BASE} ct-composer-round-button ct-composer-control ct-composer-ghost-button rounded-full disabled:opacity-40`}
     >
-      <Paperclip size={17} strokeWidth={2.2} className={uploading ? "animate-pulse" : undefined} />
+      <Plus size={18} strokeWidth={2} className={uploading ? "animate-pulse" : undefined} aria-hidden />
     </button>
   );
 }

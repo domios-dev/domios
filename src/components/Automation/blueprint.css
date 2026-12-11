@@ -640,10 +640,6 @@
   font-size: 12px;
   animation: ct-card-reveal var(--ct-duration-liquid-toggle) var(--ct-ease-liquid-settle) both;
 }
-@keyframes ct-run-breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
 
 .ct-job-detail {
   display: flex;

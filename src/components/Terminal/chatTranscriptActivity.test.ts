@@ -25,6 +25,18 @@ test("the composer names no running tool once its runtime is down", () => {
   assert.equal(composerRunningTool(rows, "loaded")?.id, "cut-off");
   assert.equal(composerRunningTool(rows, null)?.id, "cut-off");
   assert.equal(composerRunningTool([tool("done", "interrupted")], "loaded"), undefined);
+  // A restart can leave an older call "running"; the composer names the newest one.
+  assert.equal(composerRunningTool([tool("orphan", "running"), tool("timer", "running")], "loaded")?.id, "timer");
+});
+
+test("echoes a running call at the tail once the agent wrote a reply below it", () => {
+  const timer = { ...tool("timer", "running"), toolInput: { toolSummary: "Check ubunta after reboot" } };
+  const reply = { id: "reply", type: "assistant" as const, content: "Checking in 4 minutes." };
+  const buried = projectChatTranscriptActivity([{ msg: timer }, { msg: tool("done", "completed") }, { msg: reply }], "working", chatProvider, undefined, false);
+  assert.equal(buried.liveToolId, "timer");
+  assert.equal(buried.buriedTool, timer);
+  const atTail = projectChatTranscriptActivity([{ msg: reply }, { msg: timer }], "working", chatProvider, undefined, false);
+  assert.equal(atTail.buriedTool, undefined);
 });
 
 test("enables transcript activity from chat transport capabilities and leaves PTY providers alone", () => {

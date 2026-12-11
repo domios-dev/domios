@@ -1,4 +1,5 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
+import { guideQuestionLabel } from "@codeterm/chat-core";
 import type { InteractiveAnswerHandler, OutboundReportDescriptor } from "@codeterm/chat-ui";
 import { ChatDaySeparator, ChatHighlightRow, MessageBubble, MessageTimeFrame, OutboundReportCard, messageRowTime } from "@codeterm/chat-ui";
 import type { Notification } from "../../lib/types";
@@ -6,10 +7,10 @@ import type { ChatOrigin } from "../../lib/chatPrefixes";
 import { ChatAskCard } from "../Notifications/ChatAskCard";
 import { ChatWindowRow } from "./ChatWindowRow";
 import { AccountContinuationNoticeCard } from "./AccountContinuationNoticeCard";
-import { TabModelUnavailableCard } from "./ModelUnavailableCard";
 import { ChatMessageRow, type MessageRowHandlers } from "./ChatMessageRow";
 import { ChatDeliveryState } from "./ChatDeliveryState";
 import { DroppedUploadNotice } from "./DroppedUploadNotice";
+import { ChatQueueDivider, ChatQueueMore, type ChatQueueHead } from "./ChatQueue";
 import { VoiceTranscriptionProgress } from "./voice/VoiceTranscriptionProgress";
 import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/TranscriberSetupAction";
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
@@ -58,6 +59,7 @@ export interface ChatTranscriptRowContext {
   forkFrom: (turnId: string) => void;
   revertTo: (turnId: string) => void;
   onContinueTurn?: () => void;
+  onRunCommand?: (command: string) => void;
 }
 
 export interface ChatTranscriptRowProps {
@@ -70,6 +72,16 @@ export interface ChatTranscriptRowProps {
   deliverySend?: DeliverySend;
   deliveryView?: DeliveryState;
   deliveryBehindTurn?: boolean;
+  /** Set on the next message waiting for the agent: draws the queue line over it and the fold under it. */
+  queueHead?: ChatQueueHead;
+  /** Set on the queue's last visible message: the head while folded, the newest while open. Renders the fold link under it. */
+  queueTail?: ChatQueueHead;
+  /** A later queued message folded under the head's "N more queued". */
+  queueFolded?: boolean;
+  /** Joined the queue while the transcript was open, so it drops in instead of just appearing. */
+  queueFresh?: boolean;
+  /** Waiting, but only for a moment so far: drawn as an ordinary message until it has really queued. */
+  queuePending?: boolean;
   sourceOrdinal?: number;
   selected: boolean;
   joinNext: boolean;
@@ -133,39 +145,53 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
+  const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
+    ? guideQuestionLabel(msg.content) : null;
   const pendingDelivery = deliverySend && deliveryView && deliveryView !== "delivered";
   const remoteFailure = deliverySend?.remoteFailure && !isRemoteMessageAttachmentRefusal(deliverySend.remoteFailure)
     ? deliverySend.remoteFailure : undefined;
   const error = deliverySend && !remoteFailure ? deliveryError(deliverySend) : null;
   const transcriptionFailed = deliveryView === "failed" && Boolean(deliverySend?.draft?.recordedVoiceAttachments.length) && isTranscriptionFailure(error);
-  const onRetry = !remoteFailure && deliverySend && canRetryChatSend(deliverySend) ? () => context.retrySend(deliverySend.id) : undefined;
-  const onRemove = !transcriptionFailed && deliverySend && canDeleteChatSend(deliverySend) ? () => context.deleteSend(deliverySend.id) : undefined;
-  const onEdit = !remoteFailure && deliverySend && canEditChatSend(deliverySend) ? () => editChatDelivery(context.tabId, deliverySend) : undefined;
+  // Stable handlers keep the memoized message row and its menu consumers still when this row renders again.
+  const { retrySend, deleteSend, forkFrom, revertTo, tabId } = context;
+  const sendId = deliverySend?.id;
+  const retry = useCallback(() => { if (sendId) retrySend(sendId); }, [retrySend, sendId]);
+  const remove = useCallback(() => { if (sendId) deleteSend(sendId); }, [deleteSend, sendId]);
+  const edit = useCallback(() => { if (deliverySend) editChatDelivery(tabId, deliverySend); }, [deliverySend, tabId]);
+  const onRetry = !remoteFailure && deliverySend && canRetryChatSend(deliverySend) ? retry : undefined;
+  const onRemove = !transcriptionFailed && deliverySend && canDeleteChatSend(deliverySend) ? remove : undefined;
+  const onEdit = !remoteFailure && deliverySend && canEditChatSend(deliverySend) ? edit : undefined;
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
   const message = useMemo(() => context.promptAnswers ? msg : { ...msg, interactive: [] }, [msg, context.promptAnswers]);
   const turnId = messageTurnId(msg);
+  const fork = useCallback(() => { if (turnId) forkFrom(turnId); }, [forkFrom, turnId]);
+  const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
   if (msg.systemSubtype === "model_unavailable") {
     const refusal = msg.toolInput as { model?: unknown } | undefined;
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;
-    return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><TabModelUnavailableCard tabId={context.tabId} model={model} detail={msg.content} /></ChatWindowRow>;
+    return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><p className="my-1 text-center text-xs text-[var(--ct-muted-fg)]">{model ? `${model} was unavailable for this account.` : "The model was unavailable for this account."}</p></ChatWindowRow>;
   }
+  if (queueFolded) return <ChatWindowRow message={msg}><div hidden data-testid="chat-queue-folded" /></ChatWindowRow>;
+  const queued = deliveryView === "queued" && !queuePending;
   return (
     <ChatWindowRow message={msg} liveActivityLabel={liveActivityLabel}>
       <ChatDaySeparator label={daySeparator} />
+      {queueHead && <ChatQueueDivider count={queueHead.count} />}
+      <div className={queued ? "ct-chat-queued" : undefined} data-fresh={queued && queueFresh ? "" : undefined}>
       <ChatHighlightRow id={msg.id}>
         <ChatMessageRow
           msg={msg}
           timestamp={messageRowTime(msg, item, origin)?.timestamp}
           deliveryState={deliveryView}
           sourceOrdinal={sourceOrdinal}
-          ariaLabel={ariaLabel}
+          ariaLabel={guideQuestion ? `Question from the Guide. ${guideQuestion}` : ariaLabel}
           onDelete={onRemove}
-          onForkFromHere={turnId && forkable ? () => context.forkFrom(turnId) : undefined}
-          onRevertToHere={turnId && revertible ? () => context.revertTo(turnId) : undefined}
+          onForkFromHere={turnId && forkable ? fork : undefined}
+          onRevertToHere={turnId && revertible ? revert : undefined}
           selected={selected}
           joinNext={joinNext}
           selecting={selecting}
@@ -176,6 +202,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             message={message}
             onContentLayout={context.onContentLayout}
             streaming={streaming}
+            queued={deliveryView === "queued"}
             userProgress={deliveryView === "sending" && deliverySend?.draft?.voiceTranscribing
               ? <VoiceTranscriptionProgress /> : undefined}
             userFooter={deliverySend ? <>
@@ -208,9 +235,12 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             onFocusTab={context.onFocusTab}
             onJumpToMessage={context.onJumpToMessage}
             onContinueTurn={canContinueTurn ? context.onContinueTurn : undefined}
+            onRunCommand={context.onRunCommand}
           />
         </ChatMessageRow>
       </ChatHighlightRow>
+      </div>
+      {queueTail && <ChatQueueMore hidden={queueTail.count - 1} open={queueTail.open} onToggle={queueTail.onToggle} />}
       {reports.map((report) => <OutboundReportRow key={report.descriptor.reportId} entry={report} context={context} />)}
       {asks.map((ask) => <AskRow key={ask.id} ask={ask} context={context} />)}
     </ChatWindowRow>

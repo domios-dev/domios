@@ -433,6 +433,89 @@ async fn replay(
     (results, events)
 }
 
+// These captures predate host-owned queuing; mirror the JS replay: keep their identities,
+// assert the active-turn submit is refused, then admit the same input sequentially.
+const PREDATES_HOST_QUEUING: [&str; 3] = [
+    "active-error-queued-prompt.json",
+    "concurrent-rpc-refusal.json",
+    "self-send-overlapping-prompts.json",
+];
+
+fn predates_host_queuing(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| PREDATES_HOST_QUEUING.contains(&name))
+}
+
+async fn replay_active_input_boundary(
+    provider: &dyn AgentProvider,
+    fixture: &Fixture,
+    stage: &mut String,
+) {
+    for index in [0, 1] {
+        *stage = format!("setup operation {index}");
+        let entry = &fixture.operations[index];
+        let ctx = entry.context.as_ref().unwrap_or(&fixture.context);
+        let reply = fixture
+            .rpc
+            .iter()
+            .find_map(|record| match record {
+                Record::Inbound {
+                    operation: Some(operation),
+                    reply: Some(reply),
+                    ..
+                } if *operation == index => Some(reply),
+                _ => None,
+            })
+            .expect("setup operation has a recorded reply");
+        let plan = provider.runtime_plan(ctx, &entry.operation).await.unwrap();
+        let step = provider
+            .runtime_response(ctx, &entry.operation, &plan.state, reply)
+            .await
+            .unwrap();
+        assert!(matches!(step, RuntimeStep::Complete { .. }));
+    }
+    let (first, second) = (&fixture.operations[2], &fixture.operations[3]);
+    let first_ctx = first.context.as_ref().unwrap_or(&fixture.context);
+    let active = second.context.as_ref().unwrap_or(&fixture.context);
+    *stage = "first prompt plan".into();
+    let first_plan = provider
+        .runtime_plan(first_ctx, &first.operation)
+        .await
+        .unwrap();
+    assert!(matches!(first_plan.action, RuntimeAction::Request { .. }));
+    *stage = "active-turn submit refusal".into();
+    let failure = provider
+        .runtime_plan(active, &second.operation)
+        .await
+        .expect_err("an active-turn submit without steering must refuse");
+    assert_eq!(failure.code, RuntimeFailureCode::ProviderRefused);
+    *stage = "first prompt completion".into();
+    let done = provider
+        .runtime_response(
+            first_ctx,
+            &first.operation,
+            &first_plan.state,
+            &RpcReply::Success {
+                value: json!({"stopReason":"end_turn"}),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(done, RuntimeStep::Complete { .. }));
+    *stage = "sequential submit".into();
+    let mut sequential = second.operation.clone();
+    let RuntimeOperation::SubmitTurn { active_turn_id, .. } = &mut sequential else {
+        panic!("expected submit fixture");
+    };
+    *active_turn_id = None;
+    let mut idle = active.clone();
+    idle.active_turn_id = None;
+    idle.active_turns.clear();
+    let plan = provider.runtime_plan(&idle, &sequential).await.unwrap();
+    assert!(matches!(plan.action, RuntimeAction::Request { .. }));
+}
+
 #[tokio::test]
 async fn runtime_shared_provider_fixture_replay() {
     let mut failures = Vec::new();
@@ -441,6 +524,14 @@ async fn runtime_shared_provider_fixture_replay() {
         for (path, fixture) in fixtures(&paths) {
             let mut stage = String::from("fixture setup");
             let outcome = AssertUnwindSafe(async {
+                if predates_host_queuing(&path) {
+                    replay_active_input_boundary(&provider, &fixture, &mut stage).await;
+                    eprintln!(
+                        "RUNTIME_REPLAY_PASS {} active input refused",
+                        path.display()
+                    );
+                    return;
+                }
                 let (results, events) = replay(&provider, &fixture, &path, &mut stage).await;
                 stage = "result expectation".into();
                 assert_eq!(

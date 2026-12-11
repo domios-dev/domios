@@ -89,6 +89,7 @@ fn client_events_allow_only_client_owned_events() {
         Event::AppFirstRun {
             version: Version::new(1, 15, 2),
             platform: Platform::Windows,
+            install: Some(codeterm_analytics::InstallKind::New),
         },
         Event::AppOpened {},
         Event::AnalyticsOptedIn {},

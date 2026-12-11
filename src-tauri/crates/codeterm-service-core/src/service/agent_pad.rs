@@ -7,6 +7,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, LazyLock, Weak};
 
+mod retention;
+
 static PAD_GATES: LazyLock<Mutex<std::collections::HashMap<PathBuf, Weak<Mutex<()>>>>> =
     LazyLock::new(Mutex::default);
 const CRON_GENERATION_FILE: &str = ".domios-cron-generation.json";
@@ -213,7 +215,7 @@ impl AgentPad {
         validate_tab_id(tab_id)?;
         let root = data_dir.join("runtime").join("agent-pads");
         let path = root.join(tab_id);
-        if !path.is_dir() {
+        if !path.is_dir() || retention::is_closed(&path) {
             return Err(format!("AgentPad is unavailable for tab {tab_id}"));
         }
         verify_exact_child(&root, tab_id, &path)?;
@@ -262,7 +264,7 @@ impl AgentPad {
         }
     }
 
-    pub(super) fn inbox_directory(&self) -> Result<PathBuf, String> {
+    pub fn inbox_directory(&self) -> Result<PathBuf, String> {
         let inbox = self.path.join("inbox");
         fs::create_dir_all(&inbox).map_err(|e| format!("create AgentPad inbox: {e}"))?;
         let root = self
@@ -405,7 +407,58 @@ pub fn restore(data_dir: &Path, tab_id: &str, role: AgentPadRole) -> Result<Agen
 }
 
 fn restore_unlocked(data_dir: &Path, tab_id: &str, role: AgentPadRole) -> Result<AgentPad, String> {
+    validate_tab_id(tab_id)?;
+    retention::revive(&data_dir.join("runtime").join("agent-pads").join(tab_id))?;
     AgentPad::open(data_dir, tab_id).or_else(|_| AgentPad::create(data_dir, tab_id, role))
+}
+
+pub(crate) struct DeferredPrepCleanup {
+    pad_path: Option<PathBuf>,
+    model_copies: Vec<PathBuf>,
+    pad_file: Option<PathBuf>,
+    armed: bool,
+}
+
+impl DeferredPrepCleanup {
+    fn new(pad_path: Option<PathBuf>) -> Self {
+        Self {
+            pad_path,
+            model_copies: Vec::new(),
+            pad_file: None,
+            armed: true,
+        }
+    }
+
+    pub(crate) fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for DeferredPrepCleanup {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        for copy in &self.model_copies {
+            if let Some(pad_path) = &self.pad_path {
+                let _ = super::local_preview::model_copies::retire(pad_path, copy);
+            }
+            let _ = fs::remove_file(copy);
+        }
+        if let Some(pad_file) = &self.pad_file {
+            let _ = fs::remove_file(pad_file);
+        }
+    }
+}
+
+pub(crate) enum DeferredImagePrep {
+    Ready {
+        prepared: String,
+        pad_file: Option<PathBuf>,
+        cleanup: DeferredPrepCleanup,
+    },
+    AuthorityChanged,
+    Rejected(String),
 }
 
 impl super::ServiceContext {
@@ -430,18 +483,297 @@ impl super::ServiceContext {
         run_stages: bool,
         send_id: &str,
     ) -> Result<(String, Option<PathBuf>), String> {
-        let authority = super::local_preview::model_copies::capture(self, tab_id, send_id)?;
+        let (prepared, pad_file, _) =
+            self.prepare_chat_send_text_inner(tab_id, text, run_stages, send_id, false)?;
+        Ok((prepared, pad_file))
+    }
+
+    /// Fast admission preparation: validates attachment headers/limits before acceptance and
+    /// defers heavy PTY image conversion off the HTTP admission path to the delivery owner.
+    pub(crate) fn prepare_chat_send_text_for_admission(
+        &self,
+        tab_id: &str,
+        text: String,
+        run_stages: bool,
+        send_id: &str,
+    ) -> Result<(String, Option<PathBuf>, bool), String> {
+        self.prepare_chat_send_text_inner(tab_id, text, run_stages, send_id, true)
+    }
+
+    fn prepare_chat_send_text_inner(
+        &self,
+        tab_id: &str,
+        text: String,
+        run_stages: bool,
+        send_id: &str,
+        defer_pty_images: bool,
+    ) -> Result<(String, Option<PathBuf>, bool), String> {
+        let is_chat_backend = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(|tab| tab.is_chat_backend());
+        let authority = if is_chat_backend || defer_pty_images {
+            None
+        } else {
+            Some(super::local_preview::model_copies::capture(
+                self, tab_id, send_id,
+            )?)
+        };
         let text = if run_stages {
             self.run_outbound_stages(tab_id, text)
         } else {
             text
         };
-        let text = super::image_attachments::prepare(
+        if defer_pty_images
+            && !is_chat_backend
+            && super::image_attachments::inspect_for_admission(&text)?
+        {
+            return Ok((text, None, true));
+        }
+        let text = if is_chat_backend {
+            if super::agent_runtime::requested_for_tab(self, tab_id) {
+                text
+            } else {
+                self.stage_chatbackend_attachments(tab_id, text)?
+            }
+        } else {
+            let authority = match authority {
+                Some(authority) => authority,
+                None => super::local_preview::model_copies::capture(self, tab_id, send_id)?,
+            };
+            super::image_attachments::prepare(
+                text,
+                || self.ensure_agent_pad(tab_id)?.inbox_directory(),
+                |path| super::local_preview::model_copies::record(self, &authority, path),
+            )?
+        };
+        let (prepared, pad_file) =
+            self.substitute_paste_limited_body(tab_id, text.clone(), text.len())?;
+        Ok((prepared, pad_file, false))
+    }
+
+    pub(crate) fn stage_chatbackend_attachments(
+        &self,
+        tab_id: &str,
+        text: String,
+    ) -> Result<String, String> {
+        self.stage_chatbackend_attachments_inner(tab_id, text, true)
+    }
+
+    pub(crate) fn stage_chatbackend_attachments_best_effort(
+        &self,
+        tab_id: &str,
+        text: String,
+    ) -> String {
+        self.stage_chatbackend_attachments_inner(tab_id, text.clone(), false)
+            .unwrap_or(text)
+    }
+
+    fn stage_chatbackend_attachments_inner(
+        &self,
+        tab_id: &str,
+        text: String,
+        strict_top_level: bool,
+    ) -> Result<String, String> {
+        use codeterm_wire::envelope::{parse_envelope, MessageSegment};
+        use std::collections::HashMap;
+
+        fn collect(
+            segments: Vec<MessageSegment>,
+            caps: codeterm_plugin::provider::AttachmentCapabilities,
+            top_level: bool,
+            out: &mut Vec<(String, String, bool)>,
+        ) {
+            for segment in segments {
+                match segment {
+                    MessageSegment::Attachment { kind, path, .. }
+                        if kind != "folder" && !path.is_empty() =>
+                    {
+                        let allowed = if kind == "image" {
+                            caps.image_paths || caps.file_paths
+                        } else {
+                            caps.file_paths
+                        };
+                        if !allowed {
+                            continue;
+                        }
+                        if let Some((_, _, existing_top_level)) =
+                            out.iter_mut().find(|(_, existing, _)| existing == &path)
+                        {
+                            *existing_top_level |= top_level;
+                        } else {
+                            out.push((kind, path, top_level));
+                        }
+                    }
+                    MessageSegment::Frame { segments, .. } => collect(segments, caps, false, out),
+                    _ => {}
+                }
+            }
+        }
+
+        let Some((plugin_id, _)) = self.tab_chat_backing(tab_id) else {
+            return Ok(text);
+        };
+        let Some(provider) = self.chatbackend_registry.get(&plugin_id) else {
+            return Ok(text);
+        };
+        let caps = provider.attachment_capabilities();
+        let mut candidates: Vec<(String, String, bool)> = Vec::new();
+        collect(parse_envelope(&text), caps, true, &mut candidates);
+        if candidates.is_empty() {
+            return Ok(text);
+        }
+        let raw_cwd = {
+            let mux = self.mux.read();
+            let ws_cwd = mux
+                .find_workspace_for_tab(tab_id)
+                .and_then(|id| mux.get_workspace(&id))
+                .and_then(|ws| ws.cwd.clone());
+            mux.get_tab(tab_id)
+                .and_then(|tab| tab.cwd.clone().or_else(|| tab.provisioned_cwd.clone()))
+                .or(ws_cwd)
+                .filter(|cwd| !cwd.is_empty())
+        };
+        let tab_cwd = raw_cwd.and_then(|cwd| fs::canonicalize(&cwd).ok());
+        let pad = self.ensure_agent_pad(tab_id)?;
+        let inbox = pad.inbox_directory()?;
+        let canonical_pad = fs::canonicalize(&pad.path).ok();
+        let mut rewrites = HashMap::new();
+        for (kind, old_path, top_level) in candidates {
+            let source = Path::new(&old_path);
+            let label = if kind == "image" {
+                "Image"
+            } else {
+                "Attachment"
+            };
+            let limit = if kind == "image" {
+                super::image_attachments::MAX_SOURCE_BYTES
+            } else {
+                crate::attachments::CHAT_UPLOAD_CACHE_BYTES
+            };
+            let fail_hard = strict_top_level && top_level;
+            if let Err(reason) = crate::attachments::validate_complete_file(source, limit) {
+                if fail_hard {
+                    return Err(format!("{label} was not sent: {reason}"));
+                }
+                log::warn!(
+                    "[chatbackend-attachments] tab={tab_id} skipping nested attachment {old_path}: {reason}; keeping original path"
+                );
+                continue;
+            }
+            let canonical_source = match fs::canonicalize(source) {
+                Ok(path) => path,
+                Err(error) => {
+                    if fail_hard {
+                        return Err(format!("{label} was not sent: {error}"));
+                    }
+                    log::warn!(
+                        "[chatbackend-attachments] tab={tab_id} could not canonicalize nested attachment {old_path}: {error}; keeping original path"
+                    );
+                    continue;
+                }
+            };
+            let already_accessible = canonical_pad
+                .as_ref()
+                .is_some_and(|root| canonical_source.starts_with(root))
+                || tab_cwd
+                    .as_ref()
+                    .is_some_and(|root| canonical_source.starts_with(root));
+            if already_accessible {
+                continue;
+            }
+            let prefix = match kind.as_str() {
+                "image" => "image",
+                "voice" => "audio",
+                _ => "attachment",
+            };
+            let staged = match super::agent_runtime::transport::image_input::stage_file_into_inbox(
+                source, &inbox, prefix, limit,
+            ) {
+                Ok(staged) => staged,
+                Err(reason) => {
+                    if fail_hard {
+                        return Err(format!("{label} was not sent: {reason}"));
+                    }
+                    log::warn!(
+                        "[chatbackend-attachments] tab={tab_id} failed to stage nested attachment {old_path}: {reason}; keeping original path"
+                    );
+                    continue;
+                }
+            };
+            if staged != old_path {
+                rewrites.insert(old_path, staged);
+            }
+        }
+        if rewrites.is_empty() {
+            return Ok(text);
+        }
+        Ok(
+            super::agent_runtime::transport::image_input::rewrite_attachment_paths(
+                &text, &rewrites,
+            ),
+        )
+    }
+
+    pub(crate) fn prepare_deferred_pty_image_send(
+        &self,
+        tab_id: &str,
+        text: String,
+        send_id: &str,
+    ) -> DeferredImagePrep {
+        let authority = match super::local_preview::model_copies::capture(self, tab_id, send_id) {
+            Ok(authority) => authority,
+            Err(_) => return DeferredImagePrep::AuthorityChanged,
+        };
+        let mut authority_changed = false;
+        let pad_path = self.ensure_agent_pad(tab_id).ok().map(|pad| pad.path);
+        let mut cleanup = DeferredPrepCleanup::new(pad_path);
+        let prepared = super::image_attachments::prepare(
             text,
             || self.ensure_agent_pad(tab_id)?.inbox_directory(),
-            |path| super::local_preview::model_copies::record(self, &authority, path),
-        )?;
-        self.substitute_paste_limited_body(tab_id, text.clone(), text.len())
+            |path| {
+                #[cfg(test)]
+                super::parked_user_delivery::test_support::run_before_deferred_model_record(
+                    self, tab_id, send_id,
+                );
+                match super::local_preview::model_copies::record(self, &authority, path) {
+                    Ok(()) => {
+                        cleanup.model_copies.push(path.to_path_buf());
+                        Ok(())
+                    }
+                    Err(error)
+                        if error == super::local_preview::model_copies::AUTHORITY_CHANGED_ERROR =>
+                    {
+                        let _ = fs::remove_file(path);
+                        authority_changed = true;
+                        Err(error)
+                    }
+                    Err(error) => {
+                        let _ = fs::remove_file(path);
+                        Err(error)
+                    }
+                }
+            },
+        );
+        if authority_changed {
+            return DeferredImagePrep::AuthorityChanged;
+        }
+        let text = match prepared {
+            Ok(text) => text,
+            Err(error) => return DeferredImagePrep::Rejected(error),
+        };
+        match self.substitute_paste_limited_body(tab_id, text.clone(), text.len()) {
+            Ok((prepared, pad_file)) => {
+                cleanup.pad_file = pad_file.clone();
+                DeferredImagePrep::Ready {
+                    prepared,
+                    pad_file,
+                    cleanup,
+                }
+            }
+            Err(error) => DeferredImagePrep::Rejected(error),
+        }
     }
 
     pub fn ensure_agent_pad(&self, tab_id: &str) -> Result<AgentPad, String> {
@@ -647,23 +979,32 @@ pub fn reconcile(data_dir: &Path, live_tab_ids: &HashSet<String>) -> Result<(), 
     if !root.exists() {
         return Ok(());
     }
+    let mut failures = Vec::new();
     for entry in fs::read_dir(&root).map_err(|e| format!("read AgentPad root: {e}"))? {
         let entry = entry.map_err(|e| format!("read AgentPad entry: {e}"))?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(TOMBSTONE_PREFIX) || !live_tab_ids.contains(&name) {
-            let path = entry.path();
-            if path.parent() != Some(root.as_path()) {
-                return Err("invalid AgentPad reconciliation target".into());
-            }
-            if path.is_dir() {
-                fs::remove_dir_all(path)
-            } else {
-                fs::remove_file(path)
-            }
-            .map_err(|e| format!("remove orphan AgentPad {name}: {e}"))?;
+        let path = entry.path();
+        let tombstone = name.starts_with(TOMBSTONE_PREFIX);
+        let directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        let result = if !tombstone && live_tab_ids.contains(&name) {
+            retention::revive(&path)
+        } else if !tombstone && directory {
+            retention::mark_closed(&root, &name, retention::now_ms())
+        } else if directory {
+            fs::remove_dir_all(&path).map_err(|e| e.to_string())
+        } else {
+            fs::remove_file(&path).map_err(|e| e.to_string())
+        };
+        // One locked pad must not leave every later one unreconciled.
+        if let Err(error) = result {
+            failures.push(format!("{name}: {error}"));
         }
     }
-    Ok(())
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("reconcile AgentPads: {}", failures.join("; ")))
+    }
 }
 
 fn validate_tab_id(tab_id: &str) -> Result<(), String> {

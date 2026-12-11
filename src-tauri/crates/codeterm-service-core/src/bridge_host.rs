@@ -20,6 +20,30 @@ pub fn attachment_store() -> Arc<dyn AttachmentStorePort> {
     Arc::new(AppAttachmentStorePort)
 }
 
+pub struct ServiceAttachmentStorePort(pub ServiceContext);
+
+pub fn attachment_store_for(svc: ServiceContext) -> Arc<dyn AttachmentStorePort> {
+    Arc::new(ServiceAttachmentStorePort(svc))
+}
+
+impl AttachmentStorePort for ServiceAttachmentStorePort {
+    fn secrets_dir(&self) -> PathBuf {
+        self.0.data_dir().join("secrets")
+    }
+
+    fn evict_downloads(&self, dir: &Path, max_bytes: u64) {
+        crate::attachments::evict(dir, crate::attachments::EvictionPolicy::MaxBytes(max_bytes));
+    }
+
+    fn telegram_allowed_users(&self) -> Vec<String> {
+        self.0
+            .configuration()
+            .integrations
+            .telegram_allowed_users
+            .clone()
+    }
+}
+
 impl AttachmentStorePort for AppAttachmentStorePort {
     fn secrets_dir(&self) -> PathBuf {
         general_agent::secrets_dir()
@@ -129,14 +153,6 @@ impl BridgeTabPort for ServiceBridgeTabPort {
     fn record_channel_placement(&self, receipt: &PlacementReceipt, locator: &str) {
         self.0
             .record_channel_placement(&receipt.tag, &receipt.service, locator);
-    }
-
-    fn telegram_token(&self) -> Option<String> {
-        codeterm_bridge::bridge::telegram::read_token(&AppAttachmentStorePort)
-    }
-
-    fn telegram_token_path(&self) -> PathBuf {
-        codeterm_bridge::bridge::telegram::token_path(&AppAttachmentStorePort)
     }
 
     fn threads(&self) -> Arc<ThreadService> {

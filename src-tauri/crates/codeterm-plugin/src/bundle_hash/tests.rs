@@ -167,7 +167,7 @@ fn runtime_bundle_copy_excludes_development_files_and_preserves_hash() {
     copy_runtime_bundle(source.path(), embedded.path()).unwrap();
     copy_runtime_bundle(embedded.path(), installed.path()).unwrap();
     let mut entries = Vec::new();
-    collect_entries(installed.path(), installed.path(), &mut entries).unwrap();
+    collect_entries(installed.path(), installed.path(), &mut entries, None).unwrap();
     let mut names: Vec<_> = entries.iter().map(|(name, _)| name.as_str()).collect();
     names.sort();
     assert_eq!(
@@ -203,4 +203,37 @@ fn runtime_bundle_copy_excludes_development_files_and_preserves_hash() {
         hash_bundle(source.path()).unwrap(),
         hash_bundle(installed.path()).unwrap()
     );
+}
+#[test]
+fn explicitly_allowed_app_runtime_is_copied_and_hashed() {
+    let source = tempfile::tempdir().unwrap();
+    let destination = tempfile::tempdir().unwrap();
+    write(
+        source.path(),
+        "runtime-files.txt",
+        b"plugin.json\napp/\napp/src/\napp/node_modules/dep/\n",
+    );
+    write(source.path(), "plugin.json", b"{}");
+    write(source.path(), "app/src/cli.mjs", b"cli");
+    write(source.path(), "app/node_modules/dep/index.js", b"one");
+    write(
+        source.path(),
+        "app/node_modules/other/index.js",
+        b"excluded",
+    );
+    write(source.path(), "app/.env", b"secret");
+    let first = hash_bundle(source.path()).unwrap();
+    copy_runtime_bundle(source.path(), destination.path()).unwrap();
+    assert!(destination.path().join("app/src/cli.mjs").is_file());
+    assert!(destination
+        .path()
+        .join("app/node_modules/dep/index.js")
+        .is_file());
+    assert!(!destination
+        .path()
+        .join("app/node_modules/other/index.js")
+        .exists());
+    assert!(!destination.path().join("app/.env").exists());
+    write(source.path(), "app/node_modules/dep/index.js", b"two");
+    assert_ne!(hash_bundle(source.path()).unwrap(), first);
 }

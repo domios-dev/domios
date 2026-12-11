@@ -21,6 +21,22 @@ This skill owns only development instances. Local production installation is
 `.agents/skills/build/SKILL.md#local-production-build-and-self-install`; public publishing is
 the `github-release` skill. Do not use `dev` output as an installer artifact.
 
+## Required launch record
+
+QA normally owns integration, DEV launch and verification; the Orchestrator can take that role when needed. Use one owner and one existing Team DEV utility per instance.
+
+1. Resolve the main checkout from Git's common directory, verify its clean full SHA and select the intended DEV instance. Stop the selected old DEV through this skill before rebuilding; warn its users first.
+2. Reuse its Team utility, or create one with purpose `dev`, no timeout and cwd set explicitly to the main checkout. Run the named operation there, never in the agent's command tool or a lane shell. For the ordinary single-tab path:
+
+   ```text
+   domios tab new --team <team-id> --title Dev --purpose dev --cwd <main-checkout> --cmd "bash ./build.sh dev --wait --notify-tab <parent-tab-id>"
+   ```
+
+3. Before reporting that a build is running, give the parent its utility tab ID/link, exact cwd, full source SHA and command. Add the gateway job ID and log when printed. Keep this launch record even if the gateway records a PID as its owner; never guess the utility from a PID.
+4. Stream command output in the utility and retain the actual exit code. Keep the existing automatic parent ready/failure receipt from `utility-shell-reports`; do not poll or add a competing watcher. On failure report the first cause immediately. Retry in the same utility only after new evidence resolves that cause.
+5. Report READY only after the full health SHA, served frontend identity and authenticated native attachment agree. A compiled binary, open window or healthy backend alone is not READY. Close completed one-shot helpers; keep the one DEV owner while its instance runs.
+
+The split frontend/backend flow below uses the same launch record for both owned tabs. Build and report helpers are defined in [utility-shell-reports](../utility-shell-reports/SKILL.md); do not introduce a separate launcher/runbook for this procedure.
 ## How we run DEV: two tabs
 
 ### Windows account-mesh firewall permission
@@ -171,6 +187,7 @@ and production public key are pinned in source. Release never selects DEV trust.
 |---|---|
 | `node scripts/dev-perf/typing.mjs --prompt "Write a long poem"` | Keystroke-to-frame latency at rest and while the active agent answers, React commits, which components rendered and why (context or hook) |
 | `node scripts/dev-perf/connections.mjs --seconds 30` | Daemon requests held open by the page; about six per origin starve everything else |
+| `node scripts/dev-perf/muxReads.mjs --seconds 30 [--route chat-send]` | Daemon reads the page sends over the stream mux, by route and per tab, with carrier bytes; passive, no reload |
 | `node scripts/dev-perf/profile.mjs --seconds 10` | CPU self time and app-frame totals |
 | `node scripts/dev-perf/open.mjs http://127.0.0.1:<vite>/ --port <cdp>` | Opens a lane frontend as a DEV web client in a Domios Browser (`domios plugin browser endpoint`) with the hook installed |
 | `node scripts/dev-perf/surface.mjs <scenario> --port <cdp> --url-match 127.0.0.1:<vite>` | One surface driven by real wheel, pointer, touch (`--width 390`) or key input: renders per component, long tasks, the hook or context behind each render and the props that re-rendered a memoized component |
@@ -180,7 +197,7 @@ Activate a cheap agent tab first (Haiku, Luna). `typing` and `connections` reloa
 once to install their hook before React loads. The Vite dev server hides `console.timeStamp`
 so React's dev-only prop-diff logging does not distort these numbers.
 
-For a lane frontend, run its own Vite against DEV (`CODETERM_API_PORT=7686 CODETERM_VITE_PORT=<free port> node node_modules/vite/bin/vite.js --port <same>`) in a dev utility tab and open it with `open.mjs`. Keep cheap agents streaming in another workspace for load, and compare before and after in one page alternately under the same load: a hidden tab is throttled and measures nothing.
+Measure the canonical frontend from its recorded Team DEV utility. Merge a lane before serving its changes; keep the same visible page and representative load when comparing measurements.
 
 ## Reload by change type
 
@@ -197,6 +214,7 @@ For a lane frontend, run its own Vite against DEV (`CODETERM_API_PORT=7686 CODET
 `dev` builds CLI, independent `domios-server` and native client, records schema3
 provenance, releases the build gateway, then launches through `dev-prebuilt`.
 `--wait` returns after authenticated native attachment and exact health proof.
+`--wait` refuses a tab with a command timeout (`DEV_TAB_TIMED`); `DEV_LAUNCH_BUSY` names the lock owner and the `kill` command that releases it, even after its tab is gone.
 Foreground launch stays in its Dev shell and owns the client process.
 
 Server reload/staging tool updates also use `dev-server`; native source and
@@ -235,7 +253,8 @@ Named `dev` and `dev-server` compile incrementally (`CARGO_INCREMENTAL=1`) with
 no compiler wrapper (`RUSTC_WRAPPER=` overrides the machine sccache config).
 Release, CI, `install-local` and `worktree-check` keep their cold-by-design
 policy. Data directory, ports, installed CLI and provenance stay per instance
-under `~/.domios-dev-<instance-key>`.
+under `~/.domios-dev-<instance-key>`, while embedding models share one DEV cache
+at `~/.domios-dev/fastembed_cache` (prod's `~/.domios/fastembed_cache` stays separate).
 
 - **Start further instances from the one build.** `dev` also writes the shared
   build record `named-dev/dev-build-provenance.json`. `dev-prebuilt` for an
@@ -291,10 +310,14 @@ A shutdown uncertainty refuses; it never force-kills or retries the swap.
 Windows publishes server replacements by rename; pinned old images remain as
 `.retired` artifacts under the target directory until target cleanup.
 
-The native window shows branded Reconnecting while detached. Its existing
-10-second recovery verifies the current DEV inventory, reattaches to the new
-epoch and navigates the same window to the interface. Recovery never replays
-input or launches an old server while a server swap is in progress.
+The native window shows branded Reconnecting while detached. `dev-server.mjs stop`
+writes `server-update.pending` in the DEV data directory and `start` removes it
+after READY (or failure); while it exists the window shows "Reconnecting… the
+server is being updated", never launches a server itself, and reattaches on the
+marker's removal (a file event, no polling). Only the owner's Retry launches
+during a pending swap. A stale marker after an aborted swap only bounds the wait
+(about three minutes) before the failure page; Retry launches despite it and the
+next `start` removes it. Recovery never replays input.
 Server READY is authenticated server proof; confirm the actual native UI and
 restored tab IDs separately. Frontend paint is not implied by public health.
 
@@ -482,7 +505,9 @@ listener can serve the announcement. A configured host is not live evidence.
 Do not widen the default bind or repeatedly link to a stale endpoint;
 verify the named instance's live listener set first.
 
-- `~/.domios-dev/` — config, mem DB, sessions, logs, mesh identity
+- `~/.domios-dev/` — default DEV config, mem DB, sessions, logs, mesh identity
+- `~/.domios-dev/fastembed_cache/` — machine-wide shared embedding model cache used by default DEV and all named DEV/QA instances (`CODETERM_EMBED_CACHE_DIR` overrides; production keeps its own separate `~/.domios/fastembed_cache/`)
+- `~/.domios-dev-<instance-key>/` — per-instance state for named DEV/QA instances (config, mem DB, provenance, installed CLI); non-running, non-protected named instances older than `CODETERM_QA_RESIDUE_TTL_DAYS` (default **3 days**) have their caches, logs, crashes, and PDBs swept by `./build.sh gc`, while orphaned `com.domios.dev.*` WebView2 profiles whose instance dir is gone are removed whole. Protected QA peer names live in `scripts/cache-retention.config.json` (and optional `<gateway>/cache-retention.config.json` or `CODETERM_PROTECTED_DEV_INSTANCES`).
 - `~/.domios-dev/config.toml` — themes, keybindings, api section
 - `~/.domios-dev/mem/` — mem SQLite + FTS + vectors
 - `~/.domios-dev/sessions/` — persisted workspaces/tabs
@@ -523,10 +548,30 @@ Changes to prompt markdown files (`src-tauri/prompts/*.md`, `.md` under `src-tau
 |---|---|
 | `src/**/*.tsx` / `src/**/*.ts` | nothing — Vite HMR picks it up |
 | `src/index.css` or Tailwind | nothing — HMR |
-| `src-tauri/src/**/*.rs` | `./build.sh kill && ./build.sh dev` in a Team dev shell; use its READY receipt, then verify health once |
+| `src-tauri/src/**/*.rs` | `./build.sh dev --wait` in a Team dev shell (`domios tab new --purpose dev`, no timeout; it replaces the running DEV); use its READY receipt, then verify health once |
 | `src-tauri/prompts/**/*.md` | same as above — included via `include_str!` |
 | `cli/src/**/*.rs` | `./build.sh cli` — no dev restart needed |
-| `src-tauri/Cargo.toml` deps | `./build.sh clean && ./build.sh dev` |
+| `src-tauri/Cargo.toml` deps | `./build.sh clean`, then `./build.sh dev --wait` |
+
+Windows Team shells run Windows PowerShell 5.1, which rejects `&&`: send one
+command per line or chain with `;` (`./build.ps1 kill; ./build.ps1 dev --wait`).
+
+## DEV on another machine (mesh peer)
+
+You cannot open a shell on a peer (`tab new --mesh` is refused). Put an agent there:
+
+1. Push the SHA to a remote branch; the peer fetches, it never sees your files.
+2. Find the peer's checkout: `domios tab list --mesh PEER --json` (tab `cwd`s).
+3. `domios agent spawn codex --mesh PEER --cwd <peer checkout> --task-file <brief>`
+   (Windows path form), then `domios team adopt-agent <team> <tab> --peer PEER`.
+4. The brief tells the hand: no modified tracked files (untracked files such as the
+   spawned `.codeterm/*.ct-task.md` brief are fine; only Tauri-generated
+   `src-tauri/gen/**` may be restored), `git fetch origin`,
+   `git checkout --detach <SHA>`, `./build.sh dev --wait` in the canonical
+   checkout, report `/api/health` build and port. Peer checkouts are usually
+   stale: skills a brief names exist only after the fetch.
+5. Never stop a peer's prod (7685) or another agent's named DEV; if `dev`
+   refuses because of one, report it instead of working around it.
 | `package.json` deps | `bun install` (or npm), then dev restart |
 
 ## Restart an existing build safely
@@ -537,6 +582,29 @@ prerequisites while the current app remains running, then stops and launches dev
 A failed preflight preserves the running app. There is no separate `restart` verb.
 Use `dev` when HEAD or build inputs changed; stale provenance is a refusal to reuse
 the artifact. Do not reset HEAD or edit the provenance record to bypass it.
+
+### Recovering a closed DEV window
+
+Closing the DEV window keeps `domios-server` (and the single-instance `domios-dev-app`
+client in the tray) alive. Running `./build.sh dev-prebuilt` while that server is
+still up hits two traps:
+
+- Against a still-running instance, the stale client stays alive instead of
+  recreating a fresh window.
+- Once `HEAD` (or any non-frontend build input) moves, `dev-prebuilt` fails
+  provenance validation before stopping anything (`refusing before stopping dev`).
+
+Recovery sequence (from the canonical checkout; set `CODETERM_DEV_INSTANCE` and
+`CODETERM_DEV_API_PORT` for named instances, and use `./build.ps1` with `;` in
+PowerShell):
+
+1. Stop the selected DEV instance first so both server and stale client exit:
+   `./build.sh kill`
+2. Relaunch:
+   - Unchanged `HEAD` and build inputs: `./build.sh dev-prebuilt --wait`
+   - Moved `HEAD` or changed build inputs: `./build.sh dev --wait` (or
+     `./build.sh dev-back` when paired with a running `dev-front` tab)
+3. Verify `/api/health` and the fresh attached window before continuing QA.
 
 ## Process hygiene — NEVER kill prod
 
@@ -633,7 +701,7 @@ well as the immediate environment before declaring recovery complete.
 ### macOS
 
 - **`build.sh dev` hangs during link, then SIGKILL** — usually not enough RAM (linker eats a lot). Close other heavy apps, retry. If it repeats, `./build.sh clean && ./build.sh dev`.
-- **Health endpoint returns empty after `kill && dev`** — Rust is still linking. Poll the health endpoint for up to 40s before concluding the restart failed.
+- **Health endpoint returns empty right after a restart** — Rust is still linking. Wait for `dev --wait`'s READY receipt instead of polling health.
 - **`caffeinate` stays running after dev crashes** — if a session used `domios keepawake start`, the caffeinate child is owned by the dev process and should die with it. If it doesn't: `pkill -x caffeinate` (safe — targets only the literal binary name).
 - **Port 7686 already in use but no dev window** — stale process from a previous crash. `./build.sh kill` then start. If still occupied, `lsof -nP -iTCP:7686 -sTCP:LISTEN -t | xargs kill` and retry.
 - **2026-09-30: first named `dev --wait` exits 1 silently after bundle preparation** — `record_dev_target` ran `cd` into `<instance>/target/debug`, which a fresh named target does not have yet (only `release/`), and `set -e` aborted without a message. `record_dev_target` now creates the directory; on an older checkout, `mkdir -p ~/.domios-dev-<name>/target/debug` and rerun.
@@ -679,7 +747,7 @@ Claude Code should auto-load this skill whenever the user mentions:
 
 Don't preemptively run `./build.sh dev` on every edit — only when the user asks or when you have a Rust/prompt change that definitely needs a live binary to verify.
 
-<!-- revision: 17 -->
+<!-- revision: 20 -->
 
 ### REST listener bind recovery
 
@@ -1045,9 +1113,14 @@ process-name kills or address prod or another instance. Native execution must
 still prove process exit and session restoration on each platform.
 
 `dev` and `dev-prebuilt` hold `.dev-launch.lock` in the instance data directory
-with an OS file lock through their supervisor lifetime. A second launcher refuses;
-use scoped `kill` or let the first launcher exit before launching again. A
-leftover lock file is harmless; do not delete a lock file held by a live launcher.
+with an OS file lock. Detached `--wait` launches (including `dev-back`) release
+the supervisor's lease on native attachment; the launcher retains its lease
+through health validation and parent reporting. A settled detached DEV no longer
+blocks admission to the existing instance-scoped replacement path and target
+guards. In-progress launches, attachment uncertainty and foreground
+supervision retain exclusion. Older supervisors retain their lifetime lease and
+require one scoped `kill` before entering this repaired launch path. A leftover
+lock file is harmless; never delete a lock file held by a live launcher.
 
 ### Debug isolated headless agents and CLI identity
 

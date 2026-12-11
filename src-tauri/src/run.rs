@@ -195,11 +195,11 @@ pub fn run(
                         if let Err(error) = app_handle.run_on_main_thread(move || {
                             if let Some(window) = handle
                                 .get_webview_window("starting")
-                                .or_else(|| handle.get_webview_window("main"))
+                                .or_else(|| crate::main_view::main_view(&handle))
                             {
                                 startup::frontend_shell::show_start_failure(
                                     &window,
-                                    if error.retryable() {
+                                    if error.retryable() || error.transient().is_some() {
                                         startup::frontend_shell::FailureCode::ServerAttachmentFailed
                                     } else {
                                         startup::frontend_shell::FailureCode::ServerAttachmentRefused
@@ -252,6 +252,9 @@ pub fn run(
                 } else {
                     request_client_quit(app);
                 }
+            }
+            if matches!(&event, tauri::RunEvent::Exit) {
+                crate::app_windows::close_all_app_windows(app);
             }
         });
     log::info!(target: "native_updater", "client_event_loop_exited");
@@ -348,6 +351,7 @@ pub(crate) fn request_client_quit_exact(
             || crash::exit::confirm_client_exit(ticket),
             |resolution| match resolution {
                 QuitResolution::ExitClient => {
+                    crate::app_windows::close_all_app_windows(&app);
                     crate::host_ports::native_client::record_client_quit("server_exit_confirmed");
                     app.exit(0);
                 }
@@ -361,6 +365,7 @@ pub(crate) fn request_client_quit_exact(
 
 fn close_client_only(app: &codeterm_client_shell::app_runtime::AppHandle) {
     if crash::exit::confirm_client_only_exit() {
+        crate::app_windows::close_all_app_windows(app);
         crate::host_ports::native_client::record_client_only_quit();
         app.exit(0);
     }
@@ -489,6 +494,7 @@ fn install_client_signal_handlers(app: codeterm_client_shell::app_runtime::AppHa
             return;
         };
         if crash::exit::confirm_client_exit(ticket) {
+            crate::app_windows::close_all_app_windows(&app);
             app.exit(0);
         }
     });
@@ -547,7 +553,23 @@ fn client_resource_root(
     if let Some(directory) = std::env::var_os("DOMIOS_UPDATE_ROLLBACK") {
         return Ok(std::path::PathBuf::from(directory).join("rollback/resources"));
     }
+    #[cfg(all(unix, debug_assertions))]
+    if let Some(staged) = staged_dev_resource_root() {
+        return Ok(staged);
+    }
     app.path().resource_dir().map_err(io::Error::other)
+}
+
+/// DEV runtimes stage `bin/<client>` next to `lib/codeterm` (scripts/dev-native-layout.mjs), which
+/// is not where Tauri looks for an installed product's resources on Linux or outside an app bundle.
+#[cfg(all(unix, debug_assertions))]
+fn staged_dev_resource_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let candidate = exe.parent()?.parent()?.join("lib/codeterm");
+    candidate
+        .join("server-component.json")
+        .is_file()
+        .then_some(candidate)
 }
 
 fn load_client_components(

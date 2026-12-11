@@ -9,6 +9,7 @@ import { runtimeJson } from "./runtimeJson";
 import { assertRuntimePlan, assertRuntimeReduction } from "./runtimeAuthority";
 import { reduceTool } from "../src/runtimeReduceTools";
 import { fitTextReduction } from "../src/runtimeReduceBudget";
+import { utf8Length } from "../src/runtimeReduceAccounting";
 const runtimePlan=(...args:Parameters<typeof sourcePlan>)=>{const plan=runtimeJson(sourcePlan(...args),"runtimePlan");assertRuntimePlan(args[0],args[1],plan);return plan;};
 const runtimeResponse=(...args:Parameters<typeof sourceResponse>)=>{const step=runtimeJson(sourceResponse(...args),"runtimeResponse");if (step.kind === "continue") assertRuntimePlan(args[0],args[1],step.plan);return step;};
 const runtimeReduce=(...args:Parameters<typeof sourceReduce>)=>{const reduction=runtimeJson(sourceReduce(...args),"runtimeReduce");assertRuntimeReduction(reduction);return reduction;};
@@ -470,7 +471,10 @@ for (const priorTurn of [false,true]) {
   let projected:JsonValue=null;
   if (priorTurn) projected=runtimeReduce({...own,claimedSends:[{sendId:"one",threadId:own.threadId,input:first.input}]},null,[frame("agent_message_chunk","prior")]).state;
   const current=priorTurn ? {...first,sendId:"two",input:{text:"two",attachments:[]}} : first;
-  if (priorTurn) runtimePlan({...own,activeTurnId:"session-fixture:turn:1",activeTurns:[{threadId:own.threadId,turnId:"session-fixture:turn:1"}]},{...current,activeTurnId:"session-fixture:turn:1"});
+  if (priorTurn) {
+    const active={...own,activeTurnId:"session-fixture:turn:1",activeTurns:[{threadId:own.threadId,turnId:"session-fixture:turn:1"}]};
+    assert.equal(runtimePlan(active,{...current,activeTurnId:active.activeTurnId}).action.kind,"refused");
+  }
   const turn=priorTurn ? 2 : 1;
   const scoped={...own,claimedSends:[{sendId:current.sendId,threadId:own.threadId,input:current.input}],streamWindow:{
     frameSequences:[10],turnRequests:[{sendId:current.sendId,turnId:`session-fixture:turn:${turn}`,afterSequence:10,written:true}],
@@ -499,8 +503,9 @@ for (const priorTurn of [false,true]) {
     assert.equal(continuation.content," tail");
     assert.equal(continuation.offset,5);
     assert.equal(continuation.itemId,"session-fixture:turn:1:item:2","a concurrent previous-turn chunk stays in its original row");
+    runtimeResponse(own,first,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+    assert.equal(runtimePlan(own,current).action.kind,"request");
   }
-  if (priorTurn) runtimeResponse(own,first,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
   const next=runtimeReduce({...scoped,streamWindow:{...scoped.streamWindow,frameSequences:[11]}},previous.state,[frame("agent_message_chunk","new first chunk")]);
   assert.equal(next.events.filter(event=>event.kind === "sendEvidence").length,1,"the first postwrite chunk confirms without being dropped");
   assert.equal(next.events.find(event=>event.kind === "sendEvidence")?.turnId,`session-fixture:turn:${turn}`);
@@ -569,22 +574,25 @@ for (const scenario of ["tool-identities","overlapping-prompts","overlapping-ear
         const first=runtimeReduce(bound,null,[updateFrame({sessionUpdate:"tool_call",toolCallId:"self-send",title:"Send",status:"in_progress"})]);
         const active={...bound,activeTurnId:"session-fixture:turn:1",activeTurns:[{threadId:bound.threadId,turnId:"session-fixture:turn:1"}]};
         const next={...submit,activeTurnId:active.activeTurnId,sendId:"queued",input:{text:"queued",attachments:[]}};
-        const secondPlan=runtimePlan(active,next);
+        const refused=runtimePlan(active,next);
+        assert.equal(refused.action.kind,"refused","non-steering mid-turn input stays at the host");
         if (scenario === "overlapping-early-reply") {
-          const early=runtimeResponse(active,next,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
-          assert.ok(early.kind === "complete");
-          assert.equal(early.events?.length,0);
+          const early=runtimeResponse(active,next,refused.state,{kind:"success",value:{stopReason:"end_turn"}});
+          assert.equal(early.kind,"refused","a refused request cannot acquire a reply");
         }
         const settled=runtimeResponse(active,submit,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
         assert.ok(settled.kind === "complete");
-        assert.deepEqual(settled.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[["session-fixture:turn:1","idle"],["session-fixture:turn:2","working"],...(scenario === "overlapping-early-reply" ? [["session-fixture:turn:2","idle"]] : [])]);
+        assert.deepEqual(settled.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[["session-fixture:turn:1","idle"]]);
         assert.ok(settled.events?.some(event=>(event.kind === "chatItem" || event.kind === "chatItemPatch") && event.item.toolStatus === "interrupted"));
+        const sequential={...submit,sendId:"queued",input:{text:"queued",attachments:[]}};
+        const secondPlan=runtimePlan(bound,sequential);
+        assert.equal(secondPlan.action.kind,"request");
         const secondActive={...active,activeTurnId:"session-fixture:turn:2",activeTurns:[{threadId:bound.threadId,turnId:"session-fixture:turn:2"}]};
         runtimeReduce(secondActive,first.state,[frame("agent_message_chunk","second")]);
-        const end=runtimeResponse(secondActive,next,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+        const end=runtimeResponse(secondActive,sequential,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
         assert.ok(end.kind === "complete");
-        assert.deepEqual(end.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),scenario === "overlapping-early-reply" ? [] : [["session-fixture:turn:2","idle"]]);
-        const twice=runtimeResponse(secondActive,next,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+        assert.deepEqual(end.events?.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[["session-fixture:turn:2","idle"]]);
+        const twice=runtimeResponse(secondActive,sequential,secondPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
         assert.ok(twice.kind === "complete");
         assert.equal(twice.events?.length,0);
       }
@@ -641,4 +649,29 @@ console.log("✓ ACP serialized reduction byte limit degrades only the affected 
   const event:AgentEvent={kind:"chatItem",threadId:"session-fixture",item:{id:"omitted-sizing",seq:1,type:"assistant",content}};
   const reduced=fitTextReduction(state as unknown as JsonValue,[event]);
   assert.deepEqual(reduced.events,[event],"omitted object values and null array slots cannot consume the text budget");
+}
+{
+  const referenceUtf8=(value:string):number=>{
+    let bytes=0;
+    for (let i=0;i<value.length;) {
+      const code=value.codePointAt(i)!;
+      bytes+=code<=127 ? 1 : code<=2047 ? 2 : code<=65535 ? 3 : 4;
+      i+=code>65535 ? 2 : 1;
+    }
+    return bytes;
+  };
+  for (const sample of ["","ascii\n\"\\","é雪🌍","\ud800","\udc00","\ud800\ud800\udc00","\ud800\udc00\udc00","\udc00\ud800",`${"a".repeat(32767)}🌍${"b".repeat(32768)}`]) {
+    assert.equal(utf8Length(sample),referenceUtf8(sample));
+  }
+  const straddling=`${"a".repeat(32767)}🌍`.repeat(128)+"x".repeat(64*1024);
+  const offset=utf8Length(straddling);
+  const state={chunk:{id:"chunk-boundary",offset,chars:straddling.length},offsetById:{"chunk-boundary":{offset,chars:straddling.length}}};
+  const reduced=fitTextReduction(state as unknown as JsonValue,[{kind:"chatItem",threadId:"session-fixture",item:{id:"chunk-boundary",seq:1,type:"assistant",content:straddling}}]);
+  const item=reduced.events[0];
+  assert.ok(item?.kind === "chatItem");
+  assert.equal(item.item.content.isWellFormed(),true,"chunked budget cut preserves surrogate pairs across 32 KiB boundaries");
+  assert.ok(Buffer.byteLength(JSON.stringify(reduced))<=4*1024*1024);
+  const nextState=reduced.state as {chunk:{offset:number};offsetById:Record<string,{offset:number}>};
+  assert.equal(nextState.chunk.offset,utf8Length(item.item.content));
+  assert.equal(nextState.offsetById["chunk-boundary"].offset,utf8Length(item.item.content));
 }

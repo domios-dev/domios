@@ -724,6 +724,7 @@ fn task_update_core_with_lane_cleanup_check(
             .update_task_dependencies(id, tid, depends_on, epoch_ms())
             .map_err(plan_err)?;
     }
+    let owner_approved = matches!(author, codeterm_service_core::plan::PlanningAuthor::User);
     if acceptance_criteria.is_some()
         || test_plan.is_some()
         || qa_plan.is_some()
@@ -731,13 +732,14 @@ fn task_update_core_with_lane_cleanup_check(
     {
         service
             .plan_store
-            .update_task_quality(
+            .update_task_quality_with_owner_amendment(
                 id,
                 tid,
                 acceptance_criteria,
                 test_plan,
                 qa_plan,
                 correctness,
+                owner_approved,
                 epoch_ms(),
             )
             .map_err(plan_err)?;

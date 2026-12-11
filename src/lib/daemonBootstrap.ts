@@ -2,9 +2,11 @@ import { createEventSubscriptionRegistry, eventStreamKey, shareEventSubscription
 import { frontendBootDiagnostic } from "./frontendBootDiagnostic";
 import { installWebDiagnosticPort } from "./webDiagnosticPort";
 import { type TokenSource, type TransportClient } from "./transportClient";
+import type { MuxCarrier } from "./streamMuxModel";
 import { withStreamMux } from "./streamMux";
+import { bufferedResponse } from "./settledFetch";
 
-export interface DaemonBootstrap { origin: string; token: TokenSource; frontendOrigin?: string }
+export interface DaemonBootstrap { origin: string; token: TokenSource; frontendOrigin?: string; muxCarrier?: MuxCarrier }
 export interface ReloadCredentials { apiOrigin: string; token: string }
 export const FRONTEND_BOOT_KEY = "codeterm.frontend.boot";
 export const DAEMON_TOKEN_PREFIX = "codeterm-web-token:";
@@ -36,6 +38,12 @@ export function readReloadCredentials(storage: Pick<Storage, "getItem">): Reload
   return { apiOrigin: parsed.apiOrigin, token: parsed.token };
 }
 
+// Every raw response app code receives is already drained into bytes, so a status-only caller cannot leave a body readable.
+function drainedRequests(client: TransportClient): TransportClient {
+  const request = client.request;
+  return request ? { ...client, request: (path, init, local) => request(path, init, local).then(bufferedResponse) } : client;
+}
+
 let bootstrap: DaemonBootstrap | undefined;
 let base: TransportClient | undefined;
 let eventSubscriptions: ReturnType<typeof createEventSubscriptionRegistry> | undefined;
@@ -57,14 +65,15 @@ export function configureDaemonTransport(input: DaemonBootstrap | ReloadCredenti
     typeof window === "undefined" ? undefined : window.location.origin,
     typeof window !== "undefined" && "__TAURI_INTERNALS__" in window,
     "frontendOrigin" in input ? input.frontendOrigin : undefined);
+  const muxCarrier = "muxCarrier" in input ? input.muxCarrier : undefined;
   if (typeof input.token === "string" && !input.token) throw new Error("Daemon bearer token required");
-  if (base && bootstrap?.origin === origin && bootstrap.token === input.token) return base;
+  if (base && bootstrap?.origin === origin && bootstrap.token === input.token && bootstrap.muxCarrier === muxCarrier) return base;
   gatewayAvailable = null;
-  bootstrap = { origin, token: input.token };
+  bootstrap = { origin, token: input.token, muxCarrier };
   const client = withStreamMux({ ...bootstrap, onGatewayState: gateway });
   if (eventSubscriptions) eventSubscriptions.replace(client.subscribe);
   else eventSubscriptions = createEventSubscriptionRegistry(client.subscribe);
-  base = shareEventSubscriptions(client, eventSubscriptions);
+  base = drainedRequests(shareEventSubscriptions(client, eventSubscriptions));
   peers.clear();
   for (const listener of listeners) listener(base);
   return base;
@@ -79,7 +88,7 @@ export function initializeDaemonTransport(): TransportClient | undefined {
   delete window.__CODETERM_DAEMON__;
   const restored = window.sessionStorage ? readReloadCredentials(window.sessionStorage) : typeof sessionStorage === "undefined" ? undefined : readReloadCredentials(sessionStorage);
   try {
-    if (restored) { frontendBootDiagnostic("bootstrap-restored"); return configureDaemonTransport({ origin: restored.apiOrigin, token: restored.token, frontendOrigin: injected?.frontendOrigin }); }
+    if (restored) { frontendBootDiagnostic("bootstrap-restored"); return configureDaemonTransport({ origin: restored.apiOrigin, token: restored.token, frontendOrigin: injected?.frontendOrigin, muxCarrier: injected?.muxCarrier }); }
     if (injected) return configureDaemonTransport(injected);
   } catch (error) { frontendBootDiagnostic("bootstrap-invalid"); throw error; }
   if ("__TAURI_INTERNALS__" in window) return undefined;
@@ -100,7 +109,7 @@ export function daemonTransportForPeer(peerId?: string): TransportClient {
   if (!peerId) return client;
   if (!peers.has(peerId)) {
     const peer = withStreamMux({ ...bootstrap!, relayPeerId: peerId, onGatewayState: gateway });
-    peers.set(peerId, { ...peer, subscribe(path, listener, options) {
+    peers.set(peerId, { ...drainedRequests(peer), subscribe(path, listener, options) {
       if (eventStreamKey(path)?.startsWith("/api/events/stream")) {
         const url = new URL(path, client.origin());
         const params = new URLSearchParams({ peer: peerId, path: url.pathname });

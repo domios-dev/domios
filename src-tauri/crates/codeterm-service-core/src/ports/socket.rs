@@ -50,6 +50,12 @@ pub struct RpcBridge {
     pub protocol_version: fn() -> u64,
     pub version_skew_gate: fn(Option<&Value>) -> Option<RpcError>,
     pub dispatch_service_rpc: Box<ServiceRpc>,
+    pub dispatch_model_provider_rpc: fn(
+        &str,
+        Option<Value>,
+        &ServiceState,
+        Option<&crate::service::model_providers::ModelProviderCaller>,
+    ) -> Result<Value, RpcError>,
     pub dispatch_mesh_rpc: Box<MeshRpc>,
     pub recover_remote_attempts: fn(&ServiceState, &str, &str, u64, bool) -> Result<(), RpcError>,
     pub respawn_remote: fn(
@@ -92,6 +98,7 @@ pub fn register_test_stub() {
         protocol_version: || 1,
         version_skew_gate: |_| None,
         dispatch_service_rpc: Box::new(|_, _, _| Err(stub_error())),
+        dispatch_model_provider_rpc: |_, _, _, _| Err(stub_error()),
         dispatch_mesh_rpc: Box::new(|_, _, _, _| Err(stub_error())),
         recover_remote_attempts: |_, _, _, _, _| Ok(()),
         respawn_remote: |_, _, _, _, _, _| Err(stub_error()),

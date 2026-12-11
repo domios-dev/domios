@@ -114,3 +114,27 @@ async fn browser_host_reports_launch_error_with_its_reason() {
     assert!(!reason.is_empty());
     assert_eq!(host.status(), BrowserStatus::Error(reason));
 }
+
+#[tokio::test]
+async fn browser_removed_after_admission_returns_typed_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    let binary = root.path().join("selected-browser");
+    std::fs::write(&binary, b"fixture").unwrap();
+    let selected = locator::choose(Some(&binary), &[], |path| path.is_file()).unwrap();
+    std::fs::remove_file(&binary).unwrap();
+    let host = BrowserHost::new(BrowserHostConfig::under_data_dir(root.path()));
+    let error = host
+        .open_selected(
+            OpenOptions {
+                profile: String::new(),
+                width: 1280.0,
+                height: 720.0,
+                dpr: 1.0,
+            },
+            false,
+            selected,
+        )
+        .await
+        .unwrap_err();
+    assert!(error.starts_with("browser_runtime_missing:"));
+}

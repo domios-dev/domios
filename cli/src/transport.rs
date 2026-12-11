@@ -89,7 +89,7 @@ const fn pre_socket_unsupported(reason: &'static str) -> Transport {
 pub(crate) fn transport_for(command: &Commands) -> Transport {
     match command {
         Commands::Mcp { .. } => pre_socket_unsupported("MCP stdio is local-only"),
-        Commands::App { .. } => pre_socket_unsupported("app lifecycle is local-only; run on the owning machine"),
+        Commands::App { action } => app_transport(action),
         Commands::Account { .. } => pre_socket_unsupported("account is local-only; run on the owning machine"),
         Commands::Secret { .. } => pre_socket_unsupported(
             "secret requests are created on the owner's local daemon; pass --machine <peer> instead of --mesh",
@@ -102,12 +102,19 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
             "model provider secrets and configuration are local-only; run on the target machine",
         ),
         Commands::RestApi { .. } => socket_unsupported("REST listener recovery is local-only; run it on the target machine"),
-        Commands::Capabilities => {
-            socket_unsupported("capabilities is socket-only; run it on the target machine")
-        }
+        Commands::Capabilities => socket_rpc_relayed(
+            "capabilities is relayed through mesh RPC",
+        ),
         Commands::Pad { .. } => {
             socket_unsupported("pad is caller-local and cannot target a mesh peer")
         }
+        Commands::Plugin {
+            action: crate::PluginAction::Pass(_),
+        } => Transport {
+            local: Local::PreMesh,
+            mesh_relay: MeshRelay::SocketRpc,
+            api_verdict: ApiVerdict::Unsupported("plugin verbs are relayed through mesh RPC"),
+        },
         Commands::Plugin { .. } => Transport {
             local: Local::PreMesh,
             mesh_relay: MeshRelay::Fallthrough,
@@ -204,7 +211,10 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
         Commands::Radar { .. } => socket_rpc_relayed(
             "radar management is local-only — run it on the target machine",
         ),
-        // Canvas is not in the relayed group, so its verdict is reachable.
+        // Read-only spatial view relays over Owner Mesh REST; mutating/UI canvas verbs stay local.
+        Commands::Canvas {
+            action: crate::CanvasAction::View { .. },
+        } => socket_rest(),
         Commands::Canvas { .. } => {
             socket_unsupported("canvas control is local-only — run it on the target machine")
         }
@@ -224,6 +234,46 @@ pub(crate) fn transport_for(command: &Commands) -> Transport {
     }
 }
 
+/// `app quit --exact` runs pre-socket against the local host lifecycle; Workspace Apps
+/// use the authenticated local socket API and remain local-only (never relayed over mesh).
+fn app_transport(action: &crate::args::app::AppAction) -> Transport {
+    use crate::args::app::AppAction;
+    match action {
+        AppAction::Quit { .. } => {
+            pre_socket_unsupported("app lifecycle is local-only; run on the owning machine")
+        }
+        AppAction::List { .. }
+        | AppAction::Search { .. }
+        | AppAction::Open { .. }
+        | AppAction::Launch { .. }
+        | AppAction::OpenLink { .. }
+        | AppAction::Source { .. }
+        | AppAction::Fork { .. }
+        | AppAction::Unfork { .. }
+        | AppAction::Export { .. }
+        | AppAction::Import { .. }
+        | AppAction::Install { .. }
+        | AppAction::Save { .. }
+        | AppAction::Handles { .. }
+        | AppAction::Post { .. }
+        | AppAction::State { .. }
+        | AppAction::Inspect { .. }
+        | AppAction::Reload { .. }
+        | AppAction::Dock { .. }
+        | AppAction::Undock { .. }
+        | AppAction::Focus { .. }
+        | AppAction::Run { .. }
+        | AppAction::Logs { .. }
+        | AppAction::Docs { .. }
+        | AppAction::Embeds { .. }
+        | AppAction::Close { .. }
+        | AppAction::Delete { .. }
+        | AppAction::Root { .. } => {
+            socket_unsupported("workspace apps are local-only; run on the owning machine")
+        }
+    }
+}
+
 /// `team pair` is the one Team action that reaches a peer over REST; `team check`
 /// reads local files; the other actions relay as socket RPCs, which makes their
 /// recorded verdict unreachable.
@@ -236,9 +286,11 @@ fn team_transport(action: &TeamAction) -> Transport {
         TeamAction::List
         | TeamAction::Show { .. }
         | TeamAction::Rename { .. }
+        | TeamAction::Move { .. }
         | TeamAction::Close { .. }
         | TeamAction::AdoptPlan { .. }
         | TeamAction::AdoptAgent { .. }
+        | TeamAction::ReleaseMember { .. }
         | TeamAction::AttachCartographer { .. }
         | TeamAction::Template { .. }
         | TeamAction::Channel { .. }
@@ -246,7 +298,8 @@ fn team_transport(action: &TeamAction) -> Transport {
         | TeamAction::Export(_)
         | TeamAction::Import(_)
         | TeamAction::Recall(_)
-        | TeamAction::DeleteTemplate(_) => socket_rpc_relayed(TEAM_LOCAL_ONLY),
+        | TeamAction::DeleteTemplate(_)
+        | TeamAction::Specialization { .. } => socket_rpc_relayed(TEAM_LOCAL_ONLY),
     }
 }
 

@@ -51,10 +51,12 @@ test("failure and refusal reasons remain accessible without a bubble label", asy
     assert.equal(status?.textContent, "");
     assert.equal(status?.getAttribute("title"), status?.getAttribute("aria-label"));
   }
-  for (const state of ["sending", "written", "queued", "uncertain", "failed"] as const) {
+  // Waiting states are a dot with the reason in its accessible name/tooltip; no words in the transcript.
+  for (const state of ["sending", "written", "queued"] as const) {
     await act(async () => root.render(<ChatDeliveryState inline state={state} />));
     const status = host.querySelector('[role="status"]');
-    assert.equal(status?.textContent, status?.getAttribute("aria-label"));
+    assert.equal(status?.textContent, "");
+    assert.ok(status?.getAttribute("aria-label"));
   }
   await act(async () => root.unmount());
 });
@@ -79,16 +81,30 @@ test("dot recovery focuses its actions, dismisses on Escape and disappears on de
   await act(async () => root.unmount());
 });
 
-test("inline recovery keeps visible labels and actions", async () => {
+test("inline recovery is the same dot, its reason in the tooltip and its actions behind it", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   for (const state of ["failed", "uncertain"] as const) {
     await act(async () => root.render(<ChatDeliveryState inline state={state} onRetry={() => {}} onEdit={() => {}} onRemove={() => {}} />));
     const status = host.querySelector('[role="status"]')!;
-    assert.ok(status.textContent?.startsWith(status.getAttribute("aria-label")!));
-    assert.deepEqual([...host.querySelectorAll("button")].map(button => button.textContent), state === "failed" ? ["Retry", "Remove"] : ["Edit and resend", "Remove"]);
-    assert.ok(!document.querySelector('[role="dialog"]'));
+    assert.equal(status.textContent, "");
+    assert.ok(status.getAttribute("aria-label"));
+    const trigger = host.querySelector<HTMLButtonElement>(".ct-delivery__trigger")!;
+    await act(async () => trigger.click());
+    const menu = document.querySelector('[role="dialog"][aria-label="Delivery actions"]')!;
+    assert.deepEqual([...menu.querySelectorAll("button")].map(button => button.textContent), state === "failed" ? ["Retry", "Remove"] : ["Edit and resend", "Remove"]);
+    await act(async () => trigger.click());
   }
+  await act(async () => root.unmount());
+});
+
+test("a known runtime failure code is said in plain words", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<ChatDeliveryState inline state="failed" error="chat_backend_recipient_changed_before_write" resendWithCli onRemove={() => {}} />));
+  assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"),
+    "Not delivered: the agent restarted before this message reached it. Resend with domios send.");
+  assert.ok(!host.textContent?.includes("chat_backend_recipient_changed_before_write"));
   await act(async () => root.unmount());
 });
 
@@ -107,7 +123,7 @@ test("a held CLI notice shows its queued state while collapsed and drops it once
   assert.equal(card.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded"), "false");
   const status = card.querySelector<HTMLElement>('[role="status"]');
   assert.equal(status?.getAttribute("aria-label"), "Queued until the current turn ends");
-  assert.equal(status?.textContent, status?.getAttribute("aria-label"));
+  assert.equal(status?.textContent, "");
 
   await act(async () => root.render(<Notice state="delivered" />));
   assert.equal(host.querySelectorAll('[data-testid="chat-system-event"]').length, 1);
@@ -137,9 +153,13 @@ test("expired cloud-wake send renders terminal not-delivered state with Retry an
     status?.getAttribute("aria-label"),
     "cloud machine cloud-1 did not connect before the wake deadline; nothing was written",
   );
-  const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+  const trigger = host.querySelector<HTMLButtonElement>(".ct-delivery__trigger")!;
+  await act(async () => trigger.click());
+  let buttons = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Delivery actions"] button')];
   assert.deepEqual(buttons.map(button => button.textContent), ["Retry", "Remove"]);
   await act(async () => buttons[0].click());
+  await act(async () => trigger.click());
+  buttons = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Delivery actions"] button')];
   await act(async () => buttons[1].click());
   assert.equal(retried, 1);
   assert.equal(removed, 1);

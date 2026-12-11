@@ -1,6 +1,58 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+#[test]
+fn browser_launch_failure_keeps_the_flow_but_other_errors_stop_it() {
+    assert_eq!(browser_launch_failed(Ok(())), Ok(false));
+    assert_eq!(browser_launch_failed(Err(Error::Browser)), Ok(true));
+    assert_eq!(
+        browser_launch_failed(Err(Error::Cancelled)),
+        Err(Error::Cancelled)
+    );
+}
+
+#[tokio::test]
+async fn login_details_and_paste_are_bound_to_the_active_attempt() {
+    let account = account(Arc::new(Store::default()));
+    let url = url::Url::parse("https://example.test/signin").unwrap();
+    let (sender, receiver) = oneshot::channel();
+    {
+        let mut state = account.state.lock().await;
+        state.busy = true;
+        state.login_id = Some("current".into());
+        state.pending_url = Some(url.clone());
+        state.browser_failed = true;
+        state.pending = Some((
+            LoginFlow::from_parts(
+                "opaque-state".into(),
+                Secret::new("opaque-verifier"),
+                "domios://auth/callback".into(),
+            ),
+            sender,
+        ));
+    }
+    assert_eq!(account.login_details("old").await, None);
+    assert_eq!(
+        account.login_details("current").await,
+        Some((Some(url), true))
+    );
+    let callback = || Callback {
+        state: "opaque-state".into(),
+        code: "c".repeat(43),
+    };
+    assert_eq!(
+        account.complete_login("old", callback()).await,
+        Err(Error::Consumed)
+    );
+    assert!(account.complete_login("current", callback()).await.is_ok());
+    assert_eq!(receiver.await.unwrap().verifier.expose(), "opaque-verifier");
+    assert_eq!(
+        account.complete_login("current", callback()).await,
+        Err(Error::Consumed)
+    );
+    assert_eq!(account.login_details("current").await, Some((None, true)));
+}
+
 #[cfg(debug_assertions)]
 #[tokio::test]
 async fn pending_login_url_is_read_only_and_cleared_after_callback_or_logout() {

@@ -1,0 +1,29 @@
+name: Release queue
+on:
+  push:
+    branches:
+      - release/next
+      - release/docs
+      - release/plugin-*
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel-stale:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: scripts/release-queue.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |-
+            const {pathToFileURL} = require('node:url');
+            const {cancelStaleRuns} = await import(pathToFileURL(process.env.GITHUB_WORKSPACE + '/scripts/release-queue.mjs').href);
+            await cancelStaleRuns({github, context, core});

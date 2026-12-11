@@ -1,5 +1,6 @@
 use super::super::engine::test_support::runtime_fixture_turn_scoped;
 use super::*;
+use crate::service::parked_user_delivery::test_support::await_owner_idle;
 use crate::service::parked_user_delivery::UserDrain;
 use serde_json::{json, Value};
 use std::{
@@ -274,6 +275,8 @@ fn a_claim_whose_text_never_reached_the_tool_server_returns_to_the_queue_in_orde
         [first.send_id.clone(), second.send_id.clone()]
     );
     assert_eq!(state(svc, &first), ChatSendState::Pending);
+    // The release wakes the user owner, whose drain holds the queue until it settles.
+    await_owner_idle(&fixture, &tab);
 
     let again = svc
         .claim_inbound_tool_messages(&tab, &nonce, "next")
@@ -312,6 +315,43 @@ fn an_unacknowledged_claim_is_uncertain_when_the_turn_ends_and_is_never_replayed
         ChatSendState::Sent,
         "a late acknowledgement is still exact evidence"
     );
+}
+
+#[test]
+fn a_new_turn_in_the_same_launch_cannot_keep_an_old_tool_claim_alive() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(SOURCE);
+    let svc = &fixture.service;
+    let (session, nonce) = running_turn(svc, &tab);
+    svc.pending_delivery_payloads
+        .user_sends
+        .tab(&tab)
+        .running
+        .store(true, Ordering::Release);
+    let record = admit(svc, &tab, "opaque previous turn");
+    svc.claim_inbound_tool_messages(&tab, &nonce, "previous-turn")
+        .unwrap()
+        .unwrap();
+    publish_turn(svc, &session, "running", RuntimeTurnState::Idle);
+    publish_turn(svc, &session, "next", RuntimeTurnState::Working);
+
+    settle_abandoned_tool_claims(svc, &tab);
+    assert_eq!(state(svc, &record), ChatSendState::Unknown);
+    assert!(queued(svc, &tab).is_empty());
+    assert_eq!(
+        svc.claim_inbound_tool_messages(&tab, &nonce, "new-tool")
+            .unwrap(),
+        None
+    );
+    svc.settle_inbound_tool_messages(&tab, &nonce, "previous-turn", false)
+        .unwrap();
+    assert_eq!(state(svc, &record), ChatSendState::Unknown);
+    assert!(queued(svc, &tab).is_empty());
+    assert_eq!(
+        session.context.lock().active_turn_id.as_deref(),
+        Some("next")
+    );
+    let mut peer = BufReader::new(peer);
+    assert_nothing_written(&mut peer);
 }
 
 fn blocking_turn_server(

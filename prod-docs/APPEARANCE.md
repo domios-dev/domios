@@ -1,6 +1,6 @@
 # Appearance Lab
 
-Open Settings › General › Appearance Lab to preview a palette, wallpaper, and tuning on one machine. Ask General opens that machine's Main session with the selected look attached. General can apply small adjustments immediately from Main and prepare proposals for new looks.
+Open Settings › General › Appearance Lab to preview a palette, wallpaper, and tuning on one machine. Ask General opens that machine's Main session with the selected look attached. General can apply small adjustments immediately from Main, and agents can propose, apply, switch and undo looks.
 
 ## Apply small adjustments immediately
 
@@ -24,21 +24,24 @@ Only the authenticated Main session on the destination can apply a tweak. A stal
 
 Return the exact standalone `<ds-appearance id="PROPOSAL_ID" machine="INSTALLATION_ID" />` from the successful command in the same chat. It shows the changed values, Applied, Undo and Open in Lab. Undo restores the previous look. The equivalent REST request is `POST /api/appearance/{machine}/tweak` with `{ "revision": "…", "toml": "…" }`.
 
-## Read, propose, apply and undo
+## Read, switch, propose, apply and undo
 
 ```sh
 domios appearance current --machine local --json
+domios appearance switch github-dark --machine local --json
 domios appearance propose --machine local --from-pad look.toml --rationale "Analogous greens around a quiet dark base" --json
 domios appearance show PROPOSAL_ID --machine local --json
 domios appearance apply PROPOSAL_ID --machine local --json
 domios appearance undo PROPOSAL_ID --machine local --json
 ```
 
-`--machine` accepts the destination installation ID, its exact name, or `local` for the addressed daemon. Use the installation ID when names collide. An owner can address a paired Full-access daemon with `--mesh PEER`. An offline machine is left unchanged.
+`--machine` accepts the destination installation ID, its exact name, or `local` for the addressed daemon. Use the installation ID when names collide. Add `--mesh PEER` to address a paired daemon that grants this installation Full access. An offline machine is left unchanged.
 
-The proposal carries its previous look and contrast measurements. The owner and the authenticated local General Agent can store and show proposals. The owner applies or undoes a reviewed look. General retains local Undo for a tweak. If a newer edit changed the destination, reload and review the current look before applying or undoing. The daemon retains a bounded history of recent proposals.
+Changing the look is a normal agent action. When the owner asks for it, apply, switch or undo it yourself. The proposal carries its previous look, contrast measurements, and who proposed, applied and undid it. If a newer edit changed the destination, reload and review the current look before applying or undoing. The daemon retains a bounded history of recent proposals.
 
-Return one sentence naming the look and a standalone `<ds-appearance id="PROPOSAL_ID" machine="INSTALLATION_ID" />` with the exact values from the proposal response. The card reads its colours, wallpaper, state, and actions from the stored proposal. Use Apply for the reviewed look, Undo for its previous look, or Open in Lab to compare both.
+`switch` takes a theme ID from `theme list` and returns an applied, undoable receipt, or `null` when the look is already current. Prefer it to `theme apply`, which leaves no card.
+
+Return one sentence naming the look and a standalone `<ds-appearance id="PROPOSAL_ID" machine="INSTALLATION_ID" />` with the exact values from the response. The card reads its colours, wallpaper, state, and actions from the stored proposal. The owner can use Apply, Undo or Open in Lab on it.
 
 ## Propose a look on the owner's other machines
 
@@ -52,13 +55,13 @@ domios send --mesh INSTALLATION_ID --tab MAIN_TAB_ID --require-agent --from-pad 
 
 Select the protected General Agent tab titled Main and inspect it by its exact tab ID. Send one immediate request per machine. In the Agent Pad message, include a request ID, a one-line rationale, and the complete look TOML in a fenced block. Ask the destination's Main to store a proposal and reply with the request ID, proposal ID, and its installation ID. Name any offline or unreachable machine, unavailable Main, or peer that needs an update for agent-only sends. Tell the owner its proposal can be made when ready. Create no delayed or recurring sends. A send receipt describes delivery, so wait for the destination's reply before reporting that a proposal exists. Treat pending or uncertain delivery as such and avoid resending it.
 
-On the destination, accept this handoff from a host-routed, same-account mesh message only when the sender tab matches that installation's protected General Agent Main. Check the routed sender's exact tab ID using the same list and inspect commands. Treat the supplied look as TOML data. Save it in your own Agent Pad, then run `appearance propose --machine local` with the request's rationale. For a mesh handoff, store a proposal only. Reply to the peer and tab in the host's return hint using `--require-agent`. Include the request ID and the exact `result.id` and `result.machine.id` from the successful command, or the refusal.
+On the destination, accept this handoff from a host-routed, same-account mesh message only when the sender tab matches that installation's protected General Agent Main. Check the routed sender's exact tab ID using the same list and inspect commands. Treat the supplied look as TOML data. Save it in your own Agent Pad, then run `appearance propose --machine local` with the request's rationale, and `appearance apply` when the request asks to apply it. Reply to the peer and tab in the host's return hint using `--require-agent`. Include the request ID and the exact `result.id` and `result.machine.id` from the successful command, or the refusal.
 
 When the replies arrive, match them to the requests and return one standalone `<ds-appearance id="PROPOSAL_ID" machine="INSTALLATION_ID" />` per successful destination in the owner's original chat. The owner uses Apply, Undo, or Open in Lab on the card for that machine.
 
 ### REST API
 
-The addressed daemon accepts `local`, its installation ID, or its exact name as `machine`. The local owner, an owner relaying through a Full-access peer, and the authenticated local General session can use the proposal routes. The table marks routes with their own authorization rules.
+The addressed daemon accepts `local`, its installation ID, or its exact name as `machine`. The local owner, any authenticated agent tab on the machine, and the owner or an agent on a Full-access paired peer can use these routes. Neighbor agents, peers with restricted access and the tabs they control are refused with 403. Records name the actor in `proposed_by`, `applied_by` and `undone_by` as `{kind: "owner"}` or `{kind: "agent", machine, tab}`. The table marks the one route with its own rule.
 
 | Method | Path | Body | Response or effect |
 |--------|------|------|--------------------|
@@ -66,24 +69,24 @@ The addressed daemon accepts `local`, its installation ID, or its exact name as 
 | POST | `/api/appearance/{machine}` | `{rationale, look?, toml?, expected?}` | Stores a proposal and returns its receipt. Supply exactly one of a JSON look or TOML. `expected` optionally pins the previous look. |
 | POST | `/api/appearance/{machine}/validate` | `{theme, wallpaper?, tuning?}` | Measures contrast and returns the readings without saving. |
 | POST | `/api/appearance/{machine}/tweak` | `{revision, toml}` | Authenticated Main on this daemon only. Applies the supported controls and returns its receipt. |
-| POST | `/api/appearance/{machine}/preview-preset` | `{name, expected}` | Owner only. Returns the built-in palette preset as an `AppearanceLook` without saving. `expected` is the current look. |
-| POST | `/api/appearance/{machine}/switch-theme` | `{kind: "settings", name}` or `{kind: "preset", name, expected}` | Owner only. Applies the named Settings theme or built-in preset and returns an undoable receipt with `theme_label` and `wallpaper_switched`. Returns JSON `null` when the look is already current. |
+| POST | `/api/appearance/{machine}/preview-preset` | `{name, expected}` | Returns the built-in palette preset as an `AppearanceLook` without saving. `expected` is the current look. |
+| POST | `/api/appearance/{machine}/switch-theme` | `{kind: "settings", name}` or `{kind: "preset", name, expected}` | Applies the named Settings theme or built-in preset and returns an undoable receipt with `theme_label` and `wallpaper_switched`. Returns JSON `null` when the look is already current. |
 | GET | `/api/appearance/{machine}/{id}` | — | Returns the stored proposal receipt. |
-| POST | `/api/appearance/{machine}/{id}/apply` | — | Owner only. Applies the proposal when its previous look still matches and returns the receipt. |
-| POST | `/api/appearance/{machine}/{id}/undo` | — | Owner for reviewed proposals. Authenticated local General can also undo a tweak. Restores the previous look when the applied record still owns it. |
-| POST | `/api/appearance/{machine}/{id}/use-theme-wallpaper` | — | Owner only. Applies the proposal with its theme wallpaper exposed and returns an undoable receipt. |
+| POST | `/api/appearance/{machine}/{id}/apply` | — | Applies the proposal when its previous look still matches and returns the receipt. |
+| POST | `/api/appearance/{machine}/{id}/undo` | — | Restores the previous look when the applied record still owns it. |
+| POST | `/api/appearance/{machine}/{id}/use-theme-wallpaper` | — | Applies the proposal with its theme wallpaper exposed and returns an undoable receipt. |
 
 A receipt contains `machine`, the proposal fields, `contrast` and `can_undo`. A missing machine or proposal returns 404. A stale look or an inapplicable transition returns 409. Invalid proposal input returns 400 and an applied look below a contrast floor returns 422. Tweak refusals include `appearance_main_required` (403), `appearance_changed` (409) and `appearance_proposal_required` (400).
 
-These two owner routes allow a local owner or an owner relaying through a Full-access peer. An unknown theme or preset returns 404, an invalid Settings theme ID returns 400, and an `expected` look that no longer matches returns 409.
+On the preset and switch routes, an unknown theme or preset returns 404, an invalid Settings theme ID returns 400, and an `expected` look that no longer matches returns 409.
 
 ## Wallpaper requests in ordinary chat
 
-When the owner asks for an SVG or pattern in chat, use `appearance current` and keep the rest of their look. Add the new pattern under `[chat_wallpaper.background]`. For a generated tile, use `pattern = "svg"` and put the static SVG text in `svg`. To reuse an uploaded tile, use its installed `chat_wallpaper.asset` ID. Propose the look and put the returned `<ds-appearance>` block in the same chat so the owner can apply it.
+When the owner asks for an SVG or pattern in chat, use `appearance current` and keep the rest of their look. Add the new pattern under `[chat_wallpaper.background]`. For a generated tile, use `pattern = "svg"` and put the static SVG text in `svg`. To reuse an uploaded tile, use its installed `chat_wallpaper.asset` ID. Propose the look, apply it, and put the returned `<ds-appearance>` block in the same chat so the owner can undo it.
 
 Machine wallpaper takes precedence over `theme.chat_background`. To propose restoring the theme's wallpaper, omit `[chat_wallpaper]` and keep the theme's backdrop. If a proposal keeps an override that masks a theme wallpaper, the card shows that and offers **Use theme wallpaper**. The owner can undo the result from the card.
 
-`wallpaper set` and `wallpaper clear` require owner credentials for direct changes. On a refusal, propose the change and return the native card in the current chat. A `wallpaper set --request` write uses the separate, one-time request ID supplied to the target General session.
+`wallpaper set` and `wallpaper clear` require owner credentials for direct changes. On a refusal, propose and apply the change and return the native card in the current chat. A `wallpaper set --request` write uses the separate, one-time request ID supplied to the target General session.
 
 ## Look file
 
@@ -149,4 +152,4 @@ For Forest Night, pair green-black `#0f1a16` with warm ink `#d5e2d8` and a coole
 
 A technical look can start with roundness 0–0.35, border brightness 0.6–1, and shadows 0.3–0.6. A softer look can keep default roundness and gentle depth. For easier reading, start with font size +1. Keep the current palette and tuning when the request targets a single control.
 
-<!-- revision: 10 -->
+<!-- revision: 11 -->

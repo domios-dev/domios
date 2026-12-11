@@ -133,7 +133,12 @@ it("replaces startup in one render with host cause and working terminal and rest
     expect(host.querySelectorAll('[data-testid="chat-launch-failed"]')).toHaveLength(1);
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
     expect(host.textContent).not.toMatch(/Starting…|Starting terminal|still pending/);
-    expect(host.querySelector("details pre")?.textContent).toBe(reason);
+    expect(host.querySelector("pre")).toBeNull();
+    const iconTrigger = host.querySelector<HTMLElement>('[data-testid="recovery-status-icon"]')?.parentElement;
+    expect(iconTrigger).toBeTruthy();
+    await act(async () => { iconTrigger!.focus(); });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(reason);
+    await act(async () => { iconTrigger!.blur(); });
     const question = "Opaque host-classified blocking question?";
     await render({ ...failed, pending_prompt_kind: "provider", pending_prompt: { question, options: [] } });
     expect(host.textContent).toContain(question);
@@ -144,6 +149,86 @@ it("replaces startup in one render with host cause and working terminal and rest
     await act(async () => { button("Restart the agent")!.click(); });
     expect(invoke).toHaveBeenCalledExactlyOnceWith("restart_agent_tab", { tabId: failed.id });
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  } finally {
+    await act(async () => { root.unmount(); });
+    host.remove();
+    __setInvokeForTest(null);
+  }
+});
+
+it("names a stalled interactive trust-folder prompt and promotes Open terminal ahead of Restart", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const openTerminal = vi.fn();
+  const invoke = vi.fn(async <T,>(_command: string, _args?: Record<string, unknown>): Promise<T> => undefined as T);
+  __setInvokeForTest(invoke as unknown as Parameters<typeof __setInvokeForTest>[0]);
+  const question = "Opaque directory trust question?";
+  const trustStalled: Tab = {
+    ...starting,
+    boot_stage: "spawn_failed",
+    agent_booting: false,
+    boot_failure_reason: "opaque-stalled-launch-reason",
+    pending_prompt_kind: "directory_trust",
+    pending_prompt: { question, options: [] },
+  };
+  try {
+    await act(async () => {
+      root.render(<ChatSetupState tab={trustStalled} view={chatSetupView(trustStalled)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const card = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(card.getAttribute("aria-label")).toBe("Waiting for an answer in the terminal");
+    expect(card.textContent).toContain("Waiting for an answer in the terminal");
+    expect(card.textContent).toContain(question);
+    expect(card.textContent).not.toContain("The operation could not finish");
+    const buttons = [...card.querySelectorAll("button")].map(button => button.getAttribute("aria-label"));
+    expect(buttons).toContain("Open terminal");
+    expect(buttons).toContain("Restart the agent");
+    // RecoveryNotice renders secondary first and primary (accent) last.
+    expect(buttons[buttons.length - 1]).toBe("Open terminal");
+    expect(invoke).not.toHaveBeenCalled();
+
+    const authStalled: Tab = {
+      ...starting,
+      boot_stage: "spawn_failed",
+      agent_booting: false,
+      boot_failure_reason: "opaque-auth-launch-reason",
+      agent_state: { state: "question", subtype: "auth" },
+    };
+    await act(async () => {
+      root.render(<ChatSetupState tab={authStalled} view={chatSetupView(authStalled)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const authCard = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(authCard.getAttribute("aria-label")).toBe("Sign-in needed in the terminal");
+    expect(authCard.textContent).toContain("Sign-in needed in the terminal");
+
+    const rateLimited: Tab = {
+      ...starting,
+      boot_stage: "spawn_failed",
+      agent_booting: false,
+      boot_failure_reason: "opaque-rate-limit-reason",
+      agent_state: { state: "question", subtype: "rate_limit" },
+    };
+    await act(async () => {
+      root.render(<ChatSetupState tab={rateLimited} view={chatSetupView(rateLimited)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const rateCard = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(rateCard.getAttribute("aria-label")).toBe("Launch failed");
+
+    const aliveOnly: Tab = {
+      ...starting,
+      boot_stage: "spawn_failed",
+      agent_booting: false,
+      boot_failure_reason: JSON.stringify({ kind: "agent_startup_failed", tab_state: "alive_awaiting_inspection" }),
+    };
+    await act(async () => {
+      root.render(<ChatSetupState tab={aliveOnly} view={chatSetupView(aliveOnly)} providerName="Fixture" onOpenTerminal={openTerminal} />);
+    });
+    const aliveCard = host.querySelector('[data-testid="chat-launch-failed"]')!;
+    expect(aliveCard.getAttribute("aria-label")).toBe("Waiting for an answer in the terminal");
+    expect(aliveCard.textContent).toContain("The agent did not finish starting; its terminal may be asking a question. Open the terminal to answer it.");
+    expect(aliveCard.textContent).not.toContain("The operation could not finish");
   } finally {
     await act(async () => { root.unmount(); });
     host.remove();
@@ -170,10 +255,8 @@ it("opens the affected Neighbor's permissions once instead of retrying a refused
       view={{ kind: "attach_failed", reason: "/api/tabs/concierge/chat-raw/start -> HTTP 409" }} />));
     expect(host.querySelector('[role="progressbar"]')).toBeNull();
     expect(host.textContent).not.toMatch(/HTTP 409|chat-raw|platform|neighbor_restore_grant_required/);
-    const details = host.querySelector("details")!;
-    expect(details).not.toBeNull();
-    expect(details.open).toBe(false);
-    expect([...host.querySelectorAll("button")].filter(button => !button.closest("details"))).toHaveLength(1);
+    expect(host.querySelector("pre")).toBeNull();
+    expect([...host.querySelectorAll("button")].filter(button => button.textContent?.trim() !== "Details")).toHaveLength(1);
     const review = host.querySelector<HTMLButtonElement>('[aria-label="Review concierge access"]')!;
     await act(async () => review.click());
     expect(takeNeighborFocus()).toEqual({ id: tab.neighbor_authority!.friendship_id, section: "permissions" });

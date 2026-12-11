@@ -27,7 +27,7 @@ capabilities?: Partial<Record<InventoryOperation, InventoryCapability>>;
 
 export type ActivityEvent = import("../../../gen/ActivityEvent").ActivityEvent;
 
-export type MeshTab = "inventory" | "activity" | "network";
+export type MeshTab = "inventory" | "activity";
 
 export const CRON_ID_PREFIX = "cron_";
 

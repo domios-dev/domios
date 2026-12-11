@@ -62,6 +62,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         provider_registry_install: (a: Args) => clientFor(a).json("POST", `/api/agents/providers/${enc(s(a, "providerId"))}/registry/install`, {id: s(a, "id")}, {timeoutMs: null}),
         provider_remove_profile: (a: Args) => clientFor(a).json("DELETE", `/api/agents/providers/${enc(s(a, "providerId"))}/profiles/${enc(s(a, "name"))}`),
         wake_tab: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/wake`),
+        sleep_tab: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/sleep`),
         mux_get_state: (a: Args = {}) => clientFor(a).json<MultiplexerState>("GET", "/api/mux/state").then(hydrateMuxSnapshot),
         agent_runtime_child_authority: async (a: Args) => {
             const state = hydrateMuxSnapshot(await clientFor(a).json<MultiplexerState>("GET", "/api/mux/state"));
@@ -153,12 +154,20 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             }>("GET", `/api/tabs/${enc(s(a, "tabId"))}/text?formatted=${a.formatted ? "true" : "false"}`);
             return resp.text ?? "";
         },
+        get_tab_screen_info: async (a: Args) => {
+            const resp = await clientFor(a).json<{
+                text?: string;
+                pid?: number | null;
+            }>("GET", `/api/tabs/${enc(s(a, "tabId"))}/text?formatted=false`);
+            return { text: resp.text ?? "", pid: typeof resp.pid === "number" ? resp.pid : null };
+        },
         shell_command_snapshot: (a: Args) => clientFor(a).json<ShellCommandSnapshot>("GET", `/api/tabs/${enc(s(a, "tabId"))}/shell-commands`),
         tab_todo_list: (a: Args) => clientFor(a).json("GET", `/api/tabs/${enc(s(a, "tabId"))}/todos`),
         tab_todo_review: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/todos/review`, a.request),
         chat_start: (a: Args) => clientFor(a).json<ChatStartResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/start`, {
             subscriptionId: s(a, "subscriptionId"),
             ...(a.knownWindow != null ? { knownWindow: a.knownWindow } : {}),
+            ...(a.followTail === false ? { followTail: false } : {}),
         }, { signal: a.signal as AbortSignal | undefined }),
         chat_stop: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/stop`, {
             subscriptionId: s(a, "subscriptionId"),
@@ -171,6 +180,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             source: s(a, "source"),
             session_id: s(a, "sessionId"),
             before_offset: a.beforeOffset,
+            ...(typeof a.cursor === "string" ? { cursor: a.cursor } : {}),
         }, { timeoutMs: REST_READ_TIMEOUT_MS }),
         chat_resume: (a: Args) => clientFor(a).json<ChatResumeResult>("POST", `/api/tabs/${enc(s(a, "tabId"))}/chat-raw/resume`, {
             cursor: s(a, "cursor"),
@@ -251,7 +261,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
                 throw new Error("Remote tab owner mismatch");
             }
             const suffix = s(a, "suffix");
-            if (["/focus", "/select", "/agent/restart", "/close"].includes(suffix.split("?")[0])) {
+            if (["/focus", "/select", "/agent/restart", "/sleep", "/close"].includes(suffix.split("?")[0])) {
                 remotePtyIds.invalidate(ordinary);
             }
             const remoteTab = identity.remoteTabId;
@@ -323,8 +333,10 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             }
             if (suffix === "/chat-send" && relay.data != null) {
                 const project = (receipt: ChatSendStatus): ChatSendStatus => {
-                    if (receipt?.tab_id !== remoteTab) throw new Error("Remote Chat send receipt tab mismatch");
-                    return { ...receipt, tab_id: ordinary };
+                    if (receipt?.tab_id !== remoteTab && receipt?.tab_id !== ordinary) {
+                        throw new Error("Remote Chat send receipt tab mismatch");
+                    }
+                    return receipt.tab_id === ordinary ? receipt : { ...receipt, tab_id: ordinary };
                 };
                 return Array.isArray(relay.data) ? relay.data.map(project) : project(relay.data as ChatSendStatus);
             }
@@ -389,8 +401,9 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             ? relayToPeer(clientFor(a), exactPeerId(a), "POST", "/api/agents/general/sessions", a.params) as Promise<AtomicSpawn>
             : clientFor(a).json<AtomicSpawn>("POST", "/api/agents/general/sessions", a.params),
         provider_switch_status: (a: Args) => clientFor(a).json("GET", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/switch-provider/${enc(s(a, "operationId"))}?wait=${a.wait === true}`),
+        provider_switch_sessions: (a: Args) => clientFor(a).json("GET", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/switch-provider/sessions?provider=${enc(s(a, "providerId"))}${a.launchProfile ? `&profile=${enc(s(a, "launchProfile"))}` : ""}`),
         read_provider_history: (a: Args) => clientFor(a).json("GET", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/provider-history?file=${enc(s(a, "file"))}`),
-        switch_agent_provider: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/switch-provider`, { provider: a.providerId, model: a.model, reasoning_effort: a.reasoningEffort, force: a.force === true }),
+        switch_agent_provider: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/switch-provider`, { provider: a.providerId, model: a.model, launch_profile: a.launchProfile, reasoning_effort: a.reasoningEffort, resume_session_id: a.resumeSessionId, expect_latest: a.expectLatest === true, expected_source: a.expectedSource, force: a.force === true }),
         restart_agent_tab: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/restart`, { fresh: a.fresh === true, ...(a.providerId ? { provider: a.providerId } : {}) }),
         refresh_provider_capabilities: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/capabilities/refresh`),
         fork_agent_tab: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId", "tab_id"))}/agent/fork`),

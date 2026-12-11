@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use codeterm_service_core::plan::AgentRef;
-use codeterm_service_core::service::plan::PlanError;
+use codeterm_service_core::service::plan::{PlanError, PlanStore};
 use codeterm_service_core::service::ServiceState;
 
 use super::{get_string_param, JsonRpcError};
@@ -36,6 +36,30 @@ fn emit_loop_plan_changed(svc: &ServiceState, lid: &str) -> Result<(), JsonRpcEr
     Ok(())
 }
 
+fn stamp_non_owner_caller(
+    store: &PlanStore,
+    plan_id: &str,
+    params: Option<&Value>,
+    from: &mut AgentRef,
+) {
+    let Some(caller_tab) = params
+        .and_then(|value| value.get("caller_tab_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|tab| !tab.is_empty())
+    else {
+        return;
+    };
+    let owner_tab = store
+        .owner_of(plan_id)
+        .and_then(|owner| owner.tab_id)
+        .map(|tab| tab.trim().to_string())
+        .filter(|tab| !tab.is_empty());
+    if owner_tab.as_deref() != Some(caller_tab) {
+        from.tab_id = Some(caller_tab.to_string());
+    }
+}
+
 pub(super) fn handles(method: &str) -> bool {
     method.starts_with("plan.loop.")
         || method.starts_with("plan.milestone.")
@@ -63,10 +87,11 @@ pub(super) fn dispatch(
                 .and_then(|x| x.get("add_kind"))
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let from = p
+            let mut from = p
                 .and_then(|x| x.get("from"))
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_else(|| AgentRef::from_tab("unknown"));
+            stamp_non_owner_caller(store, &id, p, &mut from);
             let mid = store
                 .add_milestone(&id, &tid, &kind, text, from, add_kind, now)
                 .map_err(plan_rpc_err)?;
@@ -106,10 +131,11 @@ pub(super) fn dispatch(
                 .and_then(|x| x.get("text"))
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            let from = p
+            let mut from = p
                 .and_then(|x| x.get("from"))
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_else(|| AgentRef::from_tab("unknown"));
+            stamp_non_owner_caller(store, &id, p, &mut from);
             let mid = store
                 .add_plan_stride(&id, &kind, text, from, now)
                 .map_err(plan_rpc_err)?;

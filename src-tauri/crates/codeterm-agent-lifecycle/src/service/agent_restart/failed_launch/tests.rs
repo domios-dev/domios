@@ -161,6 +161,73 @@ fn failed_launch_without_a_pty_prepares_a_fresh_restart() {
     }
 }
 
+/// The automatic recovery claimed the tab and its relaunch was refused; the
+/// owner's Restart right after must resume the kept session, not hit a cooldown.
+#[test]
+fn restart_after_a_refused_session_recovery_relaunches_the_kept_session() {
+    use super::super::RestartAdmission;
+    use crate::multiplexer::types::ExitedChatBinding;
+    use crate::session::lifecycle::LifecycleTransition;
+
+    let (provider, session) = ("fixture-provider", "kept-session");
+    let (mut mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.agent_type = Some(provider.into());
+    tab.cwd = Some("D:/fixture-cwd".into());
+    tab.restorable_launch.exited_chat_binding = Some(ExitedChatBinding {
+        provider_id: provider.into(),
+        nonce: "exited-nonce".into(),
+        session_id: session.into(),
+    });
+    crate::service::boot_stage::apply_boot_stage(
+        tab,
+        BootStage::SpawnFailed,
+        Some("opaque-refusal"),
+    );
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    fixture.set_agent_full_access(false);
+    fixture.service.agent_registry.register_provider(Box::new(
+        crate::agent::test_provider::MockProvider::with_session(provider, session)
+            .with_launch_binary(provider),
+    ));
+    fixture.service.open_lifecycle_epoch(&tab_id).unwrap();
+    fixture.service.record_lifecycle(
+        &tab_id,
+        LifecycleTransition::SessionBound {
+            session_id: session.into(),
+            binding_nonce: "exited-nonce".into(),
+            source: Default::default(),
+        },
+    );
+    drop(
+        fixture
+            .service
+            .claim_restart(&tab_id, RestartAdmission::AutomaticRecovery)
+            .unwrap(),
+    );
+    assert!(fixture
+        .service
+        .keep_session_after_failed_relaunch(&tab_id, provider, session));
+
+    let snap = fixture
+        .service
+        .failed_launch_restart_snapshot(&tab_id)
+        .expect("the kept session is recoverable")
+        .expect("a refused recovery stays a failed launch");
+    assert_eq!(snap.provider, provider);
+    assert_eq!(snap.session_id.as_deref(), Some(session));
+    let claim = fixture
+        .service
+        .claim_restart(&tab_id, RestartAdmission::Standard);
+    assert!(
+        claim.is_ok(),
+        "the failed automatic recovery must not throttle Restart"
+    );
+    let relaunch = super::super::relaunch::build_relaunch(&fixture.service, &snap, true)
+        .expect("Restart builds the resume relaunch");
+    assert!(relaunch.command.shell_command.contains(session));
+}
+
 fn spawn_surviving_shell_pty(svc: &ServiceContext, pty_id: &str) {
     let gate = svc.pty.lock().spawn_gate();
     crate::pty::manager::build_session(gate, None, None, 80, 24, Default::default())

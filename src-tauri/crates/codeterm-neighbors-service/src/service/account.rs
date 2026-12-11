@@ -35,6 +35,20 @@ impl codeterm_account::session_revocation::SessionRevocationObserver for Account
     }
 }
 
+/// The newest sign-in settlement, which keeps writing account state after "settled" is published.
+#[derive(Default)]
+pub struct LoginSettlement(parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>);
+
+impl LoginSettlement {
+    #[cfg(test)]
+    pub async fn join(&self) {
+        let settlement = self.0.lock().take();
+        if let Some(settlement) = settlement {
+            settlement.await.expect("sign-in settlement task");
+        }
+    }
+}
+
 pub struct AnalyticsIdentity(codeterm_analytics::Worker);
 pub struct AccountIdentity(std::sync::Weak<super::ServiceContext>, String);
 
@@ -48,6 +62,7 @@ impl codeterm_account::IdentityObserver for AccountIdentity {
 
     async fn changed(&self, identity: Option<&codeterm_account::Identity>) {
         if let Some(service) = self.0.upgrade() {
+            service.mark_cloud_backend_sync_needed();
             *service
                 .ext::<crate::mem_ops::author::OwnerMemoryAuthor>()
                 .0
@@ -330,7 +345,7 @@ impl NeighborsExt for ServiceContext {
             .map_err(|error| error.to_string())?;
         let service = self.clone();
         let attempt = id.clone();
-        tokio::spawn(async move {
+        let settlement = tokio::spawn(async move {
             let (result, failure) = task.await.unwrap_or((
                 Err(Error::Cancelled),
                 Some(codeterm_account::SignInFailure {
@@ -352,6 +367,11 @@ impl NeighborsExt for ServiceContext {
                 }
             }
         });
+        *self
+            .extensions
+            .get_or_init(LoginSettlement::default)
+            .0
+            .lock() = Some(settlement);
         Ok(id)
     }
     async fn finish_account_login_with_browser(

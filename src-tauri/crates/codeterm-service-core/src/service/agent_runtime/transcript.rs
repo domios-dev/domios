@@ -116,7 +116,7 @@ fn same_binding(current: &RuntimeContext, expected: &RuntimeContext) -> bool {
         && current.cwd == expected.cwd
 }
 
-fn enabled(capability: &AgentRuntimeCapability) -> bool {
+pub(crate) fn enabled(capability: &AgentRuntimeCapability) -> bool {
     !capability.stored_history
         && !capability
             .request_methods
@@ -133,6 +133,29 @@ fn selected(session: &Session) -> bool {
         .is_some_and(|capability| enabled(&capability))
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) {
+    if row.tool_status.as_deref() != Some("running") {
+        return (row, false);
+    }
+    row.tool_status = Some("interrupted".into());
+    row.tool_interrupted = Some(true);
+    row.tool_completed_at_ms = row.tool_completed_at_ms.or(Some(at));
+    (row, true)
+}
+
+pub(super) fn settle_restored_rows(rows: Vec<ChatMsg>, at: u64) -> Vec<ChatMsg> {
+    rows.into_iter()
+        .map(|row| settle_restored_row(row, at).0)
+        .collect()
+}
+
 pub(crate) fn persisted(
     provider: &str,
     thread: &str,
@@ -142,7 +165,10 @@ pub(crate) fn persisted(
         return Ok(None);
     }
     match chatbackend_history::read_tail(&chatbackend_history::runtime_path(provider, thread)) {
-        Ok(window) => Ok(Some(window.keep_last(REREADABLE_CACHE_ROWS).messages)),
+        Ok(window) => Ok(Some(settle_restored_rows(
+            window.keep_last(REREADABLE_CACHE_ROWS).messages,
+            now_ms(),
+        ))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -178,6 +204,68 @@ pub(super) fn kept_rows(
     retained(provider, thread, capability).map(|rows| Some(rows.unwrap_or_default()))
 }
 
+/// Domios-held read-only fallback mirror for provider-held runtimes (`readHistory`
+/// or `storedHistory`). Returns `Ok(None)` when no non-empty mirror exists.
+pub(crate) fn fallback_rows(provider: &str, thread: &str) -> std::io::Result<Option<Vec<ChatMsg>>> {
+    match chatbackend_history::read_tail(&chatbackend_history::runtime_fallback_path(
+        provider, thread,
+    )) {
+        Ok(window) => {
+            let rows =
+                settle_restored_rows(window.keep_last(REREADABLE_CACHE_ROWS).messages, now_ms());
+            Ok((!rows.is_empty()).then_some(rows))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn persist_fallback_now(worker: &Session) {
+    let context = worker.context.lock().clone();
+    let Some(thread) = context.thread_id.as_deref() else {
+        return;
+    };
+    let rows = bounded_rows(worker.cache.lock().tail(REREADABLE_CACHE_ROWS));
+    if rows.is_empty() {
+        return;
+    }
+    let current = {
+        let current = worker.context.lock();
+        same_binding(&current, &context)
+    };
+    if !current {
+        return;
+    }
+    worker.transcript_io.write_rows(
+        &mut ChatBackendHistory::runtime_fallback_shared(&worker.provider, thread).lock(),
+        rows,
+        &context.tab_id,
+    );
+}
+
+pub(crate) fn schedule_fallback_mirror(session: &Arc<Session>) {
+    if selected(session) {
+        return;
+    }
+    let worker = session.clone();
+    drop(tokio::task::spawn_blocking(move || {
+        persist_fallback_now(&worker)
+    }));
+}
+
+async fn persist_fallback(session: &Arc<Session>) {
+    let worker = session.clone();
+    if let Err(error) = tokio::task::spawn_blocking(move || persist_fallback_now(&worker)).await {
+        let tab = session.context.lock().tab_id.clone();
+        warn_once(
+            &session.transcript_io.write_failed,
+            &tab,
+            "fallback mirror",
+            error,
+        );
+    }
+}
+
 /// The host's own durable transcript for one thread, when the runtime keeps it.
 /// `None` means the record is absent from this host's authority or unreadable.
 pub(super) fn durable_rows(
@@ -203,6 +291,7 @@ pub(crate) fn closed_rows(provider: &str, thread: &str) -> std::io::Result<Optio
         chatbackend_history::runtime_path(provider, thread),
         chatbackend_history::archive_path(provider, thread),
     ])
+    .map(|rows| rows.map(|rows| settle_restored_rows(rows, now_ms())))
 }
 
 fn merged_logs(paths: &[PathBuf]) -> std::io::Result<Option<Vec<ChatMsg>>> {
@@ -251,6 +340,7 @@ fn archive_now(worker: &Session) {
 pub(crate) async fn archive(session: &Arc<Session>) {
     if !selected(session) {
         preserve_stored_handoff(session).await;
+        persist_fallback(session).await;
         return;
     }
     let worker = session.clone();
@@ -275,11 +365,8 @@ fn archive_tick_due(last: &AtomicU64, now_ms: u64) -> bool {
 
 /// Mid-turn append, off the event loop and rate-limited before any other work.
 pub(crate) fn archive_tick(session: &Arc<Session>) {
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
-    if !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms) || !selected(session)
+    if !archive_tick_due(&session.transcript_io.last_archive_tick_ms, now_ms())
+        || !selected(session)
     {
         return;
     }
@@ -337,6 +424,17 @@ pub(super) fn apply_restored_rows(
     rows: Vec<ChatMsg>,
     is_current: impl Fn() -> bool,
 ) -> Result<u64, RuntimeFailure> {
+    apply_restored_rows_at(cache, maps, context, rows, now_ms(), is_current)
+}
+
+pub(super) fn apply_restored_rows_at(
+    cache: &Mutex<ItemCache>,
+    maps: &Mutex<events::RuntimeMaps>,
+    context: &RuntimeContext,
+    rows: Vec<ChatMsg>,
+    at: u64,
+    is_current: impl Fn() -> bool,
+) -> Result<u64, RuntimeFailure> {
     let thread = context
         .thread_id
         .as_deref()
@@ -344,9 +442,23 @@ pub(super) fn apply_restored_rows(
     if !is_current() {
         return Err(RuntimeFailure::Superseded);
     }
+    let mut settled = Vec::new();
+    let rows: Vec<ChatMsg> = rows
+        .into_iter()
+        .map(|row| {
+            let (row, changed) = settle_restored_row(row, at);
+            if changed {
+                settled.push(row.clone());
+            }
+            row
+        })
+        .collect();
     let ordinal = {
         let mut cache = cache.lock();
         cache.restore_transcript(rows.clone());
+        if !settled.is_empty() {
+            cache.mark_archive_rows(&settled);
+        }
         cache.next_ordinal()
     };
     for row in rows {
@@ -364,6 +476,7 @@ pub(super) fn apply_restored_rows(
 pub(crate) async fn persist(session: &Arc<Session>) {
     if !selected(session) {
         preserve_stored_handoff(session).await;
+        persist_fallback(session).await;
         return;
     }
     let worker = session.clone();

@@ -223,7 +223,8 @@ fn compute_sandbox(
         })
         .unwrap_or_default();
     let grants = crate::js_runtime::grants::load_grants(bundle_dir);
-    let approved = if grants.permissions.get("project_write") == Some(&true) {
+    let project_write_granted = grants.permissions.get("project_write") == Some(&true);
+    let approved = if project_write_granted {
         grants
             .project_write_roots
             .iter()
@@ -248,6 +249,7 @@ fn compute_sandbox(
             approved,
             crate::js_runtime::grants::grants_path(bundle_dir),
         )
+        .with_project_write_grant(project_write_granted)
         .with_token_mode(manifest.capabilities.decision_model.token_mode)
         .with_settings(settings_json))
 }
@@ -423,6 +425,108 @@ fn core_eligibility(
     user_dropin: impl FnOnce() -> bool,
 ) -> bool {
     trust == crate::provider::ProviderTrust::System || (dev && system_id && !user_dropin())
+}
+
+const OFFICIAL_PLUGIN_CHANNEL_NAME: &str = "codeterm-plugins";
+const OFFICIAL_PLUGIN_CHANNEL_REPO_PREFIX: &str = "https://github.com/domios-dev/domios-plugins";
+
+pub fn plugin_input_trust(
+    manifest: &PluginManifest,
+    trust: crate::provider::ProviderTrust,
+) -> crate::plugin_input::PluginInputTrust {
+    use crate::plugin_input::PluginInputTrust;
+    use crate::provider::ProviderTrust;
+
+    if is_core_plugin(manifest, trust) {
+        return PluginInputTrust::Core;
+    }
+    if trust == ProviderTrust::Unverified {
+        return PluginInputTrust::Untrusted;
+    }
+    let Some(bundle_dir) = manifest.source_path.as_deref().and_then(Path::parent) else {
+        return PluginInputTrust::Untrusted;
+    };
+    if is_official_plugins_channel_install(&manifest.id, bundle_dir) {
+        PluginInputTrust::Official
+    } else {
+        PluginInputTrust::Untrusted
+    }
+}
+
+fn is_official_plugins_channel_install(id: &str, bundle_dir: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(bundle_dir.join(".codeterm-install.json")) else {
+        return false;
+    };
+    let Ok(record) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    let channel_url = registered_channel_url(
+        &codeterm_paths::data_dir().join("plugin-channels.json"),
+        OFFICIAL_PLUGIN_CHANNEL_NAME,
+    );
+    official_plugins_channel_record(id, &record, channel_url.as_deref())
+}
+
+fn registered_channel_url(registry_path: &Path, channel_name: &str) -> Option<String> {
+    let text = std::fs::read_to_string(registry_path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    value
+        .get("channels")?
+        .get(channel_name)?
+        .get("url")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn is_safe_relative_channel_path(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.starts_with('\\') {
+        return false;
+    }
+    let p = Path::new(path);
+    if p.is_absolute() {
+        return false;
+    }
+    let mut has_normal = false;
+    for component in p.components() {
+        match component {
+            std::path::Component::Normal(_) => has_normal = true,
+            _ => return false,
+        }
+    }
+    has_normal
+}
+
+fn is_official_plugins_channel_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed == format!("{OFFICIAL_PLUGIN_CHANNEL_REPO_PREFIX}.git")
+        || trimmed == OFFICIAL_PLUGIN_CHANNEL_REPO_PREFIX
+        || trimmed.starts_with(&format!("{OFFICIAL_PLUGIN_CHANNEL_REPO_PREFIX}/"))
+}
+
+pub(crate) fn official_plugins_channel_record(
+    id: &str,
+    record: &serde_json::Value,
+    registered_url: Option<&str>,
+) -> bool {
+    if record.get("id").and_then(|v| v.as_str()) != Some(id) {
+        return false;
+    }
+    let Some(source) = record.get("source") else {
+        return false;
+    };
+    let Some(path) = source.get("path").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    if !is_safe_relative_channel_path(path) {
+        return false;
+    }
+    if let Some(url) = registered_url {
+        if !is_official_plugins_channel_url(url) {
+            return false;
+        }
+    }
+    source.get("kind").and_then(|v| v.as_str()) == Some("channel")
+        && source.get("channel").and_then(|v| v.as_str()) == Some(OFFICIAL_PLUGIN_CHANNEL_NAME)
 }
 
 pub fn default_roots(workspace_root: Option<&Path>) -> Vec<PathBuf> {

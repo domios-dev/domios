@@ -1,0 +1,22 @@
+{
+  "name": "Pluck",
+  "engine": "subtractive",
+  "tags": ["pluck", "lead", "default"],
+  "notes": "Snappy plucked synth with short filter and amplitude decay.",
+  "params": {
+    "amp.gain": -5,
+    "amp.env": { "a": 0.002, "d": 0.28, "s": 0.0, "r": 0.16, "curve": "exp" },
+    "amp.velocity": 0.85,
+    "osc1.wave": "saw",
+    "osc1.level": 0.75,
+    "osc2.wave": "triangle",
+    "osc2.level": 0.55,
+    "osc2.octave": 1,
+    "filter.type": "lowpass",
+    "filter.cutoff": 480,
+    "filter.q": 1.6,
+    "filter.env": { "a": 0.001, "d": 0.14, "s": 0.0, "r": 0.08, "curve": "exp" },
+    "filter.env_amount": 42,
+    "filter.keytrack": 0.5
+  }
+}

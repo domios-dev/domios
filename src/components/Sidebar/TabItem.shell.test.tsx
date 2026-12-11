@@ -1,3 +1,4 @@
+import "./sidebarTestDom";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TabItem } from "./TabItem";

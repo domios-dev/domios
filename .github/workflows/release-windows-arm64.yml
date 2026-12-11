@@ -44,10 +44,10 @@ jobs:
   compile:
     name: compile (aarch64-pc-windows-msvc)
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && ((github.ref == 'refs/heads/release/next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.path == '.github/workflows/tests.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.actor.login == 'rollacode' && github.event.workflow_run.triggering_actor.login == 'rollacode' && github.event.workflow_run.head_branch == 'release/next')) }}
-    environment: release
+    environment: release-build
     # Our x64 Windows runner cross-compiles; it never receives signing credentials.
     runs-on: ${{ fromJSON(vars.RELEASE_WINDOWS_ARM64_COMPILE_RUNNER || '"windows-2025"') }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     outputs:
       sha256: ${{ steps.compile.outputs.sha256 }}
     env:
@@ -153,8 +153,8 @@ jobs:
     name: build (aarch64-pc-windows-msvc)
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && ((github.ref == 'refs/heads/release/next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.path == '.github/workflows/tests.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.actor.login == 'rollacode' && github.event.workflow_run.triggering_actor.login == 'rollacode' && github.event.workflow_run.head_branch == 'release/next')) }}
     needs: compile
-    environment: release
-    # The hosted arm64 runner signs, smokes and publishes the compiled stage; signing secrets live in the release environment.
+    environment: release-build
+    # The hosted arm64 runner signs, smokes and publishes the compiled stage; signing secrets live in release-build.
     runs-on: ${{ fromJSON(vars.CI_WINDOWS_ARM64_RUNNER || '"windows-11-arm"') }}
     timeout-minutes: 45
     env:
@@ -278,7 +278,8 @@ jobs:
             $env:GH_TOKEN = $env:MIRROR_TOKEN
             node scripts/release-clear-wedged-assets.mjs rollacode/codeterm-releases "$env:TAG" "windows-aarch64"
           }
-      - name: Verify independent headless assets and checksum
+      - name: Verify independent headless assets and checksum (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         shell: pwsh
         run: |
           node scripts/release-headless-assets.mjs verify "${{ inputs.tag }}" "windows-aarch64" release-artifacts "${{ inputs.source_ref }}"
@@ -289,7 +290,8 @@ jobs:
           $env:RELEASE_PWSH = (Get-Process -Id $PID).Path
           node scripts/release-bundle-smoke.mjs windows "src-tauri/target/$env:TARGET/release/bundle/nsis" "${{ inputs.source_ref }}" "arm64"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify local updater signature (including dry run)
+      - name: Verify local updater signature (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ inputs.tag }}
           PLATFORM_KEY: windows-aarch64

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLatestCallback } from "../../../hooks/useLatestCallback";
+import { withLinkedSignal } from "../../../lib/abortLink";
 import { DICTATION_PCM_BYTES } from "../../../lib/transport/dictation";
 import {
   createLiveTranscriptCaptureTransport,
@@ -70,6 +71,7 @@ interface CaptureOptions {
   identity: string;
   enabled: boolean;
   autoResume?: boolean;
+  suppressBlurPause?: () => boolean;
 }
 
 interface Recording {
@@ -259,8 +261,13 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
         await recording.transport.pause(admitted.lease, ++recording.sequence, marker, AbortSignal.timeout(30_000));
         resumable.current = { tabId: recording.tabId, identity: recording.identity };
       }
-      retire(recording, recording.failure ? "error" : "paused", recording.failure);
-      if (!recording.failure) resumeOnFocus();
+      const nextPhase: CapturePhase = recording.failure
+        ? "error"
+        : latest.current.tabId !== recording.tabId
+          ? "idle"
+          : "paused";
+      retire(recording, nextPhase, recording.failure);
+      if (!recording.failure && nextPhase === "paused") resumeOnFocus();
     } catch (failure) {
       fail(recording, failure);
     }
@@ -288,8 +295,8 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
       recording.queueSize++;
       recording.tail = recording.tail.then(async () => {
         if (owned.current !== recording) return;
-        const signal = AbortSignal.any([recording.io.signal, AbortSignal.timeout(55_000)]);
-        const update = await recording.transport.frame(lease, ++recording.sequence, data, signal);
+        const sequence = ++recording.sequence;
+        const update = await withLinkedSignal([recording.io.signal], signal => recording.transport.frame(lease, sequence, data, signal), 55_000);
         if (owned.current === recording && !recording.pauseReason && mounted.current) {
           setProvisional(update.provisional);
           setRevision(value => value + 1);
@@ -328,13 +335,21 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
 
   function eligible() {
     return latest.current.enabled && mounted.current &&
-      (!latest.current.autoResume || (document.visibilityState !== "hidden" && document.hasFocus()));
+      (!latest.current.autoResume || latest.current.suppressBlurPause?.() || (document.visibilityState !== "hidden" && document.hasFocus()));
   }
 
   const resumeOnFocus = useLatestCallback(() => {
     if (latest.current.autoResume && autoPending.current && isSameTab(resumable.current)
       && eligible() && !owned.current && !permission.current) void start(true);
   }, []);
+
+  useEffect(() => {
+    setError(null);
+    setProvisional("");
+    if (!owned.current) {
+      setPhase("idle");
+    }
+  }, [tabId, identity]);
 
   useEffect(() => {
     mounted.current = true;
@@ -348,7 +363,11 @@ export function useLiveTranscriptCapture(options: CaptureOptions) {
       } else resumeOnFocus();
     };
     const pageHide = () => { void pause("hidden"); };
-    const blur = () => { if (latest.current.autoResume) void pause("focusLost"); };
+    const blur = () => {
+      if (latest.current.autoResume && !latest.current.suppressBlurPause?.()) {
+        void pause("focusLost");
+      }
+    };
     window.addEventListener("blur", blur);
     window.addEventListener("focus", resumeOnFocus);
     window.addEventListener("pagehide", pageHide);

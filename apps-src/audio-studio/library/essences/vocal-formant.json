@@ -1,0 +1,44 @@
+{
+  "id": "vocal-formant",
+  "name": "Formant vocal lead",
+  "tags": [
+    "lead",
+    "vocal",
+    "formant"
+  ],
+  "technique": "parallel resonant formants",
+  "knobReferences": ["knob: wam:essence-lab.color", "knob: wam:essence-lab.gain", "knob: wam:essence-lab.mode", "knob: wam:essence-lab.rate"],
+  "formulas": [
+    "y[n] = \u03a3 ((1-r)x[n] + 2r cos(2\u03c0f\u1d62/fs)y\u1d62[n-1] - r\u00b2y\u1d62[n-2])"
+  ],
+  "why": "Resonant bands shape a bandlimited saw into a vowel-like lead.",
+  "params": {
+    "gain": {
+      "min": 0.15,
+      "max": 0.45,
+      "default": 0.3
+    },
+    "color": {
+      "min": 0.2,
+      "max": 0.8,
+      "default": 0.5
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "essence-lab",
+    "state": {
+      "mode": 8,
+      "gain": 0.3,
+      "color": 0.5,
+      "rate": 0.3
+    },
+    "note": 50
+  },
+  "references": [
+    {
+      "source": "Original Audio Studio implementation"
+    }
+  ],
+  "licence": "MIT"
+}

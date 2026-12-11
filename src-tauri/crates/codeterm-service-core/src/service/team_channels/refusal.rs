@@ -48,6 +48,10 @@ impl TeamChannelRefusal {
                 "integrity_failed",
                 format!("The download from {source} failed its integrity check"),
             ),
+            ChannelFailureKind::ToolUnavailable => (
+                "git_unavailable",
+                format!("{source} is a git channel, and git is not installed on this machine"),
+            ),
             ChannelFailureKind::Unusable => ("not_a_channel", failure.cause.clone()),
             ChannelFailureKind::Other => {
                 log::warn!("team channel fetch failed: {}", failure.cause);

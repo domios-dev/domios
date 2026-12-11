@@ -461,14 +461,16 @@ fn restore_persisted_restores_granted_selection_and_refuses_ungranted() {
     let registry = LocalRecordingRegistry::default();
     registry.register("ungranted", declaration(), false);
     assert_eq!(
-        registry.restore_persisted("ungranted", devices("input"), true),
-        Err("local_recording_grant_required")
+        registry.restore_persisted("ungranted", || panic!(
+            "ungranted restore must not load state"
+        )),
+        Err("local_recording_grant_required".into())
     );
 
     registry.register("granted", declaration(), true);
     let initial_gen = registry.status("granted").unwrap().generation;
     let restored = registry
-        .restore_persisted("granted", devices("input"), true)
+        .restore_persisted("granted", || Ok((Some(devices("input")), true)))
         .unwrap();
     assert!(restored.granted);
     assert!(restored.enabled);

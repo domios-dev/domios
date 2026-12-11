@@ -180,13 +180,28 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
     else {
         return Ok(None);
     };
-    let Some(stored) = read_stored_window(
-        provider.as_ref(),
-        tab.cwd.as_deref().unwrap_or_default(),
-        session,
-        before,
-        crate::service::agent_runtime::engine::has_live_bound_session(&tab),
-    )?
+    let store_env = crate::service::agent_runtime::session_store::overlay_for_binding(
+        tab.restorable_launch
+            .session_store
+            .as_ref()
+            .filter(|store| tab.agent_type.as_deref() == Some(store.provider.as_str())),
+    )
+    .or_else(|| {
+        crate::service::agent_runtime::session_store::default_overlay_for_provider(
+            svc,
+            provider.id(),
+        )
+    });
+    let Some(stored) =
+        codeterm_plugin::provider_account::with_store_environment(store_env, || {
+            read_stored_window(
+                provider.as_ref(),
+                tab.cwd.as_deref().unwrap_or_default(),
+                session,
+                before,
+                crate::service::agent_runtime::engine::has_live_bound_session(&tab),
+            )
+        })?
     else {
         return Ok(None);
     };
@@ -277,7 +292,9 @@ fn read_stored_window(
             window.meta.new_offset,
         ),
     };
+    stamp_stored_item_cursors(&mut messages);
     handoff_origin::restore(provider.id(), session, &mut messages);
+    let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
     let projection_us = projecting.elapsed().as_micros();
     Ok(Some(StoredWindow {
         messages,
@@ -289,6 +306,15 @@ fn read_stored_window(
     }))
 }
 
+fn stamp_stored_item_cursors(messages: &mut [ChatMsg]) {
+    for row in messages {
+        if row.source_record.is_none() && row.runtime_source_item_id.is_none() && !row.id.is_empty()
+        {
+            row.runtime_source_item_id = Some(row.id.clone());
+        }
+    }
+}
+
 pub(super) fn archived_messages(
     svc: &ServiceContext,
     archive: &crate::multiplexer::types::ContextEpochArchive,
@@ -298,6 +324,9 @@ pub(super) fn archived_messages(
         .with_provider(&archive.provider, |provider| provider.agent_runtime())
         .flatten()
     {
+        if archive.visit.is_some() && !capability.stored_history {
+            return Err("Recorded runtime visit has no account-scoped stored history".into());
+        }
         if let Some(messages) = crate::service::agent_runtime::engine::retained_transcript(
             &archive.provider,
             &archive.session_id,
@@ -306,6 +335,9 @@ pub(super) fn archived_messages(
         .map_err(|error| StoredHistoryFailure::Unavailable.error(error))?
         {
             return Ok(Some(messages));
+        }
+        if crate::service::agent_runtime::transcript::enabled(&capability) {
+            return Ok(Some(Vec::new()));
         }
     }
     Ok(
@@ -347,6 +379,22 @@ pub(super) fn archived_window(
         )));
     };
     Ok(Some((window.messages, window.start)))
+}
+
+pub(super) fn visit_window(
+    svc: &ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session: &str,
+    before: Option<u64>,
+) -> Result<(Vec<ChatMsg>, u64, u64), String> {
+    let provider = svc
+        .agent_registry
+        .provider_arc(provider_id)
+        .ok_or("Provider is unavailable")?;
+    let window = read_stored_window(provider.as_ref(), cwd, session, before, false)?
+        .ok_or("Provider has no account-scoped stored history")?;
+    Ok((window.messages, window.start, window.end))
 }
 
 pub fn start(

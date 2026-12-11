@@ -10,6 +10,9 @@ use codeterm_plugin::agent_runtime::*;
 use serde_json::Value;
 use std::sync::Arc;
 
+pub(in crate::service) mod image_input;
+use image_input::prepare_image_input;
+
 const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
 
 /// The provider failed the turn before any frame reached the runtime, so holding the send would only repeat it.
@@ -31,6 +34,17 @@ pub fn send(
     send_id: Option<&str>,
 ) -> Result<(), DeliveryError> {
     send_inner(svc, tab, input, send_id, None)
+}
+
+pub(crate) fn await_switch_handoff_evidence(
+    svc: &ServiceContext,
+    tab: &str,
+    send_id: &str,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    crate::async_runtime::block_on(super::turn_requests::await_handoff_evidence(
+        svc, tab, send_id, timeout,
+    ))
 }
 
 pub(super) fn send_selected(
@@ -171,27 +185,10 @@ fn turn_input(text: &str) -> TurnInput {
                     {
                         continue;
                     }
-                    let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-                    let mime_type = if kind == "voice" {
-                        match extension.as_str() {
-                            "mp3" => "audio/mpeg",
-                            "wav" => "audio/wav",
-                            "ogg" | "oga" => "audio/ogg",
-                            "m4a" | "mp4" => "audio/mp4",
-                            "flac" => "audio/flac",
-                            _ => "audio/webm",
-                        }
-                    } else {
-                        match extension.as_str() {
-                            "jpg" | "jpeg" => "image/jpeg",
-                            "gif" => "image/gif",
-                            "webp" => "image/webp",
-                            "bmp" => "image/bmp",
-                            "avif" => "image/avif",
-                            "svg" => "image/svg+xml",
-                            _ => "image/png",
-                        }
-                    };
+                    let mime_type =
+                        crate::service::tab_transport_chat::attachments::attachment_mime_type(
+                            &kind, &path,
+                        );
                     attachments.push(ChatAttachment {
                         id: format!("attachment:{path}"),
                         mime_type: mime_type.into(),
@@ -213,7 +210,7 @@ fn turn_input(text: &str) -> TurnInput {
     }
 }
 
-pub(super) fn runtime_input(
+pub(in crate::service) fn runtime_input(
     classified: &crate::service::messenger::AgentInput,
 ) -> Result<TurnInput, RuntimeFailure> {
     use crate::service::messenger::{AgentInput, InputProvenance};
@@ -261,44 +258,19 @@ fn bound_turn_input(
     runtime_input(classified)
 }
 
-fn prepare_image_input(
-    mut input: TurnInput,
-    local_paths: bool,
-) -> Result<TurnInput, RuntimeFailure> {
-    use base64::Engine;
-    let mut remaining = if local_paths {
-        crate::attachments::CHAT_UPLOAD_CACHE_BYTES
-    } else {
-        MAX_RUNTIME_VALUE_BYTES as u64
-    };
-    for attachment in &mut input.attachments {
-        let is_media = attachment.mime_type.starts_with("image/")
-            || attachment.mime_type.starts_with("audio/");
-        if attachment.data.is_some() || !is_media {
-            continue;
-        }
-        let label = if attachment.mime_type.starts_with("audio/") {
-            "Audio"
-        } else {
-            "Image"
-        };
-        let path = attachment.path.as_deref().ok_or_else(|| {
-            RuntimeFailure::Refused(format!("{label} attachment path is unavailable"))
-        })?;
-        let path = std::path::Path::new(path);
-        let fail = |reason| RuntimeFailure::Refused(format!("{label} was not sent: {reason}"));
-        if local_paths {
-            let size = crate::attachments::validate_complete_file(path, remaining).map_err(fail)?;
-            remaining = remaining.saturating_sub(size);
-        } else {
-            let bytes = crate::attachments::read_complete_file(path, remaining).map_err(fail)?;
-            remaining = remaining.saturating_sub(bytes.len() as u64);
-            attachment.data = Some(base64::prelude::BASE64_STANDARD.encode(bytes));
-        }
+fn submit_operation(
+    context: &RuntimeContext,
+    thread: &str,
+    send_id: &str,
+    input: TurnInput,
+) -> RuntimeOperation {
+    RuntimeOperation::SubmitTurn {
+        thread_id: thread.into(),
+        active_turn_id: context.active_turn_id.clone(),
+        send_id: send_id.into(),
+        input,
+        settings: context.settings.clone(),
     }
-    validate_runtime_size(&input, MAX_RUNTIME_VALUE_BYTES)
-        .map_err(|_| RuntimeFailure::Refused("Images are too large for this agent's inline input limit. Send fewer or smaller images.".into()))?;
-    Ok(input)
 }
 
 pub(crate) async fn submit_loaded(
@@ -308,10 +280,22 @@ pub(crate) async fn submit_loaded(
     send_id: &str,
     mut classified: crate::service::messenger::AgentInput,
 ) -> Result<(), DeliveryError> {
+    super::turn_requests::late::prepare_admission(session);
     let context = session.context.lock().clone();
     let tab = context.tab_id.as_str();
     let input =
         bound_turn_input(&mut classified, &context).map_err(|reason| before_write(tab, reason))?;
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_))
+        && input.attachments.is_empty()
+        && super::compact::matches_command(svc, tab, &input.text)
+    {
+        return Err(DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail: format!(
+                "{REJECTED_BEFORE_WRITE}: Context compaction must use the runtime compact control action"
+            ),
+        });
+    }
     let _update_input =
         svc.admit_update_input(tab)
             .map_err(|detail| DeliveryError::TabBusyRefused {
@@ -360,14 +344,32 @@ pub(crate) async fn submit_loaded(
             .as_ref()
             .and_then(|adapter| adapter.agent_runtime())
             .is_some_and(|capability| capability.local_image_paths);
-        crate::async_runtime::spawn_blocking(move || prepare_image_input(input, local_paths))
-            .await
-            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
-            .and_then(|result| result)
-            .map_err(|reason| DeliveryError::TabBusyRefused {
-                tab: tab.into(),
-                detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
-            })?
+        let svc_clone = svc.clone();
+        let tab_id = tab.to_string();
+        let submit_context = context.clone();
+        let thread = thread.clone();
+        let send_id = pending.send_id.clone();
+        crate::async_runtime::spawn_blocking(move || {
+            let pad_inbox = svc_clone
+                .ensure_agent_pad(&tab_id)
+                .ok()
+                .and_then(|pad| pad.inbox_directory().ok());
+            prepare_image_input(
+                input,
+                local_paths,
+                submit_context,
+                &thread,
+                &send_id,
+                pad_inbox.as_deref(),
+            )
+        })
+        .await
+        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
+        .and_then(|result| result)
+        .map_err(|reason| DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail: format!("{REJECTED_BEFORE_WRITE}: {reason}"),
+        })?
     };
     engine::validate_binding(svc, &session).map_err(|error| before_write(tab, error))?;
     super::capture::validate_if_present(svc, tab, send_id)
@@ -417,13 +419,7 @@ pub(crate) async fn submit_loaded(
     });
     let before_completion = session.completions.lock().sequence();
     let submitted_turn = context.active_turn_id.clone();
-    let operation = RuntimeOperation::SubmitTurn {
-        thread_id: thread.clone(),
-        active_turn_id: context.active_turn_id.clone(),
-        send_id: pending.send_id.clone(),
-        input,
-        settings: context.settings.clone(),
-    };
+    let operation = submit_operation(&context, &thread, &pending.send_id, input);
     let starts = svc.runtime_turn_starts(tab, &context.binding_nonce, context.epoch);
     let before_start = starts.sequence();
     let (result, handed_off) = engine::run_submit(svc, session, process, operation).await;
@@ -452,8 +448,14 @@ pub(crate) async fn submit_loaded(
             send_id,
             turn_id,
         }) if thread_id == thread && send_id == pending.send_id => {
-            let joined_turn = turn_id.clone().filter(|_| joins_turn);
-            if turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref() {
+            let asynchronous_input =
+                joins_turn && super::turn_requests::completes_with_events(session);
+            let joined_turn = turn_id
+                .clone()
+                .filter(|_| joins_turn && !asynchronous_input);
+            if !asynchronous_input
+                && (turn_id.is_none() || turn_id.as_ref() != submitted_turn.as_ref())
+            {
                 svc.arm_runtime_turn_start(
                     session,
                     context.clone(),
@@ -462,7 +464,7 @@ pub(crate) async fn submit_loaded(
                     turn_id.clone(),
                 );
             }
-            if let Some(turn) = turn_id {
+            if let Some(turn) = turn_id.filter(|_| !asynchronous_input) {
                 let mut current = session.context.lock();
                 if current.epoch == context.epoch
                     && session.completions.lock().permits_receipt(
@@ -603,6 +605,7 @@ pub(crate) struct LaunchContext<'a> {
     pub(crate) cron_owner: Option<&'a crate::agent::run_watcher::runtime_runs::CronRunAuthority>,
     pub(crate) require_signed_in: bool,
     pub(crate) regenerable_runtime_prompt: bool,
+    pub(crate) native_system_prompt: Option<&'a str>,
 }
 
 pub fn is_sign_in_required_launch_error(error: &str) -> bool {
@@ -620,10 +623,20 @@ pub(crate) fn launch_with_context(
         cron_owner,
         require_signed_in,
         regenerable_runtime_prompt,
+        native_system_prompt,
     }: LaunchContext<'_>,
 ) -> Result<(), String> {
     use crate::multiplexer::types::RuntimePromptSource;
 
+    let mut config = config;
+    if let Some(prompt) = native_system_prompt {
+        config["systemPrompt"] = Value::String(prompt.into());
+    }
+    if let Some(config) = config.as_object_mut() {
+        for field in ["hostSystemPrompt", "customPrompt", "promptMode"] {
+            config.remove(field);
+        }
+    }
     let prompt_source = config["systemPrompt"]
         .as_str()
         .filter(|_| regenerable_runtime_prompt)
@@ -813,7 +826,17 @@ fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript
                 .with_provider(&provider, |adapter| adapter.agent_runtime())
                 .flatten()?;
             match super::transcript::kept_rows(&provider, &thread, &capability) {
-                Ok(rows) => rows?,
+                Ok(Some(rows)) => rows,
+                Ok(None) => match super::transcript::fallback_rows(&provider, &thread) {
+                    Ok(Some(rows)) => rows,
+                    Ok(None) => return None,
+                    Err(error) => {
+                        log::warn!(
+                            "[chat-attach] tab={tab} fallback transcript unreadable: {error}"
+                        );
+                        return None;
+                    }
+                },
                 Err(error) => {
                     log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
                     return None;

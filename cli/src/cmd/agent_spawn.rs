@@ -67,12 +67,13 @@ fn may_be_worker(role: &RoleName) -> bool {
 const READ_ONLY: &str = "read_only";
 const MUTATING: &str = "mutating";
 
-/// Both supported task-less Worker shapes, named in every refusal that turns a
-/// caller away — an error that only demands `--plan-task` hides the other one.
+/// Supported Worker shapes named in refusals so callers pick the right Team
+/// role instead of dropping `--role`.
 const WORKER_SHAPES: &str = concat!(
     "a Worker that changes source owns a task (--plan-task <task>, or --plan <id> ",
-    "--task-id <task>); a Worker that only verifies owns none and declares ",
-    "--execution-intent read_only, optionally with repeated --authorized-gate <command>"
+    "--task-id <task>); a task-less read-only helper (review, council, research) uses ",
+    "--role reviewer --parent-tab <your tab> or --role worker --execution-intent read_only ",
+    "(optionally with repeated --authorized-gate <command>)"
 );
 
 pub(super) fn validate_spawn_context(ctx: &SpawnContext<'_>) -> Result<(), String> {
@@ -114,7 +115,8 @@ pub(super) fn validate_spawn_context(ctx: &SpawnContext<'_>) -> Result<(), Strin
         if ctx.has_plan {
             return Err(format!(
                 "--role worker with --plan requires a task binding or read-only intent: \
-                 {WORKER_SHAPES}. Omit --role/--plan for a roleless solo agent."
+                 {WORKER_SHAPES}. Do not drop --role into a roleless spawn for a read-only helper; \
+                 solo roleless agents are only for independent non-Team work."
             ));
         }
     }
@@ -254,6 +256,7 @@ pub(super) fn handle(
         tags,
         reason,
         team,
+        no_team,
         execution_intent,
         sandbox,
         authorized_gates,
@@ -606,6 +609,9 @@ pub(super) fn handle(
             }
         }
     }
+    if no_team {
+        body["detach_from_team"] = serde_json::json!(true);
+    }
     if let Some(intent) = execution_intent {
         body["execution_intent"] = serde_json::json!(intent);
         body["provider_reserve_pct"] = serde_json::json!(provider_reserve_pct);
@@ -616,10 +622,13 @@ pub(super) fn handle(
     if non_user_facing {
         body["audience"] = serde_json::json!("automation");
     }
-    // Record the spawner's tab for report-routing fallback.
+    // Record the spawner's tab for report-routing fallback and local Team inheritance.
     if let Some(spawner) = crate::nonempty_env("CODETERM_TAB_ID") {
         if !spawner.is_empty() {
             body["spawned_by_tab_id"] = serde_json::json!(spawner);
+            if cloud.is_none() && body.get("creator_tab_id").is_none() {
+                body["creator_tab_id"] = serde_json::json!(spawner);
+            }
         }
     }
     if let Some(cloud_target) = cloud {

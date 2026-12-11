@@ -92,6 +92,83 @@ pub(super) fn notify_trigger_unavailable(svc: &ServiceContext, job: &Sentinel, r
     }
 }
 
+static MATERIALIZATION_NOTICE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(super) fn notify_materialization_failure(
+    svc: &ServiceContext,
+    job: &Sentinel,
+    step: &str,
+    reason: Option<&codeterm_blueprint_types::blueprint_journal::JournalReason>,
+) {
+    let reason = reason.map(|r| r.as_str()).unwrap_or("unknown");
+    let title = format!("Blueprint {} input failed: {reason}", job.id);
+    let _guard = MATERIALIZATION_NOTICE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if svc
+        .notif
+        .lock()
+        .list(false)
+        .iter()
+        .any(|entry| entry.title == title)
+    {
+        return;
+    }
+    let message = materialization_failure_packet(&job.id, step, reason);
+    let creator_is_agent = svc
+        .mux
+        .read()
+        .get_tab(&job.creator_tab_id)
+        .is_some_and(|tab| tab.agent_type.is_some());
+    if creator_is_agent {
+        if let Err(error) = svc.gateway_deliver(
+            &job.creator_tab_id,
+            MessageEnvelope::codeterm_reminder(format!("blueprint:{}:materialization", job.id)),
+            &message,
+            DeliveryClass::SystemNotice,
+        ) {
+            log::error!(
+                "[blueprint] materialization notice delivery failed: {error}; blueprint={}",
+                job.id
+            );
+        }
+    }
+    svc.create_local_warning_notice(title, Some(message));
+}
+
+pub(super) fn clear_materialization_failures(svc: &ServiceContext, job: &Sentinel, step: &str) {
+    let _guard = MATERIALIZATION_NOTICE_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let prefix = format!("Blueprint {} input failed: ", job.id);
+    let step_prefix = format!(
+        "Blueprint {} step {step} input materialization failed:",
+        job.id
+    );
+    let ids: Vec<String> = svc
+        .notif
+        .lock()
+        .list(false)
+        .iter()
+        .filter(|entry| {
+            entry.title.starts_with(&prefix)
+                && entry
+                    .body
+                    .as_deref()
+                    .is_some_and(|body| body.starts_with(&step_prefix))
+        })
+        .map(|entry| entry.id.clone())
+        .collect();
+    for id in ids {
+        svc.notif.lock().clear(Some(&id));
+        svc.notify_event("notification-cleared", serde_json::json!({"id": id}));
+    }
+}
+
+fn materialization_failure_packet(id: &str, step: &str, reason: &str) -> String {
+    format!("Blueprint {id} step {step} input materialization failed: {reason}. Next step: domios blueprint history {id}")
+}
+
 fn lifecycle_packet(notice: &StopNotice) -> String {
     format!(
         "Blueprint graph '{}' ended. Reason: {}.\nNext step: domios blueprint history {}",

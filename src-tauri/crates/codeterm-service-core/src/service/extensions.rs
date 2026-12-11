@@ -131,6 +131,7 @@ impl ExtensionsBuilder {
         self.insert_late::<crate::service::durable_delivery::DurableDeliveryRuntime>();
         self.insert_late::<crate::service::model_providers::ModelProviderClientState>();
         self.insert_late::<crate::service::cloud_machines::CloudMachinesHandle>();
+        self.insert_late::<crate::service::workspace_apps::app_server::AppHostOrigins>();
     }
 
     pub fn finish(self) -> Extensions {
@@ -188,6 +189,7 @@ fn required() -> Vec<(TypeId, &'static str)> {
         key::<codeterm_plugin::graph_events::SubscriptionTable>(),
         key::<crate::glance::GlanceRegistryHandle>(),
         key::<crate::bubble::BubbleRegistryHandle>(),
+        key::<codeterm_plugin::titlebar_tray::TitlebarTrayRegistryHandle>(),
         key::<crate::repowatch::RepoWatchRegistryHandle>(),
         key::<crate::view_host::ViewRegistryHandle>(),
         key::<Arc<crate::service::tab_transport_chat::TabReopenGuards>>(),
@@ -197,6 +199,9 @@ fn required() -> Vec<(TypeId, &'static str)> {
         key::<codeterm_plugin::local_recording::LocalRecordingRegistryHandle>(),
         key::<codeterm_plugin::tab_menu::TabMenuRegistryHandle>(),
         key::<codeterm_plugin::surfaces::SurfaceRegistryHandle>(),
+        key::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(),
+        key::<codeterm_plugin::specializations::SpecializationRegistryHandle>(),
+        key::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>(),
         key::<Arc<crate::service::surface::SurfaceRuntimeRegistry>>(),
         key::<Arc<crate::service::surface::SurfaceActivityGate>>(),
         key::<ReceiverTargets>(),

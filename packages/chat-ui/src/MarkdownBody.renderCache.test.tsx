@@ -5,6 +5,8 @@ import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import { RichMarkdown } from "./MarkdownBody";
 import { parsedMarkdown } from "./markdownParse";
+import { createProseBlocksState, splitProseBlocks } from "./markdownBlocks";
+import { MessagePartsContext } from "./MessagePartsContext";
 
 function setupDom() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,13 +45,21 @@ async function mount(node: React.ReactElement) {
 test("a remounted transcript renders the same markdown from the render cache", async () => {
   setupDom();
   const text = "# Title\n\nSome **bold** text with `code` and a [link](https://example.com).\n\n- one\n- two";
+  const semanticContent = (host: HTMLElement) => ({
+    text: host.textContent,
+    headings: [...host.querySelectorAll("h1, h2, h3, h4, h5, h6")].map((node) => node.textContent),
+    emphasis: [...host.querySelectorAll("strong, em")].map((node) => node.textContent),
+    code: [...host.querySelectorAll("code")].map((node) => node.textContent),
+    links: [...host.querySelectorAll("a")].map((node) => [node.textContent, node.getAttribute("href")]),
+    listItems: [...host.querySelectorAll("li")].map((node) => node.textContent),
+  });
   const first = await mount(<RichMarkdown text={text} />);
-  const html = first.host.innerHTML;
-  assert.match(html, /<strong>bold<\/strong>/);
+  const firstContent = semanticContent(first.host);
+  assert.deepEqual(firstContent.emphasis, ["bold"]);
   await first.unmount();
 
   const second = await mount(<RichMarkdown text={text} />);
-  assert.equal(second.host.innerHTML, html);
+  assert.deepEqual(semanticContent(second.host), firstContent);
   await second.unmount();
 });
 
@@ -97,4 +107,96 @@ test("rendering never mutates the shared parsed syntax tree", async () => {
   assert.match(view.host.textContent ?? "", /const frozen = true;/);
   assert.equal(view.host.querySelectorAll("td a").length, 1);
   await view.unmount();
+});
+
+test("streamed chunks do not re-render completed blocks even with changing source and inline planLinks", async () => {
+  setupDom();
+  const prefix = [
+    "# Overview",
+    "",
+    "Completed intro paragraph.",
+    "",
+    "```tsx",
+    "export function Card<T>({ items }: Props<T>) {",
+    "  return <div className=\"card\">{items.length}</div>;",
+    "}",
+    "```",
+    "",
+    "- First completed item",
+    "- Second completed item",
+    "",
+    "",
+  ].join("\n");
+
+  const rendersByPart = new Map<string, number>();
+  const selected = (id: string) => {
+    rendersByPart.set(id, (rendersByPart.get(id) ?? 0) + 1);
+    return false;
+  };
+  const onOpenPlan = () => {};
+  const resolvePlanRef = () => undefined;
+
+  const initial = `${prefix}Streaming tail start`;
+  const view = await mount(
+    <MessagePartsContext.Provider value={{ id: "msg-1", source: initial, selecting: true, selected }}>
+      <RichMarkdown text={initial} streaming sourceIdentity="msg-1" planLinks={{ onOpenPlan, resolvePlanRef }} />
+    </MessagePartsContext.Provider>,
+  );
+
+  const completedIds = [...rendersByPart.keys()].slice(0, -1);
+  assert.ok(completedIds.length >= 3, `expected >= 3 completed blocks, got ${completedIds.length}`);
+  const baselineCounts = new Map(completedIds.map((id) => [id, rendersByPart.get(id)!]));
+
+  let current = initial;
+  for (let i = 0; i < 12; i++) {
+    current += ` chunk-${i}`;
+    await view.render(
+      <MessagePartsContext.Provider value={{ id: "msg-1", source: current, selecting: true, selected }}>
+        <RichMarkdown text={current} streaming sourceIdentity="msg-1" planLinks={{ onOpenPlan, resolvePlanRef }} />
+      </MessagePartsContext.Provider>,
+    );
+  }
+
+  for (const id of completedIds) {
+    assert.equal(rendersByPart.get(id), baselineCounts.get(id), `completed block ${id} re-rendered during streaming`);
+  }
+  const tailId = [...rendersByPart.keys()].at(-1)!;
+  assert.ok((rendersByPart.get(tailId) ?? 0) >= 13, "active tail block should render each streamed chunk");
+  assert.match(view.host.textContent ?? "", /chunk-11/);
+  await view.unmount();
+});
+
+test("splitProseBlocks preserves block splitting with JSX/generic code fences and falls back for ref defs", () => {
+  const jsxDoc = [
+    "Intro paragraph.",
+    "",
+    "```tsx",
+    "const x: Array<Foo> = [];",
+    "return <section><span>hi</span></section>;",
+    "```",
+    "",
+    "Trailing paragraph.",
+  ].join("\n");
+  const state = createProseBlocksState();
+  const blocks = splitProseBlocks({
+    renderedText: jsxDoc,
+    hasEdits: false,
+    sourceOffset: 0,
+    partIdPrefix: null,
+    fences: [],
+    state,
+  });
+  assert.ok(blocks && blocks.length === 3, "code fence tags must not disable block splitting");
+  assert.equal(blocks[1].hasRawHtml, false, "fenced JSX is code, not raw HTML");
+
+  const refDoc = `${jsxDoc}\n\nSee [docs][ref].\n\n[ref]: https://example.com\n`;
+  const refBlocks = splitProseBlocks({
+    renderedText: refDoc,
+    hasEdits: false,
+    sourceOffset: 0,
+    partIdPrefix: null,
+    fences: [],
+    state,
+  });
+  assert.equal(refBlocks, null, "reference definitions must fall back to whole-document rendering");
 });

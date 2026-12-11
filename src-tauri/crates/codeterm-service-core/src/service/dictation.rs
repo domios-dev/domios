@@ -32,6 +32,7 @@ const IDLE: Duration = Duration::from_secs(45);
 // A stalled composer can still hold three minutes of audio in its worklet pipe.
 const COMPOSER_IDLE: Duration = Duration::from_secs(240);
 const EXCHANGE: Duration = Duration::from_secs(18);
+const MAX_TARGET_SEGMENT_LEN: usize = 256;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -196,6 +197,63 @@ impl Recording {
     }
 }
 
+enum TargetAuthority {
+    Local {
+        tab_id: String,
+        identity: TabIdentity,
+    },
+    Remote,
+}
+
+fn valid_remote_segment(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_TARGET_SEGMENT_LEN
+        && !value
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace() || matches!(ch, '/' | '?' | '&' | '#'))
+}
+
+fn parse_mesh_tab_id(value: &str) -> Option<(&str, &str)> {
+    let rest = value.strip_prefix("mesh:")?;
+    let (peer_id, tab_id) = rest.split_once('/')?;
+    (valid_remote_segment(peer_id) && valid_remote_segment(tab_id)).then_some((peer_id, tab_id))
+}
+
+impl TargetAuthority {
+    fn resolve(svc: &ServiceContext, request: &DictationStart) -> Result<Self, String> {
+        if let Some(peer_id) = request.remote_peer_id.as_deref() {
+            if !valid_remote_segment(peer_id) {
+                return Err("Invalid remote dictation target.".into());
+            }
+            let valid_tab = if request.tab_id.starts_with("mesh:") {
+                parse_mesh_tab_id(&request.tab_id)
+                    .is_some_and(|(parsed_peer, _)| parsed_peer == peer_id)
+            } else {
+                valid_remote_segment(&request.tab_id)
+            };
+            return if valid_tab {
+                Ok(Self::Remote)
+            } else {
+                Err("Invalid remote dictation target.".into())
+            };
+        }
+        if request.tab_id.starts_with("mesh:") {
+            return if parse_mesh_tab_id(&request.tab_id).is_some() {
+                Ok(Self::Remote)
+            } else {
+                Err("Invalid remote dictation target.".into())
+            };
+        }
+        let Some(identity) = TabIdentity::read(svc, &request.tab_id) else {
+            return Err("The dictation composer is no longer open.".into());
+        };
+        Ok(Self::Local {
+            tab_id: request.tab_id.clone(),
+            identity,
+        })
+    }
+}
+
 impl ServiceContext {
     pub async fn start_dictation(
         self: &Arc<Self>,
@@ -203,8 +261,9 @@ impl ServiceContext {
         request: DictationStart,
     ) -> DictationStartResult {
         let unavailable = |reason: String| DictationStartResult::Unavailable { reason };
-        let Some(tab) = TabIdentity::read(self, &request.tab_id) else {
-            return unavailable("The dictation composer is no longer open.".into());
+        let target = match TargetAuthority::resolve(self, &request) {
+            Ok(target) => target,
+            Err(reason) => return unavailable(reason),
         };
         let mut claim = match self
             .ext::<DictationSessions>()
@@ -223,8 +282,7 @@ impl ServiceContext {
         let authority = Authority {
             svc: Arc::downgrade(self),
             registry,
-            tab,
-            tab_id: request.tab_id,
+            target,
             plugin: backend.id().to_owned(),
             registration,
         };
@@ -287,8 +345,7 @@ fn select_backend(
 struct Authority {
     svc: Weak<ServiceContext>,
     registry: Arc<TranscribeRegistry>,
-    tab: TabIdentity,
-    tab_id: String,
+    target: TargetAuthority,
     plugin: String,
     registration: String,
 }
@@ -296,8 +353,11 @@ struct Authority {
 impl Authority {
     fn current(&self) -> bool {
         self.registry.registration_id(&self.plugin).as_ref() == Some(&self.registration)
-            && self.svc.upgrade().is_some_and(|svc| {
-                TabIdentity::read(&svc, &self.tab_id).as_ref() == Some(&self.tab)
+            && self.svc.upgrade().is_some_and(|svc| match &self.target {
+                TargetAuthority::Local { tab_id, identity } => {
+                    TabIdentity::read(&svc, tab_id).as_ref() == Some(identity)
+                }
+                TargetAuthority::Remote => true,
             })
     }
 }

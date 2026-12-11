@@ -10,6 +10,8 @@ export interface TextPromptDialogProps {
   placeholder?: string;
   initialValue?: string;
   confirmLabel?: string;
+  submitting?: boolean;
+  submitError?: string | null;
   validate?(value: string): string | null;
   onSubmit(value: string): void;
   onCancel(): void;
@@ -22,6 +24,8 @@ export function TextPromptDialog({
   placeholder,
   initialValue = "",
   confirmLabel = "OK",
+  submitting = false,
+  submitError,
   validate,
   onSubmit,
   onCancel,
@@ -34,7 +38,7 @@ export function TextPromptDialog({
   const errorId = useId();
   const trimmed = value.trim();
   const error = trimmed ? validate?.(trimmed) ?? null : null;
-  const canSubmit = trimmed.length > 0 && error === null;
+  const canSubmit = trimmed.length > 0 && error === null && !submitting;
 
   useEffect(() => {
     input.current?.focus();
@@ -67,9 +71,10 @@ export function TextPromptDialog({
           />
         </label>
         {error && <p id={errorId} role="alert" className="text-xs text-[var(--ct-red)]">{error}</p>}
+        {submitError && <p role="alert" className="text-xs text-[var(--ct-red)]">{submitError}</p>}
         <div className="flex justify-end gap-2">
           <Button size="sm" onClick={onCancel}>Cancel</Button>
-          <Button size="sm" variant="primary" type="submit" disabled={!canSubmit}>{confirmLabel}</Button>
+          <Button size="sm" variant="primary" type="submit" disabled={!canSubmit} loading={submitting}>{confirmLabel}</Button>
         </div>
       </FormDialog>
   );

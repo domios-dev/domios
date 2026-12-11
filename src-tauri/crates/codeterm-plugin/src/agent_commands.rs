@@ -27,6 +27,11 @@ pub trait AgentCommandProvider: Send + Sync {
         None
     }
 
+    /// Whether a declared verb is marked read-only in the plugin manifest.
+    fn is_read_only_verb(&self, _verb: &str) -> bool {
+        false
+    }
+
     /// Route one agent command to the plugin and report whether its catalogue changed.
     fn on_agent_command(
         &self,

@@ -1,0 +1,106 @@
+{
+  "id": "composition-voice-leading",
+  "name": "Connected voice leading",
+  "tags": [
+    "composition",
+    "genre-general",
+    "voice",
+    "leading"
+  ],
+  "technique": "native score with expression curves",
+  "knobReferences": [
+    "knob: native:subtractive.amp.gain",
+    "knob: native:subtractive.amp.env",
+    "knob: native:subtractive.osc1.wave",
+    "knob: lane.pitch"
+  ],
+  "formulas": [
+    "2*smoothstep(0.6,1,phase)",
+    "-1*smoothstep(0.6,1,phase)"
+  ],
+  "why": "Pitch proximity can help listeners follow separate strands; a leap or crossing can be more expressive when a passage calls for it.",
+  "genreExamples": [
+    "Orchestral: connect held string parts.",
+    "Jazz: compare adjacent keyboard voicings.",
+    "Pop: move backing-vocal parts by nearby notes."
+  ],
+  "params": {
+    "amp.gain": {
+      "min": -24,
+      "max": -12,
+      "default": -18,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -18,
+      "amp.env": {
+        "a": 0.01,
+        "d": 0.1,
+        "s": 0.75,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "osc1.wave": "sine"
+    },
+    "composition": {
+      "bpm": 120,
+      "beats": 4,
+      "root": 60,
+      "notes": [
+        {
+          "pitch": 60,
+          "startBeat": 0,
+          "durBeats": 2,
+          "velocity": 0.6,
+          "pitchExpression": "2*smoothstep(0.6,1,phase)"
+        },
+        {
+          "pitch": 64,
+          "startBeat": 0,
+          "durBeats": 2,
+          "velocity": 0.6,
+          "pitchExpression": "-1*smoothstep(0.6,1,phase)"
+        },
+        {
+          "pitch": 67,
+          "startBeat": 0,
+          "durBeats": 2,
+          "velocity": 0.6
+        },
+        {
+          "pitch": 62,
+          "startBeat": 2,
+          "durBeats": 2,
+          "velocity": 0.6
+        },
+        {
+          "pitch": 63,
+          "startBeat": 2,
+          "durBeats": 2,
+          "velocity": 0.6
+        },
+        {
+          "pitch": 67,
+          "startBeat": 2,
+          "durBeats": 2,
+          "velocity": 0.6
+        }
+      ],
+      "automation": []
+    }
+  },
+  "references": [
+    {
+      "source": "library/knowledge/research/voice-leading-huron.md"
+    },
+    {
+      "source": "library/knowledge/owner-taste.md",
+      "note": "Track-specific feedback, not a general rule."
+    }
+  ],
+  "licence": "MIT"
+}

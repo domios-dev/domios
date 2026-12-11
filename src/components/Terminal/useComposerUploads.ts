@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { signalFrontendUploads } from "../../lib/frontendUpdate/appState";
-import { createComposerUploads, type ComposerUpload } from "./composerUploadModel";
+import { createComposerUploads, interruptedUploads, type ComposerUpload } from "./composerUploadModel";
 import { storeBlob } from "./voice/audio";
 
 export function useComposerUploads(deps: Omit<Parameters<typeof createComposerUploads>[0], "store" | "publish">) {
@@ -24,9 +24,13 @@ export function useComposerUploads(deps: Omit<Parameters<typeof createComposerUp
     controllerRef.current = null;
     signalFrontendUploads(owner, 0);
   }, [owner]);
+  const interrupted = interruptedUploads(deps.registry(), uploads);
   return {
-    uploads,
-    take: (ids: number[]) => controller().take(ids),
+    uploads: interrupted.length ? [...uploads, ...interrupted] : uploads,
+    take: (ids: number[]) => [
+      ...controller().take(ids),
+      ...interrupted.filter((upload) => ids.includes(upload.id)).map((upload) => ({ upload, result: Promise.resolve(null) })),
+    ],
     add: (blob: Blob, name: string) => controller().add(blob, name),
     addFiles: async (files: Iterable<File>) => { await Promise.all(Array.from(files, (file) => controller().add(file, file.name || "file.bin"))); },
     retry: (id: number) => controller().retry(id),

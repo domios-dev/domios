@@ -10,6 +10,7 @@ pub(super) struct RuntimeAdmission {
     pub(super) question: Option<runtime_questions::QuestionResolution>,
     pub(super) capture_required: bool,
     pub(super) observer: Option<DeliveryWriteObserver>,
+    pub(super) deferred_image_prep: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

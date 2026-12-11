@@ -1,0 +1,6 @@
+{
+  "RELEASE_MACOS_ARM64_RUNNER": ["self-hosted", "macOS", "ARM64", "codeterm-builder", "host-eight"],
+  "RELEASE_MACOS_X64_RUNNER": ["self-hosted", "macOS", "ARM64", "codeterm-builder", "host-air"],
+  "RELEASE_WINDOWS_X64_RUNNER": ["self-hosted", "Windows", "host-rog", "windows-x64-build"],
+  "RELEASE_WINDOWS_ARM64_COMPILE_RUNNER": ["self-hosted", "Windows", "host-rog", "windows-arm64-build"]
+}

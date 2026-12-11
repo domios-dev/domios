@@ -27,6 +27,8 @@ fn cron_completion_tool_reply_keeps_run_open_until_final_record_is_appended() {
         tab.agent_session_id = Some("own-session".into());
         tab.session_binding_nonce = Some("own-nonce".into());
         tab.reported_session_binding_nonce = Some("own-nonce".into());
+        tab.role_profile = Some("curator".into());
+        tab.team_id = Some("fixture-team".into());
     }
     let fixture = crate::test_fixture::ServiceFixture::new(mux);
     let path = fixture
@@ -128,6 +130,7 @@ fn cron_completion_tool_reply_keeps_run_open_until_final_record_is_appended() {
         fixture.temp.path().display().to_string(),
         Default::default(),
     );
+    plan.team_id = Some("fixture-team".into());
     plan.control_loop.running = Some(CuratorRun {
         number: 1,
         started_at: 1,

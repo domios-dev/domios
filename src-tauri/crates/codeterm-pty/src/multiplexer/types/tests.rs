@@ -63,6 +63,35 @@ fn provider_handoff_reference_survives_tab_persistence() {
         "previous-session",
         ContextEpochTransport::ChatBackend,
     );
+    tab.context_epoch_archives[0].visit = Some(ProviderSessionVisit {
+        id: "visit-one".into(),
+        tab_id: "handoff-tab".into(),
+        account_id: Some("account".into()),
+        account_namespace: Some("namespace".into()),
+        launch_profile: Some("profile".into()),
+        model: Some("model".into()),
+        session_name: None,
+        last_used_ms: 123,
+        start_after: None,
+        end_at: Some(codeterm_types::agent::delivery::SourceRecord::Structured {
+            thread_id: "previous-session".into(),
+            item_id: "item".into(),
+        }),
+        end_offset: Some(100),
+        start_digest: None,
+        end_digest: None,
+        source_identity: Some("identity".into()),
+    });
+    let mut visit = tab.context_epoch_archives[0].visit.clone().unwrap();
+    visit.id = "visit-two".into();
+    tab.archive_provider_visit(
+        "previous-provider",
+        "C:/previous-workspace",
+        "previous-session",
+        ContextEpochTransport::ChatBackend,
+        visit,
+    );
+    assert_eq!(tab.context_epoch_archives.len(), 2);
 
     let serialized = serde_json::to_value(&tab).unwrap();
     let archive = &serialized["context_epoch_archives"][0];
@@ -197,10 +226,13 @@ fn tab_with(id: &str, backing: TabBacking) -> Tab {
         spawned_by_tab_id: None,
         neighbor_authority: None,
         ownership: None,
+        remote_origin_peer_id: None,
         title_level: TitleLevel::Default,
         chat_view: false,
         pending_prompt: None,
         pending_prompt_kind: None,
+        pending_prompt_text_entry: false,
+        pending_prompt_link: None,
         agent_state: None,
         turn_resume: None,
         auto_approve: false,
@@ -210,6 +242,7 @@ fn tab_with(id: &str, backing: TabBacking) -> Tab {
         connected_services: vec![],
         agent_set_at: None,
         exit_suspected_at: None,
+        lost_turn: None,
         agent_booting: false,
         hidden: false,
         audience: Default::default(),

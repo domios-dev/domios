@@ -847,6 +847,9 @@ fn locked_tab_refuses_restart_switch_runtime_and_shared_launch_before_side_effec
                 provider: "opaque-provider".into(),
                 model: None,
                 launch_profile: None,
+                resume_session_id: None,
+                expect_latest: false,
+                expected_source: None,
                 reasoning_effort: None,
                 force: true,
             },
@@ -1042,4 +1045,50 @@ fn provider_switch_profile_runtime_validates_resolves_and_persists_launch_profil
         tab.restorable_launch.resolved_reasoning_effort.as_deref(),
         Some("high")
     );
+}
+
+#[test]
+fn chat_restart_refuses_fresh_and_a_removed_backend_without_pty_or_session_mutation() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: "legacy-fixture".into(),
+        session_id: "own-session".into(),
+    };
+    tab.agent_type = Some("legacy-fixture".into());
+    tab.agent_session_id = Some("own-session".into());
+    tab.session_binding_nonce = Some("own-nonce".into());
+    tab.pty_id = None;
+    let fixture = ServiceFixture::new(mux);
+    for fresh in [false, true] {
+        let result = fixture.service.agent_restart_observed_with_options(
+            &tab_id,
+            RestartOptions {
+                return_on_admission: true,
+                retry_refused_start: true,
+                fresh,
+                force: true,
+                ..Default::default()
+            },
+        );
+        let expected = if fresh {
+            "cannot start fresh"
+        } else {
+            "chat_backend_plugin_removed"
+        };
+        assert!(
+            matches!(result, Err(RestartAttemptError::Request(AgentRestartError::BadRequest(ref message)))
+            if message.contains(expected)),
+            "{result:?}"
+        );
+    }
+    let mux = fixture.service.mux.read();
+    let tab = mux.get_tab(&tab_id).unwrap();
+    assert!(
+        matches!(&tab.backing, TabBacking::ChatBackend { plugin_id, session_id }
+        if plugin_id == "legacy-fixture" && session_id == "own-session")
+    );
+    assert_eq!(tab.agent_session_id.as_deref(), Some("own-session"));
+    assert_eq!(tab.session_binding_nonce.as_deref(), Some("own-nonce"));
+    assert!(tab.pty_id.is_none());
 }

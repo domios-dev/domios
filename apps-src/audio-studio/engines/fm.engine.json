@@ -1,0 +1,72 @@
+{
+  "kind": "fm",
+  "title": "FM",
+  "builtIn": true,
+  "params": [
+    { "path": "amp.gain", "type": "number", "min": -60, "max": 12, "unit": "dB", "default": -6, "key": true, "doc": "Output gain" },
+    { "path": "amp.env", "type": "envelope", "default": { "a": 0.005, "d": 0.2, "s": 0.7, "r": 0.3, "curve": "exp" }, "key": true, "doc": "Amplitude envelope" },
+    { "path": "amp.velocity", "type": "number", "min": 0, "max": 1, "default": 0.8, "doc": "Velocity sensitivity" },
+    { "path": "pitch.tune", "type": "number", "min": -1200, "max": 1200, "unit": "c", "default": 0, "doc": "Fine tuning in cents" },
+    { "path": "pitch.glide", "type": "number", "min": 0, "max": 2, "unit": "s", "default": 0, "doc": "Portamento glide time" },
+    { "path": "voices", "type": "integer", "min": 1, "max": 32, "default": 8, "doc": "Maximum polyphony" },
+    { "path": "filter.type", "type": "enum", "values": ["off", "lowpass", "highpass", "bandpass", "notch"], "default": "off", "key": true, "doc": "Filter mode" },
+    { "path": "filter.cutoff", "type": "number", "min": 20, "max": 20000, "unit": "Hz", "default": 20000, "key": true, "doc": "Filter cutoff frequency" },
+    { "path": "filter.q", "type": "number", "min": 0.1, "max": 20, "default": 0.7, "doc": "Filter resonance Q" },
+    { "path": "filter.env", "type": "envelope", "default": { "a": 0, "d": 0, "s": 1, "r": 0, "curve": "exp" }, "doc": "Filter cutoff envelope" },
+    { "path": "filter.env_amount", "type": "number", "min": -96, "max": 96, "unit": "st", "default": 0, "doc": "Filter envelope depth in semitones" },
+    { "path": "filter.keytrack", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Filter cutoff keyboard tracking" },
+    { "path": "noise.level", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Noise generator mix level" },
+    { "path": "noise.color", "type": "enum", "values": ["white", "pink", "brown"], "default": "white", "doc": "Noise spectral color" },
+    { "path": "noise.band", "type": "range", "min": 20, "max": 20000, "unit": "Hz", "default": { "lo": 20, "hi": 20000 }, "doc": "Noise passband frequency range" },
+    { "path": "noise.env", "type": "envelope", "default": { "a": 0.005, "d": 0.2, "s": 0.7, "r": 0.3, "curve": "exp" }, "doc": "Noise amplitude envelope (follows amp.env by default)" },
+    { "path": "lfo.target", "type": "enum", "values": ["off", "pitch", "cutoff", "amp"], "default": "off", "doc": "LFO modulation target" },
+    { "path": "lfo.rate", "type": "number", "min": 0.01, "max": 40, "unit": "Hz", "default": 5, "doc": "LFO rate" },
+    { "path": "lfo.depth", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "LFO modulation depth" },
+    { "path": "fm.algorithm", "type": "enum", "default": "2>1", "key": true, "doc": "FM routing string (m>c edges; non-modulators are carriers)" },
+    { "path": "op1.ratio", "type": "number", "min": 0.01, "max": 32, "default": 1, "key": true, "doc": "Operator 1 frequency ratio" },
+    { "path": "op1.level", "type": "number", "min": 0, "max": 1, "default": 1, "key": true, "doc": "Operator 1 output level" },
+    { "path": "op1.env", "type": "envelope", "default": { "a": 0.005, "d": 0.3, "s": 0.7, "r": 0.3, "curve": "exp" }, "doc": "Operator 1 envelope" },
+    { "path": "op1.feedback", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Operator 1 self-feedback" },
+    { "path": "op2.ratio", "type": "number", "min": 0.01, "max": 32, "default": 2, "key": true, "doc": "Operator 2 frequency ratio" },
+    { "path": "op2.level", "type": "number", "min": 0, "max": 1, "default": 0.4, "key": true, "doc": "Operator 2 output level" },
+    { "path": "op2.env", "type": "envelope", "default": { "a": 0.005, "d": 0.3, "s": 0.5, "r": 0.3, "curve": "exp" }, "doc": "Operator 2 envelope" },
+    { "path": "op2.feedback", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Operator 2 self-feedback" },
+    { "path": "op3.ratio", "type": "number", "min": 0.01, "max": 32, "default": 3, "doc": "Operator 3 frequency ratio" },
+    { "path": "op3.level", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Operator 3 output level" },
+    { "path": "op3.env", "type": "envelope", "default": { "a": 0.005, "d": 0.3, "s": 0.5, "r": 0.3, "curve": "exp" }, "doc": "Operator 3 envelope" },
+    { "path": "op3.feedback", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Operator 3 self-feedback" },
+    { "path": "op4.ratio", "type": "number", "min": 0.01, "max": 32, "default": 4, "doc": "Operator 4 frequency ratio" },
+    { "path": "op4.level", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Operator 4 output level" },
+    { "path": "op4.env", "type": "envelope", "default": { "a": 0.005, "d": 0.3, "s": 0.5, "r": 0.3, "curve": "exp" }, "doc": "Operator 4 envelope" },
+    { "path": "op4.feedback", "type": "number", "min": 0, "max": 1, "default": 0, "doc": "Operator 4 self-feedback" }
+  ],
+  "graph": {
+    "nodes": [
+      { "id": "lfo1", "type": "lfo", "params": { "target": "lfo.target", "rate": "lfo.rate", "depth": "lfo.depth" } },
+      { "id": "ampEnv", "type": "env.adsr", "params": { "env": "amp.env" } },
+      { "id": "filtEnv", "type": "env.adsr", "params": { "env": "filter.env" } },
+      { "id": "noiseEnv", "type": "env.adsr", "params": { "env": "noise.env" } },
+      {
+        "id": "fm1",
+        "type": "fm.operator",
+        "params": {
+          "algorithm": "fm.algorithm",
+          "tune": "pitch.tune",
+          "operators": [
+            { "ratio": "op1.ratio", "level": "op1.level", "env": "op1.env", "feedback": "op1.feedback" },
+            { "ratio": "op2.ratio", "level": "op2.level", "env": "op2.env", "feedback": "op2.feedback" },
+            { "ratio": "op3.ratio", "level": "op3.level", "env": "op3.env", "feedback": "op3.feedback" },
+            { "ratio": "op4.ratio", "level": "op4.level", "env": "op4.env", "feedback": "op4.feedback" }
+          ]
+        },
+        "inputs": { "pitchMod": "lfo1:pitch" }
+      },
+      { "id": "nse", "type": "noise", "params": { "level": "noise.level", "color": "noise.color", "band": "noise.band" }, "inputs": { "env": "noiseEnv" } },
+      { "id": "srcMix", "type": "mix", "inputs": { "in": ["fm1", "nse"] } },
+      { "id": "flt", "type": "filter.svf", "params": { "type": "filter.type", "cutoff": "filter.cutoff", "q": "filter.q", "envAmount": "filter.env_amount", "keytrack": "filter.keytrack" }, "inputs": { "in": "srcMix", "env": "filtEnv", "lfo": "lfo1:cutoff" } },
+      { "id": "out", "type": "vca", "params": { "gain": "amp.gain", "velocity": "amp.velocity" }, "inputs": { "in": "flt", "env": "ampEnv", "lfo": "lfo1:amp" } }
+    ],
+    "output": "out",
+    "doneWhen": ["ampEnv"]
+  }
+}

@@ -2,6 +2,14 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn native_compaction_operation_claims_survive_uncertainty_until_the_epoch_changes() {
+    let mut state = CompactionState::default();
+    assert!(state.claim_request(1, "operation").is_ok());
+    assert!(state.claim_request(1, "operation").is_err());
+    assert!(state.claim_request(2, "operation").is_ok());
+}
+
+#[test]
 fn crash_diagnostic_compaction_evidence_is_scoped_to_its_epoch() {
     let mut state = CompactionState::default();
     assert!(!state.observed(1));

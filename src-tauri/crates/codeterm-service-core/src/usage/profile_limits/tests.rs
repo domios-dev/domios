@@ -189,71 +189,26 @@ fn a_tab_read_names_why_the_balance_could_not_be_read() {
     assert!(seen.lock().is_empty(), "no key means no request");
 }
 
-/// Seeds a registry-installed Gemini owner profile in an isolated temp data dir for one test,
-/// exercising `registryDefaults.gemini` now that `gemini-cli` is no longer bundled in `plugin.json`.
-struct RegisteredGeminiProfile {
-    previous_data_dir: Option<std::ffi::OsString>,
-    _temp_dir: tempfile::TempDir,
-}
-
-impl RegisteredGeminiProfile {
-    fn install() -> Self {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let previous_data_dir = std::env::var_os("CODETERM_DATA_DIR");
-        std::env::set_var("CODETERM_DATA_DIR", temp_dir.path());
-        let entry = profile(json!({
-            "binary": "npx",
-            "args": ["@google/gemini-cli@0.67.0", "--acp"],
-            "install": {
-                "package": "@google/gemini-cli@0.67.0",
-                "registry": "https://registry.npmjs.org"
-            },
-            "ownerConfigured": true,
-            "registryId": "gemini"
-        }));
-        codeterm_plugin::agent_runtime::owner_profiles::update("acp", |profiles| {
-            profiles.insert("gemini-cli".into(), entry);
-            Ok(())
-        })
-        .unwrap();
-        Self {
-            previous_data_dir,
-            _temp_dir: temp_dir,
-        }
-    }
-}
-
-impl Drop for RegisteredGeminiProfile {
-    fn drop(&mut self) {
-        match &self.previous_data_dir {
-            Some(prev) => std::env::set_var("CODETERM_DATA_DIR", prev),
-            None => std::env::remove_var("CODETERM_DATA_DIR"),
-        }
-    }
-}
-
 #[test]
 fn a_tab_on_a_quota_profile_reports_the_quota_through_the_tab_read() {
-    let _serial = SHARED_FETCH_PORT.lock();
-    let _gemini = RegisteredGeminiProfile::install();
     let acp = shipped_acp(None);
     let raw = json!({"provider":"forged","account_id":"forged","captured_at_ms":7,"billing_mode":"subscription","limits_reported":true,
         "session_pct":null,"session_resets_at_ms":null,"weekly_pct":null,"weekly_resets_at_ms":null,"raw_text":"",
         "usage_details":{"quota":{"title":"Fixture quota","limits":[{"label":"fixture-pro","used_percent":25,"resets_at":null}]}}})
     .to_string();
-    acp.store(&decode("acp", "gemini-cli", &raw).unwrap());
+    acp.store(&decode("acp", "antigravity", &raw).unwrap());
 
-    let wire = tab_read(&acp, acp.tab_on("gemini-cli"));
+    let wire = tab_read(&acp, acp.tab_on("antigravity"));
 
     assert_eq!(wire["limits_reported"], true);
-    assert_eq!(wire["account_id"], "profile:gemini-cli");
+    assert_eq!(wire["account_id"], "profile:antigravity");
     assert_eq!(
         wire["usage_details"]["quota"]["limits"][0]["label"],
         "fixture-pro"
     );
     assert_eq!(
         wire["limits_source"],
-        json!({"kind":"quota","provider":"acp","account_id":"profile:gemini-cli"})
+        json!({"kind":"quota","provider":"acp","account_id":"profile:antigravity"})
     );
 }
 
@@ -423,104 +378,12 @@ fn balance_readings_are_keyed_by_profile_and_never_retain_raw_payloads() {
     assert!(decode("fixture", "deep-1", &"x".repeat(64 * 1024 + 1)).is_err());
 }
 
-/// Points the shipped Gemini credential declarations at a fixture home for one test.
-struct GeminiHome(tempfile::TempDir);
-
-impl GeminiHome {
-    fn new() -> Self {
-        let home = tempfile::tempdir().unwrap();
-        std::fs::create_dir(home.path().join(".gemini")).unwrap();
-        std::env::set_var("GEMINI_CLI_HOME", home.path());
-        Self(home)
-    }
-
-    fn write(&self, name: &str, value: serde_json::Value) {
-        std::fs::write(self.0.path().join(".gemini").join(name), value.to_string()).unwrap();
-    }
-}
-
-impl Drop for GeminiHome {
-    fn drop(&mut self) {
-        std::env::remove_var("GEMINI_CLI_HOME");
-    }
-}
-
 #[test]
-fn the_shipped_plugin_reads_gemini_quota_only_for_a_google_sign_in_with_a_host_filled_token() {
-    use codeterm_plugin::js_runtime::fetch_test_port::{install, FetchReply};
-    const FIXTURE_TOKEN: &str = "fixture-google-token";
-    let _serial = SHARED_FETCH_PORT.lock();
-    let _gemini = RegisteredGeminiProfile::install();
-    let home = GeminiHome::new();
-    let expiry = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
-        + 3_600_000;
-    home.write(
-        "settings.json",
-        json!({"security":{"auth":{"selectedType":"oauth-personal"}}}),
-    );
-    home.write(
-        "oauth_creds.json",
-        json!({"access_token":FIXTURE_TOKEN,"expiry_date":expiry}),
-    );
-    let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
-    let recorded = seen.clone();
-    let _port = install("cloudcode-pa.googleapis.com", move |request| {
-        recorded.lock().push((
-            request.url.clone(),
-            request.headers.get("authorization").cloned(),
-        ));
-        let body = if request.url.ends_with(":loadCodeAssist") {
-            json!({"cloudaicompanionProject":"opaque-project"})
-        } else {
-            json!({"buckets":[{"modelId":"fixture-pro","remainingFraction":0.75}]})
-        };
-        FetchReply {
-            status: 200,
-            body: body.to_string(),
-        }
-    });
-    let acp = shipped_acp(None);
-
-    let snapshot = match read(&acp.fixture.service, "acp", "gemini-cli") {
-        Ok(snapshot) => snapshot,
-        Err((_, reason)) => panic!("quota read failed: {reason}"),
-    };
-
-    assert_eq!(snapshot.account_id.as_deref(), Some("profile:gemini-cli"));
-    let details = snapshot.usage_details.unwrap();
-    assert_eq!(details["quota"]["limits"][0]["label"], "fixture-pro");
-    assert_eq!(details["quota"]["limits"][0]["used_percent"], 25);
-    let stored = details.to_string();
-    assert!(!stored.contains(FIXTURE_TOKEN), "{stored}");
-    assert!(!stored.contains("opaque-project"), "{stored}");
-    let bearer = Some(format!("Bearer {FIXTURE_TOKEN}"));
-    assert_eq!(
-        seen.lock().as_slice(),
-        [
-            (
-                "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist".to_string(),
-                bearer.clone(),
-            ),
-            (
-                "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota".to_string(),
-                bearer,
-            ),
-        ],
-    );
-
-    seen.lock().clear();
-    home.write(
-        "settings.json",
-        json!({"security":{"auth":{"selectedType":"gemini-api-key"}}}),
-    );
-    let reason = match read(&acp.fixture.service, "acp", "gemini-cli") {
-        Ok(_) => panic!("an API-key sign-in must not read a leftover login's quota"),
-        Err((_, reason)) => reason,
-    };
-    assert!(reason.contains("Google AI Studio"), "{reason}");
-    assert!(!reason.contains(FIXTURE_TOKEN), "{reason}");
-    assert!(seen.lock().is_empty(), "no quota request in API-key mode");
+fn shipped_acp_plugin_declares_no_private_google_internal_quota_api() {
+    let manifest_path = crate::test_support::fixture_manifest_dir()
+        .join("../../../plugins/provider-acp/plugin.json");
+    let raw = std::fs::read_to_string(&manifest_path).unwrap();
+    assert!(!raw.contains("cloudcode-pa.googleapis.com"));
+    assert!(!raw.contains("gemini-code-assist"));
+    assert!(!raw.contains("geminiOauth"));
 }

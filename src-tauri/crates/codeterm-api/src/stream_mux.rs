@@ -24,6 +24,9 @@ mod scheduler;
 mod spool;
 #[cfg(test)]
 mod tests;
+mod ws;
+
+pub(crate) use ws::is_ws_upgrade_path;
 
 use scheduler::{Scheduler, Traffic};
 type Failure = (StatusCode, String);
@@ -31,6 +34,11 @@ type Failure = (StatusCode, String);
 pub(crate) fn router<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
     axum::Router::new()
         .route("/api/stream-mux", axum::routing::get(stream_mux_open))
+        .route(ws::WS_PATH, axum::routing::get(ws::stream_mux_ws_open))
+        .route(
+            ws::WS_TICKET_PATH,
+            axum::routing::post(ws::stream_mux_ws_ticket),
+        )
         .route(
             "/api/stream-mux/{session}/channels",
             axum::routing::post(stream_mux_open_channel),
@@ -243,16 +251,33 @@ pub(crate) struct MuxSessionQuery {
     pub session: String,
 }
 
-pub(crate) async fn stream_mux_open(
-    headers: HeaderMap,
-    Query(query): Query<MuxSessionQuery>,
-) -> Result<Response, Failure> {
-    if !frames::valid_mux_id(&query.session) {
-        return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
+/// DEV: when an app event frame leaves for the socket, to split daemon from transport delay.
+fn trace_app_frame(bytes: &[u8]) {
+    const MARK: &[u8] = b"workspace-app-";
+    if !log::log_enabled!(log::Level::Debug) || bytes.len() > 16 * 1024 {
+        return;
     }
-    let owner = owner(&headers)?;
-    let (scheduler, mut receiver) = Scheduler::new();
-    let session_id = query.session.clone();
+    if bytes.windows(MARK.len()).any(|window| window == MARK) {
+        log::debug!(
+            "[mux-timing] mux-write bytes={} at_us={}",
+            bytes.len(),
+            unix_micros()
+        );
+    }
+}
+
+pub(crate) fn unix_micros() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros()
+}
+
+async fn open_session(
+    session_id: String,
+    owner: HeaderValue,
+) -> Result<(SessionGuard, scheduler::Receiver), Failure> {
+    let (scheduler, receiver) = Scheduler::new();
     let registered = scheduler.clone();
     let guard = tokio::task::spawn_blocking(move || -> Result<SessionGuard, Failure> {
         {
@@ -275,10 +300,25 @@ pub(crate) async fn stream_mux_open(
     })
     .await
     .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;
+    Ok((guard, receiver))
+}
+
+pub(crate) async fn stream_mux_open(
+    headers: HeaderMap,
+    Query(query): Query<MuxSessionQuery>,
+) -> Result<Response, Failure> {
+    if !frames::valid_mux_id(&query.session) {
+        return Err((StatusCode::BAD_REQUEST, "Invalid mux session id".into()));
+    }
+    let owner = owner(&headers)?;
+    let (guard, mut receiver) = open_session(query.session, owner).await?;
     let stream = async_stream::stream! {
         let _guard = guard;
         yield Ok::<_, std::convert::Infallible>(axum::body::Bytes::from_static(b": mux\n\n"));
-        while let Some(bytes) = receiver.recv().await { yield Ok(bytes); }
+        while let Some(bytes) = receiver.recv().await {
+            trace_app_frame(&bytes);
+            yield Ok(bytes);
+        }
     };
     let mut response = Response::new(Body::from_stream(stream));
     let headers = response.headers_mut();

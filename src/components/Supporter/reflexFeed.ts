@@ -24,7 +24,7 @@ const labels: Record<typeof ACTIVITY_LABELS[number], Outcome> = {
   status_only: outcome(ListChecks, "has a status update", "quiet"),
   ranked: outcome(ArrowDownWideNarrow, "Ranked memory for recall"),
   relevance_scored: outcome(ArrowDownWideNarrow, "Scored memory relevance"),
-  ready_idle: outcome(CircleCheck, "is ready and idle", "quiet"),
+  ready_idle: outcome(CircleCheck, "is ready for input", "quiet"),
   working_normally: outcome(Play, "is working normally", "quiet"),
   provider_update_prompt: outcome(RefreshCw, "needs a harness update"),
   trust_or_permission_prompt: outcome(ShieldCheck, "needs trust or permission"),
@@ -33,7 +33,7 @@ const labels: Record<typeof ACTIVITY_LABELS[number], Outcome> = {
   crashed_to_shell: outcome(TriangleAlert, "exited to the shell"),
   dead_pty: outcome(Unplug, "lost its terminal"),
   error_loop: outcome(TriangleAlert, "is stuck in an error loop"),
-  other: outcome(CircleHelp, "could not be classified"),
+  other: outcome(CircleHelp, "is in an unrecognized state"),
   still_starting: outcome(Clock, "is still starting", "quiet"),
 };
 const actions: Record<typeof ACTIVITY_ACTIONS[number], Outcome> = {
@@ -75,8 +75,18 @@ function lookup<T>(table: Record<string, T>, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
 }
 
+const SPENT = "The Spinal Cord's request budget or credit ran out, so a built-in rule decided. Raise the cap or add credit.";
+const DISCONNECTED = "No Spinal Cord model could be reached, so a built-in rule decided. Check its connection in Settings.";
+// Only a fallback the owner can fix earns a chip; the others are routine.
+const actionableFallbacks: Record<string, string> = {
+  budget: SPENT, budget_exhausted: SPENT, credit_exhausted: SPENT,
+  no_adapter: DISCONNECTED, adapter_disconnected: DISCONNECTED, unavailable: DISCONNECTED,
+};
+
 export interface ReflexRow extends Outcome {
   key: string;
+  /** Set only when the fallback changes what the owner should do. */
+  fallbackHint?: string;
   kind: string;
   confidence: string;
   subject?: string;
@@ -117,6 +127,7 @@ export function reflexOutcome(entry: SupporterActivity): ReflexRow {
   const fallback = entry.fallback === true;
   return {
     ...result, phrase, subject, fallback, tone: fallback ? "fallback" : result.tone,
+    fallbackHint: fallback ? lookup(actionableFallbacks, entry.reason) : undefined,
     kind: kind ? entry.kind : "unknown",
     confidence: ["strong", "weak", "low", "unknown"].includes(entry.confidence_band) ? entry.confidence_band : "unknown",
     key: JSON.stringify([entry.kind, entry.action, entry.label, entry.tab_id ?? subject, entry.reason, entry.confidence_band, fallback]),

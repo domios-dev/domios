@@ -245,6 +245,25 @@ impl MultiplexerState {
         from_workspace_id: &str,
         to_workspace_id: &str,
     ) -> Result<(), String> {
+        self.move_tab_inner(tab_id, from_workspace_id, to_workspace_id, false)
+    }
+
+    pub fn move_tab_allowing_empty_source(
+        &mut self,
+        tab_id: &str,
+        from_workspace_id: &str,
+        to_workspace_id: &str,
+    ) -> Result<(), String> {
+        self.move_tab_inner(tab_id, from_workspace_id, to_workspace_id, true)
+    }
+
+    fn move_tab_inner(
+        &mut self,
+        tab_id: &str,
+        from_workspace_id: &str,
+        to_workspace_id: &str,
+        allow_empty_source: bool,
+    ) -> Result<(), String> {
         if from_workspace_id == to_workspace_id {
             return Ok(());
         }
@@ -264,7 +283,7 @@ impl MultiplexerState {
             .position(|candidate| candidate == tab_id)
             .ok_or_else(|| format!("Tab not found: {}", tab_id))?;
 
-        if self.workspaces[from_idx].tabs.len() <= 1 {
+        if !allow_empty_source && self.workspaces[from_idx].tabs.len() <= 1 {
             return Err("Cannot move the last tab from a workspace".to_string());
         }
 
@@ -281,6 +300,10 @@ impl MultiplexerState {
             .max()
             .unwrap_or(-1)
             + 1;
+        let focusable = self
+            .tabs
+            .get(tab_id)
+            .is_some_and(|tab| !tab.is_transcript_router());
         let moved_tab_id = {
             let from_ws = &mut self.workspaces[from_idx];
             let moved_tab_id = from_ws.tabs.remove(tab_idx);
@@ -294,7 +317,9 @@ impl MultiplexerState {
         }
         let to_ws = &mut self.workspaces[to_idx];
         to_ws.tabs.push(moved_tab_id);
-        to_ws.active_tab_id = Some(tab_id.to_string());
+        if focusable {
+            to_ws.active_tab_id = Some(tab_id.to_string());
+        }
 
         Ok(())
     }

@@ -17,7 +17,7 @@ import { useNotificationRetention } from "./useNotificationRetention";
 import { notificationAnswerResult, type AnswerResult } from "../../lib/notificationAnswerSend";
 import { invoke, listen, reopenClosedTab, reopenClosedGroup, restoreOrphanedTab } from "../../lib/bridge";
 import { useEntitlementRefresh } from "./useEntitlementRefresh";
-import { recordSurfaceActivity, SURFACE_ACTIVITY_EVENT } from "../../lib/surfaceActivity";
+import { APP_ACTIVITY_EVENT, recordAppActivity, recordSurfaceActivity, SURFACE_ACTIVITY_EVENT } from "../../lib/surfaceActivity";
 import { IS_WEB, webJson } from "../../lib/webApi";
 import {
   loadCachedStateSync,
@@ -78,12 +78,14 @@ import { clearPeerRemoteChatFailures, remoteChatPeer, resetRemoteChatStatus } fr
 import { useMeshPeerProjection, type PairedRoster } from "./useMeshPeerProjection";
 import { useMuxNotificationActions } from "./useMuxNotificationActions";
 import { useRemoteAttachments } from "./useRemoteAttachments";
+import { hasObservedRemoteViewer } from "./pairedWorkspaceProjection";
 import { resumeRemoteOutputStreams } from "../../lib/outputStream";
 import { resumeRemoteTabEvents } from "../../lib/remoteTabEvents";
 import type { PeerEvent } from "../../lib/peerEventRail";
 import { usePeerStatusRail } from "./usePeerStatusRail";
 import { spawnFreshGeneralSession, type SessionLaunchIntent } from "../../lib/generalSession";
 import { usePairedWorkspaces } from "./usePairedWorkspaces";
+import { useSurfaceAppSync } from "./useSurfaceAppSync";
 import { parseCompositeTabId } from "../../lib/remoteTabTransport";
 
 import { isSnapshotRefusal, isStorageUnavailableError, muxStateEventAction, tabBootStageEventAction } from "./stateEvents";
@@ -234,7 +236,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     const remote = remoteTabsFromOrdinaryProjection(ordinary);
     const retained = Object.values(stateRef.current.tabs).filter(tab => {
       const presence = remoteChatPeer(tab.remote_peer_id)?.presence;
-      return tab.remote_peer_id && presence && presence !== "online" && !remote[tab.id];
+      return !tab.remote_team_member && tab.remote_peer_id && presence && presence !== "online" && !remote[tab.id];
     });
     const attached = attachedRemoteTabsRef.current;
     const starting = { ...Object.fromEntries(retained.map(tab => [tab.id, tab])), ...attached };
@@ -376,6 +378,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   const pairedInventoryRef = useRef(pairedInventory);
   pairedInventoryRef.current = pairedInventory;
 
+  useSurfaceAppSync(tabs, reconciledRef.current);
   // Live telemetry leaves the controller signature unchanged, so a streaming snapshot never re-reads remote tabs.
   const remoteControllers = useMemo(() => remoteControllerSignature(state.tabs), [state.tabs]);
   const remoteControllersRef = useRef(remoteControllers);
@@ -386,7 +389,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   }, [remoteControllers, requestRemoteRefresh]);
 
   usePeerStatusRail(pairedRoster, useCallback((peerId: string, event: PeerEvent) => {
-    if (event.type === "chat-send-status" || event.type === "plan-changed" || event.type === "plans-loaded") return;
+    if (event.type === "chat-send-status" || event.type === "plan-changed" || event.type === "plans-loaded" || event.type === "cron-run-finished") return;
     if (event.type === "invalidate") { invalidatePeerInventory(peerId); markRemoteChannelsReconnecting(peerId); return; }
     if (event.type === "reconcile") { clearPeerRemoteChatFailures(peerId); resumeRemoteOutputStreams(); resumeRemoteTabEvents(peerId); }
     refreshPeerInventory(peerId);
@@ -619,8 +622,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       if (stateRef.current.tabs[tabId] && acceptsPageFocus(stateRef.current, tabId, true)) dispatch({ type: "SET_FOCUSED_TAB", tabId });
     }).then((unlisten) => unlisteners.push(unlisten));
 
-    listen<unknown>(SURFACE_ACTIVITY_EVENT, (event) => recordSurfaceActivity(event.payload))
-      .then((unlisten) => unlisteners.push(unlisten));
+    for (const [name, record] of [[SURFACE_ACTIVITY_EVENT, recordSurfaceActivity], [APP_ACTIVITY_EVENT, recordAppActivity]] as const) listen<unknown>(name, (event) => record(event.payload)).then((unlisten) => unlisteners.push(unlisten));
 
     const beforeUnload = () => { invoke("save_session").catch(() => {}); };
     window.addEventListener("beforeunload", beforeUnload);
@@ -770,13 +772,13 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     }
   }, [guardedInvoke, applyBackendState]);
 
-  const setActiveWorkspace = useCallback((id: string) => {
+  const setActiveWorkspace = useCallback((id: string, opts?: { background?: boolean }) => {
     if (reconciledRef.current) {
       void guardedInvoke("mux_set_active_workspace", { workspaceId: id }).catch(() => {});
     } else {
       hydrationSelectionRef.current = { workspaceId: id, tabId: null };
     }
-    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: "user", id });
+    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: opts?.background ? "restore" : "user", id });
   }, [guardedInvoke]);
 
   const closeWorkspace = useCallback(
@@ -993,7 +995,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     [refreshFromBackend, restoreFromBackend, refreshPeerInventory, requestRemoteRefresh, guardedInvoke, publishNotice],
   );
 
-  const setActiveTab = useCallback((workspaceId: string, tabId: string) => {
+  const setActiveTab = useCallback((workspaceId: string, tabId: string, opts?: { background?: boolean }) => {
     const remote = stateRef.current.tabs[tabId];
     const route = parseCompositeTabId(tabId);
     if (route) {
@@ -1005,7 +1007,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       } else {
         const session = (general?.cached ? undefined : general?.sessions.find(item => item.viewerId === tabId))
           ?? (general?.availability === "online" ? peerWorkspaces?.filter(workspace => workspace.peerId === route.peerId)
-            .flatMap(workspace => workspace.tabs).find(item => !item.peerId && item.viewerId === tabId) : undefined);
+            .flatMap(workspace => [...workspace.tabs, ...(workspace.hiddenTabs ?? [])])
+            .find(item => !item.peerId && item.viewerId === tabId) : undefined);
         const viewerWorkspace = stateRef.current.workspaces.find(workspace => workspace.protected);
         if (!general || !session || !viewerWorkspace) return;
         attachRemoteTab(viewerWorkspace.id, { peer_id: route.peerId, peer_name: general.name, tabs: [] }, session.tab, session.status);
@@ -1018,8 +1021,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     const recordSelection = () => { if (event) void recordProductEvent(event); };
     if (remote?.remote_peer_id) {
       if (!reconciledRef.current) hydrationSelectionRef.current = null;
-      dispatch({ type: "SET_ACTIVE_WORKSPACE", source: "user", id: workspaceId });
-      dispatch({ type: "SET_ACTIVE_TAB", source: "user", workspaceId, tabId });
+      dispatch({ type: "SET_ACTIVE_WORKSPACE", source: opts?.background ? "restore" : "user", id: workspaceId });
+      dispatch({ type: "SET_ACTIVE_TAB", source: opts?.background ? "restore" : "user", workspaceId, tabId });
       dispatch({ type: "SET_FOCUSED_TAB", tabId });
       const presence = pairedInventoryRef.current.generals.find(peer => peer.peerId === remote.remote_peer_id)?.availability;
       if (presence === "online" || presence === "reconnecting") void guardedInvoke("mux_set_focused_tab", { tabId }).then(recordSelection).catch(() => undefined);
@@ -1035,8 +1038,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
     } else {
       hydrationSelectionRef.current = { workspaceId, tabId, onRecorded: recordSelection };
     }
-    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: "user", id: workspaceId });
-    dispatch({ type: "SET_ACTIVE_TAB", source: "user", workspaceId, tabId });
+    dispatch({ type: "SET_ACTIVE_WORKSPACE", source: opts?.background ? "restore" : "user", id: workspaceId });
+    dispatch({ type: "SET_ACTIVE_TAB", source: opts?.background ? "restore" : "user", workspaceId, tabId });
     dispatch({ type: "SET_FOCUSED_TAB", tabId });
   }, [attachRemoteTab, guardedInvoke, restoreFromBackend]);
 
@@ -1044,8 +1047,8 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
   // tab may lag local state, so fall back to an authoritative snapshot.
   const selectTabByTab = useCallback(async (workspaceId: string, requestedTabId: string) => {
     if (requestedTabId.startsWith("mesh:")) {
-      if (stateRef.current.tabs[requestedTabId] || pairedInventoryRef.current.generals.some(peer =>
-        peer.sessions.some(session => session.viewerId === requestedTabId))) setActiveTab(workspaceId, requestedTabId);
+      const { generals, peerWorkspaces } = pairedInventoryRef.current;
+      if (stateRef.current.tabs[requestedTabId] || hasObservedRemoteViewer(generals, peerWorkspaces, requestedTabId)) setActiveTab(workspaceId, requestedTabId);
       return;
     }
     const findTab = (s: MultiplexerState) =>

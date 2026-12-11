@@ -333,7 +333,10 @@ fn startup_deadline_on_a_trust_prompt_records_the_classified_reason() {
     {
         let mux = fixture.service.mux.read();
         let tab = mux.get_tab(&tab_id).unwrap();
-        assert_eq!(tab.boot_stage, None);
+        assert_eq!(
+            tab.boot_stage,
+            Some(crate::service::boot_stage::BootStage::LaunchDeadlineElapsed)
+        );
         assert_eq!(tab.lifecycle_epoch, Some(7));
         assert_eq!(
             tab.lifecycle_operation_id.as_deref(),
@@ -342,6 +345,7 @@ fn startup_deadline_on_a_trust_prompt_records_the_classified_reason() {
     }
     assert_eq!(payload["kind"], "agent_startup_failed");
     assert_eq!(payload["failure_reason"], reason);
+    assert_eq!(payload["prompt_question"], "Trust this directory?");
     let notice = worker_lifecycle_notice("Worker", Some("test"), None, &payload);
     assert_eq!(notice.lines().count(), 1);
     assert!(notice.contains(reason));
@@ -358,7 +362,8 @@ fn startup_prompt_classification_requires_missing_session_binding() {
     assert_eq!(
         fixture
             .service
-            .startup_prompt_failure_reason(&tab_id, "launch-a")
+            .startup_prompt_failure(&tab_id, "launch-a")
+            .map(|(reason, _)| reason)
             .as_deref(),
         Some("blocked on provider permission prompt; no session binding")
     );
@@ -370,7 +375,8 @@ fn startup_prompt_classification_requires_missing_session_binding() {
     assert_eq!(
         fixture
             .service
-            .startup_prompt_failure_reason(&tab_id, "launch-a")
+            .startup_prompt_failure(&tab_id, "launch-a")
+            .map(|(reason, _)| reason)
             .as_deref(),
         Some("blocked on provider permission prompt; no session binding")
     );
@@ -384,7 +390,8 @@ fn startup_prompt_classification_requires_missing_session_binding() {
     assert_eq!(
         fixture
             .service
-            .startup_prompt_failure_reason(&tab_id, "launch-a"),
+            .startup_prompt_failure(&tab_id, "launch-a")
+            .map(|(reason, _)| reason),
         None
     );
 }

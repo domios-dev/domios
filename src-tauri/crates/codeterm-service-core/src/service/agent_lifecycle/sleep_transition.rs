@@ -39,6 +39,10 @@ pub fn claim(tracker: &RestartTracker, tab_id: &str) -> Result<SleepTransitionCl
 
 pub(crate) struct SleepRetirement(Arc<SleepTransition>);
 
+pub(crate) fn is_active(tracker: &RestartTracker, tab_id: &str) -> bool {
+    tracker.lock().sleep_transitions.contains_key(tab_id)
+}
+
 pub(crate) fn request_wake(tracker: &RestartTracker, tab_id: &str) -> Option<SleepRetirement> {
     let transition = tracker.lock().sleep_transitions.get(tab_id).cloned()?;
     transition.wake_requested.store(true, Ordering::Release);

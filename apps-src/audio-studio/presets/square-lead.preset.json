@@ -1,0 +1,24 @@
+{
+  "name": "Square lead",
+  "engine": "subtractive",
+  "tags": ["lead", "square", "default"],
+  "notes": "Hollow square and pulse lead with subtle vibrato.",
+  "params": {
+    "amp.gain": -6,
+    "amp.env": { "a": 0.006, "d": 0.18, "s": 0.8, "r": 0.22, "curve": "exp" },
+    "amp.velocity": 0.75,
+    "osc1.wave": "square",
+    "osc1.level": 0.85,
+    "osc2.wave": "pulse",
+    "osc2.level": 0.45,
+    "osc2.pw": 0.28,
+    "osc2.detune": 5,
+    "filter.type": "lowpass",
+    "filter.cutoff": 3600,
+    "filter.q": 1.4,
+    "filter.keytrack": 0.5,
+    "lfo.target": "pitch",
+    "lfo.rate": 5.5,
+    "lfo.depth": 0.06
+  }
+}

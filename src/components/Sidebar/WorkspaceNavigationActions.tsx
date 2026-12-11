@@ -45,7 +45,6 @@ interface LiveWorkspaceNavigationActionsProps extends Omit<WorkspaceNavigationAc
   workspaces?: readonly JobsWorkspace[];
 }
 
-/** Reads jobs through the Jobs view's own sources and filter, so the count matches what the view lists. */
 export function LiveWorkspaceNavigationActions({ scope: scopeProp, workspaces = NO_WORKSPACES, ...props }: LiveWorkspaceNavigationActionsProps) {
   const scope = useMemo<JobsFilter>(() => ({ workspaceId: scopeProp.workspaceId, teamId: scopeProp.teamId }), [scopeProp.workspaceId, scopeProp.teamId]);
   const { sources, cronWorkspace } = useMemo(() => jobsLayout(scope, workspaces, []), [scope, workspaces]);
@@ -58,6 +57,5 @@ export function LiveWorkspaceNavigationActions({ scope: scopeProp, workspaces = 
     return jobsIndicator({ crons: crons.jobs, sentinels, blueprints }, scope);
   }, [crons.jobs, graphs, scope]);
   useEffect(() => { if (counted) rememberJobs(scope, counted); }, [counted, scope]);
-  // While a source is still being read the last count stands, so the indicator only ever changes with the data.
   return <Actions {...props} jobs={counted ?? lastKnownJobs(scope) ?? NO_JOBS} />;
 }

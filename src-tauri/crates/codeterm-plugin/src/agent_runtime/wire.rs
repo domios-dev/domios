@@ -290,6 +290,7 @@ pub enum RuntimeFailureCode {
     ThreadNotFound,
     SessionLoadRefused,
     RuntimeStartUnbound,
+    SessionStoreUnavailable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -529,6 +530,11 @@ pub enum HistoryOrder {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeSessionCapabilities {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compact_command: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fork: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub list: bool,
@@ -538,7 +544,7 @@ pub struct RuntimeSessionCapabilities {
 
 impl RuntimeSessionCapabilities {
     pub fn is_empty(&self) -> bool {
-        !self.fork && !self.list && !self.close
+        !self.compact && self.compact_command.is_none() && !self.fork && !self.list && !self.close
     }
 }
 
@@ -688,6 +694,9 @@ pub struct TokenUsage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub window_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compaction_threshold_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -825,6 +834,13 @@ pub enum AgentRuntimeEvent {
         used_tokens: u64,
         #[serde(rename = "window_tokens")]
         window_tokens: u64,
+        #[serde(
+            rename = "compaction_threshold_tokens",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional)]
+        compaction_threshold_tokens: Option<u64>,
         #[serde(
             rename = "cost_micros",
             default,

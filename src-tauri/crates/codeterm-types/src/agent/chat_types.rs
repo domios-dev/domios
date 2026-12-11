@@ -76,6 +76,10 @@ pub enum ChatTimelineMarker {
         source: ChatHistorySource,
         session_id: String,
         before_offset: u64,
+        /// `BackendLog` only: the backend's opaque `historyPage` cursor; absent asks for the first page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cursor: Option<String>,
     },
 }
 
@@ -84,6 +88,8 @@ pub enum ChatTimelineMarker {
 pub enum ChatHistorySource {
     ProviderSession,
     ChatBackend,
+    /// Rows a chatBackend pages from its own log through `historyPage`, older than the host log.
+    BackendLog,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]

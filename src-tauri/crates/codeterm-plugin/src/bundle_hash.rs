@@ -10,13 +10,7 @@ const TEXT_EXTENSIONS: &[&str] = &[
 ];
 
 /// Directory / file names skipped during the walk.
-const SKIP_NAMES: &[&str] = &[
-    ".DS_Store",
-    "Thumbs.db",
-    "desktop.ini",
-    "node_modules",
-    "target",
-];
+const SKIP_NAMES: &[&str] = &[".DS_Store", "Thumbs.db", "desktop.ini", "target"];
 
 #[derive(Debug)]
 pub enum HashError {
@@ -62,7 +56,7 @@ pub fn hash_bundle(plugin_dir: &Path) -> Result<String, HashError> {
 
     let packaged = runtime_file_rules(plugin_dir)?;
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
-    collect_entries(plugin_dir, plugin_dir, &mut entries)?;
+    collect_entries(plugin_dir, plugin_dir, &mut entries, packaged.as_deref())?;
 
     entries.retain(|(relative, _)| {
         packaged
@@ -95,6 +89,7 @@ fn collect_entries(
     root: &Path,
     cur: &Path,
     out: &mut Vec<(String, PathBuf)>,
+    rules: Option<&[String]>,
 ) -> Result<(), HashError> {
     for entry in fs::read_dir(cur)? {
         let entry = entry?;
@@ -107,6 +102,18 @@ fn collect_entries(
         }
 
         let path = entry.path();
+        if name_str == "node_modules" {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|e| HashError::Io(io::Error::other(e)))?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !rules
+                .is_some_and(|rules| runtime_files::runtime_directory_explicit(&relative, rules))
+            {
+                continue;
+            }
+        }
         let file_type = entry.file_type()?;
 
         if file_type.is_symlink() {
@@ -114,7 +121,7 @@ fn collect_entries(
         }
 
         if file_type.is_dir() {
-            collect_entries(root, &path, out)?;
+            collect_entries(root, &path, out, rules)?;
             continue;
         }
 

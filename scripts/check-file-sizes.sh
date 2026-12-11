@@ -2,7 +2,7 @@
 # Caller: build.sh release-preflight/verify/install-local; CI file-sizes.yml; scripts qa-gates.lib.sh, task.mjs, tests/check-file-sizes.test.mjs; skill gates
 # Source-file size discipline check.
 #
-# Walks the tree and flags files >1200 lines among .rs / .ts / .tsx / .py / .swift.
+# Walks the tree and flags files >1200 lines among .rs / .ts / .tsx / .py / .swift, plus studio JS and CSS sources.
 # There is NO allowlist: a file over the limit is a bug to fix by splitting, not
 # to baseline away. Every code file stays under the limit, no exceptions.
 #
@@ -43,6 +43,14 @@ if git -C "$ROOT" check-ignore -q -- target-check/ &&
     [ -z "$(git -C "$ROOT" ls-files -- target-check)" ]; then
     artifact_prune_path="$ROOT/target-check"
 fi
+artifact_prune_paths=(-path "$artifact_prune_path")
+for studio in audio-studio video-studio; do
+    output="apps-src/$studio/core-dist"
+    if git -C "$ROOT" check-ignore -q -- "$output/" &&
+        [ -z "$(git -C "$ROOT" ls-files -- "$output")" ]; then
+        artifact_prune_paths+=(-o -path "$ROOT/$output")
+    fi
+done
 
 # Count all files in ONE batched `wc -l` pass — per-file wc+tr subprocess spawns
 # over 1000+ source files dominated the runtime. `wc -l <many>` prints
@@ -65,16 +73,18 @@ while read -r lines file; do
     if [ "$lines" -gt "$LIMIT" ]; then
         violations+=("${rel}|${lines}")
     fi
-done < <(find "$ROOT" \( -type d \( \
+done < <(find "$ROOT" "$ROOT/apps-src/audio-studio" "$ROOT/apps-src/video-studio" \( -type d \( \
         -name target -o -name node_modules -o -name dist -o -name build -o \
         -name gen -o -name references -o -name vendor -o -name pty-fork -o \
-        -name .git -o -name .claude -o -path "$ROOT/refs" -o -path "$artifact_prune_path" \
+        -name .git -o -name .claude -o -path "$ROOT/refs" -o -path "$ROOT/apps-src" -o \
+        "${artifact_prune_paths[@]}" \
     \) -prune \) -o \( -type f \( \
         -name '*.rs' -o \
         -name '*.ts' -o \
         -name '*.tsx' -o \
         -name '*.py' -o \
-        -name '*.swift' \
+        -name '*.swift' -o \
+        \( -path "$ROOT/apps-src/*" \( -name '*.js' -o -name '*.jsx' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.css' \) \) \
     \) -print0 \) | xargs -0 wc -l 2>/dev/null
 )
 

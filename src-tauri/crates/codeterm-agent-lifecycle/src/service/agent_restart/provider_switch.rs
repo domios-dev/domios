@@ -10,11 +10,14 @@ pub mod general;
 pub mod input;
 pub mod model;
 pub mod operations;
+use input::{finalize_retired_source_handoff, prepare_handoff, SwitchHandoffMode};
 use model::{HandoffRoute, TargetRoute};
 pub use operations::{
     AcceptedProviderSwitch, ProviderSwitchOperations, ProviderSwitchRequest, ProviderSwitchStatus,
 };
 
+#[cfg(test)]
+mod roundtrip_tests;
 #[cfg(test)]
 mod tests;
 
@@ -44,13 +47,13 @@ impl Drop for SwitchBindingCleanup<'_> {
     }
 }
 
-fn prepare_handoff(handoff: &str) -> Result<crate::service::messenger::AgentInput, String> {
-    crate::service::messenger::Messenger::restore_framed_delivery(handoff)
-        .map(crate::service::messenger::AgentInput::Framed)
-        .map_err(|error| format!("provider_switch_handoff_invalid: {error}"))
-}
-
 pub trait ProviderSwitchExt {
+    fn provider_switch_sessions(
+        &self,
+        tab_id: &str,
+        target: &str,
+        profile: Option<&str>,
+    ) -> Result<Vec<model::ReturnCandidate>, String>;
     fn switch_provider_in_place(
         &self,
         tab_id: &str,
@@ -59,6 +62,11 @@ pub trait ProviderSwitchExt {
         effort: Option<String>,
         launch_profile: Option<String>,
         force: bool,
+    ) -> Result<ProviderSwitchOutcome, String>;
+    fn switch_provider_in_place_selected(
+        &self,
+        tab_id: &str,
+        request: ProviderSwitchRequest,
     ) -> Result<ProviderSwitchOutcome, String>;
     fn retire_provider_switch_input(&self, tab: &str) -> Result<(), String>;
     fn archive_provider_switch_source(&self, tab_id: &str, source: &Tab) -> Result<(), String>;
@@ -82,6 +90,49 @@ pub trait ProviderSwitchExt {
 }
 
 impl ProviderSwitchExt for ServiceContext {
+    fn provider_switch_sessions(
+        &self,
+        tab_id: &str,
+        target: &str,
+        profile: Option<&str>,
+    ) -> Result<Vec<model::ReturnCandidate>, String> {
+        let tab = {
+            let mux = self.mux.read();
+            let id = mux
+                .resolve_tab_id(tab_id)
+                .ok_or("provider_switch_not_found: tab not found")?;
+            mux.get_tab(&id)
+                .cloned()
+                .ok_or("provider_switch_not_found: tab not found")?
+        };
+        let selection = model::resolve_return(self, &tab, target, profile)?;
+        let candidates = if model::has_resumable_visit_history(self, target, selection.transport) {
+            let context = selection.context(&tab, target, profile, None);
+            model::return_visits(&tab.context_epoch_archives, &context)?
+                .into_iter()
+                .filter_map(|archive| {
+                    let visit = archive.visit.as_ref()?;
+                    Some(model::ReturnCandidate {
+                        session_id: archive.session_id.clone(),
+                        model: visit.model.clone(),
+                        session_name: visit.session_name.clone(),
+                        last_used_ms: visit.last_used_ms,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !self.mux.read().get_tab(&tab.id).is_some_and(|current| {
+            operations::source_matches(&tab, current)
+                && tab.context_epoch_archives == current.context_epoch_archives
+                && crate::service::agent_runtime::launch_profile::of_tab(&tab)
+                    == crate::service::agent_runtime::launch_profile::of_tab(current)
+        }) {
+            return Err("provider_switch_superseded: tab changed while listing sessions".into());
+        }
+        Ok(candidates)
+    }
     fn switch_provider_in_place(
         &self,
         tab_id: &str,
@@ -91,6 +142,37 @@ impl ProviderSwitchExt for ServiceContext {
         launch_profile: Option<String>,
         force: bool,
     ) -> Result<ProviderSwitchOutcome, String> {
+        self.switch_provider_in_place_selected(
+            tab_id,
+            ProviderSwitchRequest {
+                provider: target.into(),
+                model: requested_model,
+                reasoning_effort: effort,
+                launch_profile,
+                resume_session_id: None,
+                expect_latest: false,
+                expected_source: None,
+                force,
+            },
+        )
+    }
+
+    fn switch_provider_in_place_selected(
+        &self,
+        tab_id: &str,
+        request: ProviderSwitchRequest,
+    ) -> Result<ProviderSwitchOutcome, String> {
+        let ProviderSwitchRequest {
+            provider,
+            model: requested_model,
+            reasoning_effort: effort,
+            launch_profile,
+            resume_session_id: requested_session,
+            expect_latest,
+            expected_source,
+            force,
+        } = request;
+        let target = provider.as_str();
         if let Some(refusal) = self.tab_write_lock(tab_id) {
             return Err(refusal.to_string());
         }
@@ -106,6 +188,16 @@ impl ProviderSwitchExt for ServiceContext {
         if !operations::admitted_source_matches(&tab) {
             return Err("provider_switch_superseded: admitted source authority changed".into());
         }
+        if expected_source.as_ref().is_some_and(|expected| {
+            tab.agent_type.as_deref() != Some(expected.provider.as_str())
+                || tab.agent_session_id != expected.session_id
+                || tab.session_binding_nonce != expected.nonce
+        }) {
+            return Err(
+                "provider_switch_superseded: source session changed; reopen the switch dialog"
+                    .into(),
+            );
+        }
         let _ownership = operations::own_source(&tab);
         let source = tab
             .agent_type
@@ -115,14 +207,28 @@ impl ProviderSwitchExt for ServiceContext {
             crate::service::general_agent::validate_general_agent_provider(
                 &self.agent_registry,
                 target,
+                launch_profile.as_deref(),
             )?;
         }
         let route = self.provider_switch_route(source, target, &tab)?;
+        if let TabBacking::ChatBackend {
+            plugin_id,
+            session_id,
+        } = &tab.backing
+        {
+            if plugin_id != source
+                || tab.agent_session_id.as_deref() != Some(session_id.as_str())
+                || session_id.is_empty()
+            {
+                return Err("provider_switch_binding_refused: source runtime session identity is inconsistent".into());
+            }
+        }
         let _general_claim = self.claim_general_provider_switch(&tab)?;
+        let booting = tab.agent_booting && !is_asleep_restored_runtime(&tab);
         model::require_idle(
             self.provider_switch_idle(&tab.id, route.source),
             force,
-            tab.agent_booting,
+            booting,
         )?;
         self.require_background_work_safe(&tab.id, force)
             .map_err(|error| switch_restart_error("provider_switch_background_work", error))?;
@@ -134,8 +240,47 @@ impl ProviderSwitchExt for ServiceContext {
                     .is_some_and(|capability| capability.launch_profiles.is_some())
             })
             .unwrap_or(false);
-        self.validate_launch_profile(target, launch_profile.as_deref())
-            .map_err(|error| error.to_string())?;
+        let selection = model::resolve_return(self, &tab, target, launch_profile.as_deref())?;
+        let target_account = selection.account.clone();
+        let target_namespace = selection.namespace.clone();
+        let resumable_target =
+            model::has_resumable_visit_history(self, target, selection.transport);
+        let return_target = if resumable_target || requested_session.is_some() || expect_latest {
+            model::return_visit(
+                &tab.context_epoch_archives,
+                &selection.context(
+                    &tab,
+                    target,
+                    launch_profile.as_deref(),
+                    requested_session.as_deref(),
+                ),
+            )?
+            .cloned()
+        } else {
+            None
+        };
+        if expect_latest {
+            if requested_session.is_none() {
+                return Err(
+                    "provider_switch_resume_unverified: expected latest session is missing".into(),
+                );
+            }
+            let latest = model::return_visit(
+                &tab.context_epoch_archives,
+                &selection.context(&tab, target, launch_profile.as_deref(), None),
+            )?;
+            if latest.map(|archive| archive.session_id.as_str())
+                != return_target
+                    .as_ref()
+                    .map(|archive| archive.session_id.as_str())
+            {
+                return Err(
+                    "provider_switch_superseded: latest session changed; refresh the session list"
+                        .into(),
+                );
+            }
+        }
+        let resume_session = return_target.as_ref().map(|visit| visit.session_id.clone());
         let mut profile_selection = SpawnAgentParams {
             agent: Some(target.into()),
             launch_profile: launch_profile.clone(),
@@ -157,7 +302,7 @@ impl ProviderSwitchExt for ServiceContext {
             &self.agent_registry,
             target,
             selected_model,
-            None,
+            resume_session.as_deref(),
         );
         let model = resolved.model;
         crate::service::spawn::validate_agent_reasoning_effort(
@@ -183,6 +328,17 @@ impl ProviderSwitchExt for ServiceContext {
         let _claim = self
             .claim_provider_switch(&tab.id)
             .map_err(|error| switch_restart_error("provider_switch_in_progress", error))?;
+        if let Some(visit) = &return_target {
+            crate::service::tab_chat::session_segments::validate_resume_visit(
+                self, &tab.id, visit,
+            )?;
+            crate::service::tab_chat::session_segments::incremental_handoff(
+                self,
+                &tab.id,
+                &tab.context_epoch_archives,
+                visit,
+            )?;
+        }
         let admitted_source =
             crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(&tab);
         let carry = self.authorize_provider_switch_binding_from_source(&admitted_source, target)?;
@@ -201,18 +357,38 @@ impl ProviderSwitchExt for ServiceContext {
             );
         }
         let pad = self.ensure_agent_pad(&tab.id)?;
-        let (messages, _) = crate::service::tab_chat::tab_chat_snapshot(self, &tab.id, 0)?;
+        let source_invocation = crate::service::provider_accounts::recorded_invocation(
+            self,
+            source,
+            tab.restorable_launch.account_id.as_deref(),
+            tab.restorable_launch.account_namespace.as_deref(),
+        )?;
+        let (messages, _) =
+            codeterm_plugin::provider_account::with_context(source_invocation, || {
+                crate::service::tab_chat::tab_chat_snapshot(self, &tab.id, 0)
+            })?;
         let archive = crate::service::launch_diagnostics::redact_secrets(
             &serde_json::to_string(&messages).map_err(|error| error.to_string())?,
         );
         let archive = pad.write_inbox_body(archive.as_bytes())?;
-        let handoff =
-            self.provider_switch_input(&tab, &messages, &archive, target, model.as_deref())?;
-        let handoff = prepare_handoff(&handoff)?;
+        let handoff_mode = if let Some(visit) = return_target.as_ref() {
+            SwitchHandoffMode::Return(visit)
+        } else {
+            SwitchHandoffMode::Fresh(prepare_handoff(&self.provider_switch_input(
+                &tab,
+                &messages,
+                &archive,
+                target,
+                model.as_deref(),
+                false,
+                None,
+            )?)?)
+        };
         let full_access = permission.is_some();
         let mut params = SpawnAgentParams {
             agent: Some(target.into()),
             cwd: tab.cwd.clone(),
+            resume_session_id: resume_session.clone(),
             model: model.clone(),
             launch_profile,
             reasoning_effort: selected_effort.clone(),
@@ -235,24 +411,35 @@ impl ProviderSwitchExt for ServiceContext {
             &self.agent_registry,
             params,
             RestorableLaunchParameters {
+                account_id: target_account.clone(),
+                account_namespace: target_namespace.clone(),
                 identity_instructions,
                 captured: true,
                 requested_model,
-                model,
+                model: model.clone(),
                 requested_reasoning_effort: effort,
                 resolved_reasoning_effort: selected_effort,
                 permission_bypass_requested: full_access,
                 ..Default::default()
             },
         );
-        let prepared =
-            if route.target == TargetRoute::Pty {
-                Some(input.prepared_command(self, &tab.id).ok_or(
-                    "provider_switch_launch_unavailable: target returned no launch command",
-                )?)
-            } else {
-                None
-            };
+        let prepared = if route.target == TargetRoute::Pty {
+            let invocation = crate::service::provider_accounts::recorded_invocation(
+                self,
+                target,
+                target_account.as_deref(),
+                target_namespace.as_deref(),
+            )?;
+            Some(
+                input
+                    .prepared_command_with_invocation(self, &tab.id, invocation)
+                    .ok_or(
+                        "provider_switch_launch_unavailable: target returned no launch command",
+                    )?,
+            )
+        } else {
+            None
+        };
         let snap = TabRestartSnapshot {
             tab_id: tab.id.clone(),
             pty_id: tab.pty_id.clone().unwrap_or_default(),
@@ -270,7 +457,11 @@ impl ProviderSwitchExt for ServiceContext {
             let current = mux
                 .get_tab(&tab.id)
                 .ok_or("provider_switch_superseded: tab closed")?;
-            if !operations::source_matches(&tab, current) {
+            if !operations::source_matches(&tab, current)
+                || crate::service::agent_runtime::launch_profile::of_tab(&tab)
+                    != crate::service::agent_runtime::launch_profile::of_tab(current)
+                || current.context_epoch_archives != tab.context_epoch_archives
+            {
                 return Err("provider_switch_superseded: source binding changed".into());
             }
         }
@@ -300,12 +491,12 @@ impl ProviderSwitchExt for ServiceContext {
             }
             TargetRoute::Pty => {
                 let _pty_claim = self.pty_ownership.acquire(&tab.id)?;
-                if !self
-                    .mux
-                    .read()
-                    .get_tab(&tab.id)
-                    .is_some_and(|current| operations::source_matches(&tab, current))
-                {
+                if !self.mux.read().get_tab(&tab.id).is_some_and(|current| {
+                    operations::source_matches(&tab, current)
+                        && current.context_epoch_archives == tab.context_epoch_archives
+                        && crate::service::agent_runtime::launch_profile::of_tab(current)
+                            == crate::service::agent_runtime::launch_profile::of_tab(&tab)
+                }) {
                     binding_cleanup.preserve = true;
                     return Err(
                         "provider_switch_superseded: source authority changed before retirement"
@@ -320,16 +511,23 @@ impl ProviderSwitchExt for ServiceContext {
                 self.tear_down_switch_pty(&snap, &source_authority)?;
             }
         }
-        if !self
-            .mux
-            .read()
-            .get_tab(&tab.id)
-            .is_some_and(|current| source_authority.matches_retired(current))
-        {
-            binding_cleanup.preserve = true;
-            return Err("provider_switch_superseded: source context changed during retirement; handoff was not sent".into());
-        }
-        self.archive_provider_switch_source(&tab.id, &tab)?;
+        let handoff = match finalize_retired_source_handoff(
+            self,
+            &tab,
+            &source_authority,
+            target,
+            model.as_deref(),
+            &archive,
+            handoff_mode,
+        ) {
+            Ok(handoff) => handoff,
+            Err(reason) => {
+                if reason.starts_with("provider_switch_superseded:") {
+                    binding_cleanup.preserve = true;
+                }
+                return Err(reason);
+            }
+        };
         let launch_snapshot = {
             let mut mux = self.mux.write();
             let current = mux
@@ -342,6 +540,15 @@ impl ProviderSwitchExt for ServiceContext {
                 );
             }
             model::reset_for_target(current, target, route.target, &input.launch_parameters);
+            if let Some(session_id) = resume_session.as_ref() {
+                current.agent_session_id = Some(session_id.clone());
+                if let TabBacking::ChatBackend {
+                    session_id: bound, ..
+                } = &mut current.backing
+                {
+                    *bound = session_id.clone();
+                }
+            }
             if route.target == TargetRoute::Runtime {
                 if let Some(profile) = input.params.launch_profile.as_ref() {
                     current
@@ -437,10 +644,24 @@ impl ProviderSwitchExt for ServiceContext {
                 }
             }
         }
-        self.persist_general_provider_switch(&tab, target, &input.launch_parameters, &session_id)?;
+        self.persist_general_provider_switch(
+            &tab,
+            target,
+            input.params.launch_profile.as_deref(),
+            &input.launch_parameters,
+            &session_id,
+        )?;
         let authority = source_authority.ready_target(&ready_target)?;
+        let persisted = crate::service::session_persist::write_session_snapshot(self, &self.mux)?;
+        if !matches!(persisted, crate::session::store::SaveOutcome::Saved) {
+            return Err("provider_switch_persist_failed: target binding was not saved; handoff was not sent".into());
+        }
         operations::progress(self, &tab.id, "handoff");
-        self.send_provider_switch_handoff(authority, &handoff).map_err(|error| format!("provider_switch_handoff_failed: target session {session_id}; input will not be replayed: {error}"))?;
+        if let Err(error) = self.send_provider_switch_handoff(authority, &handoff) {
+            self.schedule_session_persist_debounced();
+            self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
+            return Err(format!("provider_switch_handoff_failed: target session {session_id}; input will not be replayed: {error}"));
+        }
         self.schedule_session_persist_debounced();
         self.emit_state_changed(crate::service::MuxEmitCause::AgentRestart);
         Ok(ProviderSwitchOutcome {
@@ -483,22 +704,197 @@ impl ProviderSwitchExt for ServiceContext {
         let (Some(provider), Some(session_id)) = (provider, session_id) else {
             return Ok(());
         };
+        let resumable_history = model::has_resumable_visit_history(self, &provider, transport);
+        if !source.launch_session_authenticated()
+            || !resumable_history
+            || source.cwd.as_deref().is_none_or(str::is_empty)
+        {
+            let mut mux = self.mux.write();
+            let tab = mux
+                .get_tab_mut(tab_id)
+                .ok_or("provider_switch_superseded: tab closed after source retirement")?;
+            if !crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(source)
+                .matches_retired(tab)
+                || tab.context_epoch_archives != source.context_epoch_archives
+                || crate::service::agent_runtime::launch_profile::of_tab(tab)
+                    != crate::service::agent_runtime::launch_profile::of_tab(source)
+            {
+                return Err(
+                    "provider_switch_superseded: source authority changed before archive commit"
+                        .into(),
+                );
+            }
+            tab.archive_provider_handoff(
+                &provider,
+                source.cwd.as_deref().unwrap_or_default(),
+                &session_id,
+                transport,
+            );
+            return Ok(());
+        }
+        let invocation = crate::service::provider_accounts::recorded_invocation(
+            self,
+            &provider,
+            source.restorable_launch.account_id.as_deref(),
+            source.restorable_launch.account_namespace.as_deref(),
+        )?;
+        let (rows, end_offset, initial_identity, final_identity) =
+            codeterm_plugin::provider_account::with_context(invocation, || {
+                let cwd = source.cwd.as_deref().unwrap_or_default();
+                let identity = crate::service::tab_chat::session_file_identity(
+                    self,
+                    &provider,
+                    cwd,
+                    &session_id,
+                );
+                let (mut rows, end_offset) = if transport == ContextEpochTransport::ChatBackend {
+                    let (rows, _, end) = crate::service::tab_chat::provider_visit_window(
+                        self,
+                        &provider,
+                        cwd,
+                        &session_id,
+                        None,
+                    )?;
+                    (rows, Some(end))
+                } else {
+                    let (rows, _) = crate::service::tab_chat::session_chat_window(
+                        self,
+                        &provider,
+                        cwd,
+                        &session_id,
+                    )?;
+                    (rows, None)
+                };
+                crate::service::tab_chat::stamp_session_incarnation(
+                    self,
+                    &provider,
+                    cwd,
+                    &session_id,
+                    &mut rows,
+                )?;
+                let final_identity = crate::service::tab_chat::session_file_identity(
+                    self,
+                    &provider,
+                    cwd,
+                    &session_id,
+                );
+                Ok::<_, String>((rows, end_offset, identity, final_identity))
+            })?;
+        let end_at = rows.iter().rev().find(|row| row.kind != "system")
+            .map(|row| row.source_record.clone().or_else(|| row.runtime_source_item_id.as_ref().map(|item| {
+                codeterm_types::agent::delivery::SourceRecord::Structured {
+                    thread_id: session_id.clone(), item_id: item.clone(),
+                }
+            })).ok_or("provider_switch_history_unverified: source has no stable transcript cursor"))
+            .transpose()?;
+        let source_identity = match &end_at {
+            Some(codeterm_types::agent::delivery::SourceRecord::Structured {
+                thread_id, ..
+            }) if thread_id == &session_id => format!("structured:{session_id}"),
+            Some(codeterm_types::agent::delivery::SourceRecord::Structured { .. }) => {
+                return Err(
+                    "provider_switch_history_unverified: source cursor belongs to another session"
+                        .into(),
+                )
+            }
+            _ if initial_identity.as_ref().ok() == final_identity.as_ref().ok() => final_identity
+                .map_err(
+                |_| "provider_switch_history_unverified: source transcript identity is unavailable",
+            )?,
+            _ => {
+                return Err("provider_switch_history_unverified: source transcript changed".into())
+            }
+        };
+        let invocation = crate::service::provider_accounts::recorded_invocation(
+            self,
+            &provider,
+            source.restorable_launch.account_id.as_deref(),
+            source.restorable_launch.account_namespace.as_deref(),
+        )?;
+        let end_digest = codeterm_plugin::provider_account::with_context(invocation, || {
+            end_at
+                .as_ref()
+                .map(|record| {
+                    crate::service::tab_chat::session_record_digest(
+                        self,
+                        &provider,
+                        source.cwd.as_deref().unwrap_or_default(),
+                        &session_id,
+                        record,
+                    )
+                })
+                .transpose()
+                .map(Option::flatten)
+        })?;
+        let previous_archive = source.context_epoch_archives.iter().rev().find(|archive| {
+            archive.provider == provider
+                && archive.session_id == session_id
+                && archive.transport == transport
+                && archive.cwd == source.cwd.as_deref().unwrap_or_default()
+                && archive.visit.as_ref().is_some_and(|visit| {
+                    visit.tab_id == source.id
+                        && visit.account_id
+                            == source
+                                .restorable_launch
+                                .account_id
+                                .clone()
+                                .filter(|id| id != "default")
+                        && visit.account_namespace == source.restorable_launch.account_namespace
+                        && visit.launch_profile
+                            == crate::service::agent_runtime::launch_profile::of_tab(source)
+                })
+        });
+        if let Some(archive) = previous_archive {
+            crate::service::tab_chat::session_segments::validate_resume_visit(
+                self, &source.id, archive,
+            )?;
+        }
+        let previous = previous_archive.and_then(|archive| archive.visit.as_ref());
+        let start_after = previous.and_then(|visit| visit.end_at.clone());
+        let start_digest = previous.and_then(|visit| visit.end_digest.clone());
         let mut mux = self.mux.write();
         let tab = mux
             .get_tab_mut(tab_id)
             .ok_or("provider_switch_superseded: tab closed after source retirement")?;
         if !crate::service::messenger::switch_handoff::SwitchSourceAuthority::admitted(source)
             .matches_retired(tab)
+            || tab.context_epoch_archives != source.context_epoch_archives
+            || crate::service::agent_runtime::launch_profile::of_tab(tab)
+                != crate::service::agent_runtime::launch_profile::of_tab(source)
         {
             return Err(
                 "provider_switch_superseded: source authority changed before archive commit".into(),
             );
         }
-        tab.archive_provider_handoff(
+        tab.archive_provider_visit(
             &provider,
             source.cwd.as_deref().unwrap_or_default(),
             &session_id,
             transport,
+            crate::multiplexer::types::ProviderSessionVisit {
+                id: uuid::Uuid::new_v4().to_string(),
+                tab_id: source.id.clone(),
+                account_id: source
+                    .restorable_launch
+                    .account_id
+                    .clone()
+                    .filter(|id| id != "default"),
+                account_namespace: source.restorable_launch.account_namespace.clone(),
+                launch_profile: crate::service::agent_runtime::launch_profile::of_tab(source),
+                model: source.agent_session_model.clone(),
+                session_name: source.agent_session_name.clone(),
+                last_used_ms: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64,
+                start_after,
+                end_at,
+                end_offset,
+                start_digest,
+                end_digest,
+                source_identity: Some(source_identity),
+            },
         );
         Ok(())
     }
@@ -508,7 +904,7 @@ impl ProviderSwitchExt for ServiceContext {
         let Some(tab) = tab else {
             return false;
         };
-        if model::sleeping_source_idle(&tab) {
+        if model::sleeping_source_idle(&tab) || is_asleep_restored_runtime(&tab) {
             return true;
         }
         if route == TargetRoute::Pty {
@@ -565,12 +961,15 @@ impl ProviderSwitchExt for ServiceContext {
                 }
                 self.prepare_agent_runtime_launch_options(&snap.tab_id, &input.params)?;
                 self.prepare_agent_runtime_launch_env(&snap.tab_id, &Default::default())?;
-                let config = self
+                let mut config = self
                     .mux
                     .read()
                     .get_tab(&snap.tab_id)
                     .and_then(|tab| tab.agent_runtime_config.clone())
                     .unwrap_or_default();
+                if let Some(session_id) = &input.params.resume_session_id {
+                    config["switchExactResume"] = serde_json::json!(session_id);
+                }
                 agent_runtime::engine::launch_switch_target(self, &launch, config)?;
             }
             TargetRoute::Pty => {
@@ -587,7 +986,7 @@ impl ProviderSwitchExt for ServiceContext {
                     Default::default(),
                     None,
                     None,
-                    None,
+                    input.params.resume_session_id.clone(),
                 )
                 .ok_or("provider_switch_launch_failed: target did not reserve a launch")?;
                 binding = operations::TargetBinding::capture(self, &snap.tab_id, target, &nonce)?;
@@ -600,6 +999,14 @@ impl ProviderSwitchExt for ServiceContext {
             &binding,
             std::time::Duration::from_secs(super::RESTART_READY_TIMEOUT_SECS),
         )?;
+        if input
+            .params
+            .resume_session_id
+            .as_ref()
+            .is_some_and(|expected| expected != &session)
+        {
+            return Err("provider_switch_resume_mismatch: target did not bind the requested session; handoff was not sent".into());
+        }
         operations::progress(self, &snap.tab_id, "target_ready");
         outcome.agent_ready = true;
         outcome.new_pty_id = self
@@ -724,4 +1131,13 @@ fn switch_preflight_error(error: crate::service::spawn_cli::ProviderPreflightErr
             format!("provider_switch_unavailable: {display_name} requires {binary}, which is not installed; install it before switching"),
         other => format!("provider_switch_unavailable: {other}"),
     }
+}
+
+fn is_asleep_restored_runtime(tab: &Tab) -> bool {
+    tab.frozen
+        && tab.restored_from_snapshot
+        && tab.pty_id.is_none()
+        && matches!(tab.backing, TabBacking::ChatBackend { .. })
+        && tab.pending_prompt.is_none()
+        && agent_runtime::engine::for_tab(&tab.id).is_none()
 }

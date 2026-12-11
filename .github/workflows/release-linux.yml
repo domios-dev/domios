@@ -71,7 +71,7 @@ jobs:
   build:
     name: build (x86_64-unknown-linux-gnu)
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && ((github.ref == 'refs/heads/release/next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.path == '.github/workflows/tests.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.actor.login == 'rollacode' && github.event.workflow_run.triggering_actor.login == 'rollacode' && github.event.workflow_run.head_branch == 'release/next')) }}
-    environment: release
+    environment: release-build
     runs-on: ${{ fromJSON(vars.RELEASE_LINUX_X64_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 120
     env:
@@ -281,7 +281,9 @@ jobs:
             --cargo-log "release-artifacts/build-logs/$TARGET/server.jsonl" \
             --tree-log "release-artifacts/build-logs/$TARGET/closure.txt" \
             --client-file "src-tauri/target/$TARGET/release/domios-app"
-          pnpm tauri bundle --no-binary-patching --target "$TARGET" --bundles deb,appimage
+          NO_STRIP=true pnpm tauri bundle --no-binary-patching --target "$TARGET" --bundles deb,appimage \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          node scripts/release-linux-bundle.mjs "src-tauri/target/$TARGET/release/bundle" "$TARGET" signed deb,appimage
 
       - name: Produce shared headless stage and package
         shell: bash
@@ -307,7 +309,8 @@ jobs:
       - name: Smoke built release bundle
         run: node scripts/release-bundle-smoke.mjs linux "src-tauri/target/${TARGET}/release/bundle" "${{ inputs.source_ref }}" x64
 
-      - name: Verify local updater signatures before uploads
+      - name: Verify local updater signatures before uploads (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ inputs.tag }}
           REPO: ${{ github.repository }}

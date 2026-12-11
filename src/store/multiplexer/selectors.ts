@@ -81,7 +81,7 @@ export function tabFieldsEqual(a: Tab | undefined, b: Tab | undefined): boolean 
       }
       continue;
     }
-    if (key === "pending_prompt") {
+    if (key === "pending_prompt" || key === "lost_turn") {
       if (!shallowRecordEqual(av as Record<string, unknown> | null | undefined, bv as Record<string, unknown> | null | undefined)) {
         return false;
       }
@@ -200,6 +200,32 @@ export function selectPlanNavContext(state: ExtendedState): PlanNavContext {
   };
 }
 
+export function selectWorkspaces(state: ExtendedState): ExtendedState["workspaces"] {
+  return state.workspaces;
+}
+
+// For readers that resolve membership, paths or names: a tab switch only moves `active_tab_id`.
+export function workspacesEqualExceptActiveTab(
+  a: ExtendedState["workspaces"],
+  b: ExtendedState["workspaces"],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((workspace, index) => sameWorkspaceExceptActiveTab(workspace, b[index]));
+}
+
+function sameWorkspaceExceptActiveTab(a: ExtendedState["workspaces"][number], b: ExtendedState["workspaces"][number]): boolean {
+  if (a === b) return true;
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    if (key === "active_tab_id" || left[key] === right[key]) continue;
+    const l = left[key], r = right[key];
+    if (Array.isArray(l) && Array.isArray(r) && l.length === r.length && l.every((value, i) => value === r[i])) continue;
+    return false;
+  }
+  return true;
+}
+
 export function tabsRecordEqual(
   a: Record<string, Tab>,
   b: Record<string, Tab>,
@@ -233,7 +259,15 @@ export function planNavContextEqual(a: PlanNavContext, b: PlanNavContext): boole
 /** The questions this tab asked. The transcript card and the bell panel both
  *  read these records, so neither surface holds an answer of its own. */
 export function selectTabAsks(state: ExtendedState, tabId: string): Notification[] {
-  return state.notifications.filter((notification) => notification.answer?.asked_from_tab === tabId);
+  const tab = state.tabs[tabId];
+  return state.notifications.filter((notification) => {
+    if (notification.answer?.asked_from_tab !== tabId) return false;
+    const action = notification.actions?.find((item) => item.type === "respond_prompt_option");
+    if (!action || action.type !== "respond_prompt_option") return true;
+    return !notification.resolved && tab?.pending_prompt_kind === action.identity.kind
+      && (tab.pending_prompt?.request_id ?? null) === (action.identity.request_id ?? null)
+      && sameJson(tab.pending_prompt?.options, action.identity.options);
+  });
 }
 
 export function tabAsksEqual(a: Notification[], b: Notification[]): boolean {

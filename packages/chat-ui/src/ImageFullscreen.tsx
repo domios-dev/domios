@@ -1,13 +1,13 @@
 import { useRef, useState, type RefObject } from "react";
-import { Download, FolderOpen, Image as ImageIcon, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FolderOpen, Image as ImageIcon, Link2, X } from "lucide-react";
 import { ZoomCanvas } from "./ZoomCanvas";
 import { useImageCanvasGallery } from "./useImageCanvasGallery";
-import { CanvasHeader } from "./CanvasHeader";
-import { CANVAS_GHOST_BUTTON } from "./CanvasToolbar";
+import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
 import { DeferredLoader } from "./DeferredLoader";
 import { FullscreenOverlay } from "./FullscreenOverlay";
 import { loadLocalArtifact, localArtifactOpeningAvailable, openLocalArtifact } from "./localArtifactLoader";
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
+import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 
 export interface FullscreenImage {
   name: string;
@@ -23,12 +23,11 @@ export function revealLocalFile(path: string) {
 
 export const REVEAL_UNAVAILABLE = "Revealing files is available only in the desktop app";
 
-function SaveImage({ name, src, path, saving, onSave }: FullscreenImage & { saving: boolean; onSave: (path: string, name: string) => void }) {
-  const label = `Save ${name}`;
-  const contents = <><Download size={13} aria-hidden /><span className="@max-[560px]:hidden">Save</span></>;
-  if (!path) return <a className={CANVAS_GHOST_BUTTON} href={src} download={name} aria-label={label} title={label}>{contents}</a>;
-
-  return <button type="button" className={CANVAS_GHOST_BUTTON} disabled={saving} aria-label={label} title={label} onClick={() => onSave(path, name)}>{contents}</button>;
+function triggerDownload(href: string, name: string) {
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = name;
+  link.click();
 }
 
 export function ImageFullscreen({ image, images, anchorRef, onClose, onImageError }: {
@@ -44,16 +43,14 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
   const path = selected.path;
   const [saveAttempts, setSaveAttempts] = useState<ReadonlyMap<string, "saving" | "failed">>(() => new Map());
   const saveStatus = path ? saveAttempts.get(path) : undefined;
+  const canReveal = localArtifactOpeningAvailable(tabId);
 
   async function save(sourcePath: string, name: string) {
     setSaveAttempts(current => new Map(current).set(sourcePath, "saving"));
     try {
       const file = await loadLocalArtifact(sourcePath, "image-original", tabId);
       if (!file.data.startsWith(`data:${file.media_type};base64,`)) throw new Error("Original image unavailable");
-      const link = document.createElement("a");
-      link.href = file.data;
-      link.download = name;
-      link.click();
+      triggerDownload(file.data, name);
       setSaveAttempts(current => {
         const next = new Map(current);
         next.delete(sourcePath);
@@ -64,37 +61,143 @@ export function ImageFullscreen({ image, images, anchorRef, onClose, onImageErro
     }
   }
 
+  const menuItems: ChatCardMenuItem[] = [];
+  if (path && !selected.error) {
+    menuItems.push({
+      label: "Reveal in file manager",
+      ariaLabel: `Reveal ${selected.name}`,
+      icon: <FolderOpen size={14} aria-hidden />,
+      disabled: !canReveal,
+      title: canReveal ? "Reveal in file manager" : REVEAL_UNAVAILABLE,
+      onSelect: () => revealLocalFile(path),
+    });
+  }
+  if (selected.src && !selected.error) {
+    menuItems.push({
+      label: saveStatus === "saving" ? "Saving…" : "Save",
+      ariaLabel: `Save ${selected.name}`,
+      icon: <Download size={14} aria-hidden />,
+      disabled: saveStatus === "saving",
+      title: `Save ${selected.name}`,
+      onSelect: () => {
+        if (path) void save(path, selected.name);
+        else triggerDownload(selected.src, selected.name);
+      },
+    });
+  }
+  if (path) {
+    menuItems.push({
+      label: "Copy path",
+      icon: <Link2 size={14} aria-hidden />,
+      onSelect: () => copyPlainText(path),
+    });
+  }
+
   return (
-    <FullscreenOverlay panelRef={panelRef} closeButton={false} label={`Image ${selected.name}`} onClose={onClose} returnFocusRef={anchorRef}>
-      <div className="-m-2 flex min-h-0 flex-1 flex-col">
-      <ZoomCanvas bounds={layout.bounds} cameraKey={cameraKey} initialFit={initialFit} focus={focus} onNavigate={navigate} onSelect={select}
-        toolbar="header" renderHeader={controls => <><CanvasHeader
-          title={<><ImageIcon size={14} aria-hidden className="shrink-0 @max-[560px]:hidden" /><span title={path} aria-label={`Image ${selected.name}`} className="min-w-0 truncate font-medium text-[var(--ct-fg)]">{selected.name}</span></>}
-          navigator={gallery.length > 1 && <nav aria-label="Image gallery" className="flex shrink-0 items-center gap-0.5 @max-[560px]:gap-0">
-            <button type="button" className={CANVAS_GHOST_BUTTON} aria-label="Previous image" onClick={() => navigate(-1)}>‹</button>
-            <span aria-live="polite" className="text-center tabular-nums" style={{ minWidth: `${String(gallery.length).length * 2 + 3}ch` }}>{active + 1} / {gallery.length}</span>
-            <button type="button" className={CANVAS_GHOST_BUTTON} aria-label="Next image" onClick={() => navigate(1)}>›</button>
-          </nav>}
-          view={controls}
-          actions={<>
-            {path && !selected.error && localArtifactOpeningAvailable(tabId) && <button type="button" className={CANVAS_GHOST_BUTTON} onClick={() => revealLocalFile(path)} aria-label={`Reveal ${selected.name}`} title="Reveal in file manager"><FolderOpen size={13} aria-hidden /><span className="@max-[560px]:hidden">Reveal</span></button>}
-            {selected.src && <SaveImage key={path ?? active} {...selected} saving={saveStatus === "saving"} onSave={save} />}
-          </>}
-          close={<button type="button" className={CANVAS_GHOST_BUTTON} onClick={onClose} aria-label="Close image"><X size={13} aria-hidden /></button>}
-        />
-          {saveStatus === "failed" && <p role="alert" className="m-0 shrink-0 px-3 py-1 text-xs text-[var(--ct-muted-fg)]">Couldn't save the original image.</p>}
-        </>}>
-        {gallery.map((item, index) => <button key={index} type="button" data-zoom-target={index} aria-label={`View ${item.name}`} className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
-          style={{ position: "absolute", left: layout.items[index].x, top: layout.items[index].y, width: layout.items[index].width, height: layout.items[index].height, padding: 0, border: 0, background: "transparent" }}
-          onClick={() => select(index)}>
-          {item.pending ? <DeferredLoader state="present" role="status" aria-label={`Loading ${item.name}`}>Loading…</DeferredLoader> : item.error ? <span role="status" aria-label={`${item.name} not available`} className="flex h-full w-full items-center justify-center border p-4 text-lg">Image not available</span> : <img src={item.src} alt={item.name} draggable={false} style={{ width: "100%", height: "100%", objectFit: "contain" }}
-            onError={() => { measure(index, 800, 600); onImageError?.(); }}
-            onLoad={event => {
-              const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-              measure(index, width, height);
-            }} />}
-        </button>)}
-      </ZoomCanvas>
+    <FullscreenOverlay panelRef={panelRef} variant="lightbox" closeButton={false} label={`Image ${selected.name}`} onClose={onClose} returnFocusRef={anchorRef}>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ZoomCanvas
+          bounds={layout.bounds}
+          cameraKey={cameraKey}
+          initialFit={initialFit}
+          focus={focus}
+          onNavigate={navigate}
+          onSelect={select}
+          toolbar="header"
+          transparentStage
+          floatingHeader
+          renderHeader={controls => (
+            <div className="ct-lightbox-header--floating pointer-events-none flex flex-col items-stretch gap-2">
+              <header className="ct-lightbox-header">
+                <div className="ct-lightbox-cluster">
+                  <div className="ct-glass-pill ct-glass-pill--title">
+                    <ImageIcon size={14} aria-hidden className="shrink-0 opacity-75" />
+                    <span title={path} aria-label={`Image ${selected.name}`} className="min-w-0 truncate font-medium">
+                      {selected.name}
+                    </span>
+                  </div>
+                  {gallery.length > 1 && (
+                    <nav aria-label="Image gallery" className="ct-glass-pill">
+                      <button type="button" className="ct-glass-btn" aria-label="Previous image" onClick={() => navigate(-1)}>
+                        <ChevronLeft size={14} aria-hidden />
+                      </button>
+                      <span
+                        aria-live="polite"
+                        className="px-1 text-center text-xs font-medium tabular-nums text-[var(--ct-fg)]"
+                        style={{ minWidth: `${String(gallery.length).length * 2 + 3}ch` }}
+                      >
+                        {active + 1} / {gallery.length}
+                      </span>
+                      <button type="button" className="ct-glass-btn" aria-label="Next image" onClick={() => navigate(1)}>
+                        <ChevronRight size={14} aria-hidden />
+                      </button>
+                    </nav>
+                  )}
+                </div>
+
+                <div className="ct-lightbox-cluster">
+                  <div className="ct-glass-pill ct-glass-toolbar">{controls}</div>
+                  {menuItems.length > 0 && (
+                    <div className="ct-glass-menu-circle">
+                      <ChatCardMenu label={`Actions for ${selected.name}`} items={menuItems} fallback />
+                    </div>
+                  )}
+                  <button type="button" className="ct-glass-circle" onClick={onClose} aria-label="Close image" title="Close">
+                    <X size={16} aria-hidden />
+                  </button>
+                </div>
+              </header>
+              {saveStatus === "failed" && (
+                <div className="flex justify-center px-4">
+                  <p role="alert" className="ct-glass-pill ct-glass-pill--alert m-0 text-xs">
+                    Couldn't save the original image.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        >
+          {gallery.map((item, index) => (
+            <button
+              key={index}
+              type="button"
+              data-zoom-target={index}
+              aria-label={`View ${item.name}`}
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ct-accent)]"
+              style={{
+                position: "absolute",
+                left: layout.items[index].x,
+                top: layout.items[index].y,
+                width: layout.items[index].width,
+                height: layout.items[index].height,
+                padding: 0,
+                border: 0,
+                background: "transparent",
+              }}
+              onClick={() => select(index)}
+            >
+              {item.pending ? (
+                <DeferredLoader state="present" role="status" aria-label={`Loading ${item.name}`}>Loading…</DeferredLoader>
+              ) : item.error ? (
+                <span role="status" aria-label={`${item.name} not available`} className="flex h-full w-full items-center justify-center rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-lg">
+                  Image not available
+                </span>
+              ) : (
+                <img
+                  src={item.src}
+                  alt={item.name}
+                  draggable={false}
+                  style={{ width: "100%", height: "100%", objectFit: "contain" }}
+                  onError={() => { measure(index, 800, 600); onImageError?.(); }}
+                  onLoad={event => {
+                    const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+                    measure(index, width, height);
+                  }}
+                />
+              )}
+            </button>
+          ))}
+        </ZoomCanvas>
       </div>
     </FullscreenOverlay>
   );

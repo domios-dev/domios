@@ -130,10 +130,11 @@ export function CodetermActionDetail({ event, invocation, fallback, ...navigatio
   );
 }
 
-export function CodetermSentContent({ event, invocation, technicalCommand, ...navigation }: CodetermNavigationProps & {
+export function CodetermSentContent({ event, invocation, technicalCommand, embedded, ...navigation }: CodetermNavigationProps & {
   event: ToolEvent;
   invocation: CodetermInvocation;
   technicalCommand?: string;
+  embedded?: boolean;
 }) {
   const target = navigationTarget(invocation, event.result);
   const resolvedTargetName = target?.kind === "tab" ? navigation.resolveTabName?.(target.id) : undefined;
@@ -152,6 +153,7 @@ export function CodetermSentContent({ event, invocation, technicalCommand, ...na
         : undefined}
       technicalCommand={technicalCommand}
       activityStatus={event.status}
+      embedded={embedded}
     />
 
   </>;

@@ -79,7 +79,7 @@ async function main() {
   );
 
   const renderSleeping = (frozen: boolean) => act(async () => root.render(
-    <TabItem tab={{ ...tab, frozen }} index={0} isActive={false} onClick={() => undefined}
+    <TabItem tab={{ ...tab, boot_stage: undefined, boot_failure_reason: undefined, frozen }} index={0} isActive={false} onClick={() => undefined}
       onClose={() => undefined} canClose={false} workspaceId="fixture-workspace" />,
   ));
   await renderSleeping(true);

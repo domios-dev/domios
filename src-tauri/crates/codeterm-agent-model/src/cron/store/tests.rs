@@ -26,7 +26,7 @@ fn temp_store() -> CronStore {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("crons.json");
     let path_clone = path.clone();
-    std::mem::forget(dir);
+    codeterm_paths::remove_at_exit(dir.keep());
     CronStore::new_with_path(path_clone)
 }
 
@@ -803,7 +803,7 @@ const T0: u64 = 1_700_000_000_000;
 fn mock_store(start_ms: u64) -> (CronStore, std::sync::Arc<MockClock>) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("crons.json");
-    std::mem::forget(dir);
+    codeterm_paths::remove_at_exit(dir.keep());
     let clock = MockClock::starting_at(start_ms);
     let store = CronStore::new_with_path_and_clock(path, clock.clone());
     (store, clock)

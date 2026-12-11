@@ -18,6 +18,8 @@ mod runtime_observers;
 pub use admission_evidence::UserAdmissionEvidence;
 use runtime_observers::RuntimeAdmission;
 pub(crate) mod continuity;
+mod deferred_prep;
+pub(crate) use deferred_prep::DeferredPrepCommit;
 pub(crate) mod ended_launch;
 mod handoff;
 pub mod queue;
@@ -33,7 +35,7 @@ pub(crate) const MAX_UNSETTLED: usize = 32;
 pub(crate) const MAX_PREPARED_BYTES: usize = 4 * 1024 * 1024;
 const MAX_BODY_LEASES: usize = 32;
 const MAX_INDEX_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_DIRECTORY_ENTRIES: usize = (MAX_UNSETTLED + MAX_BODY_LEASES) * 3 + 4;
+const MAX_DIRECTORY_ENTRIES: usize = (MAX_UNSETTLED + MAX_BODY_LEASES) * 4 + 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserSendAuthority {
@@ -104,6 +106,10 @@ pub struct UserSendRecord {
     edit: Option<queue::UserSendEdit>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     queue_claimed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) deferred_image_prep: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    prepared_finalized: bool,
     original_digest: String,
     original_bytes: usize,
     prepared_digest: String,
@@ -178,6 +184,8 @@ pub(crate) struct UserTab {
     pub(crate) waiting_for_runtime_drain: AtomicBool,
     pub(crate) waiting_for_runtime_gate: AtomicBool,
     pub(crate) waiting_for_dispatch: AtomicBool,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) drained_dispatch_generation: AtomicU64,
     pub(crate) wake_generation: AtomicU64,
     pub(crate) dispatch_generation: AtomicU64,
     pub(crate) dispatch_events: tokio::sync::watch::Sender<u64>,
@@ -239,6 +247,8 @@ pub struct UserSendStore {
     queue_events: OnceLock<Arc<dyn crate::ports::host::UiEvents>>,
     #[cfg(test)]
     persistence_boundary: Mutex<Option<Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    sealed: AtomicBool,
 }
 
 impl UserSendStore {
@@ -252,7 +262,19 @@ impl UserSendStore {
             queue_events: OnceLock::new(),
             #[cfg(test)]
             persistence_boundary: Mutex::new(None),
+            #[cfg(any(test, feature = "test-support"))]
+            sealed: AtomicBool::new(false),
         })
+    }
+
+    /// Fixture teardown: no operation loads a tab again, and every write already under a
+    /// tab's lock finishes before this returns, so the data directory can be removed.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn seal_for_test(&self, deadline: std::time::Duration) -> bool {
+        self.sealed.store(true, Ordering::Release);
+        let tabs: Vec<_> = self.tabs.lock().values().cloned().collect();
+        tabs.iter()
+            .all(|tab| tab.data.try_lock_for(deadline).is_some())
     }
 
     pub(crate) fn tab(&self, tab_id: &str) -> Arc<UserTab> {
@@ -278,6 +300,8 @@ impl UserSendStore {
                     waiting_for_runtime_drain: AtomicBool::new(false),
                     waiting_for_runtime_gate: AtomicBool::new(false),
                     waiting_for_dispatch: AtomicBool::new(false),
+                    #[cfg(any(test, feature = "test-support"))]
+                    drained_dispatch_generation: AtomicU64::new(0),
                     wake_generation: AtomicU64::new(0),
                     dispatch_generation: AtomicU64::new(0),
                     dispatch_events,
@@ -438,6 +462,8 @@ impl UserSendStore {
             composer_preview,
             edit: None,
             queue_claimed: false,
+            deferred_image_prep: runtime.deferred_image_prep,
+            prepared_finalized: false,
             original_digest: digest(original.as_bytes()),
             original_bytes: original.len(),
             prepared_digest: digest(prepared.as_bytes()),
@@ -744,9 +770,19 @@ impl UserSendStore {
             .store(unsettled_count(&loaded.index), Ordering::Release);
         if record.body_digest.is_none() {
             let cleanup = (|| {
-                for suffix in ["original", "prepared"] {
+                for suffix in ["original", record.prepared_suffix()] {
                     fs::remove_file(tab.payload_path(&record.send_id, suffix)?)
                         .map_err(io_error)?;
+                }
+                let alternate = if record.prepared_finalized {
+                    "prepared"
+                } else {
+                    "prepared_final"
+                };
+                if let Err(error) = fs::remove_file(tab.payload_path(&record.send_id, alternate)?) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        return Err(io_error(error));
+                    }
                 }
                 sync_directory(&tab.dir)
             })();
@@ -787,7 +823,7 @@ impl UserSendStore {
         }
         let prepared = self.read_payload(
             record,
-            "prepared",
+            record.prepared_suffix(),
             &record.prepared_digest,
             record.prepared_bytes,
         )?;

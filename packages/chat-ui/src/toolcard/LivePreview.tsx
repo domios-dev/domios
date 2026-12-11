@@ -1,0 +1,91 @@
+import { useRef } from "react";
+import type { ToolEvent } from "@codeterm/chat-core";
+import { scanStreamingArgs, streamingEditLine, type ArgsScan } from "./streamingArgs";
+
+/** True while a call is actually running (not merely pending approval or queued). */
+export function isLiveToolEvent(event: ToolEvent): boolean {
+  return event.status === "pending" && event.message.toolStatus === "running";
+}
+
+const TAIL_LINES = 1;
+const LINE_CHARS = 160;
+
+function clipLine(line: string): string {
+  return line.length > LINE_CHARS ? `${line.slice(0, LINE_CHARS - 1)}…` : line;
+}
+
+/** The last lines of the edit as it grows: removed lines, then added lines, newest at the bottom. */
+export function liveEditLines(event: ToolEvent): { mark: "+" | "-"; text: string }[] {
+  const lines: { mark: "+" | "-"; text: string }[] = [];
+  for (const edit of event.edits ?? []) {
+    for (const text of edit.old ? edit.old.split("\n") : []) lines.push({ mark: "-", text: clipLine(text) });
+    for (const text of edit.new ? edit.new.split("\n") : []) lines.push({ mark: "+", text: clipLine(text) });
+  }
+  // Runtimes that send unified hunks (Codex patches, Rotterdom) feed the same strip from their changed lines.
+  if (lines.length === 0) {
+    for (const diff of event.fileDiffs ?? []) {
+      for (const hunk of diff.hunks) {
+        for (const line of hunk.lines) {
+          if (line.startsWith("+") || line.startsWith("-")) lines.push({ mark: line[0] as "+" | "-", text: clipLine(line.slice(1)) });
+        }
+      }
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1].text === "") lines.pop();
+  return lines.slice(-TAIL_LINES);
+}
+
+/** Carries a card's argument scan between renders, so each streamed update scans only the appended text. */
+export interface LiveLineMemo { id?: string; scan?: ArgsScan }
+
+/** An edit whose arguments still stream as raw JSON text, before any structured edit, diff or input exists. */
+function streamingArgsLine(event: ToolEvent, memo?: LiveLineMemo): { text: string; mark: "+" | "-" } | null {
+  const args = event.message.content;
+  if (event.edits?.length || event.fileDiffs?.length || event.message.toolInput !== undefined || !args) return null;
+  const scan = scanStreamingArgs(args, memo?.id === event.id ? memo.scan : undefined);
+  if (memo) { memo.id = event.id; memo.scan = scan; }
+  const line = streamingEditLine(args, scan);
+  if (!line) return null;
+  const text = line.text.trim();
+  return { text: line.clipped && text.length >= LINE_CHARS ? `…${text.slice(1 - LINE_CHARS)}` : clipLine(text), mark: line.mark };
+}
+
+function compactPayload(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return clipLine((text ?? "").replace(/\s+/g, " ").trim());
+}
+
+/** The one line a running call shows in its own header: the newest output line of a command, the newest
+ *  changed line of an edit, or the arguments of a tool call. Reads, searches and fetches already name their
+ *  target in the header, so they add nothing. */
+export function liveLine(event: ToolEvent, memo?: LiveLineMemo): { text: string; mark?: "+" | "-" } | null {
+  const running = (event.commandBatch ?? [event]).find(isLiveToolEvent);
+  if (!running) return null;
+  if (running.kind === "command") {
+    const lines = (running.result ?? "").slice(-4096).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const last = lines[lines.length - 1];
+    return last ? { text: clipLine(last) } : null;
+  }
+  if (running.kind === "edit") {
+    const lines = liveEditLines(running);
+    const last = lines[lines.length - 1];
+    return last ? { text: last.text.trim(), mark: last.mark } : streamingArgsLine(running, memo);
+  }
+  if (running.kind === "generic" || running.kind === "codeterm") {
+    const args = compactPayload(running.message.toolInput);
+    return args && args !== "{}" ? { text: args } : null;
+  }
+  return null;
+}
+
+/** A running call's live line, inline in its header: one muted, truncated line that replaces itself as work
+ *  arrives. It adds no row, so the card keeps its height when the call starts, streams and ends. */
+export function LiveLine({ event, testId = "chat-live-preview" }: { event: ToolEvent; testId?: string }) {
+  const memo = useRef<LiveLineMemo>({}).current;
+  const line = liveLine(event, memo);
+  if (!line) return null;
+  return <span data-testid={testId} data-kind={event.kind} data-mark={line.mark} aria-hidden="true" className="ct-live-line">
+    {line.mark ? `${line.mark} ${line.text}` : line.text}
+  </span>;
+}

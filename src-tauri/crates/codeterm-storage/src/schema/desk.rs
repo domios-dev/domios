@@ -80,3 +80,30 @@ CREATE TABLE desk_layout_prompts (
          + coalesce(length(CAST(identity_instructions AS BLOB)), 0) <= 4194304)
 ) STRICT;
 "#;
+
+pub(crate) const WORKSPACE_APPS_SCHEMA: &str = r#"
+CREATE TABLE desk_workspace_apps (
+    app_id TEXT PRIMARY KEY NOT NULL CHECK (length(app_id) > 0),
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    slug TEXT,
+    workspace_id TEXT NOT NULL,
+    scope_json TEXT NOT NULL CHECK (length(scope_json) > 0),
+    bundled_by_team TEXT,
+    bundled_by_plugin TEXT,
+    bundled_by_plugin_name TEXT,
+    title TEXT NOT NULL CHECK (length(title) > 0),
+    description TEXT NOT NULL,
+    icon TEXT NOT NULL,
+    open_handles_json TEXT NOT NULL,
+    saved INTEGER NOT NULL CHECK (saved IN (0, 1)),
+    source_json TEXT NOT NULL CHECK (length(source_json) > 0),
+    backend_spec_json TEXT,
+    backend_base_dir TEXT,
+    controller_tab_id TEXT,
+    controller_tab_title TEXT,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    state_json TEXT CHECK (state_json IS NULL OR length(CAST(state_json AS BLOB)) <= 2097152),
+    created_at INTEGER NOT NULL CHECK (created_at >= 0)
+) STRICT;
+CREATE INDEX desk_workspace_apps_by_ordinal ON desk_workspace_apps(ordinal, app_id);
+"#;

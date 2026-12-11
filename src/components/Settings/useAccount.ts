@@ -5,9 +5,10 @@ import { listen } from "../../lib/bridge";
 import { onResync } from "../../lib/resync";
 import { applyCloudAvailability } from "../../lib/cloudMachines/availability";
 import { applyAccountPurchaseSwitch } from "../billing/purchaseSwitch";
-import { accountFailure, accountModel, accountLoginPath, type LoginHint, type AccountModel, type AccountStatus, type SignInFailure, type SignInStage } from "./accountModel";
+import { accountFailure, accountModel, accountLoginPath, currentLoginDetails, isCurrentAccountRefresh, type AccountLoginDetails, type LoginHint, type AccountModel, type AccountStatus, type SignInFailure, type SignInStage } from "./accountModel";
 
 export function signInFailureToastMessage(failure: SignInFailure): string {
+  if (failure.error === "timeout") return "Sign-in timed out. Choose Retry to try again.";
   if (failure.error === "transport") {
     return "Sign-in could not be completed: Domios could not connect to complete sign-in. Check your connection and try again.";
   }
@@ -35,6 +36,7 @@ export function useAccount(onSignOutFailure?: (message: string) => void) {
   const [model, setModel] = useState<AccountModel>({ kind: "pending" });
   const [attempt, setAttempt] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [loginDetails, setLoginDetails] = useState<AccountLoginDetails | null>(null);
   const active = useRef(0);
   const acting = useRef(false);
   const mounted = useRef(false);
@@ -61,9 +63,13 @@ export function useAccount(onSignOutFailure?: (message: string) => void) {
     const controller = new AbortController();
     const refresh = () => {
       const generation = ++active.current;
-      request<AccountStatus>("/api/account/status", { signal: controller.signal }).then((status) => {
-        if (!controller.signal.aborted && generation === active.current) {
+      request<AccountStatus>("/api/account/status", { signal: controller.signal }).then(async (status) => {
+        const details = status.pending && status.login_attempt_id
+          ? await request<AccountLoginDetails>(`/api/account/login/${encodeURIComponent(status.login_attempt_id)}`, { signal: controller.signal }).catch(() => null)
+          : null;
+        if (isCurrentAccountRefresh(generation, active.current, controller.signal.aborted)) {
           applyCloudAvailability(status.cloud_machines_enabled);
+          setLoginDetails(currentLoginDetails(status, details));
           applyStatus(status);
         }
       }).catch((error: unknown) => {
@@ -78,7 +84,7 @@ export function useAccount(onSignOutFailure?: (message: string) => void) {
       listen<LoginEvent>("account-sign-in", (event) => {
         const login = event.payload;
         if (login.settled) settle(login.attempt_id, login.failure);
-        if (login.settled || login.stage === "preparation") refresh();
+        refresh();
       }),
     ];
     for (const registration of unlisteners) void registration.catch(() => undefined);
@@ -143,6 +149,16 @@ export function useAccount(onSignOutFailure?: (message: string) => void) {
     }
   }
 
+  async function submitCallback(id: string, url: string): Promise<boolean> {
+    if (loginDetails?.attempt_id !== id || !attempt || id !== attempt) return false;
+    try {
+      const response = await localFetch("/api/account/callback", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ attempt_id: id, url }),
+      });
+      return response.ok;
+    } catch { return false; }
+  }
+
   async function signOut() {
     try {
       const status = await request<AccountStatus>("/api/account/logout", { method: "POST" });
@@ -156,5 +172,5 @@ export function useAccount(onSignOutFailure?: (message: string) => void) {
     }
   }
 
-  return { model, signIn, signOut, signingIn: starting || attempt !== null, cancelSignIn: attempt ? cancelSignIn : undefined };
+  return { model, signIn, signOut, signingIn: starting || attempt !== null, loginDetails, submitCallback, cancelSignIn: attempt ? cancelSignIn : undefined };
 }

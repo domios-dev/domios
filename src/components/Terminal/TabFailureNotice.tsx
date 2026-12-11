@@ -2,49 +2,51 @@ import type { Tab, Workspace } from "../../lib/types";
 import { isReadOnlyTab } from "../../lib/tabInputPolicy";
 import { tabFailureDescription, type TabFailure } from "../../lib/tabFailure";
 import { describeError } from "../../lib/describeError";
-import { RuntimeTranscriptNotice } from "./TranscriptNotice";
 import { useMuxSelector } from "../../store/multiplexer/selectorStore";
-import { ErrorNotice, InlineErrorNotice, type ErrorNoticeAction } from "../shared/ErrorNotice";
 import { paneStateModel } from "../shared/paneStateModel";
 import { RemoteFolderPicker } from "../shared/RemoteFolderPicker";
 import { useFolderRecovery } from "../shared/useFolderRecovery";
 import { relocateTabFolder } from "./TabLaunchFailure";
 import { useTabRecovery } from "./useTabRecovery";
+import { RecoveryNotice, type RecoveryAction } from "./recovery/RecoveryNotice";
+import { restartRecovery } from "./recovery/restartRecovery";
 
-/** A launched session's recovery at the end of its transcript. */
+/** A launched session's recovery. */
 export function TabFailureNotice({ tab, failure, detail, workspaceId }: {
   tab: Tab;
   failure: TabFailure;
   detail: string | null;
   workspaceId: string | null;
 }) {
-  const { actions, error, restart } = useTabRecovery(tab.id, isReadOnlyTab(tab) ? null : failure.recovery);
+  const readOnly = isReadOnlyTab(tab);
+  const { restart, fresh } = useTabRecovery(tab.id, readOnly ? null : failure.recovery);
   const workspace = useMuxSelector(state => state.workspaces.find(candidate => candidate.id === workspaceId));
   const description = tabFailureDescription(failure, detail);
-  const missingFolder = !isReadOnlyTab(tab) && paneStateModel(detail).actions.includes("choose-folder");
-  return <div className="w-full">
-    {missingFolder && workspace
-      ? <FolderRecoveryNotice tab={tab} workspace={workspace} detail={detail} failure={failure} actions={actions} />
-      : <RuntimeTranscriptNotice
-        sentence={description?.cause.split(". ")[0].concat(".") ?? describeError(detail, { operation: "resuming this session" }).title}
-        details={[detail, error].filter(Boolean).join("\n")}
-        action={actions.length ? { label: "Restart the agent", loading: restart.restarting, run: () => { void restart.restart(); } } : undefined}
-      />}
-  </div>;
+  const view = restartRecovery("Restart", {
+    title: (description?.cause.split(". ")[0] ?? describeError(detail, { operation: "resuming this session" }).title).replace(/\.$/, ""),
+    detail: "Your conversation is saved.", details: detail,
+  }, restart, fresh);
+  const actions: { primary?: RecoveryAction; secondary?: RecoveryAction } = readOnly || !failure.recovery ? {}
+    : failure.recovery === "restart" ? { primary: view.primary, secondary: view.secondary } : { primary: view.secondary };
+  if (!readOnly && workspace && paneStateModel(detail).actions.includes("choose-folder")) {
+    return <FolderRecoveryNotice tab={tab} workspace={workspace} detail={detail} restart={actions.primary} />;
+  }
+  return <RecoveryNotice cause="runtime" severity="red" rank={2} testId="runtime-chat-notice" {...view}
+    primary={actions.primary} secondary={actions.secondary} />;
 }
 
-function FolderRecoveryNotice({ tab, workspace, detail, failure, actions }: {
+export function FolderRecoveryNotice({ tab, workspace, detail, restart }: {
   tab: Tab;
   workspace: Workspace;
   detail: string | null;
-  failure: TabFailure;
-  actions: ErrorNoticeAction[];
+  restart?: RecoveryAction;
 }) {
   const recovery = useFolderRecovery(workspace, path => relocateTabFolder(tab.id, path));
-  const choose = { label: "Choose folder", disabled: recovery.busy, onClick: () => { void recovery.chooseFolder(); } };
   return <>
-    <ErrorNotice error={detail} description={tabFailureDescription(failure, detail) ?? undefined} actions={[choose, ...actions]} operation="resuming this session" />
-    {recovery.error != null && <InlineErrorNotice error={recovery.error} operation="choosing a folder" />}
+    <RecoveryNotice cause="runtime" severity="red" rank={4} testId="folder-recovery-notice" title="This session's folder is missing"
+      detail={recovery.error != null ? "That folder couldn't be used. Choose another." : tab.cwd}
+      details={[detail, recovery.error != null ? String(recovery.error) : ""].filter(Boolean).join("\n\n")}
+      primary={{ label: "Choose folder", disabled: recovery.busy, run: () => { void recovery.chooseFolder(); } }} secondary={restart} />
     {recovery.remotePicker && <RemoteFolderPicker title={`Choose folder for ${workspace.name}`} onCancel={recovery.cancel} onSelect={path => { void recovery.relocate(path); }} />}
   </>;
 }

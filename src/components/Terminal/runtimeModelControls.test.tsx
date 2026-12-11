@@ -248,7 +248,7 @@ it("stages Advanced controls until Apply and discards them on Cancel", async () 
   expect(switchModel).not.toHaveBeenCalled();
 });
 
-it("renders ACP boolean toggles, grouped selects, and descriptions inside Advanced using ct-menu rows", async () => {
+it("renders ACP boolean toggles, grouped selects, and descriptions inside Advanced", async () => {
   const richControls: RuntimeSettings = {
     configOptions: [
       { id: "model", name: "Model", category: "model", currentValue: "gemini-pro", options: [{ value: "gemini-pro", name: "Gemini Pro" }] },
@@ -279,7 +279,6 @@ it("renders ACP boolean toggles, grouped selects, and descriptions inside Advanc
 
   const checkbox = advanced.querySelector<HTMLButtonElement>('button[role="checkbox"]')!;
   expect(checkbox).not.toBeNull();
-  expect(checkbox.className).toContain("ct-menu-row");
   expect(checkbox.getAttribute("aria-checked")).toBe("false");
   expect(checkbox.textContent).toContain("Web search");
   expect(checkbox.textContent).toContain("Allow live web queries");

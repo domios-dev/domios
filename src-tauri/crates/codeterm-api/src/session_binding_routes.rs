@@ -225,29 +225,44 @@ pub(crate) async fn validate_and_commit_rebind(
                 None,
             )
         })??;
-    let registry = svc.agent_registry.clone();
-    let owned_session_id = session_id.to_string();
-    let cwd = evidence.cwd.clone().unwrap_or_default();
-    let provider_id = tokio::task::spawn_blocking(move || {
-        codeterm_service_core::agent::provider_identity::provider_for_claimed_session(
-            &registry,
-            &cwd,
-            &owned_session_id,
+    let live_provider =
+        codeterm_service_core::service::agent_runtime::session_list::verify_live_session_provider(
+            &svc, tab_id, session_id,
         )
-    })
-    .await
-    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string(), None))?
-    .ok_or_else(|| {
-        (
-            StatusCode::CONFLICT,
-            format!(
-                "Session '{}' has no unique provider record; Tab {tab_id} remains provider {}",
-                session_id,
-                previous_provider.as_deref().unwrap_or("-"),
-            ),
-            None,
-        )
-    })?;
+        .await;
+    let provider_id = if let Some(provider) = live_provider {
+        provider
+    } else {
+        let registry = svc.agent_registry.clone();
+        let owned_session_id = session_id.to_string();
+        let cwd = evidence.cwd.clone().unwrap_or_default();
+        let store_overlay =
+            codeterm_service_core::service::agent_runtime::session_store::overlay_for_tab_or_default(
+                &svc, tab_id,
+            );
+        tokio::task::spawn_blocking(move || {
+            codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
+                codeterm_service_core::agent::provider_identity::provider_for_claimed_session(
+                    &registry,
+                    &cwd,
+                    &owned_session_id,
+                )
+            })
+        })
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string(), None))?
+        .ok_or_else(|| {
+            (
+                StatusCode::CONFLICT,
+                format!(
+                    "Session '{}' has no unique provider record; Tab {tab_id} remains provider {}",
+                    session_id,
+                    previous_provider.as_deref().unwrap_or("-"),
+                ),
+                None,
+            )
+        })?
+    };
     let owner = svc.clone();
     let target = tab_id.to_owned();
     let session = session_id.to_owned();

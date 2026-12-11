@@ -59,9 +59,11 @@ export function initialPageSelection(snapshot: PageSelectionSnapshot, saved: Sav
   let workspaceId = snapshot.workspaces.some((workspace) => workspace.id === snapshot.active_workspace_id)
     ? snapshot.active_workspace_id : snapshot.workspaces[0]?.id ?? null;
   const savedWorkspace = snapshot.workspaces.find((workspace) => workspace.id === saved?.workspaceId);
-  if (saved && savedWorkspace && (saved.tabId == null || (savedWorkspace.tabs.includes(saved.tabId) && snapshot.tabs[saved.tabId]))) {
-    workspaceId = savedWorkspace.id;
-    if (saved.tabId) activeTabIds[workspaceId] = saved.tabId;
+  if (saved) {
+    workspaceId = savedWorkspace?.id ?? snapshot.workspaces[0]?.id ?? null;
+    if (savedWorkspace && saved.tabId && savedWorkspace.tabs.includes(saved.tabId) && snapshot.tabs[saved.tabId]) {
+      activeTabIds[savedWorkspace.id] = saved.tabId;
+    }
   }
   return { active_workspace_id: workspaceId, activeTabIds,
     focused_tab_id: workspaceId == null ? null : activeTabIds[workspaceId] ?? null };

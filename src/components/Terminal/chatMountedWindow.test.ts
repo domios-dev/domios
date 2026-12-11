@@ -6,6 +6,7 @@ import {
   mountedChatWindow,
   mountedChatWindowCoversViewport,
   mountedChatWindowCoversVisibleViewport,
+  sameChatRowsLayout,
   nextChatScrollVelocity,
 } from "./chatMountedWindow";
 import { IndexedChatRowGeometry } from "./chatRowGeometry";
@@ -136,5 +137,16 @@ describe("measured chat mounting", () => {
     // Updating a mounted row height in geometry preserves accurate visible coverage without spurious misses.
     geometry.update(150, 60);
     expect(mountedChatWindowCoversVisibleViewport(window, geometry, 14600, 500)).toBe(true);
+  });
+  it("reuses row measurements only within one layout epoch over the same rows and container box", () => {
+    const rows = [{}, {}, {}];
+    const stamp = { epoch: 4, elements: rows, top: 1200, height: 900 };
+    expect(sameChatRowsLayout(null, stamp)).toBe(false);
+    expect(sameChatRowsLayout(stamp, { ...stamp, elements: [...rows] })).toBe(true);
+    expect(sameChatRowsLayout(stamp, { ...stamp, epoch: 5 })).toBe(false);
+    expect(sameChatRowsLayout(stamp, { ...stamp, top: 1180 })).toBe(false);
+    expect(sameChatRowsLayout(stamp, { ...stamp, height: 940 })).toBe(false);
+    expect(sameChatRowsLayout(stamp, { ...stamp, elements: [rows[0], rows[1], {}] })).toBe(false);
+    expect(sameChatRowsLayout(stamp, { ...stamp, elements: rows.slice(1) })).toBe(false);
   });
 });

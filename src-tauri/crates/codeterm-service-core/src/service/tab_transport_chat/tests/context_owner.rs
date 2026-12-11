@@ -192,7 +192,8 @@ fn host_context_owner_without_send_turn_export_is_refused_at_open() {
         "tab-1",
         None,
         None,
-        json!({ "systemPrompt": "Composed instruction" }),
+        json!({ "hostSystemPrompt": "Composed instruction" }),
+        true,
     );
 
     let error = super::super::open_chatbackend_session(&backend, ctx).unwrap_err();
@@ -210,7 +211,8 @@ fn host_context_owner_without_send_turn_export_is_refused_at_open() {
         "tab-1",
         None,
         None,
-        json!({ "systemPrompt": "Composed instruction" }),
+        json!({ "hostSystemPrompt": "Composed instruction" }),
+        true,
     );
     assert_eq!(
         super::super::open_chatbackend_session(&backend, ctx),

@@ -32,6 +32,21 @@ impl RuntimeRows for CuratorRoundRows {
 }
 
 impl CuratorRoundRows {
+    pub fn append_recovered_note(&mut self, tab: &str, text: &str, now: u64) {
+        self.strides.push(Milestone {
+            id: format!("curator-recovery-{tab}"),
+            from: Default::default(),
+            kind: "curator_recovery".into(),
+            text: text.into(),
+            ts: now,
+            links: vec![],
+            loop_id: None,
+            iteration: None,
+            canvas: Default::default(),
+            attachments: vec![],
+        });
+    }
+
     pub fn append_round(&mut self, round: CuratorRound) {
         self.control_loop.task_states = self.task_states.clone();
         self.control_loop

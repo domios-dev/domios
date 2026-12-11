@@ -317,5 +317,6 @@ if (-not $VerifyOnly) {
 Show-Verification
 
 if ($StartListener -and -not $RunAsService) {
-    Start-Process -FilePath $env:ComSpec -ArgumentList @("/d", "/c", "run.cmd") -WorkingDirectory $RunnerRoot -WindowStyle Hidden
+    $conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
+    Start-Process -FilePath $conhost -ArgumentList @("--headless", $env:ComSpec, "/d", "/c", "run.cmd") -WorkingDirectory $RunnerRoot
 }

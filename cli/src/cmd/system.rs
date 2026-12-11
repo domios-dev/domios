@@ -447,8 +447,10 @@ impl SupervisorLock {
 #[cfg(target_os = "windows")]
 fn process_exists(pid: u32) -> bool {
     let expected = pid.to_string();
-    std::process::Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {}", pid), "/NH"])
+    let mut command = std::process::Command::new("tasklist");
+    command.args(["/FI", &format!("PID eq {}", pid), "/NH"]);
+    codeterm_util::process_util::no_window_std(&mut command);
+    command
         .output()
         .map(|output| {
             String::from_utf8_lossy(&output.stdout)
@@ -592,10 +594,10 @@ fn linux_unit_path() -> Result<std::path::PathBuf, String> {
 
 #[cfg(target_os = "windows")]
 fn autostart_status() -> Result<serde_json::Value, String> {
-    let out = std::process::Command::new("schtasks")
-        .args(["/Query", "/TN", WIN_TASK_NAME, "/XML"])
-        .output()
-        .map_err(|e| format!("schtasks: {}", e))?;
+    let mut command = std::process::Command::new("schtasks");
+    command.args(["/Query", "/TN", WIN_TASK_NAME, "/XML"]);
+    codeterm_util::process_util::no_window_std(&mut command);
+    let out = command.output().map_err(|e| format!("schtasks: {}", e))?;
     let enabled = out.status.success() && !out.stdout.is_empty();
     let raw = registration::windows_task_text(&out.stdout);
     let target = registration::windows_target(&raw);

@@ -47,6 +47,43 @@ pub(crate) fn caller_claim(
     }
 }
 
+pub(crate) fn refuse_non_full_controller_tab(
+    state: &AppState,
+    tab_id: &str,
+) -> Result<(), &'static str> {
+    let peers: Vec<String> = {
+        let mux = state.svc.mux.read();
+        let Some(tab) = mux.get_tab(tab_id) else {
+            return Err("Caller tab is no longer open and cannot install plugins or apps");
+        };
+        [
+            tab.ownership.as_ref().map(|owner| owner.peer_id.as_str()),
+            tab.report_target_mesh_peer.as_deref(),
+            tab.remote_origin_peer_id.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .filter(|peer| !peer.is_empty())
+        .map(str::to_string)
+        .collect()
+    };
+    if peers.is_empty() {
+        return Ok(());
+    }
+    let mesh = state.mesh.lock();
+    if peers.iter().any(|peer| {
+        mesh.paired_peers.get(peer).is_none_or(|peer| {
+            peer.access_level != codeterm_service_core::mesh::types::AccessLevel::Full
+        })
+    }) {
+        return Err(
+            "Tabs controlled by or originating from a mesh peer below Full access cannot install plugins or apps",
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn actor_ref(
     state: &AppState,
     headers: &HeaderMap,

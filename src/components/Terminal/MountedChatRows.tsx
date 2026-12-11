@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import type { Notification } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
 import type { ChatAnchorIdentity } from "./chatAnchorModel";
@@ -6,6 +6,11 @@ import type { EnrichedChatEntry } from "./chatEnrichment";
 import { deliveryPresentation, deliverySendForRow, queuedBehindTurn, type DeliverySend } from "./chatDeliveryModel";
 import { ChatTranscriptRow, type ChatTranscriptRowContext, type OriginRowProps, type OutboundReportEntry } from "./ChatTranscriptRow";
 import { HoldWhileHidden } from "./HoldWhileHidden";
+import { queuedRowIds, useSettledQueue, type ChatQueueHead } from "./ChatQueue";
+import { queuedReleasedByStop } from "./ownerStopQueue";
+import { ChatLiveTail } from "./ChatLiveTail";
+import { useUnconfirmedGraceNow } from "./useUnconfirmedGraceNow";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
 
 const NO_RAIL_INDICES: readonly number[] = [];
 const NO_REPORTS: readonly OutboundReportEntry[] = [];
@@ -29,6 +34,8 @@ export interface MountedChatRowsProps {
   identities: readonly ChatAnchorIdentity[];
   liveToolId: string | null;
   liveActivityLabel?: string;
+  /** A running call the agent already wrote below; echoed at the tail, ahead of any queued messages. */
+  buriedTool?: NormalizedChatMessage;
   daySeparators: ReadonlyMap<number, string>;
   originPropsById: ReadonlyMap<string, OriginRowProps>;
   reportRowsByRow: ReadonlyMap<number, readonly OutboundReportEntry[]>;
@@ -61,6 +68,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   identities,
   liveToolId,
   liveActivityLabel,
+  buriedTool,
   daySeparators,
   originPropsById,
   reportRowsByRow,
@@ -83,9 +91,37 @@ export const MountedChatRows = memo(function MountedChatRows({
   canRevertTurns,
   rowContext,
 }: MountedChatRowsProps) {
+  const deliveryNowMs = useUnconfirmedGraceNow(deliverySends);
+  const waiting = useMemo(() => queuedRowIds(rows, deliverySends, claimedSendIds), [rows, deliverySends, claimedSendIds]);
+  const queue = useSettledQueue(waiting);
+  // A Stop that let queued messages through says so on its note; the entry changes only for those stop rows.
+  const stopEntries = useMemo(() => {
+    const entries = new Map<string, (typeof rows)[number]>();
+    for (const [id, sentQueued] of queuedReleasedByStop(rows, deliverySends)) {
+      const entry = rows.find((row) => row.msg.id === id);
+      const input = entry?.msg.toolInput && typeof entry.msg.toolInput === "object" ? entry.msg.toolInput : {};
+      if (entry) entries.set(id, { ...entry, msg: { ...entry.msg, toolInput: { ...input, sentQueued } } });
+    }
+    return entries;
+  }, [rows, deliverySends]);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const toggleQueue = useCallback(() => setQueueOpen((open) => !open), []);
+  const queueHead = useMemo<ChatQueueHead | undefined>(
+    () => (queue.length ? { count: queue.length, open: queueOpen, onToggle: toggleQueue } : undefined),
+    [queue.length, queueOpen, toggleQueue],
+  );
+  // Messages already queued when the transcript opened just sit there; only ones that join later drop in.
+  const knownQueued = useRef<Set<string> | null>(null);
+  if (knownQueued.current === null) knownQueued.current = new Set(queue);
+  const freshQueued = useMemo(() => {
+    const known = knownQueued.current!;
+    const fresh = new Set(queue.filter((id) => !known.has(id)));
+    for (const id of queue) known.add(id);
+    return fresh;
+  }, [queue]);
   return (
     <HoldWhileHidden visible={visible}>
-      {rows.slice(start, end).map((entry, mountedIndex) => {
+      {rows.slice(start, end).flatMap((entry, mountedIndex) => {
         const { msg } = entry;
         const messageIndex = start + mountedIndex;
         const following = reportAfterIndex.get(messageIndex) ?? NO_RAIL_INDICES;
@@ -93,10 +129,10 @@ export const MountedChatRows = memo(function MountedChatRows({
         const nextId = rows[messageIndex + 1]?.msg.id;
         const reports = rowReports(reportRowsByRow.get(messageIndex), following, outboundReports);
         const deliverySend = deliverySendForRow(deliverySends, msg);
-        return (
+        const row = (
           <ChatTranscriptRow
             key={msg.id}
-            entry={entry}
+            entry={stopEntries.get(msg.id) ?? entry}
             liveActivityLabel={msg.id === liveToolId ? liveActivityLabel : undefined}
             daySeparator={daySeparators.get(messageIndex)}
             originProps={originPropsById.get(msg.id)}
@@ -104,8 +140,13 @@ export const MountedChatRows = memo(function MountedChatRows({
             asks={followingAsks.length ? followingAsks.map((index) => asks[index]).filter(Boolean) : NO_ASKS}
             deliverySend={deliverySend}
             deliveryView={deliverySend ? deliveryPresentation(deliverySend,
-              Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id))) : undefined}
+              Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id)), deliveryNowMs) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
+            queueHead={queue[0] === msg.id ? queueHead : undefined}
+            queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}
+            queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
+            queueFresh={freshQueued.has(msg.id)}
+            queuePending={waiting.includes(msg.id) && !queue.includes(msg.id)}
             sourceOrdinal={identities[messageIndex].ordinal}
             selected={selected.has(msg.id)}
             joinNext={nextId !== undefined && reports.length === 0 && selected.has(nextId)}
@@ -119,7 +160,9 @@ export const MountedChatRows = memo(function MountedChatRows({
             context={rowContext}
           />
         );
+        return buriedTool && queue[0] === msg.id ? [<ChatLiveTail key="chat-live-tail" message={buriedTool} />, row] : [row];
       })}
+      {buriedTool && !queue.length && end === rows.length && <ChatLiveTail key="chat-live-tail" message={buriedTool} />}
     </HoldWhileHidden>
   );
 });

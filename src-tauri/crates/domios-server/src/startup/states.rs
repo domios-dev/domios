@@ -524,6 +524,7 @@ pub(crate) fn init_states(
             let (closed, evicted) = service::general_agent::ensure_general_workspace_with_evictions(
                 &mut mux_state_inner,
                 false,
+                &general_config.name,
             );
             duplicate_generals_closed = closed;
             if let Some(storage) = storage.storage().cloned() {

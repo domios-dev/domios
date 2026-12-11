@@ -5,6 +5,7 @@ import {
   prepareCloudProviderSignIn,
   recordCloudProviderSignInTiming,
 } from "../../lib/cloudBootstrap/client";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import {
   buildRemoteRuntimeLoginState,
   isWarmConsoleReady,
@@ -33,7 +34,12 @@ export interface CloudBootstrapPanelProps {
  * Designed to mount inside Switch's preparing/drawer surface while delegating every sign-in
  * flow directly to Domios's single `RuntimeLoginActions` component.
  */
-export function CloudBootstrapPanel({
+export function CloudBootstrapPanel(props: CloudBootstrapPanelProps) {
+  if (!useCloudMachinesUiEnabled()) return null;
+  return <CloudBootstrapPanelContent {...props} />;
+}
+
+function CloudBootstrapPanelContent({
   machineId,
   initialSnapshot = null,
   onRefresh,

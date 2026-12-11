@@ -115,6 +115,75 @@ fn provider_switch_clear_preserves_other_providers_and_roundtrips_chat_to_pty_to
 }
 
 #[test]
+fn launch_profile_sessions_stay_isolated_per_profile_and_from_non_profile_providers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state").join("general-agent-session.json");
+    let registry = crate::agent::registry::AgentRegistry::new();
+    let runtime_provider = crate::agent::test_provider::MockProvider::new("provider-runtime")
+        .with_agent_runtime(super::super::provider_choice::test_support::profile_runtime());
+    registry.register_provider(Box::new(runtime_provider));
+    registry.register_provider(Box::new(
+        crate::agent::test_provider::MockProvider::with_session("provider-pty", "pty-session-1"),
+    ));
+
+    persist_session_id_for_profile_to(&path, "provider-runtime", Some("alpha"), "alpha-session");
+    persist_session_id_for_profile_to(&path, "provider-runtime", Some("beta"), "beta-session");
+    persist_session_id_to(&path, "provider-pty", "pty-session-1");
+
+    assert_eq!(
+        load_session_record_for_profile_from(
+            &registry,
+            "provider-runtime",
+            Some("alpha"),
+            "cwd",
+            &[],
+            &path
+        )
+        .expect("alpha session must survive switching to beta and PTY")
+        .session_id,
+        "alpha-session"
+    );
+    assert_eq!(
+        load_session_record_for_profile_from(
+            &registry,
+            "provider-runtime",
+            Some("beta"),
+            "cwd",
+            &[],
+            &path
+        )
+        .expect("beta session must stay isolated from alpha")
+        .session_id,
+        "beta-session"
+    );
+    assert!(load_session_record_from(&registry, "provider-runtime", "cwd", &[], &path).is_none());
+
+    clear_session_id_for_profile_in(&path, "provider-runtime", Some("alpha"));
+    assert!(load_session_record_for_profile_from(
+        &registry,
+        "provider-runtime",
+        Some("alpha"),
+        "cwd",
+        &[],
+        &path
+    )
+    .is_none());
+    assert_eq!(
+        load_session_record_for_profile_from(
+            &registry,
+            "provider-runtime",
+            Some("beta"),
+            "cwd",
+            &[],
+            &path
+        )
+        .expect("clearing alpha must preserve beta")
+        .session_id,
+        "beta-session"
+    );
+}
+
+#[test]
 fn first_seen_is_durable_and_never_moves() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(first_seen_at(dir.path(), 100).unwrap(), 100);

@@ -172,7 +172,7 @@ fn capture_launch(version: &str, bootstrap: Option<&str>) {
         .launch_chatbackend_runtime_existing(
             &id,
             &metadata,
-            runtime_config(INSTRUCTIONS.into(), None, None, false),
+            runtime_config(INSTRUCTIONS.into(), None, None, None, false),
         )
         .unwrap();
     let (frames, _peer) = crate::async_runtime::block_on(capture).unwrap();

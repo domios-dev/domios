@@ -184,7 +184,12 @@ export function useRemoteTeamClose(
     try {
       const inventory = await port.readInventory(target.peerId, target.workspaceId, target.teamId, controller.signal);
       if (isStale()) return;
-      const ready: RemoteTeamClosePreview = { ...target, ...inventory, phase: "ready" };
+      const knownAgentType = new Map(target.members.map((member) => [member.tabId, member.agentType ?? null]));
+      const members = inventory.members.map((member) => ({
+        ...member,
+        agentType: member.agentType ?? knownAgentType.get(member.tabId) ?? null,
+      }));
+      const ready: RemoteTeamClosePreview = { ...target, ...inventory, members, phase: "ready" };
       pendingRef.current = ready;
       setPending(ready);
     } catch (error) {

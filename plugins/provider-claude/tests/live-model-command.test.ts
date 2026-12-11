@@ -17,16 +17,36 @@ function pattern(template: string, model: string, effort = "", displayName?: str
 }
 
 const modelScreen = fixture("model-picker.txt");
-const modelPicker = commands.model.picker;
-for (const file of ["live-2.1.318-picker.txt", "live-2.1.327-picker.txt", "live-2.1.332-picker.txt"]) {
+const modelPicker = JSON.parse(fixture("picker-declaration.json"));
+assert.equal(commands.model.picker, undefined);
+for (const file of [
+  "live-2.1.318-picker.txt",
+  "live-2.1.327-picker.txt",
+  "live-2.1.332-picker.txt",
+  "live-2.1.336-picker.txt",
+  "live-2.1.336-picker-ascii.txt",
+]) {
   const capturedPicker = fixture(file);
   const screen = pattern(modelPicker.screenRegex, "sonnet");
   assert.ok(screen.test(capturedPicker), file);
   assert.ok(screen.test(capturedPicker.replace(/\r?\n/g, "\r\n")), `${file} crlf`);
-  assert.equal(pattern(modelPicker.selectedRegex, "sonnet").exec(capturedPicker)?.groups?.position, "5");
-  assert.equal(pattern(modelPicker.targetRegex, "sonnet").exec(capturedPicker)?.groups?.position, "4");
+  const expectedSelected = file.includes("2.1.336") ? "4" : "5";
+  assert.equal(pattern(modelPicker.selectedRegex, "sonnet").exec(capturedPicker)?.groups?.position, expectedSelected, file);
+  assert.equal(pattern(modelPicker.targetRegex, "sonnet").exec(capturedPicker)?.groups?.position, "4", file);
+  assert.equal(pattern(modelPicker.targetRegex, "opus").exec(capturedPicker)?.groups?.position, "2", file);
   assert.equal(screen.test(capturedPicker.replace("s to use this session only · ", "")), false);
 }
+const picker336 = fixture("live-2.1.336-picker.txt");
+assert.ok(
+  pattern(modelPicker.screenRegex, "opus").test(
+    picker336.replace("s to use this session only · Enter to save", "s to use this session only · / to search · Enter to save"),
+  ),
+);
+assert.equal(pattern(modelPicker.screenRegex, "opus").test(fixture("live-2.1.336-picker-expanded.txt")), false);
+assert.equal(pattern(modelPicker.targetRegex, "opus").exec(modelScreen.replace("2.  Opus 5.5", "2.  Unavailable")), null);
+assert.ok(pattern(commands.model.failure, "opus").test("Kept model as `Sonnet 5.5`"));
+assert.ok(pattern(commands.model.failure, "opus").test("Set model to `Sonnet 5.5` for this session only"));
+assert.equal(pattern(commands.model.failure, "opus").test("Set effort level to high (this session only): details"), false);
 const currentPicker = fixture("live-2.1.332-picker.txt");
 assert.equal(
   pattern(modelPicker.screenRegex, "sonnet").test(
@@ -38,7 +58,8 @@ assert.equal(
   pattern(modelPicker.screenRegex, "sonnet").test(currentPicker.split("  s to use this session only")[0]),
   false,
 );
-assert.equal(commands.model.command, "/model");
+assert.equal(commands.model.command.replace("{model}", "sonnet"), "/model sonnet");
+assert.equal(commands.model.command.replace("{model}", "opus[1m]"), "/model opus[1m]");
 assert.equal(modelPicker.responseKey, "s");
 assert.ok(pattern(modelPicker.screenRegex, "opus").test(modelScreen));
 assert.equal(pattern(modelPicker.selectedRegex, "opus").exec(modelScreen)?.groups?.position, "4");
@@ -84,9 +105,14 @@ assert.ok(pattern(commands.model.confirmation, "sonnet").test("Set model to `Son
 assert.equal(pattern(commands.model.confirmation, "sonnet").test("Set model to `Sonnet 5.5` and saved as your default for new sessions"), false);
 
 for (const screen of [modelScreen.replaceAll("\r\n", "\n"), modelScreen.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n")]) {
-  for (const [model, displayName] of [["opus", "Opus 5.5"], ["opaque-id", "Opus 5.5"], ["opus", "Custom label"]]) {
+  for (const [model, displayName] of [["opus", "Opus 5.5"], ["opaque-id", "Opus 5.5"]]) {
     assert.equal(pattern(modelPicker.targetRegex, model, "", displayName).exec(screen)?.groups?.position, "2");
   }
+  assert.equal(
+    pattern(modelPicker.targetRegex, "opus", "", "Custom label").exec(screen.replace("2.  Opus 5.5", "2.  Opus    "))?.groups?.position,
+    "2",
+  );
+  assert.equal(pattern(modelPicker.targetRegex, "opus", "", "Custom label").exec(screen), null);
 }
 
 assert.equal(commands.effort.command.replace("{effort}", "high"), "/effort high");
@@ -108,7 +134,7 @@ for (const output of [
 }
 assert.equal(pattern(commands.effort.confirmation, "opus", "high")
   .test(fixture("effort-direct-confirmation.txt").split("\n").find(line => line.startsWith("Set effort level to medium"))!), false);
-console.log("Live declarations preserve session-only model selection and direct target effort.");
+console.log("Live declarations carry the selected model and target effort.");
 
 const busyPicker = fixture("model-picker-with-composer.txt");
 assert.ok(pattern(modelPicker.screenRegex, "sonnet").test(busyPicker));

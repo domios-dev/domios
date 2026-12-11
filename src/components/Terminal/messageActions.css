@@ -2,7 +2,7 @@
    Selection is a tinted tile only; no accent rail. */
 
 .ct-msg-row {
-  --ct-msg-gutter: max(-10px, calc((100% - 56rem) / 2 - 10px));
+  --ct-msg-gutter: max(-10px, calc((100% - var(--ct-chat-readable-width, 48rem)) / 2 - 10px));
   display: flow-root;
   isolation: isolate;
   outline: none;
@@ -82,7 +82,7 @@
   bottom: 0;
   position: absolute;
   top: 0;
-  width: max(0.75rem, calc((100% - 56rem) / 2 + 0.75rem - 2px));
+  width: max(0.75rem, calc((100% - var(--ct-chat-readable-width, 48rem)) / 2 + 0.75rem - 2px));
   z-index: 3;
 }
 

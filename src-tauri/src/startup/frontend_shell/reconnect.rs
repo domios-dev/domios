@@ -1,11 +1,18 @@
 use super::*;
 use tokio::sync::watch;
 
+use super::start_recovery::{classify_failure, Effect, Event, Phase};
+use std::sync::atomic::AtomicU32;
+
+/// Bounds a wait for the server to come back; server events, never this timer, end a healthy wait.
+const SERVER_WAIT_DEADLINE: Duration = Duration::from_secs(180);
+
 pub(super) struct RecoveryOwner {
     current: watch::Sender<Option<Arc<()>>>,
     completion: parking_lot::Mutex<Option<watch::Receiver<bool>>>,
     incident: parking_lot::Mutex<Incident>,
     root: watch::Sender<RootOutcome>,
+    manual_retries: AtomicU32,
 }
 
 impl Default for RecoveryOwner {
@@ -15,6 +22,7 @@ impl Default for RecoveryOwner {
             completion: parking_lot::Mutex::new(None),
             incident: Default::default(),
             root: watch::channel(RootOutcome::Pending).0,
+            manual_retries: AtomicU32::new(0),
         }
     }
 }
@@ -90,6 +98,8 @@ const MAX_AUTOMATIC_ATTEMPTS: u8 = 2;
 #[derive(Default)]
 struct Incident {
     running: bool,
+    /// A transient failure is waiting for a server event; new failures join that wait.
+    waiting: bool,
     exhausted: bool,
     attempt: u8,
     after_navigation: u64,
@@ -111,7 +121,7 @@ enum Decision {
 
 impl Incident {
     fn failure(&mut self, code: FailureCode) -> Decision {
-        if self.running {
+        if self.running || self.waiting {
             Decision::Join
         } else if self.exhausted || !code.recoverable() {
             Decision::ShowFailure
@@ -217,7 +227,7 @@ async fn run(
                     FailureCode::RecoveryNavigationFailed.record(&reason);
                     FrontendFailure::new(FailureCode::RecoveryNavigationFailed, reason)
                 })?;
-            recovery::retry_once(app.clone(), attempt == MAX_AUTOMATIC_ATTEMPTS)
+            recovery::retry_once(app.clone(), attempt == MAX_AUTOMATIC_ATTEMPTS, false)
                 .await
                 .inspect_err(|error| {
                     error.code.record(&error.reason);
@@ -264,17 +274,206 @@ async fn run(
     failure
         .code
         .record_attempt(attempts, "exhausted", &failure.reason);
-    let detail = failure.code.detail(&failure.reason);
-    let identity = lease.identity.clone();
+    let (phase, effect) = Phase::after_failure(classify_failure(&failure));
+    drive(app, lease, phase, effect, Some(failure), None).await;
+}
+
+/// Retry always starts a new attempt and shows it: progress first, then success, a wait or the new reason.
+pub(super) fn retry_now(app: &codeterm_client_shell::app_runtime::AppHandle) {
+    cancel(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(reason) = cancel_and_wait(&app).await {
+            let failure = FrontendFailure::new(FailureCode::RetryCancellationFailed, reason);
+            let identity = app
+                .state::<ShellSupervisor>()
+                .reconnect
+                .begin()
+                .identity
+                .clone();
+            show_failure(app, identity, failure, None).await;
+            return;
+        }
+        reset(&app);
+        let (lease, retry) = {
+            let supervisor = app.state::<ShellSupervisor>();
+            let owner = &supervisor.reconnect;
+            let retry = owner
+                .manual_retries
+                .fetch_add(1, Ordering::AcqRel)
+                .saturating_add(1);
+            (owner.begin(), retry)
+        };
+        let (phase, effect) = Phase::Failed.step(Event::Retry);
+        drive(app, lease, phase, effect, None, Some(retry)).await;
+    });
+}
+
+type Attempt =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), FrontendFailure>> + Send>>;
+
+async fn attempt_result(attempt: &mut Option<Attempt>) -> Result<(), FrontendFailure> {
+    match attempt {
+        Some(attempt) => attempt.await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn next_signal(signals: &mut Option<server_signals::ServerSignals>) -> Option<()> {
+    match signals {
+        Some(signals) => signals.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn open_signals(
+    app: &codeterm_client_shell::app_runtime::AppHandle,
+) -> Option<server_signals::ServerSignals> {
+    let targets = crate::host_ports::native_client::recovery_signal_paths(app);
+    match tokio::task::spawn_blocking(move || server_signals::ServerSignals::watch(targets)).await {
+        Ok(Ok(signals)) => Some(signals),
+        Ok(Err(reason)) => {
+            log::warn!(
+                "[frontend-shell] server events unavailable; only Retry ends this wait: {reason}"
+            );
+            None
+        }
+        Err(error) => {
+            log::warn!("[frontend-shell] server event watcher task failed: {error}");
+            None
+        }
+    }
+}
+
+/// Runs `start_recovery` until it recovers, shows a reason, or a newer owner retires this lease.
+async fn drive(
+    app: codeterm_client_shell::app_runtime::AppHandle,
+    lease: Lease,
+    mut phase: Phase,
+    mut effect: Effect,
+    mut last: Option<FrontendFailure>,
+    retry: Option<u32>,
+) {
+    let mut signals = None;
+    let mut attempt: Option<Attempt> = None;
+    let mut waiting_shown = false;
+    let deadline = tokio::time::sleep(SERVER_WAIT_DEADLINE);
+    tokio::pin!(deadline);
+    loop {
+        match effect {
+            Effect::Nothing => {}
+            Effect::StartAttempt { progress } => {
+                let shown = if progress {
+                    waiting_shown = false;
+                    run_on_main_thread(app.clone(), |handle| surfaces::show_reconnecting(&handle))
+                        .await
+                } else {
+                    Ok(())
+                };
+                match shown {
+                    Ok(()) => {
+                        let attempt_future = recovery::retry_once(app.clone(), false, progress);
+                        attempt = Some(Box::pin(attempt_future));
+                    }
+                    Err(reason) => {
+                        last = Some(FrontendFailure::new(
+                            FailureCode::RecoveryNavigationFailed,
+                            reason,
+                        ));
+                        (phase, effect) = (Phase::Failed, Effect::ShowFailure);
+                        continue;
+                    }
+                }
+            }
+            Effect::ShowWaiting(cause) => {
+                app.state::<ShellSupervisor>()
+                    .reconnect
+                    .incident
+                    .lock()
+                    .waiting = true;
+                log::debug!("[frontend-shell] waiting for the server: {cause:?}");
+                if !waiting_shown {
+                    let shown =
+                        run_on_main_thread(app.clone(), |handle| surfaces::show_waiting(&handle))
+                            .await;
+                    waiting_shown = shown.is_ok();
+                    if let Err(reason) = shown {
+                        log::debug!("[frontend-shell] waiting surface failed: {reason}");
+                    }
+                }
+                if signals.is_none() {
+                    signals = open_signals(&app).await;
+                    // A change between the failed attempt and arming the watch left no event; check once now.
+                    if signals.is_some() {
+                        (phase, effect) = phase.step(Event::ServerSignal);
+                        continue;
+                    }
+                }
+            }
+            Effect::ShowFailure => {
+                let failure = last.unwrap_or_else(|| {
+                    FrontendFailure::new(
+                        FailureCode::AutomaticRecoveryDeadline,
+                        "The server did not return before the recovery deadline",
+                    )
+                });
+                show_failure(app, lease.identity.clone(), failure, retry).await;
+                return;
+            }
+        }
+        if phase == Phase::Recovered {
+            reset(&app);
+            app.state::<ShellSupervisor>()
+                .reconnect
+                .manual_retries
+                .store(0, Ordering::Release);
+            return;
+        }
+        let event = tokio::select! {
+            biased;
+            _ = lease.cancelled(crate::crash::exit::subscribe_client_exit()) => return,
+            _ = &mut deadline => Event::Deadline,
+            result = attempt_result(&mut attempt) => match result {
+                Ok(()) => Event::AttemptSucceeded,
+                Err(error) => {
+                    error.code.record(&error.reason);
+                    let class = classify_failure(&error);
+                    last = Some(error);
+                    Event::AttemptFailed(class)
+                }
+            },
+            Some(()) = next_signal(&mut signals) => Event::ServerSignal,
+        };
+        if matches!(event, Event::AttemptSucceeded | Event::AttemptFailed(_)) {
+            attempt = None;
+        }
+        if !lease.current() {
+            return;
+        }
+        (phase, effect) = phase.step(event);
+    }
+}
+
+async fn show_failure(
+    app: codeterm_client_shell::app_runtime::AppHandle,
+    identity: Arc<()>,
+    failure: FrontendFailure,
+    retry: Option<u32>,
+) {
+    let recorded = failure.code.record(&failure.reason);
+    let detail = match retry {
+        Some(retry) => format!("retry={retry} {recorded}"),
+        None => recorded,
+    };
     let _ = run_on_main_thread(app, move |handle| {
-        if !handle.state::<ShellSupervisor>().reconnect.owns(&identity)
-            || crate::crash::exit::is_client_exit_pending()
-        {
+        let supervisor = handle.state::<ShellSupervisor>();
+        if !supervisor.reconnect.owns(&identity) || crate::crash::exit::is_client_exit_pending() {
             return Ok(());
         }
+        supervisor.reconnect.incident.lock().waiting = false;
         if let Some(window) = handle
             .get_webview_window("starting")
-            .or_else(|| handle.get_webview_window("main"))
+            .or_else(|| crate::main_view::main_view(&handle))
         {
             surfaces::show_start_failure_recorded(&window, &detail);
         }

@@ -110,7 +110,7 @@ test("restored user caption starts at the top of its bubble after a restart noti
     const chip = bubble.querySelector<HTMLButtonElement>('button[aria-label="Open image image.png"]')!;
     expect(chip).not.toBeNull();
     expect(readImage).toHaveBeenCalledWith(path, "image", "restored-tab");
-    expect(bubble.textContent).toBe("Check the shadows image.png and adjust them.");
+    expect(bubble.textContent).toBe("Check the shadows image and adjust them.");
     await act(async () => chip.focus());
     const preview = document.querySelector('[role="region"][aria-label="Preview image.png"]');
     expect(preview).not.toBeNull();
@@ -118,7 +118,7 @@ test("restored user caption starts at the top of its bubble after a restart noti
     await act(async () => reject(new Error("Image unavailable")));
     expect(document.querySelector('[role="region"][aria-label="Preview image.png"]')).toBeNull();
     expect(bubble.contains(chip)).toBe(true);
-    expect(bubble.textContent).toBe("Check the shadows image.png and adjust them.");
+    expect(bubble.textContent).toBe("Check the shadows image and adjust them.");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -237,3 +237,134 @@ for (const pasted of [false, true]) {
     }
   });
 }
+
+test("routed frames with peer/mesh attributes and from=mesh render as inbound cards, never raw bubbles", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const cases: Array<{ id: string; raw: string; segments: MessageSegment[]; expectedSender: string }> = [
+    {
+      id: "tab-peer-nested-tip",
+      raw: '<domios from="tab" label="OpaquePeer" tab="a1b2c3d4" peer="peer-opaque">**Opaque bold** <tip>outer <tip>inner</tip></tip></domios>',
+      segments: [{
+        type: "frame",
+        kind: "tab",
+        from: "tab",
+        attrs: { from: "tab", label: "OpaquePeer", tab: "a1b2c3d4", peer: "peer-opaque" },
+        body: "**Opaque bold**",
+        tip: "outer <tip>inner</tip>",
+      }],
+      expectedSender: "OpaquePeer",
+    },
+    {
+      id: "from-mesh-labeled",
+      raw: '<domios from="mesh" peer="peer-opaque" label="OpaqueMesh" tab="b2c3d4e5">**Mesh bold** <tip>opaque-tip</tip></domios>',
+      segments: [{
+        type: "frame",
+        kind: "mesh",
+        from: "mesh",
+        attrs: { from: "mesh", peer: "peer-opaque", label: "OpaqueMesh", tab: "b2c3d4e5" },
+        body: "**Mesh bold**",
+        tip: "opaque-tip",
+      }],
+      expectedSender: "OpaqueMesh",
+    },
+  ];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    for (const item of cases) {
+      const [entry] = enrichTimelineItems(
+        [{ kind: "message", message: { id: item.id, type: "user", content: item.raw, segments: item.segments } }],
+        new WeakMap(),
+      );
+      await act(async () => root.render(<MessageBubble key={item.id} message={entry.msg} origin={entry.origin} />));
+      const card = host.querySelector<HTMLElement>('[data-testid="chat-inbound-message"]');
+      expect(card).not.toBeNull();
+      expect(card?.textContent).toContain(`Received from ${item.expectedSender}`);
+      expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
+      expect(host.querySelector("strong")).not.toBeNull();
+      expect(host.textContent).not.toContain("<domios");
+      expect(host.textContent).not.toContain("<tip>");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("deferred parsePending user rows render a neutral skeleton without raw markup", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    const pending: NormalizedChatMessage = {
+      id: "pending-user",
+      type: "user",
+      content: "",
+      parsePending: true,
+    };
+    await act(async () => root.render(<MessageBubble message={pending} />));
+    const skeleton = host.querySelector<HTMLElement>('[data-testid="chat-parse-skeleton"]');
+    expect(skeleton).not.toBeNull();
+    expect(skeleton?.getAttribute("role")).toBe("status");
+    expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
+    expect(host.textContent).not.toContain("<domios");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("system-context inbound frames render as collapsed quiet rows that expand independently", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const cases = [
+    { id: "digest-1", context: "inbound-digest", body: "Opaque held digest payload alpha" },
+    { id: "custom-2", context: "opaque-context", body: "Opaque system payload beta" },
+  ];
+  const entries = cases.flatMap(({ id, context, body }) => {
+    const wire = `<domios from="system" context="${context}">${body}</domios>`;
+    const segments: MessageSegment[] = [{
+      type: "frame",
+      kind: "system",
+      from: "system",
+      attrs: { from: "system", context },
+      body,
+      tip: null,
+    }];
+    return enrichTimelineItems([{ kind: "message", message: { id, type: "user", content: wire, segments } }], new WeakMap());
+  });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<>{entries.map((entry) => <MessageBubble key={entry.msg.id} message={entry.msg} origin={entry.origin} />)}</>));
+    const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="chat-system-event"]'));
+    expect(rows).toHaveLength(2);
+    expect(host.querySelector('[data-testid="user-bubble-row"]')).toBeNull();
+    expect(host.querySelector(".ct-card")).toBeNull();
+    expect(host.querySelector('button[aria-label^="Open full screen:"]')).toBeNull();
+    expect(host.textContent).not.toContain("<domios");
+
+    const toggles = rows.map((row) => row.querySelector<HTMLButtonElement>("button[aria-expanded]")!);
+    expect(toggles.map((button) => button.textContent)).toEqual(["System · inbound-digest", "System · opaque-context"]);
+    expect(toggles.map((button) => button.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+    expect(host.textContent).not.toContain("Opaque system payload beta");
+
+    await act(async () => toggles[0].click());
+    expect(toggles[0].getAttribute("aria-expanded")).toBe("true");
+    expect(toggles[1].getAttribute("aria-expanded")).toBe("false");
+    const regionId = toggles[0].getAttribute("aria-controls");
+    expect(regionId).toBeTruthy();
+    expect(host.querySelector(`#${CSS.escape(regionId!)}`)?.textContent).toContain("Opaque held digest payload alpha");
+    expect(host.textContent).not.toContain("Opaque system payload beta");
+
+    await act(async () => toggles[0].click());
+    expect(toggles[0].getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain("Opaque held digest payload alpha");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

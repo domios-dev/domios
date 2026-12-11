@@ -132,6 +132,29 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
   const fixture:Fixture = JSON.parse(fs.readFileSync(new URL(name,root),"utf8"));
   assert.equal(fixture.schemaVersion,1);
   for (const entry of fixture.operations) assertRuntimeOperation(entry.context ?? fixture.context,entry.operation);
+  if (["active-error-queued-prompt.json", "concurrent-rpc-refusal.json", "self-send-overlapping-prompts.json"].includes(name)) {
+    // These captures predate host-owned queuing; keep their original identities and
+    // assert the current boundary before exercising the next sequential prompt.
+    for (const index of [0,1]) {
+      const entry=fixture.operations[index];
+      const reply=fixture.rpc.find(record=>record.direction === "inbound" && "reply" in record && record.operation === index);
+      assert.ok(reply && "reply" in reply);
+      const context=entry.context ?? fixture.context;
+      assert.equal(hooks.runtimeResponse(context,entry.operation,hooks.runtimePlan(context,entry.operation).state,reply.reply).kind,"complete");
+    }
+    const first=fixture.operations[2], second=fixture.operations[3];
+    const firstContext=first.context ?? fixture.context, active=second.context ?? fixture.context;
+    const firstPlan=hooks.runtimePlan(firstContext,first.operation);
+    assert.equal(firstPlan.action.kind,"request");
+    assertPlanRefusal(hooks.runtimePlan(active,second.operation));
+    assert.equal(hooks.runtimeResponse(firstContext,first.operation,firstPlan.state,{kind:"success",value:{stopReason:"end_turn"}}).kind,"complete");
+    if (second.operation.kind !== "submitTurn") throw new Error("Expected submit fixture");
+    const {activeTurnId: _activeTurnId,...sequential}=second.operation;
+    const idle={...active,activeTurnId:undefined,activeTurns:[]};
+    assert.equal(hooks.runtimePlan(idle,sequential).action.kind,"request");
+    console.log(`✓ ACP ${name}: active input refused, sequential input admitted`);
+    return [];
+  }
   const plans = new Map<number,RuntimePlan>();
   const results:{operation:number; step:RuntimeStep}[] = [];
   const events:AgentEvent[] = [];
@@ -261,6 +284,42 @@ for (const name of names) {
 assert.deepEqual(fixtureFailures,[],"every shared fixture must obey runtime JSON and authority rules");
 const fixture:Fixture = JSON.parse(fs.readFileSync(new URL("initialize-new-prompt.json",root),"utf8"));
 const ctx = {...fixture.context,tabId:"authority-tab"};
+{
+  const runtime=loadHooks();
+  const unbound={...fixture.context,tabId:"native-compact-command",threadId:undefined};
+  const initialize:Operation={kind:"initialize"};
+  const initializePlan=runtime.runtimePlan(unbound,initialize);
+  const initialized=runtime.runtimeResponse(unbound,initialize,initializePlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{},authMethods:[]}});
+  const capabilities=JSON.parse(fs.readFileSync(new URL("../../../src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/fixtures/runtime-session-capabilities.json",import.meta.url),"utf8"));
+  assert.ok(initialized.kind === "complete" && initialized.result.kind === "initialized");
+  if(initialized.kind === "complete" && initialized.result.kind === "initialized") assert.deepEqual(plain(initialized.result.sessionCapabilities),capabilities.advertised);
+  const open:Operation={kind:"openThread",instructions:"opaque bootstrap must not prefix commands",settings:{}};
+  const opening=runtime.runtimePlan(unbound,open);
+  runtime.runtimeResponse(unbound,open,opening.state,{kind:"success",value:{sessionId:"compact-own"}});
+  const own={...unbound,threadId:"compact-own"};
+  const compact:Operation={kind:"control",threadId:own.threadId,action:"compact",value:null};
+  assert.equal(runtime.runtimePlan(own,compact).action.kind,"refused");
+  const commands=(names:string[]):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId:own.threadId,update:{sessionUpdate:"available_commands_update",availableCommands:names.map(name=>({name,description:"opaque"}))}}});
+  runtime.runtimeReduce(own,null,[commands(["compact"])]);
+  const plan=runtime.runtimePlan(own,compact);
+  assert.deepEqual(plain(plan.action),{kind:"request",call:{method:"session/prompt",params:{sessionId:own.threadId,prompt:[{type:"text",text:"/compact"}]}}});
+  const acknowledged=runtime.runtimeResponse(own,compact,plan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  assert.deepEqual(plain(acknowledged),{kind:"complete",result:{kind:"done"},events:[]});
+  const errorPlan=runtime.runtimePlan(own,compact);
+  const uncertain=runtime.runtimeResponse(own,compact,errorPlan.state,{kind:"error",error:{code:-32603,message:"opaque compact failure"}});
+  assert.deepEqual(plain(uncertain),{kind:"refused",reason:{code:"provider_refused",message:"opaque compact failure"},beforeAcceptance:false});
+  const lateContext={...own,restoredRowOrdinal:9,streamWindow:{frameSequences:[1],turnRequests:[]}};
+  const late=runtime.runtimeReduce(lateContext,null,[{kind:"notification",method:"session/update",params:{sessionId:own.threadId,update:{sessionUpdate:"compaction_update",compactionId:"late-native-completion",status:"completed"}}}]);
+  assert.deepEqual(plain(late.events.filter(event=>event.kind === "contextCompacted")),[{kind:"contextCompacted",threadId:own.threadId,itemId:"late-native-completion"}],"a failed request acknowledgement cannot discard later native lifecycle evidence");
+  runtime.runtimeReduce(own,null,[commands([])]);
+  assert.equal(runtime.runtimePlan(own,compact).action.kind,"refused");
+  assert.throws(()=>runtime.runtimePlan(own,{...compact,threadId:"foreign"}));
+  assert.equal(runtime.runtimePlan({...own,bindingNonce:"rebound"},compact).action.kind,"refused");
+  const next:Operation={kind:"submitTurn",threadId:own.threadId,sendId:"after-compact",input:{text:"opaque next input",attachments:[]},settings:{}};
+  const nextPlan=runtime.runtimePlan(own,next);
+  assert.ok(nextPlan.action.kind === "request");
+  if(nextPlan.action.kind === "request") assert.deepEqual(plain((nextPlan.action.call.params as {prompt:JsonValue[]}).prompt),[{type:"text",text:"opaque bootstrap must not prefix commands"},{type:"text",text:"opaque next input"}]);
+}
 const init:Operation = {kind:"initialize"};
 const initPlan = hooks.runtimePlan(ctx,init);
 hooks.runtimeResponse(ctx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]}});
@@ -280,7 +339,7 @@ for (const resume of [false, true, null, "unsupported"]) {
   hooks.runtimeResponse(context,init,plan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{loadSession:false,sessionCapabilities:{resume}},authMethods:[]}});
   assertPlanRefusal(hooks.runtimePlan(context,{kind:"resumeThread",threadId:"saved",instructions:"",settings:{}}));
 }
-assertPlanRefusal(hooks.runtimePlan(bound,{...submit,input:{text:"hello",attachments:[{id:"image",mimeType:"image/png",path:"/work/image.png"}]}}));
+assertPlanRefusal(hooks.runtimePlan(bound,{...submit,input:{text:"hello",attachments:[{id:"image",mimeType:"image/png"}]}}));
 const cancel:Operation = {kind:"interrupt",threadId:"own",activeTurnId:"turn"};
 assert.throws(()=>hooks.runtimePlan({...bound,activeTurnId:"turn",activeTurns:[{threadId:"foreign",turnId:"turn"}]},cancel),/active descendant has no known ancestry/);
 assert.throws(()=>hooks.runtimePlan(bound,cancel),/interrupt retargets turn/);
@@ -591,6 +650,127 @@ for (const [name, reason] of [
 }
 console.log("✓ ACP unsupported attachments refuse with actionable reasons before any prompt");
 
+{
+  for (const [label, capabilities] of [
+    ["image=true", {promptCapabilities:{image:true}}],
+    ["image=false", {promptCapabilities:{image:false}}],
+    ["image=undeclared", {}],
+  ] as const) {
+    const instance=loadHooks();
+    const imgCtx={...fixture.context,tabId:`path-link-${label}`};
+    const initPlan=instance.runtimePlan(imgCtx,init);
+    instance.runtimeResponse(imgCtx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:capabilities,authMethods:[]}});
+    const openPlan=instance.runtimePlan(imgCtx,open);
+    instance.runtimeResponse(imgCtx,open,openPlan.state,{kind:"success",value:{sessionId:"own"}});
+    const imgBound={...imgCtx,threadId:"own"};
+    const text='Check <domios type="attachment" kind="image" path="/pad/inbox/large.png" /> and <domios type="attachment" kind="file" path="/pad/inbox/large.png" /> and <domios type="attachment" kind="file" path="/work/notes.md" />';
+    const plan=instance.runtimePlan(imgBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"path-link-send",
+      input:{
+        text,
+        attachments:[
+          {id:"small",mimeType:"image/png",data:"iVBORw0KGgo=",path:"/opaque/small.png"},
+          {id:"large",mimeType:"image/png",path:"/pad/inbox/large.png"},
+          {id:"remote",mimeType:"image/webp",url:"https://example.invalid/pic.webp"},
+        ],
+      },
+      settings:{},
+    });
+    assert.equal(plan.action.kind,"request",`path-backed images succeed for ${label}`);
+    if (plan.action.kind === "request") {
+      const prompt=(plan.action.call.params as {prompt:JsonValue[]}).prompt;
+      const expectedFirst=label === "image=true"
+        ? {type:"image",data:"iVBORw0KGgo=",mimeType:"image/png"}
+        : {type:"resource_link",uri:"file:///opaque/small.png",name:"small.png",mimeType:"image/png"};
+      assert.deepEqual(plain(prompt),[
+        {type:"text",text:"Startup instructions"},
+        {type:"text",text},
+        expectedFirst,
+        {type:"resource_link",uri:"file:///pad/inbox/large.png",name:"large.png",mimeType:"image/png"},
+        {type:"resource_link",uri:"https://example.invalid/pic.webp",name:"remote",mimeType:"image/webp"},
+        {type:"resource_link",uri:"file:///work/notes.md",name:"notes.md"},
+      ],`blocks and seenPaths dedup match for ${label}`);
+    }
+  }
+}
+console.log("✓ ACP path-backed images emit resource_link across image capability modes without duplicating seenPaths");
+
+{
+  for (const [label, capabilities] of [
+    ["audio=true", {promptCapabilities:{audio:true}}],
+    ["audio=false", {promptCapabilities:{audio:false}}],
+    ["audio=undeclared", {}],
+  ] as const) {
+    const instance=loadHooks();
+    const audioCtx={...fixture.context,tabId:`audio-link-${label}`};
+    const initPlan=instance.runtimePlan(audioCtx,init);
+    instance.runtimeResponse(audioCtx,init,initPlan.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:capabilities,authMethods:[]}});
+    const openPlan=instance.runtimePlan(audioCtx,open);
+    instance.runtimeResponse(audioCtx,open,openPlan.state,{kind:"success",value:{sessionId:"own"}});
+    const audioBound={...audioCtx,threadId:"own"};
+    const text='Listen <domios type="attachment" kind="voice" path="/pad/inbox/large.wav" /> and read '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/notes.txt" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/bundle.zip" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/config.json" /> '
+      + '<domios type="attachment" kind="text" path="/pad/inbox/snippet.txt" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/report.pdf" /> '
+      + '<domios type="attachment" kind="file" path="/pad/inbox/large.wav" />';
+    const plan=instance.runtimePlan(audioBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"audio-link-send",
+      input:{
+        text,
+        attachments:[
+          {id:"small-voice",mimeType:"audio/webm",data:"T2dn",path:"/opaque/small.webm"},
+          {id:"large-voice",mimeType:"audio/wav",path:"/pad/inbox/large.wav"},
+          {id:"remote-voice",mimeType:"audio/mpeg",url:"https://example.invalid/note.mp3"},
+        ],
+      },
+      settings:{},
+    });
+    assert.equal(plan.action.kind,"request",`path-backed audio succeeds for ${label}`);
+    if (plan.action.kind === "request") {
+      const prompt=(plan.action.call.params as {prompt:JsonValue[]}).prompt;
+      const expectedFirst=label === "audio=true"
+        ? {type:"audio",data:"T2dn",mimeType:"audio/webm"}
+        : {type:"resource_link",uri:"file:///opaque/small.webm",name:"small.webm",mimeType:"audio/webm"};
+      assert.deepEqual(plain(prompt),[
+        {type:"text",text:"Startup instructions"},
+        {type:"text",text},
+        expectedFirst,
+        {type:"resource_link",uri:"file:///pad/inbox/large.wav",name:"large.wav",mimeType:"audio/wav"},
+        {type:"resource_link",uri:"https://example.invalid/note.mp3",name:"remote-voice",mimeType:"audio/mpeg"},
+        {type:"resource_link",uri:"file:///pad/inbox/report.pdf",name:"report.pdf"},
+        {type:"resource_link",uri:"file:///pad/inbox/notes.txt",name:"notes.txt"},
+        {type:"resource_link",uri:"file:///pad/inbox/bundle.zip",name:"bundle.zip"},
+        {type:"resource_link",uri:"file:///pad/inbox/config.json",name:"config.json"},
+        {type:"resource_link",uri:"file:///pad/inbox/snippet.txt",name:"snippet.txt"},
+      ],`audio and non-media resource_link blocks match for ${label}`);
+    }
+
+    const refusalInput=label === "audio=true"
+      ? {text:"Listen",attachments:[{id:"missing-bytes",mimeType:"audio/webm"}]}
+      : {text:"Listen",attachments:[{id:"no-path-audio",mimeType:"audio/webm",data:"T2dn"}]};
+    const expectedRefusal=label === "audio=true"
+      ? "Audio attachment bytes are unavailable. The message was not sent."
+      : "This ACP agent did not declare audio support. Remove audio attachments before sending.";
+    const refused=instance.runtimePlan(audioBound,{
+      kind:"submitTurn",
+      threadId:"own",
+      sendId:"audio-refuse-send",
+      input:refusalInput,
+      settings:{},
+    });
+    assertPlanRefusal(refused);
+    assert.equal(refused.action.kind === "refused" ? refused.action.reason : "", expectedRefusal);
+  }
+}
+console.log("✓ ACP path-backed audio and non-media files emit resource_link without duplicating seenPaths, and path-less audio refuses cleanly");
+
 for (const offered of [false,true]) {
   const instance=loadHooks();
   const context={...fixture.context,tabId:`no-replay-${offered}`,...(offered ? {hostMcp:{name:"domios",command:"/trusted/domios",args:[],env:{CODETERM_API_TOKEN:"<credential-placeholder>"}}} : {})};
@@ -673,3 +853,245 @@ assert.equal(replayedRows.size,1200);
 assert.ok([...replayedRows.values()].every(row=>row.content === "ask" || row.content === "answer"));
 assert.ok(Buffer.byteLength(JSON.stringify(replayed))<65536);
 console.log("✓ ACP long session replay keeps real rows for every turn within the identity budget");
+
+{
+  const sessionId="cut-turn-session";
+  const update=(body:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"session/update",params:{sessionId,update:body},
+  });
+  const launchAgent=(id:string, status:string)=>update({
+    sessionUpdate:"tool_call",toolCallId:id,name:"Agent",title:`Agent ${id}`,kind:"think",status,
+    rawInput:{description:`Task ${id}`},_meta:{claudeCode:{toolName:"Agent"}},
+  });
+  const agentStep=(id:string, parent:string)=>update({
+    sessionUpdate:"tool_call",toolCallId:id,title:"Read file",kind:"read",status:"in_progress",
+    _meta:{claudeCode:{toolName:"Read",parentToolUseId:parent}},
+  });
+
+  const loadRuntime=loadHooks();
+  const loadCtx:RuntimeContext={...ctx,tabId:"resume-cut-load",threadId:sessionId,restoredRowOrdinal:0};
+  const loadInit=loadRuntime.runtimePlan(loadCtx,init);
+  loadRuntime.runtimeResponse(loadCtx,init,loadInit.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{loadSession:true},authMethods:[]},
+  });
+  const resumeOp:Operation={kind:"resumeThread",threadId:sessionId,instructions:"",settings:{}};
+  const loadPlan=loadRuntime.runtimePlan(loadCtx,resumeOp);
+  const rows=new Map<string,ChatMsg>();
+  const allEvents:AgentEvent[]=[];
+  const collect=(events:readonly AgentEvent[]|undefined)=>{
+    for (const event of events ?? []) {allEvents.push(event);foldRow(rows,event);}
+  };
+  const replayOut=loadRuntime.runtimeReduce(loadCtx,null,[
+    update({sessionUpdate:"user_message_chunk",content:{type:"text",text:"run tools"}}),
+    update({sessionUpdate:"tool_call",toolCallId:"call-done",title:"Done cmd",kind:"execute",status:"in_progress"}),
+    update({sessionUpdate:"tool_call_update",toolCallId:"call-done",status:"completed",rawOutput:"ok"}),
+    launchAgent("agent-done","completed"),
+    update({sessionUpdate:"tool_call",toolCallId:"call-cut",title:"Cut cmd",kind:"execute",status:"in_progress"}),
+    launchAgent("agent-cut","in_progress"),
+    agentStep("step-cut","agent-cut"),
+  ]);
+  collect(replayOut.events);
+  const loadedStep=loadRuntime.runtimeResponse(loadCtx,resumeOp,loadPlan.state,{kind:"success",value:{}});
+  assert.equal(loadedStep.kind,"complete");
+  if (loadedStep.kind === "complete") {
+    assert.equal((loadedStep.events ?? []).some(event=>event.kind === "turnState"),false,"resumeThread settles cut tools without fabricating turnState");
+    collect(loadedStep.events);
+  }
+  assert.equal(rows.get("call-cut")?.toolStatus,"interrupted");
+  assert.equal(rows.get("call-cut")?.toolInterrupted,true);
+  assert.equal(rows.get("call-cut")?.toolTitle,"Cut cmd");
+  assert.equal(rows.get("agent-cut")?.toolStatus,"interrupted");
+  assert.equal(rows.get("agent-cut")?.toolInterrupted,true);
+  assert.equal((rows.get("agent-cut")?.toolInput as Record<string,unknown>)?.agent_state,"interrupted");
+  assert.equal(rows.get("call-done")?.toolStatus,"completed");
+  assert.equal(rows.get("call-done")?.toolInterrupted,undefined);
+  assert.equal(rows.get("agent-done")?.toolStatus,"completed");
+  assert.equal((rows.get("agent-done")?.toolInput as Record<string,unknown>)?.agent_state,"completed");
+
+  const repeatPlan=loadRuntime.runtimePlan(loadCtx,resumeOp);
+  const repeatStep=loadRuntime.runtimeResponse(loadCtx,resumeOp,repeatPlan.state,{kind:"success",value:null});
+  assert.equal(repeatStep.kind,"complete");
+  if (repeatStep.kind === "complete") collect(repeatStep.events);
+
+  const resumePrompt:Operation={
+    kind:"submitTurn",threadId:sessionId,sendId:"turn-resume-1",input:{text:"continue",attachments:[]},settings:{},
+  };
+  const promptPlan=loadRuntime.runtimePlan(loadCtx,resumePrompt);
+  const promptCtx:RuntimeContext={
+    ...loadCtx,claimedSends:[{sendId:"turn-resume-1",threadId:sessionId,input:resumePrompt.input}],
+  };
+  const midNew=loadRuntime.runtimeReduce(promptCtx,replayOut.state,[
+    update({sessionUpdate:"tool_call",toolCallId:"call-new",title:"New cmd",kind:"execute",status:"in_progress"}),
+  ]);
+  collect(midNew.events);
+  assert.deepEqual([...rows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["call-new"]);
+  const midReattachPlan=loadRuntime.runtimePlan(loadCtx,resumeOp);
+  const midReattachStep=loadRuntime.runtimeResponse(loadCtx,resumeOp,midReattachPlan.state,{kind:"success",value:null});
+  assert.equal(midReattachStep.kind,"complete");
+  if (midReattachStep.kind === "complete") collect(midReattachStep.events);
+  assert.deepEqual([...rows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["call-new"]);
+  const doneNew=loadRuntime.runtimeReduce(promptCtx,midNew.state,[
+    update({sessionUpdate:"tool_call_update",toolCallId:"call-new",status:"completed",rawOutput:"done"}),
+    update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"continued"}}),
+  ]);
+  collect(doneNew.events);
+  const promptDone=loadRuntime.runtimeResponse(promptCtx,resumePrompt,promptPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  assert.equal(promptDone.kind,"complete");
+  if (promptDone.kind === "complete") collect(promptDone.events);
+  assert.equal(rows.get("call-done")?.toolStatus,"completed");
+  assert.equal(rows.get("call-cut")?.toolStatus,"interrupted");
+  assert.equal(rows.get("call-cut")?.toolInterrupted,true);
+  assert.equal(rows.get("call-new")?.toolStatus,"completed");
+  assert.equal(allEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "call-cut" && event.item.toolStatus === "interrupted").length,1);
+  assert.equal(allEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "agent-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const bufferedRuntime=loadHooks();
+  const bufCtx:RuntimeContext={...ctx,tabId:"resume-cut-buffered",threadId:sessionId,restoredRowOrdinal:0};
+  const bufInit=bufferedRuntime.runtimePlan(bufCtx,init);
+  bufferedRuntime.runtimeResponse(bufCtx,init,bufInit.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{loadSession:true},authMethods:[]},
+  });
+  const bufResume=bufferedRuntime.runtimePlan(bufCtx,resumeOp);
+  bufferedRuntime.runtimeResponse(bufCtx,resumeOp,bufResume.state,{kind:"success",value:{}});
+  const bufRows=new Map<string,ChatMsg>();
+  const bufEvents:AgentEvent[]=[];
+  const bufCollect=(events:readonly AgentEvent[]|undefined)=>{
+    for (const event of events ?? []) {bufEvents.push(event);foldRow(bufRows,event);}
+  };
+  const bufferedReplay=bufferedRuntime.runtimeReduce(
+    {...bufCtx,streamWindow:{frameSequences:[1,2],turnRequests:[]}},
+    null,
+    [
+      update({sessionUpdate:"tool_call",toolCallId:"buf-done",title:"Done",kind:"read",status:"completed"}),
+      update({sessionUpdate:"tool_call",toolCallId:"buf-cut",title:"Cut",kind:"execute",status:"in_progress"}),
+    ],
+  );
+  bufCollect(bufferedReplay.events);
+  const bufPrompt:Operation={
+    kind:"submitTurn",threadId:sessionId,sendId:"buf-continue",input:{text:"continue",attachments:[]},settings:{},
+  };
+  const bufPromptPlan=bufferedRuntime.runtimePlan(bufCtx,bufPrompt);
+  const bufTurnId=bufPromptPlan.action.kind === "request" ? bufPromptPlan.action.call.target!.turnId! : "";
+  const bufLiveCtx:RuntimeContext={
+    ...bufCtx,
+    claimedSends:[{sendId:"buf-continue",threadId:sessionId,input:bufPrompt.input}],
+    streamWindow:{frameSequences:[3,4],turnRequests:[{sendId:"buf-continue",turnId:bufTurnId,afterSequence:2,written:true}]},
+  };
+  const bufLive=bufferedRuntime.runtimeReduce(bufLiveCtx,bufferedReplay.state,[
+    update({sessionUpdate:"tool_call",toolCallId:"buf-new",title:"Fresh",kind:"execute",status:"in_progress"}),
+    update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"resumed"}}),
+  ]);
+  bufCollect(bufLive.events);
+  assert.equal(bufRows.get("buf-done")?.toolStatus,"completed");
+  assert.equal(bufRows.get("buf-cut")?.toolStatus,"interrupted");
+  assert.equal(bufRows.get("buf-cut")?.toolInterrupted,true);
+  assert.deepEqual([...bufRows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["buf-new"]);
+  const bufNewDone=bufferedRuntime.runtimeReduce(
+    {...bufLiveCtx,streamWindow:{frameSequences:[5],turnRequests:[{sendId:"buf-continue",turnId:bufTurnId,afterSequence:2,written:true}]}},
+    bufLive.state,
+    [update({sessionUpdate:"tool_call_update",toolCallId:"buf-new",status:"completed"})],
+  );
+  bufCollect(bufNewDone.events);
+  const bufEnd=bufferedRuntime.runtimeResponse(bufLiveCtx,bufPrompt,bufPromptPlan.state,{kind:"success",value:{stopReason:"end_turn"}});
+  if (bufEnd.kind === "complete") bufCollect(bufEnd.events);
+  assert.equal(bufRows.get("buf-new")?.toolStatus,"completed");
+  assert.equal(bufEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "buf-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const staleRuntime=loadHooks();
+  const epoch1:RuntimeContext={...ctx,tabId:"resume-cut-stale",epoch:1,bindingNonce:"nonce-1",threadId:undefined};
+  const init1=staleRuntime.runtimePlan(epoch1,init);
+  staleRuntime.runtimeResponse(epoch1,init,init1.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]},
+  });
+  const open1=staleRuntime.runtimePlan(epoch1,fresh);
+  staleRuntime.runtimeResponse(epoch1,fresh,open1.state,{kind:"success",value:{sessionId}});
+  const bound1:RuntimeContext={...epoch1,threadId:sessionId};
+  staleRuntime.runtimePlan(bound1,{kind:"submitTurn",threadId:sessionId,sendId:"cut-send",input:{text:"work",attachments:[]},settings:{}});
+  const staleRows=new Map<string,ChatMsg>();
+  const staleEvents:AgentEvent[]=[];
+  const staleCollect=(events:readonly AgentEvent[]|undefined)=>{
+    for (const event of events ?? []) {staleEvents.push(event);foldRow(staleRows,event);}
+  };
+  const cutEpoch1=staleRuntime.runtimeReduce(bound1,null,[
+    update({sessionUpdate:"tool_call",toolCallId:"stale-done",title:"Finished",kind:"read",status:"completed"}),
+    update({sessionUpdate:"tool_call",toolCallId:"stale-cut",title:"Hanging",kind:"execute",status:"in_progress"}),
+    launchAgent("stale-agent-cut","in_progress"),
+  ]);
+  staleCollect(cutEpoch1.events);
+  const persistedStale=plain(cutEpoch1.state);
+
+  const epoch2:RuntimeContext={...ctx,tabId:"resume-cut-stale",epoch:2,bindingNonce:"nonce-2",threadId:sessionId};
+  const init2=staleRuntime.runtimePlan(epoch2,init);
+  staleRuntime.runtimeResponse(epoch2,init,init2.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]},
+  });
+  const resume2=staleRuntime.runtimePlan(epoch2,resumeOp);
+  staleRuntime.runtimeResponse(epoch2,resumeOp,resume2.state,{kind:"success",value:{}});
+  const turnResume2:Operation={
+    kind:"submitTurn",threadId:sessionId,sendId:"continue-2",input:{text:"continue",attachments:[]},settings:{},
+  };
+  const prompt2=staleRuntime.runtimePlan(epoch2,turnResume2);
+  const turn2Id=prompt2.action.kind === "request" ? prompt2.action.call.target!.turnId! : "";
+  const preWrite=staleRuntime.runtimeReduce(
+    {...epoch2,streamWindow:{frameSequences:[1],turnRequests:[{sendId:"continue-2",turnId:turn2Id,afterSequence:1,written:false}]}},
+    persistedStale,
+    [update({sessionUpdate:"available_commands_update",availableCommands:[{name:"inspect",description:"Inspect"}]})],
+  );
+  staleCollect(preWrite.events);
+  const live2Ctx:RuntimeContext={
+    ...epoch2,
+    claimedSends:[{sendId:"continue-2",threadId:sessionId,input:turnResume2.input}],
+    streamWindow:{frameSequences:[2,3],turnRequests:[{sendId:"continue-2",turnId:turn2Id,afterSequence:1,written:true}]},
+  };
+  const live2=staleRuntime.runtimeReduce(live2Ctx,preWrite.state,[
+    update({sessionUpdate:"tool_call",toolCallId:"stale-new",title:"Fresh",kind:"execute",status:"in_progress"}),
+    update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"after restart"}}),
+  ]);
+  staleCollect(live2.events);
+  assert.equal(staleRows.get("stale-done")?.toolStatus,"completed");
+  assert.equal(staleRows.get("stale-cut")?.toolStatus,"interrupted");
+  assert.equal(staleRows.get("stale-cut")?.toolInterrupted,true);
+  assert.equal(staleRows.get("stale-agent-cut")?.toolStatus,"interrupted");
+  assert.equal((staleRows.get("stale-agent-cut")?.toolInput as Record<string,unknown>)?.agent_state,"interrupted");
+  assert.deepEqual([...staleRows.values()].filter(row=>row.toolStatus === "running").map(row=>row.id),["stale-new"]);
+  const finish2=staleRuntime.runtimeReduce(
+    {...live2Ctx,streamWindow:{frameSequences:[4],turnRequests:[{sendId:"continue-2",turnId:turn2Id,afterSequence:1,written:true}]}},
+    live2.state,
+    [update({sessionUpdate:"tool_call_update",toolCallId:"stale-new",status:"completed"})],
+  );
+  staleCollect(finish2.events);
+  const end2=staleRuntime.runtimeResponse(live2Ctx,turnResume2,prompt2.state,{kind:"success",value:{stopReason:"end_turn"}});
+  if (end2.kind === "complete") staleCollect(end2.events);
+  assert.equal(staleRows.get("stale-new")?.toolStatus,"completed");
+  assert.equal(staleEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "stale-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const epoch3:RuntimeContext={...ctx,tabId:"resume-cut-stale",epoch:3,bindingNonce:"nonce-3",threadId:sessionId};
+  const init3=staleRuntime.runtimePlan(epoch3,init);
+  staleRuntime.runtimeResponse(epoch3,init,init3.state,{
+    kind:"success",value:{protocolVersion:1,agentCapabilities:{sessionCapabilities:{resume:{}}},authMethods:[]},
+  });
+  const resume3=staleRuntime.runtimePlan(epoch3,resumeOp);
+  const loaded3=staleRuntime.runtimeResponse(epoch3,resumeOp,resume3.state,{kind:"success",value:{}});
+  if (loaded3.kind === "complete") staleCollect(loaded3.events);
+  const prompt3=staleRuntime.runtimePlan(epoch3,{
+    kind:"submitTurn",threadId:sessionId,sendId:"continue-3",input:{text:"again",attachments:[]},settings:{},
+  });
+  const live3=staleRuntime.runtimeReduce(epoch3,finish2.state,[update({sessionUpdate:"agent_message_chunk",content:{type:"text",text:"third"}})]);
+  staleCollect(live3.events);
+  const end3=staleRuntime.runtimeResponse(epoch3,{kind:"submitTurn",threadId:sessionId,sendId:"continue-3",input:{text:"again",attachments:[]},settings:{}},prompt3.state,{kind:"success",value:{stopReason:"end_turn"}});
+  if (end3.kind === "complete") staleCollect(end3.events);
+  assert.equal(staleEvents.filter(event=>event.kind === "chatItemPatch" && event.item.id === "stale-cut" && event.item.toolStatus === "interrupted").length,1);
+
+  const beforeDirect=JSON.stringify(persistedStale);
+  const directFirst=settleStream(epoch2,persistedStale,"cancelled");
+  assert.equal(JSON.stringify(persistedStale),beforeDirect,"stale settleStream must not mutate input");
+  assert.ok(directFirst.events.some(event=>event.kind === "chatItemPatch" && event.item.id === "stale-cut" && event.item.toolStatus === "interrupted" && event.item.toolInterrupted === true));
+  assert.ok(directFirst.events.some(event=>event.kind === "chatItemPatch" && event.item.id === "stale-agent-cut" && event.item.toolStatus === "interrupted" && event.item.toolInterrupted === true));
+  assert.equal(directFirst.events.some(event=>event.kind === "chatItemPatch" && event.item.id === "stale-done"),false);
+  assert.ok(directFirst.events.some(event=>event.kind === "turnState" && event.state === "idle" && event.detail === "interrupted"));
+  const directSecond=settleStream(epoch2,directFirst.state,"cancelled");
+  assert.equal(directSecond.events.some(event=>event.kind === "chatItemPatch"),false,"repeated stale settle emits no duplicate patches");
+  const foreignSettle=settleStream({...epoch2,threadId:"foreign-session"},persistedStale,"cancelled");
+  assert.equal(foreignSettle.events.some(event=>event.kind === "chatItemPatch"),false,"foreign session never settles another session's tools");
+  console.log("✓ ACP cut turns settle running tools once on resume/turn-resume across replay, buffered replay, and stale epoch/nonce");
+}

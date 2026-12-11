@@ -17,7 +17,7 @@ import { FIXTURE_PLAN, FIXTURE_TASK } from "./cards/fixtures.testdata";
 import { canvasFocusStore, useCanvasWorkspaceTarget } from "./canvasFocusStore";
 import { boardRefs } from "./missionControl/BoardRefText";
 import { MissionControlPlanSurface } from "./missionControl/MissionControlPlanSurface";
-import type { MissionControlState, PlanBoardState } from "./missionControl/missionControlState";
+import type { MissionControlState, PlanBoardState, TeamMissionControlState } from "./missionControl/missionControlState";
 import { PlanSidePanelLayer } from "./PlanSidePanelHost";
 import { __resetWebEventsForTest } from "../../lib/webEvents";
 import { returnToOrigin } from "../../lib/returnTo";
@@ -332,7 +332,7 @@ describe("shared task side panel", () => {
     await openFromTasksBoard(host, KEYED);
 
     expect(shellMode(host)).toBe("tasks");
-    expect(tabNames(host)).toEqual(["Board", "Spec", "Plan", "Tasks"]);
+    expect(tabNames(host)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks"]);
     const panel = sidePanel() as HTMLElement;
     expect(panel.getAttribute("role")).toBe("dialog");
     expect(panel.getAttribute("aria-label")).toBe("Task CT-7 Render the segment");
@@ -422,7 +422,7 @@ describe("temporary task segment through show full", () => {
     await openFull(host, KEYED);
 
     expect(sidePanel()).toBeNull();
-    expect(tabNames(host)).toEqual(["Board", "Spec", "Plan", "Tasks", "Task CT-7"]);
+    expect(tabNames(host)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks", "Task CT-7"]);
     const tab = modeTab(host, "task");
     expect(tab.getAttribute("aria-selected")).toBe("true");
     expect(tab.closest("[data-group]")?.previousElementSibling?.getAttribute("data-group")).toBe("plan");
@@ -444,7 +444,7 @@ describe("temporary task segment through show full", () => {
     await openFull(host, KEYED);
 
     await act(async () => (host.querySelector('[data-testid="plan-view-temporary-tab-close"]') as HTMLButtonElement).click());
-    expect(tabNames(host)).toEqual(["Board", "Spec", "Plan", "Tasks"]);
+    expect(tabNames(host)).toEqual(["Board", "Apps", "Jobs", "Spec", "Plan", "Tasks"]);
     expect(shellMode(host)).toBe("tasks");
     expect(document.activeElement).toBe(modeTab(host, "tasks"));
   });
@@ -537,6 +537,26 @@ const BOARD_STATE: PlanBoardState = {
   mission_control: missionState(),
 };
 
+// A live Team's board pages What happened from the Team's own event stream.
+const TEAM_READ: TeamMissionControlState = {
+  team_id: TEAM_ID, team: { id: TEAM_ID, name: "Team", lifecycle: "active", created_at: 0, workspace_id: TEAM_WS }, active_plan: null, archived_plans: [], next_cursor: null,
+  events: BOARD_STATE.mission_control!.event_log.entries.map((entry, index) => ({
+    ...entry, id: `ev-${index}`, plan_id: TEAM_PLAN.id, plan_title: TEAM_PLAN.title,
+  })),
+};
+
+const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => "" });
+
+/** The daemon of a live Team: it answers the Team read, so the board is not the closed-Team state. */
+function liveTeamBoardDaemon() {
+  return muxMockFetch(vi.fn(async (url: string) => {
+    if (url.includes(`/api/plans/${TEAM_PLAN.id}/board-state`)) return ok(BOARD_STATE);
+    if (url.includes(`/api/plans/${TEAM_PLAN.id}/projection?view=board`)) return ok({ ...TEAM_PLAN, revision: "1" });
+    if (url.includes(`/api/teams/${TEAM_ID}/mission-control/state`)) return ok(TEAM_READ);
+    return { ok: false, status: 404, json: async () => ({}), text: async () => "not found" };
+  }));
+}
+
 async function settle() {
   for (let pass = 0; pass < 10; pass += 1) {
     await act(async () => {
@@ -548,11 +568,7 @@ async function settle() {
 
 describe("Board jumps through the single navigation", () => {
   it("opens What happened tasks by key through onOpenPlanTarget with no surface overlay", async () => {
-    vi.stubGlobal("fetch", muxMockFetch(vi.fn(async (url: string) => (url.includes(`/api/plans/${TEAM_PLAN.id}/board-state`)
-      ? { ok: true, status: 200, json: async () => BOARD_STATE, text: async () => "" }
-      : url.includes(`/api/plans/${TEAM_PLAN.id}/projection?view=board`)
-        ? { ok: true, status: 200, json: async () => ({ ...TEAM_PLAN, revision: "1" }), text: async () => "" }
-      : { ok: false, status: 404, json: async () => ({}), text: async () => "not found" }))));
+    vi.stubGlobal("fetch", liveTeamBoardDaemon());
     const onOpenPlanTarget = vi.fn();
     const plan = { ...TEAM_PLAN, owner: FIXTURE_PLAN.owner };
     const host = await render(
@@ -580,11 +596,7 @@ describe("Board jumps through the single navigation", () => {
   });
 
   it("a What happened task on the Board opens the shared side panel over Board", async () => {
-    vi.stubGlobal("fetch", muxMockFetch(vi.fn(async (url: string) => (url.includes(`/api/plans/${TEAM_PLAN.id}/board-state`)
-      ? { ok: true, status: 200, json: async () => BOARD_STATE, text: async () => "" }
-      : url.includes(`/api/plans/${TEAM_PLAN.id}/projection?view=board`)
-        ? { ok: true, status: 200, json: async () => ({ ...TEAM_PLAN, revision: "1" }), text: async () => "" }
-      : { ok: false, status: 404, json: async () => ({}), text: async () => "not found" }))));
+    vi.stubGlobal("fetch", liveTeamBoardDaemon());
     const plan = { ...TEAM_PLAN, owner: FIXTURE_PLAN.owner };
     const host = await render(<TeamView plans={[plan]} api={API} />);
     await act(async () => modeTab(host, "board").click());

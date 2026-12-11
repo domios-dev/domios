@@ -116,11 +116,13 @@ mod desktop {
             tab.agent_type = Some("supplied-agent".into());
             tab.session_binding_nonce = Some("fixture-nonce".into());
             let runtime = ServiceFixture::new(mux);
-            let storage = codeterm_storage::Storage::open(
-                runtime.temp.path().join("storage"),
-                Default::default(),
-            )
-            .unwrap();
+            let storage = runtime.adopt_storage(
+                codeterm_storage::Storage::open(
+                    runtime.temp.path().join("storage"),
+                    Default::default(),
+                )
+                .unwrap(),
+            );
             let sentinel_path = runtime.temp.path().join("sentinels.json");
             let clock = codeterm_service_core::cron::clock::MockClock::starting_at(1000);
             let store = if let Some(raw) = raw {

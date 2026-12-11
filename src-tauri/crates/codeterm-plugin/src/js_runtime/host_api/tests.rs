@@ -1,5 +1,7 @@
+mod executable;
 mod lock_cleanup;
 mod observation;
+mod workspace_grants;
 
 use super::*;
 use crate::js_runtime::vm::PluginVm;
@@ -245,28 +247,6 @@ fn diagnostics_that_speak_denial_keeps_calling_plugin_identity() {
         .with_identity_and_perms("culprit-plugin", &PermissionsConfig::default());
     assert_eq!(sandbox.plugin_id(), "culprit-plugin");
     assert!(!sandbox.can_exec("ls"));
-}
-
-#[test]
-fn can_exec_accepts_full_path_by_basename() {
-    use crate::js_runtime::manifest::{PermissionsConfig, SubprocessPermission};
-    let perms = PermissionsConfig {
-        subprocess: SubprocessPermission {
-            allow: vec!["ffmpeg".into(), "whisper-cli".into()],
-        },
-        ..Default::default()
-    };
-    let sb =
-        PluginSandbox::restricted(vec![], vec![]).with_identity_and_perms("transcriber", &perms);
-
-    assert!(sb.can_exec("ffmpeg"));
-    assert!(sb.can_exec("whisper-cli"));
-    assert!(sb.can_exec("/Users/user/.domios/transcriber/bin/ffmpeg"));
-    assert!(sb.can_exec("/opt/homebrew/bin/ffmpeg"));
-    assert!(sb.can_exec("/Users/user/.domios/transcriber/bin/whisper-cli"));
-    assert!(!sb.can_exec("rm"));
-    assert!(!sb.can_exec("/bin/rm"));
-    assert!(!sb.can_exec("/usr/bin/ffmpeg-evil"));
 }
 
 #[test]

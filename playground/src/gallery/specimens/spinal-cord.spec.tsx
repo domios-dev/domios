@@ -39,12 +39,8 @@ function reflex(minutesAgo: number, kind: string, label: string, action: string,
 }
 
 const REFLEXES: SupporterActivity[] = [
-  reflex(1, "rerank", "ranked", "rerank", "all_candidates_scored"),
-  reflex(4, "tab_state", "working_normally", "suppress", "healthy_snapshot"),
-  reflex(9, "heartbeat", "nothing_changed", "suppress", "same_snapshot"),
-  reflex(16, "recovery", "crashed_to_shell", "recovery", "confirmed_provider_exit_to_live_shell", { confidence_band: "weak" }),
-  reflex(31, "tab_state", "trust_or_permission_prompt", "notify_only", "model_deadline", { fallback: true }),
-  reflex(52, "sentinel", "action_needed", "wake", "hard_wake", { asked: [{ name: "deploy", question: "Did the nightly release train finish?", answer: "No, step 3 failed" }] }),
+  reflex(1, "rerank", "relevance_scored", "rerank", "all_candidates_scored"),
+  reflex(16, "rerank", "ranked", "rerank", "all_candidates_scored"),
 ];
 
 const apis = { off: httpApi("spinal-off"), on: httpApi("spinal-on"), quiet: httpApi("spinal-quiet") };

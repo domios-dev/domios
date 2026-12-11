@@ -5,6 +5,9 @@ import { PlanViewModeSwitch, type TemporaryModeTab } from "./PlanViewModeSwitch"
 import type { PlanViewSurfaceProps } from "./planViewSurfaceProps";
 import type { CanvasWorkspaceTarget } from "./canvasFocusStore";
 import { MissionControlPlanSurface } from "./missionControl/MissionControlPlanSurface";
+import { resolveBoardTeam } from "./missionControl/boardTeamResolution";
+import { TeamAppsView } from "./missionControl/TeamAppsView";
+import { JobsView } from "../Jobs/JobsView";
 import {
   DEFAULT_PLAN_VIEW_MODE,
   resolvePlanViewMode,
@@ -98,7 +101,21 @@ export function PlanViewShell(props: PlanViewSurfaceProps) {
   const viewMode: PlanViewMode = storedMode;
   const selected = segment ? TASK_SEGMENT_VALUE : viewMode;
   const openingTask = props.workspaceTarget?.jump?.view === "task";
-  const fullQuery = usePlanSummariesOptional(!props.api?.peerId && Boolean(props.planIndex) && !openingTask && selected !== "tasks" && selected !== TASK_SEGMENT_VALUE);
+  const fullQuery = usePlanSummariesOptional(
+    !props.api?.peerId
+    && Boolean(props.planIndex)
+    && !openingTask
+    && selected !== "tasks"
+    && selected !== "apps"
+    && selected !== "jobs"
+    && selected !== TASK_SEGMENT_VALUE,
+  );
+  const effectiveTeamId = resolveBoardTeam({
+    requestedTeamId: props.teamId,
+    listedPlanTeamId: props.plans.find((plan) => plan.team_id)?.team_id,
+    workspaceId: props.workspaceId,
+    teams: props.teams,
+  }).teamId;
   const fullPlans = fullQuery?.plans ?? props.plans;
   const fullProps: PlanViewSurfaceProps = {
     ...props,
@@ -247,6 +264,29 @@ export function PlanViewShell(props: PlanViewSurfaceProps) {
             headerActionsSlot={selected === "board" ? actionsSlot : null}
             onOpenView={selectMode}
           />}
+        </div>
+        <div
+          className="absolute inset-0"
+          hidden={selected !== "apps"}
+          aria-hidden={selected !== "apps"}
+        >
+          {selected === "apps" && (
+            <TeamAppsView teamId={effectiveTeamId} workspaceId={props.workspaceId} />
+          )}
+        </div>
+        <div
+          className="absolute inset-0"
+          hidden={selected !== "jobs"}
+          aria-hidden={selected !== "jobs"}
+        >
+          {selected === "jobs" && (
+            <JobsView
+              workspaces={props.workspaces ?? []}
+              teams={props.teams ?? []}
+              tabs={props.tabs ?? {}}
+              initialFilter={{ workspaceId: props.workspaceId ?? null, teamId: effectiveTeamId }}
+            />
+          )}
         </div>
         <div
           className="absolute inset-0"

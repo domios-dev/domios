@@ -24,6 +24,13 @@ fn rebind(fixture: &RuntimeFixture, thread: &str) {
             .as_deref(),
         Some(thread)
     );
+    assert!(matches!(
+        &mux.get_tab(&fixture.tab).unwrap().backing,
+        TabBacking::ChatBackend {
+            plugin_id,
+            session_id
+        } if plugin_id == PROVIDER && session_id == thread
+    ));
 }
 
 #[test]
@@ -257,4 +264,121 @@ fn refused_rebound_thread_preserves_target_and_can_retry_without_fresh_fallback(
         .requests()
         .iter()
         .all(|request| request["method"] != "openThread"));
+}
+
+#[test]
+fn reopened_closed_chat_backend_tab_rebind_and_restart_succeeds() {
+    let mut fixture = RuntimeFixture::new();
+    let workspace = fixture
+        .service
+        .mux
+        .read()
+        .find_workspace_for_tab(&fixture.tab)
+        .unwrap()
+        .to_owned();
+    let _anchor = fixture.service.mux.write().create_tab(&workspace).unwrap();
+
+    fixture.service.close_tab(&fixture.tab).unwrap();
+    let group_id = fixture
+        .service
+        .mux
+        .read()
+        .snapshot()
+        .recently_closed
+        .first()
+        .expect("closed runtime tab recorded in closed groups")
+        .group_id
+        .clone();
+
+    let (_ws, reopened_tab) = fixture.service.reopen_closed_group(&group_id).unwrap();
+    {
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&reopened_tab).unwrap();
+        assert!(
+            tab.session_binding_nonce.is_some(),
+            "reopened runtime ChatBackend tab must mint a session_binding_nonce"
+        );
+        assert_eq!(tab.agent_session_id.as_deref(), Some("own-thread"));
+        assert!(matches!(
+            &tab.backing,
+            TabBacking::ChatBackend {
+                plugin_id,
+                session_id
+            } if plugin_id == PROVIDER && session_id == "own-thread"
+        ));
+    }
+
+    let requests = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let (changed, _events) = tokio::sync::watch::channel(0);
+    let ports = register_duplex_process(
+        &reopened_tab,
+        requests.clone(),
+        changed,
+        fixture.exits.clone(),
+    );
+    fixture.extra_processes.push((reopened_tab.clone(), ports));
+
+    {
+        let mut mux = fixture.service.mux.write();
+        let evidence = crate::agent::provider_identity::ProviderIdentityEvidence::capture(
+            mux.get_tab(&reopened_tab).unwrap(),
+        );
+        let claim = crate::service::hook_session_binding::commit_materialized_rebind_session(
+            &mut mux,
+            &reopened_tab,
+            PROVIDER,
+            "earlier-thread",
+            None,
+            &evidence,
+        )
+        .unwrap();
+        assert!(claim.changed);
+        let tab = mux.get_tab(&reopened_tab).unwrap();
+        assert_eq!(tab.agent_session_id.as_deref(), Some("earlier-thread"));
+        assert!(matches!(
+            &tab.backing,
+            TabBacking::ChatBackend {
+                plugin_id,
+                session_id
+            } if plugin_id == PROVIDER && session_id == "earlier-thread"
+        ));
+        assert!(tab.session_binding_nonce.is_some());
+    }
+
+    let outcome = fixture
+        .service
+        .agent_restart(&reopened_tab, false, 0)
+        .unwrap();
+    assert!(outcome.agent_ready && outcome.binding_restored);
+    assert_eq!(outcome.session_action(), "resumed");
+    assert_eq!(outcome.session_id.as_deref(), Some("earlier-thread"));
+
+    let session = agent_runtime::engine::for_tab(&reopened_tab).unwrap();
+    let history = session.cache.lock().snapshot();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].content, "earlier-thread history");
+
+    let mux = fixture.service.mux.read();
+    let tab = mux.get_tab(&reopened_tab).unwrap();
+    assert_eq!(tab.agent_session_id.as_deref(), Some("earlier-thread"));
+    assert_eq!(
+        tab.reported_session_binding_nonce,
+        tab.session_binding_nonce
+    );
+    assert!(matches!(
+        &tab.backing,
+        TabBacking::ChatBackend {
+            plugin_id,
+            session_id
+        } if plugin_id == PROVIDER && session_id == "earlier-thread"
+    ));
+    assert_eq!(
+        requests
+            .lock()
+            .iter()
+            .map(|request| request["method"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["initialize", "resumeThread", "readHistory"]
+    );
+    assert_eq!(requests.lock()[1]["params"]["threadId"], "earlier-thread");
 }

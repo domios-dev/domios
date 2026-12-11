@@ -2,7 +2,7 @@ use super::read_projections::{column, decode, record_query};
 use super::{db_error, PlanDatabase};
 use crate::service_plan::status_projection::PlanNoticeRead;
 use crate::service_plan::PlanError;
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 
 const LANES: &str = "WITH eligible AS MATERIALIZED (
     SELECT task_id,position,json_extract(row_json,'$.peer') AS peer,
@@ -40,14 +40,7 @@ impl PlanDatabase {
         &self,
         id: &str,
     ) -> Result<PlanNoticeRead, PlanError> {
-        let connection = Connection::open_with_flags(
-            self.path(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .map_err(db_error)?;
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(db_error)?;
+        let connection = self.open_file_reader()?;
         super::status_queries::register_functions(&connection)?;
         super::curator_notice_queries::register_functions(&connection)?;
         connection

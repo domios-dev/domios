@@ -17,18 +17,80 @@ pub fn snapshot(
     record: &ClosedTranscript,
     since: usize,
 ) -> Result<ClosedTranscriptSnapshot, String> {
-    let (current, start) = current_rows(svc, record)?;
-    // A tab that returned to an earlier session must not read that session twice.
+    if !record.provenance_captured {
+        return Err("Closed transcript account provenance is unavailable".into());
+    }
+    let invocation = crate::service::provider_accounts::recorded_invocation(
+        svc,
+        &record.provider,
+        record.account_id.as_deref(),
+        record.account_namespace.as_deref(),
+    )?;
+    let (mut current, start) = codeterm_plugin::provider_account::with_context(invocation, || {
+        for archive in &record.archives {
+            if archive.provider == record.provider
+                && archive.session_id == record.session_id
+                && archive.visit.as_ref().is_some_and(|visit| {
+                    visit.tab_id == record.tab_id
+                        && visit.account_id == record.account_id
+                        && visit.account_namespace == record.account_namespace
+                        && visit.launch_profile == record.launch_profile
+                })
+            {
+                super::session_segments::validate_visit_records(svc, archive)?;
+            }
+        }
+        let (mut rows, start) = current_rows(svc, record)?;
+        if record
+            .archives
+            .iter()
+            .any(|archive| archive.visit.is_some())
+        {
+            super::stamp_session_incarnation(
+                svc,
+                &record.provider,
+                &record.cwd,
+                &record.session_id,
+                &mut rows,
+            )?;
+        }
+        Ok::<_, String>((rows, start))
+    })?;
+    let mut truncated = start > 0;
+    if let Some(previous) = record.archives.iter().rev().find(|archive| {
+        archive.provider == record.provider
+            && archive.session_id == record.session_id
+            && archive.cwd == record.cwd
+            && archive.visit.as_ref().is_some_and(|visit| {
+                visit.tab_id == record.tab_id
+                    && visit.account_id == record.account_id
+                    && visit.account_namespace == record.account_namespace
+                    && visit.launch_profile == record.launch_profile
+            })
+    }) {
+        if previous
+            .visit
+            .as_ref()
+            .and_then(|visit| visit.end_offset)
+            .is_some_and(|prior_end| start <= prior_end)
+        {
+            truncated = false;
+        }
+        current = super::session_segments::rows_after_visit_at(previous, current, Some(start))?;
+    }
     let archives: Vec<_> = record
         .archives
         .iter()
         .filter(|archive| {
-            archive.provider != record.provider || archive.session_id != record.session_id
+            archive.visit.is_some()
+                || archive.provider != record.provider
+                || archive.session_id != record.session_id
         })
         .cloned()
         .collect();
     let messages = super::session_segments::project_with_archived_provider_sessions(
         svc,
+        &record.tab_id,
         &archives,
         &record.session_id,
         current,
@@ -41,7 +103,7 @@ pub fn snapshot(
             .map(ChatMsg::with_segments)
             .collect(),
         count,
-        truncated: start > 0,
+        truncated,
     })
 }
 
@@ -51,6 +113,24 @@ fn current_rows(
 ) -> Result<(Vec<ChatMsg>, u64), String> {
     if record.session_id.is_empty() {
         return Ok((Vec::new(), 0));
+    }
+    if record.account_id.is_some()
+        || record
+            .archives
+            .iter()
+            .any(|archive| archive.visit.is_some())
+    {
+        if record.chat_backend {
+            let (rows, start, _) = super::runtime_stored::visit_window(
+                svc,
+                &record.provider,
+                &record.cwd,
+                &record.session_id,
+                None,
+            )?;
+            return Ok((rows, start));
+        }
+        return super::session_chat_window(svc, &record.provider, &record.cwd, &record.session_id);
     }
     if let Some(rows) = engine::closed_transcript_rows(&record.provider, &record.session_id)
         .map_err(|error| {

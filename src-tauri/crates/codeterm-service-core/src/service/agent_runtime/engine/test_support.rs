@@ -40,6 +40,7 @@ pub fn loaded_runtime(
     let session = Arc::new(Session {
         account: Mutex::new("default".into()),
         invocation: Mutex::new(None),
+        recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
         provider: tab.agent_type.clone().unwrap(),
@@ -80,6 +81,7 @@ pub fn loaded_runtime(
         compaction: Mutex::new(Default::default()),
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
+        pending_store_binding: Mutex::new(None),
         capacity_retry: Mutex::new(Default::default()),
     });
     SESSIONS.lock().insert(tab.id.clone(), session);
@@ -117,6 +119,7 @@ pub fn signed_out_runtime(
     let session = Arc::new(Session {
         account: Mutex::new("default".into()),
         invocation: Mutex::new(None),
+        recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
         provider: tab.agent_type.clone().unwrap(),
@@ -157,6 +160,7 @@ pub fn signed_out_runtime(
         compaction: Mutex::new(Default::default()),
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
+        pending_store_binding: Mutex::new(None),
         capacity_retry: Mutex::new(Default::default()),
     });
     SESSIONS.lock().insert(tab.id.clone(), session);

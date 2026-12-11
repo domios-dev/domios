@@ -1,6 +1,101 @@
 use super::*;
 
+impl CapabilityRegistries {
+    pub fn deregister_plugin(&self, id: &str) {
+        super::super::host_transfer::deactivate(id);
+        super::super::host_exec::drop_plugin_jobs(id);
+        self.deregister_common(id);
+        self.chatbackend.unregister(id);
+    }
+
+    /// The reload variant: the plugin is re-registered on the next line, and its
+    /// models resolve asynchronously afterwards, so the catalog must be swapped
+    /// rather than emptied and refilled. A turn still running on the replaced VM
+    /// keeps its exec jobs; that VM's drop ends them.
+    pub(super) fn deregister_plugin_keeping_models(&self, id: &str) {
+        super::super::host_transfer::deactivate(id);
+        self.deregister_common(id);
+        self.chatbackend.unregister_for_reload(id);
+    }
+
+    fn deregister_common(&self, id: &str) {
+        crate::media_delivery::revoke_plugin(id);
+        self.decision_model.unregister(id);
+        self.transcribe.unregister(id);
+        self.converter.unregister(id);
+        self.graph_nodes.unregister(id);
+        self.event_source.unregister(id);
+        if let Some(reg) = &self.secret {
+            reg.unregister_secret_backend(id);
+        }
+        self.glance.unregister(id);
+        self.bubble.unregister(id);
+        self.titlebar_tray.unregister(id);
+        self.view.unregister(id);
+        self.chat_preprocessor.unregister(id);
+        self.agent_command.unregister(id);
+        self.webhook_receiver.unregister(id);
+        self.local_recording.unregister(id);
+        self.tab_menu.unregister(id);
+        self.surfaces.unregister(id);
+        self.bundled_apps.unregister(id);
+        self.specializations.unregister(id);
+        self.plugin_input.unregister(id);
+    }
+
+    pub(super) fn warn_stage_conflicts(&self) {
+        use crate::chatpreprocessor::ChatPreprocessorPort as _;
+        let voice = self.transcribe.ids();
+        let text = self.chat_preprocessor.active_preprocessors();
+        if voice.len() > 1 {
+            log::warn!(
+                "[chatpipeline] voice slot grabbed by >1 stage ({}); they would run twice — uninstall one",
+                voice.join(", ")
+            );
+        }
+        let mut scopes: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
+        for stage in text {
+            scopes
+                .entry(stage.provider_scope().map(str::to_owned))
+                .or_default()
+                .push(stage.id().to_string());
+        }
+        for ids in scopes.into_values().filter(|ids| ids.len() > 1) {
+            log::warn!(
+                "[chatpipeline] text slot grabbed by >1 stage ({}); they would run twice — uninstall one",
+                ids.join(", ")
+            );
+        }
+    }
+
+    pub(super) fn suspend_invalid_channel_apps(&self, id: &str) -> bool {
+        let Some(existing) = self.bundled_apps.get(id) else {
+            return false;
+        };
+        let mut apps = existing.as_ref().clone();
+        if !apps.iter().any(|app| app.official_channel) {
+            return false;
+        }
+        for app in &mut apps {
+            app.official_channel = false;
+        }
+        self.bundled_apps.register(id.to_string(), Arc::new(apps));
+        true
+    }
+}
+
 impl HotReloadRegistry {
+    fn notify_chatbackend_reloaded(&self, id: &str) {
+        let service = self
+            .service
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade);
+        if let Some(service) = service {
+            service.chatbackend_reloaded(id);
+        }
+    }
+
     pub(super) fn register_loaded(
         &self,
         manifest_path: &std::path::Path,
@@ -42,16 +137,30 @@ impl HotReloadRegistry {
             provider.ensure_integration_on_startup(api_port);
         }
         let had_tab_menu = self.caps.tab_menu.contains(&id);
+        let had_titlebar_tray = self.caps.titlebar_tray.contains(&id);
         let had_agent_commands = self.caps.agent_command.contains(&id);
+        let had_bundled_apps = self.caps.bundled_apps.contains(&id);
         let core = super::super::loader::is_core_plugin(provider.manifest(), provider.trust());
+        let input_trust =
+            super::super::loader::plugin_input_trust(provider.manifest(), provider.trust());
         self.caps
-            .register_plugin_with_core(provider.manifest(), provider.vm(), core);
+            .register_plugin_with_trust(provider.manifest(), provider.vm(), core, input_trust);
+        if had_chatbackend && self.caps.chatbackend.contains(&id) {
+            self.notify_chatbackend_reloaded(&id);
+        }
         if self.caps.local_recording.contains(&id) {
             self.notify_local_recording_registered(&id);
+        }
+        let has_bundled_apps = self.caps.bundled_apps.contains(&id);
+        if had_bundled_apps || has_bundled_apps {
+            self.notify_bundled_apps_changed(&id, !has_bundled_apps);
         }
         self.notify_event_sources_changed();
         if had_tab_menu || self.caps.tab_menu.contains(&id) {
             self.emit_tab_menu_changed();
+        }
+        if had_titlebar_tray || self.caps.titlebar_tray.contains(&id) {
+            self.emit_titlebar_tray_changed();
         }
         if had_agent_commands || self.caps.agent_command.contains(&id) {
             self.emit_agent_commands_changed();

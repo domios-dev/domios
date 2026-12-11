@@ -95,7 +95,15 @@ These deflate most hubs before A.1 starts.
 
 ## STAGE 2 — A.1 Hub decomposition
 
-    domios mem graph hubs --threshold 20 --limit 5
+    domios mem graph hubs --threshold 20 --limit 5 --page 0
+
+Follow `result.next_page` with the same threshold, limit and sample until null,
+reading every page before making any graph changes. Each page contains JSON Pointer
+`path` / `value` records for the complete report, including empty arrays and
+objects. Reconstruct the hubs, clusters, member lists and anchors by their paths;
+array indices order the entries. All pages must have the same `fingerprint` and
+`total_pages`. If either changes while reading, discard the pages, retry once
+from page 0, and otherwise log a failed hub stage. Never act on incomplete pages.
 
 Returns the top hubs by degree (descending). `total_hubs` is the count above
 the threshold (that is `HUBS_BEFORE`); `excluded` lists the by-design dreams
@@ -119,7 +127,8 @@ more search noise, so if anything is skipped it is the smallest. For each:
    cluster, not the hub.
 2. If clusters leave a large residue on a RED-ZONE hub, or the JSON has no
    `clusters` at all, re-call `domios mem graph hubs --threshold 20
-   --limit 5 --sample 100` to read every neighbour title, group them by theme
+   --limit 5 --sample 100 --page 0` and follow every `next_page` with the
+   same fingerprint to read the neighbour sample, group them by theme
    in your head (reuse `existing_anchors` first; new slugs are
    `topic_<theme>`, never dated), and call `introduce-topic` with 2+ sources
    per group.
@@ -134,8 +143,8 @@ more search noise, so if anything is skipped it is the smallest. For each:
      `skipped: neighbors do not form coherent themes`.
    "Too big", "it is a person", "next run" are never reasons.
 
-Verify: re-run `domios mem graph hubs --threshold 20 --limit 5`; its
-`total_hubs` is `HUBS_AFTER`. Log one `HUBS:` line per hub you were given.
+Verify: re-run `domios mem graph hubs --threshold 20 --limit 5 --page 0`
+and follow every page; its `/total_hubs` record is `HUBS_AFTER`. Log one `HUBS:` line per hub you were given.
 
 ## STAGE 3 — A.2 Islands and orphans (15 actions total)
 
@@ -353,4 +362,4 @@ The daemon checks your claim against the stored diary either way.
 - If a call needs more than five sub-decisions to justify, pick the simpler
   routing and move on.
 
-<!-- revision: 4 -->
+<!-- revision: 5 -->

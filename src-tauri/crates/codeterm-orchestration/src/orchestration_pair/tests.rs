@@ -387,12 +387,12 @@ fn both_pair_startup_identities_name_the_reserved_team_and_no_plan() {
 }
 
 #[test]
-fn failed_pair_launch_releases_a_newly_minted_team() {
+fn failed_pair_launch_detaches_members_and_preserves_unverified_team() {
     let (mut mux, _, reserved) = reserved_pair();
 
     release_minted_pair_team(&mut mux, &reserved);
 
-    assert!(mux.get_team(&reserved.team.id).is_none());
+    assert!(mux.get_team(&reserved.team.id).is_some());
     for tab_id in [&reserved.orchestrator_tab_id, reserved.planner_tab_id()] {
         assert_eq!(mux.get_tab(tab_id).unwrap().team_id, None);
     }

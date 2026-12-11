@@ -28,22 +28,28 @@
   color: color-mix(in srgb, var(--ct-green) 14%, var(--ct-fg));
 }
 
-.ct-spinal-btn[data-connected]:hover .ct-spinal-vertebrae rect,
-.ct-spinal-btn[data-connected]:focus-visible .ct-spinal-vertebrae rect {
+.ct-spinal-btn[data-connected]:hover .ct-spinal-bone__shape:not(.ct-spinal-bone__flash),
+.ct-spinal-btn[data-connected]:focus-visible .ct-spinal-bone__shape:not(.ct-spinal-bone__flash) {
   fill: currentColor;
 }
 
 .ct-spinal-btn[data-connected] .ct-spinal-vertebrae {
-  fill: currentColor;
   opacity: 0.85;
 }
 
-.ct-spinal-vertebrae--reflex rect {
-  animation: ct-spinal-reflex 720ms var(--ct-ease-liquid-settle) both;
+/* A reflex swells each bone (transform) and cross-fades its flash copy (opacity), so the
+   whole beat stays on the compositor. */
+.ct-spinal-vertebrae--reflex .ct-spinal-bone,
+.ct-spinal-vertebrae--reflex .ct-spinal-bone__flash {
+  animation: ct-spinal-reflex 720ms var(--ct-ease-liquid-settle) var(--ct-spinal-bone-delay, 0ms) both;
 }
 
-.ct-spinal-vertebrae--reflex rect:nth-child(2) { animation-delay: 70ms; }
-.ct-spinal-vertebrae--reflex rect:nth-child(3) { animation-delay: 140ms; }
+.ct-spinal-vertebrae--reflex .ct-spinal-bone__flash {
+  animation-name: ct-spinal-flash;
+}
+
+.ct-spinal-vertebrae--reflex .ct-spinal-bone:nth-child(2) { --ct-spinal-bone-delay: 70ms; }
+.ct-spinal-vertebrae--reflex .ct-spinal-bone:nth-child(3) { --ct-spinal-bone-delay: 140ms; }
 
 .ct-spinal-btn__reflex {
   position: absolute;
@@ -59,9 +65,15 @@
 }
 
 @keyframes ct-spinal-reflex {
-  0% { fill: currentColor; transform: scale(1); }
-  35% { fill: color-mix(in srgb, var(--ct-green) 70%, var(--ct-fg)); transform: scale(1.25, 1.12); }
-  100% { fill: currentColor; transform: scale(1); }
+  0% { transform: scale(1); }
+  35% { transform: scale(1.25, 1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes ct-spinal-flash {
+  0% { opacity: 0; }
+  35% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 @keyframes ct-spinal-reflex-ring {
@@ -79,19 +91,37 @@
 }
 
 .ct-spinal-vertebrae {
+  position: relative;
+  display: block;
   width: 9px;
   height: 14px;
   flex: none;
+}
+
+/* Every bone layer covers the whole box; its transform origin is the bone's own centre. */
+.ct-spinal-bone,
+.ct-spinal-bone__shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.ct-spinal-bone:nth-child(1) { transform-origin: 50% 14.375%; }
+.ct-spinal-bone:nth-child(2) { transform-origin: 50% 50%; }
+.ct-spinal-bone:nth-child(3) { transform-origin: 50% 85.625%; }
+
+.ct-spinal-bone__shape {
   fill: currentColor;
 }
 
-.ct-spinal-vertebrae rect {
-  transform-box: fill-box;
-  transform-origin: center;
+.ct-spinal-bone__flash {
+  fill: color-mix(in srgb, var(--ct-green) 70%, var(--ct-fg));
+  opacity: 0;
 }
 
-.ct-spinal-btn:hover .ct-spinal-vertebrae rect,
-.ct-spinal-btn:focus-visible .ct-spinal-vertebrae rect {
+.ct-spinal-btn:hover .ct-spinal-bone__shape:not(.ct-spinal-bone__flash),
+.ct-spinal-btn:focus-visible .ct-spinal-bone__shape:not(.ct-spinal-bone__flash) {
   fill: var(--ct-accent);
 }
 
@@ -111,19 +141,14 @@
   opacity: 1;
 }
 
-.ct-spinal-vertebrae--reflex.ct-spinal-glint rect {
-  animation-name: ct-spinal-glint;
+.ct-spinal-vertebrae--reflex.ct-spinal-glint .ct-spinal-bone__flash {
+  fill: color-mix(in srgb, var(--ct-accent) 75%, var(--ct-fg));
 }
 
 .ct-spinal-btn__reflex.ct-spinal-glint {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ct-accent) 42%, transparent);
 }
 
-@keyframes ct-spinal-glint {
-  0% { fill: currentColor; transform: scale(1); }
-  35% { fill: color-mix(in srgb, var(--ct-accent) 75%, var(--ct-fg)); transform: scale(1.25, 1.12); }
-  100% { fill: currentColor; transform: scale(1); }
-}
 
 .ct-spinal-pop {
   padding: 12px;
@@ -359,7 +384,8 @@
   }
 
   .ct-spinal-btn__reflex,
-  .ct-spinal-vertebrae--reflex rect,
+  .ct-spinal-vertebrae--reflex .ct-spinal-bone,
+  .ct-spinal-vertebrae--reflex .ct-spinal-bone__flash,
   .ct-spinal-pop__beat,
   .ct-spinal-graphic__pulse,
   .ct-spinal-graphic__bone {
@@ -441,3 +467,26 @@
   font-size: 9px;
   line-height: 14px;
 }
+
+/* In the footer the cord is a quiet chip in the sidebar's chip language: icon and name with air between them,
+   a soft fill, no outline. */
+.sidebar-footer .ct-spinal-btn {
+  height: 24px;
+  gap: 0;
+  padding: 0 7px;
+  border: 0;
+  /* At rest just the glyph; the round fill appears on hover, focus or while open. */
+  background: transparent;
+  color: color-mix(in srgb, var(--ct-fg) 80%, transparent);
+  font-size: 12px;
+}
+.sidebar-footer .ct-spinal-btn:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  border: 0;
+  background: color-mix(in srgb, var(--ct-fg) 10%, transparent);
+  color: var(--ct-fg);
+}
+.sidebar-footer .ct-spinal-btn[data-connected]:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--ct-green) 12%, transparent);
+}
+.sidebar-footer .ct-spinal-btn[aria-expanded="true"] { gap: 6px; padding: 0 10px 0 8px; }
+.sidebar-footer .ct-spinal-btn .ct-spinal-btn__label { font-size: 12px; font-weight: 500; letter-spacing: 0; }

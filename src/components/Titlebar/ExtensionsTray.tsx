@@ -1,17 +1,19 @@
-import { ExtensionsIcon } from "../Icons";
-import { selectExtension } from "./extensionsTrayLogic";
+import { LayoutGrid } from "lucide-react";
+import { requestStoreSection } from "../Extensions/ExtensionsView";
 import { UI_TRAY_BTN } from "../shared/design";
 
+/** The titlebar's grid button opens the store on Apps, its first section. */
 export function ExtensionsTray({ onOpen }: { onOpen: () => void }) {
   return (
     <button
       type="button"
       data-testid="titlebar-extensions"
-      onClick={() => selectExtension(null, onOpen)}
-      title="Plugins"
+      onClick={() => { requestStoreSection("apps"); onOpen(); }}
+      title="Apps"
+      aria-label="Apps"
       className={UI_TRAY_BTN}
     >
-      <ExtensionsIcon size={14} />
+      <LayoutGrid size={14} />
     </button>
   );
 }

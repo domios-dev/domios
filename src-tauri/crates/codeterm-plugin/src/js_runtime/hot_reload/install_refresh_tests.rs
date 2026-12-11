@@ -117,6 +117,93 @@ fn live_vm_releases_windows_bundle_handles_and_rolls_back_failed_registration() 
     assert_eq!(std::fs::read_dir(&plugins).unwrap().count(), 3);
 }
 
+fn write_chat_bundle(directory: &std::path::Path, id: &str, version: &str, gate: &str) {
+    std::fs::create_dir_all(directory).unwrap();
+    std::fs::write(directory.join("plugin.json"), serde_json::json!({
+        "id": id, "version": version, "hostIoJobs": true, "displayName": "Fixture", "entry": "plugin.js",
+        "capabilities": {"chatBackend": true}, "hostApi": super::super::host_api::HOST_API_VERSION,
+    }).to_string()).unwrap();
+    std::fs::write(directory.join("plugin.js"), format!(
+        "let finished = false; module.exports.default = {{ \
+         openSession(ctx) {{ return {{ sessionId: 's1' }}; }}, \
+         pump(id) {{ host.testGateOpen({entered:?}); return host.awaitJob(host.testGateStartOwned({release:?}), function (result) {{ finished = result.code === 0; return null; }}); }}, \
+         poll(id, cursor) {{ return {{ messages: [], cursor: '0', done: finished }}; }}, \
+         closeSession(id) {{ return {{}}; }}, \
+         listModels() {{ return []; }} }};",
+        entered = format!("{gate}.entered"),
+        release = format!("{gate}.release"),
+    )).unwrap();
+}
+
+#[test]
+fn install_keeps_a_live_chat_turns_job_until_the_replaced_vm_drops() {
+    let gate = "install-keeps-chat-jobs";
+    let root = tempfile::tempdir().unwrap();
+    let plugins = root.path().join("plugins");
+    let id = "install-chat-fixture";
+    write_chat_bundle(&plugins.join(id), id, "1.0.0", gate);
+    // No catalogue discovery: its background refresh would briefly hold the replaced backend.
+    let mut caps = test_caps();
+    caps.chatbackend = Arc::new(crate::chatbackend_provider::ChatBackendRegistry::new());
+    let watcher = HotReloadRegistry::new(vec![plugins.clone()], TestRegistrar::new(), caps);
+    let (events, holds) = super::fs_events::tests::install_fixture(&plugins);
+    *watcher.file_events.lock() = Some(events);
+    watcher.tick();
+    let old_vm = watcher.existing_vm(id).unwrap();
+    let old = watcher.caps.chatbackend.get(id).unwrap();
+    let session = old
+        .open_session(serde_json::json!({ "tabId": "tab-1" }))
+        .unwrap();
+    let vm_job = super::super::host_exec::start_owned_gated_job(
+        id,
+        Some(old_vm.runtime_identity()),
+        move || super::super::call_gate::wait(&format!("{gate}.never")),
+    );
+
+    // The tab's turn is suspended on its own host job when the install lands.
+    let turn = {
+        let (old, session) = (old.clone(), session.clone());
+        std::thread::spawn(move || old.pump(&session))
+    };
+    assert!(super::super::call_gate::wait_opened(
+        &format!("{gate}.entered"),
+        std::time::Duration::from_secs(60)
+    ));
+    let source = root.path().join("source");
+    write_chat_bundle(&source, id, "2.0.0", &format!("{gate}-next"));
+    codeterm_plugins::with_install_lifecycle(
+        Arc::new(FixtureLifecycle(watcher.clone(), holds.clone())),
+        || {
+            codeterm_plugins::run(
+                codeterm_plugins::PluginCtx {
+                    data_root: root.path().into(),
+                    version: None,
+                },
+                codeterm_plugins::PluginAction::Install {
+                    id: Some(id.into()),
+                    from_dir: Some(source.display().to_string()),
+                    id_override: None,
+                    channel: None,
+                },
+            )
+        },
+    )
+    .unwrap();
+    let current = watcher.caps.chatbackend.get(id).unwrap();
+    assert!(!std::ptr::addr_eq(Arc::as_ptr(&current), Arc::as_ptr(&old)));
+    drop(current);
+    assert!(super::super::host_exec::job_registered(&vm_job));
+
+    // The turn finishes on the replaced VM with its job's real outcome.
+    super::super::call_gate::open(&format!("{gate}.release"));
+    turn.join().unwrap().unwrap();
+    assert_eq!(old.poll(&session, None).unwrap().done, Some(true));
+
+    drop((old, old_vm));
+    assert!(!super::super::host_exec::job_registered(&vm_job));
+    super::super::call_gate::open(&format!("{gate}.never"));
+}
+
 #[test]
 fn staging_and_rollback_are_never_discovered_as_plugins() {
     let root = tempfile::tempdir().unwrap();

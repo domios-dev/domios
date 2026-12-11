@@ -105,6 +105,8 @@ async fn refresh_hours(
         }
     }
 
+    let controller = svc.cloud_machines();
+    let epoch = controller.usage_account_epoch();
     match read_usage.await {
         Ok((account, mut reply)) => {
             if let Some(lease) = &lease {
@@ -120,7 +122,12 @@ async fn refresh_hours(
             let svc = svc.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 let mut summary = map_usage_reply(reply);
-                svc.cloud_machines().apply_usage_summary(&mut summary);
+                if controller
+                    .apply_usage_summary_for_epoch(&mut summary, epoch)
+                    .is_err()
+                {
+                    return;
+                }
                 svc.ui.emit(
                     "cloud-hours-changed",
                     serde_json::to_value(summary).unwrap_or_default(),

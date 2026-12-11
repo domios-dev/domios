@@ -248,6 +248,7 @@
       ]
     ],
     "wake_tab": [["POST", "/api/tabs/tab/wake"]],
+    "sleep_tab": [["POST", "/api/tabs/tab/sleep"]],
     "mux_set_focused_tab": [
       [
         "POST",
@@ -273,6 +274,12 @@
       ]
     ],
     "get_tab_text": [
+      [
+        "GET",
+        "/api/tabs/tab/text?formatted=false"
+      ]
+    ],
+    "get_tab_screen_info": [
       [
         "GET",
         "/api/tabs/tab/text?formatted=false"
@@ -442,6 +449,7 @@
       ]
     ],
     "provider_switch_status": [["GET", "/api/tabs/tab/agent/switch-provider/?wait=false"]],
+    "provider_switch_sessions": [["GET", "/api/tabs/tab/agent/switch-provider/sessions?provider=provider"]],
     "read_provider_history": [["GET", "/api/tabs/tab/agent/provider-history?file="]],
     "switch_agent_provider": [["POST", "/api/tabs/tab/agent/switch-provider"]],
     "restart_agent_tab": [
@@ -754,6 +762,8 @@
         "/api/plugins/tab-menu/action"
       ]
     ],
+    "plugin_tray": [["GET", "/api/plugins/tray"]],
+    "plugin_tray_action": [["POST", "/api/plugins/plugin/tray/action"]],
     "plugin_recording_suggestion": [["POST", "/api/plugins/recording-suggestion"]],
     "plugin_remote_task_call": [["POST", "/api/plugins/remote-task-call"]],
     "plugin_view_call": [
@@ -784,18 +794,6 @@
       [
         "POST",
         "/api/tabs/tab/preview/read"
-      ]
-    ],
-    "write_local_canvas_file": [
-      [
-        "POST",
-        "/api/tabs/tab/preview/canvas/write"
-      ]
-    ],
-    "watch_local_canvas_file": [
-      [
-        "POST",
-        "/api/tabs/tab/preview/canvas/watch"
       ]
     ],
     "read_workspace_essence_maps": [
@@ -1134,6 +1132,7 @@
         "/api/teams/team/close"
       ]
     ],
+    "team_release_member": [["POST", "/api/teams/team/members/release"]],
     "mux_add_team_member": [
       [
         "POST",

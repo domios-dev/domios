@@ -14,6 +14,7 @@ fn create_params(
         reason: "Store repository token on cloud worker".to_owned(),
         requester_tab_id: requester_tab_id.map(str::to_owned),
         ttl_secs: Some(120),
+        plugin_input: None,
     }
 }
 
@@ -31,6 +32,14 @@ fn parses_closed_consumers_and_refuses_unknown_reserved_or_malformed_ids() {
         SecureInputConsumer::parse_target("provider-key:anthropic", ConsumerParseOptions::default()),
         Ok(SecureInputConsumer::ProviderKey { provider_id, .. }) if provider_id == "anthropic"
     ));
+    assert!(matches!(
+        SecureInputConsumer::parse_target(
+            "plugin-input:telegram-client:login_password",
+            ConsumerParseOptions::default()
+        ),
+        Ok(SecureInputConsumer::PluginInput { plugin_id, slot })
+            if plugin_id == "telegram-client" && slot == "login_password"
+    ));
 
     for bad in [
         "",
@@ -41,12 +50,22 @@ fn parses_closed_consumers_and_refuses_unknown_reserved_or_malformed_ids() {
         "vault:..",
         "vault:domios.instance:api_token",
         "vault:domios:instance:key",
+        "vault:domios.bridge:telegram_bot_token",
+        "vault:domios:bridge:telegram_bot_token",
         "vault:codeterm.plugin.bitwarden",
+        "vault:domios:plugin:telegram-client:api_hash",
         "provider-login:../other",
         "provider-login:..",
         "provider-key:.",
         "provider-key:..",
         "provider-key:bad/provider",
+        "plugin-input:",
+        "plugin-input:telegram-client",
+        "plugin-input:telegram-client:",
+        "plugin-input::login_password",
+        "plugin-input:../evil:login_password",
+        "plugin-input:telegram-client:..",
+        "plugin-input:telegram-client:extra:colon",
     ] {
         assert!(
             SecureInputConsumer::parse_target(bad, ConsumerParseOptions::default()).is_err(),
@@ -357,4 +376,371 @@ fn debug_formatting_scrubbing_and_json_zeroize_never_expose_secret_bytes() {
     });
     zeroize_secure_input_json_value(&mut json);
     assert!(!json.to_string().contains(trimmed));
+}
+
+#[tokio::test]
+async fn plugin_input_one_shot_delivers_once_blocks_replay_and_never_leaks_opaque_value() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+    use codeterm_plugin::js_runtime::{call_json, spawn_blocking, JsPluginInputHandler, PluginVm};
+    use codeterm_plugin::plugin_input::{
+        PluginInputKind, PluginInputMode, PluginInputRegistryHandle, PluginInputSlotDecl,
+        PluginInputTrust,
+    };
+
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let vm = Arc::new(
+        PluginVm::from_source(
+            "telegram-client",
+            r#"
+            let calls = 0;
+            let lastLen = 0;
+            module.exports.default = {
+                onPluginInput(ctx) {
+                    calls += 1;
+                    lastLen = ctx.value.length;
+                    return { ok: true };
+                },
+                stats() {
+                    return { calls, lastLen, argsType: typeof globalThis.__ct_args__ };
+                }
+            };
+            "#
+            .to_string(),
+        )
+        .expect("vm"),
+    );
+    let registry = fixture.service.ext::<PluginInputRegistryHandle>();
+    registry.register(
+        "telegram-client".into(),
+        Arc::new(JsPluginInputHandler::new(
+            vm.clone(),
+            "telegram-client",
+            "Telegram Client",
+            PluginInputTrust::Official,
+            false,
+            vec![PluginInputSlotDecl {
+                id: "login_password".into(),
+                kind: PluginInputKind::Password,
+                mode: PluginInputMode::OneShot,
+                reason: "Telegram 2FA cloud password".into(),
+                vault_name: None,
+            }],
+        )),
+    );
+
+    let opaque = "OPAQUE-TG-2FA-88412";
+    let payload = SecureInputDeliveryPayload {
+        request_id: "sir_plugin_once_1".into(),
+        target_installation_id: "inst-local".into(),
+        consumer: SecureInputConsumer::PluginInput {
+            plugin_id: "telegram-client".into(),
+            slot: "login_password".into(),
+        },
+        kind: SecureInputKind::Password,
+        expires_at_ms: 9_999_999,
+        value: SecretString::from(opaque),
+    };
+    assert!(!format!("{payload:?}").contains(opaque));
+
+    let first = deliver_to_consumer(&fixture.service, "inst-local", false, payload, 1_000).await;
+    assert_eq!(first.status, SecureInputStatus::Delivered);
+    assert!(!serde_json::to_string(&first).unwrap().contains(opaque));
+
+    let vm_stats = vm.clone();
+    let stats: serde_json::Value = spawn_blocking(move || call_json(&vm_stats, "stats", &[]))
+        .await
+        .expect("join")
+        .expect("stats");
+    assert_eq!(stats["calls"], 1);
+    assert_eq!(stats["lastLen"], opaque.len());
+    assert_eq!(stats["argsType"], "undefined");
+
+    // Target-level replay via deliver_to_consumer is refused without re-invoking the handler.
+    let replay_payload = SecureInputDeliveryPayload {
+        request_id: "sir_plugin_once_1".into(),
+        target_installation_id: "inst-local".into(),
+        consumer: SecureInputConsumer::PluginInput {
+            plugin_id: "telegram-client".into(),
+            slot: "login_password".into(),
+        },
+        kind: SecureInputKind::Password,
+        expires_at_ms: 9_999_999,
+        value: SecretString::from(opaque),
+    };
+    let replay =
+        deliver_to_consumer(&fixture.service, "inst-local", false, replay_payload, 1_001).await;
+    assert_eq!(replay.status, SecureInputStatus::Refused);
+
+    // Direct one-shot handler replay gate also refuses with typed code.
+    let direct_replay = plugin_input::deliver_plugin_input(
+        &fixture.service,
+        "sir_plugin_once_1",
+        "telegram-client",
+        "login_password",
+        SecureInputKind::Password,
+        SecretString::from(opaque),
+    )
+    .await;
+    assert_eq!(direct_replay.status, SecureInputStatus::Refused);
+    assert_eq!(
+        direct_replay.refusal_code.as_deref(),
+        Some("plugin_input_replay_refused")
+    );
+    let vm_stats_after = vm.clone();
+    let stats_after: serde_json::Value =
+        spawn_blocking(move || call_json(&vm_stats_after, "stats", &[]))
+            .await
+            .expect("join")
+            .expect("stats");
+    assert_eq!(stats_after["calls"], 1);
+}
+
+#[tokio::test]
+async fn plugin_input_persistent_stores_protected_vault_slot_and_enforces_secrets_grant() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+    use codeterm_plugin::js_runtime::{JsPluginInputHandler, PluginVm};
+    use codeterm_plugin::plugin_input::{
+        PluginInputKind, PluginInputMode, PluginInputRegistryHandle, PluginInputSlotDecl,
+        PluginInputTrust,
+    };
+    use codeterm_plugin::PluginHostCtx;
+
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let vault_name = "domios:plugin:telegram-client:api_hash";
+    assert!(is_reserved_vault_slot(vault_name));
+    assert!(is_always_owner_only_vault_slot(vault_name));
+
+    let vm = Arc::new(
+        PluginVm::from_source("telegram-client", "module.exports.default = {};".into())
+            .expect("vm"),
+    );
+    let registry = fixture.service.ext::<PluginInputRegistryHandle>();
+    registry.register(
+        "telegram-client".into(),
+        Arc::new(JsPluginInputHandler::new(
+            vm.clone(),
+            "telegram-client",
+            "Telegram Client",
+            PluginInputTrust::Official,
+            false,
+            vec![PluginInputSlotDecl {
+                id: "api_hash".into(),
+                kind: PluginInputKind::Key,
+                mode: PluginInputMode::Persistent,
+                reason: "Telegram API hash".into(),
+                vault_name: Some(vault_name.into()),
+            }],
+        )),
+    );
+
+    // Without secrets grant, persistent delivery is refused.
+    let no_grant = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_persist_nogrant".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::PluginInput {
+                plugin_id: "telegram-client".into(),
+                slot: "api_hash".into(),
+            },
+            kind: SecureInputKind::Key,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("OPAQUE-NO-GRANT-11"),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(no_grant.status, SecureInputStatus::Refused);
+    assert_eq!(
+        no_grant.refusal_code.as_deref(),
+        Some("plugin_secrets_grant_missing")
+    );
+
+    // With secrets grant, persistent delivery saves into the plugin-owned vault slot.
+    registry.register(
+        "telegram-client".into(),
+        Arc::new(JsPluginInputHandler::new(
+            vm,
+            "telegram-client",
+            "Telegram Client",
+            PluginInputTrust::Official,
+            true,
+            vec![PluginInputSlotDecl {
+                id: "api_hash".into(),
+                kind: PluginInputKind::Key,
+                mode: PluginInputMode::Persistent,
+                reason: "Telegram API hash".into(),
+                vault_name: Some(vault_name.into()),
+            }],
+        )),
+    );
+    let opaque = "OPAQUE-API-HASH-5519";
+    let saved = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_persist_ok".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::PluginInput {
+                plugin_id: "telegram-client".into(),
+                slot: "api_hash".into(),
+            },
+            kind: SecureInputKind::Key,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from(opaque),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(saved.status, SecureInputStatus::Delivered);
+    assert!(fixture
+        .service
+        .secure_input()
+        .is_protected_vault_slot(vault_name));
+
+    // Owning plugin reads by reference; foreign plugin cannot read; plugin cannot overwrite via secret_set.
+    assert_eq!(
+        fixture
+            .service
+            .secret_get("telegram-client", vault_name)
+            .as_deref(),
+        Some(opaque)
+    );
+    assert_eq!(fixture.service.secret_get("other-plugin", vault_name), None);
+    assert!(!fixture
+        .service
+        .secret_set("telegram-client", vault_name, "tampered"));
+
+    // Disabling plugin in config revokes read-by-reference.
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .plugins
+        .insert(
+            "telegram-client".into(),
+            serde_json::json!({ "enabled": false }),
+        );
+    assert_eq!(
+        fixture.service.secret_get("telegram-client", vault_name),
+        None
+    );
+}
+
+#[tokio::test]
+async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend() {
+    use crate::secrets::SecretStore;
+
+    let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+
+    // Agents must be able to request vault:telegram_bot_token via masked card.
+    assert!(matches!(
+        SecureInputConsumer::parse_target(
+            "vault:telegram_bot_token",
+            ConsumerParseOptions::default()
+        ),
+        Ok(SecureInputConsumer::VaultSlot { name, overwrite: false })
+            if name == crate::startup::TELEGRAM_SECRET_NAME
+    ));
+
+    // Lock the configured secret backend to prove delivery writes the host-local
+    // .secrets slot offline and never touches or writes into the backend (e.g. Bitwarden).
+    let backend = Arc::new(crate::secrets::mock::MockStore::new());
+    backend.lock().await.expect("lock backend");
+    *fixture.service.secrets.write().await = backend.clone();
+
+    let delivered = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_tg_first".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: crate::startup::TELEGRAM_SECRET_NAME.into(),
+                overwrite: false,
+            },
+            kind: SecureInputKind::Token,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("  555555555:secure-card-token  "),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(delivered.status, SecureInputStatus::Delivered);
+    assert_eq!(
+        crate::startup::read_telegram_host_token_at(fixture.service.data_dir())
+            .expect("read host slot"),
+        Some("555555555:secure-card-token".to_string())
+    );
+    assert!(fixture
+        .service
+        .secure_input()
+        .is_protected_vault_slot(crate::startup::TELEGRAM_SECRET_NAME));
+
+    // Unlock the backend and verify the token never landed there.
+    backend
+        .unlock(crate::secrets::UnlockCredentials::with_password(
+            crate::secrets::SecretString::from("ignored"),
+        ))
+        .await
+        .expect("unlock mock backend");
+    assert!(matches!(
+        backend.get(crate::startup::TELEGRAM_SECRET_NAME).await,
+        Err(SecretError::NotFound)
+    ));
+
+    // Duplicate delivery without --overwrite is refused; with --overwrite replaces the host slot.
+    let duplicate = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_tg_dup".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: crate::startup::TELEGRAM_SECRET_NAME.into(),
+                overwrite: false,
+            },
+            kind: SecureInputKind::Token,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("555555555:second-token"),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(duplicate.status, SecureInputStatus::Refused);
+
+    let rotated = deliver_to_consumer(
+        &fixture.service,
+        "inst-local",
+        false,
+        SecureInputDeliveryPayload {
+            request_id: "sir_tg_rotate".into(),
+            target_installation_id: "inst-local".into(),
+            consumer: SecureInputConsumer::VaultSlot {
+                name: crate::startup::TELEGRAM_SECRET_NAME.into(),
+                overwrite: true,
+            },
+            kind: SecureInputKind::Token,
+            expires_at_ms: 9_999_999,
+            value: SecretString::from("555555555:rotated-token"),
+        },
+        1_000,
+    )
+    .await;
+    assert_eq!(rotated.status, SecureInputStatus::Delivered);
+    assert_eq!(
+        crate::startup::read_telegram_host_token_at(fixture.service.data_dir())
+            .expect("read rotated host slot"),
+        Some("555555555:rotated-token".to_string())
+    );
 }

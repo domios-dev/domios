@@ -8,6 +8,8 @@ import { parseModelVariants } from "./modelVariants";
 import { orderOpencodeModels } from "./freeModel";
 import { bindingModelSwitchSource } from "./bindingModelSwitch";
 import { opencodeFileDiffs } from "./fileDiffs";
+import { taskAgentFields } from "./subagentActivity";
+import { cleanToolText } from "../../provider-shared/textCut";
 import { fileDiffFromEdit, type FileDiff } from "@codeterm/chat-core";
 
 // Constants and regexes
@@ -62,7 +64,7 @@ export interface OpencodePart {
   text?: string;
   tool?: string;
   callID?: string;
-  state?: { input?: unknown; output?: unknown; content?: unknown; metadata?: unknown; status?: string };
+  state?: { input?: unknown; output?: unknown; content?: unknown; metadata?: unknown; status?: string; title?: unknown };
 }
 
 export interface ModelUsageRow {
@@ -632,7 +634,17 @@ export function partToChatMsg(part: OpencodePart, role: string, id: string, tsMs
       toolError: state.status === "error" ? true : state.status === "completed" ? false : undefined,
     };
     if (state.input !== undefined) out.toolInput = state.input;
+    const metadata = state.metadata && typeof state.metadata === "object" ? state.metadata as Record<string, unknown> : {};
+    // A running tool streams its output and title through metadata before its final output exists.
     if (typeof state.output === "string") out.toolResult = state.output;
+    else if (state.status === "running" && typeof metadata.output === "string") out.toolResult = metadata.output;
+    if (typeof state.title === "string" && state.title.trim()) out.toolTitle = state.title.trim();
+    if (tool.toLowerCase() === "task") {
+      const agent = taskAgentFields(part);
+      out.toolKind = "agent";
+      out.toolSummary = agent.summary;
+      out.toolInput = agent.input;
+    }
     return out;
   }
   return null;
@@ -729,11 +741,7 @@ export function extractCanonicalEdits(input: Record<string, unknown>): Array<{ p
   return single ? [single] : [];
 }
 
-export function cleanToolText(value: string, fallback: string): string {
-  const text = String(value || "").replace(/[\r\n\t]+/g, " ").trim();
-  if (!text) return fallback;
-  return text.length > 120 ? text.slice(0, 117) + "..." : text;
-}
+export { cleanToolText };
 
 // Config and path helpers
 export function opencodeDbPath(): string | null {
@@ -1040,11 +1048,33 @@ export function* scanSessionModel(db: string, sessionId: string): HostIoSteps<st
 
 export function sessionModelIdentity(value: unknown): string | null {
   if (!value || typeof value !== "object") return null;
-  const message = value as { role?: string; providerID?: unknown; modelID?: unknown };
-  if (message.role !== "assistant" || typeof message.modelID !== "string") return null;
-  const provider = typeof message.providerID === "string" ? message.providerID.trim() : "";
-  const model = message.modelID.trim();
-  if (!model) return null;
-  if (isModelId(model)) return model;
-  return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  const message = value as {
+    role?: string;
+    type?: string;
+    providerID?: unknown;
+    modelID?: unknown;
+    model?: { providerID?: unknown; id?: unknown; modelID?: unknown };
+  };
+  if (message.role === "assistant" && typeof message.modelID === "string") {
+    const provider = typeof message.providerID === "string" ? message.providerID.trim() : "";
+    const model = message.modelID.trim();
+    if (!model) return null;
+    if (isModelId(model)) return model;
+    return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  }
+  const nested = message.model && typeof message.model === "object" ? message.model : null;
+  const isAssistant = message.role === "assistant" || message.type === "assistant";
+  if (isAssistant && nested) {
+    const rawModel = typeof nested.id === "string"
+      ? nested.id
+      : typeof nested.modelID === "string"
+        ? nested.modelID
+        : "";
+    const model = rawModel.trim();
+    if (!model) return null;
+    if (isModelId(model)) return model;
+    const provider = typeof nested.providerID === "string" ? nested.providerID.trim() : "";
+    return provider && isModelId(`${provider}/${model}`) ? `${provider}/${model}` : null;
+  }
+  return null;
 }

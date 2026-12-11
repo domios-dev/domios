@@ -33,11 +33,11 @@ use tower::ServiceExt;
 mod test_support;
 
 fn initialize() {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let root = tempfile::tempdir().unwrap();
-        let config = root.path().join("config");
-        let data = root.path().join("data");
+        let root = codeterm_paths::remove_at_exit(tempfile::tempdir().unwrap().keep());
+        let config = root.join("config");
+        let data = root.join("data");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::create_dir_all(&data).unwrap();
         std::env::set_var("CODETERM_CONFIG_DIR", config);
@@ -62,6 +62,7 @@ fn install_rpc() {
         dispatch_service_rpc: Box::new(|method, params, _| {
             Ok(json!({ "method": method, "params": params }))
         }),
+        dispatch_model_provider_rpc: |_, _, _, _| Err(unavailable()),
         dispatch_mesh_rpc: Box::new(|method, params, _, peer| {
             Ok(json!({ "method": method, "params": params, "peer": peer }))
         }),

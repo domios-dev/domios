@@ -14,6 +14,8 @@ import { AUTOMATION_TONE, AUTOMATION_TOOL } from "../Automation/styles";
 
 interface Props {
   cronId: string;
+  peerId?: string | null;
+  peerName?: string | null;
   actionAdapter?: MeshResourceActionAdapter;
   automation?: AutomationGraphViewProps;
   /** Embedded inside Jobs: closing returns to the Jobs list instead of clearing the global cron selection. */
@@ -21,9 +23,9 @@ interface Props {
   onBack?: () => void;
 }
 
-export function CronWorkspaceView({ cronId, actionAdapter, automation, backLabel, onBack }: Props) {
+export function CronWorkspaceView({ cronId, peerId, peerName, actionAdapter, automation, backLabel, onBack }: Props) {
   const [showAutomation, setShowAutomation] = useState(false);
-  const { job, service, error, refresh } = useCronDetails(cronId);
+  const { job, service, error, refresh } = useCronDetails(cronId, peerId, peerName);
 
   const back = onBack
     ? <BackPill label={backLabel} onBack={onBack} />
@@ -36,8 +38,10 @@ export function CronWorkspaceView({ cronId, actionAdapter, automation, backLabel
   const target = job.report_target_tab_id
     ? `Reports to Tab ${job.report_target_tab_id}`
     : "Runs in a private cron worker";
-  // A Team's cron opens its Team's automation graph; a cron without a Team opens its own small flow.
-  const teamId = typeof job.team_id === "string" && job.team_id ? job.team_id : null;
+  const machineName = peerName ?? service.machine_name ?? service.source_peer ?? "This machine";
+  const isRemote = Boolean(peerId || service.source_peer_id);
+  // A Team's cron opens its Team's automation graph locally; a remote or non-Team cron opens its own flow.
+  const teamId = !isRemote && typeof job.team_id === "string" && job.team_id ? job.team_id : null;
   const graphShown = showAutomation;
 
   return (
@@ -47,14 +51,14 @@ export function CronWorkspaceView({ cronId, actionAdapter, automation, backLabel
         <span className="ct-card__icon" style={{ "--ct-card-tone": AUTOMATION_TONE.cron } as CSSProperties}><Clock3 size={14} aria-hidden="true" /></span>
         <div className="min-w-0 flex-[1_1_12rem]">
           <h2 className="break-words text-[length:var(--ct-font-size-md)] font-semibold text-[var(--ct-fg)]">{job.role === "curator" ? "Curator rounds" : job.name}</h2>
-          <p className="text-xs text-[var(--ct-muted-fg)]">Cron · {target}</p>
+          <p className="text-xs text-[var(--ct-muted-fg)]">Cron · {isRemote ? `${machineName} · ` : ""}{target}</p>
         </div>
         <button type="button" aria-pressed={graphShown} onClick={() => setShowAutomation(!graphShown)} className={AUTOMATION_TOOL}>{graphShown ? "Cron details" : "Automation graph"}</button>
       </header>
       {graphShown ? (automation ? <AutomationGraphView {...automation} />
         : teamId ? <HostAutomationGraph workspace_id={job.workspace_id} team_id={teamId} />
         : <CronFlowView job={job} service={service} target={target} actionAdapter={actionAdapter} />) : <div className="mx-auto w-full max-w-3xl px-4 py-5 sm:px-6 sm:py-6">
-        <CronDrawerSection service={service} machineName="This machine" onUpdate={() => void refresh()} actionAdapter={actionAdapter} />
+        <CronDrawerSection service={service} machineName={machineName} onUpdate={() => void refresh()} actionAdapter={actionAdapter} />
       </div>}
     </section>
   );

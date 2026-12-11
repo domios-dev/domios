@@ -30,19 +30,12 @@
   align-items: flex-start;
   height: 42px;
   padding: 10px 4px 0;
-  background: linear-gradient(
-    var(--sidebar-cue-fade-direction, to bottom),
-    var(--ct-bg) 50%,
-    color-mix(in srgb, var(--ct-bg) 90%, transparent) 82%,
-    transparent
-  );
   pointer-events: none;
   opacity: 0;
   transition: opacity var(--ct-duration-fast) ease;
 }
 
 .ct-sidebar-selection-cue[data-edge="below"] {
-  --sidebar-cue-fade-direction: to top;
   align-self: end;
   align-items: flex-end;
   padding-block: 0 10px;
@@ -68,6 +61,7 @@
   border: 1px solid color-mix(in srgb, var(--ct-fg) 9%, transparent);
   border-radius: var(--ct-radius-lg);
   background: var(--ct-glass-sheen), var(--ct-glass-bg);
+  backdrop-filter: blur(var(--ct-glass-blur)) saturate(var(--ct-glass-saturate));
   box-shadow: var(--ct-glass-edge), var(--ct-shadow-sm);
   color: var(--ct-fg);
   font-size: var(--ct-font-size-meta);
@@ -78,12 +72,12 @@
   pointer-events: auto;
 }
 
-.ct-sidebar-selection-cue__dot {
+.ct-sidebar-selection-cue__icon {
   flex: none;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--ct-accent);
+  width: 12px;
+  height: 12px;
+  font-size: 12px;
+  color: var(--ct-muted-fg);
 }
 
 .ct-sidebar-selection-cue__title {
@@ -570,3 +564,317 @@
   right: 5px;
   bottom: 5px;
 }
+
+/* The one General agent sits on a team-card backing at the top of the panel. Its top corners are
+   concentric with the panel's: the panel radius minus the card's inset from the panel edge. */
+.sidebar-general-section > .sidebar-team-unit.sidebar-general-unit {
+  --sidebar-general-inset: 4px;
+  margin: var(--sidebar-general-inset) 0 6px;
+  border-top-left-radius: max(8px, calc(1.25rem * var(--ct-roundness, 1) - var(--sidebar-general-inset)));
+  border-top-right-radius: max(8px, calc(1.25rem * var(--ct-roundness, 1) - var(--sidebar-general-inset)));
+}
+
+/* What the machine runs, folded into one quiet line under the General agent. */
+.sidebar-general-fold__toggle {
+  width: 100%;
+  min-width: 0;
+  justify-content: flex-start;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.sidebar-general-fold__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The base disclosure centres its content and paints a hover pill; the folded inventory line reads left to
+   right and, like the section headers, answers hover with colour only. */
+.sidebar-general-fold > .sidebar-disclosure.sidebar-general-fold__toggle {
+  display: flex;
+  justify-content: flex-start;
+  text-align: left;
+}
+.sidebar-general-fold > .sidebar-disclosure.sidebar-general-fold__toggle:hover {
+  background: transparent;
+  color: var(--ct-fg);
+}
+
+/* An empty workspace's first session: a full-width dashed tile in the workspace create tile's material. */
+.sidebar-new-session[data-empty="true"] {
+  justify-content: center;
+  min-height: 40px;
+  margin-top: 6px;
+  border: 1px dashed color-mix(in srgb, var(--ct-muted-fg) 35%, transparent);
+  border-radius: 10px;
+  color: var(--ct-muted-fg);
+}
+.sidebar-new-session[data-empty="true"] > span { font-size: 13px; }
+.sidebar-new-session[data-empty="true"] > svg { width: 14px; height: 14px; }
+
+/* Rows inside the General card use the team card's insets: 6px from the card edges and a 12px text inset, so
+   a hover or selection pill never touches the card and every glyph shares one column with the team rows. */
+.sidebar-general-unit .sidebar-session-list {
+  padding-inline: 6px;
+}
+.sidebar-general-unit .sidebar-session-list .sidebar-tab:not(.sidebar-tab--attachment) {
+  padding-left: 12px;
+}
+.sidebar-general-unit .sidebar-general-fold {
+  padding-inline: 6px;
+}
+
+/* A plain section heading: the label alone, in the place the disclosure's label held. */
+.sidebar-structural-heading {
+  display: flex;
+  align-items: center;
+  min-height: var(--sidebar-disclosure-hit-area);
+  margin: 0;
+  padding-left: 6px;
+  font: inherit;
+}
+
+/* The selected workspace's name is a quiet heading for its cards, not a second title: smaller, no rule under it,
+   on the tiles' left edge. */
+.sidebar-workspace-detail .sidebar-workspace-detail-header {
+  margin: 2px 0 4px;
+  padding-inline: 8px;
+  border-bottom: 0;
+}
+.sidebar-workspace-detail .sidebar-workspace-detail-header [role="heading"] {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* While the General agent is open, the selected workspace is only remembered, not current: a quiet outline
+   instead of the solid accent tile. */
+[data-general-active="true"] .sidebar-workspace-card[data-selected="true"] {
+  background: var(--ct-surface);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ct-accent) 55%, transparent);
+}
+[data-general-active="true"] .sidebar-workspace-card[data-selected="true"] .sidebar-workspace-card-select {
+  color: var(--ct-fg);
+}
+
+
+/* The sticky workspace name covers what scrolls beneath it completely: no gap above it for rows to show through. */
+.sidebar-workspace-detail .sidebar-workspace-detail-header {
+  margin-top: 0;
+  padding-top: 4px;
+}
+
+/* The machine's inventory under the General agent: small tiles in one row, each a name and a count. */
+.sidebar-general-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 18px 8px;
+}
+.sidebar-general-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 6%, transparent);
+  color: var(--ct-muted-fg);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle), color var(--ct-duration-liquid-hover) var(--ct-ease-liquid-settle);
+}
+.sidebar-general-tile:hover:not(:disabled),
+.sidebar-general-tile[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ct-fg) 11%, transparent);
+  color: var(--ct-fg);
+}
+.sidebar-general-tile:disabled { cursor: default; opacity: 0.6; }
+.sidebar-general-tile:focus-visible { outline: 2px solid var(--ct-accent); outline-offset: 1px; }
+.sidebar-general-tile__count { color: var(--ct-muted-fg); font-variant-numeric: tabular-nums; }
+
+/* Breathing room. Cards keep air between their border and their first and last rows; the workspaces area spaces
+   its heading, tiles, the selected workspace's name and its first card on one even step. */
+.sidebar-team-unit {
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+.sidebar-general-section > .sidebar-team-unit.sidebar-general-unit {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.sidebar-structural-section > .sidebar-structural-header {
+  margin-top: 6px;
+}
+.sidebar-workspace-card-scroll {
+  padding-bottom: 12px;
+}
+.sidebar-workspace-detail .sidebar-workspace-detail-header {
+  margin-bottom: 8px;
+}
+.sidebar-workspace-detail .sidebar-team-unit + .sidebar-team-unit,
+.sidebar-workspace-detail .sidebar-team-unit {
+  margin-bottom: 10px;
+}
+
+/* Tuning: a little more air above the first line inside each card (Domios, a team's title), and the selected
+   workspace's name sits close to its first card again. */
+.sidebar-team-unit { padding-top: 12px; }
+.sidebar-general-section > .sidebar-team-unit.sidebar-general-unit { padding-top: 10px; }
+.sidebar-workspace-detail .sidebar-workspace-detail-header { margin-bottom: 0; }
+/* The shared team-card rule loads after this file, so these need the extra weight to apply. */
+.sidebar-team-unit.sidebar-team-unit { padding-top: 12px; }
+.sidebar-general-section > .sidebar-team-unit.sidebar-general-unit.sidebar-general-unit { padding-top: 10px; }
+.sidebar-workspace-detail > .sidebar-workspace-detail-header.sidebar-workspace-detail-header {
+  min-height: 0;
+  height: auto;
+  padding-block: 2px 4px;
+}
+
+/* Teams sit closer together; the workspace name gets a little more air from the tiles above it. */
+.sidebar-workspace-detail .sidebar-team-unit.sidebar-team-unit { margin-bottom: 6px; }
+.sidebar-workspace-detail > .sidebar-workspace-detail-header.sidebar-workspace-detail-header { padding-top: 6px; }
+.sidebar-workspace-detail .sidebar-team-unit.sidebar-team-unit { margin-top: 2px; margin-bottom: 2px; }
+
+/* Lighter inventory: icon-and-count tiles with no fill at rest, aligned to the General agent's text. */
+.sidebar-general-tiles { gap: 2px; padding: 0 12px 4px 14px; }
+.sidebar-general-tile {
+  gap: 5px;
+  min-height: 22px;
+  padding: 1px 7px;
+  background: transparent;
+  font-size: 11.5px;
+}
+.sidebar-general-tile svg { opacity: 0.8; }
+.sidebar-general-tile__count { color: inherit; }
+/* The first tile's icon starts on the agent name's left edge (the tile keeps its own hover padding to the left). */
+.sidebar-general-tiles { padding-left: 5px; }
+
+/* General's apps open in place as chips: no section header of their own, their list always shown. */
+.sidebar-general-apps[hidden] { display: none; }
+.sidebar-general-apps .scoped-apps-section > .sidebar-team-workers-toggle { display: none; }
+.sidebar-general-apps .scoped-apps-list[hidden] { display: flex !important; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sidebar-general-apps .scoped-apps-list.scoped-apps-list:not([data-touch-mode="true"] *) { padding-left: 14px; }
+
+/* Team cards: a lighter fill, closer to the panel, so a card reads as a soft grouping rather than a painted box. */
+.sidebar-team-unit.sidebar-team-unit {
+  --team-surface: color-mix(in srgb, var(--ct-bg) 91%, var(--ct-surface));
+}
+
+.sidebar-team-sleeping-workers {
+  margin-top: 2px;
+}
+.sidebar-team-sleeping-workers:not(:first-child) {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--ct-panel-edge) 55%, transparent);
+}
+/* Loaded before globals.css, so the compound selector wins over .sidebar-team-workers-toggle. */
+.sidebar-team-workers-toggle.sidebar-team-sleeping-toggle {
+  width: 100%;
+  margin-top: 0;
+  padding: 3px 6px 3px 4px;
+  border-radius: var(--ct-radius-sm, 6px);
+  color: var(--ct-muted-fg);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color var(--ct-duration-fast) ease, color var(--ct-duration-fast) ease;
+}
+.sidebar-team-workers-toggle.sidebar-team-sleeping-toggle:hover {
+  background: var(--ct-sidebar-hover);
+  color: var(--ct-fg);
+}
+.sidebar-team-sleeping-workers > .sidebar-team-member-list {
+  margin-top: 2px;
+  padding-inline: 0;
+}
+
+
+/* ===== Footer: the machine's own faculties read as live entries, not disabled ones ===== */
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) {
+  color: color-mix(in srgb, var(--ct-fg) 80%, transparent);
+}
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]) > svg {
+  color: color-mix(in srgb, var(--ct-fg) 62%, transparent);
+}
+.sidebar-footer [data-testid^="nav-"]:not([aria-current="page"]):hover > svg { color: var(--ct-fg); }
+
+.sidebar-footer-view {
+  border-radius: 0.375rem;
+  transition: background-color var(--ct-duration-fast) ease;
+}
+
+.sidebar-footer-view:last-child {
+  border-bottom-left-radius: 0.875rem;
+  border-bottom-right-radius: 0.875rem;
+}
+
+.sidebar-footer-view:has(> button[aria-current="page"]) {
+  background-color: var(--ct-active);
+}
+
+.sidebar-footer-view:has(> button[data-testid^="nav-"]:hover):not(:has(> button[aria-current="page"])) {
+  background-color: var(--ct-hover);
+}
+
+.sidebar-footer-view > button[data-testid^="nav-"] {
+  background-color: transparent;
+}
+
+/* The on/off switches speak the interface's type, and "on" is lit in the accent. */
+.sidebar-footer .ct-liquid-flip {
+  font-family: inherit;
+  font-size: 11px;
+}
+.sidebar-footer .ct-liquid-flip__word { padding: 0.15rem 0.5rem; }
+.sidebar-footer .ct-liquid-flip[aria-checked="true"] .ct-liquid-flip__chip {
+  background: color-mix(in srgb, var(--ct-accent) 22%, transparent);
+}
+.sidebar-footer .ct-liquid-flip[aria-checked="true"] .ct-liquid-flip__word[data-active="true"] {
+  color: color-mix(in srgb, var(--ct-accent) 70%, var(--ct-fg));
+}
+
+/* In a team card the tiles start on the member names' line, with a little air above. */
+.sidebar-general-tiles.sidebar-team-tiles { padding: 6px 12px 6px 9px; }
+.sidebar-general-tile { position: relative; }
+.sidebar-general-tile[aria-expanded="true"] { color: var(--ct-fg); background: color-mix(in srgb, var(--ct-fg) 7%, transparent); }
+.sidebar-general-tile[data-working="true"] .sidebar-general-tile__count { color: var(--ct-fg); }
+.sidebar-general-tile > .tab-attention-mark { position: absolute; top: 1px; right: 1px; }
+
+/* General agent selected: the whole unit (Domios row, its open apps and utilities) reads as one group, the same
+   way a selected agent's group washes with its chips. */
+.sidebar-team-unit.sidebar-general-unit:has(.sidebar-tab > .active-tab-pill),
+.sidebar-team-unit.sidebar-general-unit:has(.sidebar-tab--attachment.is-active, .workspace-app-attachment-row.is-active) {
+  background: color-mix(in srgb, var(--ct-accent) 2.5%, var(--team-surface, var(--ct-bg)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-accent) 8%, transparent);
+  /* The hover layer must keep the group wash, not paint over it. */
+  --team-hover: color-mix(in srgb, var(--ct-accent) 3.5%, var(--team-surface, var(--ct-bg)));
+}
+/* A General tile whose list is open reads as selected, like a pressed filter. */
+.sidebar-general-tile[aria-expanded="true"] {
+  color: var(--ct-fg);
+  background: color-mix(in srgb, var(--ct-accent) 14%, transparent);
+}
+
+/* Sleeping (N): a quiet left-aligned line, not a centred button. */
+.sidebar-team-workers-toggle.sidebar-team-sleeping-toggle.sidebar-team-sleeping-toggle {
+  justify-content: flex-start;
+  text-align: left;
+  min-height: 22px;
+  padding: 2px 6px 2px 8px;
+  color: color-mix(in srgb, var(--ct-muted-fg) 70%, transparent);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.sidebar-team-workers-toggle.sidebar-team-sleeping-toggle.sidebar-team-sleeping-toggle:hover {
+  background: transparent;
+  color: var(--ct-muted-fg);
+}
+.sidebar-team-sleeping-workers:not(:first-child) { border-top: 0; padding-top: 0; }
+.sidebar-team-section--sleeping-only .sidebar-team-sleeping-workers { margin-top: 0; padding-inline: 6px; }

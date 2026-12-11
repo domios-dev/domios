@@ -11,6 +11,7 @@ use super::super::{
 use super::{current_file_lock_resources, FileLockCallScope, PluginSandbox};
 
 mod admission;
+mod file_range;
 mod filesystem;
 mod protocol;
 mod service;
@@ -103,13 +104,16 @@ fn start(
     let view = crate::view_host::current_view_call_context(&plugin);
     let caller = super::super::host_surface::current_agent_caller();
     let step = crate::blueprint_step::current_step_input(&plugin);
+    let session = super::super::chatbackend::session::capture();
     let cancel_operation = operation.clone();
     let owner_operation = operation.clone();
     let owner_root = root.clone();
     let admitted = plugin.clone();
     let ticket = admission::ticket();
+    let vm_instance = sandbox.vm_instance().map(str::to_owned);
     let job = host_exec::start_admitted_scoped_json_job(
         &plugin,
+        vm_instance.as_deref(),
         &root,
         operation.deadline,
         Arc::new(move || cancel_operation.revoke()),
@@ -123,6 +127,7 @@ fn start(
                 let _observer = observer.map(codeterm_decision::physical::RequestScope::enter);
                 let _files = FileLockCallScope::attach(resources);
                 let _operation = operation::Scope::enter(operation.clone());
+                let _session = session.map(super::super::chatbackend::session::Captured::enter);
                 let _caller = caller
                     .as_deref()
                     .map(super::super::host_surface::AgentCallerScope::enter);
@@ -200,7 +205,7 @@ fn execute(
     if !codeterm_decision::physical::effects_allowed()
         && matches!(
             &request,
-            ExecClose { .. } | FetchStreamPoll { .. } | FetchStreamClose { .. }
+            ExecClose { .. } | ExecWrite { .. } | FetchStreamPoll { .. } | FetchStreamClose { .. }
         )
     {
         return Err("effect job unavailable during observation".into());
@@ -229,6 +234,13 @@ fn execute(
             host_exec::close_owned(sandbox.plugin_id(), &job);
             Ok(Value::Null)
         }
+        ExecWrite { id, data, close } => {
+            operation
+                .begin_effect()
+                .map_err(|error| error.to_string())?;
+            let result = host_exec::write_owned(sandbox.plugin_id(), &id, &data, close);
+            serde_json::to_value(result).map_err(|error| Failure::from(error.to_string()))
+        }
         FetchStreamPoll { job } => {
             operation
                 .begin_effect()
@@ -253,6 +265,7 @@ fn execute(
                 .map_err(|error| error.to_string())?;
             serde_json::from_str(&super::super::host_net::stream(
                 sandbox.plugin_id(),
+                sandbox.vm_instance(),
                 &prepared,
             ))
             .map_err(|error| Failure::from(error.to_string()))
@@ -287,6 +300,7 @@ fn execute(
                 .map_err(|error| error.to_string())?;
             serde_json::from_str(&super::super::host_net::start(
                 sandbox.plugin_id(),
+                sandbox.vm_instance(),
                 &prepared,
             ))
             .map_err(|error| Failure::from(error.to_string()))
@@ -331,6 +345,10 @@ fn execute(
 }
 
 #[cfg(test)]
+mod append_log_tests;
+#[cfg(test)]
 mod lifecycle_tests;
+#[cfg(test)]
+mod session_fetch_tests;
 #[cfg(test)]
 mod tests;

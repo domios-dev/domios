@@ -20,7 +20,7 @@ pub(super) fn incident_transition(was_lost: bool, lost: bool) -> IncidentTransit
     result
 }
 
-pub(super) fn parent_target(
+pub(crate) fn parent_target(
     role: bool,
     parent: Option<String>,
     owner: Option<String>,
@@ -31,7 +31,7 @@ pub(super) fn parent_target(
     target.filter(|target| target != tab)
 }
 
-fn plan_owner_target(
+pub(crate) fn plan_owner_target(
     svc: &ServiceContext,
     plan_id: Option<&str>,
 ) -> Result<Option<String>, crate::service::plan::PlanError> {

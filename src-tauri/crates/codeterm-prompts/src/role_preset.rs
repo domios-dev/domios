@@ -6,7 +6,9 @@ use std::borrow::Cow;
 use codeterm_team_package::{RoleStart, StartMode};
 use codeterm_types::agent::role_kind::{self, builtins, RoleKindOrigin};
 use codeterm_types::agent::AgentRole;
-use codeterm_types::team::role_registration::{PinnedPackage, RoleProvenance, RoleRegistration};
+use codeterm_types::team::role_registration::{
+    team_planning_enabled, PinnedPackage, RoleProvenance, RoleRegistration,
+};
 
 use crate::builtin_roles;
 
@@ -190,8 +192,12 @@ fn manager_lines(team: &[RoleRegistration]) -> Vec<String> {
 }
 
 fn worker_lines(team: &[RoleRegistration]) -> Vec<String> {
-    let mut lines =
-        vec!["Workers of this Team (`domios plan task dispatch --role <name>`):".to_string()];
+    let start = if team_planning_enabled(team) {
+        "`domios plan task dispatch --role <name>`"
+    } else {
+        "`domios agent spawn <provider> --role <name> --task \"...\"`"
+    };
+    let mut lines = vec![format!("Workers of this Team ({start}):")];
     lines.extend(
         team.iter()
             .filter(|registration| registration.is_worker())
@@ -308,9 +314,17 @@ pub fn resolve_in(
         fragments.extend(watcher_prose());
     }
     if !fragments.is_empty() {
+        let planless = !team_planning_enabled(&team);
         fragments.extend(
             host_fragments(resolved_role, &kind_id)
                 .into_iter()
+                .map(|text| {
+                    if planless && text == crate::prompts::PLAN_TASK_FLAGS {
+                        crate::prompts::PLANLESS_TEAM
+                    } else {
+                        text
+                    }
+                })
                 .map(|text| PresetFragment {
                     source: FragmentSource::Host,
                     text: text.trim().to_string(),

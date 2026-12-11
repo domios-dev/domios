@@ -9,10 +9,14 @@ on a file two runners discover, on an empty test file, on an invalid field, on a
 
 | Id | Kind | Lang | Tier | Instance | Live agent | Budget (s) | Discovery | Runner | Owner doc |
 |---|---|---|---|---|---|---|---|---|---|
+| `dev-server-node` | unit | js | manual | no | no | 60 | glob `scripts/dev-server.test.mjs` | `node --test scripts/dev-server.test.mjs` | `.agents/skills/dev-run/SKILL.md` |
+| `build-caller-guard-node` | unit | js | manual | no | no | 60 | glob `scripts/build-caller-guard.test.mjs` | `node --test scripts/build-caller-guard.test.mjs` | `.agents/skills/build/SKILL.md` |
+| `build-incidents-node` | unit | js | manual | no | no | 10 | glob `scripts/build-incidents.test.mjs` | `node --test scripts/build-incidents.test.mjs` | `.agents/skills/build/SKILL.md` |
+| `build-priority-node` | unit | js | manual | no | no | 10 | glob `scripts/build-priority.test.mjs` | `node --test scripts/build-priority.test.mjs` | `.agents/skills/build/SKILL.md` |
 | `cloud-image-node` | unit | js | manual | no | no | 30 | glob `scripts/docker/cloud-image.test.mjs` | `node --test scripts/docker/cloud-image.test.mjs` | `packaging/docker/README.md` |
 | `cloud-container-python` | unit | python | manual | no | no | 120 | glob `docker/test_cloud_archive.py` `docker/test_fly_entrypoint.py` | `node scripts/test-catalogue.mjs run --entry cloud-container-python` | `packaging/docker/README.md` |
 | `ci-build-cancellation` | integration | js | manual | no | no | 90 | glob `scripts/ci-build-cancellation.test.mjs` | `node --test scripts/ci-build-cancellation.test.mjs` | `.agents/skills/github-release/SKILL.md` |
-| `release-promotion` | unit | js | pr | no | no | 30 | glob `scripts/release-promote.test.mjs` `scripts/release-qualification-draft.test.mjs` `scripts/release-served-metadata.test.mjs` `scripts/sync-release-notes.test.mjs` | `node --test scripts/release-promote.test.mjs scripts/release-qualification-draft.test.mjs scripts/release-served-metadata.test.mjs scripts/sync-release-notes.test.mjs` | `.agents/skills/github-release/SKILL.md` |
+| `release-promotion` | unit | js | pr | no | no | 30 | glob `scripts/release-promote.test.mjs` `scripts/release-qualification-draft.test.mjs` `scripts/release-served-metadata.test.mjs` `scripts/sync-release-notes.test.mjs` `scripts/release-queue.test.mjs` `scripts/release-issue-contract.test.mjs` `scripts/release-runner-load.test.mjs` `scripts/release-train.test.mjs` | `node --test scripts/release-promote.test.mjs scripts/release-qualification-draft.test.mjs scripts/release-served-metadata.test.mjs scripts/sync-release-notes.test.mjs scripts/release-queue.test.mjs scripts/release-issue-contract.test.mjs scripts/release-runner-load.test.mjs scripts/release-train.test.mjs` | `.agents/skills/github-release/SKILL.md` |
 | `windows-installer-preflight` | integration | mixed | manual | no | no | 90 | glob `tests/windows/*.Tests.ps1` | `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/windows/installer-preflight.Tests.ps1` | `.agents/skills/testing/SKILL.md` |
 | `qualification-receipt` | guard | js | release | no | no | 300 | single | `node scripts/ci-qualification.mjs record "$SOURCE_SHA" qualification-rust` | `.agents/skills/github-release/SKILL.md` |
 | `eval-bubble-geometry` | eval | mixed | manual | yes | no | 60 | single | `bash evals/bubble-geometry/run.sh` | `evals/bubble-geometry/README.md` |
@@ -24,6 +28,7 @@ on a file two runners discover, on an empty test file, on an invalid field, on a
 | `plugin-bundles` | guard | js | pr | no | no | 60 | single | `pnpm check:plugin-bundles` | `.agents/skills/testing/SKILL.md` |
 | `plugin-check` | contract | js | pr | no | no | 60 | glob `plugins/channel.json` | `node scripts/check-plugin.mjs <plugin-id>` | `plugins/channel.json` |
 | `plugin-release-contracts` | contract | js | pr | no | no | 60 | single | `node scripts/release-plugin.mjs check` | `.agents/skills/github-release/SKILL.md` |
+| `plugin-release-metadata` | unit | js | pr | no | no | 30 | glob `scripts/plugin-release-metadata.test.mjs` | `node --test scripts/plugin-release-metadata.test.mjs` | `.agents/skills/github-release/SKILL.md` |
 | `ts-typecheck` | guard | ts | pr | no | no | 120 | single | `pnpm build` | `.agents/skills/testing/SKILL.md` |
 | `ts-unused-exports` | guard | ts | pr | no | no | 120 | single | `pnpm check:unused-exports` | `.agents/skills/testing/SKILL.md` |
 | `ts-knip-report` | guard | ts | pr | no | no | 120 | single | `pnpm knip:report` | `.agents/skills/testing/SKILL.md` |
@@ -176,6 +181,7 @@ Patterns: `**/*.test.{ts,tsx,mjs,js,cjs}`, `**/*.spec.{ts,tsx}`, `**/test_*.py`,
 Not tests:
 
 - `playground/src/gallery/specimens/*.spec.tsx`: Playground gallery specimens rendered by playground/src/gallery, not test cases.
+- `apps-src/**`: Imported studio app sources; their suites run in the studio app repos and plugin CI, not in the core catalogue.
 - `src-tauri/crates/codeterm-plugin/src/js_runtime/parity_test/fixtures/**`: Scripts the codeterm-plugin parity_test Rust tests execute as fixtures; owned by rust-plugin.
 - `src-tauri/crates/workspace-hack/Cargo.toml`: cargo-hakari feature-unification crate generated by cargo hakari generate; it holds no tests.
 - `evals/mem-embedder/Cargo.toml`: Embedder evaluation oracle crate whose results are recorded in evals/mem-embedder/REPORT.md, not a test crate.

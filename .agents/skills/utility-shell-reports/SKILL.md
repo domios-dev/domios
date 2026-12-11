@@ -58,10 +58,7 @@ or reports failure at process exit or the single 600-second deadline.
 
 Run QA commands through a fresh report directory:
 
-Lane checks run directly as `build.ps1 lane-check <crate> --tests` in a Team
-utility shell. Do not wrap them in `qa-batch`: that verb prepends a canonical
-`check` before its supplied commands. If used accidentally in a lane, close
-that utility shell and restart with the authorized direct `lane-check` verb.
+Source Workers report Rust selectors to the canonical QA/build owner. Use the required launch record in the dev-run skill; lane-check is not an exception to the repository build-location policy.
 
 ```bash
 scripts/qa-report.sh smoke 'true' 'node scripts/check-provider-boundary.mjs'
@@ -185,7 +182,7 @@ line. It uses one bounded deadline and cleans up its stream reader when ready,
 failed, or stopped. Use this event wait instead of adding sleep or polling
 loops.
 
-<!-- revision: 15 -->
+<!-- revision: 16 -->
 
 DEV app stdout/stderr use .NET Framework synchronous pipes on Windows and regular
 files on Unix, through `scripts/dev-app-process.mjs`. The reader forwards log chunks

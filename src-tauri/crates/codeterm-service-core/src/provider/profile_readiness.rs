@@ -97,6 +97,8 @@ fn observe_from_root(
                 ProviderLaunchProfileStatus {
                     id: name.clone(),
                     installed,
+                    package_version: None,
+                    latest_package_version: None,
                 }
             })
             .collect(),
@@ -111,7 +113,7 @@ fn observe_install(
 ) -> Option<bool> {
     match root
         .as_ref()
-        .map(|root| launch_profile_install::detect(root, id, profile, dirs))
+        .map(|root| launch_profile_install::detect_readonly(root, id, profile, dirs))
     {
         Ok(InstallState::Installed | InstallState::Detected) => Some(true),
         Ok(InstallState::NotInstalled) => Some(false),

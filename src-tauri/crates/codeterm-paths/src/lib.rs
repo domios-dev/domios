@@ -7,9 +7,11 @@
 use std::path::{Path, PathBuf};
 
 pub mod container_install;
+mod exit_cleanup;
 pub mod instance_identity;
 pub mod path_owner;
 mod port_policy;
+pub use exit_cleanup::remove_at_exit;
 pub mod relaunch_env;
 pub use port_policy::{runtime_api_port, validate_listener_port, PRODUCTION_PORT};
 
@@ -142,14 +144,17 @@ fn default_data_dir(name: &str) -> Option<PathBuf> {
 /// Test builds swap the per-user root for one process-wide temp root so no test reaches it.
 #[cfg(feature = "isolated-data-root")]
 fn default_data_dir(name: &str) -> Option<PathBuf> {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     let root = ROOT.get_or_init(|| {
-        tempfile::Builder::new()
-            .prefix("domios-test-root-")
-            .tempdir()
-            .expect("create isolated test data root")
+        remove_at_exit(
+            tempfile::Builder::new()
+                .prefix("domios-test-root-")
+                .tempdir()
+                .expect("create isolated test data root")
+                .keep(),
+        )
     });
-    Some(root.path().join(name))
+    Some(root.join(name))
 }
 
 /// Get the Domios data directory, honoring an absolute explicit override.
@@ -234,6 +239,31 @@ pub fn canonical_cwd(raw: &str) -> String {
             .trim_end_matches(|c: char| c == '/' || c == '\\')
             .to_string(),
     }
+}
+
+/// `canonical_cwd` for a path whose leaf may already be gone. The nearest existing
+/// ancestor is resolved, so Windows 8.3 short names and symlinked parents read the
+/// same as the long form Git records, and the missing components are appended as given.
+pub fn canonical_cwd_of_possibly_missing(raw: &str) -> String {
+    let raw = strip_verbatim_prefix(raw);
+    let path = Path::new(&raw);
+    if path.is_absolute() {
+        for ancestor in path.ancestors() {
+            let Ok(canonical) = std::fs::canonicalize(ancestor) else {
+                continue;
+            };
+            let (Some(canonical), Ok(missing)) = (canonical.to_str(), path.strip_prefix(ancestor))
+            else {
+                break;
+            };
+            let resolved = PathBuf::from(strip_verbatim_prefix(canonical));
+            if missing.as_os_str().is_empty() {
+                return resolved.display().to_string();
+            }
+            return resolved.join(missing).display().to_string();
+        }
+    }
+    canonical_cwd(&raw)
 }
 
 /// `std::fs::canonicalize` on Windows returns an extended-length path with a

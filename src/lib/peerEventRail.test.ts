@@ -25,6 +25,7 @@ it("shares a link, resumes its cursor and reconciles once after each replay", ()
   receive("provider-cli-started", { provider: "claude" }, "boot-a", 5);
   receive("provider-cli-completed", { provider: "claude", operation: "install", tab_id: "installer", summary: "installed", success: true }, "boot-a", 6);
   receive("provider-cli-update-available", { provider: "codex" }, "boot-a", 7);
+  receive("cron-run-finished", {}, "boot-a", 8);
   expect(events).toEqual([
     { type: "reconcile" },
     { type: "tab-status-changed", data: status },
@@ -33,15 +34,16 @@ it("shares a link, resumes its cursor and reconciles once after each replay", ()
     { type: "provider-cli-started", data: { provider: "claude" } },
     { type: "provider-cli-completed", data: { provider: "claude", operation: "install", tab_id: "installer", summary: "installed", success: true } },
     { type: "provider-cli-update-available", data: { provider: "codex" } },
+    { type: "cron-run-finished" },
   ]);
   calls[0][2]?.onEnd?.({ reason: "eof" });
   expect(calls.length).toBe(2);
-  expect(new URL(calls[1][0], "http://local").searchParams.get("since")).toBe("boot-a:7");
+  expect(new URL(calls[1][0], "http://local").searchParams.get("since")).toBe("boot-a:8");
   receive("overflow", { boot: "boot-b", next_seq: 4 });
   receive("mux-state-changed", {}, "boot-b", 4);
   receive("peer-replay-complete", null, "boot-b", 5);
   receive("peer-replay-complete", null, "boot-b", 5);
-  expect(events.slice(7)).toEqual([{ type: "invalidate" }, { type: "reconcile" }]);
+  expect(events.slice(8)).toEqual([{ type: "invalidate" }, { type: "reconcile" }]);
   calls[1][2]?.onEnd?.({ reason: "eof" });
   expect(new URL(calls[2][0], "http://local").searchParams.get("since")).toBe("boot-b:5");
   const stopNew = rail.subscribe("peer", "key-two", () => {});
@@ -136,6 +138,35 @@ it("backs off exponentially with jitter on 401 refusal, refreshes credentials be
   await advance(1);
   expect(refreshes).toBe(2);
   expect(calls.length).toBe(4);
+  stop();
+});
+
+it("preserves explicit focus flag on workspace-app-open-link peer frames and fails closed when absent", () => {
+  const calls: Parameters<TransportClient["subscribe"]>[] = [];
+  const subscribe: TransportClient["subscribe"] = (...args) => { calls.push(args); return () => {}; };
+  const rail = createPeerEventRail(() => ({ subscribe }) as TransportClient);
+  const events: PeerEvent[] = [];
+  const stop = rail.subscribe("peer", "key-open-link", event => events.push(event));
+  const receive = (kind: string, data: unknown, seq: number) =>
+    calls[0][1]("message", { event_type: kind, data, boot: "boot-a", seq });
+  const instance = {
+    app_id: "surface:tab-b",
+    slug: "browser",
+    workspace_id: "ws-1",
+    title: "Browser",
+    saved: true,
+    source: { kind: "surface", plugin_id: "browser", surface_id: "browser", tab_id: "tab-b" },
+    serve_url: "",
+    controller_tab_id: "tab-agent",
+    revision: 1,
+    created_at: 1,
+  };
+  receive("peer-replay-complete", null, 1);
+  receive("workspace-app-open-link", { delivery_id: "", app_id: "surface:tab-b", workspace_id: "ws-1", slug: "browser", reused: false, focus: false, instance }, 2);
+  receive("workspace-app-open-link", { delivery_id: "", app_id: "surface:tab-b", workspace_id: "ws-1", slug: "browser", reused: true, focus: true, instance }, 3);
+  receive("workspace-app-open-link", { delivery_id: "", app_id: "surface:tab-b", workspace_id: "ws-1", slug: "browser", reused: true, instance }, 4);
+  const openLinks = events.filter((ev): ev is Extract<PeerEvent, { type: "workspace-app-open-link" }> => ev.type === "workspace-app-open-link");
+  expect(openLinks.map((ev) => ev.data.focus)).toEqual([false, true, false]);
   stop();
 });
 

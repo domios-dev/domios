@@ -1,21 +1,66 @@
-import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { useState } from "react";
+import { Mic, Shield } from "lucide-react";
 import type { SensitivePermission } from "../../lib/pluginConsentModel";
 import { setPluginPermission } from "../../lib/pluginConsent";
+import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { LiquidToggle } from "../shared/LiquidToggle";
 import { GroupLabel } from "./shared";
 
-export function PluginPermissions({ pluginId, permissions }: { pluginId: string; permissions?: SensitivePermission[] | null }) {
+function permissionIcon(key: string) {
+  const props = { size: 16, strokeWidth: 1.75, "aria-hidden": true as const, className: "store-sheet-row-icon" };
+  if (key === "local_recording" || key === "read_audio") return <Mic {...props} />;
+  return <Shield {...props} />;
+}
+
+export function PluginPermissions({
+  pluginId,
+  permissions,
+  flat = false,
+}: {
+  pluginId: string;
+  permissions?: SensitivePermission[] | null;
+  flat?: boolean;
+}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   if (!permissions?.length) return null;
+
   async function change(key: string, allowed: boolean) {
     setBusy(key);
     setError(null);
-    try { await setPluginPermission(pluginId, key, allowed); }
-    catch (failure) { setError(String(failure)); }
-    finally { setBusy(null); }
+    try {
+      await setPluginPermission(pluginId, key, allowed);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setBusy(null);
+    }
   }
+
+  if (flat) {
+    return (
+      <>
+        {permissions.map((permission) => (
+          <li key={permission.key} className="store-sheet-access-row">
+            {permissionIcon(permission.key)}
+            <span className="store-sheet-access-text">{permission.label}</span>
+            <LiquidToggle
+              aria-label={permission.label}
+              checked={permission.allowed}
+              disabled={busy !== null}
+              onCheckedChange={(allowed) => void change(permission.key, allowed)}
+            />
+          </li>
+        ))}
+        {error && (
+          <li className="store-sheet-access-error">
+            <InlineErrorNotice error={error} operation="changing plugin permissions" blocking />
+          </li>
+        )}
+      </>
+    );
+  }
+
   return (
     <section
       aria-label="Permissions"
@@ -25,12 +70,7 @@ export function PluginPermissions({ pluginId, permissions }: { pluginId: string;
       <div className="divide-y divide-[var(--ct-border-subtle)]">
         {permissions.map((permission) => (
           <div key={permission.key} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
-            <div className="min-w-0">
-              <div className="text-[12.5px] font-medium text-[var(--ct-fg)]">{permission.label}</div>
-              <div className="text-[11px] text-[var(--ct-muted-fg)]">
-                {permission.allowed ? "Allowed" : "Not allowed"}
-              </div>
-            </div>
+            <div className="min-w-0 text-[12.5px] font-medium text-[var(--ct-fg)]">{permission.label}</div>
             <LiquidToggle
               aria-label={permission.label}
               checked={permission.allowed}

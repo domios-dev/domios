@@ -12,20 +12,14 @@
     @media(prefers-color-scheme:dark) { :host { --blue:#62a4ff; --edge:#0d1117; --on-blue:#0d1117; } }
     .cursor { position:fixed;left:0;top:0;width:0;height:0;filter:drop-shadow(0 1px 2px #0d1b3a40); }
     svg { position:absolute;left:0;top:0;width:12px;height:15px;overflow:visible; }
-    .tag { position:absolute;left:9px;top:13px;display:flex;align-items:center;gap:4px;max-width:140px;height:16px;padding:0 7px 0 5px;border-radius:8px;background:var(--blue);color:var(--on-blue);box-shadow:0 0 0 1.5px var(--edge);font:600 10.5px/16px system-ui,sans-serif;white-space:nowrap;transform-origin:0 0; }
-    .tag.flip-x { left:auto;right:9px; }
-    .tag.flip-y { top:auto;bottom:9px; }
-    .tag::before { content:'';flex:none;width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.85; }
+    .tag { position:absolute;left:9px;top:13px;display:flex;align-items:center;gap:4px;max-width:min(200px,calc(100vw - 8px));height:16px;padding:0 7px 0 5px;border-radius:8px;background:var(--blue);color:var(--on-blue);box-shadow:0 0 0 1.5px var(--edge);font:600 10.5px/16px system-ui,sans-serif;white-space:nowrap;transform-origin:0 0; }
     .tag span { min-width:0;overflow:hidden;text-overflow:ellipsis; }
+    .tag .action { flex:none; }
     @keyframes tagin { from { opacity:0;transform:scale(.6); } to { opacity:1;transform:scale(1); } }
     .ripple { position:absolute;left:-13px;top:-13px;width:26px;height:26px;border:2px solid var(--blue);border-radius:50%;opacity:0; }
     .trail { position:fixed;height:3px;transform-origin:left;border-radius:9px;background:linear-gradient(90deg,transparent,var(--blue));opacity:.4; }
-    .field { position:fixed;border:2px solid var(--blue);border-radius:7px;box-shadow:0 0 0 4px #388cff22; }
-    .typing { position:absolute;left:0;top:100%;margin-top:8px;padding:5px 9px;border-radius:7px;background:light-dark(#edf5ff,#122b49);color:light-dark(#145cc6,#b8d8ff);font:12px/18px system-ui;white-space:pre;max-width:280px;overflow:hidden;box-shadow:0 2px 12px #12396e22; }
     @keyframes travel { from { transform:translate(var(--from-x),var(--from-y)); } to { transform:translate(var(--to-x),var(--to-y)); } }
     @keyframes press { from { opacity:.8;transform:scale(.4); } to { opacity:0;transform:scale(1.8); } }
-    @keyframes reveal { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0); } }
-    @keyframes caret { 0%,100% { opacity:.65; } 50% { opacity:1; } }
   `);
   root.adoptedStyleSheets = [sheet];
   function layer(name, parent = root) {
@@ -44,17 +38,16 @@
   cursorLayer.append(svg);
   const tag = layer('tag',cursorLayer);
   const tagName = document.createElement('span');
-  tag.append(tagName);
+  const tagAction = document.createElement('span');
+  tagAction.className = 'action';
+  tag.append(tagName, tagAction);
   tag.hidden = true;
   layer('ripple',cursorLayer);
   layer('trail');
-  layer('typing',layer('field'));
   const cursor = root.querySelector('.cursor');
   const ripple = root.querySelector('.ripple');
   const trail = root.querySelector('.trail');
-  const field = root.querySelector('.field');
-  const typing = root.querySelector('.typing');
-  cursor.hidden = field.hidden = trail.hidden = true;
+  cursor.hidden = trail.hidden = true;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   let point = {x:24,y:24};
   let finish = null;
@@ -70,7 +63,7 @@
   function hide() {
     generation++;
     if (finish) finish();
-    cursor.hidden = field.hidden = trail.hidden = true;
+    cursor.hidden = trail.hidden = true;
   }
   function animate(node, name, duration, easing = 'ease') {
     if (reduced.matches) return Promise.resolve();
@@ -94,7 +87,7 @@
     const current = ++generation;
     mount();
     if (suppressed || !host.isConnected) return;
-    field.hidden = trail.hidden = true;
+    trail.hidden = true;
     const rect = target?.getBoundingClientRect();
     const x = request.x ?? (rect ? rect.x + rect.width / 2 : point.x);
     const y = request.y ?? (rect ? rect.y + rect.height / 2 : point.y);
@@ -103,11 +96,18 @@
     const nameChanged = tagName.textContent !== name;
     const appearing = cursor.hidden || nameChanged;
     if (nameChanged) tagName.textContent = name;
+    const action = request.kind === 'typing' ? 'typing' : request.kind === 'click' ? 'clicking' : request.kind === 'drag' ? 'dragging' : 'moving';
+    const actionText = `· ${action}`;
+    const labelChanged = nameChanged || tagAction.textContent !== actionText;
+    tagAction.textContent = actionText;
     tag.hidden = !name;
     cursor.hidden = false;
-    if (nameChanged) tagWidth = name ? tag.offsetWidth : 0;
-    tag.classList.toggle('flip-x', x + tagWidth + 12 > window.innerWidth);
-    tag.classList.toggle('flip-y', y + 30 > window.innerHeight);
+    // Reading offsetWidth forces layout, so measure only when the visible label changes.
+    if (labelChanged) tagWidth = name ? tag.offsetWidth : 0;
+    const tagX = x + tagWidth + 12 > window.innerWidth ? x - tagWidth - 9 : x + 9;
+    const tagY = y + 30 > window.innerHeight ? y - 25 : y + 13;
+    tag.style.left = `${Math.max(4, Math.min(tagX, window.innerWidth - tagWidth - 4)) - x}px`;
+    tag.style.top = `${Math.max(4, Math.min(tagY, window.innerHeight - 20)) - y}px`;
     if (name && appearing && !reduced.matches) {
       tag.style.animation = 'none';
       tag.getAnimations().forEach(animation => animation.cancel());
@@ -128,14 +128,6 @@
     trail.hidden = true;
     if (request.kind === 'click') await animate(ripple, 'press', 100);
     if (current !== generation) return;
-    if (request.kind === 'typing' && rect) {
-      field.hidden = false;
-      field.style.cssText = `left:${rect.x-3}px;top:${rect.y-3}px;width:${rect.width+6}px;height:${rect.height+6}px`;
-      const masked = request.secret || target?.matches('input[type="password"], [data-sensitive], [data-sensitive] *');
-      const text = masked ? '' : request.text || '';
-      typing.textContent = masked ? '••••  ▏' : text.length > 48 ? 'Typing  ▏' : text + '▏';
-      await animate(typing, masked || text.length > 48 ? 'caret' : 'reveal', 160, masked || text.length > 48 ? 'ease' : `steps(${Math.max(1,text.length)})`);
-    }
   }
   window.addEventListener('pagehide', hide);
   reduced.addEventListener('change', () => { if (finish) finish(); });

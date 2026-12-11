@@ -137,8 +137,23 @@ async function main() {
   if (document.querySelector('[role="menu"]:not([hidden])')) throw new Error("system Back should close the open menu");
   if (dismissTopSurface()) throw new Error("a closed menu should leave no Back surface behind");
 
+  // Keys typed into an iframe never reach this document, so an open menu takes focus and Escape hands it back.
+  const frame = document.createElement("iframe");
+  document.body.appendChild(frame);
+  frame.focus();
+  if (document.activeElement !== frame) throw new Error("the frame should hold focus");
+  await pointerOpen();
+  const frameMenu = document.querySelector('[role="menu"]:not([hidden])');
+  if (!frameMenu || document.activeElement !== frameMenu) throw new Error("a menu opened over a focused frame should take focus");
+  await act(async () => {
+    frameMenu.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event);
+  });
+  if (document.querySelector('[role="menu"]:not([hidden])')) throw new Error("Escape should close the menu opened over a frame");
+  if (document.activeElement !== frame) throw new Error("Escape should return focus to the frame");
+  frame.remove();
+
   await act(async () => root.unmount());
-  console.log("DropdownMenu tests: 8/8 passed");
+  console.log("DropdownMenu tests: 9/9 passed");
 }
 
 void main();

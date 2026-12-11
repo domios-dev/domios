@@ -1,5 +1,4 @@
 use super::*;
-use codeterm_orchestration::traits::HierarchyWorkerHandoffExt;
 use codeterm_service_core::service::MuxEmitCause;
 
 /// Hook endpoint: agent stopped (task complete). Called by the Stop hook of
@@ -88,10 +87,6 @@ pub async fn hook_stop(
             .complete_via_stop_hook(&state.svc, &tab_id),
     }
     state.svc.on_agent_turn_settled(&tab_id);
-    state.svc.complete_worker_turn_without_report(
-        &tab_id,
-        codeterm_service_core::service::WorkerTurnSignal::ProviderStop,
-    );
     state.svc.schedule_session_model_refresh_after_stop(&tab_id)
         .map_err(|error|(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()))?;
     if verdict == StopReportVerdict::Verified {

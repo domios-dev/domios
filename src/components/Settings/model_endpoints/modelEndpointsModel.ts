@@ -3,7 +3,7 @@ export type EndpointKind = import("../../../../gen/EndpointKind").EndpointKind;
 export type ModelEndpoint = Pick<import("../../../../gen/ModelProviderDefinition").ModelProviderDefinition, "id" | "kind" | "baseUrl" | "models" | "name" | "secretName">;
 
 export type EndpointFormMode = "add" | "edit";
-export type KeySource = "new" | "saved" | "keep";
+export type KeySource = "new" | "saved" | "keep" | "none";
 
 export interface EndpointDraft {
   id: string;
@@ -19,7 +19,7 @@ export interface EndpointDraft {
 type ProviderWire = Pick<import("../../../../gen/ModelProviderDefinition").ModelProviderDefinition, "id" | "kind" | "baseUrl" | "models">;
 
 type ModelProviderRequest = import("../../../../gen/ModelProviderRequest").ModelProviderRequest;
-export type AddRequest = Extract<ModelProviderRequest, { action: "add" | "add_from_secret" }>;
+export type AddRequest = Extract<ModelProviderRequest, { action: "add" | "add_from_secret" | "add_no_auth" }>;
 export type UpdateRequest = Extract<ModelProviderRequest, { action: "update" }>;
 export type DiscoverRequest = Extract<ModelProviderRequest, { action: "discover" }>;
 
@@ -51,7 +51,7 @@ export function draftFromEndpoint(endpoint: ModelEndpoint): EndpointDraft {
     id: endpoint.id,
     kind: endpoint.kind,
     baseUrl: endpoint.baseUrl,
-    keySource: "keep",
+    keySource: endpoint.secretName ? "keep" : "none",
     discovered: [...endpoint.models],
     selected: [...endpoint.models],
   };
@@ -64,7 +64,7 @@ export function managedSecretName(id: string): string {
 export function isHttpUrl(value: string): boolean {
   try {
     const url = new URL(value.trim());
-    return (url.protocol === "http:" || url.protocol === "https:") && !!url.hostname && !url.search && !url.hash;
+    return (url.protocol === "http:" || url.protocol === "https:") && !!url.hostname && !url.username && !url.password && !url.search && !url.hash;
   } catch {
     return false;
   }
@@ -104,7 +104,8 @@ export function addRequest(draft: EndpointDraft): AddRequest {
   if (draft.keySource === "saved") {
     return { action: "add_from_secret", provider, source_secret: draft.savedSecret };
   }
-  return { action: "add", provider, value: draft.keyValue };
+  if (draft.keySource === "none") return { action: "add_no_auth", provider };
+  return { action: "add", provider: { ...provider, secretName: managedSecretName(draft.id) }, value: draft.keyValue };
 }
 
 export function updateRequest(draft: EndpointDraft): UpdateRequest {
@@ -123,6 +124,7 @@ export function discoverPlan(draft: EndpointDraft, original?: ModelEndpoint): Di
   if (draft.keySource === "saved" && draft.savedSecret) {
     return { kind: "request", request: { ...base, source_secret: draft.savedSecret } };
   }
+  if (draft.keySource === "none") return { kind: "request", request: base };
   if (draft.keySource === "keep" && original) {
     const unchanged = original.baseUrl === draft.baseUrl.trim() && original.kind === draft.kind;
     return unchanged
@@ -154,7 +156,7 @@ const ERROR_LINES: Record<string, string> = {
   timeout: "The endpoint didn't answer in time. Check the base URL and that the server is running.",
   unauthorized: "The endpoint rejected the key. Check the API key.",
   invalid_response: "The endpoint answered without a model list. The base URL usually ends at the API root, such as /v1.",
-  invalid_request: "Check the fields: a lowercase name, an http(s) base URL without a query, and a key.",
+  invalid_request: "Check the fields: a lowercase name, an http(s) base URL without a query, and a valid authentication choice.",
   conflict: "An endpoint with this name already exists. Pick another name.",
   not_found: "That endpoint or saved secret no longer exists. Refresh and try again.",
   secret_locked: "Secrets are locked. Unlock them in Extensions, then try again.",

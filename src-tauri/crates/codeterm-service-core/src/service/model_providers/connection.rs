@@ -21,12 +21,18 @@ pub(super) fn test(
     provider: &ModelProviderDefinition,
     key: &SecretString,
 ) -> Result<Vec<String>, ModelProviderError> {
-    test_with_deadline(provider, key, Duration::from_secs(10))
+    test_with_deadline(provider, Some(key), Duration::from_secs(10))
+}
+
+pub(super) fn test_no_auth(
+    provider: &ModelProviderDefinition,
+) -> Result<Vec<String>, ModelProviderError> {
+    test_with_deadline(provider, None, Duration::from_secs(10))
 }
 
 fn test_with_deadline(
     provider: &ModelProviderDefinition,
-    key: &SecretString,
+    key: Option<&SecretString>,
     deadline: Duration,
 ) -> Result<Vec<String>, ModelProviderError> {
     let mut url = validate_url(&provider.base_url)?;
@@ -44,11 +50,13 @@ fn test_with_deadline(
         .build()
         .map_err(|_| ModelProviderError::Connection)?;
     let request = client.get(url);
-    let request = match provider.kind {
-        EndpointKind::Anthropic => request
+    let request = match (&provider.kind, key) {
+        (EndpointKind::Anthropic, Some(key)) => request
             .header("x-api-key", key.expose_secret())
             .header("anthropic-version", "2023-06-01"),
-        EndpointKind::OpenaiCompatible => request.bearer_auth(key.expose_secret()),
+        (EndpointKind::Anthropic, None) => request.header("anthropic-version", "2023-06-01"),
+        (EndpointKind::OpenaiCompatible, Some(key)) => request.bearer_auth(key.expose_secret()),
+        (EndpointKind::OpenaiCompatible, None) => request,
     };
     let response = request.send().map_err(|e| {
         if e.is_timeout() {
@@ -106,112 +114,4 @@ fn parse_models(bytes: &[u8]) -> Result<Vec<String>, ModelProviderError> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-
-    fn provider(base_url: String) -> ModelProviderDefinition {
-        ModelProviderDefinition {
-            id: "demo".into(),
-            kind: EndpointKind::OpenaiCompatible,
-            base_url,
-            models: vec![],
-            key_env: None,
-            name: None,
-            secret_name: None,
-        }
-    }
-
-    #[test]
-    fn model_provider_real_check_authenticates_and_returns_models() {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}/v1", server.local_addr().unwrap());
-        let key = ["opaque", "network", "fixture"].join("-");
-        let expected = key.clone();
-        let serving = std::thread::spawn(move || {
-            let (mut stream, _) = server.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut lines = vec![];
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line == "\r\n" {
-                    break;
-                }
-                lines.push(line);
-            }
-            assert_eq!(lines[0], "GET /v1/models HTTP/1.1\r\n");
-            assert!(lines
-                .iter()
-                .any(|line| line.trim() == format!("authorization: Bearer {expected}")));
-            let body = r#"{"data":[{"id":"local-model"}]}"#;
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-        });
-        assert_eq!(
-            test(&provider(endpoint), &SecretString::from(key)).unwrap(),
-            vec!["local-model"]
-        );
-        serving.join().unwrap();
-    }
-
-    #[test]
-    fn model_provider_real_check_times_out_without_polling_or_retry() {
-        let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let endpoint = format!("http://{}", server.local_addr().unwrap());
-        let (release, wait) = std::sync::mpsc::channel();
-        let serving = std::thread::spawn(move || {
-            let (stream, _) = server.accept().unwrap();
-            wait.recv_timeout(Duration::from_secs(2)).unwrap();
-            drop(stream);
-        });
-        let result = test_with_deadline(
-            &provider(endpoint),
-            &SecretString::from("opaque"),
-            Duration::from_millis(100),
-        );
-        release.send(()).unwrap();
-        serving.join().unwrap();
-        assert_eq!(result.unwrap_err(), ModelProviderError::Timeout);
-    }
-    #[test]
-    fn model_provider_model_response_is_typed_and_deduplicated() {
-        assert_eq!(
-            parse_models(br#"{"data":[{"id":"b"},{"id":"a"},{"id":"b"}]}"#).unwrap(),
-            vec!["a", "b"]
-        );
-        for bytes in [
-            br#"{"data":[]}"#.as_slice(),
-            br#"{"data":[{"name":"a"}]}"#,
-            b"invalid",
-        ] {
-            assert_eq!(
-                parse_models(bytes).unwrap_err(),
-                ModelProviderError::InvalidResponse
-            );
-        }
-    }
-    #[test]
-    fn model_provider_urls_cannot_carry_credentials() {
-        for url in [
-            "file:///tmp/a",
-            "https://user:password@example.com",
-            "https://example.com?key=a",
-            "https://example.com#key",
-        ] {
-            assert_eq!(
-                validate_url(url).unwrap_err(),
-                ModelProviderError::InvalidRequest
-            );
-        }
-        assert!(validate_url("http://127.0.0.1:1234/v1").is_ok());
-    }
-}
+mod tests;

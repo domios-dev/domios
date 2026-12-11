@@ -68,7 +68,7 @@ pub async fn check(
         return Ok(cached);
     }
     FLIGHT
-        .run(generation, || async {
+        .run(generation, force, || async {
             match refresh(ui, state, bundles, force).await {
                 Ok(snapshot) => Ok(snapshot),
                 Err(error) => {

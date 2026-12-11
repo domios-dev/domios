@@ -59,64 +59,6 @@ function readJson(fetch:FetchPort, opts:FetchOpts, subject:string, parse:(body:s
   });
 }
 
-const CODE_ASSIST = "https://cloudcode-pa.googleapis.com/v1internal";
-const GEMINI_QUOTA = "Gemini quota";
-const modelId = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-function codeAssistRequest(method:string, body:unknown): FetchOpts {
-  return {
-    url:`${CODE_ASSIST}:${method}`, method:"POST", timeoutMs:15000, headers:{"Content-Type":"application/json"}, body:JSON.stringify(body),
-    credential:{id:"geminiOauth", headers:{Authorization:"Bearer {accessToken}"}},
-  };
-}
-
-/** One row per model at its lowest remaining fraction; a bucket without a model or fraction is skipped, as Gemini CLI skips it. */
-function codeAssistLimits(body:string): QuotaLimit[] | null {
-  const buckets = (JSON.parse(body) as {buckets?:unknown}).buckets;
-  if (!Array.isArray(buckets) || buckets.length > 128) return null;
-  const lowest = new Map<string,{fraction:number; resetTime:unknown}>();
-  for (const bucket of buckets as {modelId?:unknown; remainingFraction?:unknown; resetTime?:unknown}[]) {
-    if (bucket?.modelId == null || bucket.remainingFraction == null) continue;
-    const fraction = bucket.remainingFraction;
-    if (typeof bucket.modelId !== "string" || !modelId.test(bucket.modelId) || typeof fraction !== "number" || !(fraction >= 0 && fraction <= 1)) return null;
-    const known = lowest.get(bucket.modelId);
-    if (!known || fraction < known.fraction) lowest.set(bucket.modelId, {fraction, resetTime:bucket.resetTime});
-  }
-  return [...lowest].map(([label, {fraction, resetTime}]) => {
-    const resets = typeof resetTime === "string" ? Date.parse(resetTime) : NaN;
-    return {label, used_percent:Math.round((1 - fraction) * 1000) / 10, resets_at:Number.isFinite(resets) ? resets : null};
-  }).sort((a, b) => b.used_percent - a.used_percent || a.label.localeCompare(b.label));
-}
-
-function noGoogleQuotaReason(mode:string | undefined): string {
-  if (mode === "gemini-api-key") return "Gemini API-key quota has no public endpoint; check usage in Google AI Studio";
-  if (mode === "vertex-ai") return "Vertex AI quota is not readable here; check usage in the Google Cloud console";
-  if (mode === undefined) return "Gemini has no readable sign-in yet, so no quota can be read";
-  return "This Gemini sign-in mode reports no quota";
-}
-
-/** Only a tab signed in with Google spends this quota, so a leftover login never answers for another sign-in mode. */
-function geminiCodeAssistQuota({fetch, credentialPublic}:LimitsPorts, nowMs:number): ProfileLimitsReply {
-  return credentialPublic<ProfileLimitsReply>("geminiSettings", settings => {
-    if (settings?.selectedType !== "oauth-personal") return {error:noGoogleQuotaReason(settings?.selectedType)};
-    return credentialPublic<ProfileLimitsReply>("geminiOauth", login => {
-      if (!login) return {error:"Gemini's Google sign-in is not in a file Domios can read, so no quota can be read"};
-      if (!(Number(login.expiresAt) > nowMs)) return {error:"Gemini's sign-in token has expired; quota reads again once Gemini renews it"};
-      const metadata = {ideType:"IDE_UNSPECIFIED", platform:"PLATFORM_UNSPECIFIED", pluginType:"GEMINI"};
-      return readJson(fetch, codeAssistRequest("loadCodeAssist", {metadata}), GEMINI_QUOTA, body => {
-        const project = (JSON.parse(body) as {cloudaicompanionProject?:unknown}).cloudaicompanionProject;
-        if (typeof project !== "string" || !project) return {error:"This Google account uses its own GOOGLE_CLOUD_PROJECT, which Domios cannot read, so no quota can be read"};
-        return readJson(fetch, codeAssistRequest("retrieveUserQuota", {project}), GEMINI_QUOTA, quotaBody => {
-          const limits = codeAssistLimits(quotaBody);
-          if (!limits) return {error:`${GEMINI_QUOTA} response has an unexpected format`};
-          if (!limits.length) return {error:"Gemini reported no model quota for this account"};
-          return snapshot("subscription", {quota:{title:"Gemini model quota", limits}}, nowMs);
-        });
-      });
-    });
-  });
-}
-
 function isPlainObject(value:unknown): value is Record<string,unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -247,7 +189,6 @@ function statusLinePushQuota(): ProfileLimitsReply {
 
 /** Quota protocols this plugin implements, named by a profile's declared `reader`. */
 const quotaReaders:Readonly<Record<string,(ports:LimitsPorts, nowMs:number) => ProfileLimitsReply>> = {
-  "gemini-code-assist": geminiCodeAssistQuota,
   "statusline-quota": statusLinePushQuota,
 };
 

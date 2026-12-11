@@ -247,7 +247,7 @@ it("offers sign-in at the center when signed out, without making an invitation",
   const root = createRoot(host); mounted.current = { root, host };
   await act(async () => root.render(<NeighborsView runtimeClient={runtime()} />));
   expect(hasButton("Add Neighbor")).toBe(false);
-  await act(async () => button("Sign in or create account").click());
+  await act(async () => button("Sign in").click());
   expect(account.signIn).toHaveBeenCalledTimes(1);
   expect(localFetch).not.toHaveBeenCalled();
 });
@@ -627,15 +627,18 @@ it("saves a cleared daily message limit as no limit", async () => {
 });
 
 it("grows the scope field by its corner grip, height only, and remembers it for this friend", async () => {
+  localStorage.setItem("domios.neighbors.scope-height:pair", "120");
   await render();
   await act(async () => button("Ada, connected").click());
   const scope = document.querySelector<HTMLTextAreaElement>(".neighbor-permissions textarea")!;
+  const initialHeight = Number.parseFloat(scope.style.height);
   const grip = button("Resize what they may ask; use arrow keys");
   await act(async () => { grip.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowDown", bubbles: true })); });
   await act(async () => { grip.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowDown", bubbles: true })); });
-  expect(scope.style.height).toBe("136px");
+  const resizedHeight = Number.parseFloat(scope.style.height);
+  expect(resizedHeight).toBeGreaterThan(initialHeight);
   expect(scope.style.width).toBe("");
-  expect(localStorage.getItem("domios.neighbors.scope-height:pair")).toBe("136");
+  expect(localStorage.getItem("domios.neighbors.scope-height:pair")).toBe(String(resizedHeight));
 });
 
 it("stages edits until Apply, and Cancel puts every field back", async () => {

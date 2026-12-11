@@ -1,8 +1,11 @@
+pub mod history_page;
+pub mod inbound;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use codeterm_types::agent::chat_types::{ChatMsg, StructuredChat};
+use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg, StructuredChat};
 use parking_lot::RwLock;
 
 use crate::model_catalog::{self, RegisteredDefaults};
@@ -20,12 +23,15 @@ pub struct PresetInfo {
     pub description: Option<String>,
 }
 
-/// Live state of an open chatBackend session — currently just its model. `model: None` ⇒ the backend exposes no session model.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, ts_rs::TS)]
+/// Live state of an open chatBackend session: its active model and optional context occupancy/window.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, ts_rs::TS)]
 pub struct ChatSessionInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub context: Option<codeterm_types::agent::context::TurnContext>,
 }
 
 #[derive(Debug, serde::Deserialize, ts_rs::TS)]
@@ -33,6 +39,16 @@ pub struct ChatSessionInfo {
 pub struct ChatBackendCloseReceipt {
     pub session_id: String,
     pub process_exited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChatBackendCompactReceipt {
+    pub session_id: String,
+    pub compacted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary_tokens: Option<u64>,
 }
 
 /// One user entry plus everything the assistant produced in response to it, in
@@ -57,17 +73,30 @@ pub struct HostTurn {
 /// Refusal a backend that does not own host context returns from `send_turn`.
 pub const CONTEXT_OWNER_UNSUPPORTED: &str = "this chatBackend does not own host context";
 
+/// Leads the text of [`ChatBackendError::Busy`], which the host classifies across its `String` boundary.
+pub const CHAT_BACKEND_BUSY: &str = "chat_backend_busy:";
+
 #[derive(Debug)]
 pub enum ChatBackendError {
     /// The plugin's exported function threw, returned an error field, or the
     /// adapter could not coerce its output.
     Call(String),
+    /// The plugin runtime refused the call before entering it; nothing ran and the session lives on.
+    Busy(String),
+}
+
+impl ChatBackendError {
+    /// Whether `reason` is the text of a [`Self::Busy`] refusal.
+    pub fn is_busy_reason(reason: &str) -> bool {
+        reason.starts_with(CHAT_BACKEND_BUSY)
+    }
 }
 
 impl std::fmt::Display for ChatBackendError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Call(e) => write!(f, "chatBackend call failed: {e}"),
+            Self::Busy(e) => write!(f, "{CHAT_BACKEND_BUSY} {e}"),
         }
     }
 }
@@ -149,8 +178,70 @@ pub trait ChatBackendProvider: Send + Sync {
     /// Open a session for a tab (`ctx` = `{ tabId, config, systemPrompt?, preset?, model? }`); returns the plugin-chosen session id.
     fn open_session(&self, ctx: serde_json::Value) -> Result<String, ChatBackendError>;
 
+    fn supports_inbound_boundary(&self) -> bool {
+        false
+    }
+
+    fn inbound_boundary(
+        &self,
+        _session_id: &str,
+    ) -> Result<Option<inbound::InboundBoundary>, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
+    fn consume_inbound_boundary(
+        &self,
+        _session_id: &str,
+        _request: inbound::ConsumeInboundBoundary,
+    ) -> Result<inbound::InboundBoundaryReceipt, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
+    fn inbound_boundary_status(
+        &self,
+        _session_id: &str,
+        _boundary_id: &str,
+    ) -> Result<inbound::InboundBoundaryReceipt, ChatBackendError> {
+        Err(ChatBackendError::Call(
+            "inbound boundaries are unsupported".into(),
+        ))
+    }
+
     /// Deliver one user turn to the session.
     fn send_message(&self, session_id: &str, text: &str) -> Result<(), ChatBackendError>;
+
+    /// Deliver one user turn with optional structured attachments (`path` and
+    /// bounded base64 `data` for images). Backends that do not override this
+    /// fall back to [`send_message`](Self::send_message), whose `text` still
+    /// carries staged attachment paths.
+    fn send_message_with_attachments(
+        &self,
+        session_id: &str,
+        text: &str,
+        attachments: &[ChatAttachment],
+    ) -> Result<(), ChatBackendError> {
+        let _ = attachments;
+        self.send_message(session_id, text)
+    }
+
+    fn supports_compact(&self) -> bool {
+        false
+    }
+
+    fn compact_session(
+        &self,
+        session_id: &str,
+        instructions: Option<&str>,
+    ) -> Result<ChatBackendCompactReceipt, ChatBackendError> {
+        let _ = (session_id, instructions);
+        Err(ChatBackendError::Call(
+            "this chatBackend does not support manual context compaction".into(),
+        ))
+    }
 
     /// Who composes this backend's context. `Plugin` (default) ⇒ the backend
     /// owns its own history, which is today's behaviour for every provider.
@@ -172,12 +263,31 @@ pub trait ChatBackendProvider: Send + Sync {
         Err(ChatBackendError::Call(CONTEXT_OWNER_UNSUPPORTED.into()))
     }
 
+    /// Stop the session's in-flight turn. `Ok(false)` means the backend has no
+    /// cancel route or nothing was running; `Ok(true)` means the turn was cancelled.
+    fn cancel_turn(&self, session_id: &str) -> Result<bool, ChatBackendError> {
+        let _ = session_id;
+        Ok(false)
+    }
+
     /// Advance in-flight async work, called by the poll loop each tick before
     /// [`poll`](Self::poll) so an async chatBackend progresses on the real daemon.
     /// Optional no-op default; best-effort — a pump error must not kill the loop.
     fn pump(&self, session_id: &str) -> Result<(), ChatBackendError> {
         let _ = session_id;
         Ok(())
+    }
+
+    /// An open session or an in-flight call, whose host jobs a plugin replacement must leave running.
+    fn holds_live_work(&self) -> bool {
+        false
+    }
+
+    /// Signalled when the session has new work for [`pump`](Self::pump)/[`poll`](Self::poll):
+    /// a send, a stream chunk, or exec output. `None` leaves the poll loop on its timer.
+    fn session_wake(&self, session_id: &str) -> Option<std::sync::Arc<tokio::sync::Notify>> {
+        let _ = session_id;
+        None
     }
 
     /// Pull transcript after `cursor`: with a cursor, only the delta + next cursor;
@@ -187,6 +297,34 @@ pub trait ChatBackendProvider: Send + Sync {
         session_id: &str,
         cursor: Option<&str>,
     ) -> Result<StructuredChat, ChatBackendError>;
+
+    fn supports_history_page(&self) -> bool {
+        false
+    }
+
+    /// Rows older than `cursor` from the backend's own log; `None` starts below what `poll` holds.
+    fn history_page(
+        &self,
+        session_id: &str,
+        cursor: Option<&str>,
+        limit: usize,
+    ) -> Result<history_page::HistoryPage, ChatBackendError> {
+        let _ = (session_id, cursor, limit);
+        Err(ChatBackendError::Call(
+            "this chatBackend does not page older history".into(),
+        ))
+    }
+
+    fn supports_completed_usage(&self) -> bool {
+        false
+    }
+
+    fn completed_usage(
+        &self,
+        _session_id: &str,
+    ) -> Result<Vec<crate::token_usage::CompletedUsage>, ChatBackendError> {
+        Ok(Vec::new())
+    }
 
     /// Tear down a session. Best-effort; called on tab close.
     fn close_session(&self, session_id: &str) -> Result<(), ChatBackendError>;
@@ -203,6 +341,10 @@ pub trait ChatBackendProvider: Send + Sync {
         ))
     }
 
+    /// Release host-side session state after an unconfirmed close so owner tab
+    /// closure never leaks a session VM or invokes `closeSession` a second time.
+    fn retire_session(&self, _session_id: &str) {}
+
     /// Models this backend offers, for the tab's model picker.
     fn list_models(&self) -> Result<Vec<ModelInfo>, ChatBackendError>;
 
@@ -216,6 +358,16 @@ pub trait ChatBackendProvider: Send + Sync {
     fn session_info(&self, session_id: &str) -> Result<ChatSessionInfo, ChatBackendError> {
         let _ = session_id;
         Ok(ChatSessionInfo::default())
+    }
+
+    /// Grant a host-owned tab workspace cwd on this backend's sandbox (read always;
+    /// write only when the plugin holds the persisted `project_write` grant).
+    fn grant_tab_workspace(&self, _cwd: &std::path::Path) {}
+
+    /// How an open session on this backend switches models mid-session.
+    /// Default `Unsupported`; backends implementing `set_model` override this.
+    fn model_switch(&self) -> crate::provider::ModelSwitchMode {
+        crate::provider::ModelSwitchMode::Unsupported
     }
 
     /// Switch the model an open session uses next turn. Optional — a backend that can't switch returns an error (default).
@@ -247,6 +399,22 @@ pub trait ChatBackendProvider: Send + Sync {
         ))
     }
 
+    fn reports_group_usage(&self) -> bool {
+        false
+    }
+
+    fn model_groups(&self) -> Vec<crate::provider::ModelGroup> {
+        Vec::new()
+    }
+
+    fn attachment_capabilities(&self) -> crate::provider::AttachmentCapabilities {
+        crate::provider::AttachmentCapabilities::default()
+    }
+
+    fn model_group_usage(&self) -> Vec<crate::provider::ModelGroupUsage> {
+        Vec::new()
+    }
+
     /// Build the unified wire descriptor for this chat backend. Transport is
     /// always `ChatBackend`. Keep this pure/cheap: provider descriptors are
     /// requested from UI hot paths, while live chatBackend getters enter the
@@ -259,10 +427,14 @@ pub trait ChatBackendProvider: Send + Sync {
         } else {
             ProviderAvailability::Unknown
         };
+        let mut settings_schema = Vec::new();
+        if self.reports_group_usage() {
+            settings_schema.push(crate::provider::usage_store_tracking_section());
+        }
         ProviderDescriptor {
             accounts: None,
             general_agent_offer_when_absent: self.general_agent_offer_when_absent(),
-            attachments: Default::default(),
+            attachments: self.attachment_capabilities(),
             remote_task: self.remote_task_capability(),
             agent_runtime: runtime,
             cli_login: None,
@@ -279,11 +451,11 @@ pub trait ChatBackendProvider: Send + Sync {
             icon_color: self.icon_color().map(|s| s.to_string()),
             available_models: catalog.models,
             model_catalogue: self.model_catalogue_capability(),
-            model_groups: Vec::new(),
+            model_groups: self.model_groups(),
             default_model: catalog.default,
             reasoning_efforts: Vec::new(),
             default_reasoning_effort: None,
-            settings_schema: Vec::new(),
+            settings_schema,
             notifications_schema: Vec::new(),
             supports_lazy_skills: false,
             has_hooks: false,
@@ -293,9 +465,9 @@ pub trait ChatBackendProvider: Send + Sync {
             install_command: None,
             badge: None,
             update_command: None,
-            model_switch: crate::provider::ModelSwitchMode::Unsupported,
+            model_switch: self.model_switch(),
             fresh_context_command: None,
-            compact_command: None,
+            compact_command: self.supports_compact().then(|| "/compact".to_string()),
             integration_trust_grant: None,
             supports_stop: false,
             supports_subagent_visibility: false,

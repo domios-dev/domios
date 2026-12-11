@@ -125,7 +125,7 @@ fn durable_media_observation_cannot_consume_or_close_an_admitted_effect_receipt(
         }
     }
     let mut release = ReleaseOnDrop(Some(release));
-    let job = host_exec::start_json_job("lookup-effects-receipt", move || {
+    let job = host_exec::start_json_job("lookup-effects-receipt", None, move || {
         started.send(()).unwrap();
         held.recv().unwrap();
         json!({"job":"already-admitted","state":"queued"}).to_string()
@@ -139,6 +139,12 @@ module.exports = {
     close(job, op) {
         return host.io.run((function* () {
             var reply = yield* attempt({op:op,job:job});
+            return reply && reply.error === "effect job unavailable during observation";
+        })());
+    },
+    write(id, data) {
+        return host.io.run((function* () {
+            var reply = yield* attempt({op:"execWrite",id:id,data:data});
             return reply && reply.error === "effect job unavailable during observation";
         })());
     },
@@ -159,6 +165,15 @@ module.exports = {
                 "{op} must refuse observation before mutating a receipt"
             );
         }
+        assert!(
+            call_json::<bool>(
+                &vm,
+                "write",
+                &[json!(job), json!("opaque-observation-secret")]
+            )
+            .unwrap(),
+            "execWrite must refuse observation before mutating a receipt"
+        );
         let refused: serde_json::Value = call_json(&vm, "poll", &[json!(job)]).unwrap();
         assert_eq!(
             refused["error"],

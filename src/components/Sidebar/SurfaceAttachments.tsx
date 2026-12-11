@@ -9,34 +9,63 @@ import type { AttachmentToggle } from "./TabItem";
 const ICON_SELECTOR = '[data-testid="tab-tab-icon"]';
 const ID_SEPARATOR = "\u0000";
 
+export interface ExtraSurfaceAttachment {
+  id: string;
+  node: ReactNode;
+}
+
 interface SurfaceOwnerBlockProps {
   ownerId: string;
   attachments: readonly Tab[];
+  extraAttachments?: readonly ExtraSurfaceAttachment[];
   compact: boolean;
   renderOwner: (toggle: AttachmentToggle | null) => ReactNode;
   renderAttachment: (tab: Tab, index: number) => ReactNode;
   wrapAttachments?: (rows: ReactNode) => ReactNode;
+  wrapExtraAttachments?: (rows: ReactNode) => ReactNode;
 }
 
+const EMPTY_EXTRA_ATTACHMENTS: readonly ExtraSurfaceAttachment[] = [];
+
 /** An owner row with its surfaces tucked under it, joined by a tether rather than a tree connector. */
-export function SurfaceOwnerBlock({ ownerId, attachments, compact, renderOwner, renderAttachment, wrapAttachments = (rows) => rows }: SurfaceOwnerBlockProps) {
-  if (attachments.length === 0) return <>{renderOwner(null)}</>;
+export function SurfaceOwnerBlock({
+  ownerId,
+  attachments,
+  extraAttachments = EMPTY_EXTRA_ATTACHMENTS,
+  compact,
+  renderOwner,
+  renderAttachment,
+  wrapAttachments = (rows) => rows,
+  wrapExtraAttachments = (rows) => rows,
+}: SurfaceOwnerBlockProps) {
+  if (attachments.length === 0 && extraAttachments.length === 0) return <>{renderOwner(null)}</>;
   const model = attachmentBlockModel(attachments, false, compact);
+  const hasRows = model.rows.length > 0 || extraAttachments.length > 0;
+  const tethered = !compact && hasRows;
+  const attachmentIds = [
+    ...model.rows.map((tab) => tab.id),
+    ...extraAttachments.map((item) => item.id),
+  ];
   return (
     <div className="sidebar-surface-owner" data-testid="surface-owner-block" data-owner-id={ownerId}>
       <div className="sidebar-surface-owner-row" data-tether-owner="">
         {renderOwner(null)}
       </div>
-      {model.rows.length > 0 && (
+      {hasRows && (
         <div className="sidebar-surface-attachments" data-testid="surface-attachments">
-          {wrapAttachments(model.rows.map((tab, index) => (
+          {model.rows.length > 0 && wrapAttachments(model.rows.map((tab, index) => (
             <div key={tab.id} className="sidebar-surface-attachment" data-tether-attachment={tab.id}>
               {renderAttachment(tab, index)}
             </div>
           )))}
+          {extraAttachments.length > 0 && wrapExtraAttachments(extraAttachments.map((item) => (
+            <div key={item.id} className="sidebar-surface-attachment" data-tether-attachment={item.id}>
+              {item.node}
+            </div>
+          )))}
         </div>
       )}
-      {model.tethered && <SurfaceTether attachmentIds={model.rows.map((tab) => tab.id)} />}
+      {tethered && <SurfaceTether attachmentIds={attachmentIds} />}
     </div>
   );
 }

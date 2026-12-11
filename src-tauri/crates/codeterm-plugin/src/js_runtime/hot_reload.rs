@@ -18,7 +18,7 @@ mod blueprint_step_tests;
 mod fs_events;
 mod install;
 mod registration;
-pub use install::with_quiesced_install;
+pub use install::{has_watcher, with_quiesced_install};
 
 #[derive(Clone)]
 struct Tracked {
@@ -50,6 +50,7 @@ pub struct CapabilityRegistries {
     pub event_source: Arc<crate::event_source::EventSourceRegistry>,
     pub glance: crate::glance::GlanceRegistryHandle,
     pub bubble: crate::bubble::BubbleRegistryHandle,
+    pub titlebar_tray: crate::titlebar_tray::TitlebarTrayRegistryHandle,
     pub view: crate::view_host::ViewRegistryHandle,
     pub chatbackend: crate::chatbackend_provider::ChatBackendRegistryHandle,
     pub chat_preprocessor: crate::chatpreprocessor::ChatPreprocessorRegistryHandle,
@@ -58,12 +59,20 @@ pub struct CapabilityRegistries {
     pub local_recording: crate::local_recording::LocalRecordingRegistryHandle,
     pub tab_menu: crate::tab_menu::TabMenuRegistryHandle,
     pub surfaces: crate::surfaces::SurfaceRegistryHandle,
+    pub bundled_apps: crate::bundled_apps::BundledAppRegistryHandle,
+    pub specializations: crate::specializations::SpecializationRegistryHandle,
+    pub plugin_input: crate::plugin_input::PluginInputRegistryHandle,
     pub secret: Option<Arc<dyn SecretBackendRegistrar>>,
 }
 
 impl CapabilityRegistries {
     pub fn register_plugin(&self, manifest: &PluginManifest, vm: &Arc<super::PluginVm>) {
-        self.register_plugin_with_core(manifest, vm, false);
+        self.register_plugin_with_trust(
+            manifest,
+            vm,
+            false,
+            crate::plugin_input::PluginInputTrust::Untrusted,
+        );
     }
 
     pub fn register_plugin_with_core(
@@ -71,6 +80,21 @@ impl CapabilityRegistries {
         manifest: &PluginManifest,
         vm: &Arc<super::PluginVm>,
         core: bool,
+    ) {
+        let input_trust = if core {
+            crate::plugin_input::PluginInputTrust::Core
+        } else {
+            crate::plugin_input::PluginInputTrust::Untrusted
+        };
+        self.register_plugin_with_trust(manifest, vm, core, input_trust);
+    }
+
+    pub fn register_plugin_with_trust(
+        &self,
+        manifest: &PluginManifest,
+        vm: &Arc<super::PluginVm>,
+        core: bool,
+        input_trust: crate::plugin_input::PluginInputTrust,
     ) {
         let id = &manifest.id;
         if crate::plugin_id::validate(id).is_err() || id != vm.plugin_id() {
@@ -145,11 +169,16 @@ impl CapabilityRegistries {
         if caps.decision_model.enabled {
             self.decision_model.register(
                 id.clone(),
-                Arc::new(super::JsDecisionModel::new(
-                    vm.clone(),
-                    id.clone(),
-                    caps.decision_model.token_mode,
-                )),
+                Arc::new(
+                    super::JsDecisionModel::new(
+                        vm.clone(),
+                        id.clone(),
+                        caps.decision_model.token_mode,
+                    )
+                    .with_runtime_start_verb(
+                        super::decision_model::declares_runtime_start_verb(&manifest.agent_verbs),
+                    ),
+                ),
             );
         }
         if caps.secret_backend.enabled() {
@@ -171,6 +200,15 @@ impl CapabilityRegistries {
             self.bubble.register(
                 id.clone(),
                 Arc::new(super::JsBubbleProvider::new(vm.clone(), id.clone())),
+            );
+        }
+        if caps.titlebar_tray.enabled() {
+            self.titlebar_tray.register(
+                id.clone(),
+                Arc::new(super::JsTitlebarTrayProvider::from_manifest(
+                    vm.clone(),
+                    manifest,
+                )),
             );
         }
         if caps.view
@@ -195,10 +233,14 @@ impl CapabilityRegistries {
         if caps.chat_backend.enabled()
             && (caps.agent_runtime.is_none() || caps.remote_task.is_some())
         {
-            self.chatbackend.register(
-                id.clone(),
-                Arc::new(super::JsChatBackend::from_manifest(vm.clone(), manifest)),
-            );
+            let backend = super::JsChatBackend::from_manifest(vm.clone(), manifest);
+            // Remote-task sessions read plugin-level state their discovery calls write.
+            let backend = if caps.remote_task.is_none() {
+                backend.with_session_vms()
+            } else {
+                backend
+            };
+            self.chatbackend.register(id.clone(), Arc::new(backend));
         }
         if caps.chat_preprocessor.enabled() {
             let mut preprocessor = super::JsChatPreprocessor::new(vm.clone(), id.clone());
@@ -234,6 +276,31 @@ impl CapabilityRegistries {
         if !renderable.is_empty() {
             self.surfaces.register(id.clone(), Arc::new(renderable));
         }
+        if !manifest.resolved_apps.is_empty() {
+            let mut apps = manifest.resolved_apps.clone();
+            for app in &mut apps {
+                app.official_channel =
+                    input_trust == crate::plugin_input::PluginInputTrust::Official;
+            }
+            self.bundled_apps.register(id.clone(), Arc::new(apps));
+        }
+        crate::specializations::register_plugin_specializations(
+            &self.specializations,
+            &id,
+            &manifest.resolved_specializations,
+            vm.agent_commands_allowed(),
+        );
+        self.plugin_input.register(
+            id.clone(),
+            Arc::new(super::JsPluginInputHandler::new(
+                vm.clone(),
+                id.clone(),
+                manifest.display_name.clone(),
+                input_trust,
+                vm.declared_secrets_granted(),
+                caps.input_slots.clone(),
+            )),
+        );
         if vm.agent_commands_allowed() {
             self.agent_command.register(
                 id.clone(),
@@ -245,43 +312,8 @@ impl CapabilityRegistries {
             );
         }
         if caps.transcriber || caps.chat_preprocessor.enabled() {
-            warn_stage_conflicts(&self.transcribe, &self.chat_preprocessor);
+            self.warn_stage_conflicts();
         }
-    }
-
-    pub fn deregister_plugin(&self, id: &str) {
-        self.deregister_common(id);
-        self.chatbackend.unregister(id);
-    }
-
-    /// The reload variant: the plugin is re-registered on the next line, and its
-    /// models resolve asynchronously afterwards, so the catalog must be swapped
-    /// rather than emptied and refilled.
-    fn deregister_plugin_keeping_models(&self, id: &str) {
-        self.deregister_common(id);
-        self.chatbackend.unregister_for_reload(id);
-    }
-
-    fn deregister_common(&self, id: &str) {
-        super::host_transfer::deactivate(id);
-        crate::media_delivery::revoke_plugin(id);
-        self.decision_model.unregister(id);
-        self.transcribe.unregister(id);
-        self.converter.unregister(id);
-        self.graph_nodes.unregister(id);
-        self.event_source.unregister(id);
-        if let Some(reg) = &self.secret {
-            reg.unregister_secret_backend(id);
-        }
-        self.glance.unregister(id);
-        self.bubble.unregister(id);
-        self.view.unregister(id);
-        self.chat_preprocessor.unregister(id);
-        self.agent_command.unregister(id);
-        self.webhook_receiver.unregister(id);
-        self.local_recording.unregister(id);
-        self.tab_menu.unregister(id);
-        self.surfaces.unregister(id);
     }
 }
 
@@ -411,6 +443,17 @@ impl HotReloadRegistry {
             .and_then(std::sync::Weak::upgrade)
         {
             service.local_recording_plugin_registered(id);
+        }
+    }
+
+    pub(super) fn notify_bundled_apps_changed(&self, id: &str, removed: bool) {
+        if let Some(service) = self
+            .service
+            .lock()
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+        {
+            service.plugin_bundled_apps_changed(id, removed);
         }
     }
 
@@ -621,6 +664,11 @@ impl HotReloadRegistry {
             None => log::warn!("[plugin-watcher] {} {stage}: {error}", path.display()),
         }
         let kept_previous = registered.is_some();
+        if let Some(id) = registered.as_deref() {
+            if self.caps.suspend_invalid_channel_apps(id) {
+                self.notify_bundled_apps_changed(id, false);
+            }
+        }
         let id = registered.unwrap_or_else(|| error_id_for(path));
         let at_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -661,6 +709,13 @@ impl HotReloadRegistry {
         let svc = self.service.lock().clone().and_then(|w| w.upgrade());
         if let Some(svc) = svc {
             svc.contributions_changed(crate::tab_menu::TAB_MENU_CONTRIBUTION_KIND);
+        }
+    }
+
+    fn emit_titlebar_tray_changed(&self) {
+        let svc = self.service.lock().clone().and_then(|w| w.upgrade());
+        if let Some(svc) = svc {
+            svc.contributions_changed(crate::titlebar_tray::TITLEBAR_TRAY_CONTRIBUTION_KIND);
         }
     }
 
@@ -772,11 +827,15 @@ impl HotReloadRegistry {
                 ));
             }
         }
-        let state = self.state.lock();
-        for id in ids {
-            if !state.contains_key(id) {
-                return Err(format!("Plugin {id} was installed on disk but failed live registration; inspect plugin diagnostics"));
+        let missing = {
+            let state = self.state.lock();
+            ids.iter().find(|id| !state.contains_key(*id)).cloned()
+        };
+        if let Some(id) = missing {
+            if self.caps.suspend_invalid_channel_apps(&id) {
+                self.notify_bundled_apps_changed(&id, false);
             }
+            return Err(format!("Plugin {id} was installed on disk but failed live registration; inspect plugin diagnostics"));
         }
         Ok(())
     }
@@ -814,25 +873,37 @@ impl HotReloadRegistry {
         };
         let mut provider_changed = false;
         let mut tab_menu_changed = false;
+        let mut titlebar_tray_changed = false;
         let mut agent_commands_changed = false;
+        let mut removed_bundled_app_plugins: Vec<String> = Vec::new();
         let event_sources_changed = !removed.is_empty();
         for id in removed {
             self.vms.lock().remove(&id);
             provider_changed |= self.registrar.unregister_provider(&id);
             provider_changed |= self.caps.chatbackend.contains(&id);
             tab_menu_changed |= self.caps.tab_menu.contains(&id);
+            titlebar_tray_changed |= self.caps.titlebar_tray.contains(&id);
             agent_commands_changed |= self.caps.agent_command.contains(&id);
+            if self.caps.bundled_apps.contains(&id) {
+                removed_bundled_app_plugins.push(id.clone());
+            }
             self.caps.deregister_plugin(&id);
             self.pending_reload.lock().remove(&id);
             self.activated_startup.lock().remove(&id);
             self.load_errors.lock().remove(&id);
             log::info!("[plugin-watcher] unregistered {id} (folder removed)");
         }
+        for plugin_id in removed_bundled_app_plugins {
+            self.notify_bundled_apps_changed(&plugin_id, true);
+        }
         if provider_changed {
             self.emit_agent_provider_changed();
         }
         if tab_menu_changed {
             self.emit_tab_menu_changed();
+        }
+        if titlebar_tray_changed {
+            self.emit_titlebar_tray_changed();
         }
         if agent_commands_changed {
             self.emit_agent_commands_changed();
@@ -1079,33 +1150,6 @@ fn grants_mtime_for(manifest_path: &std::path::Path) -> SystemTime {
         .parent()
         .map(|dir| mtime_or_epoch(&super::grants::grants_path(dir)))
         .unwrap_or(SystemTime::UNIX_EPOCH)
-}
-
-fn warn_stage_conflicts(
-    transcribers: &crate::transcribe::TranscribeRegistry,
-    preprocessors: &dyn crate::chatpreprocessor::ChatPreprocessorPort,
-) {
-    let voice = transcribers.ids();
-    let text = preprocessors.active_preprocessors();
-    if voice.len() > 1 {
-        log::warn!(
-            "[chatpipeline] voice slot grabbed by >1 stage ({}); they would run twice — uninstall one",
-            voice.join(", ")
-        );
-    }
-    let mut scopes: BTreeMap<Option<String>, Vec<String>> = BTreeMap::new();
-    for stage in text {
-        scopes
-            .entry(stage.provider_scope().map(str::to_owned))
-            .or_default()
-            .push(stage.id().to_string());
-    }
-    for ids in scopes.into_values().filter(|ids| ids.len() > 1) {
-        log::warn!(
-            "[chatpipeline] text slot grabbed by >1 stage ({}); they would run twice — uninstall one",
-            ids.join(", ")
-        );
-    }
 }
 
 #[cfg(test)]

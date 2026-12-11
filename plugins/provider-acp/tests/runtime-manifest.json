@@ -8,6 +8,19 @@
       "binary": "acp-agent",
       "args": []
     },
+    "storeEnvironment": [
+      { "variable": "XDG_DATA_HOME", "role": "data", "kind": "directory" },
+      { "variable": "XDG_CONFIG_HOME", "role": "config", "kind": "directory" },
+      { "variable": "XDG_STATE_HOME", "role": "data", "kind": "directory" },
+      { "variable": "CLAUDE_CONFIG_DIR", "role": "config", "kind": "directory" },
+      { "variable": "CODEX_HOME", "role": "data", "kind": "directory" },
+      { "variable": "CODEX_SQLITE_HOME", "role": "data", "kind": "directory" },
+      { "variable": "OPENCODE_DB", "role": "data", "kind": "file" },
+      { "variable": "OPENCODE_CONFIG_DIR", "role": "config", "kind": "directory" },
+      { "variable": "OPENCODE_CONFIG", "role": "config", "kind": "file" },
+      { "variable": "GEMINI_CLI_HOME", "role": "data", "kind": "directory" },
+      { "variable": "COPILOT_HOME", "role": "data", "kind": "directory" }
+    ],
     "launchProfiles": {
       "antigravity": {
         "binary": "agy",
@@ -18,6 +31,11 @@
         "limitsSource": {
           "kind": "quota",
           "reader": "statusline-quota"
+        },
+        "limitMessage": {
+          "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
+          "suffix": ".",
+          "reset": "duration"
         }
       },
       "deepseek-harness": {
@@ -136,13 +154,6 @@
           "kind": "account",
           "provider": "codex"
         }
-      },
-      "gemini": {
-        "fullAccessMode": "yolo",
-        "limitsSource": {
-          "kind": "quota",
-          "reader": "gemini-code-assist"
-        }
       }
     },
     "requestMethods": {
@@ -173,6 +184,7 @@
         "session/cancel"
       ],
       "control": [
+        "session/prompt",
         "initialize",
         "authenticate",
         "session/set_mode",
@@ -284,6 +296,7 @@
     "resume-refused-with-mcp.json",
     "session-models-only.json",
     "prompt-images.json",
+    "prompt-images-path-link.json",
     "prompt-images-refused.json",
     "prompt-images-undeclared.json",
     "prompt-image-bytes-missing.json",

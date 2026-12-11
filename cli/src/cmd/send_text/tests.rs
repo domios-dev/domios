@@ -577,3 +577,17 @@ fn retained_send_failure_warns_that_the_original_can_still_write() {
         "{msg}"
     );
 }
+
+#[test]
+fn compact_control_success_receipt_is_classified_as_sent() {
+    let receipt = serde_json::json!({
+        "ok": true,
+        "delivery": "sent",
+        "action": "compact",
+        "status": "requested"
+    });
+    assert_eq!(
+        analyze_send_text_response(&receipt),
+        SendTextOutcome::Success("OK (sent)".into())
+    );
+}

@@ -8,11 +8,15 @@ use mockito::{Matcher, Mock, Server};
 use serde_json::Value;
 
 use super::super::{BindingTarget, CursorStart};
+use super::training_log::RoutingInput;
 use super::*;
 use crate::{
     multiplexer::state::MultiplexerState,
     service::test_fixture::{RecordedAgentDeliveries, ServiceFixture},
 };
+
+mod explicit_send_tests;
+mod wake_tests;
 
 struct LocalAdapter {
     address: Option<String>,
@@ -61,7 +65,7 @@ impl DecisionModel for LocalAdapter {
     }
 
     fn decide(&self, _: &DecisionRequest, _: Instant) -> Result<DecisionAnswer, DecisionError> {
-        panic!("Local routing must bypass the Scout adapter")
+        panic!("Local routing must bypass the classification adapter")
     }
 }
 
@@ -116,7 +120,7 @@ fn mock_decision(server: &mut Server, body: &str) -> Mock {
             "model": "first-chat", "temperature": 0.0, "max_tokens": 384,
             "response_format": {"type": "json_schema", "json_schema": {
                 "strict": true,
-                "schema": {"required": ["rationale", "action", "targetTabId", "message"]}
+                "schema": {"required": ["rationale", "action", "targetTabId", "message", "sourceRange"]}
             }}
         })))
         .with_status(200)
@@ -141,7 +145,7 @@ fn discovers_active_http_supporter_and_filters_embedding_models() {
         Some("http://localhost:11434/v1".into()),
         true,
     );
-    register(svc, "preferred", Some(server.url()), false);
+    register(svc, "preferred", Some(server.url()), true);
     register(svc, "non-http", Some("unix:/tmp/supporter".into()), true);
     let config = svc.ext::<crate::config::ConfigState>();
     {
@@ -204,7 +208,7 @@ fn normalizes_blank_send_to_ignore_and_acknowledges_in_one_call() {
     let (fixture, owner, target) = fixture();
     let svc = &fixture.service;
     let writes = fixture.bind_recorded_agent_recipient(&target, "target-session", "target-nonce");
-    let store = attach(svc, &owner, &server, TranscriptTrigger::ScoutThenConcierge);
+    let store = attach(svc, &owner, &server, TranscriptTrigger::DirectBatch);
     append(&store, &owner, 100, "Thinking aloud");
     let endpoint = mock_decision(
         &mut server,
@@ -504,4 +508,274 @@ fn local_context_stops_at_pause_boundary_and_stale_age() {
     assert_eq!(context.len(), 1);
     assert_eq!(context[0]["seq"], 3);
     assert_eq!(context[0]["dtMs"], -5_000);
+}
+
+struct BlockingOfflineAdapter {
+    address: String,
+    gate: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl DecisionModel for BlockingOfflineAdapter {
+    fn id(&self) -> &str {
+        "offline-local"
+    }
+
+    fn token_mode(&self) -> TokenMode {
+        TokenMode::None
+    }
+
+    fn metadata(&self) -> DecisionMetadata {
+        DecisionMetadata {
+            server_address: Some(self.address.clone()),
+            ..Default::default()
+        }
+    }
+
+    fn primitives(&self) -> DecisionPrimitives {
+        DecisionPrimitives::default()
+    }
+
+    fn cached_models(&self) -> Vec<DecisionModelInfo> {
+        Vec::new()
+    }
+
+    fn models(&self) -> Vec<DecisionModelInfo> {
+        if let Some(rx) = self.gate.lock().unwrap().take() {
+            let _ = rx.recv();
+        }
+        Vec::new()
+    }
+
+    fn decide(&self, _: &DecisionRequest, _: Instant) -> Result<DecisionAnswer, DecisionError> {
+        Err(DecisionError::Deadline)
+    }
+}
+
+#[test]
+fn offline_local_adapter_does_not_block_reads_or_hijack_default_router() {
+    let (fixture, owner, _) = fixture();
+    let svc = &fixture.service;
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    svc.supporter_models.register(
+        "offline-local",
+        Arc::new(BlockingOfflineAdapter {
+            address: "http://127.0.0.1:1234/v1".into(),
+            gate: std::sync::Mutex::new(Some(release_rx)),
+        }),
+    );
+
+    // Status and setup must return immediately without waiting on the blocked probe.
+    let status = svc.live_transcript_status(&owner).unwrap();
+    assert!(status.router.is_none());
+    let setup = svc.live_transcript_setup();
+    assert!(setup["router"].is_null());
+
+    // Explicit local selection still honors the configured local provider even before models warm.
+    svc.ext::<crate::config::ConfigState>()
+        .lock()
+        .live_transcript
+        .provider = "local".into();
+    let explicit = svc.live_transcript_setup();
+    assert_eq!(explicit["router"]["provider"], "local");
+    assert_eq!(
+        explicit["router"]["providers"][0]["displayName"],
+        "Local (LM Studio)"
+    );
+
+    drop(release_tx);
+}
+
+#[test]
+fn wait_retains_pending_thought_until_new_speech_and_explicit_send_marks_exact_range() {
+    let mut server = Server::new();
+    let (fixture, owner, target) = fixture();
+    let svc = &fixture.service;
+    let store = attach(svc, &owner, &server, TranscriptTrigger::DirectBatch);
+    append(&store, &owner, 1_000, "Pending addressed thought");
+    let wait = mock_decision(
+        &mut server,
+        &json!({
+            "rationale": "The request is unfinished.", "action": "wait",
+            "sourceRange": null, "targetTabId": null, "message": null,
+        })
+        .to_string(),
+    );
+    assert!(process(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 1,
+            to_seq: 1
+        }
+    )
+    .unwrap());
+    wait.assert();
+    wait.remove();
+    assert_eq!(store.cursor(&store.binding()).unwrap().acked_seq, 0);
+    assert_eq!(store.routing_state().unwrap().attempted_through, 1);
+    assert!(!process(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 1,
+            to_seq: 1
+        }
+    )
+    .unwrap());
+    assert!(store.forwards().unwrap().is_empty());
+    assert_eq!(summary(&store)["waitCount"], 1);
+    append(&store, &owner, 2_000, "Completion");
+    let send = mock_decision(
+        &mut server,
+        &json!({
+            "rationale": "The request is complete.", "action": "send",
+            "sourceRange": {"fromSeq": 1, "toSeq": 2}, "targetTabId": target,
+            "message": "Completed request",
+        })
+        .to_string(),
+    );
+    let writes = fixture.bind_recorded_agent_recipient(&target, "target-session", "target-nonce");
+    assert!(process(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 2,
+            to_seq: 2
+        }
+    )
+    .unwrap());
+    send.assert();
+    let forwards = store.forwards().unwrap();
+    assert_eq!(forwards.len(), 1);
+    assert_eq!(writes.texts.lock().len(), 1);
+    assert_eq!(
+        forwards[0].source_range,
+        TranscriptRange {
+            from_seq: 1,
+            to_seq: 2
+        }
+    );
+    assert_eq!(store.cursor(&store.binding()).unwrap().acked_seq, 2);
+    let sample = &summary(&store)["recentSamples"][0];
+    assert_eq!(sample["contextRows"][0]["seq"], 1);
+    assert_eq!(sample["contextRows"][0]["dtMs"], -1_000);
+    assert_eq!(sample["unreadRows"][0]["dtMs"], 0);
+    append(&store, &owner, 3_000, "New speech");
+    let next = RoutingInput::gather(
+        svc,
+        &store,
+        &owner,
+        TranscriptRange {
+            from_seq: 3,
+            to_seq: 3,
+        },
+        2,
+        &forwards,
+    )
+    .unwrap();
+    let next = serde_json::to_value(next).unwrap();
+    assert_eq!(next["contextRows"][0]["sentTo"], target);
+    assert_eq!(next["forwardedRanges"][0]["targetTabId"], target);
+    assert_eq!(next["forwardedRanges"][0]["fromSeq"], 1);
+    assert_eq!(next["forwardedRanges"][0]["toSeq"], 2);
+}
+
+#[test]
+fn selected_range_clamps_falls_back_and_rejects_already_sent_speech() {
+    let input: RoutingInput = serde_json::from_value(json!({
+        "ownerTab": {"id": "owner", "title": "Game", "recentContext": "Dwarf Fortress"},
+        "openTabs": [{"id": "owner", "title": "Game"}],
+        "contextRows": [{"seq": 1, "dtMs": -1000, "text": "Sent", "sentTo": "owner"},
+                        {"seq": 2, "dtMs": -500, "text": "Unsent"}],
+        "unreadRows": [{"seq": 3, "dtMs": 0, "text": "Finish"}],
+        "forwardedRanges": [{"fromSeq": 1, "toSeq": 1, "targetTabId": "owner", "targetTitle": "Game"}]
+    })).unwrap();
+    let fallback = TranscriptRange {
+        from_seq: 2,
+        to_seq: 3,
+    };
+    assert_eq!(
+        input.select_range(
+            Some(TranscriptRange {
+                from_seq: 2,
+                to_seq: 90
+            }),
+            fallback
+        ),
+        Some(fallback)
+    );
+    assert_eq!(
+        input.select_range(
+            Some(TranscriptRange {
+                from_seq: 9,
+                to_seq: 2
+            }),
+            fallback
+        ),
+        Some(fallback)
+    );
+    assert_eq!(input.select_range(None, fallback), Some(fallback));
+    assert_eq!(
+        input.select_range(
+            Some(TranscriptRange {
+                from_seq: 1,
+                to_seq: 3
+            }),
+            fallback
+        ),
+        None
+    );
+    let invalid: super::training_log::Decision = serde_json::from_str(r#"{"rationale":"opaque","action":"send","message":"payload","targetTabId":null,"sourceRange":{"fromSeq":"bad"}}"#).unwrap();
+    assert!(invalid.source_range.is_none());
+}
+
+fn mock_trigger_decision(server: &mut Server, body: &str) -> Mock {
+    server
+        .mock("POST", "/chat/completions")
+        .match_body(Matcher::PartialJson(json!({
+            "model": "first-chat", "temperature": 0.0, "max_tokens": 512,
+            "response_format": {"type": "json_schema", "json_schema": {
+                "strict": true,
+                "schema": {"required": ["rationale", "action", "targetTabId", "sourceRange", "message"]}
+            }}
+        })))
+        .with_status(200)
+        .with_header("content-type", "application/json")
+        .with_body(json!({"choices": [{"message": {"content": body}}]}).to_string())
+        .expect(1)
+        .create()
+}
+
+#[test]
+fn trigger_transcript_format_excludes_sent_rows_and_marks_unsent_context() {
+    let input: RoutingInput = serde_json::from_value(json!({
+        "ownerTab": {"id": "tab_owner", "title": "Main", "recentContext": "Active task"},
+        "openTabs": [
+            {"id": "tab_owner", "title": "Main"},
+            {"id": "tab_other", "title": "Other"}
+        ],
+        "contextRows": [
+            {"seq": 10, "dtMs": -4000, "text": "already-sent-token", "sentTo": "tab_owner"},
+            {"seq": 11, "dtMs": -2000, "text": "unsent-context-token"}
+        ],
+        "unreadRows": [
+            {"seq": 12, "dtMs": -1000, "text": "first-unread-token"},
+            {"seq": 13, "dtMs": 0, "text": "second-unread-token"}
+        ],
+        "forwardedRanges": [
+            {"fromSeq": 10, "toSeq": 10, "targetTabId": "tab_owner", "targetTitle": "Main"}
+        ]
+    }))
+    .unwrap();
+    let formatted = input.format_trigger_transcript();
+    assert!(formatted.contains("Main (id: tab_owner)"));
+    assert!(formatted.contains("Other=tab_other"));
+    assert!(formatted.contains("Active task"));
+    assert!(!formatted.contains("already-sent-token"));
+    assert!(formatted.contains("[11] (earlier unsent) unsent-context-token"));
+    assert!(formatted.contains("[12] first-unread-token"));
+    assert!(formatted.contains("[13] second-unread-token"));
 }

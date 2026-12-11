@@ -29,6 +29,7 @@ fn secret_is_only_in_launch_environment_and_never_in_argv_receipt_or_config() {
     let config = json!({"launchProfile":"deepseek-harness"});
     let receipt = InstallReceipt {
         profile_id: "deepseek-harness".into(),
+        operation_id: None,
         declaration_sha256: fingerprint(&profile).unwrap(),
         package: "@deepseek-ai/dsh@0.2.1-rc.5".into(),
         version: "0.2.1-rc.5".into(),
@@ -173,8 +174,11 @@ async fn unconfirmed_install_never_starts_download_or_package_manager() {
 #[test]
 fn binary_receipt_rechecks_executable_and_ignores_host_icon_projection() {
     let root = tempfile::tempdir().unwrap();
-    let binary = root.path().join("agent");
+    let tree = root.path().join("fixture/install-test/tree");
+    std::fs::create_dir_all(&tree).unwrap();
+    let binary = tree.join("agent");
     std::fs::write(&binary, b"fixture executable").unwrap();
+    std::fs::write(tree.join("resource"), b"fixture resource").unwrap();
     let mut profile: RuntimeLaunchProfile = serde_json::from_value(json!({
         "binary":"agent","args":[],"ownerConfigured":true,
         "install":{"distribution":"binary","package":"fixture@1.2.3","url":"https://example.test/agent","sha256":"a".repeat(64),"executable":"agent"}
@@ -185,7 +189,7 @@ fn binary_receipt_rechecks_executable_and_ignores_host_icon_projection() {
         &profile,
         "fixture@1.2.3".into(),
         "1.2.3".into(),
-        Some(format!("{:x}", Sha256::digest(b"fixture executable"))),
+        Some(archive::tree_hash(&tree).unwrap()),
         AgentRuntimeCommand {
             binary: binary.to_string_lossy().into_owned(),
             args: vec![],
@@ -199,6 +203,12 @@ fn binary_receipt_rechecks_executable_and_ignores_host_icon_projection() {
     assert!(read_receipt(root.path(), "fixture", &profile)
         .unwrap()
         .is_some());
+    std::fs::write(tree.join("resource"), b"tampered resource").unwrap();
+    assert!(read_receipt_readonly(root.path(), "fixture", &profile)
+        .unwrap()
+        .is_some());
+    assert!(read_receipt(root.path(), "fixture", &profile).is_err());
+    std::fs::write(tree.join("resource"), b"fixture resource").unwrap();
     std::fs::write(&binary, b"tampered executable").unwrap();
     assert!(read_receipt(root.path(), "fixture", &profile).is_err());
 }
@@ -293,6 +303,7 @@ fn a_receipt_written_by_an_earlier_build_starts_without_reinstall_and_is_rebound
     let command = installed_command(app.path());
     let earlier = InstallReceipt {
         profile_id: earlier_text("profileId"),
+        operation_id: None,
         declaration_sha256: earlier_text("receiptSha256"),
         package: earlier_text("package"),
         version: earlier_text("version"),

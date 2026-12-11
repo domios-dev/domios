@@ -134,11 +134,104 @@ fn plugin_subcommands_parse() {
         PluginAction::ReceiverTarget { id, set: None, clear: false } if id == "receiver"
     ));
 
-    // `validate` must resolve as the built-in verb, not the `<id> <verb>` passthrough.
+    // `validate`, `export`, and `import` must resolve as built-in verbs, not `<id> <verb>` passthrough.
     assert!(matches!(
         parse_plugin(&["validate", "./provider-demo"]),
         PluginAction::Validate { dir } if dir == "./provider-demo"
     ));
+
+    assert!(matches!(
+        parse_plugin(&["export", "my-plugin", "--out", "out.dompl"]),
+        PluginAction::Export { id, out: Some(path) } if id == "my-plugin" && path == "out.dompl"
+    ));
+
+    assert!(matches!(
+        parse_plugin(&["import", "./my-plugin.dompl"]),
+        PluginAction::Import { file, accept: false } if file == "./my-plugin.dompl"
+    ));
+
+    assert!(matches!(
+        parse_plugin(&["import", "./my-plugin.dompl", "--accept"]),
+        PluginAction::Import { file, accept: true } if file == "./my-plugin.dompl"
+    ));
+}
+
+fn parse_with_lifted_mesh(argv: &[&str]) -> Result<Cli, String> {
+    let mut cli = Cli::try_parse_from(argv).expect("plugin verb parses");
+    let Commands::Plugin { action } = &mut cli.command else {
+        panic!("expected plugin command");
+    };
+    action.lift_mesh_target(&mut cli.mesh)?;
+    Ok(cli)
+}
+
+#[test]
+fn plugin_verb_mesh_target_is_relayed_wherever_it_is_written() {
+    for argv in [
+        &[
+            "domios", "plugin", "opaque", "verb", "--json", "--mesh", "peer",
+        ][..],
+        &[
+            "domios",
+            "plugin",
+            "opaque",
+            "verb",
+            "--mesh=peer",
+            "--json",
+        ][..],
+        &[
+            "domios", "plugin", "opaque", "--mesh", "peer", "verb", "--json",
+        ][..],
+        &[
+            "domios", "--mesh", "peer", "plugin", "opaque", "verb", "--json",
+        ][..],
+    ] {
+        let cli = parse_with_lifted_mesh(argv).unwrap();
+
+        assert_eq!(cli.mesh.as_deref(), Some("peer"), "{argv:?}");
+        assert!(!crate::transport::should_dispatch_direct_local(
+            &cli.command,
+            cli.mesh.as_deref()
+        ));
+        assert!(crate::mesh_cli::is_socket_relayed(&cli.command));
+        let Commands::Plugin {
+            action: PluginAction::Pass(parts),
+        } = cli.command
+        else {
+            panic!("expected plugin verb");
+        };
+        assert_eq!(parts, ["opaque", "verb", "--json"], "{argv:?}");
+    }
+}
+
+#[test]
+fn plugin_verb_refuses_an_unusable_mesh_target() {
+    for argv in [
+        &["domios", "plugin", "opaque", "verb", "--mesh"][..],
+        &["domios", "plugin", "opaque", "verb", "--mesh="][..],
+        &["domios", "plugin", "opaque", "verb", "--mesh", "--json"][..],
+        &[
+            "domios", "--mesh", "one", "plugin", "opaque", "verb", "--mesh", "two",
+        ][..],
+    ] {
+        assert!(parse_with_lifted_mesh(argv).is_err(), "{argv:?}");
+    }
+}
+
+#[test]
+fn mesh_after_the_separator_stays_a_plugin_argument() {
+    let cli =
+        parse_with_lifted_mesh(&["domios", "plugin", "opaque", "verb", "--", "--mesh", "kept"])
+            .unwrap();
+
+    assert!(cli.mesh.is_none());
+    let Commands::Plugin {
+        action: PluginAction::Pass(parts),
+    } = cli.command
+    else {
+        panic!("expected plugin verb");
+    };
+    assert_eq!(parts, ["opaque", "verb", "--", "--mesh", "kept"]);
 }
 
 #[test]

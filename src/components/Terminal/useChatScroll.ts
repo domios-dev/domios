@@ -3,7 +3,6 @@ import {
   useCallback,
   useLayoutEffect,
   useRef,
-  useState,
   type MutableRefObject,
   type RefObject,
 } from "react";
@@ -26,12 +25,14 @@ import {
   type ChatContentAnchor,
 } from "./chatScrollAnchor";
 
-import { chatLayoutScrollTarget, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, shouldCaptureChatAnchor, shouldRevealNewerChatRows } from "./chatScrollDecisions";
+import { chatLayoutScrollTarget, chatScrollWriteTarget, chatUserScrollChanged, chatViewportLayoutChanged, shouldCaptureChatAnchor, shouldNotifyChatViewportChange,
+  shouldRevealNewerChatRows, type ChatViewportNotice } from "./chatScrollDecisions";
 import { chatOverflowAnchorFor } from "./chatAnchorAuthority";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { chatRevealIndex } from "./chatAnchorModel";
 import { useChatScrollGesture } from "./useChatScrollGesture";
 import { chatScrollBookmark, chatScrollRestoreTarget, initialChatScrollAnchor, type ChatScrollState } from "./chatScrollMemory";
+import { useHeldState } from "../../hooks/useHeldState";
 import { isChatScrollReady } from "./chatScrollReadiness";
 import { journalChatNewerRevealed, journalChatViewportMode, type ChatViewportCause } from "./chatViewportJournal";
 
@@ -117,12 +118,15 @@ export function useChatScroll({
   const prependSnapshotRef = useRef<PendingPrependSnapshot | null>(null);
   const prependVersionRef = useRef(prependVersion);
   prependVersionRef.current = prependVersion;
+  const messageCountRef = useRef(messageCount);
+  messageCountRef.current = messageCount;
   const lastViewportRef = useRef<ChatViewportGeometry>({
     scrollTop: initial.top, scrollHeight: 0, clientHeight: 0,
   });
   const contentAnchorRef = useRef<ChatContentAnchor | null>(initial.anchor);
   const visibleSnapshotRef = useRef<{ key: string; state: ChatScrollState | null }>({ key: sessionKey, state: persisted });
   const hookScrollTopRef = useRef<number | null>(null);
+  const notifiedViewportRef = useRef<ChatViewportNotice | null>(null);
   const observerRef = useRef<ResizeObserver | null>(null);
   const observedRef = useRef(new Set<Element>());
   const onModeChangeRef = useRef(onModeChange);
@@ -131,7 +135,8 @@ export function useChatScroll({
   newerRef.current = { count: newerCount, reveal: onNewerEdge, tabId: journalTabId };
   const suppressNewerRevealRef = useRef(false);
   const detachCauseRef = useRef<ChatViewportCause>("restore");
-  const [showScrollDown, setShowScrollDown] = useState(false);
+  // Pins, resizes and scrolls repeat the held value many times a switch.
+  const [showScrollDown, setShowScrollDown] = useHeldState(false);
   const gestureEndRef = useRef<() => void>(() => {});
   const gestureStartRef = useRef<() => void>(() => {});
   const gestureReachedBottomRef = useRef(false);
@@ -174,6 +179,11 @@ export function useChatScroll({
     setPersistedChatScrollState(sessionKeyRef.current, state);
   }, [active, loading]);
 
+  // A shown session reads its viewport on the first write again, whatever an earlier showing last reported.
+  useLayoutEffect(() => {
+    notifiedViewportRef.current = null;
+  }, [active, sessionKey]);
+
   useLayoutEffect(() => {
     if (!active) return;
     const snapshot = visibleSnapshotRef.current;
@@ -193,6 +203,9 @@ export function useChatScroll({
     if (el.scrollTop !== before) {
       hookScrollTopRef.current = el.scrollTop;
     }
+    const notice = { ...lastViewportRef.current, pinned: modeRef.current === "pinned" };
+    if (!shouldNotifyChatViewportChange(notifiedViewportRef.current, notice, el.scrollTop !== before)) return;
+    notifiedViewportRef.current = notice;
     onViewportChange?.();
   }, [onViewportChange, userScrollingRef]);
 
@@ -213,11 +226,13 @@ export function useChatScroll({
 
   const pinToBottom = useCallback(() => {
     const el = scrollRef.current;
-    if (!el || !active || !isChatScrollReady("pinned", loading, messageCount) || userScrollingRef.current) return;
+    if (!el || !active || !isChatScrollReady("pinned", loading, messageCountRef.current) || userScrollingRef.current) return;
+    const wasPinned = modeRef.current === "pinned";
     writeScrollTop(el, chatLayoutScrollTarget("pinned", el, null));
     setMode("pinned", el, "pin");
+    if (wasPinned && newerRef.current.count > 0) onModeChangeRef.current?.("pinned");
     setShowScrollDown(false);
-  }, [active, loading, messageCount, setMode, userScrollingRef, writeScrollTop]);
+  }, [active, loading, setMode, userScrollingRef, writeScrollTop]);
 
   const scrollToBottom = useCallback(() => {
     if (userScrollingRef.current) {
@@ -256,11 +271,13 @@ export function useChatScroll({
     const unhandledUserScroll = shouldCaptureChatAnchor(lastViewportRef.current, el, userScrollingRef.current);
     if (!anchor || unhandledUserScroll) {
       contentAnchorRef.current = captureChatContentAnchor(el);
+      updateScrollDown(el);
       return;
     }
     const target = chatScrollTopForAnchor(el, anchor);
     if (target == null) {
       contentAnchorRef.current = captureChatContentAnchor(el);
+      updateScrollDown(el);
       return;
     }
     writeScrollTop(el, chatLayoutScrollTarget("detached", el, target));
@@ -553,11 +570,12 @@ export function useChatScroll({
     }
     const el = scrollRef.current;
     if (el && active && !gesture.owned && newerCount > 0 && el.clientHeight > 0) updateScrollDown(el);
-  }, [active, gesture.owned, newerCount, updateScrollDown]);
+  }, [active, gesture.owned, loading, newerCount, updateScrollDown]);
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && el.clientHeight > 0 && messageCount > 0
+    // A hidden chat cannot follow; checking `active` first keeps its commits from forcing a layout.
+    if (el && active && el.clientHeight > 0 && messageCount > 0
       && chatViewportLayoutChanged(lastViewportRef.current, el)) handleContentLayout();
   });
 

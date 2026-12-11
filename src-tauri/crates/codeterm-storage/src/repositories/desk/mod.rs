@@ -2,7 +2,9 @@
 
 mod mutations;
 mod queries;
+mod reap_fence;
 mod records;
+mod startup_reservation;
 
 pub(crate) use mutations::remove_team;
 
@@ -11,11 +13,14 @@ mod tests;
 
 pub use records::{
     DeskAgentSessionIdentity, DeskLayoutNode, DeskLeafFields, DeskPrompt, DeskSnapshot, DeskState,
-    DeskTab, DeskTeam, DeskTeamLifecycle, DeskWorkspace, MAX_DESK_CATALOGUE, MAX_DESK_LAYOUT_DEPTH,
-    MAX_DESK_LAYOUT_NODES, MAX_DESK_LEAF_BYTES, MAX_DESK_PROMPT_BYTES, MAX_DESK_TABS,
-    MAX_DESK_TEAMS, MAX_DESK_WORKSPACES,
+    DeskTab, DeskTeam, DeskTeamLifecycle, DeskWorkspace, DeskWorkspaceApp, MAX_DESK_CATALOGUE,
+    MAX_DESK_LAYOUT_DEPTH, MAX_DESK_LAYOUT_NODES, MAX_DESK_LEAF_BYTES, MAX_DESK_PROMPT_BYTES,
+    MAX_DESK_TABS, MAX_DESK_TEAMS, MAX_DESK_WORKSPACES, MAX_DESK_WORKSPACE_APPS,
+    MAX_DESK_WORKSPACE_APP_JSON_BYTES, MAX_DESK_WORKSPACE_APP_STATE_BYTES,
 };
+pub use startup_reservation::{DeskStartupReservation, DeskStartupReservationState};
 
+use crate::error::StorageError;
 use crate::owner::Storage;
 use crate::repositories::workspaces::WorkspaceRecord;
 use crate::repositories::{Committed, Completion, Read, Revision};
@@ -196,6 +201,32 @@ impl DeskRepository {
         let cost = id.len();
         self.storage
             .submit_mutation(cost, move |cx| mutations::close_workspace(cx, &id, expect))
+    }
+
+    pub fn list_workspace_apps(&self) -> Completion<Read<Vec<DeskWorkspaceApp>>> {
+        self.storage
+            .submit_read(|cx| queries::list_workspace_apps(cx.conn))
+    }
+
+    pub fn upsert_workspace_app(&self, app: DeskWorkspaceApp) -> Completion<Committed<()>> {
+        let cost = match app.validate() {
+            Ok(cost) => cost,
+            Err(error) => return Completion::settled(Err(error)),
+        };
+        self.storage
+            .submit_mutation(cost, move |cx| mutations::upsert_workspace_app(cx, app))
+    }
+
+    pub fn delete_workspace_app(&self, app_id: String) -> Completion<Committed<()>> {
+        if app_id.is_empty() {
+            return Completion::settled(Err(StorageError::invalid(
+                "desk workspace app id",
+                "must not be empty",
+            )));
+        }
+        let cost = app_id.len();
+        self.storage
+            .submit_mutation(cost, move |cx| mutations::delete_workspace_app(cx, &app_id))
     }
 
     /// FIFO writer barrier for save_session and shutdown callers.

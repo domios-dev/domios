@@ -200,21 +200,18 @@ pub async fn publish_direct_endpoint(
     route: CloudRoute,
     id: &str,
 ) -> Result<(), ControllerError> {
-    let channel = match enrolled_channel(service, route.clone(), id).await {
-        Ok(channel) => channel,
-        Err(original @ ControllerError::Ingress(IngressError::TlsFailed)) => return Err(original),
-        Err(original) => {
-            let mesh = service
-                .try_ext::<crate::MeshStateHandle>()
-                .ok_or(ControllerError::Unavailable)?;
-            match codeterm_mesh::cloud_ingress::recover_expired_cloud(mesh, route.clone(), id).await
-            {
-                Ok(()) => enrolled_channel(service, route.clone(), id).await?,
-                Err(IngressError::Rejected) => return Err(original),
-                Err(error) => return Err(ControllerError::Ingress(error)),
-            }
-        }
-    };
+    let mesh = service
+        .try_ext::<crate::MeshStateHandle>()
+        .cloned()
+        .ok_or(ControllerError::Unavailable)?;
+    let (channel, _) = codeterm_mesh::cloud_ingress::connect_enrolled_or_recover(
+        mesh,
+        route.clone(),
+        id,
+        std::time::Duration::from_secs(30),
+    )
+    .await
+    .map_err(ControllerError::Ingress)?;
     channel
         .publish_endpoint(&route)
         .await

@@ -98,3 +98,40 @@ fn identical_model_and_identity_skip_write_even_with_an_existing_reader() {
     worker.join().unwrap();
     assert!(!result.expect("no-op must finish without acquiring mux.write"));
 }
+
+#[test]
+fn provider_fallback_after_confirmed_switch_records_mismatch_and_notice() {
+    let (mux, id) = fixture();
+    {
+        let mut state = mux.write();
+        let tab = state.get_tab_mut(&id).unwrap();
+        tab.agent_requested_model = Some("opus".into());
+        tab.agent_provider_resolved_model = Some("opus".into());
+        tab.agent_session_model = Some("opus".into());
+        tab.agent_session_model_identity = Some(SessionModelIdentity {
+            session_id: "own".into(),
+            session_binding_nonce: "nonce".into(),
+            launch_report: None,
+            model_switch_turn_confirmed: true,
+        });
+    }
+    let snapshot = ModelSnapshot::capture(mux.read().get_tab(&id).unwrap());
+    let (values, notice) = compute(&snapshot, "own", "sonnet", None, false, false);
+    assert!(notice.model_changed);
+    assert!(notice.state_changed);
+    assert!(notice.should_notify);
+    assert_eq!(values.model.as_deref(), Some("sonnet"));
+    let mismatch = values
+        .mismatch
+        .as_ref()
+        .expect("provider fallback after an explicit switch must not be silent");
+    assert_eq!(mismatch.requested_model, "opus");
+    assert_eq!(mismatch.actual_model, "sonnet");
+    assert_eq!(
+        values
+            .fallback
+            .as_ref()
+            .and_then(|fallback| fallback.actual_model.as_deref()),
+        Some("sonnet")
+    );
+}

@@ -28,6 +28,17 @@ export function templateTitle(summary: Pick<TemplateSummary, "title" | "name">):
   return summary.title?.trim() || humanizePackageName(summary.name);
 }
 
+/**
+ * What a team is for, in one line: the description's first sentence, cut before a colon that starts its details. The Team
+ * field, the gallery row and the gallery detail all read these same words.
+ */
+export function templatePurpose(description: string): string {
+  const text = description.trim();
+  const end = text.search(/[.!?:](\s|$)/);
+  if (end < 0) return text;
+  return text[end] === ":" ? text.slice(0, end) : text.slice(0, end + 1);
+}
+
 /** Effort ids read as words in sentence case: "medium" → "Medium". */
 export function effortLabel(effort: string): string {
   const text = effort.trim();

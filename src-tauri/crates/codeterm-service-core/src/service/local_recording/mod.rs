@@ -39,6 +39,9 @@ impl ServiceContext {
                     .local_recordings
                     .invalidate_generation(&invalidation.plugin_id, invalidation.generation);
                 service.cancel_local_recording_arrival_watch(&invalidation.plugin_id);
+                service
+                    .stop_receiver_status_watch(&invalidation.plugin_id, invalidation.generation);
+                service.notify_receiver_status_bubble_invalidated(&invalidation.plugin_id);
                 service.ui.emit_native(
                     "local-recording-capture-invalidated",
                     serde_json::to_value(&invalidation).unwrap_or_default(),
@@ -100,7 +103,11 @@ impl ServiceContext {
     ) -> Result<(), String> {
         match event {
             platform::SelectedInputEvent::Press { generation } => {
-                self.local_recording_signal(plugin_id, generation)
+                let result = self.local_recording_signal(plugin_id, generation);
+                if result.is_ok() {
+                    self.maybe_refresh_receiver_status_on_press(plugin_id);
+                }
+                result
             }
             platform::SelectedInputEvent::Unavailable { generation, reason } => {
                 let removed = matches!(reason, platform::InputUnavailable::Removed);
@@ -121,12 +128,10 @@ impl ServiceContext {
                 {
                     return Err("subscription_stale".into());
                 }
+                self.stop_receiver_status_watch(plugin_id, generation);
                 log::debug!("[local-recording] selected input unavailable: {reason:?}");
                 let status = self.local_recording_status(plugin_id)?;
-                self.ui.emit(
-                    "local-recording-status",
-                    serde_json::to_value(&status).unwrap_or_default(),
-                );
+                self.emit_local_recording_status_event(&status);
                 if removed
                     && status.granted
                     && status.enabled
@@ -158,6 +163,53 @@ impl ServiceContext {
             || status.generation != generation
         {
             return Err("subscription_stale".into());
+        }
+        if let Some(owner) = self.live_capture_sessions().active_owner() {
+            let plugin_id_owned = plugin_id.to_owned();
+            self.ui.emit(
+                "live-transcript-trigger",
+                serde_json::json!({
+                    "ownerTabId": owner,
+                    "source": "hardware_button",
+                    "pluginId": plugin_id,
+                    "phase": "started",
+                }),
+            );
+            if let Some(svc) = self.weak_self().upgrade() {
+                crate::async_runtime::spawn(async move {
+                    match svc.trigger_live_transcript_now(&owner).await {
+                        Ok(outcome) => {
+                            svc.ui.emit(
+                                "live-transcript-trigger",
+                                serde_json::json!({
+                                    "ownerTabId": owner,
+                                    "source": "hardware_button",
+                                    "pluginId": plugin_id_owned,
+                                    "phase": "done",
+                                    "forwarded": outcome.forwarded,
+                                    "reason": outcome.reason,
+                                    "targetTabId": outcome.target_tab_id,
+                                    "targetTitle": outcome.target_title,
+                                }),
+                            );
+                        }
+                        Err(error) => {
+                            log::debug!("[live-transcript] hardware trigger refused: {error}");
+                            svc.ui.emit(
+                                "live-transcript-trigger",
+                                serde_json::json!({
+                                    "ownerTabId": owner,
+                                    "source": "hardware_button",
+                                    "pluginId": plugin_id_owned,
+                                    "phase": "error",
+                                    "error": error,
+                                }),
+                            );
+                        }
+                    }
+                });
+            }
+            return Ok(());
         }
         let event = match self.local_recordings.request_stop(plugin_id) {
             Some(Ok(lease)) => codeterm_wire::api_contracts::CaptureEvent::Stop { lease },
@@ -216,18 +268,19 @@ impl ServiceContext {
         } else {
             let status = self
                 .ext::<codeterm_plugin::local_recording::LocalRecordingRegistryHandle>()
-                .set_enabled(plugin_id, false)
-                .map_err(str::to_string)?;
-            if let Err(error) = store.set_enabled(plugin_id, false) {
-                log::debug!("[local-recording] could not persist disabled preference: {error}");
-            }
+                .set_enabled_persisted(plugin_id, false, || {
+                    if let Err(error) = store.set_enabled(plugin_id, false) {
+                        log::debug!(
+                            "[local-recording] could not persist disabled preference: {error}"
+                        );
+                    }
+                    Ok(())
+                })?;
             self.cancel_local_recording_arrival_watch(plugin_id);
+            self.stop_receiver_status_watch_for_plugin(plugin_id);
             status
         };
-        self.ui.emit(
-            "local-recording-status",
-            serde_json::to_value(&status).unwrap_or_default(),
-        );
+        self.emit_local_recording_status_event(&status);
         let completion =
             (enabled && status.granted && status.devices_selected && !status.available).then(
                 || {

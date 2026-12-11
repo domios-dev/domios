@@ -37,6 +37,12 @@ export interface NativeBridge {
     show(): Promise<void>;
     focus(): Promise<void>;
     startDragging(): Promise<void>;
+    isMaximized(): Promise<boolean>;
+    isFocused(): Promise<boolean>;
+    title(): Promise<string>;
+    onWindowStateChange(
+      handler: (state: { maximized: boolean; focused: boolean }) => void,
+    ): Promise<NativeUnsubscribe>;
   } | undefined;
   tray: { setVisible(id: string, visible: boolean): Promise<void> } | undefined;
   dialogs: {
@@ -57,6 +63,14 @@ export interface NativeBridge {
   openedTeamFiles: { subscribe(handler: (path: string) => void): Promise<NativeUnsubscribe> } | undefined;
   clipboardFilePaths(): Promise<string[]>;
   materializeDroppedFiles(paths: string[]): Promise<string[]>;
+  captureWindowRegion?: (rect: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    viewportWidth: number;
+    viewportHeight: number;
+  }) => Promise<number[]>;
   screenCapture: { capture(): Promise<MediaStream> } | undefined;
   fileDrop: { subscribe(handler: (event: FileDropEvent) => void): Promise<NativeUnsubscribe> } | undefined;
   resizeEvents: {
@@ -89,6 +103,11 @@ export function bindNativeBridgeTransport(client: TransportClient): void {
   daemonTransport = client;
 }
 
+async function recordingSetup(action: string, args: Record<string, unknown>): Promise<unknown> {
+  if (!daemonTransport) throw new NativeCapabilityUnavailable("local recording requires HTTP transport");
+  return daemonTransport.localJson("POST", "/api/plugins/recording-setup", { ...args, action });
+}
+
 /** One native registration per event for the app's lifetime; mounts and tab switches only join or leave in process. */
 function nativeEventFanout<T>(name: string, register: (emit: (value: T) => void) => Promise<unknown>) {
   const handlers = new Set<(value: T) => void>();
@@ -118,10 +137,11 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     terminalOutputFlow: outputFlowEnabled ? (update) => invoke<boolean>("native_terminal_output_flow", { update }) : undefined,
     terminalOutputFocus: outputFlowEnabled ? terminalFocus : undefined,
     localRecording: native ? {
-      local_recording_status: (args) => invoke("local_recording_status", args),
-      local_recording_set_enabled: (args) => invoke("local_recording_set_enabled", args),
-      local_recording_select_devices: (args) => invoke("local_recording_select_devices", args),
-      local_recording_input_devices: (args) => invoke("local_recording_input_devices", args),
+      local_recording_status: ({ pluginId }) => recordingSetup("status", { pluginId }),
+      local_recording_set_enabled: ({ pluginId, enabled }) => recordingSetup("enable", { pluginId, enabled }),
+      local_recording_select_devices: ({ pluginId, inputId, collectionId, microphoneId }) =>
+        recordingSetup("select", { pluginId, devices: { inputId, collectionId, microphoneId } }),
+      local_recording_input_devices: ({ pluginId }) => recordingSetup("inputs", { pluginId }),
       local_recording_capture_stopped: (args) => invoke("local_recording_capture_stopped", args),
       local_recording_cancel: (args) => invoke("local_recording_cancel", args),
       local_recording_manual_capture: (args) => invoke("local_recording_manual_capture", args),
@@ -136,6 +156,54 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
       show: () => getCurrentWindow().show(),
       focus: () => getCurrentWindow().setFocus(),
       startDragging: () => getCurrentWindow().startDragging(),
+      isMaximized: () => getCurrentWindow().isMaximized(),
+      isFocused: () => getCurrentWindow().isFocused(),
+      title: () => getCurrentWindow().title(),
+      async onWindowStateChange(handler) {
+        const win = getCurrentWindow();
+        let disposed = false;
+        let state = {
+          maximized: await win.isMaximized().catch(() => false),
+          focused: await win.isFocused().catch(() => true),
+        };
+        const emitIfChanged = (next: { maximized: boolean; focused: boolean }) => {
+          if (disposed) return;
+          if (next.maximized === state.maximized && next.focused === state.focused) return;
+          state = next;
+          handler(state);
+        };
+        const unlistenResize = await win.onResized(() => {
+          void win
+            .isMaximized()
+            .then((maximized) => {
+              emitIfChanged({ maximized, focused: state.focused });
+            })
+            .catch(() => {});
+        });
+        if (disposed) {
+          unlistenResize();
+          return () => {};
+        }
+        let unlistenFocus: NativeUnsubscribe;
+        try {
+          unlistenFocus = await win.onFocusChanged((event) => {
+            emitIfChanged({ maximized: state.maximized, focused: Boolean(event.payload) });
+          });
+        } catch (error) {
+          unlistenResize();
+          throw error;
+        }
+        if (disposed) {
+          unlistenResize();
+          unlistenFocus();
+          return () => {};
+        }
+        return () => {
+          disposed = true;
+          unlistenResize();
+          unlistenFocus();
+        };
+      },
     } : undefined,
     tray: native ? {
       async setVisible(id, visible) {
@@ -173,6 +241,7 @@ export function createNativeBridge(native: boolean = typeof window !== "undefine
     } : undefined,
     async clipboardFilePaths() { if (!native) return unavailable("clipboard file paths"); return invoke("read_clipboard_files"); },
     async materializeDroppedFiles(paths) { if (!native) return unavailable("native file drop"); return invoke("materialize_dropped_files", { paths }); },
+    captureWindowRegion: native ? (rect) => invoke<number[]>("capture_window_region", rect) : undefined,
     screenCapture: typeof globalThis.navigator?.mediaDevices?.getDisplayMedia === "function" ? {
       capture: () => navigator.mediaDevices.getDisplayMedia({ video: true }),
     } : undefined,

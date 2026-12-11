@@ -8,6 +8,7 @@ import { DictationStatus } from "./voice/DictationStatus";
 import { isCancelGesture, isDragUpGesture } from "./voice/voiceFsm";
 import { SendIcon } from "../Icons";
 import { COMPOSER_BUTTON_BASE } from "./composerButton";
+import "./liveTranscriptComposer.css";
 
 const accentFg = "var(--ct-on-accent, #fff)";
 const recordingFg = "var(--ct-red, #f85149)";
@@ -76,6 +77,8 @@ export function ComposerActionButton({
   } = voiceUi;
 
   const gestureRef = useRef<DictationGesture | null>(null);
+  const gestureCleanupRef = useRef<(() => void) | null>(null);
+  const handledPointerEventRef = useRef<Event | null>(null);
   const holdTimerRef = useRef<number | null>(null);
   const suppressNextPointerUpSendRef = useRef(false);
   const [dictationGesture, setDictationGesture] = useState<DictationGesture | null>(null);
@@ -92,17 +95,25 @@ export function ComposerActionButton({
     }
   }
 
-  function clearDictationGesture() {
+  function releaseGestureTracking() {
     clearHoldTimer();
+    gestureCleanupRef.current?.();
+    gestureCleanupRef.current = null;
     gestureRef.current = null;
+  }
+
+  function clearDictationGesture() {
+    releaseGestureTracking();
     setDictationGesture(null);
   }
 
   useEffect(() => {
-    if (!dictationActive) clearDictationGesture();
+    if (!dictationActive && (!gestureRef.current || gestureRef.current.locked)) {
+      clearDictationGesture();
+    }
   }, [dictationActive]);
 
-  useEffect(() => clearHoldTimer, []);
+  useEffect(() => () => releaseGestureTracking(), []);
 
   const effectiveSend = mainIsSend && !dictationActive && !voiceActive;
   const unavailableReason = effectiveSend ? sendUnavailableReason
@@ -135,46 +146,13 @@ export function ComposerActionButton({
     ? (dictationActive ? (dictationFinishing ? "Finishing dictation" : "Stop dictation") : transcriptOnTap ? "Start Live Transcript" : "Start dictation")
     : undefined;
 
-  function handleDictationPointerDown(e: PointerEvent<HTMLButtonElement>) {
-    if (!dictation || e.isPrimary === false || e.button !== 0) return;
-    e.preventDefault();
-    suppressNextPointerUpSendRef.current = true;
-    if (dictation.active()) {
-      clearDictationGesture();
-      void dictation.stop();
-      return;
-    }
-    const next: DictationGesture = {
-      id: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      ptrX: e.clientX,
-      ptrY: e.clientY,
-      at: e.timeStamp,
-      transcriptOnTap,
-      started: !transcriptOnTap,
-      locked: false,
-      cancelArmed: false,
-      holdVisual: false,
-    };
-    gestureRef.current = next;
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    clearHoldTimer();
-    holdTimerRef.current = window.setTimeout(() => {
-      holdTimerRef.current = null;
-      const current = gestureRef.current;
-      if (!current || current.id !== next.id || current.locked || current.holdVisual) return;
-      const engaged = { ...current, holdVisual: true, started: true };
-      gestureRef.current = engaged;
-      setDictationGesture(engaged);
-      if (!current.started) void dictation.start();
-    }, transcriptOnTap ? TAP_MS : HOLD_VISUAL_DELAY_MS);
-    if (next.started) void dictation.start();
-  }
+  type PointerLikeEvent = Pick<globalThis.PointerEvent, "pointerId" | "clientX" | "clientY" | "timeStamp">;
 
-  function handleDictationPointerMove(e: PointerEvent<HTMLButtonElement>) {
+  function handleDictationPointerMove(e: PointerLikeEvent, nativeEvent: Event) {
+    if (handledPointerEventRef.current === nativeEvent) return;
     const gesture = gestureRef.current;
     if (!dictation || !gesture || gesture.id !== e.pointerId || gesture.locked) return;
+    handledPointerEventRef.current = nativeEvent;
     const locked = isDragUpGesture(gesture.startX, gesture.startY, e.clientX, e.clientY);
     if (locked) {
       if (onOpenLiveTranscript) {
@@ -207,9 +185,12 @@ export function ComposerActionButton({
     }
   }
 
-  function handleDictationPointerUp(e: PointerEvent<HTMLButtonElement>) {
+  function handleDictationPointerUp(e: PointerLikeEvent, nativeEvent: Event) {
+    if (handledPointerEventRef.current === nativeEvent) return;
     const gesture = gestureRef.current;
     if (!dictation || !gesture || gesture.id !== e.pointerId) return;
+    handledPointerEventRef.current = nativeEvent;
+    suppressNextPointerUpSendRef.current = false;
     clearDictationGesture();
     if (gesture.locked) return;
     if (isDragUpGesture(gesture.startX, gesture.startY, e.clientX, e.clientY)) {
@@ -223,15 +204,92 @@ export function ComposerActionButton({
       Math.hypot(e.clientX - gesture.startX, e.clientY - gesture.startY) < HOLD_DRAG_PX) {
       onOpenLiveTranscript?.();
     } else if (gesture.started && (!tap || gesture.transcriptOnTap)) {
-      void dictation.stop();
+      if (!sendUnavailableReason) dictation.finishThen(onSend);
+      else void dictation.stop();
     }
   }
 
-  function handleDictationPointerAbort(e: PointerEvent<HTMLButtonElement>) {
+  function handleDictationPointerAbort(e: Pick<globalThis.PointerEvent, "pointerId">, nativeEvent: Event) {
+    if (handledPointerEventRef.current === nativeEvent) return;
     const gesture = gestureRef.current;
     if (!dictation || !gesture || gesture.id !== e.pointerId) return;
+    handledPointerEventRef.current = nativeEvent;
+    suppressNextPointerUpSendRef.current = false;
     clearDictationGesture();
     if (!gesture.locked && gesture.started) void dictation.cancel();
+  }
+
+  const gestureHandlersRef = useRef({
+    move: handleDictationPointerMove,
+    up: handleDictationPointerUp,
+    abort: handleDictationPointerAbort,
+  });
+  gestureHandlersRef.current = {
+    move: handleDictationPointerMove,
+    up: handleDictationPointerUp,
+    abort: handleDictationPointerAbort,
+  };
+
+  function handleDictationPointerDown(e: PointerEvent<HTMLButtonElement>) {
+    if (!dictation || e.isPrimary === false || e.button !== 0) return;
+    e.preventDefault();
+    suppressNextPointerUpSendRef.current = true;
+    if (dictation.active()) {
+      clearDictationGesture();
+      void dictation.stop();
+      return;
+    }
+    releaseGestureTracking();
+    const next: DictationGesture = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      ptrX: e.clientX,
+      ptrY: e.clientY,
+      at: e.timeStamp,
+      transcriptOnTap,
+      started: !transcriptOnTap,
+      locked: false,
+      cancelArmed: false,
+      holdVisual: false,
+    };
+    gestureRef.current = next;
+    const target = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      target.setPointerCapture?.(pointerId);
+    } catch {
+      // Synthetic pointer events or detached targets may refuse pointer capture.
+    }
+    const onWindowMove = (ev: globalThis.PointerEvent) => gestureHandlersRef.current.move(ev, ev);
+    const onWindowUp = (ev: globalThis.PointerEvent) => gestureHandlersRef.current.up(ev, ev);
+    const onWindowCancel = (ev: globalThis.PointerEvent) => gestureHandlersRef.current.abort(ev, ev);
+    window.addEventListener("pointermove", onWindowMove);
+    window.addEventListener("pointerup", onWindowUp);
+    window.addEventListener("pointercancel", onWindowCancel);
+    gestureCleanupRef.current = () => {
+      window.removeEventListener("pointermove", onWindowMove);
+      window.removeEventListener("pointerup", onWindowUp);
+      window.removeEventListener("pointercancel", onWindowCancel);
+      try {
+        if (target.hasPointerCapture?.(pointerId)) {
+          target.releasePointerCapture?.(pointerId);
+        }
+      } catch {
+        // Ignore already-released capture.
+      }
+    };
+    clearHoldTimer();
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTimerRef.current = null;
+      const current = gestureRef.current;
+      if (!current || current.id !== next.id || current.locked || current.holdVisual) return;
+      const engaged = { ...current, holdVisual: true, started: true };
+      gestureRef.current = engaged;
+      setDictationGesture(engaged);
+      if (!current.started) void dictation.start();
+    }, transcriptOnTap ? TAP_MS : HOLD_VISUAL_DELAY_MS);
+    if (next.started) void dictation.start();
   }
 
   return (
@@ -280,7 +338,7 @@ export function ComposerActionButton({
         onPointerUp={(e) => {
           if (useDictation && gestureRef.current?.id === e.pointerId) {
             suppressNextPointerUpSendRef.current = false;
-            handleDictationPointerUp(e);
+            handleDictationPointerUp(e, e.nativeEvent);
             return;
           }
           if (suppressNextPointerUpSendRef.current) {
@@ -297,17 +355,14 @@ export function ComposerActionButton({
         onPointerCancel={(e) => {
           suppressNextPointerUpSendRef.current = false;
           if (useDictation && gestureRef.current?.id === e.pointerId) {
-            handleDictationPointerAbort(e);
+            handleDictationPointerAbort(e, e.nativeEvent);
             return;
           }
           if (voice.recording && voiceMode === "hold") lockFromPointerCancel();
         }}
-        onLostPointerCapture={(e) => {
-          if (useDictation && gestureRef.current?.id === e.pointerId) handleDictationPointerAbort(e);
-        }}
         onPointerMove={(e) => {
           if (useDictation && gestureRef.current?.id === e.pointerId) {
-            handleDictationPointerMove(e);
+            handleDictationPointerMove(e, e.nativeEvent);
             return;
           }
           moveVoice(e);
@@ -401,12 +456,13 @@ function actionButtonStyle(
   bubblePose: { x: number; y: number; sx: number; sy: number },
 ): CSSProperties & { "--ct-liquid-base-transform": string } {
   const accent = voiceActive || mainIsSend || isLocked;
+  // At rest the mic is a ghost like the clock beside it; only Send (the bloom) and recording fill.
   return {
-    background: voiceActive || isLocked ? "var(--ct-accent)" : "var(--ct-surface, #161b22)",
+    background: voiceActive || isLocked ? "var(--ct-accent)" : "var(--ct-voice-rest-bg, transparent)",
     border: accent
       ? "1px solid color-mix(in srgb, var(--ct-on-accent, #fff) 22%, var(--ct-accent))"
-      : "1px solid var(--ct-border)",
-    color: accent ? accentFg : "var(--ct-fg, #c9d1d9)",
+      : "1px solid transparent",
+    color: accent ? accentFg : "var(--ct-voice-rest-fg, var(--ct-muted-fg, #8b949e))",
     height: voiceActive ? "5.5rem" : undefined,
     width: voiceActive ? "5.5rem" : undefined,
     "--ct-liquid-base-transform": voiceActive

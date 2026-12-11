@@ -36,6 +36,12 @@ beforeEach(() => {
 afterEach(async () => setup.cleanup());
 
 describe("Spinal Cord activity", () => {
+  it("requests and renders memory relevance for the sidebar feed", async () => {
+    entries = [{ ...entry("team_aabbccdd"), kind: "rerank", label: "relevance_scored", action: "rerank", reason: "all_candidates_scored" }];
+    const host = await setup.render(<ActivityFeed api={API} embedded memoryOnly />);
+    expect(paths).toContain("/api/supporter/activity?limit=50&memory_only=true");
+    expect(host.querySelector("ol > li")?.getAttribute("aria-label")).toContain("Scored memory relevance");
+  });
   it("renders one redacted line per Curator round", async () => {
     entries = [0, 1].map((offset) => ({ ...entry("team_aabbccdd", 1700000000 + offset), kind: "curator", label: "done", action: "decision", asked: [{ name: "private", question: "opaque-question", answer: "opaque-answer" }] }));
     const host = await setup.render(<ActivityFeed api={API} teamId="team_aabbccdd" />);

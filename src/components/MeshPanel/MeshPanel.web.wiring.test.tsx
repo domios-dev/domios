@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import type { AppConfig } from "../../lib/types";
 import { invoke } from "../../lib/bridge";
 import { applyCloudAvailability } from "../../lib/cloudMachines/availability";
+import { __setCloudMachinesUiEnabledForTest } from "../../lib/cloudMachines/featureFlag";
 import { MeshPanel } from "./MeshPanel";
 import { webUiSnapshot } from "./webUiFixture.testdata";
 import { GeneralInventorySections } from "../Sidebar/GeneralInventory";
@@ -15,6 +16,7 @@ import type { CanvasAccount } from "./MeshCanvas";
 import { MultiplexerActionsContext, type MultiplexerActionsContextType } from "../../store/multiplexer/context";
 import { AccountMeshClientProvider } from "./accountMeshClient";
 import { FakeAccountMeshClient, snapshot } from "./accountMachines.testdata";
+import type { AccountPresence } from "./accountMachines";
 
 const inventory: MeshDataResult = {
   thisMachine: { name: "Local", ip: "127.0.0.1" },
@@ -23,7 +25,7 @@ const inventory: MeshDataResult = {
   loading: false, error: "inventory request failed", loaded: true, refresh: () => {},
 };
 let meshData = inventory;
-let signedIn = true;
+let presence: AccountPresence = "signed_in";
 let registryOnlyMachine = false;
 const refreshKeys: number[] = [];
 const registryRefreshKeys: number[] = [];
@@ -50,7 +52,7 @@ vi.mock("./useCanvasAccount", () => ({ useCanvasAccount: (peers: readonly PeerSt
     onSignIn: () => {}, onRetry: () => {},
   };
 } }));
-vi.mock("./useMeshAccount", () => ({ useMeshAccount: () => ({ presence: signedIn ? "signed_in" : "signed_out", signIn: async () => {}, signingIn: false }) }));
+vi.mock("./useMeshAccount", () => ({ useMeshAccount: () => ({ presence, signIn: async () => {}, signingIn: false }) }));
 vi.mock("./useCanvasTailscale", () => ({ useCanvasTailscale: () => undefined }));
 vi.mock("../../lib/bridge", async (original) => ({
   ...await original<typeof import("../../lib/bridge")>(),
@@ -69,7 +71,8 @@ vi.mock("@codeterm/canvas-camera", async (original) => ({
   useCanvasViewport: () => ({ containerRef: { current: null }, layerRef: { current: null }, transform: { x: 0, y: 0, scale: 1 }, handlers: {}, transformRef: { current: { x: 0, y: 0, scale: 1 } }, setTransform: () => {}, fitToView: () => {}, zoomBy: () => {} }),
 }));
 
-it("opens machine management on request and returns to Mesh inventory on the next request", async () => {
+it("opens Activity on request and can return directly to machine creation in Inventory", async () => {
+  __setCloudMachinesUiEnabledForTest(true);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement("div");
   document.body.append(host);
@@ -78,7 +81,7 @@ it("opens machine management on request and returns to Mesh inventory on the nex
   const actions = { upsertToast: vi.fn() } as unknown as MultiplexerActionsContextType;
   const client = new FakeAccountMeshClient(snapshot());
   const onCloudTopUpOpened = vi.fn();
-  const navigate = (tab: "network" | "inventory", cloudTopUp = false) => act(async () => {
+  const navigate = (tab: "activity" | "inventory", cloudTopUp = false) => act(async () => {
     root.render(
       <MultiplexerActionsContext.Provider value={actions}>
         <AccountMeshClientProvider value={client}>
@@ -95,13 +98,11 @@ it("opens machine management on request and returns to Mesh inventory on the nex
     );
   });
   try {
-    await navigate("network");
-    expect(host.querySelector('section[aria-label="My machines"]')).not.toBeNull();
+    await navigate("activity");
     expect(host.querySelector('[aria-label="Mesh UI"]')).toBeNull();
     expect(client.enrollCalls).toBe(0);
     expect(client.listCalls).toBe(0);
     await navigate("inventory");
-    expect(host.querySelector('section[aria-label="My machines"]')).toBeNull();
     expect(host.querySelector('[aria-label="Mesh UI"]')).not.toBeNull();
     const slot = host.querySelector('[aria-label="New machine"]');
     expect(slot?.querySelectorAll('[role="radio"]')).toHaveLength(1);
@@ -115,6 +116,7 @@ it("opens machine management on request and returns to Mesh inventory on the nex
   } finally {
     await act(async () => root.unmount());
     applyCloudAvailability(false);
+    __setCloudMachinesUiEnabledForTest(null);
     host.remove();
   }
 });
@@ -351,20 +353,27 @@ it("renders authoritative daemon and schedule data in the map and peer sections"
   }
 });
 
-it("shows just Mesh in the signed-out header even when the transport has a roster", async () => {
-  signedIn = false;
+it("keeps the graph hidden while checking sign-in and when signed out, even with cached inventory", async () => {
+  presence = "pending";
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   const config = { api: { port: 7686, token: "private-token" }, mesh: { enabled: true } } as AppConfig;
+  const render = () => act(async () => root.render(<MeshPanel api={config.api} config={config} onConfigUpdate={async () => {}} onClose={() => {}} />));
   try {
-    await act(async () => root.render(<MeshPanel api={config.api} config={config} onConfigUpdate={async () => {}} onClose={() => {}} />));
+    await render();
+    expect(host.querySelector('[aria-label="Mesh UI"]')).toBeNull();
+    expect(host.textContent).not.toContain("Sign in to connect your machines");
+    presence = "signed_out";
+    await render();
     expect(host.textContent).toContain("Mesh");
+    expect(host.textContent).toContain("Sign in to connect your machines");
     expect(host.textContent).not.toMatch(/\b\d+ (?:peer|machine)s?\b/);
+    expect(host.querySelector('[aria-label="Mesh UI"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
-    signedIn = true;
+    presence = "signed_in";
   }
 });

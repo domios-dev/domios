@@ -326,22 +326,23 @@ impl LocalRecordingRegistry {
     pub fn restore_persisted(
         &self,
         id: &str,
-        devices: SelectedDevices,
-        enabled: bool,
-    ) -> Result<RecordingStatus, &'static str> {
-        if !devices.valid() {
-            return Err("devices_unavailable");
-        }
+        load: impl FnOnce() -> Result<(Option<SelectedDevices>, bool), String>,
+    ) -> Result<RecordingStatus, String> {
         let mut state = self.state.lock();
         let entry = state.entries.get_mut(id).ok_or("trigger_not_declared")?;
         if !entry.granted {
-            return Err("local_recording_grant_required");
+            return Err("local_recording_grant_required".into());
         }
         if entry.devices.is_none() && !entry.available && entry.reservation_id.is_none() {
-            entry.devices = Some(devices);
-            entry.enabled = enabled;
-            entry.available = false;
-            entry.generation = next_generation();
+            let (devices, enabled) = load()?;
+            if devices.as_ref().is_some_and(|selection| !selection.valid()) {
+                return Err("devices_unavailable".into());
+            }
+            if devices.is_some() || entry.enabled != enabled {
+                entry.devices = devices;
+                entry.enabled = enabled;
+                entry.generation = next_generation();
+            }
         }
         Ok(status(id, entry))
     }

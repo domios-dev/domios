@@ -391,6 +391,12 @@ async fn run_probe_for(inner: Arc<UsagePollerInner>, key: AccountKey) -> Result<
                 || {
                     svc.agent_registry
                         .with_provider(&provider, |p| p.model_group_usage())
+                        .or_else(|| {
+                            svc.chatbackend_registry
+                                .get(&provider)
+                                .filter(|p| p.reports_group_usage())
+                                .map(|p| p.model_group_usage())
+                        })
                 },
             ))
         })
@@ -632,7 +638,8 @@ fn register_exhaustion_reading(
 }
 
 fn providers_with_parser(svc: &ServiceContext) -> Vec<String> {
-    svc.agent_registry
+    let mut ids: Vec<String> = svc
+        .agent_registry
         .provider_ids()
         .into_iter()
         .filter(|id| {
@@ -642,6 +649,18 @@ fn providers_with_parser(svc: &ServiceContext) -> Vec<String> {
                 })
                 .unwrap_or(false)
         })
+        .collect();
+    for id in svc.chatbackend_registry.ids() {
+        if !ids.contains(&id)
+            && svc
+                .chatbackend_registry
+                .get(&id)
+                .is_some_and(|p| p.reports_group_usage())
+        {
+            ids.push(id);
+        }
+    }
+    ids.into_iter()
         .filter(|id| crate::config::usage_tracking_enabled_from(&svc.configuration(), id))
         .collect()
 }
@@ -663,6 +682,10 @@ fn provider_reports_groups(svc: &ServiceContext, provider: &str) -> bool {
     svc.agent_registry
         .with_provider(provider, |p| p.reports_group_usage())
         .unwrap_or(false)
+        || svc
+            .chatbackend_registry
+            .get(provider)
+            .is_some_and(|p| p.reports_group_usage())
 }
 
 fn probe_command_for(svc: &ServiceContext, provider: &str) -> Option<String> {

@@ -1,9 +1,32 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { TransportClient } from "./transportClient";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn(), minimize: vi.fn(), open: vi.fn(), drop: vi.fn(), tray: vi.fn(), focus: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  minimize: vi.fn(),
+  open: vi.fn(),
+  drop: vi.fn(),
+  tray: vi.fn(),
+  focus: vi.fn(),
+  resized: vi.fn(),
+  isMaximized: vi.fn(),
+  isFocused: vi.fn(),
+  title: vi.fn(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke, isTauri: () => false }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ minimize: mocks.minimize, onFocusChanged: mocks.focus }) }));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    minimize: mocks.minimize,
+    onFocusChanged: mocks.focus,
+    onResized: mocks.resized,
+    isMaximized: mocks.isMaximized,
+    isFocused: mocks.isFocused,
+    title: mocks.title,
+  }),
+}));
 vi.mock("@tauri-apps/api/webview", () => ({ getCurrentWebview: () => ({ onDragDropEvent: mocks.drop }) }));
 vi.mock("@tauri-apps/api/tray", () => ({ TrayIcon: { getById: mocks.tray } }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: vi.fn() }));
@@ -58,11 +81,22 @@ describe("nativeBridge", () => {
   });
   it("routes exact local recording operations only through the desktop capability", async () => {
     expect(createNativeBridge(false).localRecording).toBeUndefined();
+    const localJson = vi.fn().mockResolvedValue(42);
+    bindNativeBridgeTransport({ localJson } as unknown as TransportClient);
     const recording = createNativeBridge(true).localRecording!;
+    const pluginId = "selected-plugin";
+    const devices = { inputId: "exact-input", collectionId: "exact-collection", microphoneId: "exact-mic" };
+    await recording.local_recording_status({ pluginId });
+    await recording.local_recording_set_enabled({ pluginId, enabled: true });
+    await recording.local_recording_input_devices({ pluginId });
+    expect(await recording.local_recording_select_devices({ pluginId, ...devices })).toBe(42);
+    expect(localJson.mock.calls).toEqual([
+      ["POST", "/api/plugins/recording-setup", { action: "status", pluginId }],
+      ["POST", "/api/plugins/recording-setup", { action: "enable", pluginId, enabled: true }],
+      ["POST", "/api/plugins/recording-setup", { action: "inputs", pluginId }],
+      ["POST", "/api/plugins/recording-setup", { action: "select", pluginId, devices }],
+    ]);
     expect(mocks.invoke).not.toHaveBeenCalled();
-    const args = { pluginId: "selected-plugin", inputId: "exact-input", collectionId: "exact-collection", microphoneId: "exact-mic" };
-    await recording.local_recording_select_devices(args);
-    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith("local_recording_select_devices", args);
   });
   it("uses the native capability even for a daemon-hosted shell", async () => {
     const bridge = createNativeBridge(true);
@@ -162,5 +196,81 @@ describe("nativeBridge", () => {
     expect(await createNativeBridge(false).screenCapture?.capture()).toBe("stream");
     expect(capture).toHaveBeenCalledWith({ video: true });
     vi.unstubAllGlobals();
+  });
+  it("exposes window state queries and combines resize/focus subscriptions", async () => {
+    const unlistenResize = vi.fn();
+    const unlistenFocus = vi.fn();
+    mocks.isMaximized.mockResolvedValue(false);
+    mocks.isFocused.mockResolvedValue(true);
+    mocks.title.mockResolvedValue("PC Monitor");
+    mocks.resized.mockResolvedValue(unlistenResize);
+    mocks.focus.mockResolvedValue(unlistenFocus);
+
+    const bridge = createNativeBridge(true);
+    expect(await bridge.window?.isMaximized()).toBe(false);
+    expect(await bridge.window?.isFocused()).toBe(true);
+    expect(await bridge.window?.title()).toBe("PC Monitor");
+
+    const handler = vi.fn();
+    const unsubscribe = await bridge.window!.onWindowStateChange(handler);
+
+    mocks.isMaximized.mockResolvedValue(true);
+    mocks.resized.mock.calls[0][0]();
+    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ maximized: true, focused: true }));
+
+    mocks.focus.mock.calls[0][0]({ payload: false });
+    expect(handler).toHaveBeenLastCalledWith({ maximized: true, focused: false });
+
+    unsubscribe();
+    expect(unlistenResize).toHaveBeenCalledOnce();
+    expect(unlistenFocus).toHaveBeenCalledOnce();
+  });
+
+  it("allows every registered native-shell command in main and detached window capabilities", () => {
+    const repoRoot = path.resolve(import.meta.dirname, "../..");
+    const registrationSrc = readFileSync(
+      path.join(repoRoot, "src-tauri/src/command_registration.rs"),
+      "utf8",
+    );
+    // The list ends at `])`: cfg attributes inside it contain `]` themselves.
+    const handlerMatch = /tauri::generate_handler!\[([\s\S]*?)\]\s*\)/.exec(registrationSrc);
+    expect(handlerMatch).not.toBeNull();
+    // Every command any platform registers: a cfg attribute only narrows where it exists.
+    const registered = handlerMatch![1]
+      .replace(/\/\/[^\n]*/g, "")
+      .replace(/#\[[^\n]*\]/g, "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => entry.split("::").pop()!)
+      .sort();
+
+    const permissionSrc = readFileSync(
+      path.join(repoRoot, "src-tauri/permissions/native-shell.toml"),
+      "utf8",
+    );
+    const allowMatch = /commands\.allow\s*=\s*\[([\s\S]*?)\]/.exec(permissionSrc);
+    expect(allowMatch).not.toBeNull();
+    const allowed = Array.from(allowMatch![1].matchAll(/"([^"]+)"/g), (m) => m[1]).sort();
+
+    expect(registered).toContain("capture_window_region");
+    expect(allowed).toEqual(registered);
+
+    const defaultCap = JSON.parse(
+      readFileSync(path.join(repoRoot, "src-tauri/capabilities/default.json"), "utf8"),
+    ) as { windows?: string[]; webviews?: string[]; permissions?: string[] };
+    // Scoped to the main webview, not its window: app surfaces are child webviews of that window.
+    expect(defaultCap.webviews).toContain("main");
+    expect(defaultCap.windows).toBeUndefined();
+    expect(defaultCap.permissions).toContain("allow-native-shell");
+
+    const appWindowsSrc = readFileSync(
+      path.join(repoRoot, "src-tauri/src/app_windows.rs"),
+      "utf8",
+    );
+    const detachedCapMatch = /fn detached_window_capability_json[\s\S]*?\n\}/.exec(appWindowsSrc);
+    expect(detachedCapMatch).not.toBeNull();
+    expect(detachedCapMatch![0]).toContain('"allow-native-shell"');
+    expect(detachedCapMatch![0]).toContain('"appwin-*"');
   });
 });

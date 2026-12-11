@@ -234,6 +234,7 @@ await (async () => {
     <SentMessageBubble inv={inv(`codeterm send --tab bda "x"`)} result="error: Tab not found" />,
   );
   assert(host.querySelector('[data-testid="chat-sent-status"]')?.getAttribute("aria-label") === "failed", "failed send shows failure state");
+  assert(host.querySelector('[data-testid="chat-sent-header"]')?.textContent?.includes("Not sent to"), "failed send never claims it was sent");
 })();
 
 for (const [delivery, label] of [["submit_unconfirmed", "submit_unconfirmed"], ["interrupted", "interrupted"], ["unresolved", "unresolved"]] as const) {

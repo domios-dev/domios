@@ -87,8 +87,12 @@ Start the target build with the prepared `bin/` directory first in its PATH,
 for example `/tmp/upgrade-real/bin`, set `CLAUDE_CONFIG_DIR` to the prepared
 `claude-config` directory, and use `CODETERM_INSTANCE=upgrade-restore-real`.
 Use the same named instance and port for its subsequent restart. The daemon's
-provider descriptor must resolve `codex` to the prepared fake executable;
-verification refuses a real executable before touching any provider session.
+provider descriptor must resolve `codex` and `claude` to the prepared fake
+executables. A runtime provider such as Codex is identified by its
+`agent_runtime.command.binary`, and a PTY provider such as Claude by its
+`cli_binary` and `cli_status.binary`. In both cases `cli_status.resolved_path`
+must be the prepared `bin/` executable. Verification refuses a real executable
+before touching any provider session.
 The supported resolver searches the daemon's inherited PATH first, then persisted
 machine/user PATH and finally known installation directories. On Windows it uses
 PATHEXT to find `codex.cmd` and `claude.cmd`; keep `.CMD` in PATHEXT. Set PATH
@@ -123,6 +127,77 @@ app-server. Preparation resolves the masked chat backend session field to the
 leaf's retained agent session ID. Verification checks both session fields and the
 chat backend provider, requires a loaded app-server without a PTY, and compares
 the replayed history with the captured shape.
+
+The export sanitizer masks strings it does not allowlist, including serde tags
+inside private subtrees. Import deserializes `snapshot` with no export-side round
+trip; the exporter already round-trips `plans` through `Vec<Plan>`. `prepare`
+restores a masked `SourceRecord` tag (`context_epochs[].visit.start_after/end_at.kind`)
+from its length, which must agree with the variant's fields: 5 is `jsonl`, 10 is
+`structured`. Any other length refuses. Every remaining fully masked snapshot string
+must sit in a field that is a Rust `String` or opaque runtime JSON (`masked.mjs`).
+Otherwise `prepare`, `check-desk` and `verify` refuse it.
+
+An archived plan may keep the `team_id` of a Team that no longer exists. The
+product's startup reconcile archives only active plans without a live Team, and its
+Team-binding validation skips archived plans. Fixture import refuses that reference,
+so `prepare` clears the `team_id` of such a plan, which is the reconcile's own shape
+for a plan without a live Team. It records each detach in
+`replay_detached_team_plans`. A missing Team on a plan that is not archived, that is
+orphaned or records a closed Team, that has a live attempt, or that a restored tab
+binds is refused. Verification reads every plan with a Team binding or a recorded
+detach. It requires each to keep its exact `team_id` and status, or to have no
+`team_id` when the detach was recorded.
+
+Fixture import also runs the product's `validate_plan` text bounds on every plan.
+Stored rows can predate those bounds: a real upgrade never rewrites or revalidates
+them, and reads never validate. `plans.mjs` mirrors those bounds: labels, section
+and task text budgets, the per-string bound and row sizes. In an archived plan,
+`prepare` cuts each string over 262144 UTF-8 bytes to the bound at a character
+boundary and records the cut in `replay_truncated_plan_text`. Over-bound text in a
+non-archived plan, an over-bound key, or any violation left after the cut is
+refused. Verify reads those plans in full and requires each recorded path to hold
+exactly the staged cut.
+
+Claude PTY leaves resume `fake-claude.mjs` against a session file that `prepare`
+writes into the isolated `claude-config`. Each captured row becomes the Claude Code
+record that the product's parser and host chat rows restore as that same row kind:
+- `user`: a string message.
+- `assistant` and `thinking`: text and thinking blocks.
+- `tool_call`: a `Read` call whose path is the summary.
+- `tool_result`: a user `tool_result` block.
+- `custom`: an `ai-title` record.
+- `status`: a task notification restored as `Task <status>`.
+- `system`: a system record.
+
+Verification expects the host ids (`<uuid>-0`, or `result-<tool_use_id>`), the row
+type and the exact content. Rows no record can restore are refused: empty text rows,
+`custom` or `tool_result` rows with content bytes, status rows of five bytes or fewer,
+images and other kinds.
+
+ACP chat backend leaves (`agent_type = chatbackend_plugin_id = acp`) replay through
+`fake-acp.mjs`, an ACP v1 stdio agent that only restores. It answers `initialize`
+with `loadSession` and no resume capability. `session/load` replays the captured
+shape as `session/update` frames before it replies: text rows carry their row id as
+`messageId` and tools carry it as `toolCallId`. The agent offers model and effort
+options from the leaf's visible values and refuses `session/new`, prompts, unknown
+sessions and undeclared options. Every request is traced to `provider-trace.jsonl`
+with session, cwd and PID. The captured launch profile is masked, and ACP refuses to
+launch without one. `prepare` therefore binds each captured ACP leaf to the
+`upgrade-restore-fixture` profile and writes `acp-sessions.json` and `acp-profile.json`.
+`stage` registers that exact absolute command through `dc agent acp add` before
+import, so no PATH lookup can reach a real ACP agent. An existing
+`upgrade-restore-fixture` registration with the identical binary and args is reused.
+A different registration under that name is refused, and nothing is imported. If the
+import fails, `stage` removes the profile it added. Verification checks the
+registered command, and that the same tab id, agent type, chat backend plugin and
+session were restored with a loaded runtime. A live fake process must have loaded
+that session from the restored cwd, and every replayed row must be present with its
+exact content.
+The host's own transcript rows (`system`/`status`) and user image attachments are
+not ACP wire content. The import stages no host transcript, so the replay cannot
+prove them. Each ACP PASS line and `replay-result.json` reports these counts. Unknown
+row kinds and tool rows with body bytes are refused. Unavailable ACP leaves keep
+their captured config and follow the preserved-unavailable rules above.
 
 Check required desk fields in an existing sanitized capture before booting DEV:
 
@@ -170,7 +245,9 @@ for CLI/process completion and provider runtime protocol handles, not elapsed-ti
 readiness. It checks build SHA, every captured leaf's role/provider/session,
 confirmed runtime nonce, loaded runtime epoch, completed history paging
 (`agent_runtime_state.history = complete`; a loaded runtime keeps paging older
-history in the background, and `failed` ends the wait), Worker attempt identity, visibility
+history in the background, and `failed` ends the wait), Worker attempt identity (exactly one
+live own attempt, or for a finished Worker left open on a done/cancelled task, the exact
+closed own attempt its binding names; missing or ambiguous attempts refuse), visibility
 and consumed fake history. It also requires a changed daemon boot id and the
 SHA256 of the staged fixture, so import without restart cannot pass. Failures name their tab and exact runtime reason,
 including SizeLimit, binding incomplete, missing tab and deadline. Evidence is
@@ -195,7 +272,7 @@ Canonical Rust selectors: `./build.sh test-one app api::session_exchange` and
 `./build.sh test-one cli cmd::manifest`; rebuild CLI with `./build.sh cli` to
 regenerate its contract artifacts before the manifest check.
 
-The harness provides isolated fake Codex and Claude backings. It never reads
+The harness provides isolated fake Codex, Claude and ACP backings. It never reads
 owner Claude credentials or session directories. A capture containing other
 providers fails closed before replay. Hidden tabs omitted by
 Domios's snapshot writer also fail closed because no persisted replay backing

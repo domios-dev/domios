@@ -50,7 +50,11 @@ const root = document.getElementById("root")!;
 const prototype = frontendPrototypeRoute(window.location.search);
 const missionControlPrototype = prototype === "mission-control";
 
+const searchParams = new URLSearchParams(window.location.search);
+const detachedAppId = searchParams.get("appWindow");
+const detachedWorkspaceId = searchParams.get("ws") ?? undefined;
 const isGalleryRoute = prototype === "gallery";
+const isChatShowcaseRoute = searchParams.get("prototype") === "chat-showcase";
 const snakePrototype = prototype === "snake";
 
 installToolOutputCardHarness();
@@ -61,16 +65,32 @@ configureLocalPreviews();
 configureMarkdownLinkOpener((url) => nativeBridge.openUrl(url), (url) => neighborNotificationTarget(url) !== null);
 installScrollActivity();
 
-if (!missionControlPrototype && !isGalleryRoute && !snakePrototype) {
+if (!missionControlPrototype && !isGalleryRoute && !isChatShowcaseRoute && !snakePrototype && !detachedAppId) {
   loadBundledPlugins();
 }
 
 // The app releases the boot cover once restored; this bounds a gate or failure that never reports ready.
 setTimeout(releaseBootCover, 10_000);
 
-if (isGalleryRoute) {
+if (detachedAppId) {
+  import("./components/Apps/DetachedAppWindow").then(({ DetachedAppWindow }) => {
+    ReactDOM.createRoot(root).render(
+      <FrontendCrashBoundary>
+        <DetachedAppWindow appId={detachedAppId} workspaceId={detachedWorkspaceId} />
+      </FrontendCrashBoundary>,
+    );
+    document.documentElement.dataset.codetermMounted = "true";
+    releaseBootCover();
+  });
+} else if (isGalleryRoute) {
   import("./components/Gallery/ComponentGallery").then(({ ComponentGallery }) => {
     ReactDOM.createRoot(root).render(<ComponentGallery />);
+    document.documentElement.dataset.codetermMounted = "true";
+    releaseBootCover();
+  });
+} else if (isChatShowcaseRoute) {
+  import("./components/Gallery/ChatShowcase").then(({ ChatShowcase }) => {
+    ReactDOM.createRoot(root).render(<ChatShowcase />);
     document.documentElement.dataset.codetermMounted = "true";
     releaseBootCover();
   });

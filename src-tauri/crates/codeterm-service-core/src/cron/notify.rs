@@ -124,7 +124,7 @@ mod tests {
     fn store_with_job() -> (CronState, String) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("crons.json");
-        std::mem::forget(dir); // keep the tempdir alive for the test's lifetime
+        codeterm_paths::remove_at_exit(dir.keep());
         let mut store = CronStore::new_with_path(path);
         let job = store
             .create(CronCreateParams {

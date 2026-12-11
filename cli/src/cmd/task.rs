@@ -54,6 +54,7 @@ fn run_canvas(client: &mut dyn RpcClient, action: CanvasAction) -> Result<Value,
             call(client, "canvas.focus", params)
         }
         CanvasAction::Filter { facet } => call(client, "canvas.filter", json!({ "facet": facet })),
+        _ => unreachable!("board canvas verbs are dispatched by cmd::canvas"),
     }
 }
 

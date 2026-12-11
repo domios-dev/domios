@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createDictationTransport } from "../../../lib/transport/dictation";
 import { uid } from "../../../lib/uid";
 import { useLatestCallback } from "../../../hooks/useLatestCallback";
+import { withLinkedSignal } from "../../../lib/abortLink";
 import { claimCaptureOwnership, releaseCaptureOwnership } from "./localRecordingCaptureModel";
 import type { DictationUpdate } from "./dictationSessionModel";
 import { clearDictationSetupHandoff } from "./DictationSetupPrompt";
@@ -133,7 +134,8 @@ export function useLiveDictation(tabId: string, identity: string, enabled: boole
   async function finalize(capture: Capture) {
     await capture.tail;
     if (owned.current !== capture) return;
-    const { update, stopReason } = await capture.transport.finish(++capture.sequence, frameSignal(capture));
+    const sequence = ++capture.sequence;
+    const { update, stopReason } = await withFrameSignal(capture, signal => capture.transport.finish(sequence, signal));
     publish(capture, update);
     capture.endReason ??= stopReason;
     if (owned.current !== capture) return;
@@ -147,8 +149,8 @@ export function useLiveDictation(tabId: string, identity: string, enabled: boole
     }
   }
 
-  function frameSignal(capture: Capture) {
-    return AbortSignal.any([capture.controller.signal, AbortSignal.timeout(DICTATION_BUFFER_MS + 100_000)]);
+  function withFrameSignal<T>(capture: Capture, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    return withLinkedSignal([capture.controller.signal], run, DICTATION_BUFFER_MS + 100_000);
   }
 
   async function stopCapture(capture: Capture, reason?: string, workletFinished = false) {
@@ -202,7 +204,7 @@ export function useLiveDictation(tabId: string, identity: string, enabled: boole
     pending.current = true;
     setPhase("starting");
     try {
-      const result = await transport.start();
+      const result = await transport.start(capture.controller.signal);
       if (owned.current !== capture) { if (result.state === "ready") await transport.cancel().catch(() => {}); return; }
       if (!enabledRef.current || identityRef.current !== capture.identity) { discard(capture); return; }
       if (result.state !== "ready") {
@@ -253,7 +255,8 @@ export function useLiveDictation(tabId: string, identity: string, enabled: boole
         // The worklet holds the credit until this frame leaves the transcription queue.
         capture.tail = capture.tail.then(async () => {
           if (owned.current !== capture) return;
-          const { update, stopReason } = await transport.frame(++capture.sequence, data, frameSignal(capture));
+          const sequence = ++capture.sequence;
+          const { update, stopReason } = await withFrameSignal(capture, signal => transport.frame(sequence, data, signal));
           publish(capture, update);
           if (stopReason) throw new Error(stopReason);
           if (owned.current === capture) capture.worklet?.port.postMessage("ack");

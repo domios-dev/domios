@@ -13,6 +13,7 @@ struct ExecutorSource<'a> {
     task_id: &'a str,
     source_attempt: ExecutorSourceFields<'a>,
     allow_incomplete_binding: bool,
+    unacknowledged: bool,
     /// The attempt is closed or retired, or its task is terminal: no live writer
     /// remains whose session identity must be proven before termination.
     settled: bool,
@@ -25,6 +26,7 @@ impl<'a> From<&'a TaskRespawnDraft> for ExecutorSource<'a> {
             task_id: &draft.task_id,
             source_attempt: (&draft.source_attempt).into(),
             allow_incomplete_binding: false,
+            unacknowledged: draft.source_attempt.acknowledged_at.is_none(),
             settled: false,
         }
     }
@@ -33,7 +35,7 @@ impl<'a> From<&'a TaskRespawnDraft> for ExecutorSource<'a> {
 impl ServiceContext {
     pub fn retire_respawn_executor(&self, draft: &TaskRespawnDraft) -> Result<(), String> {
         self.retire_executor_with(draft.into(), TabCloseReason::AgentRunEnded, |tabs| {
-            self.terminate_executor_tabs(tabs)
+            self.terminate_executor_tabs(tabs, true)
         })
     }
 
@@ -130,7 +132,7 @@ impl ServiceContext {
                 reserve(mux, id)
             },
             || {
-                self.terminate_executor_tabs(&tabs)?;
+                self.terminate_executor_tabs(&tabs, false)?;
                 validate(&self.mux.read(), tab_id)?;
                 self.record_owner_worker_termination(tab)
             },
@@ -230,6 +232,7 @@ impl ServiceContext {
                     task_id: &candidate.1,
                     source_attempt: (&candidate.2).into(),
                     allow_incomplete_binding: true,
+                    unacknowledged: false,
                     settled: false,
                 },
                 reason,
@@ -248,6 +251,7 @@ impl ServiceContext {
                 task_id: &task_id,
                 source_attempt: (&attempt).into(),
                 allow_incomplete_binding: false,
+                unacknowledged: false,
                 settled,
             },
             reason,
@@ -310,7 +314,9 @@ impl ServiceContext {
                 .ok();
             executor_close_refusal(tab, source, status.as_ref())
         })?;
-        self.retire_executor_with(source, reason, |tabs| self.terminate_executor_tabs(tabs))
+        self.retire_executor_with(source, reason, |tabs| {
+            self.terminate_executor_tabs(tabs, false)
+        })
     }
 
     fn close_terminal_worker_executor(
@@ -355,6 +361,7 @@ impl ServiceContext {
                 task_id,
                 source_attempt: (&candidate.attempt).into(),
                 allow_incomplete_binding: true,
+                unacknowledged: false,
                 settled: true,
             },
             reason,
@@ -401,7 +408,7 @@ impl ServiceContext {
             &tab.id,
             reason,
             validate,
-            || self.terminate_executor_tabs(&tabs),
+            || self.terminate_executor_tabs(&tabs, false),
             |mux, id| {
                 validate(mux, id)?;
                 let current = mux.get_tab_mut(id).ok_or("orphan executor disappeared")?;
@@ -412,13 +419,18 @@ impl ServiceContext {
         Ok(true)
     }
 
-    fn terminate_executor_tabs(&self, tabs: &[Tab]) -> Result<(), String> {
+    fn terminate_executor_tabs(&self, tabs: &[Tab], strict_chat_close: bool) -> Result<(), String> {
         for tab in tabs {
             if tab.is_chat_backend() {
-                let receipt = self.chatbackend_close_confirmed(&tab.id)?;
+                let receipt = if strict_chat_close {
+                    self.chatbackend_close_confirmed(&tab.id)?
+                } else {
+                    self.chatbackend_close_for_tab_close(&tab.id)?
+                };
                 if receipt.tab_id != tab.id
-                    || tab.agent_session_id.as_deref() != Some(receipt.session_id.as_str())
-                    || tab.session_binding_nonce != receipt.binding_nonce
+                    || (strict_chat_close
+                        && (tab.agent_session_id.as_deref() != Some(receipt.session_id.as_str())
+                            || tab.session_binding_nonce != receipt.binding_nonce))
                 {
                     return Err("chat backend retirement receipt identity changed".into());
                 }
@@ -459,6 +471,17 @@ impl ServiceContext {
         let tab_id = draft.source_attempt.executor_tab_id;
         let tabs = {
             let mux = self.mux.read();
+            if mux.get_tab(tab_id).is_none()
+                && mux.all_tabs().any(|tab| {
+                    tab.task_binding.as_ref().is_some_and(|binding| {
+                        binding.plan_id.as_deref() == Some(draft.plan_id)
+                            && binding.task_id.as_deref() == Some(draft.task_id)
+                            && binding.attempt_id.as_deref() == Some(draft.source_attempt.id)
+                    })
+                })
+            {
+                return Err("respawn source attempt is claimed by another tab".into());
+            }
             mux.get_tab(tab_id)
                 .map(|tab| {
                     validate_source(tab, draft)?;
@@ -467,6 +490,9 @@ impl ServiceContext {
                 .transpose()?
         };
         let Some(tabs) = tabs else {
+            if draft.unacknowledged {
+                return Ok(());
+            }
             return if self
                 .plan_store
                 .task_executor_termination_confirmed(

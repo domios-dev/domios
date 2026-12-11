@@ -248,3 +248,160 @@ fn trailing_colon_with_no_model_falls_back_to_provider_only() {
         ("claude".to_string(), None)
     );
 }
+
+#[test]
+fn team_show_renders_managed_by_and_role_specializations() {
+    let lines = team_specialization_lines(&json!({
+        "managed_by": {
+            "role": "orchestrator",
+            "harness": "rotterdom",
+            "profile": "fortress-overseer",
+            "source": "plugin:dwarf-fortress",
+            "revision": 2,
+            "summary": "Directs labor and stockpiles."
+        },
+        "specializations": [
+            {
+                "role": "orchestrator",
+                "harness": "rotterdom",
+                "profile": "fortress-overseer",
+                "source": "plugin:dwarf-fortress",
+                "revision": 2,
+                "summary": "Directs labor and stockpiles."
+            },
+            {
+                "role": "scout",
+                "harness": "rotterdom",
+                "profile": "cavern-scout",
+                "source": "team",
+                "revision": 1,
+                "summary": "Monitors cavern breaches."
+            }
+        ]
+    }));
+    assert_eq!(
+        lines[0],
+        "Managed by: plugin:dwarf-fortress / fortress-overseer (harness=rotterdom, rev=2) — Directs labor and stockpiles."
+    );
+    assert_eq!(lines[1], "Role specializations:");
+    assert!(
+        lines[2].contains("scout")
+            && lines[2].contains("cavern-scout")
+            && lines[2].contains("rev=1")
+    );
+    assert!(
+        team_specialization_lines(&json!({ "managed_by": null, "specializations": [] })).is_empty()
+    );
+}
+
+#[test]
+fn specialization_revise_params_parse_stdin_profile_and_reject_unknown_fields() {
+    let valid_json = r#"{"id":"audio-producer","harness":"rotterdom","tools":{"policy":"exclusive","allow":["mcp:daw"]}}"#;
+    let params = specialization::build_revise_params(
+        "team_1".into(),
+        "orchestrator".into(),
+        "rotterdom".into(),
+        "audio-producer".into(),
+        "team".into(),
+        Some("Audio lead".into()),
+        Some("-".into()),
+        Some(1),
+        Some("Tighten tools".into()),
+        Some("tab_mgr"),
+        &mut std::io::Cursor::new(valid_json),
+    )
+    .expect("valid profile parses");
+    assert_eq!(params["profile_data"]["id"], "audio-producer");
+    assert_eq!(params["profile_data"]["tools"]["policy"], "exclusive");
+    assert_eq!(params["expected_revision"], 1);
+    assert_eq!(params["caller_tab_id"], "tab_mgr");
+
+    let bad = specialization::build_revise_params(
+        "team_1".into(),
+        "orchestrator".into(),
+        "rotterdom".into(),
+        "audio-producer".into(),
+        "team".into(),
+        None,
+        Some("-".into()),
+        None,
+        None,
+        None,
+        &mut std::io::Cursor::new(
+            r#"{"id":"audio-producer","harness":"rotterdom","permissions":{"network":true}}"#,
+        ),
+    );
+    assert!(bad.is_err());
+}
+
+#[test]
+fn move_team_params_and_human_lines_carry_team_workspaces_and_counts() {
+    assert_eq!(
+        move_team_params("team_24eda595", "a8ccb3ef", Some("tab_ga")),
+        json!({
+            "team_id": "team_24eda595",
+            "workspace_id": "a8ccb3ef",
+            "caller_tab_id": "tab_ga",
+        })
+    );
+    let lines = move_team_lines(&json!({
+        "team": { "id": "team_24eda595", "name": "Rekap", "workspace_id": "a8ccb3ef" },
+        "from_workspace_id": "e3943f04",
+        "to_workspace_id": "a8ccb3ef",
+        "moved_tabs": ["t1", "t2", "t3"],
+        "updated_plans": ["pl_2l1cfo"],
+        "updated_crons": ["cron_1"],
+        "warnings": ["check custom worktree"],
+    }))
+    .expect("move result renders");
+    assert_eq!(
+        lines[0],
+        "Moved Team team_24eda595 (Rekap): e3943f04 -> a8ccb3ef (tabs=3, plans=1, crons=1)."
+    );
+    assert_eq!(lines[1], "Warning: check custom worktree");
+}
+
+#[test]
+fn team_pair_json_refusal_emits_structured_error_and_nonzero_exit() {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let refusal = SocketCallError::Rpc(crate::client::RpcError {
+        code: -32000,
+        message: "Manager and Worker Tabs need an explicit declaration to create orchestration pairs: pass --acknowledge-leaf to create it attributed to this tab, e.g. `domios team pair --acknowledge-leaf ...`.".into(),
+        data: Some(json!({
+            "code": "refused",
+            "reason": "leaf_acknowledgement_required",
+            "hint": "pass --acknowledge-leaf to create the Team attributed to this tab",
+        })),
+    });
+    let exit = render_pair_outcome(true, Err(refusal), &mut out, &mut err);
+    assert_eq!(exit, Some(crate::cmd::print::CLI_ERROR_EXIT_CODE));
+    assert!(
+        err.is_empty(),
+        "json error must stay on stdout, got stderr: {}",
+        String::from_utf8_lossy(&err)
+    );
+    let parsed: Value = serde_json::from_slice(&out).expect("valid json error envelope");
+    assert_eq!(parsed["ok"], false);
+    assert_eq!(parsed["error"]["code"], "refused");
+    assert!(parsed["error"]["message"]
+        .as_str()
+        .unwrap_or("")
+        .contains("--acknowledge-leaf"));
+    assert!(parsed["error"]["hint"]
+        .as_str()
+        .unwrap_or("")
+        .contains("--acknowledge-leaf"));
+}
+
+#[test]
+fn team_pair_json_null_result_fails_with_structured_error_instead_of_silent_null() {
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let exit = render_pair_outcome(true, Ok(Value::Null), &mut out, &mut err);
+    assert_eq!(exit, Some(crate::cmd::print::CLI_ERROR_EXIT_CODE));
+    assert!(err.is_empty());
+    let parsed: Value = serde_json::from_slice(&out).expect("valid json error envelope");
+    assert_eq!(parsed["ok"], false);
+    assert!(parsed["error"]["message"].is_string());
+}

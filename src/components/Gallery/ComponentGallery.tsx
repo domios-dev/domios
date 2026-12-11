@@ -48,9 +48,29 @@ export function ComponentGallery() {
         minHeight: "100vh",
       }}
     >
-      <h1 style={{ fontSize: "1rem", fontWeight: 600, marginBottom: "2rem" }}>
-        Component Gallery — shared primitives
-      </h1>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "1rem", marginBottom: "2rem" }}>
+        <h1 style={{ fontSize: "1rem", fontWeight: 600, margin: 0 }}>
+          Component Gallery — shared primitives
+        </h1>
+        <a
+          href="?prototype=chat-showcase"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "0.4rem",
+            padding: "0.4rem 0.75rem",
+            borderRadius: 8,
+            border: "1px solid var(--ct-border, rgba(255,255,255,0.16))",
+            background: "var(--ct-surface, #242424)",
+            color: "var(--ct-accent, #58a6ff)",
+            fontSize: "12px",
+            fontWeight: 500,
+            textDecoration: "none",
+          }}
+        >
+          Open Chat Showcase →
+        </a>
+      </div>
 
       <Section title="Participant mentions"><MentionChipGallery /></Section>
 

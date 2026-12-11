@@ -1,5 +1,25 @@
 const MUX_STREAM_PATHS = new Set(["/api/mesh/relay-stream", "/api/output/stream", "/api/events/stream"]);
 
+export type MuxCarrier = "sse" | "ws";
+
+export type MuxWebSocketLike = Pick<WebSocket, "onopen" | "onmessage" | "onerror" | "onclose" | "close">;
+
+export type MuxWebSocketFactory = (url: string) => MuxWebSocketLike;
+
+export function normalizeMuxCarrier(value: unknown): MuxCarrier {
+  return value === "ws" ? "ws" : "sse";
+}
+
+export function toWebSocketOrigin(origin: string): string {
+  const url = new URL(origin);
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
+    || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("Explicit daemon HTTP origin required");
+  }
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.origin;
+}
+
 /** Startup readiness stays a direct, finite stream: the carrier's own session waits for that readiness. */
 export function isDirectDaemonPath(path: string): boolean {
   return new URL(path, "http://daemon").pathname === "/api/startup/events";
@@ -58,7 +78,19 @@ export type MuxChannelEnd =
 export type MuxFrame =
   | { channel: string; kind: "open"; status: number; headers: [string, string][] }
   | { channel: string; kind: "chunk"; chunk: string; enc: "utf8" | "base64"; credit: number }
+  /** A whole `application/json` body, already parsed as part of its frame. */
+  | { channel: string; kind: "json"; value: unknown; credit: number }
   | { channel: string; kind: "end"; end: MuxChannelEnd };
+
+/** A mux response that received its body as one JSON frame exposes the parsed value here,
+ *  so a JSON reader skips re-encoding and re-parsing the body text. */
+export const MUX_JSON_BODY = Symbol("mux-json-body");
+type ParsedJsonBody = { value: unknown } | null;
+
+export function parsedMuxJson(response: Response): Promise<ParsedJsonBody> {
+  const read = (response as Response & { [MUX_JSON_BODY]?: () => Promise<ParsedJsonBody> })[MUX_JSON_BODY];
+  return read ? read.call(response) : Promise.resolve(null);
+}
 
 function channelEnd(value: unknown): MuxChannelEnd | null {
   if (typeof value !== "object" || value === null || !("reason" in value)) return null;
@@ -84,8 +116,10 @@ export function decodeMuxFrame(value: unknown): MuxFrame | null {
     && Array.isArray(frame.headers) && frame.headers.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(value => typeof value === "string"))) {
     return { channel, kind: "open", status: Number(frame.status), headers: frame.headers as [string, string][] };
   }
+  const credit = Number.isSafeInteger(frame.credit) && Number(frame.credit) > 0 ? Number(frame.credit) : 0;
   if (typeof frame.chunk === "string" && (frame.enc === "utf8" || frame.enc === "base64")) {
-    return { channel, kind: "chunk", chunk: frame.chunk, enc: frame.enc, credit: Number.isSafeInteger(frame.credit) && Number(frame.credit) > 0 ? Number(frame.credit) : 0 };
+    return { channel, kind: "chunk", chunk: frame.chunk, enc: frame.enc, credit };
   }
+  if ("json" in frame) return { channel, kind: "json", value: frame.json, credit };
   return null;
 }

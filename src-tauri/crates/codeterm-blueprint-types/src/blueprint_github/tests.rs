@@ -18,7 +18,13 @@ fn github_probe_uses_explicit_repo_and_read_only_resources() {
         .command()
         .unwrap();
         assert!(command.contains("--repo owner/project"));
-        assert!(command.ends_with(expected));
+        assert!(command.contains(expected));
+        if matches!(resource, GithubResource::Run | GithubResource::Jobs) {
+            assert!(command.contains(
+                "jobs:[.jobs[]|{name,status,conclusion,databaseId,startedAt,completedAt,url}]"
+            ));
+            assert!(!command.contains("steps"));
+        }
     }
 }
 

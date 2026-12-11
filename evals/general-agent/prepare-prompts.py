@@ -11,6 +11,12 @@ def at_revision(root: Path, revision: str, path: str) -> str:
     ).stdout
 
 
+def primer_with_discovery(source) -> str:
+    primer = source('agent_codeterm_primer.md')
+    discovery = source('plugin_discovery_rule.md')
+    return f'{primer}\n{discovery}' if discovery else primer
+
+
 def general_agent(source) -> str:
     template = source('general_agent.md')
     cli = source('codeterm_cli.md')
@@ -21,7 +27,7 @@ def general_agent(source) -> str:
     if '{interactive_child_pty_operation}' in template:
         template = template.replace('{interactive_child_pty_operation}', source('interactive_child_pty.md'))
     return '\n\n---\n\n'.join([
-        source('agent_codeterm_primer.md'), template,
+        primer_with_discovery(source), template,
         source('codeterm_rule.md'), source('bridge_mem.md'),
     ])
 
@@ -37,7 +43,7 @@ def main() -> None:
         'general-agent': [],
         'bootstrap': ['bootstrap_instructions.md'],
         'spawned-agent': [
-            'agent_codeterm_primer.md', 'agent_pad_rule.md',
+            'agent_pad_rule.md',
             'rich_rendering_guidance.md',
         ],
     }
@@ -49,7 +55,7 @@ def main() -> None:
                     return at_revision(root, args.baseline_ref, path).strip()
                 return (root / path).read_text(encoding='utf-8').strip()
 
-            fragments = [] if family == 'spawned-agent' else [general_agent(source)]
+            fragments = [primer_with_discovery(source)] if family == 'spawned-agent' else [general_agent(source)]
             fragments.extend(source(name) for name in names)
             if family == 'spawned-agent':
                 path = 'src-tauri/prompts/utility_tab_guidance.md'

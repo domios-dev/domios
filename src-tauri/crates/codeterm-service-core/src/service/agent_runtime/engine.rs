@@ -24,6 +24,9 @@ use std::{
 mod accounts;
 mod credential_stamp;
 pub(super) use credential_stamp::changed as credentials_changed;
+#[cfg(test)]
+pub(crate) use recovery::TestProcessFactory;
+pub(super) mod recovery;
 mod retirement;
 use retirement::stop_session;
 pub use retirement::stop_switch_source_blocking;
@@ -40,6 +43,12 @@ pub fn requested(svc: &ServiceContext, provider: &str) -> bool {
 }
 pub fn for_tab(tab: &str) -> Option<Arc<Session>> {
     SESSIONS.lock().get(tab).cloned()
+}
+pub(crate) fn recovering(tab: &str) -> bool {
+    for_tab(tab).is_some_and(|session| session.recovery.active())
+}
+pub(crate) fn cancel_recovery_for_stop(tab: &str) -> bool {
+    for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop())
 }
 pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
     SESSIONS
@@ -71,33 +80,6 @@ pub(super) fn login_pending_session(
     }
     Err(error)
 }
-pub fn has_live_bound_session(tab: &crate::multiplexer::types::Tab) -> bool {
-    let Some(session) = for_tab(&tab.id) else {
-        return false;
-    };
-    let context = session.context.lock().clone();
-    let ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
-    let process_live = session
-        .process
-        .lock()
-        .as_ref()
-        .is_some_and(|process| process.ended.borrow().is_none());
-    *session.account.lock()
-        == tab
-            .restorable_launch
-            .account_id
-            .as_deref()
-            .unwrap_or("default")
-        && session.provider == tab.agent_type.as_deref().unwrap_or_default()
-        && context.tab_id == tab.id
-        && Some(context.binding_nonce.as_str()) == tab.session_binding_nonce.as_deref()
-        && context.thread_id == tab.agent_session_id
-        && session
-            .thread_loaded
-            .load(std::sync::atomic::Ordering::Acquire)
-        && ready
-        && process_live
-}
 
 #[path = "engine/backfill.rs"]
 pub(super) mod backfill;
@@ -107,7 +89,7 @@ pub use icons::refresh_provider_profile_icons;
 #[path = "engine/launch.rs"]
 mod launch;
 mod resume;
-use launch::{require_launch_authority, validate_loaded_settings};
+use launch::{require_launch_authority, validate_loaded_settings, validate_restored_arguments};
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "engine/test_support.rs"]
@@ -258,6 +240,8 @@ fn cancel_stop_retry(svc: &ServiceContext, tab: &str) {
         log::warn!("[runtime-retry] queued retry cleanup failed for {tab}: {error}");
     }
 }
+
+pub(in crate::service::agent_runtime) use accounts::ensure_addressed;
 
 pub async fn ensure(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, RuntimeFailure> {
     accounts::ensure(svc, tab, None).await
@@ -433,6 +417,7 @@ async fn ensure_scoped(
                 state.restore_timing(saved_state.as_ref());
                 Arc::new(Session {
                     capacity_retry: Mutex::new(Default::default()),
+                    recovery: Default::default(),
                     update_generation: std::sync::atomic::AtomicU64::new(0),
                     update_recovery_available: std::sync::atomic::AtomicBool::new(false),
                     provider: provider.clone(),
@@ -485,6 +470,7 @@ async fn ensure_scoped(
                     compaction: Mutex::new(Default::default()),
                     abort_note: Mutex::new(None),
                     history_retry: Mutex::new(None),
+                    pending_store_binding: Mutex::new(None),
                 })
             })
             .clone();
@@ -506,37 +492,34 @@ async fn ensure_scoped(
             .map_err(|_| RuntimeFailure::Superseded)?
             .map_err(RuntimeFailure::Refused)?;
     }
-    let attempted = std::sync::atomic::AtomicBool::new(false);
-    let result = tokio::time::timeout(Duration::from_secs(60), async {
-        let _permit = session
-            .gate
-            .acquire()
-            .await
-            .map_err(|_| RuntimeFailure::Superseded)?;
-        check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
-        attempted.store(true, std::sync::atomic::Ordering::Release);
-        let result = ensure_locked(svc, tab, &provider, &config, &session, fork.as_ref()).await;
-        if let Err(reason) = &result {
-            launch::retire_refused_start(svc, &session, reason).await;
-            let mut state = session.state.lock();
-            let epoch = state.epoch;
-            state.degrade(epoch, reason);
-        }
-        result
-    })
+    let cancellation = session.recovery.observe();
+    let permit = tokio::time::timeout(Duration::from_secs(60), session.gate.acquire())
+        .await
+        .map_err(|_| RuntimeFailure::Deadline)?
+        .map_err(|_| RuntimeFailure::Superseded)?;
+    check_expected_nonce(svc, tab, Some(&nonce))?;
+    let result = recovery::ensure(
+        svc,
+        tab,
+        &config,
+        &session,
+        fork.as_ref(),
+        cancellation,
+        None,
+    )
     .await
-    .map_err(|_| RuntimeFailure::Deadline)
-    .and_then(|result| result)
     .map_err(|reason| super::restore::refusal(svc, &session, saved_state.as_ref(), reason));
     if let Err(reason) = result {
-        if attempted.load(std::sync::atomic::Ordering::Acquire) {
+        if !matches!(reason, RuntimeFailure::Superseded) {
+            launch::retire_refused_start(svc, &session, &reason).await;
             let epoch = session.state.lock().epoch;
-            session.state.lock().degrade(epoch, &reason);
+            recovery::apply_degraded(&session, epoch, &reason);
             publish(svc, tab, &session);
             super::lost_session::schedule(svc, &session, &reason);
         }
         return Err(reason);
     }
+    drop(permit);
     Ok(session)
 }
 
@@ -564,8 +547,12 @@ pub async fn ensure_locked(
     config: &Value,
     session: &Arc<Session>,
     fork: Option<&(String, String)>,
+    exact_resume: bool,
 ) -> Result<(), RuntimeFailure> {
     let thread = session.context.lock().thread_id.clone();
+    if exact_resume && thread.as_deref().is_none_or(str::is_empty) {
+        return Err(RuntimeFailure::Superseded);
+    }
     let saved = serde_json::to_value(session.state.lock().snapshot()).ok();
     launch::refused_start(thread.as_deref(), saved.as_ref())?;
     if fork.is_some() && session.context.lock().thread_id.is_some() {
@@ -710,8 +697,12 @@ pub async fn ensure_locked(
             let scoped_reply = neighbor_reply.clone();
             let switch_launch =
                 crate::service::messenger::switch_handoff::launch_authority(svc, tab);
-            let (process, host_mcp, declared_bridges, stamp) =
+            let (process, host_mcp, declared_bridges, stamp, pending_store) =
                 codeterm_plugin::js_runtime::spawn_blocking(move || {
+                    #[cfg(test)]
+                    if let Some(factory) = owner.try_ext::<recovery::TestProcessFactory>() {
+                        return (factory.0)().map(|process| (process, None, None, None, None));
+                    }
                     let nonce = launch_nonce;
                     let authority = LaunchAuthority::verify(
                         &owner,
@@ -738,12 +729,20 @@ pub async fn ensure_locked(
                             reason: "Runtime cwd missing".into(),
                         })?;
                     resume::prepare_startup_credential(&owner, &context);
+                    let mut store = super::session_store::prepare_launch(
+                        &owner,
+                        &target,
+                        &provider_id,
+                        &nonce,
+                        &launch,
+                        spawn_invocation.as_deref(),
+                    )?;
                     let mut env =
                         super::environment::compose(&owner, &target, &provider_id, &nonce)
                             .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
                     env.extend(
-                        owner
-                            .model_provider_launch_env(&provider_id)
+                        store
+                            .scope_sync(|| owner.model_provider_launch_env(&provider_id))
                             .map_err(|error| RuntimeFailure::SpawnFailed {
                                 reason: error.to_string(),
                             })?,
@@ -756,6 +755,7 @@ pub async fn ensure_locked(
                         restricted_cli,
                     )
                     .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+                    store.apply_to_env(&mut env);
                     if !super::authority::verifies(&owner, &target, &provider_id, &nonce)
                         || !launch.verifies(&owner, &target)
                     {
@@ -780,12 +780,21 @@ pub async fn ensure_locked(
                         &provider_id,
                         spawn_invocation.as_deref(),
                     );
-                    super::process::spawn(&launch, &cwd, env, &target).map(|process| {
+                    let pending_store = store.take_pending_binding();
+                    super::process::spawn_with_env_removals(
+                        &launch,
+                        &cwd,
+                        env,
+                        store.removals(),
+                        &target,
+                    )
+                    .map(|process| {
                         (
                             Arc::new(process),
                             host_mcp,
                             launch.capability.client_bridges.clone(),
                             stamp,
+                            pending_store,
                         )
                     })
                 })
@@ -801,6 +810,7 @@ pub async fn ensure_locked(
                 return Err(RuntimeFailure::Superseded);
             }
             *session.credential_stamp.lock() = stamp;
+            *session.pending_store_binding.lock() = pending_store;
             session.context.lock().host_mcp = host_mcp;
             let bridge_context = session.context.lock().clone();
             let installed = codeterm_plugin::js_runtime::spawn_blocking(move || {
@@ -900,16 +910,18 @@ pub async fn ensure_locked(
             .is_none();
     super::model_unavailable::apply_remembered(svc, session, implicit).await?;
     let context = session.context.lock().clone();
+    let requested_settings = context.settings.clone();
     let operation = resume::load_operation(&context, &config, neighbor_reply, fork)?;
     let fallback = super::model_unavailable::Fallback::new(implicit);
     session.state.lock().pending_load_notice = None;
     let result = super::model_unavailable::FALLBACK
         .scope(
             fallback.clone(),
-            resume::load(svc, provider, session, &process, operation),
+            resume::load(svc, provider, session, &process, operation, exact_resume),
         )
         .await?;
     let context = session.context.lock().clone();
+    let requested_settings = fallback.requested_settings(requested_settings, &context.settings);
     let (thread_id, settings, load_notice) = match (fork, result) {
         (
             Some((expected_source, expected_turn)),
@@ -951,7 +963,7 @@ pub async fn ensure_locked(
                 );
             }
             let notice =
-                validate_loaded_settings(&context.settings, &settings, |requested, reported| {
+                validate_loaded_settings(&requested_settings, &settings, |requested, reported| {
                     crate::service::session_model::session_model_matches(
                         &svc.agent_registry,
                         provider,
@@ -989,7 +1001,7 @@ pub async fn ensure_locked(
     )?;
     let settings = session.context.lock().settings.clone();
     super::projections::controls(svc, session, settings.clone());
-    super::selections::persist_loaded(svc, session, &context.settings, &settings)?;
+    super::selections::persist_loaded(svc, session, &requested_settings, &settings)?;
     super::full_access::finish_load(svc, session, load_notice);
     publish_controls(svc, tab, session);
     if let Err(reason) = super::controls::refresh_service_tiers(svc, session).await {
@@ -999,24 +1011,11 @@ pub async fn ensure_locked(
     let target = tab.to_string();
     let thread = thread_id.clone();
     let nonce = session.context.lock().binding_nonce.clone();
+    let pending_store = session.pending_store_binding.lock().take();
     codeterm_plugin::js_runtime::spawn_blocking(move || {
+        super::session_store::finalize_bound_tab(&owner, &target, &nonce, pending_store);
         owner.finalize_runtime_worker_session(&target, &thread, &nonce)?;
-        let main = {
-            let mux = owner.mux.read();
-            mux.get_tab(&target).is_some_and(|tab| {
-                crate::service::general_agent::session_contract::owns_main(&mux, tab)
-            })
-        };
-        if main {
-            let provider = owner
-                .mux
-                .read()
-                .get_tab(&target)
-                .and_then(|tab| tab.agent_type.clone());
-            if let Some(provider) = provider {
-                crate::service::general_agent::persist_switched_session(&provider, &thread);
-            }
-        }
+        crate::service::general_agent::persist_switched_tab_session(&owner.mux, &target, &thread);
         Ok::<(), String>(())
     })
     .await
@@ -1090,10 +1089,12 @@ pub async fn ensure_locked(
     session
         .thread_loaded
         .store(true, std::sync::atomic::Ordering::Release);
-    super::model_unavailable::FALLBACK
-        .scope(fallback, super::bootstrap::submit(svc, session, &process))
-        .await?;
-    super::owned_context::inject_abort_note(svc, session, &process, &thread_id).await;
+    if !exact_resume {
+        super::model_unavailable::FALLBACK
+            .scope(fallback, super::bootstrap::submit(svc, session, &process))
+            .await?;
+        super::owned_context::inject_abort_note(svc, session, &process, &thread_id).await;
+    }
     if !session.state.lock().load(context.epoch, &thread_id) {
         return Err(RuntimeFailure::Superseded);
     }
@@ -1140,41 +1141,13 @@ pub use binding::validate_binding;
 pub(super) use binding::validate_restart_binding;
 pub use binding::{conversation_unavailable, session_load_refused};
 
-pub(super) fn snapshot(session: &Session) -> model::RuntimeSnapshot {
-    let mut snapshot = session.state.lock().snapshot();
-    super::update::mask_recoverable_failure(
-        &mut snapshot,
-        session
-            .update_recovery_available
-            .load(std::sync::atomic::Ordering::Acquire),
-    );
-    {
-        let cache = session.cache.lock();
-        snapshot.history = Some(cache.backfill());
-        snapshot.history_pages = Some(cache.history_pages());
-    }
-    snapshot.history_error = session
-        .history_retry
-        .lock()
-        .as_ref()
-        .map(|failure| failure.error.clone());
-    snapshot
-}
+mod status;
+pub use status::has_live_bound_session;
+pub(super) use status::snapshot;
 
 mod publication;
 pub use publication::publish;
 pub(super) use publication::{publish_controls, publish_degraded};
-
-fn validate_restored_arguments(
-    provider: &str,
-    launch: Option<&crate::multiplexer::types::RestorableLaunchParameters>,
-) -> Result<(), RuntimeFailure> {
-    let args = launch
-        .and_then(|launch| launch.args.as_deref())
-        .unwrap_or_default();
-    crate::service::spawn_capability::validate_runtime_launch_arguments(provider, args)
-        .map_err(|reason| RuntimeFailure::Refused(reason.to_string()))
-}
 
 #[cfg(test)]
 #[path = "engine/tests.rs"]

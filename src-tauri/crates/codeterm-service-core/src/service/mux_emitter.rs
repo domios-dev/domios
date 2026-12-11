@@ -3,7 +3,14 @@ use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Arc};
 
 #[derive(Default)]
-pub(super) struct MuxEmitter(parking_lot::Mutex<Option<Emitter<ServiceContext>>>);
+pub(super) struct MuxEmitter(parking_lot::Mutex<EmitterState>);
+
+#[derive(Default)]
+struct EmitterState {
+    sender: Option<Emitter<ServiceContext>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    stopped: bool,
+}
 
 struct Pending<T> {
     latest: Option<T>,
@@ -65,14 +72,20 @@ impl MuxEmitter {
         cause: Option<MuxEmitCause>,
     ) {
         let mut emitter = self.0.lock();
-        if emitter.is_none() {
+        if emitter.stopped {
+            return;
+        }
+        if emitter.sender.is_none() {
             let (sender, receiver) = Emitter::channel();
             let pending = sender.pending.clone();
             match std::thread::Builder::new()
                 .name("mux-emit".into())
                 .spawn(move || run(receiver, pending, emit))
             {
-                Ok(_) => *emitter = Some(sender),
+                Ok(worker) => {
+                    emitter.sender = Some(sender);
+                    emitter.worker = Some(worker);
+                }
                 Err(error) => {
                     log::error!("[events] mux emitter spawn failed: {error}");
                     drop(emitter);
@@ -86,16 +99,31 @@ impl MuxEmitter {
                 }
             }
         }
-        if let Some(sender) = emitter.as_ref() {
+        if let Some(sender) = emitter.sender.as_ref() {
             if let Some((state, snapshot_requested, focuses, causes)) =
                 sender.request(service.clone(), focus, cause)
             {
-                *emitter = None;
+                emitter.sender = None;
                 drop(emitter);
                 log::error!("[events] mux emitter disconnected");
                 emit(state, snapshot_requested, focuses, causes);
             }
         }
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn shutdown(&self) -> Result<(), String> {
+        let worker = {
+            let mut emitter = self.0.lock();
+            emitter.stopped = true;
+            drop(emitter.sender.take());
+            emitter.worker.take()
+        };
+        if let Some(worker) = worker {
+            worker
+                .join()
+                .map_err(|_| "mux emitter worker panicked during shutdown".to_string())?;
+        }
+        Ok(())
     }
 }
 
@@ -145,15 +173,18 @@ pub(super) fn emit_snapshot(service: &ServiceContext, causes: u64) {
         &service.agent_tracker,
         &service.agent_registry,
     );
+    let mut desk_unchanged = false;
     let unchanged = match service
         .ext::<Arc<PublishedMuxState>>()
-        .publish_change(snapshot.generation, &snapshot)
+        .publish_frame(snapshot.generation, &snapshot)
     {
-        Ok(Some(signal)) => {
+        Ok(Some(frame)) => {
+            // A pure status batch that only moved a working ticker leaves the desk as it was.
+            desk_unchanged = frame.ticker_only && causes == MuxEmitCause::TabStatus.bit();
             service
                 .events
-                .publish_generic("mux-state-changed", signal.clone());
-            service.events.broadcast("mux-state-changed", signal);
+                .publish_generic("mux-state-changed", frame.event.clone());
+            service.events.broadcast("mux-state-changed", frame.event);
             false
         }
         Ok(None) => {
@@ -165,7 +196,7 @@ pub(super) fn emit_snapshot(service: &ServiceContext, causes: u64) {
             false
         }
     };
-    if !unchanged {
+    if !unchanged && !desk_unchanged {
         if let Err(error) = super::session_persist::submit_session_snapshot_with_intent(
             service,
             &service.mux,

@@ -212,7 +212,7 @@ fn chatbackend_metadata_retains_prepared_worker_params_without_exposing_env() {
     let crate::service::spawn::TabCommand::ChatBackend { config, .. } = &spec.command else {
         panic!("chat backend")
     };
-    assert_eq!(config["systemPrompt"], "opaque-system");
+    assert_eq!(config["customPrompt"], "opaque-system");
     assert_eq!(config["effort"], "opaque-effort");
     let wire = serde_json::to_value(&spec).unwrap();
     assert!(wire.get("chatbackend_launch").is_none());
@@ -243,7 +243,19 @@ fn direct_runtime_routing_preserves_hidden_worker_env_and_task() {
         owner_linkage: None,
         runtime_fork: None,
     }));
+    let mut native_params = spec.chatbackend_launch.as_ref().unwrap().params.clone();
+    let original_native =
+        crate::service::orchestrator::compose_runtime_system_prompt(&mut native_params).unwrap();
     spec.route_agent_to_chatbackend().unwrap();
+    assert_eq!(
+        spec.chatbackend_launch
+            .as_ref()
+            .unwrap()
+            .params
+            .system_prompt
+            .as_deref(),
+        Some(original_native.as_str())
+    );
     assert_eq!(
         spec.visibility,
         crate::service::spawn::TabVisibility::Hidden
@@ -254,7 +266,13 @@ fn direct_runtime_routing_preserves_hidden_worker_env_and_task() {
     let crate::service::spawn::TabCommand::ChatBackend { config, .. } = &spec.command else {
         panic!("chat backend")
     };
-    let prompt = config["systemPrompt"].as_str().unwrap();
+    let prompt = metadata.params.system_prompt.as_deref().unwrap();
+    assert_eq!(config["customPrompt"], "opaque-system");
+    assert!(!config["hostSystemPrompt"]
+        .as_str()
+        .unwrap()
+        .contains("opaque-system"));
+    assert!(config.get("systemPrompt").is_none());
     assert_eq!(prompt.matches("opaque-system").count(), 1);
     assert_eq!(prompt.matches("opaque-task").count(), 1);
     assert!(prompt.contains(crate::service::orchestrator::ROLE_AUTHORITY));
@@ -318,6 +336,11 @@ fn runtime_routing_preserves_plan_task_authority_while_composing_identity() {
     let prompt = actual.system_prompt.take().unwrap();
     assert_eq!(prompt.matches("opaque-system").count(), 1);
     assert_eq!(prompt.matches("opaque-task\nUnicode: λ").count(), 1);
+    let layers = actual.chatbackend_prompt_layers.take().unwrap();
+    assert_eq!(layers.custom_prompt.as_deref(), Some("opaque-system"));
+    let host = layers.host_system_prompt.unwrap();
+    assert!(host.contains(crate::service::orchestrator::ROLE_AUTHORITY));
+    assert!(!host.contains("opaque-system"));
     assert_eq!(format!("{actual:?}").into_bytes(), expected);
 }
 
@@ -341,13 +364,10 @@ fn runtime_routing_refuses_a_spec_without_original_parameters() {
 fn single_binary_runtime_preflights_declared_install_dirs_and_recovers_without_restart() {
     use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
 
+    let install_temp = tempfile::tempdir().unwrap();
+    let install_dir = install_temp.path().to_path_buf();
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    let install_dir = std::env::temp_dir().join(format!(
-        "domios_runtime_install_dir_{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&install_dir).unwrap();
     let binary = format!("domios_rt_cli_{}", uuid::Uuid::new_v4().simple());
     #[cfg(windows)]
     let binary_path = install_dir.join(format!("{binary}.cmd"));
@@ -420,5 +440,51 @@ fn single_binary_runtime_preflights_declared_install_dirs_and_recovers_without_r
             .classify_spawn_target_for_params(provider_id, &params),
         Ok(true)
     );
-    let _ = std::fs::remove_dir_all(&install_dir);
+}
+
+#[test]
+fn non_session_config_spawn_only_opens_without_requested_instructions() {
+    for (role, task, custom) in [
+        (None, None, None),
+        (Some("Orchestrator"), None, None),
+        (None, Some("opaque-task-73"), None),
+        (None, None, Some("opaque-custom-98")),
+    ] {
+        let requested = role.is_some() || task.is_some() || custom.is_some();
+        let (mux, tab) = MultiplexerState::new();
+        let fixture = ServiceFixture::new(mux);
+        let registry = &fixture.service.chatbackend_registry;
+        let provider = "shell-transport-fixture";
+        registry.register(provider, std::sync::Arc::new(ShellFixture));
+        let mut params = SpawnAgentParams {
+            agent: Some(provider.into()),
+            role: role.map(str::to_owned),
+            task: task.map(str::to_owned),
+            system_prompt: custom.map(str::to_owned),
+            ..Default::default()
+        };
+        crate::service::orchestrator::move_chatbackend_task_to_system_prompt(
+            registry,
+            provider,
+            &mut params,
+        );
+        let spec = crate::service::spawn::SpawnTabSpec::from_agent_params_with_chatbackends(
+            registry, params,
+        );
+        let crate::service::spawn::TabCommand::ChatBackend { config, .. } = spec.command else {
+            panic!("chat backend")
+        };
+        assert!(config.get("hostSystemPrompt").is_none());
+        assert_eq!(config.get("customPrompt").is_some(), requested);
+        let result = fixture
+            .service
+            .chatbackend_open_session(provider, &tab, config);
+        if requested {
+            assert!(result
+                .unwrap_err()
+                .contains("chat_backend_session_config_required"));
+        } else {
+            assert_eq!(result.unwrap(), "session");
+        }
+    }
 }

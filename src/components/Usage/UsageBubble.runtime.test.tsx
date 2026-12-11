@@ -121,9 +121,17 @@ assert.equal(resetRequests.length,5);
 assert.deepEqual(resetRequests[4],{action:"read"});
 await render({...reading,billing_mode:"api",token_usage:{captured_at:Date.now(),value:{input_tokens:100,output_tokens:20,cache_read_tokens:30,cost_micros:20000}}});
 const button=container.querySelector("button")!;
-assert.equal(button.getAttribute("aria-label"),"usage 120 tokens · $0.02");
+assert.equal(button.textContent,"—");
+assert.equal(button.getAttribute("aria-label"),"context limit unknown");
 await act(async()=>button.dispatchEvent(new MouseEvent("click",{bubbles:true})));
-assert.match(document.querySelector('[role="status"]')?.textContent ?? "",/cached input: 30/);
+const tokenDialog=document.querySelector('[role="dialog"][aria-label="usage details"]');
+assert.ok(tokenDialog);
+assert.ok(tokenDialog.textContent?.includes("Limit unknown"));
+const tokenBreakdown=tokenDialog.querySelector('[aria-label="Token breakdown"]');
+assert.ok(tokenBreakdown);
+assert.deepEqual(Array.from(tokenBreakdown.querySelectorAll("dd")).map(row=>row.textContent),["100","20","30"]);
+await act(async()=>Array.from(tokenDialog.querySelectorAll("button")).find(button=>button.textContent==="Close")!.click());
+assert.equal(document.querySelector('[role="dialog"][aria-label="usage details"]'),null);
 groupUsage = [{ group: "deepseek", spend_remaining_cents: 917 }];
 const renderModelSpend = (modelId: string) => act(async () => root.render(
   <UsageBubble key="model-spend" provider="fixture" tabId="own" threadId="thread" trackingEnabled chatBackend
@@ -241,13 +249,13 @@ assert.equal(quotaTrigger.getAttribute("aria-label"), "Gemini usage limits, 5h 4
 assert.equal(quotaTrigger.querySelectorAll("svg").length, 2);
 await act(async () => quotaTrigger.click());
 const quotaDetails = document.querySelector('[role="dialog"][aria-label="usage details"]')!;
-const groupSelect = quotaDetails.querySelector("select")!;
-assert.equal(groupSelect.value, "Gemini");
+const groupSelect = quotaDetails.querySelector<HTMLButtonElement>('button[aria-label="Quota group: Gemini"]')!;
+assert.ok(groupSelect);
 assert.equal(quotaDetails.textContent?.includes("98%"), false);
-await act(async () => {
-  groupSelect.value = "3P";
-  groupSelect.dispatchEvent(new Event("change", { bubbles: true }));
-});
+await act(async () => groupSelect.click());
+const otherGroup = [...document.querySelectorAll<HTMLButtonElement>('button[role="menuitemradio"]')].find(button => button.textContent?.trim() === "3P");
+assert.ok(otherGroup);
+await act(async () => otherGroup.click());
 assert.ok(quotaDetails.textContent?.includes("98%"));
 assert.equal(quotaDetails.textContent?.includes("Gemini weekly"), false);
 assert.equal(quotaTrigger.getAttribute("aria-label"), "Gemini usage limits, 5h 4% used, weekly 12% used");

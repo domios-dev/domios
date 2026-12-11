@@ -4,7 +4,7 @@ import type {JsonValue, Operation, RuntimeContext, RuntimeFrame, RuntimePlan, Ru
 import {runtimePlan,runtimeResponse,runtimeReduce} from "../src/runtime";
 import {v2History} from "../src/runtimeV2Projection";
 import {v2AuthEvents, v2LoginEvents} from "../src/runtimeV2Auth";
-import {binding} from "../src/runtimeState";
+import {binding, effectiveContextLimit, runtimeUsageAccounting} from "../src/runtimeState";
 import {v2Model} from "../src/runtimeV2";
 
 const fixture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/runtime-http-sse.json",import.meta.url),"utf8")) as {
@@ -30,7 +30,9 @@ function initialized(tab:string, model="fixture/fixture") {
   let plan=runtimePlan(ctx,op);
   plan=continued(response(ctx,op,plan,fixture.health));assert.equal(call(plan).method,"v2.provider.list");
   plan=continued(response(ctx,op,plan,fixture.providers));assert.equal(call(plan).method,"v2.integration.list");
-  const step=response(ctx,op,plan,fixture.integrations);assert.equal(step.kind,"complete");
+  plan=continued(response(ctx,op,plan,fixture.integrations));assert.equal(call(plan).method,"v2.model.list");
+  const step=response(ctx,op,plan,{data:[]});assert.equal(step.kind,"complete");
+  if (step.kind === "complete" && step.result.kind === "initialized") assert.equal(step.result.midTurnInput,true);
   return ctx;
 }
 function loaded(tab:string) {
@@ -81,7 +83,7 @@ check("events before and during restarted initialization preserve the v2 mapper"
     const ctx={...copy(fixture.context),tabId:"v2-restarted-events",epoch,bindingNonce:`restart-${epoch}`,settings:{model:"opencode/selected"}};
     const initialize:Operation={kind:"initialize"};
     let plan=runtimePlan(ctx,initialize), raw:JsonValue=null;
-    for (const body of [fixture.health,fixture.providers,fixture.integrations]) {
+    for (const body of [fixture.health,fixture.providers,fixture.integrations,{data:[]}]) {
       const reduction=runtimeReduce(ctx,raw,fixture.frames.slice(0,1));
       if (body === fixture.health) assert.deepEqual(reduction,{state:null,events:[]});
       raw=reduction.state;
@@ -169,6 +171,7 @@ check("settles an owned quota error once with a balance notice and API error row
   const quota=copy(started), params=quota.params as Record<string,JsonValue>;
   params.id="quota-error";
   params.type="session.error";
+  params.durable={aggregateID:ctx.threadId!,seq:3,version:1};
   const error={type:"provider.quota",status:402,body:{error:{type:"insufficient_balance_error",message:"Insufficient Balance"}}};
   const working=runtimeReduce(ctx,null,[started]);
   params.data={sessionID:"foreign-session",error};
@@ -183,6 +186,7 @@ check("settles an owned quota error once with a balance notice and API error row
   ]);
   params.id="execution-failed-after-quota";
   params.type="session.execution.failed";
+  params.durable={aggregateID:ctx.threadId!,seq:4,version:1};
   assert.deepEqual(runtimeReduce(ctx,failed.state,[quota]).events,[]);
 });
 check("classifies expired OpenCode Console key on free Zen models in live events and reloaded history without affecting third-party providers",()=>{
@@ -200,6 +204,7 @@ check("classifies expired OpenCode Console key on free Zen models in live events
   };
   params.id="expired-key-event";
   params.type="session.execution.failed";
+  params.durable={aggregateID:ctx.threadId!,seq:3,version:1};
   params.data={sessionID:ctx.threadId!,error};
   const working=runtimeReduce(ctx,null,[started]);
   const failed=runtimeReduce(ctx,working.state,[failure]);
@@ -436,10 +441,10 @@ check("fresh default session accepts a second send after default effort confirma
   assert.deepEqual(secondCall.params,{path:{sessionID:ctx.threadId},body:{id:secondBody.id,text:second.input.text,files:[]}});
   for(const effort of [undefined,"","default",null]) assert.deepEqual(v2Model(copy({model:ctx.settings.model,effort}) as RuntimeSettings),{providerID:"deepseek",id:"deepseek-flash"});
   for(const settings of [{model:ctx.settings.model,effort:"high"},{model:"another/model",effort:"default"}]) {
-    assert.throws(()=>runtimePlan(ctx,{...second,sendId:"changed-settings",settings}),{code:"unsupported",message:"OpenCode model changes require restarting the same session"});
+    assert.equal(runtimePlan(ctx,{...second,sendId:"changed-settings",settings}).action.kind,"refused");
   }
   binding(ctx).settings={model:ctx.settings.model,effort:"high"};
-  assert.throws(()=>runtimePlan(ctx,{...second,sendId:"clear-effort"}),{code:"unsupported"});
+  assert.equal(runtimePlan(ctx,{...second,sendId:"clear-effort"}).action.kind,"refused");
 });
 check("durable receipts acknowledge input while late stream events prove delivery",()=>{
   const {ctx,op,plan,receipt,frames}=prepared("v2-receipt"), step=response(ctx,op,plan,receipt);
@@ -449,6 +454,138 @@ check("durable receipts acknowledge input while late stream events prove deliver
   assert.throws(()=>runtimePlan(ctx,op));
   const bad=prepared("v2-receipt-foreign");
   assert.equal(response(bad.ctx,bad.op,bad.plan,JSON.parse(JSON.stringify(bad.receipt).replaceAll("ses_owned","ses_foreign"))).kind,"refused");
+});
+function nativeFrame(ctx:RuntimeContext,type:string,seq:number,data:Record<string,JsonValue>={}):RuntimeFrame {
+  const source=copy(fixture.frames.find(frame=>(frame.params as Record<string,JsonValue>).type === type)
+    ?? fixture.frames.find(frame=>(frame.params as Record<string,JsonValue>).type === "session.execution.succeeded")!);
+  const params=source.params as Record<string,JsonValue>;
+  params.id=`native-${seq}-${type}`;params.type=type;
+  params.durable={aggregateID:ctx.threadId!,seq,version:1};
+  params.data={...(params.data as object),sessionID:ctx.threadId!,...data};
+  return source;
+}
+function nativeSteers(tab:string) {
+  const {ctx,id}=prepared(tab);
+  ctx.activeTurnId=id;
+  let state=runtimeReduce(ctx,null,[nativeFrame(ctx,"session.execution.started",2),nativeFrame(ctx,"session.instructions.updated",3),nativeFrame(ctx,"session.instructions.updated",4)]).state;
+  const steers=["first","second"].map((suffix,index)=>{
+    const op:Extract<Operation,{kind:"submitTurn"}>={kind:"submitTurn",threadId:ctx.threadId!,sendId:`steer-${suffix}`,activeTurnId:id,input:{text:`opaque ${suffix}`,attachments:[]},settings:ctx.settings};
+    ctx.claimedSends.push({sendId:op.sendId,threadId:op.threadId,input:op.input});
+    const plan=runtimePlan(ctx,op), body=(call(plan).params as {body:{id:string;delivery:string}}).body;
+    assert.equal(body.delivery,"steer");
+    assert.deepEqual(call(plan).target,{threadId:ctx.threadId,turnId:id});
+    ctx.streamWindow!.turnRequests!.push({sendId:op.sendId,turnId:id,afterSequence:100,written:true});
+    const enqueued=nativeFrame(ctx,"session.inbox.enqueued",5+index,{inboxID:body.id,item:{type:"user",delivery:"steer",payload:{text:op.input.text}}});
+    const delivered=nativeFrame(ctx,"session.inbox.delivered",8+index,{inboxID:body.id});
+    return {op,plan,id:body.id,enqueued,delivered};
+  });
+  const reduce=(frames:RuntimeFrame[])=>{
+    ctx.streamWindow!.frameSequences=frames.map((_,index)=>201+index);
+    const reduced=runtimeReduce(ctx,state,frames);state=reduced.state;return reduced.events;
+  };
+  return {ctx,id,steers,reduce};
+}
+check("native steers join a running execution once at promotion, in order, without a second prompt turn",()=>{
+  const {ctx,id,steers,reduce}=nativeSteers("v2-native-boundary");
+  for (const steer of steers) {
+    const receipt={data:{id:steer.id,sessionID:ctx.threadId,type:"user",delivery:"steer",payload:{text:steer.op.input.text}}};
+    const accepted=response(ctx,steer.op,steer.plan,receipt);
+    assert.equal(accepted.kind,"complete");
+    if (accepted.kind !== "complete") throw new Error("complete required");
+    assert.equal(accepted.events?.length,undefined);
+  }
+  assert.equal(reduce([nativeFrame(ctx,"session.instructions.updated",7),...steers.map(steer=>steer.enqueued)]).filter(event=>event.kind === "sendEvidence").length,0);
+  assert.equal(reduce([steers[1].delivered]).length,0,"a late earlier promotion retains arrival order");
+  const events=reduce([steers[0].delivered]);
+  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>[event.sendId,event.turnId]),steers.map(steer=>[steer.op.sendId,id]));
+  assert.deepEqual(events.filter(event=>event.kind === "chatItem").map(event=>event.item.content),["opaque first","opaque second"]);
+  assert.equal(events.some(event=>event.kind === "turnState" && event.state === "idle"),false);
+  assert.equal(reduce(steers.flatMap(steer=>[steer.enqueued,steer.delivered])).length,0);
+});
+check("native promotion after succession belongs to the new execution and stale terminal events cannot stop it",()=>{
+  const {ctx,id,steers,reduce}=nativeSteers("v2-native-successor");
+  const ended=nativeFrame(ctx,"session.execution.succeeded",7);
+  assert.deepEqual(reduce([ended]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[id,"idle"]]);
+  const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
+  assert.deepEqual(reduce([started]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"working"]]);
+  const delivered=steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}));
+  assert.equal(reduce(delivered).filter(event=>event.kind === "sendEvidence").length,0,"promotion alone has no payload identity");
+  const events=reduce([nativeFrame(ctx,"session.instructions.updated",9),...steers.map(steer=>steer.enqueued)]);
+  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
+  const stale=nativeFrame(ctx,"session.execution.failed",6);
+  assert.deepEqual(reduce([stale]).filter(event=>event.kind === "turnState"),[]);
+  const ambiguous=nativeFrame(ctx,"session.execution.failed",11);
+  delete (ambiguous.params as Record<string,JsonValue>).durable;
+  assert.deepEqual(reduce([ambiguous]).filter(event=>event.kind === "turnState"),[]);
+  assert.deepEqual(reduce([nativeFrame(ctx,"session.execution.succeeded",12)]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"idle"]]);
+});
+check("native steers keep uncertain and foreign input unconfirmed and accept exact promotion without an HTTP receipt",()=>{
+  for (const mode of ["foreign","unwritten","prewrite","lost-response","rebind","ambiguous-execution","late-promotion","wrong-delivery","compacting-execution","evicted-terminal"]) {
+    const {ctx,steers,reduce}=nativeSteers(`v2-native-${mode}`);
+    if (mode === "unwritten") for (const witness of ctx.streamWindow!.turnRequests!) witness.written=false;
+    if (mode === "prewrite") for (const witness of ctx.streamWindow!.turnRequests!) witness.afterSequence=999;
+    if (mode === "lost-response") for (const witness of ctx.streamWindow!.turnRequests!) {witness.written=false;witness.handedOff=true;}
+    const frames=[nativeFrame(ctx,"session.instructions.updated",7),...steers.flatMap(steer=>[steer.enqueued,steer.delivered])];
+    if (mode === "compacting-execution") {
+      const compact=nativeFrame(ctx,"session.compaction.started",4);
+      delete (compact.params as Record<string,JsonValue>).durable;
+      reduce([compact]);
+      frames[0]=nativeFrame(ctx,"session.execution.started",7);
+    }
+    if (mode === "evicted-terminal") {
+      reduce([nativeFrame(ctx,"session.execution.succeeded",7),...Array.from({length:33},(_,index)=>nativeFrame(ctx,"session.execution.succeeded",10+index))]);
+      frames.shift();
+    }
+    if (mode === "foreign") for (const frame of frames) (frame.params as {data:Record<string,JsonValue>}).data.sessionID="foreign";
+    if (mode === "rebind") ctx.epoch++;
+    if (mode === "wrong-delivery") for (const steer of steers) ((steer.enqueued.params as Record<string,JsonValue>).data as {item:Record<string,JsonValue>}).item.delivery="queue";
+    if (mode === "ambiguous-execution") reduce([nativeFrame(ctx,"session.execution.succeeded",7)]);
+    if (mode === "late-promotion") reduce([nativeFrame(ctx,"session.execution.succeeded",10)]);
+    assert.equal(reduce(frames).filter(event=>event.kind === "sendEvidence").length,["lost-response","late-promotion"].includes(mode) ? 2 : 0,mode);
+  }
+});
+check("a successor start preceding the old terminal on the transport cannot attribute promotion to the old run",()=>{
+  const {ctx,steers,reduce}=nativeSteers("v2-native-early-successor");
+  const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
+  assert.deepEqual(reduce([started]).filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[next,"working"]]);
+  assert.deepEqual(reduce([nativeFrame(ctx,"session.execution.succeeded",7)]).filter(event=>event.kind === "turnState"),[]);
+  const events=reduce([nativeFrame(ctx,"session.instructions.updated",9),...steers.map(steer=>steer.enqueued),...steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}))]);
+  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
+});
+check("late lower native successor sequences cannot retrospectively change an accepted delivery",()=>{
+  const {ctx,steers,reduce}=nativeSteers("v2-native-late-start");
+  const early=[...steers.map(steer=>steer.enqueued),nativeFrame(ctx,"session.instructions.updated",7),...steers.map((steer,index)=>nativeFrame(ctx,"session.inbox.delivered",10+index,{inboxID:steer.id}))];
+  assert.equal(reduce(early).filter(event=>event.kind === "sendEvidence").length,0,"missing ingress sequences retain uncertainty");
+  reduce([nativeFrame(ctx,"session.execution.succeeded",12)]);
+  const started=nativeFrame(ctx,"session.execution.started",8), next=`${ctx.threadId}:execution:${(started.params as Record<string,JsonValue>).id}`;
+  const events=reduce([started,nativeFrame(ctx,"session.instructions.updated",9)]);
+  assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.turnId),[next,next]);
+  assert.deepEqual(events.filter(event=>event.kind === "turnState"),[],"late start must not reopen foreground");
+});
+check("retired uncertain claims cannot indefinitely block later exact promotions",()=>{
+  for (const retired of [false,true]) {
+    const {ctx,steers,reduce}=nativeSteers(`v2-native-retired-${retired}`);
+    const frames=[nativeFrame(ctx,"session.instructions.updated",5),steers[1].enqueued,nativeFrame(ctx,"session.instructions.updated",7),nativeFrame(ctx,"session.instructions.updated",8),steers[1].delivered];
+    assert.equal(reduce(frames).filter(event=>event.kind === "sendEvidence").length,0,"eligible earlier claim retains ordering");
+    if (retired) {
+      ctx.claimedSends=ctx.claimedSends.filter(claim=>claim.sendId !== steers[0].op.sendId);
+      ctx.streamWindow!.turnRequests=ctx.streamWindow!.turnRequests!.filter(witness=>witness.sendId !== steers[0].op.sendId);
+    }
+    const events=retired ? reduce([]) : reduce([nativeFrame(ctx,"session.execution.succeeded",10)]);
+    assert.deepEqual(events.filter(event=>event.kind === "sendEvidence").map(event=>event.sendId),[steers[1].op.sendId]);
+  }
+});
+check("uncertain steers do not choose the foreground identity of a later primary prompt",()=>{
+  const {ctx,reduce}=nativeSteers("v2-native-next-primary");
+  reduce([nativeFrame(ctx,"session.execution.succeeded",7)]);
+  delete ctx.activeTurnId;
+  const op:Extract<Operation,{kind:"submitTurn"}>={kind:"submitTurn",threadId:ctx.threadId!,sendId:"next-primary",input:{text:"opaque next",attachments:[]},settings:ctx.settings};
+  ctx.claimedSends.push({sendId:op.sendId,threadId:op.threadId,input:op.input});
+  const plan=runtimePlan(ctx,op), id=(call(plan).params as {body:{id:string}}).body.id;
+  ctx.streamWindow!.turnRequests=ctx.streamWindow!.turnRequests!.filter(witness=>witness.sendId.startsWith("steer-"));
+  ctx.streamWindow!.turnRequests.push({sendId:op.sendId,turnId:id,afterSequence:100,written:true});
+  const events=reduce([nativeFrame(ctx,"session.execution.started",8),nativeFrame(ctx,"session.execution.succeeded",12)]);
+  assert.deepEqual(events.filter(event=>event.kind === "turnState").map(event=>[event.turnId,event.state]),[[id,"working"],[id,"idle"]]);
 });
 check("foreign, prewrite, stale launch and unwritten streams cannot prove delivery",()=>{
   for (const kind of ["foreign","prewrite","unwritten","wrong-directory"]) {
@@ -525,7 +662,8 @@ check("five routed turns keep their stream identities and chronological order in
   const initialize:Operation={kind:"initialize"};
   let plan=runtimePlan(restarted,initialize);
   for (const body of [fixture.health,fixture.providers]) plan=continued(response(restarted,initialize,plan,body));
-  assert.equal(response(restarted,initialize,plan,fixture.integrations).kind,"complete");
+  plan=continued(response(restarted,initialize,plan,fixture.integrations));
+  assert.equal(response(restarted,initialize,plan,{data:[]}).kind,"complete");
   const resume:Operation={kind:"resumeThread",threadId,instructions:"opaque restart",settings:ctx.settings};
   plan=runtimePlan(restarted,resume);
   for (const body of [fixture.session,null]) plan=continued(response(restarted,resume,plan,body));
@@ -536,7 +674,8 @@ check("five routed turns keep their stream identities and chronological order in
   const step=historyResponse(restarted,read,plan,{data:history.reverse()});
   assert.equal(step.result.threadId,threadId);
   assert.equal(step.result.order,"desc");
-  assert.deepEqual(step.events,[{kind:"turnState",threadId,state:"idle"}]);
+  assert.deepEqual(step.events?.filter(event=>event.kind === "turnState"),[{kind:"turnState",threadId,state:"idle"}]);
+  assert.ok(step.events?.some(event=>event.kind === "context"));
   assert.equal(visible.length,10);
   assert.deepEqual(step.result.items.map(({id,type,content})=>({id,type,content})),visible);
 });
@@ -548,7 +687,7 @@ check("opaque history cursors and idle interrupt acknowledgements stay honest",(
   const stop:Operation={kind:"interrupt",threadId:ctx.threadId!,activeTurnId:"turn"};
   assert.deepEqual((response(ctx,stop,runtimePlan(ctx,stop),fixture.interrupt) as Extract<RuntimeStep,{kind:"complete"}>).events,
     [{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"interrupted"}]);
-  assert.throws(()=>runtimePlan(ctx,{kind:"submitTurn",threadId:ctx.threadId!,sendId:"different-model",input:ctx.claimedSends[0].input,settings:{model:"another/model"}}));
+  assert.equal(runtimePlan(ctx,{kind:"submitTurn",threadId:ctx.threadId!,sendId:"different-model",input:ctx.claimedSends[0].input,settings:{model:"another/model"}}).action.kind,"refused");
 });
 check("an aborted shell settles after an epoch change, even if execution ends off stream",()=>{
   const capture=JSON.parse(fs.readFileSync(new URL("../../../tests/fixtures/opencode-v2-abort.json",import.meta.url),"utf8"));
@@ -623,5 +762,213 @@ check("recorded credential events complete only a fresh active matching challeng
       assert.equal(v2LoginEvents(ctx,[frame],created+test.nowOffset).length,0);
     }
   }
+});
+check("native v2 compaction validates its receipt and projects only own-session lifecycle events",()=>{
+  const ctx=loaded("native-compaction-v2");
+  const op:Operation={kind:"control",threadId:ctx.threadId,action:"compact",value:null};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.compact",params:{path:{sessionID:ctx.threadId},body:{}}});
+  const accepted=response(ctx,op,plan,{data:{id:"compact-input",sessionID:ctx.threadId,type:"compaction"}});
+  assert.equal(accepted.kind,"complete");
+  if(accepted.kind === "complete") assert.deepEqual(accepted.events,[]);
+  assert.equal(response(ctx,op,plan,{data:{id:"compact-input",sessionID:"foreign",type:"compaction"}}).kind,"refused");
+  const frame=(type:string,id:string,sessionID=ctx.threadId!):RuntimeFrame=>({kind:"notification",method:type,params:{id,type,created:1,data:{sessionID,...(type === "session.compaction.started" ? {inputID:"compact-history"} : {})}}});
+  const started=runtimeReduce(ctx,null,[frame("session.compaction.started","start")]);
+  assert.deepEqual(started.events,[{kind:"turnState",threadId:ctx.threadId,state:"working",detail:"compacting"}]);
+  const completed=runtimeReduce(ctx,started.state,[frame("session.compaction.ended","end"),frame("session.compaction.ended","end")]);
+  assert.equal(completed.events.filter(event=>event.kind === "chatItem").length,1);
+  assert.deepEqual(runtimeReduce(ctx,null,[frame("session.compaction.ended","foreign-end","foreign")]).events,[]);
+  const failed=runtimeReduce(ctx,started.state,[frame("session.compaction.failed","failed")]);
+  assert.deepEqual(failed.events,[
+    {kind:"chatItem",threadId:ctx.threadId,item:{id:"compact-history",seq:1,type:"system",content:"Context compaction failed",systemSubtype:"api_error",timestamp:new Date(1).toISOString()}},
+    {kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"},
+  ]);
+  const history=v2History([{id:"compact-history",type:"compaction",status:"completed",time:{created:1},summary:"opaque native summary"}]);
+  assert.equal(history[0].timelineMarker?.kind,"context_compaction");
+  assert.equal(history[0].content,"");
+  const live=completed.events.find(event=>event.kind === "chatItem");
+  assert.ok(live?.kind === "chatItem");
+  if(live?.kind === "chatItem") assert.equal(live.item.id,history[0].id);
+  const autoStart=frame("session.compaction.started","evt_auto");
+  (autoStart.params as {data:Record<string,JsonValue>}).data={sessionID:ctx.threadId!,reason:"auto"};
+  const auto=runtimeReduce(ctx,null,[autoStart,frame("session.compaction.ended","evt_auto_end")]);
+  const autoRow=auto.events.find(event=>event.kind === "chatItem");
+  const autoHistory=v2History([{id:"msg_auto",type:"compaction",status:"completed"}]);
+  if(autoRow?.kind === "chatItem") assert.equal(autoRow.item.id,autoHistory[0].id);
+  else assert.fail("Automatic native compaction marker missing");
+  assert.equal(v2History([{id:"running",type:"compaction",status:"running"}]).length,0);
+  assert.equal(v2History([{id:"failed",type:"compaction",status:"failed"}])[0].systemSubtype,"api_error");
+  assert.equal(v2History([{id:"failed-msg",type:"compaction",status:"failed",error:{type:"compaction.unavailable",message:"Nothing to compact yet"}}])[0].content,"Nothing to compact yet");
+});
+check("opencode v2.3.0 live compaction SSE sequence preserves compacting, context drop, and truthful failure across execution.succeeded",()=>{
+  const ctx={...copy(fixture.context),tabId:"v2-compact-230",settings:{model:"local/qwen"}};
+  const initOp:Operation={kind:"initialize"};
+  let initPlan=runtimePlan(ctx,initOp);
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.health));
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.providers));
+  initPlan=continued(response(ctx,initOp,initPlan,fixture.integrations));
+  assert.equal(response(ctx,initOp,initPlan,{data:[
+    {id:"qwen",providerID:"local",capabilities:{input:["text"]},limit:{context:160_000,output:16_384}},
+  ]}).kind,"complete");
+  const op:Operation={kind:"control",threadId:ctx.threadId,action:"compact",value:null};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.compact",params:{path:{sessionID:ctx.threadId},body:{}}});
+  const receipt=response(ctx,op,plan,{data:{id:"msg_compact_1",sessionID:ctx.threadId,time:{created:100},type:"compaction",payload:{},delivery:"steer"}});
+  assert.equal(receipt.kind,"complete");
+
+  const durableFrame=(type:string,id:string,seq:number,data:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"http/event",
+    params:{id,created:100+seq,type,data:{sessionID:ctx.threadId!,...data},durable:{aggregateID:ctx.threadId!,seq,version:1}},
+  });
+
+  // Live v2.3.0 sequence on manual compaction success:
+  // inbox.enqueued -> execution.started -> inbox.delivered -> compaction.started -> compaction.ended -> execution.succeeded
+  const okStep=runtimeReduce(ctx,null,[
+    durableFrame("session.inbox.enqueued","evt_1",1,{inboxID:"msg_compact_1",item:{type:"compaction",payload:{},delivery:"steer"}}),
+    durableFrame("session.execution.started","evt_2",2,{}),
+    durableFrame("session.inbox.delivered","evt_3",3,{inboxID:"msg_compact_1"}),
+    durableFrame("session.compaction.started","evt_4",4,{reason:"manual",inputID:"msg_compact_1"}),
+    durableFrame("session.compaction.ended","evt_5",5,{reason:"manual",model:{providerID:"local",id:"qwen"},text:"summary",tokens:{input:15_000,output:420,reasoning:0,cache:{read:0,write:0}}}),
+    durableFrame("session.execution.succeeded","evt_6",6,{}),
+  ]);
+  assert.ok(okStep.events.some(e=>e.kind === "turnState" && e.state === "working" && e.detail === "compacting"));
+  assert.deepEqual(okStep.events.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:420,window_tokens:160_000,compaction_threshold_tokens:143_616,
+  });
+  const marker=okStep.events.find(e=>e.kind === "chatItem" && e.item.timelineMarker?.kind === "context_compaction");
+  assert.ok(marker?.kind === "chatItem" && marker.item.id === "msg_compact_1");
+  const idleEvents=okStep.events.filter(e=>e.kind === "turnState" && e.state === "idle");
+  assert.equal(idleEvents.length,1,"trailing execution.succeeded must not emit a duplicate idle transition");
+
+  // Live v2.3.0 sequence on manual compaction failure (e.g. empty session):
+  const failStep=runtimeReduce(ctx,okStep.state,[
+    durableFrame("session.inbox.enqueued","evt_7",7,{inboxID:"msg_compact_2",item:{type:"compaction",payload:{},delivery:"steer"}}),
+    durableFrame("session.execution.started","evt_8",8,{}),
+    durableFrame("session.inbox.delivered","evt_9",9,{inboxID:"msg_compact_2"}),
+    durableFrame("session.compaction.started","evt_10",10,{reason:"manual",inputID:"msg_compact_2"}),
+    durableFrame("session.compaction.failed","evt_11",11,{reason:"manual",inputID:"msg_compact_2",error:{type:"compaction.unavailable",message:"Nothing to compact yet"}}),
+    durableFrame("session.execution.succeeded","evt_12",12,{}),
+  ]);
+  const errRow=failStep.events.find(e=>e.kind === "chatItem");
+  assert.ok(errRow?.kind === "chatItem");
+  if(errRow?.kind === "chatItem") {
+    assert.equal(errRow.item.id,"msg_compact_2");
+    assert.equal(errRow.item.systemSubtype,"api_error");
+    assert.equal(errRow.item.content,"Nothing to compact yet");
+  }
+  const failIdles=failStep.events.filter(e=>e.kind === "turnState" && e.state === "idle");
+  assert.deepEqual(failIdles,[{kind:"turnState",threadId:ctx.threadId,state:"idle",detail:"failed"}],
+    "trailing execution.succeeded must not overwrite failed compaction state with plain idle");
+});
+check("accounting follows the authenticated exact session protocol",()=>{
+  const ctx=loaded("v2-accounting");
+  assert.equal(runtimeUsageAccounting(ctx),"runtime_turn");
+  assert.equal(runtimeUsageAccounting({...ctx,threadId:"foreign"}),"unreported");
+  assert.equal(runtimeUsageAccounting({...ctx,bindingNonce:"stale"}),"unreported");
+  assert.equal(runtimeUsageAccounting({...ctx,epoch:ctx.epoch+1}),"unreported");
+  delete binding(ctx).protocol;
+  assert.equal(runtimeUsageAccounting(ctx),"unreported");
+  binding(ctx).protocol="v1";
+  assert.equal(runtimeUsageAccounting(ctx),"transcript");
+});
+check("context occupancy and compaction threshold come from model limits, drop on compaction, and keep unknown limits unknown",()=>{
+  assert.deepEqual(effectiveContextLimit(undefined),{window:0});
+  assert.deepEqual(effectiveContextLimit({context:200_000,output:32_000}),{window:200_000,compactionThreshold:180_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,output:16_000}),{window:100_000,compactionThreshold:84_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,output:4_000}),{window:100_000,compactionThreshold:96_000});
+  assert.deepEqual(effectiveContextLimit({context:100_000,input:85_000,output:16_000}),{window:100_000,compactionThreshold:85_000});
+
+  const ctx={...copy(fixture.context),tabId:"v2-context-limits",settings:{model:"local/qwen"}};
+  const initOp:Operation={kind:"initialize"};
+  let plan=runtimePlan(ctx,initOp);
+  plan=continued(response(ctx,initOp,plan,fixture.health));
+  plan=continued(response(ctx,initOp,plan,fixture.providers));
+  plan=continued(response(ctx,initOp,plan,fixture.integrations));
+  assert.deepEqual(call(plan).params,{query:{"location[directory]":ctx.cwd},responseFields:{data:["id","providerID","/capabilities/input","limit"]}});
+  assert.equal(response(ctx,initOp,plan,{data:[
+    {id:"qwen",providerID:"local",capabilities:{input:["text"]},limit:{context:131_072,output:16_384}},
+    {id:"nolimit",providerID:"local",capabilities:{input:["text"]}},
+  ]}).kind,"complete");
+
+  const step=(id:string,msg:string,tokens:Record<string,JsonValue>):RuntimeFrame=>({
+    kind:"notification",method:"http/event",
+    params:{id,type:"session.step.ended",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:msg,tokens,cost:0}},
+  });
+  const s1=runtimeReduce(ctx,null,[
+    {kind:"notification",method:"http/event",params:{id:"e0",type:"session.step.started",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:"m1",model:{providerID:"local",id:"qwen"}}}},
+    step("e1","m1",{input:5_000,output:400,reasoning:0,cache:{read:40_000,write:500}}),
+  ]);
+  const u1=s1.events.find(e=>e.kind === "usage");
+  assert.ok(u1?.kind === "usage");
+  assert.equal(u1.usage.used_tokens,45_500);
+  assert.equal(u1.usage.window_tokens,131_072);
+  assert.equal(u1.usage.compaction_threshold_tokens,114_688);
+
+  const compacted=runtimeReduce(ctx,s1.state,[
+    {kind:"notification",method:"http/event",params:{id:"e2",type:"session.compaction.started",created:2,data:{sessionID:ctx.threadId!,reason:"manual"}}},
+    {kind:"notification",method:"http/event",params:{id:"e3",type:"session.compaction.ended",created:3,data:{sessionID:ctx.threadId!,reason:"manual",model:{providerID:"local",id:"qwen"},tokens:{input:5_000,output:600,reasoning:0,cache:{read:40_000,write:0}}}}},
+  ]);
+  assert.deepEqual(compacted.events.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:600,window_tokens:131_072,compaction_threshold_tokens:114_688,
+  });
+
+  const s2=runtimeReduce(ctx,compacted.state,[step("e4","m2",{input:2_200,output:180,reasoning:0,cache:{read:1_000,write:0}})]);
+  const u2=s2.events.find(e=>e.kind === "usage");
+  assert.ok(u2?.kind === "usage");
+  assert.equal(u2.usage.used_tokens,3_200);
+  assert.equal(u2.usage.compaction_threshold_tokens,114_688);
+
+  const historyPage=historyResponse(ctx,{kind:"readHistory",threadId:ctx.threadId!,order:"desc"},runtimePlan(ctx,{kind:"readHistory",threadId:ctx.threadId!,order:"desc"}),{
+    data:[
+      {id:"m_after",type:"assistant",model:{providerID:"local",id:"qwen"},tokens:{input:1_200,output:50,reasoning:0,cache:{read:2_000,write:0}},content:[]},
+      {id:"cmp_1",type:"compaction",status:"completed",tokens:{input:40_000,output:600,reasoning:0,cache:{read:5_000,write:0}}},
+    ],
+  });
+  assert.deepEqual(historyPage.events?.find(e=>e.kind === "context"),{
+    kind:"context",threadId:ctx.threadId,used_tokens:3_200,window_tokens:131_072,compaction_threshold_tokens:114_688,
+  });
+
+  const unknownStep=runtimeReduce(ctx,null,[
+    {kind:"notification",method:"http/event",params:{id:"u0",type:"session.step.started",created:1,data:{sessionID:ctx.threadId!,assistantMessageID:"mu",model:{providerID:"local",id:"nolimit"}}}},
+    step("u1","mu",{input:1_000,output:50,reasoning:0,cache:{read:4_000,write:0}}),
+  ]);
+  const uu=unknownStep.events.find(e=>e.kind === "usage");
+  assert.ok(uu?.kind === "usage");
+  assert.equal(uu.usage.used_tokens,5_000);
+  assert.equal(uu.usage.window_tokens,0);
+  assert.equal(uu.usage.compaction_threshold_tokens,undefined);
+
+  // Selected model beyond the 512-entry cache cap must still retain its limit
+  const overflowCtx={...copy(fixture.context),tabId:"v2-context-limits-overflow",settings:{model:"local/selected-late"}};
+  let overflowPlan=runtimePlan(overflowCtx,initOp);
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.health));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.providers));
+  overflowPlan=continued(response(overflowCtx,initOp,overflowPlan,fixture.integrations));
+  const manyModels=Array.from({length:520},(_,i)=>({id:`filler-${i}`,providerID:"local",capabilities:{input:["text"]},limit:{context:64_000,output:8_000}}));
+  manyModels.push({id:"selected-late",providerID:"local",capabilities:{input:["text"]},limit:{context:200_000,output:32_000}});
+  assert.equal(response(overflowCtx,initOp,overflowPlan,{data:manyModels}).kind,"complete");
+  assert.equal(Object.keys(binding(overflowCtx).modelLimits ?? {}).length,512);
+  const lateStep=runtimeReduce(overflowCtx,null,[step("late1","mlate",{input:2_000,output:100,reasoning:0,cache:{read:8_000,write:0}})]);
+  const lateUsage=lateStep.events.find(e=>e.kind === "usage");
+  assert.ok(lateUsage?.kind === "usage");
+  assert.equal(lateUsage.usage.used_tokens,10_000);
+  assert.equal(lateUsage.usage.window_tokens,200_000);
+  assert.equal(lateUsage.usage.compaction_threshold_tokens,180_000);
+});
+check("control getSession verifies an existing v2 session via v2.session.get and maps 404 to empty",()=>{
+  const ctx=initialized("v2-get-session");
+  const op:Operation={kind:"control",action:"getSession",value:{sessionId:"ses_owned"}};
+  const plan=runtimePlan(ctx,op);
+  assert.deepEqual(call(plan),{method:"v2.session.get",params:{path:{sessionID:"ses_owned"}}});
+  const found=response(ctx,op,plan,fixture.session);
+  assert.equal(found.kind,"complete");
+  if(found.kind === "complete" && found.result.kind === "sessionsListed") {
+    assert.deepEqual(found.result.sessions,[{sessionId:"ses_owned",cwd:"/fixture",updatedAt:"1794938564186"}]);
+  } else assert.fail("expected sessionsListed result");
+  const missing=runtimeResponse(ctx,op,plan.state,{kind:"error",error:{code:404,message:"not found"}});
+  assert.equal(missing.kind,"complete");
+  if(missing.kind === "complete" && missing.result.kind === "sessionsListed") {
+    assert.deepEqual(missing.result.sessions,[]);
+  } else assert.fail("expected empty sessionsListed on 404");
 });
 console.log(`${count} OpenCode v2 runtime cases passed`);

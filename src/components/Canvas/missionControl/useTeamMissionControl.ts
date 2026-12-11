@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiConfig } from "../../../lib/types";
+import { PlanReadError } from "../plansApi";
 import type { TeamPlanSummary } from "./missionControlState";
 import { EVENT_LOG_PAGE, formatCount, type EventPager } from "./missionControlBoardModel";
 import { fetchTeamMissionControlState, type TeamMissionControlEvent } from "./missionControlState";
@@ -30,12 +31,14 @@ export function useTeamMissionControl(
   teamId: string | null | undefined,
   revision: string,
   onError?: (error: string | null) => void,
+  onNotFound?: (closed: boolean) => void,
 ): TeamMissionControlView | null {
   const [read, setRead] = useState<TeamRead | null>(null);
   const loadingRef = useRef(false);
 
   useEffect(() => {
     onError?.(null);
+    onNotFound?.(false);
     if (!api || !teamId) {
       setRead(null);
       return;
@@ -57,10 +60,18 @@ export function useTeamMissionControl(
         }));
       })
       .catch((reason: unknown) => {
-        if (!controller.signal.aborted) { setRead(null); onError?.(String(reason)); }
+        if (controller.signal.aborted) return;
+        setRead(null);
+        if (reason instanceof PlanReadError && reason.status === 404) {
+          onNotFound?.(true);
+          onError?.(null);
+        } else {
+          onNotFound?.(false);
+          onError?.(String(reason));
+        }
       });
     return () => controller.abort();
-  }, [api?.host, api?.port, api?.token, teamId, revision, onError]);
+  }, [api?.host, api?.port, api?.token, teamId, revision, onError, onNotFound]);
 
   const loadNext = useCallback(() => {
     if (!api || !teamId || !read?.nextCursor || loadingRef.current) return;

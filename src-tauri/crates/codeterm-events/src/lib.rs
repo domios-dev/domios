@@ -41,6 +41,14 @@ pub enum SystemEvent {
         #[serde(skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
     },
+    /// An agent call ran against a workspace app; `verb` is a bare token, never its arguments.
+    AppActivity {
+        app_id: String,
+        verb: String,
+        /// The acting agent when it is not the app's controller tab.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
     /// Identity-only hint; views refetch their state through their existing plugin bridge.
     SurfaceStateInvalidated {
         plugin: String,
@@ -85,6 +93,7 @@ impl SystemEvent {
             Self::TabFocused { .. } => "tab-focused",
             Self::TabClosed { .. } => "tab-closed",
             Self::SurfaceActivity { .. } => "surface-activity",
+            Self::AppActivity { .. } => "app-activity",
             Self::SurfaceStateInvalidated { .. } => "surface-state-invalidated",
             Self::AgentStarted { .. } => "agent-started",
             Self::AgentIdle { .. } => "agent-idle",

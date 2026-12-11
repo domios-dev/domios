@@ -17,7 +17,7 @@ mod refusal_log;
 pub(crate) mod remote;
 pub use actor::{ActorHeaders, AgentHeaders, RequestActor};
 mod tab;
-pub(crate) use tab::{actor_ref, caller_claim, tab_caller};
+pub(crate) use tab::{actor_ref, caller_claim, refuse_non_full_controller_tab, tab_caller};
 #[cfg(test)]
 mod neighbor_tests;
 #[cfg(test)]
@@ -211,10 +211,19 @@ pub(crate) fn is_custom_auth(method: &Method, path: &str) -> bool {
     if crate::plugin_media_routes::is_playback_path(method, path) {
         return true;
     }
+    if crate::tab_media_routes::is_tab_media_path(method, path) {
+        return true;
+    }
+    if crate::mesh_routes::relay::is_relay_media_path(method, path) {
+        return true;
+    }
     if is_graph_event_path(method, path) {
         return true;
     }
     if path.starts_with("/api/mesh/relay-asset/") {
+        return true;
+    }
+    if crate::stream_mux::is_ws_upgrade_path(method, path) {
         return true;
     }
     false

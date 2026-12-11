@@ -48,6 +48,7 @@ fn supporter_feed_api_bounded_and_team_filtered() {
         SupporterFeedQuery {
             limit: Some(usize::MAX),
             team_id: None,
+            memory_only: false,
         },
     )
     .unwrap();
@@ -57,6 +58,7 @@ fn supporter_feed_api_bounded_and_team_filtered() {
         SupporterFeedQuery {
             limit: Some(0),
             team_id: None,
+            memory_only: false,
         },
     )
     .unwrap();
@@ -65,6 +67,35 @@ fn supporter_feed_api_bounded_and_team_filtered() {
         &"/api/supporter/activity?limit=invalid".parse().unwrap()
     )
     .is_err());
+}
+
+#[test]
+fn supporter_feed_api_applies_memory_filter_before_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let memory = json!({ "time": 1, "kind": "rerank" });
+    let tab_check = json!({
+        "time": 2, "kind": "tab_state", "label": "other", "reason": "no_adapter"
+    });
+    let heartbeat = json!({ "time": 3, "kind": "heartbeat", "action": "wake" });
+    std::fs::write(
+        dir.path().join("journal.jsonl"),
+        format!("{memory}\n{tab_check}\n{heartbeat}\n"),
+    )
+    .unwrap();
+    let runtime = SupporterRuntime::new(dir.path().into());
+    let query = Query::<SupporterFeedQuery>::try_from_uri(
+        &"/api/supporter/activity?limit=1&memory_only=true"
+            .parse()
+            .unwrap(),
+    )
+    .unwrap()
+    .0;
+    let filtered = feed_snapshot(&runtime, query).unwrap();
+    let entries = filtered["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["kind"], "rerank");
+    assert_eq!(entries[0]["label"], "relevance_scored");
+    assert_eq!(runtime.feed(1, None).unwrap()[0]["kind"], "heartbeat");
 }
 
 #[test]
@@ -90,6 +121,7 @@ fn supporter_feed_api_redacts_untrusted_journal_fields() {
         SupporterFeedQuery {
             limit: None,
             team_id: None,
+            memory_only: false,
         },
     )
     .unwrap();
@@ -134,4 +166,101 @@ fn supporter_spend_status_exposes_today_month_and_credit_state() {
     let unpriced = serde_json::json!(spend_snapshot(&runtime, "fixture", None));
     assert_eq!(unpriced["today"]["estimated_usd"], Value::Null);
     assert_eq!(unpriced["month"]["estimated_usd"], Value::Null);
+}
+
+#[test]
+fn supporter_feed_omits_closed_team_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    let closed_entry = json!({
+        "time": 1700000001,
+        "team_id": "team_24eda595",
+        "kind": "tab_state",
+        "label": "other",
+        "action": "notify_only",
+        "reason": "other"
+    });
+    let live_entry = json!({
+        "time": 1700000002,
+        "team_id": "team_6d379ed3",
+        "kind": "tab_state",
+        "label": "ready_idle",
+        "action": "notify_only",
+        "reason": "launch_ready"
+    });
+    let global_entry = json!({
+        "time": 1700000003,
+        "kind": "rerank"
+    });
+    std::fs::write(
+        dir.path().join("journal.jsonl"),
+        format!("{closed_entry}\n{live_entry}\n{global_entry}\n"),
+    )
+    .unwrap();
+    let runtime = SupporterRuntime::new(dir.path().into());
+    let live: std::collections::HashSet<String> =
+        ["team_6d379ed3".to_string()].into_iter().collect();
+
+    let closed_query = feed_snapshot_for_live_teams(
+        &runtime,
+        SupporterFeedQuery {
+            limit: Some(50),
+            team_id: Some("team_24eda595".into()),
+            memory_only: false,
+        },
+        Some(&live),
+    )
+    .unwrap();
+    assert_eq!(closed_query["entries"], json!([]));
+
+    let all_query = feed_snapshot_for_live_teams(
+        &runtime,
+        SupporterFeedQuery {
+            limit: Some(50),
+            team_id: None,
+            memory_only: false,
+        },
+        Some(&live),
+    )
+    .unwrap();
+    let entries = all_query["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries
+        .iter()
+        .all(|entry| entry.get("team_id").and_then(Value::as_str) != Some("team_24eda595")));
+
+    // Newer closed-Team entries must not truncate older live entries under `limit`.
+    let trailing_closed = (1700000010..1700000015)
+        .map(|ts| {
+            json!({
+                "time": ts,
+                "team_id": "team_24eda595",
+                "kind": "tab_state",
+                "label": "other",
+                "action": "notify_only",
+                "reason": "other"
+            })
+            .to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    std::fs::write(
+        dir.path().join("journal.jsonl"),
+        format!("{live_entry}\n{global_entry}\n{trailing_closed}\n"),
+    )
+    .unwrap();
+    let bounded = feed_snapshot_for_live_teams(
+        &runtime,
+        SupporterFeedQuery {
+            limit: Some(2),
+            team_id: None,
+            memory_only: false,
+        },
+        Some(&live),
+    )
+    .unwrap();
+    let bounded_entries = bounded["entries"].as_array().unwrap();
+    assert_eq!(bounded_entries.len(), 2);
+    assert!(bounded_entries
+        .iter()
+        .all(|entry| entry.get("team_id").and_then(Value::as_str) != Some("team_24eda595")));
 }

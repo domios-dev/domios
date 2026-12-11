@@ -191,3 +191,19 @@ export function mountedChatWindowCoversVisibleViewport(
   const coversBottom = current.end >= count || mountedBottom >= Math.min(total, top + height);
   return coversTop && coversBottom;
 }
+
+/** What a row measurement was taken against: the layout epoch, the mounted row elements and their container's box. */
+export interface ChatRowsLayoutStamp {
+  epoch: number;
+  elements: readonly object[];
+  top: number;
+  height: number;
+}
+
+/** Rows measured under a stamp stay valid while no epoch passed, the same rows are mounted and their container
+ *  neither moved (spacer, translation) nor resized (any row height). */
+export function sameChatRowsLayout(previous: ChatRowsLayoutStamp | null, next: ChatRowsLayoutStamp): boolean {
+  if (previous == null || previous.epoch !== next.epoch || previous.top !== next.top || previous.height !== next.height) return false;
+  if (previous.elements.length !== next.elements.length) return false;
+  return previous.elements.every((element, index) => element === next.elements[index]);
+}

@@ -152,7 +152,7 @@ fn frontend_shell_contract_confines_navigation_and_remote_capabilities() {
         capability["remote"]["urls"],
         serde_json::json!(["http://127.0.0.1:7686/*"])
     );
-    assert_eq!(capability["windows"], serde_json::json!(["main"]));
+    assert_eq!(capability["webviews"], serde_json::json!(["main"]));
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn frontend_shell_contract_limits_native_permissions_to_the_exact_frontend_origi
         let capability: serde_json::Value =
             serde_json::from_str(&daemon_capability(origin).unwrap()).unwrap();
         assert_eq!(capability["local"], false);
-        assert_eq!(capability["windows"], serde_json::json!(["main"]));
+        assert_eq!(capability["webviews"], serde_json::json!(["main"]));
         assert_eq!(
             capability["remote"]["urls"],
             serde_json::json!([format!("{origin}/*")])
@@ -365,6 +365,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
     let active = ShellNavigationState {
         frontend_active: true,
         permit: None,
+        app_frame: false,
     };
 
     let starting_back = decide(&starting, active);
@@ -385,6 +386,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
         ShellNavigationState {
             frontend_active: false,
             permit: None,
+            app_frame: false,
         },
     );
     assert!(startup_starting.allowed && !startup_starting.open_externally);
@@ -399,6 +401,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit: Some(permit),
+                app_frame: false,
             },
         );
         assert!(
@@ -413,6 +416,7 @@ fn unsolicited_history_back_to_starting_or_brand_is_cancelled_once_frontend_is_a
             ShellNavigationState {
                 frontend_active: true,
                 permit,
+                app_frame: false,
             },
         );
         assert!(same_origin.allowed && !same_origin.open_externally);
@@ -980,4 +984,126 @@ fn frontend_shell_contract_clean_reload_gets_a_fresh_document_generation() {
     assert_eq!(prepared_root_generation(&latch, &prepared, 8), None);
     assert!(!latch.acknowledge(prior, &origin));
     assert!(latch.acknowledge(next, &origin));
+}
+
+#[test]
+fn resolved_window_browser_arguments_matches_main_window_configuration() {
+    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+    let configured = "--disable-features=opaque-feature --remote-debugging-port=9223";
+    context.config_mut().app.windows = vec![tauri::utils::config::WindowConfig {
+        create: false,
+        additional_browser_args: Some(configured.into()),
+        ..Default::default()
+    }];
+    let app = tauri::test::mock_builder().build(context).unwrap();
+    app.manage(crate::ClientStartupOptions {
+        local_webview_diagnostics: crate::LocalWebviewDiagnosticsMode::RequestedPort(9441),
+    });
+    initialize_with_preflight(app.handle(), |_| {
+        PortPreflight::evaluate(true, true, || Ok(()))
+    })
+    .unwrap();
+
+    let mut main = initial_document::window_config(app.config()).unwrap();
+    configure_window_browser_arguments(app.handle(), &mut main).unwrap();
+
+    assert_eq!(
+        resolved_window_browser_arguments(app.handle()),
+        main.additional_browser_args
+    );
+    assert_eq!(
+        resolved_window_browser_arguments(app.handle()).as_deref(),
+        Some("--disable-features=opaque-feature --remote-debugging-port=9223 --remote-debugging-address=127.0.0.1 --remote-debugging-port=9441")
+    );
+}
+
+#[test]
+fn frontend_shell_contract_allows_srcdoc_subframes_without_weakening_guard() {
+    let origin = Some("http://127.0.0.1:7686");
+    let unavailable = unavailable_url().unwrap();
+    let fallback = fallback_url().unwrap();
+    let guard = ShellNavigationGuard::default();
+    guard.mark_frontend_active();
+    let permit_op = guard
+        .grant_for_navigation(GuardedShellDocument::Reconnecting, false)
+        .expect("reconnecting permit granted");
+
+    for raw in ["about:srcdoc", "about:srcdoc#section-1", "ABOUT:srcdoc"] {
+        let url = Url::parse(raw).unwrap();
+        let direct = shell_navigation_decision(
+            &url,
+            origin,
+            None,
+            &unavailable,
+            &fallback,
+            ShellNavigationState {
+                frontend_active: true,
+                permit: None,
+                app_frame: false,
+            },
+        );
+        assert!(
+            direct.allowed,
+            "{raw} must be allowed for sandboxed srcdoc frames"
+        );
+        assert!(!direct.open_externally, "{raw} must never open externally");
+
+        let guarded = guard.decide(&url, origin, None, &unavailable, &fallback);
+        assert!(
+            guarded.allowed,
+            "{raw} must be allowed by ShellNavigationGuard"
+        );
+        assert!(!guarded.open_externally, "{raw} must never open externally");
+        assert_eq!(
+            guard.pending_permit(),
+            Some(GuardedShellDocument::Reconnecting),
+            "{raw} must not consume or clear a pending shell navigation permit"
+        );
+        assert!(!navigation_allowed(
+            &url,
+            origin,
+            None,
+            &unavailable,
+            &fallback
+        ));
+    }
+    guard.revoke_operation(permit_op);
+
+    for denied in [
+        "about:blank",
+        "about:srcdoc?query=1",
+        "about:srcdoc/extra",
+        "about://srcdoc",
+        "data:text/html,<p>x</p>",
+        "javascript:alert(1)",
+    ] {
+        let url = Url::parse(denied).unwrap();
+        let decision = guard.decide(&url, origin, None, &unavailable, &fallback);
+        assert!(!decision.allowed, "{denied} must remain denied");
+        assert!(
+            !decision.open_externally,
+            "{denied} must not open externally"
+        );
+    }
+
+    let external = Url::parse("https://evil.example/exfil").unwrap();
+    let external_decision = guard.decide(&external, origin, None, &unavailable, &fallback);
+    assert!(!external_decision.allowed);
+    assert!(external_decision.open_externally);
+}
+
+#[test]
+fn shell_bootstrap_reports_ws_mux_carrier_capability_on_linux_only() {
+    let bootstrap = ShellBootstrap {
+        origin: "http://127.0.0.1:7686".into(),
+        token: "test-token".into(),
+        frontend_origin: None,
+        mux_carrier: host_mux_carrier(),
+    };
+    let value = serde_json::to_value(&bootstrap).unwrap();
+    if cfg!(target_os = "linux") {
+        assert_eq!(value["muxCarrier"], "ws");
+    } else {
+        assert!(value.get("muxCarrier").is_none());
+    }
 }

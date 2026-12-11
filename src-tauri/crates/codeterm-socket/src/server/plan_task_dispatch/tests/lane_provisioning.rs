@@ -28,13 +28,14 @@ use super::super::{
 
 mod project_base;
 
+// `root` is last so the store closes plans.db before Windows deletes the directory.
 struct Fixture {
-    root: tempfile::TempDir,
     store: PlanStore,
     plan: Plan,
     project: PathBuf,
     mine: String,
     theirs: String,
+    root: tempfile::TempDir,
 }
 
 fn violation_id(error: &crate::server::JsonRpcError) -> String {
@@ -617,12 +618,9 @@ fn recorded_lane_with_surviving_branch_commits_still_refuses() {
 #[test]
 fn recorded_lane_with_a_surviving_worktree_registration_still_refuses() {
     let fixture = fixture();
-    // macOS temp dirs sit behind the /var symlink, and git records the resolved path.
-    let root = if cfg!(unix) {
-        fixture.root.path().canonicalize().unwrap()
-    } else {
-        fixture.root.path().to_path_buf()
-    };
+    // Kept unresolved on purpose: hosted Windows TEMP is an 8.3 short path and macOS
+    // TEMP sits behind /var, while git records the long, resolved path.
+    let root = fixture.root.path().to_path_buf();
     let registered_path = root.join("registered-lane");
     super::git(
         &fixture.project,

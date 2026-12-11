@@ -100,6 +100,7 @@ export function remoteTransportCall(command: string, args: Record<string, unknow
     case "tab_todo_list": return call("GET", "/todos");
     case "tab_todo_review": return call("POST", "/todos/review", args.request);
     case "wake_tab": return call("POST", "/wake");
+    case "sleep_tab": return call("POST", "/sleep");
     case "mux_close_tab": return call("POST", args.force === true ? "/close?force=true" : "/close", { as_owner: true });
     case "mux_rename_tab": return call("POST", "/rename", { title: args.title ?? args.name });
     case "mux_set_focused_tab": return call("POST", "/select");
@@ -134,11 +135,13 @@ export function remoteTransportCall(command: string, args: Record<string, unknow
       });
     }
     case "chat_start": return call("POST", "/chat-raw/start", { subscriptionId: args.subscriptionId,
-      ...(args.knownWindow != null ? { knownWindow: args.knownWindow } : {}) });
+      ...(args.knownWindow != null ? { knownWindow: args.knownWindow } : {}),
+      ...(args.followTail === false ? { followTail: false } : {}) });
     case "chat_stop": return call("POST", "/chat-raw/stop", { subscriptionId: args.subscriptionId });
     case "chat_resume": return call("POST", "/chat-raw/resume", { cursor: args.cursor });
     case "chat_backfill": return call("POST", "/chat-raw/backfill", { before_offset: args.beforeOffset, max_bytes: args.maxBytes, offset_kind: args.offsetKind });
-    case "chat_history_page": return call("POST", "/chat-raw/history", { source: args.source, session_id: args.sessionId, before_offset: args.beforeOffset });
+    case "chat_history_page": return call("POST", "/chat-raw/history", { source: args.source, session_id: args.sessionId, before_offset: args.beforeOffset,
+      ...(typeof args.cursor === "string" ? { cursor: args.cursor } : {}) });
     case "chat_send_text": return call("POST", "/chat-send", {
       text: args.text,
       client_token: args.clientToken,
@@ -167,8 +170,9 @@ export function remoteTransportCall(command: string, args: Record<string, unknow
       (value) => (value as { enabled?: boolean })?.enabled === true,
     );
     case "provider_switch_status": return call("GET", `/agent/switch-provider/${encodeURIComponent(String(args.operationId ?? ""))}?wait=${args.wait === true}`);
+    case "provider_switch_sessions": return call("GET", `/agent/switch-provider/sessions?provider=${encodeURIComponent(String(args.providerId ?? ""))}${args.launchProfile ? `&profile=${encodeURIComponent(String(args.launchProfile))}` : ""}`);
     case "read_provider_history": return call("GET", `/agent/provider-history?file=${encodeURIComponent(String(args.file ?? ""))}`);
-    case "switch_agent_provider": return call("POST", "/agent/switch-provider", { provider: args.providerId, model: args.model, reasoning_effort: args.reasoningEffort, force: args.force === true });
+    case "switch_agent_provider": return call("POST", "/agent/switch-provider", { provider: args.providerId, model: args.model, launch_profile: args.launchProfile, reasoning_effort: args.reasoningEffort, resume_session_id: args.resumeSessionId, expect_latest: args.expectLatest === true, expected_source: args.expectedSource, force: args.force === true });
     case "restart_agent_tab": return call("POST", "/agent/restart", { fresh: args.fresh === true });
     case "switch_agent_model": return call("POST", "/agent/model", { model: args.model, reasoning_effort: args.reasoningEffort, runtime_mode: args.runtimeMode, ...(args.serviceTier !== undefined ? { service_tier: args.serviceTier } : {}), ...(args.restartResume === true ? { restart_resume: true } : {}), ...(args.cancel === true ? { cancel: true } : {}) });
     default: return null;

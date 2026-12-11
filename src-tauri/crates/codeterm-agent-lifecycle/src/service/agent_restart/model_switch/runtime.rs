@@ -41,7 +41,7 @@ pub(super) fn switch(
     .map_err(ModelSwitchError::InvalidModel)?;
     let model = selected
         .model
-        .or(current_model)
+        .or_else(|| current_model.clone())
         .ok_or_else(|| ModelSwitchError::NotSwitchable("Runtime model selection absent".into()))?;
     let effort = effort.map(str::trim).filter(|value| !value.is_empty());
     if let Some(effort) = effort {
@@ -79,6 +79,10 @@ pub(super) fn switch(
         false,
         Some(crate::service::agent_runtime::restart::RestartSelection::Model(&selection)),
     )?;
+    if restart.agent_ready {
+        let previous = previous_model.as_deref().or(current_model.as_deref());
+        crate::service::agent_runtime::chat_markers::model_switched(svc, tab, previous, &model);
+    }
     let settings = engine::for_tab(tab).map(|session| session.context.lock().settings.clone());
     let confirmation = if restart.agent_ready
         && settings

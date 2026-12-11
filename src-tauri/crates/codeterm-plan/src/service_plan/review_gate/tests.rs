@@ -857,7 +857,22 @@ fn authorized_correction_rebuilds_oracle_without_rewriting_history() {
         after.review_oracle.as_deref(),
         Some(oracle_signature(&after).as_str())
     );
-    assert_eq!(after.execution_attempts, reports_before);
+    assert_eq!(after.execution_attempts.len(), reports_before.len());
+    assert_eq!(after.execution_attempts[0].id, reports_before[0].id);
+    assert_eq!(after.execution_attempts[0].report, reports_before[0].report);
+    assert_eq!(
+        after.execution_attempts[0].reported_at,
+        reports_before[0].reported_at
+    );
+    assert_eq!(
+        after.execution_attempts[0].acknowledged_at,
+        reports_before[0].acknowledged_at
+    );
+    assert_eq!(after.execution_attempts[0].continuation.state, None);
+    assert_eq!(
+        after.execution_attempts[0].continuation.epoch,
+        reports_before[0].continuation.epoch + 1
+    );
     assert_eq!(after.milestones, milestones_before);
     assert_eq!(after.review_audit, audit_before);
 }
@@ -962,6 +977,7 @@ fn stale_review_escalation_is_idempotent() {
     assert!(!not_stale_yet);
 }
 
+mod amendment_and_reentry;
 mod bounce_generation;
 mod bounce_ref_resolution;
 mod plan_evidence_persistence;

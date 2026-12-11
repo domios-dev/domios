@@ -4,7 +4,9 @@ use codeterm_neighbors_service::NeighborsNeighborsCapabilitiesSpawn1Ext;
 use codeterm_orchestration::traits::{HierarchyExt, HierarchyReportDiagnosticsExt};
 use serde_json::Value;
 
+use codeterm_service_core::service::spawn_failure::AgentSpawnLedger;
 use codeterm_service_core::service::ServiceState;
+use codeterm_types::launch_failure::{LaunchLedger, LaunchOperation};
 
 use super::{get_string_param, JsonRpcError};
 
@@ -100,37 +102,58 @@ pub(super) fn dispatch(
                 message: "params required".to_string(),
                 data: None,
             })?;
-            let mut spawn_params = svc.spawn_params_from_json(p).map_err(|e| JsonRpcError {
-                code: -32602,
-                message: e,
-                data: None,
+            let mut spawn_params = svc.spawn_params_from_json(p).map_err(|e| {
+                let refusal = JsonRpcError {
+                    code: -32602,
+                    message: e,
+                    data: None,
+                };
+                super::model_errors::launch_refusal(
+                    refusal,
+                    &LaunchLedger::new(LaunchOperation::Spawn { provider: None }),
+                )
             })?;
+            let mut spawn = AgentSpawnLedger::new(&spawn_params);
+            let refuse = |error, spawn: &AgentSpawnLedger| {
+                super::model_errors::launch_refusal(error, &spawn.ledger)
+            };
             codeterm_service_core::async_runtime::block_on(
                 svc.inherit_neighbor_agent_spawn(&mut spawn_params),
             )
-            .map_err(|message| JsonRpcError {
-                code: -32003,
-                message,
-                data: None,
+            .map_err(|message| {
+                let error = JsonRpcError {
+                    code: -32003,
+                    message,
+                    data: None,
+                };
+                refuse(error, &spawn)
             })?;
+            codeterm_service_core::service::inherit_remote_origin_agent_spawn(
+                svc,
+                &mut spawn_params,
+                None,
+            );
+            svc.validate_agent_spawn_workspace(&spawn_params)
+                .map_err(|error| refuse(super::model_errors::spawn_rpc_error(error), &spawn))?;
             codeterm_service_core::service::spawn::validate_agent_model(
                 &svc.agent_registry,
                 spawn_params.agent.as_deref().unwrap_or_default(),
                 spawn_params.model.as_deref(),
             )
-            .map_err(super::model_errors::invalid_model_rpc_error)?;
+            .map_err(|error| refuse(super::model_errors::invalid_model_rpc_error(error), &spawn))?;
             let default_provider = svc.configuration().general_agent.agent_provider;
             svc.validate_spawn_options(
                 spawn_params.agent.as_deref().unwrap_or(&default_provider),
                 &spawn_params,
             )
-            .map_err(super::model_errors::spawn_target_rpc_error)?;
+            .map_err(|error| refuse(super::model_errors::spawn_target_rpc_error(error), &spawn))?;
             let plan_task = spawn_params.plan_task.clone();
 
             let svc_ref = &**svc;
-            let result = svc_ref
-                .spawn_agent_sync(spawn_params)
-                .map_err(super::model_errors::spawn_rpc_error)?;
+            let result = svc_ref.spawn_agent_sync(spawn_params).map_err(|error| {
+                spawn.spawn_failed(svc);
+                refuse(super::model_errors::spawn_rpc_error(error), &spawn)
+            })?;
             svc.emit_mux_state_changed_empty();
             let ack_warning = if let Some(task_ref) = plan_task.as_deref() {
                 match svc.arm_bound_worker_ack_deadline_for_tab(
@@ -155,10 +178,14 @@ pub(super) fn dispatch(
                     &result.tab_id,
                     codeterm_service_core::service::spawn_launch_verdict::SPAWN_LAUNCH_VERDICT_DEADLINE,
                 )
-                .map_err(|failure| JsonRpcError {
-                    code: -32603,
-                    message: failure.message(),
-                    data: Some(failure.data()),
+                .map_err(|failure| {
+                    spawn.launch_failed(svc, &result.tab_id);
+                    let error = JsonRpcError {
+                        code: -32603,
+                        message: failure.message(),
+                        data: Some(failure.data()),
+                    };
+                    refuse(error, &spawn)
                 })?;
 
             let mut resp = serde_json::json!({
@@ -418,7 +445,6 @@ pub(super) fn dispatch(
                 );
                 return task_ack_with_skill_brief(response, params, svc, &acknowledged);
             }
-            svc.gateway.require_worker_report(&tab_id);
             super::plan::emit_plan_changed(svc, &plan_id);
             let runtime_ready = acknowledged.attempt.session_id.is_some();
             let parent_tab_id = acknowledged

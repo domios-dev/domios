@@ -255,4 +255,18 @@ await act(async () => localRoot.render(<MessageBubble message={{ id: "local-1", 
 if (!localHost.textContent?.includes("local one\nlocal two\n\nlocal three")) throw new Error("local user message newline decoding regression");
 await act(async () => localRoot.unmount());
 localHost.remove();
+// A report still under the Queued divider has not reached the agent, so it says queued, never sent.
+for (const queued of [true, false]) {
+  const queueHost = document.createElement("div");
+  document.body.append(queueHost);
+  const queueRoot = createRoot(queueHost);
+  await act(async () => queueRoot.render(<InboundReportCard
+    message={{ id: `queued-${queued}`, type: "user", inboundKind: "report", content: "Kick rework is halfway; the transient layer is next." }}
+    sender="SolarDriftSoundDesign" expanded={false} onToggle={() => {}} queued={queued} />));
+  const text = queueHost.textContent ?? "";
+  if (queued && (!text.includes("queued") || text.includes("sent"))) throw new Error("a queued report must say queued, never sent");
+  if (!queued && !text.includes("sent")) throw new Error("a delivered report without a status keeps its sent verdict");
+  await act(async () => queueRoot.unmount());
+  queueHost.remove();
+}
 console.log("inbound report card tests passed");

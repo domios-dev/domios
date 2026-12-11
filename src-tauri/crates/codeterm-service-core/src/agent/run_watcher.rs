@@ -96,6 +96,7 @@ pub struct RunWatcherRegistry {
     cron_allocations: Mutex<HashSet<(String, String)>>,
     cron_finalizers: Mutex<HashMap<(String, String), Arc<cron_end::Finalizer>>>,
     cron_recovery: Mutex<cron_end::Recovery>,
+    cron_end_threads: Arc<cron_end::CronEndThreads>,
 }
 
 impl Default for RunWatcherRegistry {
@@ -115,7 +116,14 @@ impl RunWatcherRegistry {
             cron_allocations: Mutex::new(HashSet::new()),
             cron_finalizers: Mutex::new(HashMap::new()),
             cron_recovery: Mutex::new(cron_end::Recovery::default()),
+            cron_end_threads: Default::default(),
         }
+    }
+
+    /// Waits until no detached cron-run-end thread can still write cron state.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn wait_for_cron_end_threads(&self, deadline: Duration) -> bool {
+        self.cron_end_threads.wait_idle(deadline)
     }
 
     pub fn register(
@@ -666,13 +674,6 @@ async fn watchdog_loop(svc: ServiceContext, state: Arc<RunState>, timeout_secs: 
                 || provider_prompt_pending
                 || !ready_for_success
                 || agent_screen_busy(&svc, &state.pty_id);
-            if busy {
-                svc.observe_tab_state(
-                    &state.tab_id,
-                    crate::service::supporter_tab_state::ObservationTrigger::BusyNoOutput,
-                    "run_watcher_busy_without_output",
-                );
-            }
             if !busy && state.claim_implicit_success() {
                 log::info!(
                     "[run-watcher] idle complete: tab={} idle={}s",

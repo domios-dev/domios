@@ -4,6 +4,7 @@
 //! travel via `env`/`stdin`, never argv (visible to `ps`).
 
 mod protocol;
+pub(super) use protocol::ExecWriteResult;
 use protocol::{ExecPollResult, ExecResult};
 mod output;
 
@@ -29,7 +30,14 @@ const EXEC_JOB_RETENTION: Duration = Duration::from_secs(5 * 60);
 const ASYNC_JOB_WAIT_BOUND: Duration = super::call_deadline::STANDARD;
 pub(super) mod child;
 mod control;
+#[cfg(test)]
+mod gated;
+#[cfg(test)]
+pub(in crate::js_runtime) use gated::{job_registered, start_gated_job, start_owned_gated_job};
+mod lifecycle;
 mod scoped;
+pub use lifecycle::disabled_plugin_ids;
+pub(in crate::js_runtime) use lifecycle::settings_disables_plugin;
 pub(super) use scoped::{
     drop_scoped_json_jobs, start_admitted_scoped_json_job, start_scoped_json_job,
 };
@@ -93,8 +101,8 @@ struct ExecOpts {
     #[serde(default)]
     stdin: Option<String>,
     /// Spawn a long-lived process detached: don't wait for exit, return
-    /// `{code:0, pid}` immediately. Lets a plugin own a daemon (e.g. a transcribe
-    /// server) without blocking the VM. The plugin stops it itself (e.g. `pkill`).
+    /// `{code:0, pid}` immediately. Owned by the host in its own process group
+    /// or Job Object until `execClose`, plugin reload/disable/unload, or shutdown.
     #[serde(default)]
     detach: bool,
     /// When detached, append stdout+stderr here; otherwise they're discarded.
@@ -148,7 +156,24 @@ fn apply_search_path(
     }
 }
 
+#[cfg(test)]
 pub(super) fn run_with_host_env(
+    opts_json: &str,
+    host_env: &HashMap<String, String>,
+    sandbox: &PluginSandbox,
+) -> String {
+    run_with_host_env_for_job(
+        &normalize_plugin_id(sandbox.plugin_id()),
+        None,
+        opts_json,
+        host_env,
+        sandbox,
+    )
+}
+
+fn run_with_host_env_for_job(
+    plugin_id: &str,
+    job_id: Option<&str>,
     opts_json: &str,
     host_env: &HashMap<String, String>,
     sandbox: &PluginSandbox,
@@ -167,45 +192,12 @@ pub(super) fn run_with_host_env(
     let resolved = resolve_bin_with_extra_dirs(&opts.bin, sandbox.extra_bin_dirs());
 
     if opts.detach {
-        let log = |p: &str| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(p)
-                .ok()
-        };
-        let (out, errout) = match opts.log_file.as_deref().and_then(log) {
-            Some(f) => match f.try_clone() {
-                Ok(f2) => (Stdio::from(f), Stdio::from(f2)),
-                Err(_) => (Stdio::from(f), Stdio::null()),
-            },
-            None => (Stdio::null(), Stdio::null()),
-        };
-        let mut command = match crate::provider_command::command(&resolved) {
-            Ok(command) => command,
-            Err(error) => return err(&error),
-        };
-        codeterm_util::process_util::no_window_std(&mut command);
-        apply_search_path(&mut command, &resolved, &opts.env, sandbox.extra_bin_dirs());
-        return match command
-            .args(&opts.args)
-            .envs(&opts.env)
-            .stdin(Stdio::null())
-            .stdout(out)
-            .stderr(errout)
-            .spawn()
-        {
-            // running; the plugin manages its lifetime.
-            Ok(child) => serde_json::to_string(&ExecResult {
-                code: Some(0),
-                pid: Some(child.id()),
-                ..Default::default()
-            })
-            .unwrap_or_else(|_| "null".into()),
-            Err(e) => err(&format!("spawn {}: {e}", opts.bin)),
-        };
+        return lifecycle::spawn_detached(plugin_id, job_id, &opts, &resolved, sandbox);
     }
 
+    if control::is_cancelled() {
+        return err("exec cancelled before spawn");
+    }
     let mut command = match crate::provider_command::command(&resolved) {
         Ok(command) => command,
         Err(error) => return err(&error),
@@ -235,24 +227,29 @@ pub(super) fn run_with_host_env(
     // would block the child on write() while we wait, deadlocking until timeout.
     let (out_tx, out_rx) = std::sync::mpsc::channel();
     let (err_tx, err_rx) = std::sync::mpsc::channel();
+    let (out_live, err_live) = (output::live_for(job_id), output::live_for(job_id));
     if let Some(mut s) = child.stdout.take() {
         child.add_reader(std::thread::spawn(move || {
-            let buf = output::capture(&mut s);
+            let buf = output::capture_job_stream(&mut s, out_live.as_deref(), false);
             let _ = out_tx.send(buf);
         }));
     }
     if let Some(mut s) = child.stderr.take() {
         child.add_reader(std::thread::spawn(move || {
-            let buf = output::capture(&mut s);
+            let buf = output::capture_job_stream(&mut s, err_live.as_deref(), true);
             let _ = err_tx.send(buf);
         }));
     }
     let timeout = Duration::from_millis(opts.timeout_ms.unwrap_or(30_000).max(1));
     let (status_code, timeout_error) = match child.wait_timeout(timeout) {
-        Ok(Some(status)) => (status.code().unwrap_or(-1), None),
+        Ok(Some(status)) => {
+            child.mark_reaped();
+            (status.code().unwrap_or(-1), None)
+        }
         Ok(None) => {
             child.terminate();
             let status = child.wait().ok();
+            child.mark_reaped();
             (
                 status.and_then(|s| s.code()).unwrap_or(-1),
                 Some(format!(
@@ -289,6 +286,9 @@ fn run_conversation(
         return err("exec conversation stage has no awaited response ids");
     }
 
+    if control::is_cancelled() {
+        return err("exec cancelled before spawn");
+    }
     let resolved = resolve_bin_with_extra_dirs(&opts.bin, extra_bin_dirs);
     let mut command = match crate::provider_command::command(&resolved) {
         Ok(command) => command,
@@ -405,10 +405,14 @@ fn run_conversation(
 
     let (status_code, wait_failure) =
         match child.wait_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-            Ok(Some(status)) => (status.code().unwrap_or(-1), None),
+            Ok(Some(status)) => {
+                child.mark_reaped();
+                (status.code().unwrap_or(-1), None)
+            }
             Ok(None) => {
                 child.terminate();
                 let status = child.wait().ok();
+                child.mark_reaped();
                 (
                     status.and_then(|status| status.code()).unwrap_or(-1),
                     Some(format!(
@@ -482,10 +486,12 @@ impl DoneEvent {
 #[derive(Default)]
 struct ExecJob {
     plugin_id: String,
+    vm_instance: Option<String>,
     done: bool,
     finished_at: Option<Instant>,
     done_event: std::sync::Arc<DoneEvent>,
     code: Option<i32>,
+    pid: Option<u32>,
     stdout: Option<String>,
     stderr: Option<String>,
     error: Option<String>,
@@ -493,6 +499,8 @@ struct ExecJob {
     truncated: bool,
     result: Option<serde_json::Value>,
     process: Arc<control::Process>,
+    live: Option<Arc<output::Live>>,
+    wake: Option<Arc<tokio::sync::Notify>>,
     waiters: Vec<crate::converter::ConversionCancellation>,
     /// A retained job survives its waiters' timeouts and is removed by the poll
     /// that leaves no awaiting consumer, so a slow result is computed once.
@@ -542,23 +550,38 @@ pub(super) fn start_with_host_env(
     if let Err(error) = validate_detached_log(&opts, &sandbox) {
         return err(&error);
     }
+    if opts.detach {
+        if let Err(error) = lifecycle::parse_detached_stdin(opts.stdin.as_deref()) {
+            return err(error);
+        }
+    }
 
-    let job_id = match start_exec_job(plugin_id) {
+    let job_id = match start_exec_job(plugin_id, sandbox.vm_instance()) {
         Ok(job_id) => job_id,
         Err(e) => return err(&e),
     };
 
     let owned = opts_json.to_owned();
     let host_env = host_env.clone();
-    let Some(process) = EXEC_JOBS.lock().get(&job_id).map(|job| job.process.clone()) else {
+    let Some(process) = ({
+        let mut jobs = EXEC_JOBS.lock();
+        jobs.get_mut(&job_id).map(|job| {
+            job.live = Some(Arc::new(output::Live::waking(job.wake.clone())));
+            job.process.clone()
+        })
+    }) else {
         return err("exec cancelled before spawn");
     };
+    let worker_plugin_id = normalize_plugin_id(plugin_id);
     let worker_job_id = job_id.clone();
     let account = crate::provider_account::current();
+    let store_env = crate::provider_account::current_store_environment();
     std::thread::spawn(move || {
-        crate::provider_account::with_context(account, || {
-            let _scope = control::Scope::new(process);
-            run_exec_worker(worker_job_id, owned, host_env, sandbox)
+        crate::provider_account::with_store_environment(store_env, || {
+            crate::provider_account::with_context(account, || {
+                let _scope = control::Scope::new(process);
+                run_exec_worker(worker_plugin_id, worker_job_id, owned, host_env, sandbox)
+            })
         })
     });
 
@@ -569,6 +592,16 @@ pub(super) fn start_with_host_env(
 fn with_host_env(mut opts: ExecOpts, host_env: &HashMap<String, String>) -> ExecOpts {
     opts.env.insert("CODETERM_API_TOKEN".into(), String::new());
     opts.env.extend(host_env.clone());
+    if let Some(store_env) = crate::provider_account::current_store_environment() {
+        for (key, value) in store_env.iter() {
+            opts.env.retain(|existing, _| {
+                !(existing == key || (cfg!(windows) && existing.eq_ignore_ascii_case(key)))
+            });
+            if let Some(value) = value {
+                opts.env.insert(key.clone(), value.clone());
+            }
+        }
+    }
     if let Some(account) = crate::provider_account::current() {
         account.apply_environment(&mut opts.env);
     }
@@ -608,9 +641,10 @@ pub(super) fn poll(plugin_id: &str, job_id: &str) -> String {
         .unwrap_or_else(|_| "null".into());
     };
     if !job.done {
+        let result = job.live.as_deref().map(output::Live::snapshot);
         return serde_json::to_string(&ExecPollResult {
             done: Some(false),
-            result: ExecResult::default(),
+            result: result.unwrap_or_default(),
         })
         .unwrap_or_else(|_| "null".into());
     }
@@ -629,54 +663,100 @@ pub(super) fn poll(plugin_id: &str, job_id: &str) -> String {
         done: Some(true),
         result: ExecResult {
             code: job.code,
+            pid: job.pid,
             stdout: job.stdout.clone(),
             stderr: job.stderr.clone(),
             error: job.error.clone(),
             output_too_large: job.output_too_large.clone(),
             truncated: job.truncated.then_some(true),
-            ..Default::default()
         },
     };
     jobs.remove(job_id);
     serde_json::json!(out).to_string()
 }
 
-pub(super) fn close(plugin_id: &str, job_id: &str) {
-    let plugin_id = normalize_plugin_id(plugin_id);
-    let removed = {
-        let mut jobs = EXEC_JOBS.lock();
-        if jobs
-            .get(job_id)
-            .is_some_and(|job| job.plugin_id == plugin_id)
-        {
-            jobs.remove(job_id)
-        } else {
-            None
-        }
-    };
-    if let Some(job) = removed {
-        if let Some(cancel) = job.cancel_hook {
-            cancel();
-        }
-        job.process.cancel();
-        job.done_event.signal();
-        for waiter in job.waiters {
-            waiter.notify_change();
-        }
+fn exec_ownership(job_id: &str, job: &ExecJob) -> lifecycle::ExecOwnership {
+    lifecycle::ExecOwnership {
+        job_id: job_id.to_owned(),
+        plugin_id: job.plugin_id.clone(),
+        detached: false,
+        scoped: job.scope.is_some(),
+        invocation: job.invocation.clone(),
+        vm_instance: job.vm_instance.clone(),
     }
 }
 
-pub(super) fn drop_plugin_jobs(plugin_id: &str) {
-    let plugin_id = normalize_plugin_id(plugin_id);
-    let ids: Vec<_> = EXEC_JOBS
-        .lock()
-        .iter()
-        .filter(|(_, job)| job.plugin_id == plugin_id && job.scope.is_none())
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in ids {
-        close(&plugin_id, &id);
+fn close_matching(target: &lifecycle::CloseTarget) -> usize {
+    let removed_jobs: Vec<ExecJob> = {
+        let mut jobs = EXEC_JOBS.lock();
+        let ownerships: Vec<lifecycle::ExecOwnership> = jobs
+            .iter()
+            .map(|(id, job)| exec_ownership(id, job))
+            .collect();
+        let ids = lifecycle::select_execs_to_close(&ownerships, target);
+        ids.into_iter().filter_map(|id| jobs.remove(&id)).collect()
+    };
+    for job in &removed_jobs {
+        if let Some(cancel) = &job.cancel_hook {
+            cancel();
+        }
+        job.process.mark_cancelled();
+        job.done_event.signal();
+        for waiter in &job.waiters {
+            waiter.notify_change();
+        }
     }
+    // Mark jobs cancelled before draining detached entries so a concurrent spawn cannot slip past.
+    let detached = lifecycle::take_matching_detached(target);
+    let mut closed_trees = 0;
+    for job in removed_jobs {
+        if job.process.close_tree(
+            child::GRACEFUL_TERMINATE_TIMEOUT,
+            child::FORCED_TERMINATE_TIMEOUT,
+        ) {
+            closed_trees += 1;
+        }
+    }
+    for process in detached {
+        process.close_tree(
+            child::GRACEFUL_TERMINATE_TIMEOUT,
+            child::FORCED_TERMINATE_TIMEOUT,
+        );
+        closed_trees += 1;
+    }
+    closed_trees
+}
+
+pub(super) fn close(plugin_id: &str, job_id: &str) {
+    let _ = close_matching(&lifecycle::CloseTarget::Job {
+        plugin_id: normalize_plugin_id(plugin_id),
+        job_id: job_id.to_owned(),
+        invocation: None,
+    });
+}
+
+pub(super) fn drop_plugin_jobs(plugin_id: &str) {
+    let _ = close_matching(&lifecycle::CloseTarget::Plugin {
+        plugin_id: normalize_plugin_id(plugin_id),
+        vm_instance: None,
+    });
+    super::host_net::drop_plugin_jobs(plugin_id);
+}
+
+pub(super) fn drop_vm_jobs(plugin_id: &str, vm_instance: &str) {
+    let _ = close_matching(&lifecycle::CloseTarget::Plugin {
+        plugin_id: normalize_plugin_id(plugin_id),
+        vm_instance: Some(vm_instance.to_owned()),
+    });
+}
+
+pub fn close_plugin_execs(plugin_id: &str) {
+    drop_plugin_jobs(plugin_id);
+}
+
+pub fn shutdown_all() -> usize {
+    super::host_net::drop_all_jobs();
+    close_matching(&lifecycle::CloseTarget::All)
 }
 
 #[cfg(test)]
@@ -818,9 +898,31 @@ pub(super) fn poll_owned(plugin_id: &str, job_id: &str) -> String {
 }
 
 pub(super) fn close_owned(plugin_id: &str, job_id: &str) {
-    if invocation_owned(plugin_id, job_id) {
+    let normalized = normalize_plugin_id(plugin_id);
+    let invocation = crate::surface_invocation::root_identity();
+    if invocation_owned(plugin_id, job_id)
+        || lifecycle::has_owned_detached(&normalized, job_id, &invocation)
+    {
         close(plugin_id, job_id);
     }
+}
+
+pub(super) fn write_owned(
+    plugin_id: &str,
+    job_id: &str,
+    data: &str,
+    close: bool,
+) -> ExecWriteResult {
+    let invocation = crate::surface_invocation::root_identity();
+    let foreground_owned = invocation_owned(plugin_id, job_id);
+    lifecycle::write_detached(
+        plugin_id,
+        job_id,
+        &invocation,
+        data,
+        close,
+        foreground_owned,
+    )
 }
 
 pub(super) fn allow_observation(plugin_id: &str, job_id: &str) {
@@ -907,7 +1009,7 @@ pub(super) fn start_retained_json_job<F>(plugin_id: &str, work: F) -> Result<Str
 where
     F: FnOnce() -> String + Send + 'static,
 {
-    let job_id = start_exec_job(plugin_id)?;
+    let job_id = start_exec_job(plugin_id, None)?;
     if let Some(job) = EXEC_JOBS.lock().get_mut(&job_id) {
         job.retained = true;
         job.consumers = 1;
@@ -936,38 +1038,22 @@ where
     }
 }
 
-pub(super) fn start_json_job<F>(plugin_id: &str, work: F) -> Result<String, String>
+pub(super) fn start_json_job<F>(
+    plugin_id: &str,
+    vm_instance: Option<&str>,
+    work: F,
+) -> Result<String, String>
 where
     F: FnOnce() -> String + Send + 'static,
 {
-    let job_id = start_exec_job(plugin_id)?;
+    let owner = super::chatbackend::session::current_session_owner(plugin_id);
+    let job_id = start_exec_job(plugin_id, owner.as_deref().or(vm_instance))?;
     spawn_json_worker(job_id.clone(), work);
     Ok(job_id)
 }
 
-/// Test-only job whose completion is driven by `gate` instead of a subprocess,
-/// so a blocking plugin call can be released by an event the test controls.
-#[cfg(test)]
-pub(super) fn start_gated_job<F>(plugin_id: &str, gate: F) -> String
-where
-    F: FnOnce() + Send + 'static,
-{
-    let job_id = match start_exec_job(plugin_id) {
-        Ok(id) => id,
-        Err(e) => return err(&e),
-    };
-    let worker = job_id.clone();
-    std::thread::spawn(move || {
-        gate();
-        finish_exec_job(
-            &worker,
-            &serde_json::json!({ "code": 0, "stdout": "", "stderr": "" }),
-        );
-    });
-    job_id
-}
-
-fn start_exec_job(plugin_id: &str) -> Result<String, String> {
+/// Registers a job owned by `vm_instance`, the VM whose drop closes it.
+fn start_exec_job(plugin_id: &str, vm_instance: Option<&str>) -> Result<String, String> {
     let plugin_id = normalize_plugin_id(plugin_id);
     let mut jobs = EXEC_JOBS.lock();
     reap_expired_jobs(&mut jobs, Instant::now());
@@ -986,6 +1072,8 @@ fn start_exec_job(plugin_id: &str) -> Result<String, String> {
         job_id.clone(),
         ExecJob {
             plugin_id,
+            vm_instance: vm_instance.map(str::to_owned),
+            wake: super::chatbackend::session::current_wake(),
             ..ExecJob::default()
         },
     );
@@ -1002,13 +1090,14 @@ fn reap_expired_jobs(jobs: &mut HashMap<String, ExecJob>, now: Instant) {
 }
 
 fn run_exec_worker(
+    plugin_id: String,
     job_id: String,
     opts_json: String,
     host_env: HashMap<String, String>,
     sandbox: Arc<PluginSandbox>,
 ) {
     let value = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        run_with_host_env(&opts_json, &host_env, &sandbox)
+        run_with_host_env_for_job(&plugin_id, Some(&job_id), &opts_json, &host_env, &sandbox)
     })) {
         Ok(s) => serde_json::from_str::<serde_json::Value>(&s)
             .unwrap_or_else(|_| serde_json::json!({ "error": "exec produced invalid json" })),
@@ -1024,6 +1113,10 @@ fn finish_exec_job(job_id: &str, value: &serde_json::Value) {
         job.finished_at = Some(Instant::now());
         job.truncated = value.get("truncated").and_then(|v| v.as_bool()) == Some(true);
         job.code = value.get("code").and_then(|v| v.as_i64()).map(|c| c as i32);
+        job.pid = value
+            .get("pid")
+            .and_then(|v| v.as_u64())
+            .and_then(|p| u32::try_from(p).ok());
         job.stdout = value
             .get("stdout")
             .and_then(|v| v.as_str())
@@ -1040,6 +1133,7 @@ fn finish_exec_job(job_id: &str, value: &serde_json::Value) {
             .get("outputTooLarge")
             .and_then(|value| serde_json::from_value(value.clone()).ok());
         job.done_event.signal();
+        output::wake_session(job);
         for waiter in &job.waiters {
             waiter.notify_change();
         }
@@ -1055,6 +1149,7 @@ fn finish_json_job(job_id: &str, result: &str) {
         job.finished_at = Some(Instant::now());
         job.result = Some(result);
         job.done_event.signal();
+        output::wake_session(job);
         for waiter in &job.waiters {
             waiter.notify_change();
         }

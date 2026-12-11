@@ -1,6 +1,6 @@
 # BROWSER: how agents use the Domios browser
 
-Commands: `domios plugin browser <verb> [args]`. `help`/`--help` works before open and lists plugin version, host build and verbs. Guide: `domios docs BROWSER`.
+Open in one step: `domios app open browser --url <url>` (or `domios app open browser`). Inspect/drive with `domios plugin browser <verb> [args]`; list/state/close via `domios app list`, `domios app state surface:<tab_id>`, and `domios app close surface:<tab_id>`. `domios plugin browser help` works before open and lists plugin version, host build and verbs. Guide: `domios docs BROWSER`.
 
 ## When to use it
 
@@ -41,7 +41,7 @@ Rules:
 - `type` focuses, clears (native selection/editing on contenteditable; native value setter on inputs/textareas), inserts and reads back text, refusing hidden, disabled, readonly or unfocusable fields. Readback mismatches fail closed with `typing_unconfirmed` (secrets verify by length only); inspect, never replay. `type --submit textbox "Search" "query"` types and presses Enter, falling back to `requestSubmit()` on the form; completion requires observed navigation or a submit event. `press Enter` targets the focused element.
 - `text [limit] [--selector CSS] [--grep TEXT]` reads content. `--grep` keeps lines containing a literal case-insensitive substring before applying the character limit (default 4000, maximum 200000). `--selector` reads the first matching subtree and refuses a missing match. Sensitive subtrees are redacted. Screenshots are for visual claims only; show saved files with `<ds-image src="ABSOLUTE_PATH" />`.
 - Prove actions with a fresh snapshot or state wait: changed value, new heading or success message. Unread results remain unproven, especially sends, submissions, purchases or deletions.
-- Correct actionable argument errors. Never replay uncertain actions or switch browser tools to bypass a refusal. Report flaky behavior honestly.
+- Correct actionable argument errors. Never replay uncertain actions or switch browser tools to bypass a refusal. Report flakiness honestly.
 
 ## When the page needs the user
 
@@ -101,7 +101,7 @@ Changes apply to subsequent uploads without restarting.
 
 The view shows filenames, sizes and target origin. Selection reads back the file list; verify server completion on the page. `upload_unconfirmed` never authorizes replay. At most 64 files per browser lifetime; closing releases their read locks.
 
-Native `file-picker` driving remains unsupported. Use `upload` before opening a chooser; an already open native dialog requires Take control.
+Native `file-picker` is unsupported. Use `upload` before opening a chooser; an already open native dialog requires Take control.
 
 ## Accessible state waits
 
@@ -145,9 +145,9 @@ Each step uses standalone validation, authority and redaction; put `--of` in its
 - `scroll-to @ref`: bring an element into view.
 - `key Enter --repeat 3 [shift|ctrl|alt|meta]`: 1–100 repetitions.
 - `form-value @ref true|false`: set a checkbox. For a select, pass option value or exact visible text; ambiguous options refuse. Re-snapshot to prove the value.
-- `screenshot zoom.png --region x,y,width,height --scale 2`: page CSS coordinates, scale 0.1–4, maximum 16 megapixels. Scale also works without region. Region/full are exclusive; region/scale cannot combine with device viewport options.
+- `screenshot zoom.png --region x,y,width,height --scale 2`: page CSS coordinates; `--ref @ref` or `--selector CSS` clips one element. Scale 0.1–4 (also alone), max 16 megapixels. Clips exclude `--full`; clips/scale exclude device viewport options.
 - `console [--pattern TEXT] [--limit N]`: literal substring filter, primitive values only; object previews omitted.
 - `network [--limit N]`: request/response URL, method and status. Credentials, queries, fragments, headers and bodies are omitted. Both histories retain at most 200 bounded entries per browser session, starting at page open; output defaults to 100, maximum 200.
 - `snapshot --ref @ref [--depth N]`: current-ref subtree; cannot combine with `--scope`. Depth 0–64 also applies to full/scoped trees; zero includes only roots. Omitted descendants set truncation and receive no refs.
 
-<!-- revision: 29 -->
+<!-- revision: 31 -->

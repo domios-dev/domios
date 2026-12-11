@@ -1,0 +1,74 @@
+{
+  "id": "weighty-bass",
+  "name": "Weighty analog sub-anchored bass",
+  "tags": [
+    "bass",
+    "analog",
+    "weighty",
+    "sub",
+    "cinematic"
+  ],
+  "technique": "mono saw + sub oscillator through driven ladder LP filter at 3-5x f0",
+  "knobReferences": [
+    "knob: native:subtractive.osc1.wave",
+    "knob: native:subtractive.sub.level",
+    "knob: native:subtractive.filter.type",
+    "knob: native:subtractive.filter.cutoff",
+    "knob: native:subtractive.filter.drive",
+    "knob: native:subtractive.filter.env",
+    "knob: native:subtractive.filter.env_amount"
+  ],
+  "formulas": [
+    "sustain fc(A1=55Hz) ≈ 240 * 2^((18 * 0.2) / 12) ≈ 295 Hz (5.3 * f0)"
+  ],
+  "why": "Mono unison keeps sub-bass phase solid; ladder drive and a fast +18 st filter envelope give articulate low-mid bite without muddying the mix.",
+  "params": {
+    "filter.cutoff": {
+      "min": 140,
+      "max": 380,
+      "default": 240,
+      "unit": "Hz"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "osc1.wave": "saw",
+      "osc1.level": 0.8,
+      "osc2.level": 0,
+      "sub.level": 0.5,
+      "unison.voices": 1,
+      "drift": 0.05,
+      "filter.type": "ladder",
+      "filter.cutoff": 240,
+      "filter.q": 1.0,
+      "filter.drive": 0.45,
+      "filter.keytrack": 0.3,
+      "filter.env": {
+        "a": 0.003,
+        "d": 0.25,
+        "s": 0.2,
+        "r": 0.12,
+        "curve": "exp"
+      },
+      "filter.env_amount": 18,
+      "amp.env": {
+        "a": 0.004,
+        "d": 0.4,
+        "s": 0.85,
+        "r": 0.12,
+        "curve": "exp"
+      },
+      "amp.velocity": 0.4,
+      "lfo.target": "off",
+      "amp.gain": -6
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio built-in MIT synth engine and presets"
+    }
+  ],
+  "licence": "MIT"
+}

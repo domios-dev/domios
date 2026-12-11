@@ -43,6 +43,42 @@ fn empty_state() -> UpdateState {
 }
 
 #[test]
+fn a_debian_install_is_detected_even_when_launched_from_an_appimage() {
+    let debian = |tool: &str| tool == "/usr/bin/dpkg";
+    for executable in [
+        "/usr/bin/domios-app",
+        "/usr/lib/Domios/domios-server/domios-server",
+    ] {
+        for inherited_appimage in [false, true] {
+            let method = linux_install_method(executable, inherited_appimage, debian);
+            assert_eq!(method, InstallMethod::Deb, "{executable}");
+            assert_eq!(
+                crate::channel::manifest_filename_for_install_method(Channel::Stable, &method),
+                "domios-latest-deb.json"
+            );
+        }
+    }
+}
+
+#[test]
+fn appimage_rpm_and_unpackaged_installs_keep_their_methods() {
+    let debian = |tool: &str| tool == "/usr/bin/dpkg";
+    let mounted = "/tmp/.mount_Domios/usr/bin/domios-app";
+    assert_eq!(
+        linux_install_method(mounted, true, debian),
+        InstallMethod::AppImage
+    );
+    assert_eq!(
+        linux_install_method("/usr/bin/domios-app", false, |tool| tool == "/usr/bin/rpm"),
+        InstallMethod::Rpm
+    );
+    assert_eq!(
+        linux_install_method("/home/fixture/target/debug/domios-app", false, debian),
+        InstallMethod::Unknown
+    );
+}
+
+#[test]
 fn set_error_marks_error_phase() {
     let mut s = empty_state();
     s.set_error("boom");

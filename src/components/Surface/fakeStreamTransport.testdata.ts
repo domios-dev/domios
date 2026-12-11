@@ -18,8 +18,10 @@ export interface FakeStreamTransport {
   connected(): boolean;
   viewer(): string | undefined;
   callsTo(method: string): FakeCall[];
+  clearCalls(): void;
   respond(method: string, responder: Responder): void;
   emitOpen(): void;
+  emitClosed(): void;
   emitFrame(frame: StreamFrame): void;
   emitState(state: SurfaceState): void;
   emitNotice(notice: SurfaceNotice): void;
@@ -53,7 +55,7 @@ export function createFakeStreamTransport(): FakeStreamTransport {
     async invoke<T>(method: string, args: Record<string, unknown> = {}) {
       calls.push({ method, args });
       const responder = responders.get(method);
-      return (responder ? await responder(args) : undefined) as T;
+      return (responder ? await responder(args) : method === "viewer.info" ? { generation: 1 } : undefined) as T;
     },
   };
 
@@ -66,8 +68,10 @@ export function createFakeStreamTransport(): FakeStreamTransport {
     disconnects: () => disconnects,
     connected: () => handlers !== null,
     callsTo: (method) => calls.filter((call) => call.method === method),
+    clearCalls: () => { calls.length = 0; },
     respond: (method, responder) => { responders.set(method, responder); },
     emitOpen: () => live().open(),
+    emitClosed: () => live().closed?.(),
     emitFrame: (frame) => live().frame(frame),
     emitState: (state) => live().state(state),
     emitNotice: (notice) => live().notice(notice),

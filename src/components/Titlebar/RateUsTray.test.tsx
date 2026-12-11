@@ -130,3 +130,28 @@ it("an idle chat records no activity or renders until the user interacts", async
   expect(lastSaved().days).toEqual([localDayKey(NOW), localDayKey(time)]);
   expect(invite()).not.toBeNull();
 });
+
+it("does not re-render or query layout on keystrokes while the invite is not due", async () => {
+  settings.stored = { first_seen: NOW, days: [localDayKey(NOW)], snoozes: 0, snooze_until: 0, done: false };
+  let renders = 0;
+  function Probe() {
+    renders += 1;
+    return <RateUsTray now={() => NOW} />;
+  }
+  const input = document.createElement("textarea");
+  document.body.append(input);
+  input.focus();
+  const rectSpy = vi.spyOn(input, "getBoundingClientRect");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root!.render(<Probe />));
+  await act(async () => {});
+  const baselineRenders = renders;
+  rectSpy.mockClear();
+  for (let i = 0; i < 20; i++) {
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })));
+  }
+  expect(renders).toBe(baselineRenders);
+  expect(rectSpy).not.toHaveBeenCalled();
+});

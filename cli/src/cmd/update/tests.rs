@@ -5,6 +5,16 @@ use super::{
 };
 
 #[test]
+fn the_command_named_by_update_hints_exists() {
+    use clap::Parser;
+    let command = codeterm_types::native_update::apply::VERSION_CHECK_COMMAND;
+    for suffix in [&[][..], &["--mesh", "fixture-peer"][..]] {
+        let words = command.split(' ').chain(suffix.iter().copied());
+        assert!(crate::Cli::try_parse_from(words).is_ok());
+    }
+}
+
+#[test]
 fn container_update_refusal_preserves_typed_data_and_tag_recovery() {
     assert_eq!(super::container_update_error(false), None);
     let error = super::container_update_error(true).unwrap();

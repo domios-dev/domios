@@ -245,25 +245,49 @@ fn spend_snapshot(
 pub struct SupporterFeedQuery {
     limit: Option<usize>,
     team_id: Option<String>,
+    #[serde(default)]
+    memory_only: bool,
 }
 
 pub async fn supporter_feed(
     AxumState(state): AxumState<AppState>,
     Query(query): Query<SupporterFeedQuery>,
 ) -> RouteResult {
+    let live_team_ids: std::collections::HashSet<String> = state
+        .svc
+        .mux
+        .read()
+        .list_teams()
+        .into_iter()
+        .map(|team| team.id)
+        .collect();
     let runtime = codeterm_service_core::service::supporter::runtime_with_notifications(&state.svc);
-    token_io(move || feed_snapshot(&runtime, query))
+    token_io(move || feed_snapshot_for_live_teams(&runtime, query, Some(&live_team_ids)))
         .await
         .map(Json)
 }
 
+#[cfg(test)]
 fn feed_snapshot(
     runtime: &codeterm_service_core::service::supporter::SupporterRuntime,
     query: SupporterFeedQuery,
 ) -> io::Result<Value> {
-    runtime
-        .feed(query.limit.unwrap_or(50), query.team_id.as_deref())
-        .map(|entries| json!({ "entries": entries }))
+    feed_snapshot_for_live_teams(runtime, query, None)
+}
+
+fn feed_snapshot_for_live_teams(
+    runtime: &codeterm_service_core::service::supporter::SupporterRuntime,
+    query: SupporterFeedQuery,
+    live_team_ids: Option<&std::collections::HashSet<String>>,
+) -> io::Result<Value> {
+    let limit = query.limit.unwrap_or(50);
+    let team = query.team_id.as_deref();
+    let entries = if query.memory_only {
+        runtime.memory_feed_for_live_teams(limit, team, live_team_ids)?
+    } else {
+        runtime.feed_for_live_teams(limit, team, live_team_ids)?
+    };
+    Ok(json!({ "entries": entries }))
 }
 
 #[cfg(test)]

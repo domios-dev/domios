@@ -182,12 +182,17 @@
       "idle",
       "exhausted",
       "manual"
+    ],
+    "InstallKind": [
+      "new",
+      "late_opt_in"
     ]
   },
   "events": {
     "app_first_run": {
       "version": "Version",
-      "platform": "Platform"
+      "platform": "Platform",
+      "install": "Option<InstallKind>"
     },
     "app_opened": {},
     "plan_viewed": {},

@@ -13,15 +13,24 @@ use codeterm_service_core::multiplexer::state::{
 use codeterm_service_core::multiplexer::types::{AgentRole, TabCloseReason};
 use codeterm_service_core::service::plan::PlanError;
 use codeterm_service_core::service::team_core::{
-    is_remote_team, now_ms, remote_team_origin, TeamMutationCaller, TeamPlanError,
+    is_remote_team, now_ms, TeamMutationCaller, TeamPlanError,
 };
 use codeterm_service_core::service::ServiceContext;
+
+mod authority;
+pub(crate) use authority::{
+    authorize_team_close, authorize_team_manager, authorize_team_mutation, authorize_team_rename,
+    reject_remote_team_mutation,
+};
 
 pub mod close;
 mod close_busy;
 mod member_commit;
 pub use member_commit::commit_team_member_prepared;
+mod move_team;
+pub use move_team::MoveTeamResult;
 mod runtime_shutdown;
+pub mod specialization;
 mod storage_teardown;
 pub(crate) mod template_start;
 mod validation;
@@ -33,6 +42,11 @@ pub use close::TeamCloseResult;
 use close::{
     commit_prepared_team_close, finish_team_lane_cleanup, prepare_team_close, team_close_lanes,
 };
+pub use specialization::{
+    inspect_team_role_specialization, inspect_team_role_specialization_with,
+    inspect_team_specializations, inspect_team_specializations_with,
+    revise_team_role_specialization, revise_team_role_specialization_with,
+};
 pub use validation::{validate_active_team_plan_bindings, validate_plan_team_binding};
 
 pub trait TeamExt {
@@ -42,6 +56,12 @@ pub trait TeamExt {
         name: String,
         caller: TeamMutationCaller,
     ) -> Result<Team, String>;
+    fn move_team(
+        &self,
+        team_id: &str,
+        to_workspace_id: &str,
+        caller: TeamMutationCaller,
+    ) -> Result<MoveTeamResult, String>;
     fn close_team(
         &self,
         team_id: &str,
@@ -66,6 +86,15 @@ impl TeamExt for ServiceContext {
             codeterm_service_core::service::session_persist::SessionPersistUrgency::Prompt,
         );
         Ok(team)
+    }
+
+    fn move_team(
+        &self,
+        team_id: &str,
+        to_workspace_id: &str,
+        caller: TeamMutationCaller,
+    ) -> Result<MoveTeamResult, String> {
+        move_team::move_team(self, team_id, to_workspace_id, caller)
     }
 
     /// Refuses while a Team task is in progress or a Worker is working unless
@@ -515,10 +544,8 @@ async fn close_team_inner(
         svc.remote_workers.forget_orchestrator(tab_id);
     }
     svc.dispose_closed_surface_runtimes();
-    let service = svc.clone();
-    let closed_tabs = cleanup.agent_providers;
-    let pty_ids = cleanup.pty_ids;
-    let chat_backings = cleanup.chat_backings;
+    let (service, closed_tabs) = (svc.clone(), cleanup.agent_providers);
+    let (pty_ids, chat_backings) = (cleanup.pty_ids, cleanup.chat_backings);
     let backing_cleanup = tokio::task::spawn_blocking(move || {
         service.kill_ptys(&pty_ids);
         for tab_id in &member_tab_ids {
@@ -553,8 +580,11 @@ async fn close_team_inner(
             lane.hold_reason = Some("Team runtime retirement could not be verified".into());
         }
     }
-    let closed_team = team_id.to_string();
+    let (closed_team, apps_svc) = (team_id.to_string(), svc.clone());
     match tokio::task::spawn_blocking(move || {
+        apps_svc
+            .workspace_apps()
+            .close_team_apps(&apps_svc, &closed_team);
         codeterm_service_core::service::team_template_payload::forget_team(&closed_team)
     })
     .await
@@ -562,8 +592,7 @@ async fn close_team_inner(
         Ok(Ok(())) => {}
         other => log::warn!("[team-close] team={team_id} payload residue not removed: {other:?}"),
     }
-    let service = svc.clone();
-    let member_tab_ids = cleanup.member_tab_ids.clone();
+    let (service, member_tab_ids) = (svc.clone(), cleanup.member_tab_ids.clone());
     let lane_cleanup = tokio::task::spawn_blocking(move || {
         let inventory = finish_team_lane_cleanup(
             &service.plan_store,
@@ -593,7 +622,7 @@ async fn close_team_inner(
         svc.emit_plan_changed(&plan_id);
     }
     for tab_id in &cleanup.member_tab_ids {
-        if let Err(error) = svc.revoke_agent_pad(tab_id) {
+        if let Err(error) = svc.retire_agent_pad(tab_id) {
             log::warn!("[team-close] pad cleanup for {tab_id} failed: {error}");
         }
     }
@@ -635,31 +664,11 @@ async fn close_team_inner(
     })
 }
 
-fn delete_team_crons(svc: &ServiceContext, team_id: &str) {
-    let Some(cron) = svc.try_ext::<codeterm_service_core::CronState>() else {
-        return;
-    };
-    let Some(wake) = svc.try_ext::<codeterm_service_core::CronWake>() else {
-        return;
-    };
-    let job_ids: Vec<String> = cron
-        .lock()
-        .list_for_team(team_id)
-        .into_iter()
-        .map(|job| job.id.clone())
-        .collect();
-    for job_id in job_ids {
-        if let Err(error) = svc.cron_delete(cron, wake, &job_id) {
-            log::error!("Failed to delete Team cron {job_id}: {error}");
-        }
-    }
-}
-
 async fn finish_team_teardown(svc: &ServiceContext, team_id: &str) -> Result<(), String> {
     let service = svc.clone();
     let team_id = team_id.to_string();
     tokio::task::spawn_blocking(move || {
-        delete_team_crons(&service, &team_id);
+        storage_teardown::delete_team_crons(&service, &team_id);
         if let Some(ports) =
             service.try_ext::<codeterm_service_core::ports::sentinel::SentinelPorts>()
         {
@@ -1054,127 +1063,6 @@ pub(crate) fn reconcile_dangling_team_plan_bindings(
 ) -> Result<Vec<String>, codeterm_service_core::service::plan::PlanError> {
     let live_team_ids = mux.list_teams().into_iter().map(|team| team.id).collect();
     plan_store.archive_active_plans_without_live_team(&live_team_ids, now_ms)
-}
-
-/// A Team whose anchor lives on another peer is mirrored here for visibility
-/// only; mutating it locally would fork it from the authority that owns it.
-fn reject_remote_team_mutation(mux: &MultiplexerState, team_id: &str) -> Result<(), String> {
-    if !is_remote_team(mux, team_id) {
-        return Ok(());
-    }
-    match remote_team_origin(mux, team_id) {
-        Some(peer) => Err(format!(
-            "Team {team_id} is anchored on peer {peer}; it is read-only on this machine. \
-Safe recovery: run the mutation on {peer}."
-        )),
-        None => Ok(()),
-    }
-}
-
-fn authorize_team_rename(
-    mux: &MultiplexerState,
-    team_id: &str,
-    caller: &TeamMutationCaller,
-) -> Result<(), String> {
-    if mux.get_team(team_id).is_none() {
-        return Err(format!("Team {team_id} not found"));
-    }
-    reject_remote_team_mutation(mux, team_id)?;
-    if matches!(caller, TeamMutationCaller::AuthenticatedMeshPeer(_)) {
-        return Ok(());
-    }
-    authorize_team_manager(mux, team_id, caller)
-}
-
-pub(super) fn authorize_team_manager(
-    mux: &MultiplexerState,
-    team_id: &str,
-    caller: &TeamMutationCaller,
-) -> Result<(), String> {
-    if mux.get_team(team_id).is_none() {
-        return Err(format!("Team {team_id} not found"));
-    }
-    reject_remote_team_mutation(mux, team_id)?;
-    if matches!(caller, TeamMutationCaller::Unattributed) {
-        return Err(format!(
-            "Unattributed caller is not authorized to manage Team {team_id}"
-        ));
-    }
-    if matches!(caller, TeamMutationCaller::AuthenticatedMeshPeer(_)) {
-        return Err(format!(
-            "Authenticated mesh peer is not authorized to manage Team {team_id}"
-        ));
-    }
-    let Some(caller_tab_id) = caller.tab_id() else {
-        return Ok(());
-    };
-    let caller_tab = mux
-        .get_tab(caller_tab_id)
-        .ok_or_else(|| format!("Caller tab {caller_tab_id} not found"))?;
-    if caller_tab.team_id.as_deref() != Some(team_id) {
-        return Err(format!(
-            "Caller tab {caller_tab_id} is not a member of Team {team_id}"
-        ));
-    }
-    if !caller_tab.has_team_authority() {
-        return Err(format!(
-            "Caller tab {caller_tab_id} is not authorized to manage Team {team_id}"
-        ));
-    }
-    Ok(())
-}
-
-/// Close is the one Team mutation a zero-member Team must still be able to
-/// satisfy: the ordinary member-authority check below requires the caller to
-/// currently BE a member, which a Team with no members can never again make
-/// true. Closing an empty Team is the normal end of its life, not a mutation
-/// that needs an existing member's authority — there is nothing left to
-/// protect. Every other mutation (rename, add member, adopt a plan) keeps the
-/// stricter `authorize_team_manager` gate.
-pub(super) fn authorize_team_close(
-    mux: &MultiplexerState,
-    team_id: &str,
-    caller: &TeamMutationCaller,
-    member_tab_ids: &[String],
-) -> Result<(), String> {
-    if mux.get_team(team_id).is_none() {
-        return Err(format!("Team {team_id} not found"));
-    }
-    reject_remote_team_mutation(mux, team_id).map_err(|error| {
-        format!(
-            "{}: {error}",
-            codeterm_service_core::service::TEAM_CLOSE_REFUSAL_PREFIX
-        )
-    })?;
-    match caller {
-        TeamMutationCaller::Unattributed => {
-            return Err(format!(
-                "{}: Unattributed caller cannot close Team {team_id}; explicit human confirmation is required",
-                codeterm_service_core::service::TEAM_CLOSE_REFUSAL_PREFIX
-            ));
-        }
-        TeamMutationCaller::AuthenticatedMeshPeer(_) => return Ok(()),
-        TeamMutationCaller::AgentTab(_)
-        | TeamMutationCaller::Human
-        | TeamMutationCaller::HumanConfirmedHeaderless => {}
-    }
-    if member_tab_ids.is_empty() {
-        return Ok(());
-    }
-    authorize_team_manager(mux, team_id, caller).map_err(|error| {
-        format!(
-            "{}: {error}",
-            codeterm_service_core::service::TEAM_CLOSE_REFUSAL_PREFIX
-        )
-    })
-}
-
-fn authorize_team_mutation(
-    mux: &MultiplexerState,
-    team_id: &str,
-    caller: &TeamMutationCaller,
-) -> Result<(), String> {
-    authorize_team_manager(mux, team_id, caller)
 }
 
 use codeterm_service_core::service::team_membership::adopt_agent_into_team;

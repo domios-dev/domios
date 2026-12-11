@@ -7,6 +7,120 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.3]
+
+### Highlights
+
+- **Updating With `domios update` Alone**: `domios update` and `domios update check` always ask for a fresh answer, locally and on paired machines, and a bare `domios update install` applies the new release natively on DMG, NSIS, MSI, Debian and AppImage installs. Debian installs pick the Debian update feed even when an AppImage environment variable was inherited.
+- **Plugin Reinstalls Keep Running Chats**: Reinstalling or reloading a chat plugin no longer cuts a chat turn that is in progress; the turn waits for the install to finish and continues on the new version.
+- **Plugin Commands Run on the Machine You Name**: `domios plugin <id> <verb> --mesh PEER` now runs on that peer and names the machine that answered, instead of silently running on the local machine.
+
+### Fixed
+
+- Update hints name `domios identify` instead of a command that does not exist.
+- Removing a worktree reached through a Windows short (8.3) path or a linked parent folder now matches the path Git recorded, and orphaned Windows terminal hosts started through a short path are cleaned up.
+- Upgrades are no longer counted as a first run in the opt-in usage analytics.
+
+### Known issues
+
+- None reported for this version.
+
+## [1.24.2]
+
+### Highlights
+
+- **macOS Memory Leak Fixed**: Domios on macOS no longer grows memory over long sessions. Every request to the daemon now releases its response, body stream and abort signals as soon as it settles, so the WebKit renderer stops accumulating hundreds of thousands of pinned fetch objects.
+- **Responsive Typing Under Load**: Typing stays fluid while agents stream. The composer sizes itself without collapsing the editor on every keystroke, keystrokes no longer re-measure chat insets or force layout outside the chat, and streaming activity indicators stop waking the main thread every frame.
+- **Faster Tab Switching**: Switching tabs re-renders only the chat you open instead of every mounted chat, composer and sidebar row; Blueprint cards, the usage capsule and empty composer lists stay still when nothing changed, and chat rows are measured once per layout.
+- **Streaming Tool Calls as Append Deltas**: Chat-backend and live-runtime rows that grow are sent as verified appends instead of full rewrites, and edit tool calls show a live edit line from their arguments while they stream.
+- **Rich Entity Cards**: When an agent creates a Team, plan, workspace or app, chat shows a live card for it, including entities on paired machines; cards use flat member rows, a shorter roster and plain wording when something is missing, and a closed Team is shown by name in a closed state.
+- **Calmer Secure Input Card**: Secret requests appear as an in-theme card in the same style as other chat cards.
+
+### Changed
+
+- Agents spawned from a Team tab join that Team automatically; `--no-team` keeps a spawn outside it. Workers in a second repository can file reports against their own repository's base.
+- Teams can be moved together with their bound workspaces, plans and tabs; the Team picker shows a Team field with **Change team** and a **Choose a team** view.
+- `domios app run <app> <verb>` calls a running Workspace App's command-line entry directly, and `domios app dock` reports the placement the app actually received.
+- Repeated runtime failures collapse into one named card with a count, failure cards carry the provider's real reason (or say that none was given), and a tab that booted successfully no longer shows an old boot failure.
+- Linux streams use a WebSocket carrier on WebKitGTK for steadier live output.
+- The composer is focused when you switch tabs on desktop, never on touch devices.
+
+### Fixed
+
+- A message you just sent shows "Awaiting confirmation" while delivery is confirmed instead of briefly flashing as unconfirmed.
+- Send status recovers after a stream resync, a retried message keeps one bubble while its retry is prepared, and chat tails open quickly regardless of how much unseen history they have.
+- Scroll gestures and backfill no longer re-render the chat body; tab header overflow is measured on first resize.
+- Stalled interactive prompts are named on the launch-failed card and classified from structured fields only.
+- App surfaces reconnect after undocking, inspect cleanup and reload capture are ordered correctly, and hidden app surfaces pause their animation loops.
+- Windows scheduled and background consoles run headless instead of opening Terminal windows, and Windows credential recovery is more robust.
+- Closing a tab no longer logs an error when its last input reaches an already closed terminal.
+- The apps panel attachment chip toggles its panel and announces its state to assistive technology.
+- A Neighbors concierge no longer reports "no reply" moments before its answer arrives.
+- A Claude Code Neighbors concierge on Windows can send its reply through the PowerShell tool as well as Bash (`provider-claude` 1.14.55).
+
+### Known issues
+
+- None known.
+
+## [1.24.1]
+
+### Highlights
+
+- **Workspace App Isolation & Native WebViews**: Workspace Apps run in isolated per-app origins with host-bound bridges, CSP `frame-ancestors`, navigation guards, and native per-app WebViews on macOS and Linux. Dock zones drop arbitrary max caps, prune closed apps accurately, and surface refused placements clearly.
+- **Official-Channel Agent Installs & Store Plugin Updates**: Agents can install verified official-channel plugins and apps without owner consent prompts while preserving consent checks for unverified packages, and Store Plugins adds **Check for updates** and **Update all**.
+- **Audio Studio & Video Studio Project Management**: Audio Studio adds inline-confirmed project delete in the switcher and a live Settings **Projects folder** selector matching Video Studio; Video Studio's project row menu floats cleanly above the switcher.
+- **Renderer Responsiveness & Memory Stability**: Incremental streaming markdown, compositor-only animations, hidden-layer blur suppression, reduced per-chunk tab re-renders, and mount-cycle leak fixes keep typing, scrolling, and long sessions smooth.
+- **Empty Split Pane & Chat-Backend Enhancements**: Empty split panes let you open a new tab or pick a recent tab directly, and chat-backend sessions add image attachments, manual compaction, history paging, and clearer send error details.
+
+### Fixed
+
+- ACP interrupted tool calls settle on thread resume and turn resume, and unscoped running tool rows settle on lifecycle end and restore.
+- Provider tool-summary truncation and text cutting handle UTF-8 code points and lone surrogates safely across provider plugins, including `provider-claude` 1.14.54.
+- Sidebar General Agent cards reflect the viewed local or remote peer's provider icon, paired machines show their own Jobs and Services, app chips wrap cleanly, selection cues stop blinking, and offline Team member release names both member and machine.
+- Typing while an agent works swaps Stop for Send, still-running tool calls echo at the chat tail once output appears below them, and pad-inbox staged images clear their pending chat bubble.
+- Agent-opened apps no longer steal user focus, plugin host fetches are scoped cleanly to their owning VM and session, and plugin channel refresh scratch paths stay within Windows `MAX_PATH`.
+- Browser CDP coordinate mapping accounts for CSS scaling, tab header overflow handles wrapping and focus loss cleanly, and Neighbors concierge row layout renders reliably.
+
+### Known issues
+
+- Cloud VPS creation surfaces remain hidden behind a default-off feature flag in 1.24.1.
+
+## [1.24.0]
+
+### Highlights
+
+- **Workspace Apps**: Run, build, and share interactive apps inside Domios across General, Team, and tab scopes. Apps support isolated managed backends, live file-watch refresh, restart persistence, ATP team bundling, full sidebar viewing, control, and Store drag-and-drop on observed remote machines over the Mesh, and clear sidebar app rows with home vs borrowed state, visible Stop, scope Remove, and safe drags.
+- **Floating Windows & Tear-Off**: Float and magnetically edge-snap both Workspace Apps and tabs inside Domios, tear apps off seamlessly into native frameless OS windows that keep following the cursor while loading, drag detached windows back onto Domios edges or owners, and drag app cards directly from Store Apps onto General, a Team, or an agent.
+- **Live Transcript Workspace App**: Live Transcript is now a built-in Workspace App with swipe-up open, a fast deterministic explicit Send path, Concierge Thoughts with clearer error states, local runtime auto-wake, and LARK trigger integration.
+- **Rich Media & Documents**: Chat and canvases now render `ds-audio`, `ds-video`, `ds-model3d`, and `ds-compare` blocks with Range streaming, Mesh relay, a Media Inspector, and a unified fullscreen lightbox. The Documents panel adds smart grouping, type filters, and CSV/TSV table views.
+- **Redesigned Store & Composer Suggestions**: Browse Apps, Teams, and Plugins in a unified Store with a slide-out detail panel, and accept inline Prompt Suggestions right in the composer.
+
+### Changed
+
+- Drag apps and tabs into split views with resizable dividers. Open boards in one Canvas per scope, and use the simplified new-tab picker.
+- Open the built-in Browser in an app frame and sign in to Google from it. Remove apps from General and choose a custom apps folder.
+- Embed apps in chat, ask about an area of an app, and use the Canvas floating toolbar.
+- Telegram bot tokens use local secrets, with existing tokens migrated automatically. Interrupted turns and model switches appear as markers in chat.
+- Long assistant messages auto-collapse cleanly above 1100px, Mermaid diagrams adapt to the active light or dark theme, and single file edits render inline alongside other tool cards.
+- Live dictation over the Mesh transcribes on the local host, releasing a hold-to-dictate gesture auto-sends the message, and LARK receiver status updates live from HID telemetry with compact battery badges and 1-click Grant & Connect.
+- Closing an empty workspace skips the confirmation dialog, close dialogs use a unified confirmation layout, and the titlebar uses updated coffee (keep awake) and app grid (Store) icons.
+- Embedded agent skills are slimmer, moving reference material into on-demand `domios docs` entries (`CLI-GUIDE`, `CHILD-PTY`, `WORKSPACE-APPS`, `CHAT-BLOCKS`).
+
+### Fixed
+
+- Moving the apps folder includes workspace-scoped apps and supports moving them back safely.
+- Remote sends retain one message bubble, and chat rows avoid unnecessary re-renders during streaming.
+- Arriving chat messages render immediately without needing the jump-to-latest arrow, and opening a remote Team board or task status navigates to that peer's Plan canvas.
+- ACP stream reduction runs in linear time for faster stream accounting, and launch credential files clean up deterministically on daemon shutdown.
+- Oversized images and large audio attachments fall back cleanly to Agent Pad paths instead of failing inline size limits; PTY image attachment admission uses fast header-only checks with deferred atomic preparation, and chat-backend tabs skip lossy JPEG prep.
+- Window header drags shield app iframes from press and recover cleanly across pointer-capture loss; detached app windows stay alive on tray close, preserve backend runtime dependencies on save, and keep revision updates idempotent across restarts.
+- Transient `degraded` or `spawn_failed` agent resumes recover automatically within bounded retries.
+- Cloud machine ingress recovers expired memberships on reverse-stream reconnect and hydrates cross-device cloud machines from backend usage.
+
+### Known issues
+
+- Cloud VPS creation surfaces remain hidden behind a default-off feature flag in 1.24.0.
+
 ## [1.23.4]
 
 ### Highlights

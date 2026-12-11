@@ -71,3 +71,20 @@ assert.equal(fileModel.change("See @file.txt here", "historyUndo").canonical, `S
 assert.equal(normalizePastedMentions(`"${filePath}"`), fileMarker);
 assert.equal(normalizePastedMentions(JSON.stringify(filePath)), fileMarker);
 assert.equal(projectMentionDraft(`\`${fileMarker}\``, () => "Tab").tokens.length, 0);
+
+const taskMarker = '<domios id="task_c3c9hm" plan="pl_7lsisa" type="task" />';
+const taskModel = new MentionTokenModel(`Before ${taskMarker} after`, () => "COD-42 Fix drafts");
+assert.equal(taskModel.current.text, "Before @COD-42 Fix drafts after");
+assert.equal(canonicalMentionSlice(taskModel.current, 7, 25), taskMarker);
+taskModel.prepare(7, 25, "replacement");
+assert.equal(taskModel.change("Before replacement after").canonical, "Before replacement after");
+assert.equal(taskModel.change("Before @COD-42 Fix drafts after", "historyUndo").canonical, `Before ${taskMarker} after`);
+for (const raw of [
+  `\`${taskMarker}\``,
+  `~~~xml\n${taskMarker}\n~~~`,
+  '<domios type="task" id="task_c3c9hm" plan="pl_7lsisa"',
+  '<domios type="task" id="task_c3c9hm" path="/private" />',
+  '<domios type="task" id="task_c3c9hm" onclick="run()" />',
+]) {
+  assert.equal(projectMentionDraft(raw, () => "Task").text, raw);
+}

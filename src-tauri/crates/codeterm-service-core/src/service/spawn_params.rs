@@ -3,7 +3,8 @@ use super::spawn::{AgentSpawnSpec, SpawnTabSpec, TabCommand, TabVisibility};
 use super::ServiceContext;
 use crate::multiplexer::types::{WatcherPolicy, WatcherSpec};
 
-mod launch_profile;
+pub(crate) mod launch_profile;
+mod prompt_layers;
 pub use launch_profile::{LaunchProfileRefusal, SpawnTargetRefusal};
 
 pub fn starter_prompt_for_role(role: Option<&str>) -> crate::agent::provider::StarterPrompt {
@@ -48,7 +49,7 @@ impl SpawnTabSpec {
 
     pub fn from_agent_params_with_chatbackends(
         chatbackends: &crate::chatbackend::ChatBackendRegistry,
-        params: SpawnAgentParams,
+        mut params: SpawnAgentParams,
     ) -> Self {
         let provider = params.agent.clone().unwrap_or_default();
         // Route to the ChatBackend tab path only for a USER-SPAWNABLE shell.
@@ -69,11 +70,25 @@ impl SpawnTabSpec {
             let role = params.role.clone();
             let role_profile = params.role_profile.clone();
             let can_spawn = params.can_spawn;
+            let layers = if chatbackends
+                .get(&provider)
+                .is_some_and(|backend| backend.supports_session_config())
+            {
+                prompt_layers::for_params(&params)
+            } else {
+                params.chatbackend_prompt_layers.clone().unwrap_or(
+                    super::orchestrator::ChatBackendPromptLayers {
+                        host_system_prompt: None,
+                        custom_prompt: params.system_prompt.clone(),
+                    },
+                )
+            };
+            params.chatbackend_prompt_layers = Some(layers.clone());
             let mut config = chatbackend_spawn_config(
                 if selected_remote {
                     params.task.as_deref()
                 } else {
-                    params.system_prompt.as_deref()
+                    layers.custom_prompt.as_deref()
                 },
                 params.preset.as_deref(),
                 params.model.as_deref(),
@@ -81,6 +96,11 @@ impl SpawnTabSpec {
                 params.charter.as_deref(),
                 params.tick_interval_secs,
             );
+            if !selected_remote {
+                if let Some(host) = layers.host_system_prompt {
+                    config["hostSystemPrompt"] = serde_json::json!(host);
+                }
+            }
             if let Some(profile) = &params.launch_profile {
                 config["launchProfile"] = serde_json::json!(profile);
             }
@@ -153,7 +173,7 @@ impl SpawnTabSpec {
             parent_tab_id: params.parent_tab_id.clone(),
             team_id: params.team_id.clone(),
             creator_tab_id: params.creator_tab_id.clone(),
-            detach_from_team: false,
+            detach_from_team: params.detach_from_team,
             cwd: params.cwd.clone(),
             title: params.title.clone(),
             description: params.description.clone(),
@@ -203,14 +223,18 @@ impl SpawnTabSpec {
         params.system_prompt = super::orchestrator::compose_runtime_system_prompt(&mut params);
         agent.task = params.task.clone();
         agent.task_preamble = None;
+        let layers = prompt_layers::for_params(&params);
         let mut config = chatbackend_spawn_config(
-            params.system_prompt.as_deref(),
+            layers.custom_prompt.as_deref(),
             params.preset.as_deref(),
             agent.model.as_deref(),
             agent.role_profile.as_deref(),
             None,
             None,
         );
+        if let Some(host) = layers.host_system_prompt {
+            config["hostSystemPrompt"] = serde_json::json!(host);
+        }
         if let Some(profile) = &params.launch_profile {
             config["launchProfile"] = serde_json::json!(profile);
         }
@@ -318,7 +342,12 @@ impl SpawnTabSpec {
                 .is_some_and(|metadata| metadata.params.user_created),
             team_id: self.team_id.clone(),
             creator_tab_id: self.creator_tab_id.clone(),
+            detach_from_team: self.detach_from_team,
             ownership: None,
+            remote_origin_peer_id: self
+                .chatbackend_launch
+                .as_ref()
+                .and_then(|metadata| metadata.params.remote_origin_peer_id.clone()),
             model: agent.model.clone(),
             speed: self
                 .chatbackend_launch
@@ -329,6 +358,8 @@ impl SpawnTabSpec {
             reasoning_effort: agent.reasoning_effort.clone(),
             system_prompt: None,
             regenerable_runtime_prompt: false,
+            chatbackend_prompt_layers: None,
+            chatbackend_moved_task: false,
             manager_bootstrap: None,
             preset: None,
             resume_session_id: agent.resume_session_id.clone(),
@@ -346,7 +377,7 @@ impl SpawnTabSpec {
 }
 
 pub fn chatbackend_spawn_config(
-    system_prompt: Option<&str>,
+    custom_prompt: Option<&str>,
     preset: Option<&str>,
     model: Option<&str>,
     role_profile: Option<&str>,
@@ -354,8 +385,8 @@ pub fn chatbackend_spawn_config(
     tick_interval_secs: Option<u64>,
 ) -> serde_json::Value {
     let mut config = serde_json::Map::new();
-    if let Some(value) = system_prompt.filter(|v| !v.trim().is_empty()) {
-        config.insert("systemPrompt".into(), serde_json::json!(value));
+    if let Some(value) = custom_prompt.filter(|v| !v.trim().is_empty()) {
+        config.insert("customPrompt".into(), serde_json::json!(value));
     }
     if let Some(value) = preset.filter(|v| !v.trim().is_empty()) {
         config.insert("preset".into(), serde_json::json!(value));
@@ -899,14 +930,17 @@ mod tests {
             agent: Some("claude".into()),
             team_id: Some("team_alpha".into()),
             creator_tab_id: Some("tab_manager".into()),
+            detach_from_team: true,
             ..Default::default()
         });
         assert_eq!(spec.team_id.as_deref(), Some("team_alpha"));
         assert_eq!(spec.creator_tab_id.as_deref(), Some("tab_manager"));
+        assert!(spec.detach_from_team);
         let params = spec.to_agent_params().unwrap();
         assert_eq!(params.account_id.as_deref(), Some("account-selected"));
         assert_eq!(params.team_id.as_deref(), Some("team_alpha"));
         assert_eq!(params.creator_tab_id.as_deref(), Some("tab_manager"));
+        assert!(params.detach_from_team);
     }
 }
 

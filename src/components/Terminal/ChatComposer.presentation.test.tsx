@@ -102,13 +102,13 @@ test("auto-confirm clears the terminal question controls and composer waiting hi
   }, pending);
 });
 
-test("composer keeps one editor in an accessible card with a separate side action", async () => {
+test("composer keeps one editor and its actions in one accessible card", async () => {
   await withComposer([], (host) => {
     const card = host.querySelector('[role="group"][aria-label="Message composer"]')!;
     const editor = host.querySelector('[data-testid="chat-composer"]')!;
     const action = host.querySelector('[data-testid="composer-voice-button"]')!;
     assert(card.contains(editor));
-    assert(!card.contains(action));
+    assert(card.contains(action));
     assert.equal(host.querySelectorAll("textarea").length, 1);
   });
 });

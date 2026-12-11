@@ -38,6 +38,7 @@ pub(super) enum PeerRelayAuthorization<'a> {
     OwnerTabClose {
         tab_id: &'a str,
     },
+    OwnerWorkspaceApp,
     Forward,
 }
 
@@ -49,6 +50,13 @@ pub(super) fn authorize_peer_relay<'a>(
     body: &serde_json::Value,
     tab_owner: impl FnOnce(&str) -> Option<String>,
 ) -> PeerRelayAuthorization<'a> {
+    let bare_path = request_path(path);
+    if super::path_guard::is_workspace_app_path(bare_path) {
+        if bare_path == "/api/apps/local-origin" || !matches!(access, AccessLevel::Full) {
+            return PeerRelayAuthorization::Rejected;
+        }
+        return PeerRelayAuthorization::OwnerWorkspaceApp;
+    }
     let forward_to_routed_policy = allows_full_dispatch(access)
         && !is_local_only_path(path)
         && request_scope(method, path).is_none();
@@ -123,12 +131,13 @@ pub(super) async fn dispatch_peer_relay(
 {
     if (!origin.owner_trusted()
         && matches!(authorization, PeerRelayAuthorization::WorkspaceClose { .. }))
-        || (origin != crate::auth::AuthenticatedOrigin::Owner
+        || ((origin != crate::auth::AuthenticatedOrigin::Owner || agent.is_some())
             && matches!(
                 authorization,
                 PeerRelayAuthorization::WorkspaceClosePreview { .. }
                     | PeerRelayAuthorization::TeamClose { .. }
                     | PeerRelayAuthorization::OwnerTabClose { .. }
+                    | PeerRelayAuthorization::OwnerWorkspaceApp
             ))
     {
         return Err((
@@ -208,7 +217,7 @@ pub(super) async fn dispatch_peer_relay(
                 .await
                 .map(|response| Some((response, false)))
         }
-        PeerRelayAuthorization::Forward => Ok(None),
+        PeerRelayAuthorization::OwnerWorkspaceApp | PeerRelayAuthorization::Forward => Ok(None),
     }
 }
 

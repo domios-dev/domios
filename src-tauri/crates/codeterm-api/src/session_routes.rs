@@ -270,11 +270,27 @@ async fn find_session_off_runtime(
     state: &AppState,
     session_id: &str,
 ) -> Result<Option<codeterm_service_core::agent::provider::SessionMetadata>, (StatusCode, String)> {
+    if let Some(live) =
+        codeterm_service_core::service::agent_runtime::session_list::find_live_session(
+            &state.svc, session_id, None, None,
+        )
+        .await
+    {
+        return Ok(Some(live));
+    }
     let registry = state.svc.agent_registry.clone();
     let session_key = session_id.to_string();
-    let found = tokio::task::spawn_blocking(move || registry.find_session(&session_key))
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))?;
+    let store_overlay =
+        codeterm_service_core::service::agent_runtime::session_store::default_overlay_for_registry(
+            &state.svc,
+        );
+    let found = tokio::task::spawn_blocking(move || {
+        codeterm_plugin::provider_account::with_store_environment(store_overlay, || {
+            registry.find_session(&session_key)
+        })
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))?;
     if found.is_some() {
         return Ok(found);
     }
@@ -423,6 +439,25 @@ fn roleless_actions(tab_id: &str) -> serde_json::Value {
     })
 }
 
+fn resumed_tab_identity(
+    requested_title: Option<String>,
+    session_title: Option<&str>,
+) -> (
+    Option<String>,
+    Option<codeterm_service_core::service::SpawnIdentityProvenance>,
+    Option<String>,
+) {
+    let title = requested_title
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let provenance = title
+        .as_ref()
+        .map(|_| codeterm_service_core::service::SpawnIdentityProvenance::UserSupplied);
+    let description =
+        session_title.and_then(codeterm_service_core::service::sanitize_auto_tab_description);
+    (title, provenance, description)
+}
+
 /// Atomic "resume a past session" action:
 ///   1. locate the session across providers → get cwd + provider
 ///   2. create (or pick) a workspace whose cwd matches that project path
@@ -500,6 +535,26 @@ pub async fn resume_session_api(
                 .iter()
                 .find_map(|w| w.tabs.contains(&tab_id).then(|| w.id.clone()))
                 .unwrap_or_default();
+            if let Some(requested_ws) = body
+                .workspace_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                let same_workspace = !ws_id.is_empty()
+                    && (ws_id.eq_ignore_ascii_case(requested_ws)
+                        || ws_id.starts_with(requested_ws));
+                if !same_workspace {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        format!(
+                            "Session {} is already open in live Tab {} (workspace {}); cannot resume it into workspace {}. \
+                             Close Tab {} first, or move it with `domios workspace move-tab {} {} {}` (or `domios team move` if it belongs to a Team).",
+                            meta.session_id, tab_id, ws_id, requested_ws, tab_id, tab_id, ws_id, requested_ws
+                        ),
+                    ));
+                }
+            }
             let live_identity = mux
                 .get_tab(&tab_id)
                 .and_then(|tab| {
@@ -581,6 +636,8 @@ pub async fn resume_session_api(
         }
     };
 
+    let (title, title_provenance, description) =
+        resumed_tab_identity(body.title, meta.title.as_deref());
     let spawn_params = codeterm_service_core::service::SpawnAgentParams {
         account_id: Some(saved_account.id),
         account_namespace: saved_account.namespace,
@@ -597,15 +654,9 @@ pub async fn resume_session_api(
         args: None,
         cwd: Some(cwd.clone()),
         provisioned_cwd: None,
-        title: body.title.or_else(|| {
-            meta.title
-                .clone()
-                .or_else(|| Some(format!("resumed {}", &meta.session_id[..8])))
-        }),
-        title_provenance: Some(
-            codeterm_service_core::service::SpawnIdentityProvenance::UserSupplied,
-        ),
-        description: None,
+        title,
+        title_provenance,
+        description,
         task_description_managed: false,
         role: identity.as_ref().map(|identity| identity.role.clone()),
         role_profile: identity
@@ -637,7 +688,9 @@ pub async fn resume_session_api(
         spawned_by_tab_id: None,
         team_id: None,
         creator_tab_id: None,
+        detach_from_team: false,
         ownership: None,
+        remote_origin_peer_id: None,
         model: body.model.clone(),
         speed: None,
         planned_model: None,
@@ -645,6 +698,8 @@ pub async fn resume_session_api(
         reasoning_effort: None,
         system_prompt: None,
         regenerable_runtime_prompt: false,
+            chatbackend_prompt_layers: None,
+            chatbackend_moved_task: false,
         preset: None,
         resume_session_id: Some(meta.session_id.clone()),
         charter: None,

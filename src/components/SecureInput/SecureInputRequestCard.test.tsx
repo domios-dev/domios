@@ -34,7 +34,7 @@ function setInputValue(input: HTMLInputElement, value: string): void {
 }
 
 describe("SecureInputRequestCard", () => {
-  it("shows overwrite/tab/method modifiers, wipes value immediately, transitions through submitting, and locks after delivery", async () => {
+  it("shows the overwrite modifier, wipes value immediately, transitions through submitting, and locks after delivery", async () => {
     const secret = "ghp_SUPER_SECRET_UI_TOKEN_771";
     let resolveSubmit!: (value: SecureInputRequestView) => void;
     const onSubmit = vi.fn(
@@ -63,14 +63,28 @@ describe("SecureInputRequestCard", () => {
       });
 
       // Overwrite modifier is shown explicitly to the owner (P1-7).
-      expect(host.textContent).toMatch(/overwrites existing/i);
+      expect(host.textContent).toContain(
+        "Replaces github-release-pat in Secrets · on rollacodebot",
+      );
 
       const input = host.querySelector(
-        'input[aria-label="Secret value"]',
+        'input[type="password"]',
       ) as HTMLInputElement;
       expect(input).not.toBeNull();
-      expect(input.type).toBe("password");
+      expect(input.getAttribute("aria-label")).toBe("Access token");
       expect(input.getAttribute("autocomplete")).toBe("off");
+      expect(input.getAttribute("spellcheck")).toBe("false");
+      expect(document.activeElement).not.toBe(input);
+
+      // Escape clears the field only; it never refuses.
+      await act(async () => {
+        setInputValue(input, "draft");
+      });
+      await act(async () => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(input.value).toBe("");
+      expect(onRefuse).not.toHaveBeenCalled();
 
       await act(async () => {
         setInputValue(input, secret);
@@ -83,17 +97,17 @@ describe("SecureInputRequestCard", () => {
       // Field wiped immediately and card transitions to submitting (P1-5).
       expect(input.value).toBe("");
       expect(onSubmit).toHaveBeenCalledTimes(1);
-      expect(host.querySelector('[role="status"]')?.textContent).toMatch(/sending securely/i);
+      expect(host.querySelector('[role="status"]')?.textContent).toMatch(/saving…/i);
 
       await act(async () => {
         resolveSubmit(sampleRequest({ status: "delivered" }));
       });
 
-      expect(host.querySelector('[role="status"]')?.textContent).toMatch(
-        /delivered directly to vault:github-release-pat/i,
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(
+        "Saved to Secrets as github-release-pat.",
       );
       expect(host.textContent).not.toContain(secret);
-      expect(host.querySelector('input[aria-label="Secret value"]')).toBeNull();
+      expect(host.querySelector('input[type="password"]')).toBeNull();
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -133,12 +147,10 @@ describe("SecureInputRequestCard", () => {
         );
       });
 
-      // tab_id and method_id modifiers are visible on the card (P1-7).
-      expect(host.textContent).toContain("tab: tab-42");
-      expect(host.textContent).toContain("method: api_key_primary");
+      expect(host.textContent).toContain("For anthropic · on rollacodebot");
 
       const input = host.querySelector(
-        'input[aria-label="Secret value"]',
+        'input[type="password"]',
       ) as HTMLInputElement;
       await act(async () => {
         setInputValue(input, rawSecret);
@@ -148,9 +160,9 @@ describe("SecureInputRequestCard", () => {
         form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       });
 
-      expect(host.querySelector('[role="status"]')?.textContent).toMatch(/uncertain/i);
+      expect(host.querySelector('[role="status"]')?.textContent).toMatch(/not sure it arrived/i);
       expect(host.textContent).not.toContain(trimmedSecret);
-      expect(host.querySelector('input[aria-label="Secret value"]')).toBeNull();
+      expect(host.querySelector('input[type="password"]')).toBeNull();
 
       // Re-rendering with a stale `pending` refresh MUST NOT downgrade `uncertain` (P1-5).
       await act(async () => {
@@ -162,8 +174,8 @@ describe("SecureInputRequestCard", () => {
           />,
         );
       });
-      expect(host.querySelector('[role="status"]')?.textContent).toMatch(/uncertain/i);
-      expect(host.querySelector('input[aria-label="Secret value"]')).toBeNull();
+      expect(host.querySelector('[role="status"]')?.textContent).toMatch(/not sure it arrived/i);
+      expect(host.querySelector('input[type="password"]')).toBeNull();
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -188,6 +200,10 @@ describe("SecureInputRequestCard", () => {
         );
       });
 
+      const input = host.querySelector('input[type="password"]') as HTMLInputElement;
+      await act(async () => {
+        setInputValue(input, "not-to-be-sent");
+      });
       const refuseBtn = Array.from(host.querySelectorAll("button")).find(
         (btn) => btn.textContent === "Refuse",
       )!;
@@ -195,8 +211,131 @@ describe("SecureInputRequestCard", () => {
         refuseBtn.click();
       });
 
+      expect(input.value).toBe("");
       expect(onRefuse).toHaveBeenCalledWith("sir_ui_test_1");
       expect(onSubmit).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("renders truthful one-shot and persistent plugin-input copy without claiming plugin logging guarantees", async () => {
+    const onSubmit = vi.fn(async () => sampleRequest({ status: "delivered" }));
+    const onRefuse = vi.fn(async () => {});
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      const oneShot = sampleRequest({
+        isRemote: false,
+        targetMachineName: "local",
+        consumer: {
+          type: "plugin_input",
+          plugin_id: "telegram-client",
+          slot: "login_password",
+        },
+        targetLabel: "plugin-input:telegram-client:login_password",
+        kind: "password",
+        reason: "Enter your Telegram 2FA password",
+        pluginInput: {
+          pluginId: "telegram-client",
+          displayName: "Telegram Client",
+          slot: "login_password",
+          mode: "one_shot",
+          reason: "Telegram 2FA cloud password for sign-in",
+        },
+      });
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={oneShot}
+            onSubmit={onSubmit}
+            onRefuse={onRefuse}
+          />,
+        );
+      });
+
+      expect(host.textContent).toContain(
+        "The agent never sees it. Goes straight to Telegram Client.",
+      );
+      expect(host.textContent).toContain("For Telegram Client · not saved");
+      expect(host.textContent).not.toMatch(/or logged/i);
+      expect(host.querySelector('button[type="submit"]')?.textContent).toBe("Send");
+
+      const persistent = sampleRequest({
+        requestId: "sir_ui_test_2",
+        isRemote: false,
+        targetMachineName: "local",
+        consumer: {
+          type: "plugin_input",
+          plugin_id: "telegram-client",
+          slot: "api_hash",
+        },
+        targetLabel: "plugin-input:telegram-client:api_hash",
+        kind: "key",
+        reason: "Configure Telegram API hash",
+        pluginInput: {
+          pluginId: "telegram-client",
+          displayName: "Telegram Client",
+          slot: "api_hash",
+          mode: "persistent",
+          reason: "Telegram API hash",
+          vaultName: "domios:plugin:telegram-client:api_hash",
+        },
+      });
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={persistent}
+            onSubmit={onSubmit}
+            onRefuse={onRefuse}
+          />,
+        );
+      });
+
+      expect(host.textContent).toContain(
+        "The agent never sees it. Goes straight to Telegram Client.",
+      );
+      expect(host.textContent).toContain(
+        "For Telegram Client · saved to Secrets as domios:plugin:telegram-client:api_hash",
+      );
+      expect(host.textContent).not.toMatch(/or logged/i);
+      expect(host.querySelector('button[type="submit"]')?.textContent).toBe("Save");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("collapses a settled request to one quiet status row with a dismiss control", async () => {
+    const onDismiss = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={sampleRequest({ status: "delivered" })}
+            onSubmit={vi.fn(async () => sampleRequest({ status: "delivered" }))}
+            onRefuse={vi.fn(async () => {})}
+            onDismiss={onDismiss}
+          />,
+        );
+      });
+
+      const section = host.querySelector("section[data-request-id]")!;
+      expect(section.querySelector("form, input")).toBeNull();
+      const rows = section.querySelectorAll('[role="status"]');
+      expect(rows).toHaveLength(1);
+      expect(rows[0].textContent).toBe("Saved to Secrets as github-release-pat.");
+      const buttons = section.querySelectorAll("button");
+      expect(buttons).toHaveLength(1);
+      expect(buttons[0].getAttribute("aria-label")).toBe("Dismiss");
+      await act(async () => buttons[0].click());
+      expect(onDismiss).toHaveBeenCalledWith("sir_ui_test_1");
     } finally {
       await act(async () => root.unmount());
       host.remove();

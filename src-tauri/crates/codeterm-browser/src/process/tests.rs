@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn spawn_failure_preserves_executable_unavailability() {
+    let missing = SpawnError::from_spawn_error(
+        Path::new("browser"),
+        std::io::Error::from(std::io::ErrorKind::NotFound),
+    );
+    let denied = SpawnError::from_spawn_error(
+        Path::new("browser"),
+        std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+    );
+    let other = SpawnError::from_spawn_error(Path::new("browser"), std::io::Error::other("other"));
+    assert!(missing.executable_unavailable());
+    assert!(denied.executable_unavailable());
+    assert!(!other.executable_unavailable());
+}
+
 const FAKE_ENDPOINT: &str = "ws://127.0.0.1:9/devtools/browser/fake";
 
 #[cfg(windows)]

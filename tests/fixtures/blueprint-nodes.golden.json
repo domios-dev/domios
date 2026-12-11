@@ -114,7 +114,7 @@
         }
       },
       "timeout_ms": 60000,
-      "states": "done|failed|failing (run/jobs), online|offline|failed (runners)",
+      "states": "done|pending|failing|failed (run/jobs), online|offline|failed (runners)",
       "fork": "override probe inputs and state routes without changing kind"
     },
     {

@@ -1,7 +1,7 @@
 {
   "id": "claude",
-  "version": "1.14.43",
-  "minCodeterm": "1.23.3",
+  "version": "1.14.55",
+  "minCodeterm": "1.24.2",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -93,7 +93,10 @@
         "sonnet",
         "fable"
       ],
-      "commandRuleFormat": "Bash({command}:*)",
+      "commandRuleFormats": [
+        "Bash({command}:*)",
+        "PowerShell({command} *)"
+      ],
       "allowRuleArgsFormat": [
         "--allowedTools",
         "{rule}"
@@ -139,6 +142,9 @@
   },
   "rule": {
     "path": "~/.claude/rules/codeterm.md"
+  },
+  "skills": {
+    "dir": "~/.claude/skills"
   },
   "integration": {
     "kind": "claude_settings_json",
@@ -268,7 +274,7 @@
   "installer": {
     "macos": "curl -fsSL https://claude.ai/install.sh | bash",
     "linux": "curl -fsSL https://claude.ai/install.sh | bash",
-    "windows": "$s = Join-Path $env:TEMP 'codeterm-claude-install.ps1'; Invoke-WebRequest -Uri 'https://claude.ai/install.ps1' -OutFile $s -UseBasicParsing; try { & $s } finally { Remove-Item $s -ErrorAction SilentlyContinue }"
+    "windows": "$s = Join-Path $env:TEMP 'codeterm-claude-install.ps1'; Invoke-WebRequest -Uri 'https://claude.ai/install.ps1' -OutFile $s -UseBasicParsing; try { & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $s } finally { Remove-Item $s -ErrorAction SilentlyContinue }"
   },
   "cliInstallDirs": {
     "macos": [
@@ -326,18 +332,9 @@
         ]
       },
       "model": {
-        "command": "/model",
+        "command": "/model {model}",
         "confirmation": "(?i)^Set model to `?(?:{model}|{display_name})(?: [^`\\r\\n]+)?`? for this session only(?:$|[^a-z0-9_-])",
-        "picker": {
-          "screenRegex": "(?m)^\\s*Select model\\s*$[\\s\\S]*^\\s*(?:Enter to set as default · s to use this session only|(?:←/→ to adjust · )?s to use this session only · Enter to save) · Esc to cancel[^\\S\\r\\n]*\\r?$",
-          "selectedRegex": "(?m)^\\s*❯\\s*(?P<position>\\d+)\\.\\s+[^\\r\\n]+\\r?$",
-          "targetRegex": "(?im)^\\s*(?:❯\\s*)?(?P<position>\\d+)\\.\\s+(?P<label>{display_name}|{model})(?:\\s*[✓✔])?(?:\\s+[^\\r\\n]+)?\\r?$",
-          "position": "number",
-          "previousKey": "\u001b[A",
-          "nextKey": "\u001b[B",
-          "responseKey": "s",
-          "cancelKey": "\u001b"
-        },
+        "failure": "(?i)^(?:Kept model as .+|Set model to .+|Couldn't switch model:.+|Model switch cancelled|The model changed while you were confirming.+|Kept the model .+|Kept the workspace[’']s current model|No response from the cloud session.+|Cloud session couldn't switch to .+)$",
         "prompt": {
           "screenRegex": "(?im)^\\s*[^\\r\\n?]+\\?\\s*$[\\s\\S]*?^\\s*❯\\s*1\\.\\s+[^\\r\\n]*(?:{model}|{display_name})[^\\r\\n]*\\r?\\n\\s*2\\.\\s+[^\\r\\n]+\\s*^\\s*[─━-]{3,}[^\\r\\n]*\\r?$|^\\s*Switch model\\?\\s*^\\s*Your next response will be slower and use more tokens\\s*^\\s*This conversation is cached for the current model\\.[^\\r\\n]*(?:\\r?\\n[ \\t]+[^\\r\\n]+){0,4}\\s*^\\s*❯\\s*1\\.\\s+Yes, switch to (?:{display_name}|{model})[^\\S\\r\\n]*\\r?\\n[ \\t]*2\\.\\s+No, go back[^\\S\\r\\n]*\\r?\\n\\s*Enter to confirm · Esc to cancel[^\\S\\r\\n]*\\r?$",
           "responseKeys": [

@@ -365,22 +365,59 @@ Use spec/plan sections for plan rules or mem for durable preferences:\n\
                 .get("attempt_id")
                 .and_then(|v| v.as_str())
                 .unwrap_or("<attempt_id>");
-            // The epochs are the whole story: the caller holds one the attempt
-            // has already left, so say which, not just that it was refused.
-            let drift = match (
-                data.get("expected_epoch").and_then(|v| v.as_u64()),
-                data.get("actual_epoch").and_then(|v| v.as_u64()),
-            ) {
-                (Some(expected), Some(actual)) => {
-                    format!(" it is at epoch {actual}, the bounce was written for {expected}")
+            let expected_epoch = data.get("expected_epoch").and_then(|v| v.as_u64());
+            let actual_epoch = data.get("actual_epoch").and_then(|v| v.as_u64());
+            let attempt_closed = data.get("attempt_closed").and_then(|v| v.as_bool());
+            let continuation_state = data.get("continuation_state").and_then(|v| v.as_str());
+            let task_status = data.get("task_status").and_then(|v| v.as_str());
+            let task_status_label = data.get("task_status_label").and_then(|v| v.as_str());
+
+            let mut mismatches = Vec::new();
+            if attempt_closed.is_none() && actual_epoch.is_none() {
+                match expected_epoch {
+                    Some(expected) => mismatches.push(format!(
+                        "attempt was not found on the task (bounce expected epoch {expected})"
+                    )),
+                    None => mismatches.push("attempt was not found on the task".into()),
                 }
-                (Some(expected), None) => {
-                    format!(" it carries no continuation epoch, the bounce was written for {expected}")
+            } else {
+                if attempt_closed == Some(true) {
+                    mismatches.push("attempt is closed".into());
                 }
-                _ => String::new(),
+                match (expected_epoch, actual_epoch) {
+                    (Some(expected), Some(actual)) if actual != expected => mismatches.push(
+                        format!("epoch is {actual}, bounce expected {expected}"),
+                    ),
+                    (Some(expected), None) => mismatches.push(format!(
+                        "attempt has no continuation epoch, bounce expected {expected}"
+                    )),
+                    _ => {}
+                }
+                if continuation_state != Some("awaiting_continuation") {
+                    let state = continuation_state.unwrap_or("unset");
+                    mismatches.push(format!(
+                        "continuation state is '{state}' (expected 'awaiting_continuation')"
+                    ));
+                }
+                if let Some(status) = task_status.filter(|status| *status != "InReview") {
+                    mismatches.push(format!(
+                        "task status is '{status}' (expected 'InReview')"
+                    ));
+                }
+                if task_status_label != Some("awaiting_continuation") {
+                    let label = task_status_label.unwrap_or("unset");
+                    mismatches.push(format!(
+                        "task status_label is '{label}' (expected 'awaiting_continuation')"
+                    ));
+                }
+            }
+            let detail = if mismatches.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", mismatches.join("; "))
             };
             Some(format!(
-                "✗ the bounce was not delivered: attempt '{attempt}' on task '{task}' is no longer awaiting continuation.{drift}\nfix: re-read the task and bounce the attempt it actually holds:\n  domios plan task show {plan_id} {task}"
+                "✗ the bounce was not delivered: attempt '{attempt}' on task '{task}' is not awaiting continuation{detail}.\nfix: re-read the task and bounce the attempt it actually holds:\n  domios plan task show {plan_id} {task}"
             ))
         }
         "attempt_binding_restore_refused" => {
@@ -921,5 +958,74 @@ mod tests {
         });
         let message = render_plan_error(&data, &json!({})).expect("ref_ambiguous renders");
         assert!(message.contains("longer prefix"), "{message}");
+    }
+
+    #[test]
+    fn continuation_delivery_refused_names_actual_mismatched_state_when_epochs_match() {
+        let context = json!({ "plan_id": "pl_1", "task_id": "task_1" });
+        let same_epoch = render_plan_error(
+            &json!({
+                "type": "review_continuation_delivery_refused",
+                "task_id": "task_1",
+                "attempt_id": "attempt_1",
+                "expected_epoch": 1,
+                "actual_epoch": 1,
+                "task_status": "InReview",
+                "task_status_label": "review bounced",
+                "continuation_state": "continued",
+                "attempt_closed": false,
+            }),
+            &context,
+        )
+        .expect("continuation refusal renders");
+        assert!(
+            same_epoch.contains("continuation state is 'continued'"),
+            "{same_epoch}"
+        );
+        assert!(
+            same_epoch.contains("task status_label is 'review bounced'"),
+            "{same_epoch}"
+        );
+        assert!(
+            !same_epoch.contains("at epoch 1") && !same_epoch.contains("epoch is 1"),
+            "equal epochs must not produce a self-contradictory epoch mismatch: {same_epoch}"
+        );
+
+        let drifted_epoch = render_plan_error(
+            &json!({
+                "type": "review_continuation_delivery_refused",
+                "task_id": "task_1",
+                "attempt_id": "attempt_1",
+                "expected_epoch": 1,
+                "actual_epoch": 2,
+                "task_status": "InReview",
+                "task_status_label": "awaiting_continuation",
+                "continuation_state": "awaiting_continuation",
+                "attempt_closed": false,
+            }),
+            &context,
+        )
+        .expect("epoch drift renders");
+        assert!(
+            drifted_epoch.contains("epoch is 2, bounce expected 1"),
+            "{drifted_epoch}"
+        );
+
+        let closed = render_plan_error(
+            &json!({
+                "type": "review_continuation_delivery_refused",
+                "task_id": "task_1",
+                "attempt_id": "attempt_1",
+                "expected_epoch": 1,
+                "actual_epoch": 1,
+                "task_status": "InReview",
+                "task_status_label": "awaiting_continuation",
+                "continuation_state": "awaiting_continuation",
+                "attempt_closed": true,
+            }),
+            &context,
+        )
+        .expect("closed attempt renders");
+        assert!(closed.contains("attempt is closed"), "{closed}");
     }
 }

@@ -11,6 +11,13 @@ pub(crate) struct TeamAttachment {
     pub team_id: String,
     pub caller_tab_id: String,
     pub manager_tab_id: String,
+    pub inherited: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentTeamAttachmentResolution {
+    pub attachment: Option<TeamAttachment>,
+    pub warning: Option<String>,
 }
 
 /// Membership authorization shared by every "attach a tab to a Team" verb —
@@ -61,6 +68,7 @@ pub(crate) fn authorize_team_attachment(
         team_id: team_id.to_string(),
         caller_tab_id: caller_tab_id.to_string(),
         manager_tab_id,
+        inherited: false,
     })
 }
 
@@ -79,6 +87,60 @@ pub(crate) fn utility_shell_parent(caller_tab_id: Option<&str>) -> AttachmentPar
         .filter(|tab_id| !tab_id.is_empty())
         .map(AttachmentParent::Owner)
         .unwrap_or(AttachmentParent::TeamAnchor)
+}
+
+pub(crate) fn apply_agent_team_attachment(
+    mux: &mut MultiplexerState,
+    attachment: &TeamAttachment,
+    tab_id: &str,
+    explicit_parent_tab_id: Option<&str>,
+) -> Result<(), String> {
+    if !attachment.inherited {
+        return apply_team_attachment(mux, attachment, tab_id);
+    }
+    let shape = shape_for_tab(mux, tab_id);
+    refuse_general_agent_team_membership(mux, tab_id, MembershipAttempt::Join, &shape)?;
+    let owner = mux
+        .get_tab(&attachment.caller_tab_id)
+        .ok_or_else(|| format!("Owner Tab {} not found", attachment.caller_tab_id))?;
+    if owner.team_id.as_deref() != Some(attachment.team_id.as_str()) {
+        return Err(format!(
+            "Owner Tab {} does not belong to Team {}",
+            attachment.caller_tab_id, attachment.team_id
+        ));
+    }
+    let owner_depth = owner.depth;
+    let explicit_parent = explicit_parent_tab_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let has_report_target = mux
+        .get_tab(tab_id)
+        .and_then(|tab| tab.report_target_tab_id.as_deref())
+        .is_some_and(|id| !id.trim().is_empty());
+    let (parent_tab_id, depth) = if let Some(parent_id) = explicit_parent {
+        let depth = mux
+            .get_tab(parent_id)
+            .map(|tab| tab.depth.saturating_add(1))
+            .unwrap_or_else(|| owner_depth.saturating_add(1));
+        (Some(parent_id.to_string()), depth)
+    } else if has_report_target {
+        (None, owner_depth.saturating_add(1))
+    } else {
+        (
+            Some(attachment.caller_tab_id.clone()),
+            owner_depth.saturating_add(1),
+        )
+    };
+    let tab = mux
+        .get_tab_mut(tab_id)
+        .ok_or_else(|| format!("Tab {tab_id} not found"))?;
+    tab.team_id = Some(attachment.team_id.clone());
+    tab.parent_tab_id = parent_tab_id;
+    tab.depth = depth;
+    if tab.spawned_by_tab_id.is_none() {
+        tab.spawned_by_tab_id = Some(attachment.caller_tab_id.clone());
+    }
+    Ok(())
 }
 
 /// Write the resolved placement onto an already-created tab.
@@ -182,7 +244,48 @@ pub(crate) fn resolve_inherited_team_attachment(
     let Some(team_id) = creator.team_id.as_deref() else {
         return Ok(None);
     };
-    authorize_team_attachment(mux, team_id, creator_tab_id, workspace_id).map(Some)
+    authorize_team_attachment(mux, team_id, creator_tab_id, workspace_id).map(|mut attachment| {
+        attachment.inherited = true;
+        Some(attachment)
+    })
+}
+
+pub(crate) fn resolve_agent_team_attachment(
+    mux: &MultiplexerState,
+    team_id: Option<&str>,
+    creator_tab_id: Option<&str>,
+    workspace_id: &str,
+    detach_from_team: bool,
+    has_role: bool,
+) -> Result<AgentTeamAttachmentResolution, String> {
+    if detach_from_team {
+        return if team_id.is_some() {
+            Err("team_id cannot be combined with detach_from_team".into())
+        } else {
+            Ok(AgentTeamAttachmentResolution {
+                attachment: None,
+                warning: None,
+            })
+        };
+    }
+    if has_role || team_id.is_some() {
+        return resolve_spawn_attachment(mux, team_id, creator_tab_id, workspace_id).map(
+            |attachment| AgentTeamAttachmentResolution {
+                attachment,
+                warning: None,
+            },
+        );
+    }
+    match resolve_inherited_team_attachment(mux, None, creator_tab_id, workspace_id, false) {
+        Ok(attachment) => Ok(AgentTeamAttachmentResolution {
+            attachment,
+            warning: None,
+        }),
+        Err(reason) => Ok(AgentTeamAttachmentResolution {
+            attachment: None,
+            warning: Some(format!("Spawned agent outside caller's Team: {reason}")),
+        }),
+    }
 }
 
 /// Attach an already-running roleless agent tab to a Team. A role-bearing tab

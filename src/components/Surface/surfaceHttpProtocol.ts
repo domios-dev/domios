@@ -77,6 +77,7 @@ function toState(value: Record<string, unknown>): SurfaceState {
   if (typeof value.title === "string") state.title = value.title;
   if (typeof value.url === "string") state.url = value.url;
   if (typeof value.activity === "string" || value.activity === null) state.activity = value.activity;
+  if (typeof value.actor === "string") state.actor = value.actor;
   if (typeof value.needsHuman === "string" || value.needsHuman === null) state.needsHuman = value.needsHuman as SurfaceState["needsHuman"];
   if (typeof value.profile === "string" || value.profile === null) state.profile = value.profile;
   if (Array.isArray(value.profiles)) state.profiles = value.profiles.filter((name): name is string => typeof name === "string");

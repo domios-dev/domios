@@ -102,7 +102,7 @@ pub async fn operate(
     tab_id: &str,
     request: ThreadHistoryRequest,
 ) -> Result<Value, String> {
-    let session = engine::ensure(svc, tab_id)
+    let session = engine::ensure_addressed(svc, tab_id)
         .await
         .map_err(|error| error.to_string())?;
     let _permit = session

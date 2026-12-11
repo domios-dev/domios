@@ -105,9 +105,14 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             }
         }
         if session.context.lock().epoch == epoch {
-            let observed = exited.borrow().clone().or_else(|| ended.borrow().clone());
+            let client_failure = ended.borrow().clone();
+            let observed = exited.borrow().clone().or_else(|| client_failure.clone());
             let unexpected = unexpected_exit(observed.as_ref());
-            let _exit_handling = (unexpected && !session.gate.is_closed()).then(|| {
+            let was_ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
+            let before_exit = session.context.lock().clone();
+            let idle = engine::recovery::idle(&svc, &session, &before_exit);
+            let recovery_cancelled = session.recovery.observe();
+            let exit_handling = (unexpected && !session.gate.is_closed()).then(|| {
                 let tab = session.context.lock().tab_id.clone();
                 svc.begin_runtime_exit(&tab)
             });
@@ -115,6 +120,9 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             if unexpected {
                 let owner = svc.clone();
                 let context = session.context.lock().clone();
+                if let Some(thread) = context.thread_id.as_deref().filter(|_| interrupted) {
+                    svc.record_lost_runtime_turn(&context.tab_id, thread);
+                }
                 let reason = observed
                     .as_ref()
                     .unwrap_or(&RuntimeFailure::PipeEof)
@@ -182,6 +190,16 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                     "[agent-runtime] tab={} owned process cleanup failed: {reason}",
                     expired.tab_id
                 );
+                if unexpected && was_ready && idle && engine::recovery::transient(&reason) {
+                    engine::recovery::after_idle_exit(
+                        svc.clone(),
+                        session.clone(),
+                        expired,
+                        reason,
+                        recovery_cancelled,
+                        exit_handling,
+                    );
+                }
                 return;
             }
             super::login::forget(&session);
@@ -214,6 +232,7 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             }
             let will_recover = !session.gate.is_closed()
                 && unexpected
+                && was_ready
                 && engine::for_tab(&expired.tab_id)
                     .is_some_and(|current| Arc::ptr_eq(&current, &session));
             let owner = svc.clone();
@@ -226,13 +245,51 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             })
             .await;
             if will_recover {
-                svc.recover_interrupted_chatbackend(
-                    &expired.tab_id,
-                    &expired.binding_nonce,
-                    epoch,
-                    &reason.to_string(),
-                    interrupted,
-                );
+                // An always-on Tab has one restart policy for every unexpected stop.
+                let always_on = svc
+                    .mux
+                    .read()
+                    .get_tab(&expired.tab_id)
+                    .is_some_and(super::liveness::always_on);
+                let transient = client_failure
+                    .filter(engine::recovery::transient)
+                    .or_else(|| engine::recovery::transient(&reason).then_some(reason.clone()))
+                    .filter(|_| !always_on);
+                // A mid-turn loss takes the same-session restart below so the turn gets its continue.
+                if let Some(reason) = transient.filter(|_| idle) {
+                    session.state.lock().degrade(epoch, &reason);
+                    engine::publish(&svc, &expired.tab_id, &session);
+                    svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+                    engine::recovery::after_idle_exit(
+                        svc.clone(),
+                        session.clone(),
+                        expired,
+                        reason,
+                        recovery_cancelled,
+                        exit_handling,
+                    );
+                } else if !crate::crash::shutdown::is_shutting_down()
+                    && !crate::multiplexer::state::is_shutdown_failure(&reason.to_string())
+                    && !matches!(
+                        observed.as_ref().unwrap_or(&reason),
+                        RuntimeFailure::SignInRequired
+                            | RuntimeFailure::ConversationMissing
+                            | RuntimeFailure::SessionLoadRefused(_)
+                            | RuntimeFailure::SessionStoreUnavailable { .. }
+                            | RuntimeFailure::ModelUnavailable { .. }
+                            | RuntimeFailure::Refused(_)
+                            | RuntimeFailure::SpawnFailed { .. }
+                            | RuntimeFailure::WrittenAwaitingEvidence
+                    )
+                {
+                    svc.recover_interrupted_chatbackend(
+                        &expired.tab_id,
+                        &expired.binding_nonce,
+                        epoch,
+                        &reason.to_string(),
+                        interrupted,
+                    );
+                }
             }
         }
     });
@@ -367,3 +424,7 @@ mod turn_lifecycle_tests;
 #[cfg(test)]
 #[path = "subscriber/capacity_retry_tests.rs"]
 mod capacity_retry_tests;
+
+#[cfg(test)]
+#[path = "subscriber/parent_push_tests.rs"]
+mod parent_push_tests;

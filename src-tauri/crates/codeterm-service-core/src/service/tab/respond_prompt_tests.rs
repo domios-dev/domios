@@ -377,3 +377,152 @@ fn expired_runtime_identity_never_enters_the_legacy_pty_route() {
         .pending_prompt
         .is_some());
 }
+
+const MENU: &str =
+    "opaque-question?\r\n❯ 1. opaque-first\r\n  2. opaque-second\r\nEnter to confirm · Esc to cancel";
+
+fn dispatches(pty_id: &str) -> usize {
+    crate::service::output::prompt_step_dispatch_count_for_test(pty_id)
+}
+
+fn redetect(
+    fixture: &crate::service::test_fixture::ServiceFixture,
+    tab_id: &str,
+    prompt: PendingPrompt,
+) {
+    let mut detector = fixture.service.prompt_detector.lock();
+    detector.clear(tab_id);
+    detector.hook_detected_scraped(tab_id, prompt.clone());
+    drop(detector);
+    let mut mux = fixture.service.mux.write();
+    let tab = mux.get_tab_mut(tab_id).expect("tab");
+    tab.pending_prompt = Some(prompt);
+    tab.pending_prompt_kind = Some(codeterm_types::pty::PromptKind::Provider);
+}
+
+#[test]
+fn concurrent_choice_answers_write_once() {
+    let (fixture, tab_id, pty_id) = fixture_with_screen(MENU);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let outcomes = (0..2)
+        .map(|_| {
+            let (service, tab_id, barrier) =
+                (fixture.service.clone(), tab_id.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                service.respond_prompt(&tab_id, "1").unwrap()
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect::<Vec<_>>();
+    let _ = fixture.service.pty.lock().kill(&pty_id);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|outcome| **outcome == RespondPromptOutcome::Sent)
+            .count(),
+        1,
+        "{outcomes:?}"
+    );
+    assert_eq!(dispatches(&pty_id), 1);
+}
+
+#[test]
+fn redetected_prompt_refuses_a_retry_until_the_screen_clears() {
+    let (fixture, tab_id, pty_id) = fixture_with_screen(MENU);
+    assert_eq!(
+        fixture.service.respond_prompt(&tab_id, "1"),
+        Ok(RespondPromptOutcome::Sent)
+    );
+    // The written keys have not changed the screen yet, so the same prompt is detected again.
+    redetect(&fixture, &tab_id, pending_prompt());
+    assert_eq!(
+        fixture.service.respond_prompt(&tab_id, "1"),
+        Ok(RespondPromptOutcome::StalePrompt)
+    );
+    assert_eq!(dispatches(&pty_id), 1);
+    // The live screen is seen without the prompt; its return is a new question.
+    fixture.service.prompt_detector.lock().clear(&tab_id);
+    let _ = fixture
+        .service
+        .prompt_detector
+        .lock()
+        .evaluate_pty_output_parsed(&tab_id, true, true, None);
+    redetect(&fixture, &tab_id, pending_prompt());
+    assert_eq!(
+        fixture.service.respond_prompt(&tab_id, "1"),
+        Ok(RespondPromptOutcome::Sent)
+    );
+    let _ = fixture.service.pty.lock().kill(&pty_id);
+    assert_eq!(dispatches(&pty_id), 2);
+}
+
+#[test]
+fn oauth_code_is_written_once_for_the_live_screen() {
+    let fixture_screen = std::fs::read_to_string(
+        std::path::PathBuf::from(crate::test_support::fixture_manifest_dir())
+            .join("../../../plugins/provider-claude/tests/fixtures/first-run/oauth.txt"),
+    )
+    .expect("Claude OAuth fixture");
+    let (fixture, tab_id, pty_id) = fixture_with_screen(&fixture_screen);
+    let screen = fixture
+        .service
+        .screen_state
+        .get_screen_text(&pty_id)
+        .expect("screen");
+    let (prompt, kind) = fixture
+        .service
+        .agent_registry
+        .parse_interactive_prompt("claude", &screen)
+        .expect("OAuth prompt");
+    let entry = fixture
+        .service
+        .live_prompt_text_entry(Some("claude"), Some(&screen));
+    redetect(&fixture, &tab_id, prompt.clone());
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&tab_id).expect("tab");
+        tab.pending_prompt_kind = Some(kind);
+        crate::service::prompt_answer::set_text_entry(tab, entry);
+        assert!(tab.pending_prompt_text_entry);
+        assert!(tab
+            .pending_prompt_link
+            .as_deref()
+            .is_some_and(|link| link.starts_with("https://claude.ai/oauth/authorize?")));
+    }
+    let identity = codeterm_types::pty::PromptIdentity::new(kind, &prompt);
+    let stale = codeterm_types::pty::PromptIdentity::new(kind, &pending_prompt());
+    let service = &fixture.service;
+    assert_eq!(
+        service.respond_prompt_text(&tab_id, "opaque-code", &stale),
+        Ok(RespondPromptOutcome::StalePrompt)
+    );
+    assert_eq!(
+        service.respond_prompt_text(&tab_id, "opaque\ncode", &identity),
+        Ok(RespondPromptOutcome::InvalidOption)
+    );
+    assert_eq!(dispatches(&pty_id), 0);
+    assert_eq!(
+        service.respond_prompt_text(&tab_id, " opaque-code ", &identity),
+        Ok(RespondPromptOutcome::Sent)
+    );
+    assert_eq!(
+        service.respond_prompt_text(&tab_id, " opaque-code ", &identity),
+        Ok(RespondPromptOutcome::StalePrompt)
+    );
+    // A re-mounted field answering the re-detected screen is refused while the code may be landing.
+    redetect(&fixture, &tab_id, prompt.clone());
+    let entry = service.live_prompt_text_entry(Some("claude"), Some(&screen));
+    crate::service::prompt_answer::set_text_entry(
+        service.mux.write().get_tab_mut(&tab_id).expect("tab"),
+        entry,
+    );
+    assert_eq!(
+        service.respond_prompt_text(&tab_id, " opaque-code ", &identity),
+        Ok(RespondPromptOutcome::StalePrompt)
+    );
+    let _ = service.pty.lock().kill(&pty_id);
+    assert_eq!(dispatches(&pty_id), 1);
+}

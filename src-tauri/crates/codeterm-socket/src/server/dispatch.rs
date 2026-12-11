@@ -71,7 +71,7 @@ pub(super) fn dispatch(
             }));
         }
         "system.capabilities" => {
-            let methods = vec![
+            let mut methods = vec![
                 "system.identify",
                 "diagnostics.memory",
                 "plugin.refresh_installed",
@@ -123,6 +123,7 @@ pub(super) fn dispatch(
                 "mesh.status",
                 "mesh.peers",
                 "model_provider.add",
+                "model_provider.add_no_auth",
                 "model_provider.add_from_secret",
                 "model_provider.remove",
                 "model_provider.list",
@@ -151,10 +152,14 @@ pub(super) fn dispatch(
                 "team.list",
                 "team.show",
                 "team.rename",
+                "team.move",
                 "team.close",
                 "team.adopt_plan",
                 "team.adopt_agent",
+                "team.release_member",
                 "team.add_member",
+                "team.specialization.show",
+                "team.specialization.revise",
                 "team.channel",
                 "team.template.list",
                 "team.template.preview",
@@ -366,7 +371,26 @@ pub(super) fn dispatch(
             let plugins = codeterm_service_core::service::plugin_skills::granted_catalogs(
                 svc.ext::<codeterm_service_core::agent_commands::AgentCommandRegistryHandle>(),
             );
-            return Ok(serde_json::json!({ "methods": methods, "plugins": plugins }));
+            let caller_tab_id = opt_string_param(&params, "caller_tab_id");
+            let mesh_caller = opt_string_param(&params, "authenticated_mesh_peer_id").is_some();
+            if mesh_caller {
+                methods.retain(|method| *method == "system.capabilities");
+            }
+            let (apps, app_channel_status) = if mesh_caller {
+                (svc.workspace_apps().mesh_capabilities_projection(svc), None)
+            } else {
+                svc.workspace_apps()
+                    .capabilities_projection_with_channel_status(svc, caller_tab_id.as_deref())
+            };
+            let mut payload = serde_json::json!({
+                "methods": methods,
+                "plugins": plugins,
+                "apps": apps,
+            });
+            if let Some(status) = app_channel_status {
+                payload["app_channel_status"] = serde_json::json!(status);
+            }
+            return Ok(payload);
         }
         "mesh.status" => {
             let mesh = svc.ext::<codeterm_service_core::MeshStateHandle>();
@@ -485,6 +509,9 @@ pub(super) fn dispatch_with_post_response(
     if method == "cron.complete" {
         return cron::dispatch_complete(&params, svc);
     }
+    if method == "plan.curator.finish" {
+        return super::plan_curator::dispatch_finish(&params, svc);
+    }
     dispatch(method, params, mux, pty, notif, output_buf, svc).map(|result| (result, None))
 }
 
@@ -505,6 +532,9 @@ pub(crate) fn dispatch_mesh_rpc(
     svc: &ServiceState,
     peer_id: &str,
 ) -> Result<serde_json::Value, JsonRpcError> {
+    if method == "system.capabilities" {
+        params = Some(serde_json::json!({}));
+    }
     if let Some(object) = params.as_mut().and_then(serde_json::Value::as_object_mut) {
         object.insert(
             "authenticated_mesh_peer_id".into(),

@@ -101,9 +101,17 @@ fn path_components(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// A removed lane leaves only its spelling behind, so the existing ancestors are
+/// resolved to match the long, symlink-free path Git recorded for it.
 fn comparable_path(path: &str) -> String {
     let separators_normalized = strip_verbatim(path).replace('\\', "/");
-    codeterm_paths::normalize_cwd(&separators_normalized).replace('\\', "/")
+    let resolved = codeterm_paths::canonical_cwd_of_possibly_missing(&separators_normalized);
+    let resolved = if cfg!(windows) {
+        resolved.to_lowercase()
+    } else {
+        resolved
+    };
+    resolved.replace('\\', "/")
 }
 
 /// A tab holds the lane when its shell cwd is the worktree root or anything

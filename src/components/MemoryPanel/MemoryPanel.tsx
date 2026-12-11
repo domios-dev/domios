@@ -2,7 +2,7 @@ import { MemoryFriendsProvider } from "./MemoryProvenance";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { listen } from "../../lib/bridge";
 import { memoryListControlsVisible } from "./memoryDetailModel";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { List, Network } from "lucide-react";
 import { CanvasToolbar } from "@codeterm/chat-ui/CanvasToolbar";
 import { MemorySnapshotCanvas } from "./MemorySnapshotCanvas";
@@ -18,7 +18,9 @@ import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import type { ApiConfig, AppConfig } from "../../lib/types";
 import { UI_TEXT } from "../shared/design";
 import { Loader } from "../shared/Loader";
-import { LiquidTabRail } from "../shared/LiquidTabRail";
+import { BusyState } from "../shared/BusyState";
+import { DeferredLoader } from "@codeterm/chat-ui/DeferredLoader";
+import { Segmented, type SegmentedOption } from "../shared/Segmented";
 import "./memoryPanelChrome.css";
 import { memoryStatsSummary } from "./memoryStatsSummary";
 
@@ -38,30 +40,21 @@ export interface MemoryInitialState {
   inspectView?: "graph" | "list";
 }
 
-const TABS: MemoryTab[] = ["dreams", "inspect", "activity", "settings"];
+const TABS: readonly SegmentedOption<MemoryTab>[] = [
+  { value: "dreams", label: "Dreams", testId: "memory-tab-dreams" },
+  { value: "inspect", label: "Inspect", testId: "memory-tab-inspect" },
+  { value: "activity", label: "Activity", testId: "memory-tab-activity" },
+  { value: "settings", label: "Settings", testId: "memory-tab-settings" },
+];
 const INSPECT_VIEWS = [{ value: "list", label: "List", Icon: List }, { value: "graph", label: "Graph", Icon: Network }] as const;
 
-function InspectViewToggle({ view, onToggle }: { view: "list" | "graph"; onToggle: () => void }) {
-  return (
-    <div className="memory-neutral-segments" role="group" aria-label="Inspect view">
-      {INSPECT_VIEWS.map(({ value, label, Icon }) => (
-        <button
-          key={value}
-          type="button"
-          aria-label={label}
-          aria-pressed={value === view}
-          disabled={value === view}
-          data-testid={value !== view ? "memory-inspect-view-toggle" : undefined}
-          data-memory-inspect-view={value !== view ? view : undefined}
-          onClick={onToggle}
-          className="memory-neutral-segment"
-        >
-          <Icon size={14} aria-hidden="true" />
-          <span className="max-sm:hidden">{label}</span>
-        </button>
-      ))}
-    </div>
-  );
+function InspectViewToggle({ view, onChange }: { view: "list" | "graph"; onChange: (view: "list" | "graph") => void }) {
+  return <Segmented value={view} onChange={onChange} height={32} aria-label="Inspect view"
+    options={INSPECT_VIEWS.map(({ value, label, Icon }) => ({
+      value, label, icon: <Icon size={14} aria-hidden="true" />,
+      testId: value !== view ? "memory-inspect-view-toggle" : undefined,
+      data: value !== view ? { "data-memory-inspect-view": view } : undefined,
+    }))} />;
 }
 
 interface Props {
@@ -137,10 +130,12 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
   );
 
   const [memStats, setMemStats] = useState<MemStats | null>(null);
+  const [statsFailed, setStatsFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
-    const load = () => fetchStats(api).then((s) => { if (active) setMemStats(s); }).catch(() => {});
+    setStatsFailed(false);
+    const load = () => fetchStats(api).then((s) => { if (active) setMemStats(s); }).catch(() => { if (active) setStatsFailed(true); });
     load();
     let unlisten: (() => void) | null = null;
     listen<{ op: string }>("mem-activity", (ev) => {
@@ -198,7 +193,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
     (snapshot.status === "unavailable" ? "Memory snapshot is unavailable." : null);
   const showSnapshotEmpty =
     snapshot.status === "ready" && snapshot.index != null && snapshot.index.byId.size === 0;
-  const graphViewToggle = <InspectViewToggle view="graph" onToggle={() => setInspectView("list")} />;
+  const graphViewToggle = <InspectViewToggle view="graph" onChange={setInspectView} />;
 
   return (
     <div
@@ -211,41 +206,15 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
         >
           <h1>Memory</h1>
           <span className="memory-panel-stats" data-testid="memory-stats-summary">
-            {memoryStatsSummary(
-              memStats ? memStats.total_entities + memStats.total_items : (snapshot.stats?.node_count ?? 0),
-              memStats ? memStats.total_relations : (snapshot.stats?.edge_count ?? 0),
-              memStats?.total_vectors ?? 0,
-            )}
+            {memStats
+              ? memoryStatsSummary(memStats.total_entities + memStats.total_items, memStats.total_relations, memStats.total_vectors)
+              : statsFailed ? "Stats unavailable"
+              : <DeferredLoader state="present" aria-busy="true"><BusyState inline label="Loading memory stats" phase="work" /></DeferredLoader>}
           </span>
 
-          <div className="memory-panel-tabs">
-            {detailOpen ? (
-              <div
-                className="ct-liquid-tab-rail"
-                inert
-                style={{ "--rail-count": TABS.length, "--rail-index": TABS.indexOf(activeTab) } as CSSProperties}
-              >
-                <span className="ct-liquid-tab-rail__indicator" />
-                {TABS.map(tab => (
-                  <span
-                    key={tab}
-                    aria-selected={tab === activeTab}
-                    className={`ct-liquid-tab-rail__tab flex !cursor-default items-center justify-center ${tab === activeTab ? "" : "opacity-60"}`}
-                  >
-                    {tab}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <LiquidTabRail
-                value={activeTab}
-                options={TABS}
-                onChange={setActiveTab}
-                label="Memory sections"
-                touch={touchUi}
-                testIdPrefix="memory-tab"
-              />
-            )}
+          <div className="memory-panel-tabs" inert={detailOpen || undefined}>
+            <Segmented value={activeTab} options={TABS} onChange={setActiveTab}
+              height={touchUi ? 36 : 32} className="max-sm:w-full" aria-label="Memory sections" />
           </div>
         </div>
       {/* Tab content */}
@@ -259,7 +228,7 @@ function MemoryPanelContent({ api, onClose, initialState, config, onConfigUpdate
             onSelectItem={setSelectedId}
             onDetailOpenChange={setDetailOpen}
             onViewInGraph={handleViewInGraph}
-            viewToggle={<InspectViewToggle view="list" onToggle={() => setInspectView("graph")} />}
+            viewToggle={<InspectViewToggle view="list" onChange={setInspectView} />}
             updateNode={updateNode}
             removeNode={removeNode}
           />

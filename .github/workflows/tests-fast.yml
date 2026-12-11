@@ -397,7 +397,7 @@ jobs:
         id: ci-1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
-          fetch-depth: 1
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         id: ci-3
         with:
@@ -413,7 +413,6 @@ jobs:
       - name: Build and typecheck frontend
         id: ci-6
         run: node scripts/ci-step.mjs ts-typecheck --ci
-
   ts-types:
     name: ts generated types
     needs: changed

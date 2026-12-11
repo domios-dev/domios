@@ -1,7 +1,7 @@
 {
   "id": "acp",
-  "version": "0.1.11",
-  "minCodeterm": "1.19.2",
+  "version": "0.1.18",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "displayName": "ACP",
   "description": "Agent Client Protocol v1 runtime with host-owned launch profiles. See domios docs ACP for profiles, setup, registry and authentication.",
@@ -23,6 +23,63 @@
         "binary": "acp-agent",
         "args": []
       },
+      "storeEnvironment": [
+        {
+          "variable": "XDG_DATA_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_CONFIG_HOME",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_STATE_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "CLAUDE_CONFIG_DIR",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "CODEX_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "CODEX_SQLITE_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_DB",
+          "role": "data",
+          "kind": "file"
+        },
+        {
+          "variable": "OPENCODE_CONFIG_DIR",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_CONFIG",
+          "role": "config",
+          "kind": "file"
+        },
+        {
+          "variable": "GEMINI_CLI_HOME",
+          "role": "data",
+          "kind": "directory"
+        },
+        {
+          "variable": "COPILOT_HOME",
+          "role": "data",
+          "kind": "directory"
+        }
+      ],
       "launchProfiles": {
         "antigravity": {
           "binary": "agy",
@@ -33,6 +90,11 @@
           "limitsSource": {
             "kind": "quota",
             "reader": "statusline-quota"
+          },
+          "limitMessage": {
+            "prefix": "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
+            "suffix": ".",
+            "reset": "duration"
           }
         },
         "deepseek-harness": {
@@ -151,13 +213,6 @@
             "kind": "account",
             "provider": "codex"
           }
-        },
-        "gemini": {
-          "fullAccessMode": "yolo",
-          "limitsSource": {
-            "kind": "quota",
-            "reader": "gemini-code-assist"
-          }
         }
       },
       "requestMethods": {
@@ -188,6 +243,7 @@
           "session/cancel"
         ],
         "control": [
+          "session/prompt",
           "initialize",
           "authenticate",
           "session/set_mode",
@@ -230,33 +286,6 @@
       "agentTasks": false
     }
   },
-  "credentials": [
-    {
-      "id": "geminiSettings",
-      "file": "~/.gemini/settings.json",
-      "public": {
-        "selectedType": "security.auth.selectedType"
-      },
-      "fileEnvironment": {
-        "variable": "GEMINI_CLI_HOME",
-        "subdir": ".gemini/settings.json"
-      }
-    },
-    {
-      "id": "geminiOauth",
-      "file": "~/.gemini/oauth_creds.json",
-      "public": {
-        "expiresAt": "expiry_date"
-      },
-      "secret": {
-        "accessToken": "access_token"
-      },
-      "fileEnvironment": {
-        "variable": "GEMINI_CLI_HOME",
-        "subdir": ".gemini/oauth_creds.json"
-      }
-    }
-  ],
   "permissions": {
     "subprocess": {
       "allow": [
@@ -271,8 +300,7 @@
     "network": {
       "allow": [
         "cdn.agentclientprotocol.com",
-        "api.deepseek.com",
-        "cloudcode-pa.googleapis.com"
+        "api.deepseek.com"
       ]
     }
   },

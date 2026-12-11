@@ -7,31 +7,31 @@
     {
       "id": "claude",
       "path": "provider-claude",
-      "version": "1.14.43",
-      "minCodeterm": "1.23.3"
+      "version": "1.14.55",
+      "minCodeterm": "1.24.2"
     },
     {
       "id": "codex",
       "path": "provider-codex",
-      "version": "1.14.86",
-      "minCodeterm": "1.23.3"
+      "version": "1.14.91",
+      "minCodeterm": "1.24.0"
     },
     {
       "id": "opencode",
       "path": "provider-opencode",
-      "version": "1.14.39",
-      "minCodeterm": "1.23.3"
+      "version": "1.14.49",
+      "minCodeterm": "1.24.0"
     },
     {
       "id": "cursor",
       "path": "provider-cursor",
-      "version": "1.4.11",
+      "version": "1.4.14",
       "minCodeterm": "1.23.3"
     },
     {
       "id": "chat-preprocessor",
       "path": "chat-preprocessor",
-      "version": "1.4.8",
+      "version": "1.4.9",
       "minCodeterm": "1.19.0"
     },
     {
@@ -43,14 +43,14 @@
     {
       "id": "browser",
       "path": "browser",
-      "version": "1.16.0",
-      "minCodeterm": "1.21.0"
+      "version": "1.17.0",
+      "minCodeterm": "1.24.0"
     },
     {
       "id": "acp",
       "path": "provider-acp",
-      "version": "0.1.11",
-      "minCodeterm": "1.19.2"
+      "version": "0.1.18",
+      "minCodeterm": "1.24.0"
     }
   ],
   "retired": [

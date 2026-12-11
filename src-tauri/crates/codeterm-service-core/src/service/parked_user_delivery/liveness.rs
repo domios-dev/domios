@@ -27,10 +27,22 @@ impl crate::service::ServiceContext {
                 .chat_send_ledger
                 .user_payload_may_have_been_written(&head.send_id)
             && !self.local_recordings.has_write_ticket(&head.send_id);
+        let runtime = super::super::agent_runtime::requested_for_tab(self, &authority.tab_id);
         let mux = self.mux.read();
         let Some(tab) = mux.get_tab(&authority.tab_id) else {
             return UserHeadLaunch::Current;
         };
+        if matches!(
+            &tab.backing,
+            crate::multiplexer::types::TabBacking::ChatBackend { .. }
+        ) && !runtime
+        {
+            return if self.user_authority_matches_launch(tab, authority) {
+                UserHeadLaunch::Current
+            } else {
+                UserHeadLaunch::Ended
+            };
+        }
         let recovery = tab
             .restorable_launch
             .exited_chat_binding

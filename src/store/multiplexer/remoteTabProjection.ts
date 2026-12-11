@@ -72,6 +72,17 @@ export function withoutVanishedAttachments(
   return tabs;
 }
 
+const PEER_STATUS: Readonly<Record<string, TabStatus>> = {
+  working: "Working", question: "Waiting", idle: "Idle", error: "Error", exited: "Dead",
+};
+
+/** A remote Team member's activity comes from its own row; an unobserved member has none. */
+export function remoteMemberStatuses(tabs: Readonly<Record<string, Tab>>): Record<string, TabStatus | null> {
+  return Object.fromEntries(Object.values(tabs)
+    .filter((tab) => tab.remote_team_member)
+    .map((tab) => [tab.id, PEER_STATUS[tab.status ?? ""] ?? null]));
+}
+
 export interface RemoteTabProjection {
   tabs: Record<string, Tab>;
   statuses: Record<string, TabStatus | null>;

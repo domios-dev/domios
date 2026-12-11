@@ -52,11 +52,11 @@ pub(crate) fn memory_connection() -> Result<rusqlite::Connection, String> {
     static SCHEMA: OnceLock<std::sync::Arc<parking_lot::Mutex<rusqlite::Connection>>> =
         OnceLock::new();
     let schema = SCHEMA.get_or_init(|| {
-        super::SqliteMemStore::open_in_memory(
-            &std::env::temp_dir().join(format!("mem-schema-{}", ulid::Ulid::new())),
-        )
-        .unwrap()
-        .conn
+        let blobs = std::env::temp_dir().join(format!("mem-schema-{}", ulid::Ulid::new()));
+        let schema = super::SqliteMemStore::open_in_memory(&blobs).unwrap().conn;
+        // Only the in-memory schema is reused; its blob directory is not.
+        let _ = std::fs::remove_dir_all(&blobs);
+        schema
     });
     let source = schema.lock();
     let mut connection = rusqlite::Connection::open_in_memory().map_err(|e| e.to_string())?;

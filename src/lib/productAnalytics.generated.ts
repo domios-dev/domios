@@ -25,10 +25,11 @@ export type CloudPaywallMode = "free" | "wake" | "topup";
 export type CloudPackId = "pack_5" | "pack_10" | "pack_25" | "custom" | "other";
 export type CloudAmountBucket = "usd_under_10" | "usd_10_to_24" | "usd_25_to_49" | "usd_50_plus";
 export type CloudSleepReason = "idle" | "exhausted" | "manual";
+export type InstallKind = "new" | "late_opt_in";
 export type ProviderId = "acp" | "claude" | "codex" | "cursor" | "opencode" | "other";
 export type Version = `${number}.${number}.${number}`;
 export type ProductEvent =
-  | { event_type: "app_first_run"; event_properties: { version: Version; platform: Platform } }
+  | { event_type: "app_first_run"; event_properties: { version: Version; platform: Platform; install: InstallKind | null } }
   | { event_type: "app_opened"; event_properties: Record<string, never> }
   | { event_type: "plan_viewed"; event_properties: Record<string, never> }
   | { event_type: "app_started"; event_properties: { version: Version; platform: Platform; mesh_machines: number; workspaces: number } }
@@ -79,7 +80,8 @@ export type ProductEvent =
 export const PRODUCT_EVENT_CATALOG = {
   "app_first_run": {
     "version": "Version",
-    "platform": "Platform"
+    "platform": "Platform",
+    "install": "Option<InstallKind>"
   },
   "app_opened": {},
   "plan_viewed": {},
@@ -373,6 +375,10 @@ export const PRODUCT_EVENT_ENUMS = {
     "idle",
     "exhausted",
     "manual"
+  ],
+  "InstallKind": [
+    "new",
+    "late_opt_in"
   ],
   "ProviderId": [
     "acp",

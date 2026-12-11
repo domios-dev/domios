@@ -32,6 +32,13 @@ export function generalInventorySections(snapshot: InventorySnapshot, machineNam
   return { services: buildInventoryModel({ ...snapshot, resources }, DEFAULT_INVENTORY_FILTERS, undefined, machineName) };
 }
 
+/** A paired machine's own services, from the mesh inventory this machine already reads. */
+export function peerInventorySections(snapshot: InventorySnapshot, peerId: string, machineName: string) {
+  const resources = snapshot.resources.filter((resource) => resource.kind === "daemon"
+    && (resource.source_peer_id === peerId || (Boolean(resource.source_peer) && resource.machine_id === peerId)));
+  return { services: buildInventoryModel({ ...snapshot, resources }, DEFAULT_INVENTORY_FILTERS, undefined, machineName) };
+}
+
 export function generalWorkspaceJobs(jobs: readonly MergedJob[], workspaceId: string): MergedJob[] {
   return jobs.filter((job) => jobWorkspace(job) === workspaceId);
 }

@@ -78,6 +78,66 @@ export function pickerHarnessName(descriptor: ProviderDescriptor, identity?: { a
   return descriptor.agent_runtime?.launchProfiles ? identity?.agentName?.trim() || descriptor.display_name : descriptor.display_name;
 }
 
+export interface ModelFallbackPresentation {
+  requestedModel: string;
+  actualModel: string;
+  requestedLabel: string;
+  actualLabel: string;
+  reason: string;
+  summary: string;
+  detail: string;
+}
+
+function sameDeclaredModel(
+  descriptor: ProviderDescriptor | undefined,
+  left: string,
+  right: string,
+): boolean {
+  const a = left.trim().toLowerCase();
+  const b = right.trim().toLowerCase();
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const entry = descriptor?.available_models.find((model) => matchesModel(model, a));
+  return entry ? matchesModel(entry, b) : false;
+}
+
+function declaredModelLabel(descriptor: ProviderDescriptor | undefined, modelId: string): string {
+  return descriptor?.available_models.find((model) => matchesModel(model, modelId))?.display_name || modelId;
+}
+
+/**
+ * Surfaces an honest provider fallback reason without fighting or reverting the
+ * provider's actual model. Returns null once the session matches the request.
+ */
+export function describeModelFallback(
+  tab: Pick<
+    Tab,
+    "agent_session_model" | "agent_provider_resolved_model" | "agent_requested_model" | "model_identity_mismatch" | "model_fallback"
+  >,
+  descriptor?: ProviderDescriptor,
+): ModelFallbackPresentation | null {
+  const mismatch = tab.model_identity_mismatch ?? null;
+  const fallback = tab.model_fallback ?? null;
+  const requestedModel = (mismatch?.requested_model ?? fallback?.requested_model ?? "").trim();
+  const actualModel = (mismatch?.actual_model ?? fallback?.actual_model ?? fallback?.provider_resolved_model ?? "").trim();
+  if (!requestedModel || !actualModel) return null;
+  if (sameDeclaredModel(descriptor, requestedModel, actualModel)) return null;
+  if (tab.agent_session_model?.trim() && sameDeclaredModel(descriptor, tab.agent_session_model, requestedModel)) {
+    return null;
+  }
+  const requestedLabel = declaredModelLabel(descriptor, requestedModel);
+  const actualLabel = declaredModelLabel(descriptor, actualModel);
+  const providerLabel = descriptor?.display_name?.trim() || "Provider";
+  const rawReason = (mismatch?.reason ?? fallback?.reason ?? "").trim();
+  const genericMismatch = !rawReason || rawReason === "runtime_session_model_mismatch";
+  const reason = genericMismatch ? `requested ${requestedLabel}` : rawReason;
+  const summary = `${providerLabel} switched to ${actualLabel}: ${reason}`;
+  const detail = genericMismatch
+    ? `${providerLabel} ran ${actualLabel} instead of requested ${requestedLabel}.`
+    : `${providerLabel} switched from ${requestedLabel} to ${actualLabel}: ${rawReason}`;
+  return { requestedModel, actualModel, requestedLabel, actualLabel, reason, summary, detail };
+}
+
 export function statusLineModelName(
   tab: Pick<Tab, "agent_session_model" | "agent_provider_resolved_model" | "agent_requested_model">,
   fallback?: string | null,

@@ -1,0 +1,57 @@
+{
+  "id": "space-tape-echo",
+  "name": "Dark tape-style echo",
+  "tags": [
+    "effects",
+    "delay",
+    "echo",
+    "space"
+  ],
+  "technique": "filtered feedback delay bus and lane send",
+  "knobReferences": [
+    "knob: lane.sends.delay",
+    "knob: bus.delay.division",
+    "knob: bus.delay.feedback",
+    "knob: bus.delay.toneHz",
+    "knob: bus.delay.pingpong"
+  ],
+  "formulas": [
+    "wet = delay(send \u00d7 lane); mix = dry + wet"
+  ],
+  "why": "A filtered feedback delay suggests dark tape echo; it does not model tape wow or saturation. See knowledge:capabilities-master and knowledge:capabilities-lane.",
+  "params": {
+    "lane.sends.delay": {
+      "min": 0.1,
+      "max": 0.6,
+      "default": 0.3
+    },
+    "bus.delay.feedback": {
+      "min": 0.2,
+      "max": 0.65,
+      "default": 0.38
+    }
+  },
+  "recipe": {
+    "type": "effect",
+    "lane": {
+      "sends": {
+        "delay": 0.3
+      }
+    },
+    "bus": {
+      "delay": {
+        "division": "1/8d",
+        "feedback": 0.38,
+        "toneHz": 3800,
+        "pingpong": false
+      }
+    }
+  },
+  "references": [
+    {
+      "source": "Audio Studio delay bus",
+      "note": "Original MIT filtered feedback delay."
+    }
+  ],
+  "licence": "MIT"
+}

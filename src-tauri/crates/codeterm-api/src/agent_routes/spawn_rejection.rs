@@ -3,6 +3,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+use codeterm_types::launch_failure::{LaunchLedger, LAUNCH_FAILURE_KEY};
 
 /// JSON error surface for `/api/agents/spawn`, so the mesh relay can parse it
 /// instead of collapsing a bare `(StatusCode, String)` body to "HTTP 500".
@@ -24,6 +25,30 @@ impl SpawnRejection {
             status,
             body: serde_json::json!({"ok": false, "error": {"code": code, "message": message}}),
         }
+    }
+
+    pub(crate) fn recorded(mut self, ledger: &LaunchLedger) -> Self {
+        attach_launch_failure(&mut self.body, ledger);
+        self
+    }
+}
+
+/// Adds the contract the ledger recorded to a REST refusal body, keeping one already there.
+pub(crate) fn attach_launch_failure(body: &mut serde_json::Value, ledger: &LaunchLedger) {
+    if body.get(LAUNCH_FAILURE_KEY).is_some() {
+        return;
+    }
+    let error = body.get("error");
+    let found = error
+        .and_then(|error| error.as_str().or_else(|| error.get("message")?.as_str()))
+        .map(str::to_owned)
+        .unwrap_or_else(|| body.to_string());
+    let data = error
+        .filter(|error| error.is_object())
+        .or_else(|| body.get("plan_error"));
+    let failure = ledger.failure(&found, data).to_json();
+    if let Some(fields) = body.as_object_mut() {
+        fields.insert(LAUNCH_FAILURE_KEY.into(), failure);
     }
 }
 
@@ -52,12 +77,27 @@ impl From<String> for SpawnRejection {
                 body,
             };
         }
+        if message.contains("--acknowledge-leaf") {
+            return Self {
+                status: StatusCode::FORBIDDEN,
+                body: serde_json::json!({
+                    "ok": false,
+                    "error": {
+                        "code": "refused",
+                        "reason": "leaf_acknowledgement_required",
+                        "message": message,
+                        "hint": "pass --acknowledge-leaf to create the Team attributed to this tab",
+                    },
+                }),
+            };
+        }
         if let Some((code, _)) = message.split_once(':') {
             if matches!(
                 code,
                 "launch_profile_required"
                     | "unknown_launch_profile"
                     | "launch_profile_not_installed"
+                    | codeterm_service_core::service::general_agent::GENERAL_WORKSPACE_AGENT_REFUSED
             ) {
                 return Self::new(StatusCode::UNPROCESSABLE_ENTITY, code, message.clone());
             }

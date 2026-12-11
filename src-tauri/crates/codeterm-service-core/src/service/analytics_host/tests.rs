@@ -19,11 +19,12 @@ const PROBE_PLUGIN: &str = r#"module.exports.default = {
 mod mixed_usage;
 
 struct Scene {
-    fixture: ServiceFixture,
     ledger: Arc<KpiLedger>,
     alpha: String,
     beta: String,
     today: String,
+    // The directory owner drops after every scene-owned database handle.
+    fixture: ServiceFixture,
 }
 
 fn token_row(

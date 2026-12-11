@@ -1,6 +1,6 @@
 import { ExpandableReader } from "./ExpandableReader";
 import { BoundedMessageContent } from "./BoundedMessageContent";
-import React from "react";
+import { usePersistedRowUiState } from "./chatRowUiState";
 import { FileText } from "lucide-react";
 import type { AttachedDiscussionDoc } from "./discussionDoc";
 import { ChevronIcon, PRE_WRAP_CLASS } from "./CodeBlock";
@@ -12,7 +12,7 @@ export interface AttachedDiscussionDocProps {
 }
 
 export function AttachedDiscussionDocView({ doc, variant = "chat" }: AttachedDiscussionDocProps) {
-  const [expanded, setExpanded] = React.useState(false);
+  const [expanded, setExpanded] = usePersistedRowUiState<boolean>(`discussion:${doc.path}`, false);
   const label = fileName(doc.path);
   const dense = variant === "canvas";
 

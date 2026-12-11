@@ -43,11 +43,17 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
     let width = 0;
     let height = 0;
     let pixelRatio = 1;
+    let color = "";
+    let measured = false;
     let disposed = false;
 
     const visible = () => !disposed && !document.hidden;
+    // Reads happen before the canvas writes below, and the color is read here rather than on every frame.
+    const readColor = () => { color = getComputedStyle(canvas).color; };
     const measure = () => {
       const bounds = container.getBoundingClientRect();
+      readColor();
+      measured = true;
       width = bounds.width;
       height = bounds.height;
       pixelRatio = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
@@ -70,7 +76,7 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
     };
     const draw = (now: number) => {
       context.clearRect(0, 0, width, height);
-      context.fillStyle = getComputedStyle(canvas).color;
+      context.fillStyle = color;
       const centerX = width / 2;
       const centerY = height / 2;
       const restExtent = Math.max(
@@ -130,6 +136,7 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
         if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
       } else {
+        readColor();
         draw(performance.now());
         schedule();
       }
@@ -137,6 +144,8 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
 
     emitRef.current = releasedAt => {
       if (mode !== "loading" || reducedMotion || !visible()) return;
+      if (measured) readColor();
+      else measure();
       const { x, y, maxRadius } = origin();
       wavesRef.current = emitDotMatrixWave(wavesRef.current, {
         releasedAt,
@@ -148,8 +157,7 @@ export const DotMatrixCanvas = forwardRef<DotMatrixCanvasHandle, DotMatrixCanvas
       schedule();
     };
 
-    measure();
-    draw(performance.now());
+    // The observation's first delivery, after layout and before paint, measures and draws the field.
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(container);
     window.addEventListener("resize", resize);

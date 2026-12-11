@@ -22,17 +22,32 @@ pub fn command(binary: &Path) -> Result<Command, String> {
                 ));
             };
             let mut command = interpreted_command(binary, &path);
-            if let Some(context) = crate::provider_account::current() {
-                context.configure_command(&mut command);
-            }
+            apply_scoped_environment(&mut command);
             return Ok(command);
         }
     }
     let mut command = Command::new(binary);
-    if let Some(context) = crate::provider_account::current() {
-        context.configure_command(&mut command);
-    }
+    codeterm_util::process_util::no_window_std(&mut command);
+    apply_scoped_environment(&mut command);
     Ok(command)
+}
+
+fn apply_scoped_environment(command: &mut Command) {
+    if let Some(store_env) = crate::provider_account::current_store_environment() {
+        for (key, value) in store_env.iter() {
+            match value {
+                Some(val) => {
+                    command.env(key, val);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+        }
+    }
+    if let Some(context) = crate::provider_account::current() {
+        context.configure_command(command);
+    }
 }
 
 #[cfg(any(unix, test))]

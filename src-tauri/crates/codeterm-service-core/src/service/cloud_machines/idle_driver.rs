@@ -122,6 +122,11 @@ impl Drop for CloudIdleDriverHandle {
     }
 }
 
+fn drives_awake_machine(record: &super::types::CloudMachineRecord) -> bool {
+    record.state == CloudLifecycleState::Awake
+        && (!record.ownership.controller_id.is_empty() || record.lease_id.is_some())
+}
+
 /// Start the home-side per-machine driver for every awake cloud machine owned by `controller`.
 /// Rebuilds immediately from persisted records on startup, tracks new wakes/creates via
 /// lifecycle events, and event-cancels a machine's task as soon as it sleeps or is deleted.
@@ -139,7 +144,7 @@ pub fn spawn_cloud_idle_driver(
         .list_records()
         .into_iter()
         .filter(|rec| {
-            rec.state == CloudLifecycleState::Awake
+            drives_awake_machine(rec)
                 || (rec.state == CloudLifecycleState::Draining
                     && !controller.has_active_drain(&rec.machine_id))
         })
@@ -161,7 +166,7 @@ pub fn spawn_cloud_idle_driver(
             let records = controller.list_records();
             let awake_ids: HashSet<String> = records
                 .iter()
-                .filter(|rec| rec.state == CloudLifecycleState::Awake)
+                .filter(|rec| drives_awake_machine(rec))
                 .map(|rec| rec.machine_id.clone())
                 .collect();
             // A draining machine is mid-sleep inside its own loop; cancelling it would abandon the drain.

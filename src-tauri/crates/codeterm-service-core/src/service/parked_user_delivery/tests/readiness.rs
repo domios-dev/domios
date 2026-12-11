@@ -126,6 +126,8 @@ fn restored_head_waits_with_reason_then_writes_once_after_current_nonce_binding(
     mark_ready(&fixture, &tab);
     fixture.service.drain_user_owner(&tab).unwrap();
     fixture.service.drain_user_owner(&tab).unwrap();
+    // `Written` is transient; the settled state is only observable once the owner is idle.
+    await_owner_idle(&fixture, &tab);
 
     assert_eq!(writes.load(Ordering::SeqCst), 1);
     let settled = fixture
@@ -133,6 +135,7 @@ fn restored_head_waits_with_reason_then_writes_once_after_current_nonce_binding(
         .chat_send_ledger
         .status(&accepted.send_id)
         .unwrap();
+    // Written once with no own-session turn evidence: honest uncertainty, never delivered.
     assert_eq!(settled.state, ChatSendState::Unknown);
     assert_eq!(settled.pending_reason, None);
     assert!(fixture

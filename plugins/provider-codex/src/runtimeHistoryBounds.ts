@@ -1,4 +1,5 @@
 import type { ChatMsg } from "@codeterm/plugin-sdk";
+import { headUnits } from "../../provider-shared/textCut";
 
 export const HISTORY_CHUNK_BYTES = 512 * 1024;
 const ITEM_BYTES = 64 * 1024;
@@ -23,7 +24,7 @@ function boundedString(value: string): string {
     image => `[image omitted: ${utf8Bytes(image)} bytes]`);
   const bytes = utf8Bytes(scrubbed);
   if (bytes <= STRING_BYTES) return scrubbed;
-  return `${scrubbed.slice(0, 2048)}\n[content truncated: ${bytes} bytes total]`;
+  return `${headUnits(scrubbed, 2048)}\n[content truncated: ${bytes} bytes total]`;
 }
 export function sanitizeHistory(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value, (_key, entry: unknown) => {

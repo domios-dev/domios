@@ -11,6 +11,7 @@ import {
   sleepCloudMachine,
   wakeCloudMachine,
 } from "../../lib/cloudMachines/client";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import {
   cloudFailurePresentation,
   type CloudFailurePresentation,
@@ -28,13 +29,15 @@ export interface PendingCloudCreate {
 }
 
 export function useCloudUsage(enabled = true) {
+  const uiEnabled = useCloudMachinesUiEnabled();
+  const activeEnabled = enabled && uiEnabled;
   const [usage, setUsage] = useState<CloudUsagePayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
 
   const refresh = useCallback(async () => {
-    if (!enabled) return null;
+    if (!activeEnabled) return null;
     const current = ++requestId.current;
     setLoading(true);
     try {
@@ -52,10 +55,10 @@ export function useCloudUsage(enabled = true) {
     } finally {
       if (current === requestId.current) setLoading(false);
     }
-  }, [enabled]);
+  }, [activeEnabled]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!activeEnabled) return;
     let active = true;
     const unlisteners: Array<() => void> = [];
     void refresh();
@@ -81,7 +84,7 @@ export function useCloudUsage(enabled = true) {
       window.removeEventListener("focus", onFocus);
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [enabled, refresh]);
+  }, [activeEnabled, refresh]);
 
   const applyRedemption = useCallback((redemption: CloudPromoRedemption) => {
     setUsage((current) => current
@@ -89,19 +92,27 @@ export function useCloudUsage(enabled = true) {
       : current);
   }, []);
 
-  return { usage: enabled ? usage : null, loading, error, refresh, applyRedemption };
+  return {
+    usage: activeEnabled ? usage : null,
+    loading: activeEnabled ? loading : false,
+    error: activeEnabled ? error : null,
+    refresh,
+    applyRedemption,
+  };
 }
 
 export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onMeshChanged?: () => void) {
+  const uiEnabled = useCloudMachinesUiEnabled();
+  const activeEnabled = enabled && uiEnabled;
   const [machines, setMachines] = useState<CloudReceipt[]>([]);
   const [pendingCreate, setPendingCreate] = useState<PendingCloudCreate | null>(null);
   const [busyMachineId, setBusyMachineId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const usageState = useCloudUsage(enabled && commerceEnabled);
+  const usageState = useCloudUsage(activeEnabled && commerceEnabled);
   const listReqId = useRef(0);
 
   const refreshMachines = useCallback(async () => {
-    if (!enabled) return [];
+    if (!activeEnabled) return [];
     const current = ++listReqId.current;
     try {
       const next = await listCloudMachines();
@@ -112,10 +123,10 @@ export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onM
     } catch {
       return [];
     }
-  }, [enabled]);
+  }, [activeEnabled]);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!activeEnabled) return;
     let active = true;
     const unlisteners: Array<() => void> = [];
     void refreshMachines();
@@ -128,7 +139,7 @@ export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onM
       active = false;
       unlisteners.forEach((unlisten) => unlisten());
     };
-  }, [enabled, refreshMachines]);
+  }, [activeEnabled, refreshMachines]);
 
   const create = useCallback(async (size: string) => {
     setActionError(null);
@@ -244,13 +255,13 @@ export function useCloudMachines(enabled: boolean, commerceEnabled: boolean, onM
   }, [refreshMachines, usageState]);
 
   return {
-    machines,
+    machines: activeEnabled ? machines : [],
     usage: usageState.usage,
     usageLoading: usageState.loading,
     usageError: usageState.error,
-    pendingCreate,
-    busyMachineId,
-    actionError,
+    pendingCreate: activeEnabled ? pendingCreate : null,
+    busyMachineId: activeEnabled ? busyMachineId : null,
+    actionError: activeEnabled ? actionError : null,
     refreshAll,
     refreshUsage: usageState.refresh,
     create,

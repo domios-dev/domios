@@ -10,7 +10,7 @@ The account registry is the only source of machines in Mesh and `domios mesh pee
 
 Each side verifies current signed membership and possession of both the installation and Mesh keys over one transcript, then checks the newest locally verified server-signed registry revision. Missing, revoked or mismatched slots are refused. Peers exchange signed registry revisions before admission; higher verified revisions win. Linking and retries make no server calls. Peers using the older online-permit protocol must update. Account endpoints locate a peer; they never authorize it. One registry observation supplies a serialized connection wave. Rate-limit deadlines apply to the entire wave; concurrent lifecycle events cannot start overlapping waves.
 
-`domios mesh status` returns identity, transport, publication, refusal and account machine summaries to authenticated local agents. Account mutations and credential-bearing account details remain local-owner only.
+`domios mesh status` returns identity, transport, publication, refusal and account machine summaries to authenticated local agents. Account mutations and credential-bearing account details remain local-owner only. Remove another machine via CLI with `domios mesh remove <machine>` (owner-only; signs out an online machine first, refuses the current machine, and lets a removed machine rejoin on a fresh sign-in). Toggle local Mesh visibility without touching Tailscale via `domios mesh offline` and `domios mesh online` (hot-reload). Reach a peer's General Agent with `--tab main --mesh PEER`; say "report back" when requesting a reply.
 
 A machine's kind icon is suggested when it joins. Change it from **My machines** or the machine card menu. Peers learn the choice from the installation's signed Mesh announcement. To change a local or paired machine from a terminal, use:
 
@@ -154,7 +154,7 @@ Keep `--role worker`: it selects Worker doctrine and exactly one `domios agent r
 
 Remote CLI refusals (`ok:false`) and RPC errors exit nonzero and print the peer's reason, including with `--json`. HTTP refusals preserve plain-text and JSON reasons through the relay.
 
-`domios update install --auto --mesh PEER` installs on a peer with Full access (or Custom Admin), subject to the target's updater capability and installation method. ReadOnly and AgentIsolated cannot install. Local installer files and caller continuation options stay local; remote installation does not continue the originating tab. Run continuation-bearing updates in a tab on the target machine.
+`domios update install --mesh PEER` installs on a peer with Full access (or Custom Admin), subject to the target's updater capability and installation method; a package-manager install answers with the command to run there. `domios identify --mesh PEER` reports the version it runs afterwards. ReadOnly and AgentIsolated cannot install. Local installer files and caller continuation options stay local; remote installation does not continue the originating tab. Run continuation-bearing updates in a tab on the target machine.
 
 Utility shell deadlines require an agent running locally on the target peer to own expiry reporting and cleanup. Remote `tab new --timeout`, `tab timeout`, and `tab restart --timeout` are refused. Ask an agent running on that peer to create or manage the shell with `--timeout`; do not omit a required QA/build deadline to bypass the refusal.
 
@@ -200,4 +200,4 @@ Idle sleep, lease renewal, and wake-on-use: after the idle window (`mesh.cloud_i
 
 Cost visibility: `domios mesh peers`, `domios tab list`, and cloud spawn/dispatch receipts surface `kind=cloud`, provider, size, rate per hour, state, uptime, and a cost notice.
 
-<!-- revision: 91 -->
+<!-- revision: 93 -->

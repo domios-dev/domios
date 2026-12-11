@@ -10,6 +10,29 @@ pub(in crate::service_plan) fn validate(
     dispatch: impl FnOnce(&Task) -> Result<(), PlanError>,
     terminal: impl FnOnce() -> Result<(), PlanError>,
 ) -> Result<(), PlanError> {
+    validate_with_amendment(
+        task,
+        current,
+        next,
+        incoming_label,
+        has_tab,
+        &review_gate::ReviewAmendmentContext::default(),
+        dispatch,
+        terminal,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service_plan) fn validate_with_amendment(
+    task: Option<&Task>,
+    current: &TaskStatus,
+    next: &TaskStatus,
+    incoming_label: Option<Option<&str>>,
+    has_tab: bool,
+    amendment: &review_gate::ReviewAmendmentContext,
+    dispatch: impl FnOnce(&Task) -> Result<(), PlanError>,
+    terminal: impl FnOnce() -> Result<(), PlanError>,
+) -> Result<(), PlanError> {
     let invariants_on =
         std::env::var("CODETERM_STATE_INVARIANTS").map_or(true, |value| value != "off");
     if invariants_on {
@@ -25,7 +48,7 @@ pub(in crate::service_plan) fn validate(
         }
         if matches!(next, TaskStatus::InReview) {
             if let Some(task) = task {
-                review_gate::validate_enter_review(task)?;
+                review_gate::validate_enter_review_with_amendment(task, amendment)?;
             }
         }
         if matches!(next, TaskStatus::Blocked)

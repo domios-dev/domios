@@ -41,7 +41,7 @@ type Props = {
   /** Injected by tests; production performs a real document navigation. */
   navigate?: (url: string) => void;
 };
-type State = { error: Error | null; safeStart: boolean };
+type State = { error: Error | null; safeStart: boolean; componentStack?: string };
 
 const FALLBACK_ERROR_MESSAGE = "The interface failed without an error message.";
 const FALLBACK_STACK = "No stack trace was available.";
@@ -87,6 +87,8 @@ export class FrontendCrashBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error("[frontend-crash] React render failed", error, info.componentStack);
+    // React's own stack names only its internals; the component stack names the component that failed.
+    if (info.componentStack) this.setState({ componentStack: info.componentStack.trim() });
     releaseBootCover();
   }
 
@@ -126,7 +128,7 @@ export class FrontendCrashBoundary extends Component<Props, State> {
       <div className="frontend-crash__shell">
         <CrashWindowChrome />
         <main className="frontend-crash" aria-label="The interface could not render">
-          <PaneState error={{ code: "frontend_crash", raw: `${details.message}\n${details.stack}` }} actions={[
+          <PaneState error={{ code: "frontend_crash", raw: [details.message, this.state.componentStack && `Components:\n${this.state.componentStack}`, details.stack].filter(Boolean).join("\n") }} actions={[
             { label: "Reload interface", onClick: () => window.location.reload() },
             { label: "Leave this location", onClick: this.leaveCrashedLocation },
           ]} />

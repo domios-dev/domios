@@ -216,6 +216,7 @@ it("opens a single set of overflow controls in a dialog and dismisses it from in
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Show all 1 hidden details"]')!;
     await act(async () => trigger.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Tab details"]')!;
+    expect(host.contains(dialog), "the panel renders inside the tab tree, not a body portal").toBe(true);
     expect(dialog.contains(details)).toBe(true);
     expect(document.activeElement).toBe(dialog);
     await act(async () => details.click());
@@ -237,14 +238,161 @@ it("opens a single set of overflow controls in a dialog and dismisses it from in
   }
 });
 
-function Harness({ chat = true, locked = false, chatCapable = false, usageTabId }: { chat?: boolean; locked?: boolean; chatCapable?: boolean; usageTabId?: string }) {
+it("detects a wrapped chip below a short first row in a narrow header and reaches it by role", async () => {
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  const host = document.createElement("div");
+  host.className = "ct-tab-top-bar";
+  document.body.append(host);
+  const root = createRoot(host);
+  const openBranch = vi.fn();
+  try {
+    await act(async () => root.render(<TabHeaderOverflow isActive isFocused>
+      <svg role="img" aria-label="qa shell" width="14" height="14" />
+      <span role="status">qa shell · Idle, last exit ok</span>
+      <div />
+      <button type="button" onClick={openBranch}>master</button>
+    </TabHeaderOverflow>));
+    const icon = host.querySelector<SVGSVGElement>('[role="img"]')!;
+    const status = host.querySelector<HTMLSpanElement>('[role="status"]')!;
+    const empty = status.nextElementSibling as HTMLDivElement;
+    const branch = host.querySelector<HTMLButtonElement>("button")!;
+    const chips = icon.parentElement!;
+    vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 39));
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 180, 27));
+    vi.spyOn(icon, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6.5, 14, 14));
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(32, 6, 145, 15));
+    vi.spyOn(empty, "getBoundingClientRect").mockReturnValue(new DOMRect(177, 13, 0, 0));
+    // Wrapped at +20px below the 15px first row (< TAB_BAR_CONTROL_H = 27px).
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 26, 68, 27));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+
+    const trigger = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+      .find(button => button.getAttribute("aria-label") === "Show all 1 hidden details");
+    expect(trigger, "+1 trigger appears for a wrapped chip below a 15px row").toBeDefined();
+    expect(trigger!.textContent).toContain("+1");
+    expect(trigger!.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+
+    await act(async () => trigger!.click());
+    const dialog = host.querySelector<HTMLElement>('[role="dialog"][aria-label="Tab details"]');
+    expect(dialog).not.toBeNull();
+    const branchInDialog = Array.from(dialog!.querySelectorAll<HTMLButtonElement>("button"))
+      .find(button => button.textContent === "master");
+    expect(branchInDialog).toBeDefined();
+    await act(async () => branchInDialog!.click());
+    expect(openBranch).toHaveBeenCalledOnce();
+
+    // Mixed heights on the same first row (27px chip + vertically centered 15px status) must not overflow.
+    await act(async () => trigger!.click());
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 280, 27));
+    vi.spyOn(icon, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 68, 27));
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(86, 12, 120, 15));
+    vi.spyOn(branch, "getBoundingClientRect").mockReturnValue(new DOMRect(212, 6, 68, 27));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+    expect(host.querySelector('button[aria-haspopup="dialog"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("closes an open overflow panel when another window takes focus", async () => {
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: ResizeObserverCallback) { callbacks.push(callback); }
+    observe() {}
+    disconnect() {}
+  });
+  const host = document.createElement("div");
+  const otherWindow = document.createElement("div");
+  otherWindow.tabIndex = -1;
+  const nestedPopover = document.createElement("div");
+  nestedPopover.setAttribute("data-anchored-popover", "");
+  const nestedButton = document.createElement("button");
+  nestedButton.type = "button";
+  nestedPopover.append(nestedButton);
+  document.body.append(host, otherWindow, nestedPopover);
+  const root = createRoot(host);
+  const actions = { upsertToast: vi.fn() } as unknown as MultiplexerActionsContextType;
+  const shellTab = {
+    id: "tab-float-shell",
+    title: "qa shell",
+    tab_type: "Terminal",
+    purpose: "qa",
+    shell_command_state: { activity: "idle", last_exit_code: 0 },
+    backing: { kind: "pty" },
+  } as unknown as Tab;
+  const renderBar = (focused: boolean) => (
+    <MultiplexerActionsContext.Provider value={actions}>
+      <TabTopBar tabId={shellTab.id} shellTab={shellTab} cwd={null} showSwitch={false} isWatcherTab watcherLastStatus="ok" isActive isFocused={focused} />
+    </MultiplexerActionsContext.Provider>
+  );
+  try {
+    await act(async () => root.render(renderBar(true)));
+    const bar = host.querySelector<HTMLElement>('[data-testid="tab-top-bar"]')!;
+    const icon = host.querySelector<SVGSVGElement>('[role="img"]')!;
+    const status = host.querySelector<HTMLSpanElement>('[role="status"]')!;
+    const watcher = host.querySelector<HTMLElement>('[data-testid="watcher-status-badge"]')!;
+    const chips = icon.parentElement!;
+    vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 320, 39));
+    vi.spyOn(chips, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6, 180, 27));
+    vi.spyOn(icon, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 6.5, 14, 14));
+    vi.spyOn(status, "getBoundingClientRect").mockReturnValue(new DOMRect(32, 6, 145, 15));
+    vi.spyOn(watcher, "getBoundingClientRect").mockReturnValue(new DOMRect(12, 26, 68, 20));
+    await act(async () => callbacks[callbacks.length - 1]([], {} as ResizeObserver));
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Show all 1 hidden details"]')!;
+    expect(trigger).not.toBeNull();
+
+    // 1. Focus inside a nested popover keeps the overflow dialog open.
+    await act(async () => trigger.click());
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).not.toBeNull();
+    await act(async () => nestedButton.focus());
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).not.toBeNull();
+
+    // 2. Another floating/docked tab window taking focus (isFocused -> false) closes the panel while keeping +1.
+    await act(async () => root.render(renderBar(false)));
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Show all 1 hidden details"]')?.getAttribute("aria-expanded")).toBe("false");
+    // Returning focus to the tab must not reopen the dismissed panel.
+    await act(async () => root.render(renderBar(true)));
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).toBeNull();
+
+    // 3. Another in-app surface (e.g. a raised floating app) taking DOM focus closes the panel.
+    await act(async () => trigger.click());
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).not.toBeNull();
+    await act(async () => otherWindow.focus());
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).toBeNull();
+
+    // 4. Another OS window or iframe taking focus (window blur) closes the panel.
+    await act(async () => trigger.click());
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).not.toBeNull();
+    await act(async () => window.dispatchEvent(new FocusEvent("blur")));
+    expect(host.querySelector('[role="dialog"][aria-label="Tab details"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    otherWindow.remove();
+    nestedPopover.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+function Harness({ chat = true, locked = false, chatCapable = false, agentless = false, usageTabId }: { chat?: boolean; locked?: boolean; chatCapable?: boolean; agentless?: boolean; usageTabId?: string }) {
   const [toasts, setToasts] = useState<Notification[]>([]);
   const actions = {
     upsertToast: (toast: Omit<Notification, "timestamp" | "read">) => setToasts((current) => [
       ...current.filter((item) => item.id !== toast.id), { ...toast, timestamp: 1, read: false },
     ]),
   } as unknown as MultiplexerActionsContextType;
-  const tab = { id: "tab-a", title: "Tab A", locked, agent_type: "fixture", agent_session_id: "session-a",
+  const tab = { id: "tab-a", title: "Tab A", locked, agent_type: agentless ? undefined : "fixture", agent_session_id: "session-a",
     backing: chat ? { kind: "chat_backend", plugin_id: "fixture", session_id: "session-a" } : { kind: "pty" } } as Tab;
   const tabMenu: HeaderTabMenu = {
     tab,
@@ -332,8 +480,8 @@ it("shows header action failures in a retryable toast without an inline alert", 
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<Harness />));
-    const reconnect = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Reconnect");
+    await act(async () => root.render(<Harness agentless />));
+    const reconnect = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Restart");
     await act(async () => reconnect!.click());
     expect(host.querySelector('[data-testid="notification-toast"]')?.getAttribute("role")).toBe("status");
     expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -356,8 +504,8 @@ it("keeps reconnect in the tab menu and shortcut with no separate refresh button
       await act(async () => root.render(<Harness {...props} />));
       expect(host.querySelector('button[aria-label="Refresh chat"]')).toBeNull();
     }
-    await act(async () => root.render(<Harness />));
-    const menu = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Reconnect");
+    await act(async () => root.render(<Harness agentless />));
+    const menu = Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Restart");
     await act(async () => menu!.click());
     const pressed = shortcut();
     await act(async () => window.dispatchEvent(pressed));

@@ -8,6 +8,8 @@ import { collectCargoBuilds } from './cargo-build-gc.mjs';
 import { trimGatewayCaches } from './gateway-cache-gc.mjs';
 import { trimLaneTargets } from './lane-target-gc.mjs';
 import { collectCheckWorktrees } from './check-worktree-paths.mjs';
+import { rotateSccacheLog } from './sccache-log.mjs';
+import { trimQaResidue } from './qa-residue-gc.mjs';
 
 const DAY = 86400000;
 const markerName = '.codeterm-cache.json';
@@ -160,25 +162,77 @@ export function retain(gateway, checkout, { dryRun = false, automatic = false, n
   return reclaimed;
 }
 
+export function runRetentionSteps(steps, { log: emit = log } = {}) {
+  let reclaimed = 0;
+  const failures = [];
+  for (const { name, run } of steps) {
+    try {
+      const freed = run();
+      if (Number.isFinite(freed)) reclaimed += freed;
+    } catch (error) {
+      failures.push({ name, error });
+      emit(`step ${name} failed: ${error.message}; continuing remaining retention steps`);
+    }
+  }
+  return { reclaimed, failures };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     if (process.env.CT_CACHE_RETENTION_LOCK_HELD !== '1') throw new Error('use build.sh gc; cache retention mutex is required');
     const [operation, gateway, checkout, target, home = gateway] = process.argv.slice(2);
+    const dryRun = target === '--dry-run';
     if (operation === 'mark') mark(gateway, checkout, target, Date.now(), process.ppid, home);
     else if (operation === 'gc' || operation === 'auto') {
-      if (operation === 'gc') collectCheckWorktrees(checkout, gateway, { dryRun: target === '--dry-run', log });
-      let collected = 0;
-      if (process.env.CT_BUILD_GATEWAY_SCOPE !== 'fixture' && (operation === 'gc' || retentionDue(gateway, Date.now()))) {
-        try {
-          collected = collectCargoBuilds(checkout, { dryRun: target === '--dry-run', record: path.join(gateway, 'stable-build-dirs.json') });
-        } catch (error) {
-          if (operation === 'gc') throw error;
-          log(`orphan build collection refused: ${error.message}; build continues`);
-        }
+      const fixture = process.env.CT_BUILD_GATEWAY_SCOPE === 'fixture';
+      const due = operation === 'gc' || retentionDue(gateway, Date.now());
+      const steps = [];
+      if (operation === 'gc') {
+        steps.push({ name: 'check-worktrees', run: () => { collectCheckWorktrees(checkout, gateway, { dryRun, log }); return 0; } });
       }
-      const retained = retain(gateway, checkout, { automatic: operation === 'auto', dryRun: target === '--dry-run',
-        sweep: process.env.CT_BUILD_GATEWAY_SCOPE !== 'fixture', home });
-      log(`${target === '--dry-run' ? 'would free' : 'freed'} ${collected + retained} bytes across all caches`);
+      const cargoErrors = [];
+      if (!fixture && due) {
+        steps.push({
+          name: 'cargo-builds',
+          run: () => collectCargoBuilds(checkout, {
+            dryRun,
+            gateway,
+            errors: cargoErrors,
+            record: path.join(gateway, 'stable-build-dirs.json'),
+          }),
+        });
+      }
+      steps.push({
+        name: 'exceptional-and-lanes',
+        run: () => retain(gateway, checkout, { automatic: operation === 'auto', dryRun, sweep: !fixture, home }),
+      });
+      if (!fixture && due) {
+        steps.push({
+          name: 'sccache-log',
+          run: () => {
+            const logFile = process.env.SCCACHE_ERROR_LOG || path.join(gateway, 'sccache-server.log');
+            const outcome = rotateSccacheLog(logFile, {
+              dryRun,
+              gateway,
+              stopIfRunning: operation === 'gc' && process.env.CT_CACHE_INCREMENTAL_ALLOWED === '1',
+            });
+            return outcome.bytes ?? 0;
+          },
+        });
+        steps.push({
+          name: 'qa-residue',
+          run: () => trimQaResidue({ gateway, dryRun }),
+        });
+      }
+      const { reclaimed, failures } = runRetentionSteps(steps, { log });
+      for (const error of cargoErrors) failures.push({ name: 'cargo-builds', error });
+      log(`${dryRun ? 'would free' : 'freed'} ${reclaimed} bytes across all caches`);
+      if (failures.length) {
+        for (const { name, error } of failures) {
+          console.error(`[cache-policy] FAILED ${name}: ${error.message}`);
+        }
+        process.exitCode = 2;
+      }
     }
     else throw new Error('unknown cache retention operation');
   } catch (error) { console.error(`[cache-policy] ${error.message}`); process.exitCode = 2; }

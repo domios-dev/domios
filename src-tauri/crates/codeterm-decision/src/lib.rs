@@ -28,6 +28,13 @@ pub trait DecisionModel: Send + Sync {
     fn metadata(&self) -> DecisionMetadata {
         DecisionMetadata::default()
     }
+    /// Ensures any plugin-managed local inference runtime backing this model is
+    /// awake and ready before a direct HTTP request is sent, returning its live
+    /// endpoint URL, optional bearer token, and active model.
+    /// Returns `Ok(None)` when the adapter does not manage a wakeable runtime.
+    fn ensure_endpoint(&self, _deadline: Instant) -> Result<Option<DecisionEndpoint>, String> {
+        Ok(None)
+    }
     fn primitives(&self) -> DecisionPrimitives;
     fn models(&self) -> Vec<DecisionModelInfo> {
         Vec::new()
@@ -60,6 +67,13 @@ pub struct DecisionMetadata {
     pub help_url: Option<String>,
     pub server_address: Option<String>,
     pub settings_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DecisionEndpoint {
+    pub url: String,
+    pub bearer_token: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

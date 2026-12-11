@@ -1,7 +1,7 @@
 {
   "id": "codex",
-  "version": "1.14.86",
-  "minCodeterm": "1.23.3",
+  "version": "1.14.91",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -91,6 +91,20 @@
         "CODEX_THREAD_ID",
         "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"
       ],
+      "storeEnvironment": [
+        {
+          "variable": "CODEX_HOME",
+          "role": "data",
+          "defaultPath": "~/.codex",
+          "kind": "directory",
+          "required": true
+        },
+        {
+          "variable": "CODEX_SQLITE_HOME",
+          "role": "data",
+          "kind": "directory"
+        }
+      ],
       "requestMethods": {
         "initialize": [
           "initialize",
@@ -144,7 +158,8 @@
           "thread/fork",
           "thread/revert",
           "model/list",
-          "configRequirements/read"
+          "configRequirements/read",
+          "thread/sample"
         ],
         "backgroundProcesses": [
           "thread/backgroundTerminals/list",
@@ -616,13 +631,11 @@
   "modelCatalogue": {
     "authority": "authoritative",
     "liveDiscoveryRequired": true,
-    "configFiles": [
-      "~/.codex/models_cache.json"
-    ],
     "configFileEnvironments": [
       {
         "variable": "CODEX_HOME",
-        "subdir": "models_cache.json"
+        "subdir": "models_cache.json",
+        "fallbackFile": "~/.codex/models_cache.json"
       }
     ]
   },
@@ -652,7 +665,7 @@
   "installer": {
     "macos": "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
     "linux": "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-    "windows": "$s = Join-Path $env:TEMP 'codeterm-codex-install.ps1'; Invoke-WebRequest -Uri 'https://chatgpt.com/codex/install.ps1' -OutFile $s -UseBasicParsing; try { $env:CODEX_NON_INTERACTIVE = '1'; & $s } finally { Remove-Item $s -ErrorAction SilentlyContinue }"
+    "windows": "$s = Join-Path $env:TEMP 'codeterm-codex-install.ps1'; Invoke-WebRequest -Uri 'https://chatgpt.com/codex/install.ps1' -OutFile $s -UseBasicParsing; try { $env:CODEX_NON_INTERACTIVE = '1'; & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $s } finally { Remove-Item $s -ErrorAction SilentlyContinue }"
   },
   "cliInstallDirs": {
     "windows": [

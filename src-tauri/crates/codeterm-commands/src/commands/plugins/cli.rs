@@ -12,12 +12,37 @@ use codeterm_plugins::{PluginAction, PluginChannelAction, PluginCtx};
 /// Still synchronous and blocking (filesystem + `git` for channel clones) — every
 /// caller invokes it from inside `spawn_blocking`, so it stays off the async
 /// runtime exactly as the subprocess did.
-pub(super) fn run_plugin_cli(args: &[impl AsRef<str>]) -> Result<Value, String> {
-    run_with_lifecycle(
-        args,
-        plugin_ctx(),
-        std::sync::Arc::new(DaemonInstallLifecycle),
-    )
+pub(super) fn run_plugin_cli_in(
+    args: &[impl AsRef<str>],
+    data_root: &std::path::Path,
+) -> Result<Value, String> {
+    let parts: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
+    let action = parse_plugin_args(&parts)?;
+    run_plugin_action_in(action, data_root)
+}
+
+pub(super) fn same_data_root(left: &std::path::Path, right: &std::path::Path) -> bool {
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => left == right,
+    }
+}
+
+pub(super) fn run_plugin_action_in(
+    action: PluginAction,
+    data_root: &std::path::Path,
+) -> Result<Value, String> {
+    let ctx = PluginCtx {
+        data_root: data_root.to_path_buf(),
+        version: codeterm_build_info::installed_version().map(str::to_string),
+    };
+    let use_live_watcher = codeterm_plugin::js_runtime::hot_reload::has_watcher()
+        && same_data_root(data_root, &codeterm_service_core::paths::data_dir());
+    if use_live_watcher {
+        run_action_with_lifecycle(action, ctx, std::sync::Arc::new(DaemonInstallLifecycle))
+    } else {
+        codeterm_plugins::run(ctx, action)
+    }
 }
 
 pub(super) fn plugin_ctx() -> PluginCtx {
@@ -27,13 +52,11 @@ pub(super) fn plugin_ctx() -> PluginCtx {
     }
 }
 
-pub(super) fn run_with_lifecycle(
-    args: &[impl AsRef<str>],
+pub(super) fn run_action_with_lifecycle(
+    action: PluginAction,
     ctx: PluginCtx,
     lifecycle: std::sync::Arc<dyn codeterm_plugins::InstallLifecycle>,
 ) -> Result<Value, String> {
-    let parts: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
-    let action = parse_plugin_args(&parts)?;
     codeterm_plugins::with_install_lifecycle(lifecycle, || codeterm_plugins::run(ctx, action))
 }
 
@@ -52,15 +75,27 @@ impl codeterm_plugins::InstallLifecycle for DaemonInstallLifecycle {
     }
 }
 
-pub(super) fn with_install_lifecycle<T>(operation: impl FnOnce() -> T) -> T {
-    codeterm_plugins::with_install_lifecycle(std::sync::Arc::new(DaemonInstallLifecycle), operation)
+pub(super) fn with_install_lifecycle_in<T>(
+    data_root: &std::path::Path,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let use_live_watcher = codeterm_plugin::js_runtime::hot_reload::has_watcher()
+        && same_data_root(data_root, &codeterm_service_core::paths::data_dir());
+    if use_live_watcher {
+        codeterm_plugins::with_install_lifecycle(
+            std::sync::Arc::new(DaemonInstallLifecycle),
+            operation,
+        )
+    } else {
+        operation()
+    }
 }
 
-/// Map the daemon's `["plugin", <verb>, …, "--json"]` argument vector to a typed
-/// [`PluginAction`]. The daemon emits a closed vocabulary (list / install /
-/// update / update-system / remove / channel …), built by
-/// `action::plugin_action_args` and the snapshot rebuild — anything else is a
-/// caller bug, not user input, so an unknown verb is an error.
+/// Map internal `["plugin", <verb>, …, "--json"]` command vectors (used by the
+/// snapshot rebuild and parser tests) to a typed [`PluginAction`]. Web/Tauri
+/// manager actions bypass this parser and build [`PluginAction`] directly via
+/// `action::plugin_manager_to_plugin_action`. Anything outside this closed
+/// vocabulary is a caller bug, not user input, so an unknown verb is an error.
 fn parse_plugin_args(parts: &[&str]) -> Result<PluginAction, String> {
     let mut tokens: Vec<&str> = parts.iter().copied().filter(|p| *p != "--json").collect();
     if tokens.first() == Some(&"plugin") {
@@ -162,9 +197,8 @@ fn has_flag(rest: &[&str], flag: &str) -> bool {
     rest.contains(&flag)
 }
 
-pub(super) fn read_audit_events(limit: usize) -> Vec<Value> {
-    let path =
-        codeterm_service_core::plugin::audit::log_path(&codeterm_service_core::paths::data_dir());
+pub(super) fn read_audit_events_in(data_root: &std::path::Path, limit: usize) -> Vec<Value> {
+    let path = codeterm_service_core::plugin::audit::log_path(data_root);
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };

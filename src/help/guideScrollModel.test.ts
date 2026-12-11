@@ -15,12 +15,12 @@ describe("activeGuideSection", () => {
   it("keeps a long section selected while reading its body", () => {
     expect(at(800)).toBe("overview");
   });
-  it("switches at the heading's scroll margin", () => {
-    expect(at(1123)).toBe("overview");
-    expect(at(1124)).toBe("workspaces");
+  it("switches when the next heading reaches the reading line", () => {
+    expect(at(939)).toBe("overview");
+    expect(at(940)).toBe("workspaces");
   });
-  it("keeps the preceding section in the gap between sections", () => {
-    expect(at(1110)).toBe("overview");
+  it("selects the visible section when the previous one has scrolled out", () => {
+    expect(at(1110)).toBe("workspaces");
   });
   it("follows both forward and backward scrolling across three sections", () => {
     expect([100, 1140, 2180, 1140, 100].map((top) => at(top)))
@@ -29,9 +29,9 @@ describe("activeGuideSection", () => {
   it("selects a short final section when the scrollport reaches the end", () => {
     expect(at(1700, 600, true)).toBe("agents");
   });
-  it("uses the same heading rule for desktop and iPad viewport heights", () => {
-    expect(at(1124, 600)).toBe("workspaces");
-    expect(at(1124, 1000)).toBe("workspaces");
+  it("keeps a short section selected when it is aligned at the top", () => {
+    expect(activeGuideSection(sections, { top: 84, bottom: 4184, atEnd: false })).toBe("overview");
+    expect(at(1124, 3400)).toBe("workspaces");
   });
   it("selects the first visible section before a heading reaches the reading line", () => {
     expect(at(50)).toBe("overview");

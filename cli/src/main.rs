@@ -160,7 +160,8 @@ fn restricted_cli_scope(
 mod restricted_cli_tests;
 
 fn main_impl() {
-    let args: Vec<String> = normalize_agent_spawn_label_args(std::env::args().collect());
+    let args: Vec<String> =
+        normalize_agent_spawn_label_args(normalize_app_run_args(std::env::args().collect()));
     if matches!(
         args.as_slice(),
         [_, command, flag]
@@ -169,7 +170,12 @@ fn main_impl() {
         print!("{}", cmd::docs::render_help());
         return;
     }
-    cmd::error_contract::set_json_mode(args.iter().skip(1).any(|arg| arg == "--json"));
+    cmd::error_contract::set_json_mode(
+        args.iter()
+            .skip(1)
+            .take_while(|arg| arg.as_str() != "--")
+            .any(|arg| arg == "--json"),
+    );
     let mut cli = Cli::try_parse_from(&args).unwrap_or_else(|e| {
         if e.use_stderr() && cmd::error_contract::json_mode() {
             cmd::print::fail_with(e.exit_code(), &cmd::print::CliError::usage(&e));
@@ -185,6 +191,11 @@ fn main_impl() {
     cmd::error_contract::set_json_mode(cli.json);
     cmd::output::set_verbose(cli.verbose);
     cmd::output::configure(&args);
+    if let Commands::Plugin { action } = &mut cli.command {
+        if let Err(error) = action.lift_mesh_target(&mut cli.mesh) {
+            cmd::print::fail(2, error);
+        }
+    }
     if cli.mesh.is_some()
         && matches!(
             &cli.command,
@@ -213,7 +224,10 @@ fn main_impl() {
         plugin_bundle::install();
     }
 
-    if let Commands::App { action } = &cli.command {
+    if let Commands::App {
+        action: action @ args::app::AppAction::Quit { .. },
+    } = &cli.command
+    {
         cmd::app::handle(action, cli.json, cli.mesh.is_some());
     }
     if let Commands::Tab { action } = &mut cli.command {
@@ -372,7 +386,10 @@ fn main_impl() {
     }
 
     let result = match cli.command {
-        Commands::App { .. } => unreachable!(),
+        Commands::App { action } => {
+            cmd::app_workspace::handle(client, cli.json, action);
+            return;
+        }
         Commands::Trace { .. } => unreachable!(),
         Commands::Identify => cmd::identify::handle(&mut client, cli.json, resolved_socket),
         Commands::Diagnostics {
@@ -380,7 +397,9 @@ fn main_impl() {
         } => client.call("diagnostics.memory", None),
 
         Commands::Capabilities => {
-            let result = client.call("system.capabilities", None);
+            let params = nonempty_env("CODETERM_TAB_ID")
+                .map(|caller_tab_id| serde_json::json!({ "caller_tab_id": caller_tab_id }));
+            let result = client.call("system.capabilities", params);
             if cli.json {
                 result
             } else {
@@ -646,7 +665,7 @@ fn main_impl() {
         }
 
         Commands::Canvas { action } => {
-            cmd::task::handle_canvas(&mut client, cli.json, action);
+            cmd::canvas::handle(client, cli.json, action, &args);
             return;
         }
 
@@ -907,8 +926,74 @@ pub(crate) fn nonempty_env(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn normalize_agent_spawn_label_args(args: Vec<String>) -> Vec<String> {
-    let Some(spawn_idx) = args
+pub(crate) fn normalize_app_run_args(args: Vec<String>) -> Vec<String> {
+    let mut i = 1usize;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return args;
+        }
+        if arg == "--json" || arg == "--verbose" {
+            i += 1;
+        } else if arg == "--mesh" {
+            i += 2;
+        } else if arg.starts_with("--mesh=") {
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    if i + 1 >= args.len() || args[i] != "app" || args[i + 1] != "run" {
+        return args;
+    }
+    let mut cursor = i + 2;
+    let mut slug_seen = false;
+    while cursor < args.len() {
+        let token = args[cursor].as_str();
+        if token == "--" {
+            return args;
+        }
+        if !slug_seen && (token == "--help" || token == "-h") {
+            return args;
+        }
+        if token == "--instance" {
+            if cursor + 1 < args.len() {
+                cursor += 2;
+            } else {
+                return args;
+            }
+            continue;
+        }
+        if token.starts_with("--instance=") {
+            cursor += 1;
+            continue;
+        }
+        if !slug_seen {
+            if token.starts_with('-') {
+                return args;
+            }
+            slug_seen = true;
+            cursor += 1;
+            continue;
+        }
+        break;
+    }
+    if !slug_seen || cursor >= args.len() {
+        return args;
+    }
+    let mut out = Vec::with_capacity(args.len() + 1);
+    out.extend_from_slice(&args[..cursor]);
+    out.push("--".to_string());
+    out.extend_from_slice(&args[cursor..]);
+    out
+}
+
+pub(crate) fn normalize_agent_spawn_label_args(args: Vec<String>) -> Vec<String> {
+    let end_of_flags = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let Some(spawn_idx) = args[..end_of_flags]
         .windows(2)
         .position(|pair| pair[0] == "agent" && pair[1] == "spawn")
     else {
@@ -920,7 +1005,7 @@ fn normalize_agent_spawn_label_args(args: Vec<String>) -> Vec<String> {
     let mut i = spawn_idx + 2;
     while i < args.len() {
         let arg = &args[i];
-        if arg == "--args" || arg.starts_with("--args=") {
+        if arg == "--" || arg == "--args" || arg.starts_with("--args=") {
             out.extend_from_slice(&args[i..]);
             break;
         } else if arg == "--title" || arg == "--description" {

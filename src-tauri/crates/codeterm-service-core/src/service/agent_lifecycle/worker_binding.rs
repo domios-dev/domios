@@ -636,7 +636,7 @@ impl ServiceContext {
         };
         let Some((plan_id, task_id, attempt_id)) = current else {
             return Err(
-                "provider_switch_binding_refused: current task attempt cannot be carried".into(),
+                "provider_switch_binding_refused: no unique open task attempt matches this session and binding nonce".into(),
             );
         };
         if tab.agent_session_id.is_none()

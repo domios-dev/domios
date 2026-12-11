@@ -8,7 +8,9 @@ mod replace_guard;
 fn fresh() -> (Connection, PathBuf) {
     let conn = Connection::open_in_memory().unwrap();
     init_schema(&conn).unwrap();
-    let tmp = std::env::temp_dir().join(format!("memstore-{}", ulid::Ulid::new()));
+    let tmp = codeterm_paths::remove_at_exit(
+        std::env::temp_dir().join(format!("memstore-{}", ulid::Ulid::new())),
+    );
     std::fs::create_dir_all(&tmp).unwrap();
     (conn, tmp)
 }

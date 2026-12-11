@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::lock_hold::TimedMutex;
 
+pub(crate) mod in_flight;
 mod probe;
 
 use super::ServiceContext;
@@ -902,7 +903,13 @@ impl ServiceContext {
         });
         let svc = self.clone();
         let tab_id = tab_id.to_string();
+        let live = self
+            .extensions
+            .get_or_init(in_flight::LaunchDetections::default)
+            .enter();
         crate::async_runtime::spawn(async move {
+            // Declared first so it is released after every write below.
+            let _live = live;
             let probe_svc = svc.clone();
             let probe_tab = tab_id.clone();
             let Ok(detected) =

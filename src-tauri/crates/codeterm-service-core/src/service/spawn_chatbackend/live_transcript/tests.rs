@@ -170,6 +170,7 @@ fn attach(store: &TranscriptStore, epoch: &ConciergeEpoch, cwd: &str) -> Transcr
                 cwd: cwd.into(),
                 transport: ContextEpochTransport::ChatBackend,
                 boundary: ContextEpochBoundary::ContextReset,
+                visit: None,
             },
         )
         .unwrap();
@@ -268,9 +269,9 @@ fn dismount_preserves_the_fence_and_logical_cursor_until_archive() {
 
 #[test]
 fn unresolved_archive_refuses_a_replacement_binding() {
+    let root = tempfile::tempdir().unwrap();
     let (mux, owner) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    let root = tempfile::tempdir().unwrap();
     let store = TranscriptStore::open(root.path(), &owner, DEFAULT_RAW_BUDGET_BYTES).unwrap();
     let old = epoch("departed".into());
     let binding = attach(&store, &old, "unavailable");
@@ -350,6 +351,7 @@ fn workspace_selection_and_close_fallback_skip_the_attached_router() {
 
 #[test]
 fn router_requires_a_single_use_send_id_and_exact_runtime_epoch() {
+    let root = tempfile::tempdir().unwrap();
     let (mut mux, owner) = MultiplexerState::new();
     let workspace = mux.find_workspace_for_tab(&owner).unwrap();
     let router = mux.create_tab(&workspace).unwrap();
@@ -357,7 +359,6 @@ fn router_requires_a_single_use_send_id_and_exact_runtime_epoch() {
     let tab = mux.get_tab_mut(&router).unwrap();
     mark_router(tab, &owner, &epoch);
     let fixture = ServiceFixture::new(mux);
-    let root = tempfile::tempdir().unwrap();
     let store = TranscriptStore::open(root.path(), &owner, DEFAULT_RAW_BUDGET_BYTES).unwrap();
     let binding = attach(&store, &epoch, "work");
     assert!(fixture

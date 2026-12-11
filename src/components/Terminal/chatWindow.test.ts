@@ -7,7 +7,7 @@ import {
   slideChatWindowOlder,
   timelineItemKey,
   chatMessageAnchor,
-  chatReadingWindowAnchor,
+  resolveChatWindowAnchors,
   chatWindowAnchorIdentity,
 } from "./chatWindow";
 
@@ -107,13 +107,73 @@ console.log("chat window checks passed");
 
 {
   const committed = items(220);
-  const boundary = chatWindowAnchorIdentity(committed, "m-219");
+  const startIdentity = chatWindowAnchorIdentity(committed, "m-120");
+  const staleEnd = chatWindowAnchorIdentity(committed, "m-219");
   const arrival = [...committed, ...items(2, 220)];
-  const reading = chatReadingWindowAnchor(arrival, null, false, boundary);
-  assert(reading === "m-219", "a detached reader with no published anchor retains the previously committed tail");
-  const projection = chatWindowProjection(arrival, reading);
-  assert(projection.newerCount === 2, "the delayed arrival and reply stay newer than the detached reading boundary");
-  assert(timelineItemKey(projection.items[projection.items.length - 1]) === "m-219", "an arrival cannot move the detached reading window");
-  assert(chatReadingWindowAnchor(arrival, null, true, boundary) === null, "a pinned hydration never inherits a reading boundary");
-  assert(chatWindowProjection(arrival, chatReadingWindowAnchor(arrival, null, true, boundary)).newerCount === 0, "a pinned view follows arrivals");
+  const detached = resolveChatWindowAnchors({
+    items: arrival,
+    anchorKey: null,
+    followTail: false,
+    startIdentity,
+    endIdentity: null,
+  });
+  assert(detached.endAnchorKey === null, "a detached tail-reaching reader never freezes the bottom edge");
+  assert(detached.startAnchorKey === "m-120", "a detached reader keeps its top row pinned across arrivals");
+  const detachedProjection = chatWindowProjection(arrival, detached.endAnchorKey, 100, detached.startAnchorKey);
+  assert(detachedProjection.newerCount === 0, "delayed arrivals render immediately without waiting for jump-to-latest");
+  assert(timelineItemKey(detachedProjection.items[0]) === "m-120", "arrivals do not evict the top of a detached reading window");
+  assert(timelineItemKey(detachedProjection.items[detachedProjection.items.length - 1]) === "m-221", "arrivals append to the detached list");
+
+  const pinnedWithStale = resolveChatWindowAnchors({
+    items: arrival,
+    anchorKey: "m-219",
+    followTail: true,
+    startIdentity,
+    endIdentity: staleEnd,
+  });
+  assert(pinnedWithStale.endAnchorKey === null && pinnedWithStale.startAnchorKey === null, "a pinned view ignores any stale reading anchor");
+  assert(chatWindowProjection(arrival, pinnedWithStale.endAnchorKey, 100, pinnedWithStale.startAnchorKey).newerCount === 0, "a pinned view follows arrivals");
+}
+
+// --- absorbed failure rows keep detached window anchors pinned to the collapsed card ---
+{
+  const beforeCollapse: TimelineItem[] = [
+    ...items(250),
+    { kind: "message", message: { id: "fail-1", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
+    ...items(40, 300),
+  ];
+  const anchorIdentity = chatWindowAnchorIdentity(beforeCollapse, "fail-1");
+  assert(anchorIdentity?.sourceId === "fail-1", "initial failure row anchors by its own id");
+
+  const afterCollapse: TimelineItem[] = [
+    ...items(250),
+    {
+      kind: "message",
+      message: {
+        id: "fail-2",
+        type: "system",
+        systemSubtype: "turn_stop_reason",
+        content: "connection refused",
+        repeatCount: 2,
+        collapsedSourceIds: ["fail-1", "fail-2"],
+      },
+    },
+    ...items(40, 300),
+  ];
+  const resolved = resolveChatWindowAnchors({
+    items: afterCollapse,
+    anchorKey: "fail-1",
+    followTail: false,
+    startIdentity: null,
+    endIdentity: anchorIdentity,
+  });
+  assert(resolved.endAnchorKey === "fail-2", "absorbed failure row resolves to its collapsed card instead of pulling to the tail");
+  const resolvedStart = resolveChatWindowAnchors({
+    items: afterCollapse,
+    anchorKey: null,
+    followTail: false,
+    startIdentity: anchorIdentity,
+    endIdentity: null,
+  });
+  assert(resolvedStart.startAnchorKey === "fail-2", "detached start anchor also resolves through collapsedSourceIds");
 }

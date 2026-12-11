@@ -92,8 +92,13 @@ async function main() {
       assert.equal(Boolean(stop && !stop.disabled), canStop, "Stop follows activity, including non-stoppable launch");
       if (tab.backing?.kind === "chat_backend") {
         const footer = host.querySelector('[data-testid="agent-state"]');
-        assert.match(footer?.textContent ?? "", active ? /Elapsed \d/ : /Last turn 5s/,
-          "runtime footer shows elapsed time while working and the completed duration while idle");
+        if (active) {
+          assert.equal(footer?.getAttribute("aria-label"), "Agent working", "working composer has a stable accessible status");
+          assert.doesNotMatch(footer?.textContent ?? "", /Elapsed \d/, "working composer keeps changing timing out of its visible label");
+          assert.match(footer?.getAttribute("title") ?? "", /Elapsed \d/, "hover retains active timing");
+        } else {
+          assert.match(footer?.textContent ?? "", /Last turn 5s/, "idle composer retains the completed duration");
+        }
       }
       if (canStop && stopped === 0) await act(async () => stop!.click());
     }

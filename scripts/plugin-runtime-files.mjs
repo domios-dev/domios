@@ -1,10 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
 
+function explicitlyIncluded(relative, segment, rules) {
+  const parts = relative.split("/");
+  return parts.every((part, index) => {
+    if (part !== segment) return true;
+    const prefix = `${parts.slice(0, index + 1).join("/")}/`;
+    return rules.some(rule => rule.startsWith(prefix) && (relative === rule || (rule.endsWith("/") && relative.startsWith(rule))));
+  });
+}
+
 export function runtimeFileAllowed(relative, rules) {
-  if (relative.split("/").some(part => part.startsWith(".") ||
-      ["src", "tests", "fixtures", "node_modules", "target"].includes(part)) ||
-      relative.includes(".test.") || /\.(ts|tsx|map)$/.test(relative)) return false;
+  if (relative.split("/").some(part => part.startsWith(".") || ["tests", "fixtures", "target"].includes(part)) ||
+      !explicitlyIncluded(relative, "src", rules) || !explicitlyIncluded(relative, "node_modules", rules) ||
+      relative.includes(".test.") || /\.map$/.test(relative) ||
+      (/\.(ts|tsx)$/.test(relative) && !(relative.startsWith("app/assets/") && rules.includes(relative)))) return false;
   return rules.some(rule => relative === rule || (rule.endsWith("/") && relative.startsWith(rule)));
 }
 
@@ -15,7 +25,8 @@ export function runtimeFiles(directory) {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const relative = `${prefix}${entry.name}`;
       if (entry.isSymbolicLink()) throw new Error(`symlink in plugin: ${relative}`);
-      if (entry.isDirectory() && !entry.name.startsWith(".") && !["node_modules", "target"].includes(entry.name)) walk(path.join(current, entry.name), `${relative}/`);
+      if (entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "target" &&
+          (entry.name !== "node_modules" || rules.some(rule => rule.startsWith(`${relative}/`)))) walk(path.join(current, entry.name), `${relative}/`);
       else if (entry.isFile() && runtimeFileAllowed(relative, rules)) files.push(relative);
     }
   }

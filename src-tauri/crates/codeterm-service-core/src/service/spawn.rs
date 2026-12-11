@@ -2,7 +2,7 @@ use crate::service::MuxEmitCause;
 
 use serde::{Deserialize, Serialize};
 
-use super::orchestrator::launch_agent_in_background_with_env;
+use super::orchestrator::launch_agent_in_background_with_cron;
 use super::ServiceContext;
 use crate::agent::registry::AgentRegistry;
 
@@ -46,11 +46,12 @@ use spawn_hidden_delivery::hidden_launch_args;
 mod spawn_identity;
 #[path = "spawn_reasoning_effort.rs"]
 mod spawn_reasoning_effort;
+pub use spawn_identity::inherit_remote_origin_agent_spawn;
 #[cfg(test)]
 pub(crate) use spawn_identity::task_spawn_handle;
 pub(crate) use spawn_identity::{
-    now_unix_secs, params_caller_tab_id, roleless_spawner, spawn_caller_tab_id,
-    stamp_launch_authority, task_binding_from_spawn,
+    inherit_remote_origin_from_callers, now_unix_secs, params_caller_tab_id, roleless_spawner,
+    spawn_caller_tab_id, spec_caller_tab_id, stamp_launch_authority, task_binding_from_spawn,
 };
 pub use spawn_reasoning_effort::validate_agent_reasoning_effort;
 
@@ -223,6 +224,7 @@ impl ServiceContext {
         emit_state_change: bool,
     ) -> Result<TabHandle, String> {
         if !matches!(&spec.command, TabCommand::Shell) {
+            self.validate_spawn_tab_workspace(&spec)?;
             self.validate_request_cwd(
                 spec.workspace_id.as_deref(),
                 spec.parent_tab_id
@@ -325,35 +327,29 @@ impl ServiceContext {
             self.notify_model_fallback(notice);
         }
 
-        let (ws_id, ws_cwd, ws_provisioned_cwd) = {
-            let mux = self.mux.read();
-            let id = resolve_spawn_workspace_id(
-                spec.workspace_id.clone(),
-                spec.parent_tab_id.as_deref(),
-                spawn_caller_tab_id(&agent, &spec),
-                |pid| mux.find_workspace_for_tab(pid),
-                mux.get_active_workspace().map(|w| w.id.clone()),
-                mux.list_workspaces().first().map(|w| w.id.clone()),
-            )?;
-            let workspace = mux.get_workspace(&id);
-            let cwd = workspace.and_then(|ws| ws.cwd.clone());
-            let provisioned_cwd = workspace.and_then(|ws| ws.provisioned_cwd.clone());
-            (id, cwd, provisioned_cwd)
-        };
+        let resolved_ws = self.resolve_guarded_agent_workspace_for_spec(&spec)?;
+        let (ws_id, ws_cwd, ws_provisioned_cwd) =
+            (resolved_ws.id, resolved_ws.cwd, resolved_ws.provisioned_cwd);
 
         // Authorized before the tab exists: a non-member caller must never leave
         // an orphan agent behind.
-        let team_attachment = super::team_membership::resolve_spawn_attachment(
+        let team_resolution = super::team_membership::resolve_agent_team_attachment(
             &self.mux.read(),
             spec.team_id.as_deref(),
             spec.creator_tab_id.as_deref(),
             &ws_id,
+            spec.detach_from_team,
+            agent.role.is_some(),
         )?;
+        let team_attachment = team_resolution.attachment;
 
         let (resolved_cwd, cwd_warning) = Self::resolve_agent_cwd(&spec.cwd, &ws_cwd);
         let warning = merge_spawn_warnings(
-            merge_spawn_warnings(cwd_warning, cli_warning),
-            model_resolution.warning.clone(),
+            merge_spawn_warnings(
+                merge_spawn_warnings(cwd_warning, cli_warning),
+                model_resolution.warning.clone(),
+            ),
+            team_resolution.warning,
         );
 
         let default_chat_view = should_default_agent_tab_to_chat(
@@ -364,6 +360,7 @@ impl ServiceContext {
         );
         let tab_created_by_spawn = agent.existing_tab_id.is_none();
 
+        let cron_launch = self.claim_cron_allocation_from_spec(&spec)?;
         let gate = self.limit_gate();
         let tab_id = {
             let mut mux = self.mux.write();
@@ -398,6 +395,15 @@ impl ServiceContext {
                 tab.audience = spec.audience;
             }
             spec.apply_pty_agent_identity(&mut mux, &result, agent.agent_name.as_deref());
+            inherit_remote_origin_from_callers(
+                &mut mux,
+                &result,
+                &[
+                    agent.spawned_by_tab_id.as_deref(),
+                    spec.creator_tab_id.as_deref(),
+                    spec.parent_tab_id.as_deref(),
+                ],
+            );
             if let Some(ref rtid) = agent.report_target_tab_id {
                 if let Some(tab) = mux.get_tab_mut(&result) {
                     tab.report_target_tab_id = Some(rtid.clone());
@@ -498,7 +504,7 @@ impl ServiceContext {
             if let Some(ref parent) = spawner {
                 let mut mux = self.mux.write();
                 if let Some(tab) = mux.get_tab_mut(&tab_id) {
-                    if tab.parent_tab_id.is_none() {
+                    if tab.parent_tab_id.is_none() && tab.report_target_tab_id.is_none() {
                         tab.parent_tab_id = Some(parent.clone());
                     }
                 }
@@ -526,7 +532,12 @@ impl ServiceContext {
         if let Some(attachment) = &team_attachment {
             let applied = {
                 let mut mux = self.mux.write();
-                super::team_membership::apply_team_attachment(&mut mux, attachment, &tab_id)
+                super::team_membership::apply_agent_team_attachment(
+                    &mut mux,
+                    attachment,
+                    &tab_id,
+                    spec.parent_tab_id.as_deref(),
+                )
             };
             if let Err(error) = applied {
                 if tab_created_by_spawn {
@@ -542,11 +553,13 @@ impl ServiceContext {
         if let Some(binding) = task_binding_from_spawn(&agent) {
             let _ = self.mux.write().set_task_binding_once(&tab_id, binding);
         }
-        if let Err(error) = self.ensure_agent_pad(&tab_id) {
-            if tab_created_by_spawn {
-                self.rollback_provisional_tab(&ws_id, &tab_id);
+        if cron_launch.is_none() {
+            if let Err(error) = self.ensure_agent_pad(&tab_id) {
+                if tab_created_by_spawn {
+                    self.rollback_provisional_tab(&ws_id, &tab_id);
+                }
+                return Err(error);
             }
-            return Err(error);
         }
         if let Some(tab) = self.mux.write().get_tab_mut(&tab_id) {
             persist_model_launch_identity(tab, agent.planned_model.as_deref(), &model_resolution);
@@ -690,7 +703,7 @@ impl ServiceContext {
             false,
             spawn_input.confirmed_first_turn.as_deref(),
         );
-        launch_agent_in_background_with_env(
+        launch_agent_in_background_with_cron(
             self.clone(),
             tab_id.clone(),
             launch_cmd,
@@ -703,8 +716,8 @@ impl ServiceContext {
             agent.extra_env.clone(),
             task_identity,
             ready_tx,
-            None,
-        );
+            cron_launch,
+        )?;
 
         self.record_kpi_tab_created(&tab_id, crate::agent::kpi_ledger::TabCreatedKind::Agent);
         let budget_notice = self.workspace_tab_budget_notice(&ws_id);
@@ -830,6 +843,15 @@ impl ServiceContext {
             let mut mux = self.mux.write();
             let result = create_cleared_agent_tab(&mut mux, &ws_id, &clearance, &gate)?;
             spec.apply_pty_agent_identity(&mut mux, &result, agent.agent_name.as_deref());
+            inherit_remote_origin_from_callers(
+                &mut mux,
+                &result,
+                &[
+                    agent.spawned_by_tab_id.as_deref(),
+                    spec.creator_tab_id.as_deref(),
+                    spec.parent_tab_id.as_deref(),
+                ],
+            );
             if let Some(tab) = mux.get_tab_mut(&result) {
                 tab.restorable_launch.account_id = agent.account_id.clone();
                 tab.restorable_launch.account_namespace = agent.account_namespace.clone();

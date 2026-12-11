@@ -1,5 +1,4 @@
 import { muxMockFetch } from "../../lib/muxMockFetch.testdata";
-import { ComposerIssuesProvider } from "./ComposerIssuesContext";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import { beforeEach as beforeDaemonCase } from "vitest";
 import { configureDaemonFixture } from "../../test/daemonTransport.testdata";
@@ -88,12 +87,12 @@ it.each(["success", "HEIC", "pending", "HTTP 503", "NotReadableError", "HTTP 400
     const sends = useChatSends("picker");
     return <DraftStorageFixture><MuxStateStoreContext.Provider value={store}><LocalArtifactScope tabId="picker">
       {bubble && <div role="region" aria-label="Sent message"><MessageBubble message={{ id: "sent", type: "user", content: bubble }} userFooter={<><ChatDeliveryState state="sending" /><DroppedUploadNotice tabId="picker" id="sent" names={sends.find(send => send.id === "sent")?.droppedUploads} /></>} /></div>}
-      <ComposerIssuesProvider><AgentRuntimeBanner state={null} onRetry={() => {}} /><ChatComposer tabId="picker" tabProvider={null} pendingPrompt={null}
+      <><AgentRuntimeBanner state={null} onRetry={() => {}} /><ChatComposer tabId="picker" tabProvider={null} pendingPrompt={null}
         attachments={attachments} addAttachments={(paths) => setAttachments((current) => [...current, ...paths])}
         removeAttachment={(path) => setAttachments((current) => current.filter((item) => item !== path))}
         clearAttachments={() => setAttachments([])} handlePasteEvent={() => {}} onWillSendMessage={() => {}}
         addOptimistic={(content) => { addChatSend("picker", { id: "sent", content, sentAtMs: Date.now() }); setBubble(content); return "sent"; }} updateOptimistic={(_id, content) => setBubble(content)}
-        observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} /></ComposerIssuesProvider>
+        observeChatSendStatus={() => {}} showComposerError={(error) => { throw new Error(error); }} /></>
     </LocalArtifactScope></MuxStateStoreContext.Provider></DraftStorageFixture>;
   }
   try {

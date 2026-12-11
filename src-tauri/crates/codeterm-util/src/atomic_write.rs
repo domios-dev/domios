@@ -20,6 +20,55 @@ pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> {
     write_with_policy(path, contents.as_ref(), false)
 }
 
+/// A synced same-directory replacement whose publication is a single rename.
+pub struct PreparedAtomicWrite {
+    target: PathBuf,
+    temporary: Option<PathBuf>,
+}
+
+impl PreparedAtomicWrite {
+    pub fn prepare(path: &Path, contents: &[u8]) -> io::Result<Self> {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = unique_tmp_path(path);
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        let prepared = Self {
+            target: path.to_path_buf(),
+            temporary: Some(tmp.clone()),
+        };
+        let result = (|| {
+            crate::private_file::preserve_permissions(path, &tmp)?;
+            file.write_all(contents)?;
+            file.sync_all()
+        })();
+        drop(file);
+        result?;
+        Ok(prepared)
+    }
+
+    pub fn publish(&mut self) -> io::Result<()> {
+        let tmp = self
+            .temporary
+            .as_ref()
+            .ok_or_else(|| io::Error::other("replacement already published"))?;
+        fs::rename(tmp, &self.target)?;
+        self.temporary = None;
+        Ok(())
+    }
+}
+
+impl Drop for PreparedAtomicWrite {
+    fn drop(&mut self) {
+        if let Some(tmp) = self.temporary.take() {
+            let _ = fs::remove_file(tmp);
+        }
+    }
+}
+
 pub(crate) fn write_private_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     write_with_policy(path, contents, true)
 }

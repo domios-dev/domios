@@ -163,6 +163,8 @@ Use the bounded graph commands and their dry runs; do not issue raw SQL.
 
 `domios mem graph hubs --threshold 20 --limit 5 --sample 0` is local/read-only. It returns highest-degree active hubs, total_hubs before limiting, excluded dreams anchor project_dreams, and existing_anchors. Per-hub fields include id/degree/rel_dist/popular_source/sub_anchors/outbound_only/unclustered/clusters/neighbors.
 
+For bounded output, add `--page 0` and follow `result.next_page` until null with the same query. Each page contains JSON Pointer path/value records, including empty arrays and objects; array indices preserve order. Pages reconstruct the entire report, including all anchors and cluster members. Compare `fingerprint` and `total_pages` across pages and restart if they change; read all pages before mutating the graph. A field too large for a page is refused, never silently dropped.
+
 Clusters split inbound neighbors by area, title keyword and kind, never repeat the hub's name, and reuse existing topic_/role_ sub-anchors. suggested_topic/entity_type/members feed introduce-topic --topic-id/--type/--sources/--anchor. popular_source means all edges are extracted_from provenance; no clusters. Raw neighbors {id,rel,dir,title} appear only with --sample N. Inspect command --help for field/option detail.
 
 ### Reversible hygiene
@@ -213,4 +215,4 @@ Stop the daemon before `domios mem backup restore --from ARCHIVE`. Restore holds
 
 Use a Domios cron for online creation and encrypted off-machine archive storage. Postgres needs pg_dump --format=custom and, with the daemon stopped, pg_restore --single-transaction --exit-on-error; back up storage with writers quiesced. Supply database credentials through protected service/password files, never argv.
 
-<!-- revision: 63 -->
+<!-- revision: 64 -->

@@ -48,10 +48,25 @@ impl ServiceContext {
                 .emit_state_changed_when_snapshot_readable(MuxEmitCause::TabStatus);
             return;
         };
-        let transitioned: Vec<String> = statuses
+        let transitioned: Vec<(String, TabStatus)> = statuses
+            .iter()
+            .filter_map(|(tab_id, status)| {
+                status_transition(published.get(tab_id).copied(), *status)
+                    .map(|status| (tab_id.clone(), status))
+            })
+            .collect();
+        let clear_suggestion_tabs: Vec<String> = statuses
             .iter()
             .filter(|(tab_id, status)| {
-                status_transition(published.get(*tab_id).copied(), **status).is_some()
+                matches!(status, TabStatus::Working | TabStatus::Waiting)
+                    && status_transition(published.get(*tab_id).copied(), **status).is_some()
+            })
+            .map(|(tab_id, _)| tab_id.clone())
+            .collect();
+        let working_to_idle_tabs: Vec<String> = statuses
+            .iter()
+            .filter(|(tab_id, status)| {
+                **status == TabStatus::Idle && published.get(*tab_id) == Some(&TabStatus::Working)
             })
             .map(|(tab_id, _)| tab_id.clone())
             .collect();
@@ -71,9 +86,16 @@ impl ServiceContext {
             },
         );
         drop(published);
+        for tab_id in clear_suggestion_tabs {
+            self.clear_prompt_suggestion(&tab_id);
+        }
         // A turn boundary follows its transcript write; re-read without waiting on FSEvents.
-        for tab_id in &transitioned {
+        for (tab_id, status) in &transitioned {
             self.chat_registry.wake(tab_id);
+            // Neighbors turn edges follow the authoritative status: a raw screen
+            // flap mid-turn would otherwise end the turn and publish a false no_reply.
+            self.neighbors()
+                .observe_neighbor_pty_handling(tab_id, *status);
         }
         for tab_id in idle_tabs {
             log::debug!("[agent-delivery] tab={tab_id} wake=authoritative_idle");
@@ -82,6 +104,11 @@ impl ServiceContext {
             self.reconcile_boot_stage_with_session_binding(&tab_id);
             self.schedule_agent_delivery_flush(&tab_id);
             self.wake_live_transcript_on_router_idle(&tab_id);
+        }
+        for tab_id in working_to_idle_tabs {
+            if crate::service::agent_runtime::engine::for_tab(&tab_id).is_none() {
+                crate::service::prompt_suggestions::on_pty_turn_completed(self, &tab_id);
+            }
         }
     }
 }

@@ -251,6 +251,24 @@ fn worker_kinds_support_mutating_work_with_or_without_tasks() {
         validate_worker_plan_task_spawn(&SpawnAgentParams {
             role: Some("Worker".into()),
             role_profile: Some(kind.into()),
+            spawned_by_tab_id: Some("caller_tab".into()),
+            execution_intent: Some(crate::plan::ExecutionIntent::Mutating),
+            ..Default::default()
+        })
+        .unwrap_or_else(|error| panic!("{kind}: the caller is the parent: {error}"));
+        validate_worker_plan_task_spawn(&SpawnAgentParams {
+            role: Some("Worker".into()),
+            role_profile: Some(kind.into()),
+            spawned_by_tab_id: Some("caller_tab".into()),
+            report_target_mesh_peer: Some("peer".into()),
+            execution_intent: Some(crate::plan::ExecutionIntent::Mutating),
+            ..Default::default()
+        })
+        .expect_err("a mesh-routed kind still names its parent");
+
+        validate_worker_plan_task_spawn(&SpawnAgentParams {
+            role: Some("Worker".into()),
+            role_profile: Some(kind.into()),
             parent_tab_id: Some("parent_tab".into()),
             execution_intent: Some(crate::plan::ExecutionIntent::Mutating),
             ..Default::default()

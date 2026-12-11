@@ -9,8 +9,10 @@ use codeterm_plugin::jsonl_window::page_before;
 
 use super::results::{ChatStartKind, KnownChatWindow};
 use super::resume_cursor::{plan_resume, ChatEpoch, ResumeCursor, ResumePlan};
-use crate::agent::chat_types::{ChatMsg, RichMessage};
+use crate::agent::chat_types::{ChatMsg, RichMessage, SessionDelta};
 use crate::agent::registry::AgentRegistry;
+
+mod isolate;
 
 pub fn attach_kind(
     known: &KnownChatWindow,
@@ -59,6 +61,18 @@ pub fn resume_window(
     epoch: &ChatEpoch,
     known: &KnownChatWindow,
 ) -> Option<(ChatStartKind, SessionSnapshot)> {
+    resume_window_with_cap(registry, provider_id, source, path, epoch, known, true)
+}
+
+pub fn resume_window_with_cap(
+    registry: &Arc<AgentRegistry>,
+    provider_id: &str,
+    source: &super::registry::JsonlSource,
+    path: &Path,
+    epoch: &ChatEpoch,
+    known: &KnownChatWindow,
+    cap_to_tail: bool,
+) -> Option<(ChatStartKind, SessionSnapshot)> {
     let total = std::fs::metadata(path).ok()?.len();
     let incarnation =
         super::resume::capture_incarnation(source, epoch, path, known.end_offset, None)?;
@@ -89,15 +103,44 @@ pub fn resume_window(
     if current != incarnation {
         return None;
     }
+    let all_messages = super::rich_rows_to_chat_msgs(&rich, known.end_offset);
+    let (result_kind, start_offset, messages) =
+        if cap_to_tail && all_messages.len() > super::snapshot_rows::SNAPSHOT_ROW_LIMIT {
+            let (tail_start, tail_messages) =
+                super::snapshot_rows::retain_tail(&rich, known.end_offset);
+            let dropped = tail_messages.len() < all_messages.len();
+            let next_kind = if dropped || tail_start > known.end_offset {
+                ChatStartKind::Snapshot
+            } else {
+                kind
+            };
+            (next_kind, tail_start, tail_messages)
+        } else {
+            (kind, known.end_offset, all_messages)
+        };
+    let mut last_start = start_offset;
+    let row_record_starts = messages
+        .iter()
+        .map(|message| {
+            let start = usize::try_from(message.seq)
+                .ok()
+                .and_then(|index| rich.get(index))
+                .and_then(|row| row.record_start)
+                .map(|offset| last_start.max(offset))
+                .unwrap_or(last_start);
+            last_start = start;
+            start
+        })
+        .collect();
     Some((
-        kind,
+        result_kind,
         SessionSnapshot {
-            row_record_starts: Vec::new(),
+            row_record_starts,
             context_usage: rich.iter().rev().find_map(|row| row.context_usage.clone()),
-            messages: super::rich_rows_to_chat_msgs(&rich, known.end_offset),
+            messages,
             runtime_observations: rich,
             total,
-            start_offset: known.end_offset,
+            start_offset,
             end_offset,
             bytes_read: end_offset.saturating_sub(known.end_offset),
         },
@@ -146,6 +189,9 @@ pub fn parse_window(
     try_parse_window(registry, provider_id, path, from, until).unwrap_or_default()
 }
 
+/// Every failure is logged where it happens: callers that fall back to an empty
+/// window would otherwise hide why a transcript shows nothing. Unparseable records
+/// are skipped; the window is an error only when nothing in it parsed.
 pub fn try_parse_window(
     registry: &Arc<AgentRegistry>,
     provider_id: &str,
@@ -153,32 +199,77 @@ pub fn try_parse_window(
     from: u64,
     until: u64,
 ) -> Result<(Vec<RichMessage>, u64), String> {
+    let parse = |offset: u64, budget: u64| parse_delta(registry, provider_id, path, offset, budget);
+    let skipped = |start: u64, end: u64, records: usize, reason: &str| {
+        log::warn!(
+            "[session_window] skipped {records} unparseable record(s) provider={provider_id} path={} range={start}..{end}: {reason}",
+            path.display()
+        );
+    };
     let mut offset = from;
+    let mut parsed_any = false;
     let mut out: Vec<RichMessage> = Vec::new();
     while offset < until {
-        let delta = registry
-            .with_provider(provider_id, |p| -> Result<_, String> {
-                let Some(mut delta) =
-                    super::jsonl_kernel::try_delta(p, path, offset, until - offset)?
-                else {
-                    return Ok(None);
-                };
-                for m in &mut delta.messages {
-                    super::enrich_interactive(m, p);
+        let delta = match parse(offset, until - offset) {
+            Ok(delta) => delta,
+            Err(error) => match isolate::parse_around_failure(&parse, path, offset, until) {
+                isolate::Isolation::Parsed(isolated) => {
+                    for skip in &isolated.skipped {
+                        skipped(skip.start, skip.end, skip.records, &skip.reason);
+                    }
+                    parsed_any = true;
+                    out.extend(isolated.messages);
+                    offset = isolated.end;
+                    continue;
                 }
-                Ok(Some(delta))
-            })
-            .ok_or_else(|| "Session provider is unavailable".to_owned())??;
+                isolate::Isolation::Failed { end, records } if parsed_any && end > offset => {
+                    skipped(offset, end, records, &error);
+                    offset = end;
+                    continue;
+                }
+                isolate::Isolation::Failed { .. } => {
+                    log::warn!(
+                        "[session_window] parse failed provider={provider_id} path={} range={offset}..{until}: {error}",
+                        path.display()
+                    );
+                    if parsed_any {
+                        break;
+                    }
+                    return Err(error);
+                }
+            },
+        };
         let Some(delta) = delta else {
             break;
         };
         if delta.new_offset <= offset {
             break;
         }
+        parsed_any = true;
         offset = delta.new_offset;
         out.extend(delta.messages);
     }
     Ok((out, offset))
+}
+
+fn parse_delta(
+    registry: &Arc<AgentRegistry>,
+    provider_id: &str,
+    path: &Path,
+    offset: u64,
+    budget: u64,
+) -> Result<Option<SessionDelta>, String> {
+    registry
+        .with_provider(provider_id, |p| -> Result<_, String> {
+            let Some(mut delta) = super::jsonl_kernel::try_delta(p, path, offset, budget)? else {
+                return Ok(None);
+            };
+            for m in &mut delta.messages {
+                super::enrich_interactive(m, p);
+            }
+            Ok(Some(delta))
+        })
+        .ok_or_else(|| "Session provider is unavailable".to_owned())?
 }
 
 /// Soft byte limit for one complete-record history page.
@@ -211,7 +302,13 @@ pub fn parse_page_before(
 /// Bounded snapshot of a JSONL session: the whole transcript for ordinary
 /// files, the trailing [`SNAPSHOT_WINDOW_BYTES`] for oversized ones.
 pub fn snapshot(registry: &Arc<AgentRegistry>, provider_id: &str, path: &Path) -> SessionSnapshot {
-    try_snapshot(registry, provider_id, path).unwrap_or_default()
+    try_snapshot(registry, provider_id, path).unwrap_or_else(|error| {
+        log::debug!(
+            "[session_window] snapshot empty provider={provider_id} path={}: {error}",
+            path.display()
+        );
+        SessionSnapshot::default()
+    })
 }
 
 pub fn try_snapshot(

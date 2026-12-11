@@ -213,9 +213,15 @@ pub enum AgentAction {
         #[arg(long = "tab", value_name = "TAB")]
         tab: Option<String>,
     },
-    /// Compact agent context (sends /compact to Claude)
+    /// Request the bound provider's native context compaction; unsupported sessions refuse
     Compact {
         /// Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
+        #[arg(long = "tab", value_name = "TAB")]
+        tab: Option<String>,
+    },
+    /// Put an idle agent tab to sleep, freeing its live process while preserving session history; open it or send to it to wake
+    Sleep {
+        /// Tab ID (defaults to $CODETERM_TAB_ID locally; required with --mesh)
         #[arg(long = "tab", value_name = "TAB")]
         tab: Option<String>,
     },
@@ -274,6 +280,9 @@ pub enum AgentAction {
         /// Launch profile declared by the target provider.
         #[arg(long = "profile", value_name = "ID")]
         launch_profile: Option<String>,
+        /// Resume a specific prior session owned by this tab.
+        #[arg(long = "session", value_name = "ID")]
+        resume_session_id: Option<String>,
         #[arg(long)]
         reasoning_effort: Option<String>,
         /// Stop the current turn before switching. Otherwise a busy tab refuses.
@@ -444,14 +453,18 @@ pub enum AgentAction {
         /// Why this Worker needs an unplanned task.
         #[arg(long, allow_hyphen_values = true)]
         reason: Option<String>,
-        /// Attach this roleless agent to an existing Team, mirroring `tab new
-        /// --team`. The calling tab (CODETERM_TAB_ID) must already belong to
-        /// that Team. Rejected together with --plan-task, and with every --role
-        /// but Orchestrator: a plan-bound agent takes its Team from that
-        /// binding. `--team <id> --role orchestrator` is the recovery add for a
-        /// Team whose Orchestrator is gone and carries no other spawn flag.
+        /// Explicit Team membership cross-check for a roleless agent; spawns
+        /// from a Team member already inherit that Team by default. The calling
+        /// tab (CODETERM_TAB_ID) must already belong to that Team. Rejected
+        /// together with --plan-task, and with every --role but Orchestrator: a
+        /// plan-bound agent takes its Team from that binding. `--team <id> --role
+        /// orchestrator` is the recovery add for a Team whose Orchestrator is
+        /// gone and carries no other spawn flag.
         #[arg(long, value_name = "TEAM_ID", conflicts_with = "plan_task")]
         team: Option<String>,
+        /// Keep this agent outside the calling tab's Team.
+        #[arg(long, conflicts_with = "team")]
+        no_team: bool,
         /// Declared execution intent. Plain mutating Workers require a task binding;
         /// Worker kinds may mutate task-less and default to `mutating`.
         #[arg(long = "execution-intent", value_parser = ["read_only", "mutating"])]

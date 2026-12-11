@@ -93,9 +93,7 @@ async fn appearance_theme_switch_applies_and_undoes_theme_and_wallpaper_together
     let app = fixture_router(&fixture, state.clone());
     let path = "/api/appearance/local/switch-theme";
     let theme = json!({"kind":"settings","name":"github-light"});
-    let refused = json_call(&app, &general, "POST", path, theme.clone()).await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-    let response = json_call(&app, owner, "POST", path, theme).await;
+    let response = json_call(&app, &general, "POST", path, theme).await;
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
     let receipt: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -129,7 +127,8 @@ async fn appearance_keeps_proposals_separate_from_the_applied_look_and_undoes_al
     let state = crate::test_support::app_state(&fixture);
     let owner = "owner-secret";
     state.config.lock().api.token = Some(owner.into());
-    let unprivileged = tab_token(&state, &tab);
+    let worker_id = tab.clone();
+    let worker = tab_token(&state, &tab);
     let general = tab_token(&state, &general);
     let before = codeterm_types::config::schema::AppearanceLook::from_config(&state.config.lock());
     let app = fixture_router(&fixture, state.clone());
@@ -141,8 +140,6 @@ async fn appearance_keeps_proposals_separate_from_the_applied_look_and_undoes_al
     draft["tuning"] =
         json!({"roundness":0.0, "shadow_strength":0.5, "border_strength":1.0, "font_size":1});
     let proposed = json!({"look":draft, "rationale":"Analogous navy and cool blue"});
-    let refused = json_call(&app, &unprivileged, "POST", path, proposed.clone()).await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
     let mut invalid = proposed.clone();
     invalid["look"]["theme"]["bright_black"] = invalid["look"]["theme"]["background"].clone();
     invalid["look"]["theme"]["foreground"] = invalid["look"]["theme"]["background"].clone();
@@ -171,12 +168,19 @@ async fn appearance_keeps_proposals_separate_from_the_applied_look_and_undoes_al
     let apply = format!("{path}/{id}/apply");
     let undo = format!("{path}/{id}/undo");
     let use_theme = format!("{path}/{id}/use-theme-wallpaper");
-    for action in [&apply, &undo, &use_theme] {
-        let response = json_call(&app, &general, "POST", action, json!(null)).await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{action}");
+    let by_worker = json!({
+        "kind": "agent",
+        "machine": proposal["machine"]["id"],
+        "tab": worker_id,
+    });
+    for (action, field) in [(&apply, "applied_by"), (&undo, "undone_by")] {
+        let response = json_call(&app, &worker, "POST", action, json!(null)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{action}");
+        assert_eq!(appearance_json(response).await[field], by_worker);
     }
-    let response = json_call(&app, owner, "POST", &apply, json!(null)).await;
+    let response = json_call(&app, &worker, "POST", &apply, json!(null)).await;
     assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(appearance_json(response).await["can_undo"], true);
     let settings = fixture.temp.path().join("wallpaper-settings.toml");
     let read = || -> codeterm_types::config::schema::AppConfig {
         toml::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap()
@@ -191,9 +195,7 @@ async fn appearance_keeps_proposals_separate_from_the_applied_look_and_undoes_al
         codeterm_types::config::schema::ChatPattern::Space
     );
     assert_eq!(paper.fill_strength, Some(0.4));
-    let response = json_call(&app, &unprivileged, "POST", &use_theme, json!(null)).await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    let response = json_call(&app, owner, "POST", &use_theme, json!(null)).await;
+    let response = json_call(&app, &general, "POST", &use_theme, json!(null)).await;
     assert_eq!(response.status(), StatusCode::OK);
     let applied = read();
     assert!(applied.chat_wallpaper.is_none());
@@ -207,6 +209,63 @@ async fn appearance_keeps_proposals_separate_from_the_applied_look_and_undoes_al
     assert_eq!(
         codeterm_types::config::schema::AppearanceLook::from_config(&read()),
         before
+    );
+}
+
+#[tokio::test]
+async fn appearance_accepts_a_signed_agent_on_a_full_paired_peer_and_records_it() {
+    use codeterm_service_core::mesh::{
+        crown::{generate_peer_keypair, sign_request_with_agent, AuthenticatedAgent},
+        types::{AccessLevel, PairedPeer, RELAY_PROTOCOL_VERSION},
+    };
+
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    let (private_key, public_key) = generate_peer_keypair();
+    state.mesh.lock().insert_account_peer_for_test(PairedPeer {
+        instance_id: "peer".into(),
+        instance_name: "Peer".into(),
+        addresses: vec![],
+        api_port: 0,
+        public_key,
+        paired_at: "now".into(),
+        last_seen: None,
+        online: true,
+        is_primary: false,
+        access_level: AccessLevel::Full,
+        domios_version: None,
+        domios_build: None,
+        web_ui: None,
+        relay_protocol_version: RELAY_PROTOCOL_VERSION,
+        consecutive_misses: 0,
+        last_active_ms: None,
+    });
+    let agent = AuthenticatedAgent {
+        instance_id: "peer".into(),
+        tab_id: "remote-tab".into(),
+        can_spawn: false,
+    };
+    let token = sign_request_with_agent(
+        &private_key,
+        "peer",
+        AuthenticatedOrigin::Agent,
+        Some(&agent),
+    )
+    .unwrap();
+    let app = fixture_router(&fixture, state);
+    let response = json_call(
+        &app,
+        &token,
+        "POST",
+        "/api/appearance/local/switch-theme",
+        json!({"kind":"settings","name":"github-light"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        appearance_json(response).await["applied_by"],
+        json!({"kind":"agent","machine":"peer","tab":"remote-tab"})
     );
 }
 

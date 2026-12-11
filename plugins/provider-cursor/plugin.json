@@ -1,6 +1,6 @@
 {
   "id": "cursor",
-  "version": "1.4.11",
+  "version": "1.4.14",
   "minCodeterm": "1.23.3",
   "hostApi": 2,
   "displayName": "Cursor",
@@ -99,7 +99,7 @@
   "installer": {
     "macos": "curl https://cursor.com/install -fsS | bash",
     "linux": "curl https://cursor.com/install -fsS | bash",
-    "windows": "$s = Join-Path $env:TEMP 'codeterm-cursor-install.ps1'; Invoke-WebRequest -Uri 'https://cursor.com/install?win32=true' -OutFile $s -UseBasicParsing; try { & $s } finally { Remove-Item $s -ErrorAction SilentlyContinue }"
+    "windows": "$s = Join-Path $env:TEMP 'codeterm-cursor-install.ps1'; Invoke-WebRequest -Uri 'https://cursor.com/install?win32=true' -OutFile $s -UseBasicParsing; try { & (Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $s } finally { Remove-Item $s -ErrorAction SilentlyContinue }"
   },
   "cliInstallDirs": {
     "macos": [

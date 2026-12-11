@@ -15,7 +15,7 @@ it("keeps text and multiple attachments in marker order in one inline flow", asy
   const host = await render(`before ${formatAttachmentMarker(SHOT, "image")} between ${formatAttachmentMarker(NOTES, "file")} after`);
   const flow = inlineText(host);
   const [image, file] = capsules(host);
-  expect(flow.textContent).toBe("before a1-pasted-image-1.png between c3-pasted-text-3.txt after");
+  expect(flow.textContent).toBe("before a1-pasted-image-1 between c3-pasted-text-3.txt after");
   expect(image.compareDocumentPosition(file) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(flow.querySelector("pre, p, br")).toBeNull();
 });
@@ -153,7 +153,7 @@ describe("inline attachment capsules in the user bubble", () => {
     const path = `/tmp/${name}`;
     const host = await render(formatAttachmentMarker(path, kind, `${name} · 2.3 MB`));
     const [button] = capsules(host);
-    expect(button.textContent).toBe(kind === "image" ? name : `${name} · 2.3 MB`);
+    expect(button.textContent).toBe(kind === "image" ? name.replace(/\.png$/, "") : `${name} · 2.3 MB`);
     expect(button.getAttribute("aria-label")).toContain(name);
     if (kind === "image") expect(button.getAttribute("aria-label")).toBe(`Open image ${name}`);
     expect(button.title).toBe(path);

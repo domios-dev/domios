@@ -188,3 +188,70 @@ fn cleanup_sharing_violation_keeps_successful_activation() {
     assert!(retained_backup);
     assert_eq!(steps, [Step::Backup, Step::Activate, Step::Cleanup]);
 }
+
+#[test]
+fn channel_swap_keeps_backup_until_commit_and_rolls_back_on_registry_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let final_path = root.path().join("demo");
+    let staging = root.path().join("staging-demo");
+    std::fs::create_dir(&final_path).unwrap();
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::write(final_path.join("channel.json"), "old-cache").unwrap();
+    std::fs::write(staging.join("channel.json"), "new-cache").unwrap();
+
+    let err = swap_channel_dir_with_commit(&staging, &final_path, || {
+        // Backup must still exist while registry commit is in flight.
+        let has_backup = std::fs::read_dir(root.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with(".demo-old-"));
+        assert!(has_backup, "backup must remain alive during commit");
+        Err::<(), _>("registry write failed".into())
+    })
+    .unwrap_err();
+    assert!(err.contains("registry write failed"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(final_path.join("channel.json")).unwrap(),
+        "old-cache"
+    );
+    assert_eq!(
+        std::fs::read_to_string(staging.join("channel.json")).unwrap(),
+        "new-cache"
+    );
+    assert!(std::fs::read_dir(root.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .all(|e| !e.file_name().to_string_lossy().starts_with(".demo-old-")));
+
+    // Succeeding commit activates new cache and cleans up backup.
+    swap_channel_dir_with_commit(&staging, &final_path, || Ok(())).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(final_path.join("channel.json")).unwrap(),
+        "new-cache"
+    );
+    assert!(!staging.exists());
+    assert!(std::fs::read_dir(root.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .all(|e| !e.file_name().to_string_lossy().starts_with(".demo-old-")));
+}
+
+#[test]
+fn fresh_channel_swap_withdraws_cache_on_registry_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let final_path = root.path().join("fresh");
+    let staging = root.path().join("staging-fresh");
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::write(staging.join("channel.json"), "fresh-cache").unwrap();
+
+    let err = swap_channel_dir_with_commit(&staging, &final_path, || {
+        Err::<(), _>("persist failed".into())
+    })
+    .unwrap_err();
+    assert!(err.contains("persist failed"), "{err}");
+    assert!(!final_path.exists());
+    assert_eq!(
+        std::fs::read_to_string(staging.join("channel.json")).unwrap(),
+        "fresh-cache"
+    );
+}

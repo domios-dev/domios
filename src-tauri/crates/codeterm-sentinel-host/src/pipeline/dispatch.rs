@@ -64,11 +64,25 @@ pub(super) fn run_step(
                 deadline,
                 cancellation: lease.cancelled.conversion_token(),
             };
+            let task_cwd = {
+                let mux = svc.mux.read();
+                mux.get_tab(&lease.job.creator_tab_id)
+                    .and_then(|tab| tab.cwd.clone().or_else(|| tab.provisioned_cwd.clone()))
+                    .or_else(|| {
+                        mux.get_workspace(&lease.job.workspace_id)
+                            .and_then(|ws| ws.cwd.clone())
+                    })
+            };
             let result = svc
                 .chatbackend_registry
                 .get(provider)
                 .ok_or_else(|| "agent provider unavailable".to_string())
-                .and_then(|provider| crate::agent_stage::run(provider, request));
+                .and_then(|provider| {
+                    if let Some(cwd) = task_cwd.as_deref().filter(|cwd| !cwd.is_empty()) {
+                        provider.grant_tab_workspace(std::path::Path::new(cwd));
+                    }
+                    crate::agent_stage::run(provider, request)
+                });
             let result =
                 result.unwrap_or_else(|error| codeterm_plugin::agent_task::AgentTaskResult {
                     status: codeterm_plugin::agent_task::AgentTaskStatus::Failed,

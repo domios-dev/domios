@@ -10,6 +10,7 @@ import { PeerTerminal } from "./PeerTerminal";
 import { CloudMachineCard } from "./CloudMachineCard";
 import { CloudMachineSlot } from "./CloudMachineSlot";
 import type { PendingCloudCreate } from "./useCloudMachines";
+import { useCloudMachinesUiEnabled } from "../../lib/cloudMachines/featureFlag";
 import { cloudMachineCardView, type CloudFailurePresentation } from "../../lib/cloudMachines/stateModel";
 import type { CloudReceipt, CloudUsagePayload } from "../../lib/cloudMachines/types";
 import { lastSeenMs, type AccountCanvas, type AccountCanvasCard, type AccountMachineNode } from "./accountCanvas";
@@ -177,9 +178,10 @@ export const MeshCanvas = memo(function MeshCanvas({
   const [webHeight, setWebHeight] = useState(800);
   const [machineHeights, setMachineHeights] = useState<number[]>([]);
   const machineLayerRef = useRef<HTMLDivElement>(null);
+  const cloudUiEnabled = useCloudMachinesUiEnabled();
   const cloudMachines = useMemo(
-    () => (cloud?.machines ?? []).filter((machine) => machine.state !== "deleted"),
-    [cloud?.machines],
+    () => (cloudUiEnabled ? (cloud?.machines ?? []).filter((machine) => machine.state !== "deleted") : []),
+    [cloudUiEnabled, cloud?.machines],
   );
   const cloudPeerIds = useMemo(() => {
     const ids = new Set<string>();
@@ -191,8 +193,8 @@ export const MeshCanvas = memo(function MeshCanvas({
     return ids;
   }, [cloudMachines]);
   const nonCloudPeers = useMemo(
-    () => peers.filter((peer) => !cloudPeerIds.has(peer.instance_id)),
-    [peers, cloudPeerIds],
+    () => peers.filter((peer) => !cloudPeerIds.has(peer.instance_id) && (cloudUiEnabled || !peer.isCloud)),
+    [peers, cloudPeerIds, cloudUiEnabled],
   );
   const accountNodes = useMemo(
     () => (account?.canvas.nodes ?? []).filter((node) => !cloudPeerIds.has(node.key) && (!node.row.pairInstanceId || !cloudPeerIds.has(node.row.pairInstanceId))),
@@ -211,7 +213,7 @@ export const MeshCanvas = memo(function MeshCanvas({
     observer.observe(element);
     return () => observer.disconnect();
   }, [shown]);
-  const showCloudSlot = Boolean(cloud && (cloud.pendingCreate || cloud.slotOpen));
+  const showCloudSlot = Boolean(cloudUiEnabled && cloud && (cloud.pendingCreate || cloud.slotOpen));
   const accountCard = cloudMachines.length > 0 || showCloudSlot ? null : (account?.canvas.card ?? null);
   const extraCount = accountNodes.length + (accountCard ? 1 : 0) + cloudMachines.length + (showCloudSlot ? 1 : 0);
   const geometry = webGraphLayout(width, height, nonCloudPeers.length + 1 + extraCount, webHeight, machineHeights);
@@ -269,7 +271,7 @@ export const MeshCanvas = memo(function MeshCanvas({
         cloud: { kind: "machine", machine, peer: matchedPeer },
       });
     }
-    if (cloud?.pendingCreate) {
+    if (cloudUiEnabled && cloud?.pendingCreate) {
       items.push({
         id: "cloud:new-slot",
         name: "Cloud machine",
@@ -277,7 +279,7 @@ export const MeshCanvas = memo(function MeshCanvas({
         ...geometry.machines[items.length],
         cloud: { kind: "pending", pending: cloud.pendingCreate },
       });
-    } else if (cloud?.slotOpen) {
+    } else if (cloudUiEnabled && cloud?.slotOpen) {
       items.push({
         id: "cloud:new-slot",
         name: "New machine",
@@ -293,7 +295,7 @@ export const MeshCanvas = memo(function MeshCanvas({
       items.push({ id: `account-card:${accountCard.kind}`, name: "My machines", ip: "", ...geometry.machines[items.length], account: { kind: "card", card: accountCard } });
     }
     return items;
-  }, [thisMachine, nonCloudPeers, peers, cloudMachines, cloud?.pendingCreate, cloud?.slotOpen, account, accountNodes, accountCard, webUiBaseUrl, webUiToken, geometry.machines]);
+  }, [thisMachine, nonCloudPeers, peers, cloudMachines, cloudUiEnabled, cloud?.pendingCreate, cloud?.slotOpen, account, accountNodes, accountCard, webUiBaseUrl, webUiToken, geometry.machines]);
 
   useLayoutEffect(() => {
     const nodes = Array.from(machineLayerRef.current?.querySelectorAll<HTMLElement>("[data-machine-index]") ?? []);
@@ -476,7 +478,7 @@ export const MeshCanvas = memo(function MeshCanvas({
   </>;
 
   const addMachinePill = cloud && !showCloudSlot
-    ? <button type="button" data-testid="mesh-add-machine" className="ct-bar-pill gap-1.5" onClick={cloud.onOpenSlot}>
+    ? <button type="button" data-testid="mesh-add-machine" className="ct-bar-pill gap-1.5" onClick={cloudUiEnabled ? cloud.onOpenSlot : cloud.onPairComputer}>
       <Plus size={13} aria-hidden="true" />{iconOnlyToggle ? "Add" : "Add machine"}
     </button>
     : undefined;

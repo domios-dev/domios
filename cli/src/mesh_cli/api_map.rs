@@ -677,13 +677,9 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
             let resolved =
                 resolve_update_action(action.as_ref(), manifest_url.clone(), after_update.clone());
             match resolved {
-                UpdateAction::Check { force } => {
-                    let path = if force {
-                        "/api/update/check?force=true"
-                    } else {
-                        "/api/update/check"
-                    };
-                    ("GET".into(), path.into(), None)
+                // A typed check is explicit: the peer's cached answer may predate a release.
+                UpdateAction::Check { .. } => {
+                    ("GET".into(), "/api/update/check?force=true".into(), None)
                 }
                 UpdateAction::Install {
                     auto,
@@ -774,7 +770,6 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 Some(
                     serde_json::json!({
                         "service": "telegram",
-                        "ensure_token": true,
                         "wait_for_lock_ms": 10000,
                     })
                     .to_string(),
@@ -965,6 +960,13 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
             }
         },
         Commands::Service { action } => service_to_api(action),
+        Commands::Canvas {
+            action: crate::CanvasAction::View { board_id, .. },
+        } => (
+            "GET".into(),
+            format!("/api/canvas/boards/{}", urlencoding::encode(board_id)),
+            None,
+        ),
         // Declared non-REST by the transport table, which answered before this
         // match was reached. Listed explicitly so a new variant must choose.
         Commands::App { .. }

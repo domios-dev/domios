@@ -1,6 +1,7 @@
 import { createCommandRegistry, dispatchCommand, CANNED_COMMANDS, REFUSED_COMMANDS } from './transportCommands';
 import { nativeCommand, NATIVE_COMMANDS } from './nativeCommands';
 import { ensureDaemonRuntime, selectedDaemonTransport } from './daemonRuntime';
+import { daemonRelay } from "./daemonRelay";
 import { DEV_BUILD } from "./devBuild";
 
 import {
@@ -183,7 +184,9 @@ export async function invoke<T>(cmd: string, args?: Args): Promise<T> {
       throw new Error(`Invalid remote tab id "${target.value}"; local fallback is forbidden`);
     }
     if (invokeForTest) return await invokeForTest<T>(cmd, args);
-    if (["read_local_preview_file", "read_html_preview_file", "check_local_preview_files", "write_local_canvas_file", "watch_local_canvas_file"].includes(cmd)
+    const relay = daemonRelay();
+    if (relay) return await relay.invoke<T>(cmd, args);
+    if (["read_local_preview_file", "read_html_preview_file", "check_local_preview_files"].includes(cmd)
       && !(cmd === "check_local_preview_files" && Array.isArray(args?.paths) && args.paths.length === 0)) {
       const tabId = String(args?.tabId ?? "");
       if (!tabId) throw new Error("Local previews require a tab identity");
@@ -295,6 +298,8 @@ export async function listen<T>(
     }
     handler(e);
   };
+  const relay = daemonRelay();
+  if (relay && !listenForTest) return relay.listen(event, counted);
   const remote = subscribeRemoteTabEvent(event, counted);
   if (remote) return remote;
   if (listenForTest) return listenForTest(event, counted);

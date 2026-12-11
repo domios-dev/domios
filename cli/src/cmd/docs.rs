@@ -173,6 +173,21 @@ pub(crate) const DOCS: &[EmbeddedDoc] = &[
         "../../../prod-docs/SURFACES.md"
     ),
     doc!(
+        "WORKSPACE-APPS",
+        "Workspace Apps: domios app CLI, exclusive controller protocol, and window.domios JS bridge",
+        "../../../prod-docs/WORKSPACE-APPS.md"
+    ),
+    doc!(
+        "APP-AUTHORING",
+        "Agent-first Workspace App guide: ops API, CLI, discovery, adapters, UI rules, lifecycle, and tests",
+        "../../../prod-docs/APP-AUTHORING.md"
+    ),
+    doc!(
+        "CANVAS",
+        "Collaborative Canvas boards (domios.canvas/2): domios canvas CLI, multi-agent regions, revisioned ops and all 9 item kinds",
+        "../../../prod-docs/CANVAS.md"
+    ),
+    doc!(
         "MESH",
         "Peer discovery, trust, and remote routing",
         "../../../prod-docs/MESH.md"
@@ -296,6 +311,16 @@ pub(crate) const DOCS: &[EmbeddedDoc] = &[
         "TEAMS",
         "Starting, previewing, baking and sharing Team templates",
         "../../../prod-docs/TEAMS.md"
+    ),
+    doc!(
+        "CLI-GUIDE",
+        "Domios CLI capability map, environment contract, and hard invariants",
+        "../../../src-tauri/prompts/codeterm_cli.md"
+    ),
+    doc!(
+        "CHILD-PTY",
+        "Interactive child PTY recovery procedure for prompt-bound or missing-ACK launches",
+        "../../../src-tauri/prompts/interactive_child_pty.md"
     ),
 ];
 

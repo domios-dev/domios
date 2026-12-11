@@ -3,12 +3,18 @@
 //! full instructions; a role without a model stays without one, and the coordinator's
 //! runbook joins the orchestrator.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use codeterm_team_package::contracts::TemplateDistillRequest;
-use codeterm_team_package::{OrderedMap, Package, PackageLineage, TeamRole, ORCHESTRATOR};
+use codeterm_team_package::{
+    OrderedMap, Package, PackageFile, PackageLineage, PackageSecret, RoleSpecialization, TeamRole,
+    ORCHESTRATOR,
+};
 use codeterm_types::team::role_registration::{PinnedPackage, RoleRegistration};
 
+use crate::service::team_template_payload::domios_apps::{
+    build_x_domios_extension, path_in_dir, set_extension, X_DOMIOS_KEY,
+};
 use crate::service::team_template_payload::{package_path, Collected};
 
 pub const RUNBOOK_HEADING: &str = "## Runbook";
@@ -32,7 +38,47 @@ pub fn source_identity(registrations: &[RoleRegistration]) -> Option<PinnedPacka
 
 /// A registered role as the Team holds it; tools come from the source package's role, and
 /// only files inside the Team's knowledge directory travel.
-fn role_from(team_id: &str, registration: &RoleRegistration, base: &Package) -> TeamRole {
+fn role_from(
+    team_id: &str,
+    registration: &RoleRegistration,
+    base: &Package,
+    files: &mut Vec<PackageFile>,
+    entries: &mut BTreeMap<String, Vec<u8>>,
+) -> TeamRole {
+    let specialization = registration.specialization.as_ref().map(|binding| {
+        let file = if binding.source == "team" {
+            binding.profile_data.as_ref().and_then(|profile| {
+                let mut json = serde_json::to_string_pretty(profile).ok()?;
+                json.push('\n');
+                let path = format!("specializations/{}.json", registration.name);
+                if !files.iter().any(|existing| existing.path == path) {
+                    files.push(PackageFile {
+                        path: path.clone(),
+                        description: Some(format!(
+                            "Team specialization for role `{}`",
+                            registration.name
+                        )),
+                        content: None,
+                    });
+                } else if let Some(existing) =
+                    files.iter_mut().find(|existing| existing.path == path)
+                {
+                    existing.content = None;
+                }
+                entries.insert(path.clone(), json.into_bytes());
+                Some(path)
+            })
+        } else {
+            None
+        };
+        RoleSpecialization {
+            harness: binding.harness.clone(),
+            profile: binding.profile_id.clone(),
+            source: binding.source.clone(),
+            summary: binding.summary.clone(),
+            file,
+        }
+    });
     TeamRole {
         kind: registration.kind,
         name: (registration.label != registration.name).then(|| registration.label.clone()),
@@ -40,6 +86,7 @@ fn role_from(team_id: &str, registration: &RoleRegistration, base: &Package) -> 
         start: Some(registration.start.clone()),
         model: registration.model.clone(),
         reasoning: registration.reasoning.clone(),
+        specialization,
         skills: registration.skills.clone(),
         tools: base
             .document
@@ -102,6 +149,9 @@ pub fn bake(
         version: pinned.version,
     });
 
+    let mut files = collected.files;
+    let mut entries = collected.entries;
+
     // A Team with no registrations is the base package as a whole.
     let mut roles = OrderedMap::new();
     if registrations.is_empty() {
@@ -112,7 +162,7 @@ pub fn bake(
         for registration in registrations {
             roles.insert(
                 registration.name.clone(),
-                role_from(team_id, registration, base),
+                role_from(team_id, registration, base, &mut files, &mut entries),
             );
         }
     }
@@ -122,14 +172,66 @@ pub fn bake(
     }
     document.roles = roles;
 
-    document.files = collected.files;
+    let mut occupied: BTreeSet<String> = files
+        .iter()
+        .map(|file| file.path.clone())
+        .chain(entries.keys().cloned())
+        .collect();
+    let mut bundled_apps = Vec::with_capacity(collected.apps.len());
+    for mut app in collected.apps {
+        let mut dir = app.spec.dir.clone();
+        let mut suffix = 2usize;
+        while occupied
+            .iter()
+            .any(|path| path == &dir || path_in_dir(path, &dir))
+        {
+            dir = format!("apps/{}-{suffix}", app.spec.slug);
+            suffix += 1;
+        }
+        app.spec.dir = dir;
+        let description = Some(format!("Bundled Domios app: {}", app.spec.title));
+        for (rel_path, bytes) in app.files {
+            let pkg_path = format!("{}/{rel_path}", app.spec.dir);
+            if occupied.insert(pkg_path.clone()) {
+                files.push(PackageFile {
+                    path: pkg_path.clone(),
+                    description: description.clone(),
+                    content: None,
+                });
+                entries.insert(pkg_path, bytes);
+            }
+        }
+        for secret_name in app.secret_env_asks {
+            if document
+                .secrets
+                .iter()
+                .all(|secret| secret.name != secret_name)
+            {
+                document.secrets.push(PackageSecret {
+                    name: secret_name,
+                    purpose: format!(
+                        "Required by bundled app `{}`; bind your own value at start",
+                        app.spec.slug
+                    ),
+                    required: None,
+                });
+            }
+        }
+        bundled_apps.push(app.spec);
+    }
+
+    let mut extensions = base.extensions.clone();
+    let x_domios = build_x_domios_extension(extensions.get(X_DOMIOS_KEY), &bundled_apps);
+    set_extension(&mut extensions, X_DOMIOS_KEY, x_domios);
+
+    document.files = files;
     document.memory = collected.memory;
     document.skills = collected.skills;
     document.automation = collected.automation;
     Package {
         header: None,
         document,
-        extensions: OrderedMap::new(),
-        entries: collected.entries,
+        extensions,
+        entries,
     }
 }

@@ -32,7 +32,72 @@ pub struct ServiceFixture {
     /// The waiter lifetime owner. The registry keeps only a `Weak` of this, so
     /// dropping the fixture is itself the teardown signal.
     _owner: Arc<ServiceContext>,
-    pub temp: tempfile::TempDir,
+    adopted_storages: Mutex<Vec<crate::storage::Storage>>,
+    /// Declared last, so it is removed after the fixture's own handles drop.
+    pub temp: FixtureDir,
+}
+
+/// The fixture's private data directory. Only the fixture owns it, so a service clone that
+/// outlives the test can never keep it alive; a directory that cannot be removed fails the test.
+pub struct FixtureDir(Option<tempfile::TempDir>);
+
+impl FixtureDir {
+    pub fn path(&self) -> &std::path::Path {
+        self.0
+            .as_ref()
+            .expect("fixture dir lives until drop")
+            .path()
+    }
+}
+
+impl Drop for FixtureDir {
+    fn drop(&mut self) {
+        let Some(dir) = self.0.take() else {
+            return;
+        };
+        let path = dir.path().to_path_buf();
+        match dir.close() {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) if !std::thread::panicking() => {
+                panic!(
+                    "fixture data dir {} was not removed: {error}; still present: {:?}",
+                    path.display(),
+                    surviving_entries(&path)
+                )
+            }
+            Err(_) => {}
+        }
+    }
+}
+
+/// Names what a failed removal left behind, so the panic identifies the handle's owner.
+fn surviving_entries(root: &std::path::Path) -> Vec<String> {
+    const SHOWN: usize = 24;
+    let mut found = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path.clone());
+            }
+            if found.len() == SHOWN {
+                found.push("...".to_owned());
+                return found;
+            }
+            found.push(
+                path.strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    found
 }
 
 type UiListener = Arc<dyn Fn(&serde_json::Value) + Send + Sync>;
@@ -167,9 +232,18 @@ pub struct RecordedAgentDeliveries {
     _boundary: super::agent_delivery_outbox::test_boundary::Boundary,
     pub texts: Arc<Mutex<Vec<String>>>,
     finished: Mutex<std::sync::mpsc::Receiver<()>>,
+    submitted: Mutex<std::sync::mpsc::Receiver<()>>,
 }
 
 impl RecordedAgentDeliveries {
+    /// For direct submissions, which never run an outbox flush.
+    pub fn wait_for_submit(&self) {
+        self.submitted
+            .lock()
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("agent submission arrives before the failure deadline");
+    }
+
     pub fn wait_for_flush(&self) {
         self.finished
             .lock()
@@ -268,11 +342,13 @@ impl ServiceFixture {
         let texts = Arc::new(Mutex::new(Vec::new()));
         let captured = Arc::clone(&texts);
         let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+        let (submitted_tx, submitted_rx) = std::sync::mpsc::channel();
         let boundary = super::agent_delivery_outbox::test_boundary::Boundary::install(
             tab_id,
             Arc::new(move |payload| {
                 let text = payload.transport.body().to_string();
                 captured.lock().push(text);
+                let _ = submitted_tx.send(());
                 Ok(())
             }),
             Arc::new(move || {
@@ -283,6 +359,7 @@ impl ServiceFixture {
             _boundary: boundary,
             texts,
             finished: Mutex::new(finished_rx),
+            submitted: Mutex::new(submitted_rx),
         }
     }
 
@@ -318,6 +395,12 @@ impl ServiceFixture {
         let _ = self
             .service
             .set_ext(crate::startup::StorageAuthority::Ready(storage.clone()));
+        storage
+    }
+
+    /// Shuts `storage` down at fixture teardown, before the fixture directory is removed.
+    pub fn adopt_storage(&self, storage: crate::storage::Storage) -> crate::storage::Storage {
+        self.adopted_storages.lock().push(storage.clone());
         storage
     }
 
@@ -382,6 +465,7 @@ impl ServiceFixture {
         temp: tempfile::TempDir,
         data_dir: Option<std::path::PathBuf>,
     ) -> Self {
+        let temp = FixtureDir(Some(temp));
         let persistent = data_dir.is_some();
         let data_dir = data_dir.unwrap_or_else(|| temp.path().to_path_buf());
         schema::seed(&data_dir);
@@ -408,7 +492,7 @@ impl ServiceFixture {
             }
             crate::mem::MemManager::open_offline(&data_dir.join("mem")).unwrap()
         } else {
-            crate::mem::MemManager::open_in_memory().unwrap()
+            crate::mem::MemManager::open_in_memory_at(&data_dir.join("mem")).unwrap()
         };
         let mem_supervisor = Arc::new(crate::mem::supervisor::Supervisor::new(
             data_dir.join("codeterm"),
@@ -445,7 +529,13 @@ impl ServiceFixture {
         extensions.insert_service_slots();
         extensions.insert_late::<FixtureLimitGate>();
         extensions.insert_late::<crate::service::agent_runtime::engine::ExpectedLaunchCommit>();
+        extensions.insert_late::<crate::service::agent_runtime::session_store::TestStoreEnv>();
+        #[cfg(test)]
+        extensions.insert_late::<crate::service::agent_runtime::engine::TestProcessFactory>();
         extensions.insert_late::<crate::service::messenger::switch_handoff::HandoffShutdown>();
+        // Test-scoped late slots so fixtures drop watchers/stores instead of leaking via lazy_slot.
+        extensions.insert_late::<crate::service::workspace_apps::WorkspaceAppsRegistry>();
+        extensions.insert_late::<crate::service::live_transcript::TranscriptOwners>();
         extensions.insert(config);
         let (private_key, public_key) = crate::mesh::crown::generate_peer_keypair();
         extensions.insert::<crate::MeshStateHandle>(Arc::new(Mutex::new(
@@ -539,6 +629,9 @@ impl ServiceFixture {
         extensions.insert::<crate::bubble::BubbleRegistryHandle>(Arc::new(
             crate::bubble::BubbleRegistry::new(),
         ));
+        extensions.insert::<codeterm_plugin::titlebar_tray::TitlebarTrayRegistryHandle>(Arc::new(
+            codeterm_plugin::titlebar_tray::TitlebarTrayRegistry::new(),
+        ));
         let events = Arc::new(codeterm_events::EventBroadcaster::new());
         let ui = Arc::new(RecordedUiEvents::with_broadcaster(events.clone()));
         let repo_sink = Arc::new(crate::repowatch::TauriRepoEventSink::new(ui.clone()));
@@ -580,6 +673,15 @@ impl ServiceFixture {
         ));
         extensions.insert::<codeterm_plugin::surfaces::SurfaceRegistryHandle>(Arc::new(
             codeterm_plugin::surfaces::SurfaceRegistry::new(),
+        ));
+        extensions.insert::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(Arc::new(
+            codeterm_plugin::bundled_apps::BundledAppRegistry::new(),
+        ));
+        extensions.insert::<codeterm_plugin::specializations::SpecializationRegistryHandle>(
+            Arc::new(codeterm_plugin::specializations::SpecializationRegistry::new()),
+        );
+        extensions.insert::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>(Arc::new(
+            codeterm_plugin::plugin_input::PluginInputRegistry::new(),
         ));
         extensions.insert::<Arc<crate::service::surface::SurfaceRuntimeRegistry>>(Arc::new(
             super::surface::SurfaceRuntimeRegistry::with_builtin_runtimes(&data_dir),
@@ -743,6 +845,7 @@ impl ServiceFixture {
             service,
             ui,
             _owner: owner,
+            adopted_storages: Mutex::default(),
             temp,
         }
     }
@@ -750,9 +853,84 @@ impl ServiceFixture {
 
 impl Drop for ServiceFixture {
     fn drop(&mut self) {
+        if let Some(apps) = self
+            .service
+            .try_ext::<crate::service::workspace_apps::WorkspaceAppsRegistry>()
+        {
+            apps.shutdown_for_test();
+        }
+        let emitter_stopped = self
+            .service
+            .ext::<super::mux_emitter::MuxEmitter>()
+            .shutdown();
+        if !std::thread::panicking() {
+            emitter_stopped.expect("fixture mux emitter shutdown");
+        }
         let reapers = self.service.pty.lock().begin_shutdown().unwrap_or_default();
         for reaper in reapers {
             reaper.reap_in_background();
+        }
+        self.service.revoke_all_tab_credentials();
+        // A detached cron-run-end thread still archives runs and writes logs into the dir.
+        let cron_ends_idle = self
+            .service
+            .run_watcher
+            .wait_for_cron_end_threads(std::time::Duration::from_secs(5));
+        if !std::thread::panicking() {
+            assert!(cron_ends_idle, "fixture cron-run-end threads finish");
+        }
+        let detections_idle = self
+            .service
+            .extensions
+            .get_or_init(super::launch_session_detection::in_flight::LaunchDetections::default)
+            .wait_idle(std::time::Duration::from_secs(5));
+        if !std::thread::panicking() {
+            assert!(detections_idle, "fixture launch session detections finish");
+        }
+        // Background settlement may still be writing delivery state; wait it out, then refuse more.
+        let payloads = &self.service.pending_delivery_payloads;
+        let deadline = std::time::Duration::from_secs(5);
+        let sealed = payloads.user_sends.seal_for_test(deadline)
+            & payloads.agent_deliveries.seal_for_test(deadline);
+        if !std::thread::panicking() {
+            assert!(sealed, "fixture delivery stores quiesce before teardown");
+        }
+        let index_idle = crate::service::plan::search_index::wait_for_fixture_index_idle(
+            std::time::Duration::from_secs(5),
+        );
+        if !std::thread::panicking() {
+            assert!(index_idle, "fixture plan index queue shutdown");
+        }
+        let stopped = super::session_persist::stop_fixture_worker(&self.service);
+        if !std::thread::panicking() {
+            stopped.expect("fixture persistence worker shutdown");
+        }
+        let mut storages = std::mem::take(&mut *self.adopted_storages.lock());
+        storages.extend(
+            self.service
+                .try_ext::<crate::startup::StorageAuthority>()
+                .and_then(|authority| authority.storage())
+                .cloned(),
+        );
+        for storage in storages {
+            let result = storage.shutdown().wait(std::time::Duration::from_secs(5));
+            if !std::thread::panicking() {
+                result.expect("fixture storage shutdown");
+            }
+        }
+        // Windows refuses to delete open SQLite files, and surviving clones share these stores.
+        self.service
+            .mux
+            .write()
+            .attach_closed_store(crate::multiplexer::state::ClosedTabsStore::in_memory());
+        let released = self
+            .service
+            .plan_store
+            .release_database_files_for_test()
+            .map_err(|error| error.to_string())
+            .and_then(|()| self.service.usage_store.release_file());
+        if !std::thread::panicking() {
+            released.expect("fixture sqlite handles close");
         }
     }
 }
@@ -787,6 +965,27 @@ impl ServiceFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixture_removes_its_dir_while_a_spawned_service_clone_outlives_it() {
+        let fixture = ServiceFixture::new(MultiplexerState::new().0);
+        let path = fixture.temp.path().to_path_buf();
+        let storage = fixture.install_seeded_storage_desk();
+        assert!(path.join("usage").join("usage.db").is_file());
+        assert!(path.join(".domios").join("plans.db").is_file());
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let lingering = fixture.service.clone();
+        let holder = std::thread::spawn(move || {
+            released.recv().expect("test releases the lingering clone");
+            lingering
+        });
+        drop(fixture);
+        assert!(!path.exists());
+        release.send(()).unwrap();
+        drop(holder.join().expect("clone holder thread"));
+        drop(storage);
+        assert!(!path.exists());
+    }
 
     #[test]
     fn service_runtime_uses_the_host_pool_from_blocking_workers() {

@@ -49,6 +49,11 @@ function capAgentPayload(input: Record<string,unknown>, cap: number): Record<str
     if (unit >= 0xdc00 && unit <= 0xdfff && previous >= 0xd800 && previous <= 0xdbff) start++;
     bounded[key] = TRUNCATED + body.slice(start);
   }
+  // Oldest live steps go first; the latest ones say what the agent is doing now.
+  while (Array.isArray(bounded.agent_actions) && bounded.agent_actions.length > 0 && utf8Bytes(JSON.stringify(bounded)) > cap) {
+    const rest = bounded.agent_actions.slice(1);
+    if (rest.length) bounded.agent_actions = rest; else delete bounded.agent_actions;
+  }
   // Required metadata remains counted by the aggregate and host limits, even when it cannot fit a row cap.
   return bounded;
 }

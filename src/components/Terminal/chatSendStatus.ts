@@ -13,14 +13,28 @@ import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, 
   failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
-import type { AdmissionEvidence } from "./chatDeliveryModel";
+import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
+import { onResync } from "../../lib/resync";
 import { observeComposerQueue, observeComposerQueueEdit, readHostChatSendStatuses } from "./chatSendStore";
 import { EMPTY_QUEUE, type ComposerSendQueue, type QueuedSendAction, type QueuedSendOutcome } from "./composerQueueModel";
 
 const activeAdmissions = new Set<string>();
+const preparingAdmissions = new Set<string>();
 const ADMISSION_DEADLINE_MS = 60_000;
 const admissionKey = (tabId: string, token: string) => JSON.stringify([tabId, token]);
+const ownsAdmission = (tabId: string, token: string) => {
+  const key = admissionKey(tabId, token);
+  return activeAdmissions.has(key) || preparingAdmissions.has(key);
+};
+
+/** Owns a bubble from its creation until its send request starts: preparation has written nothing, so no
+    reconcile may judge its admission meanwhile. Returns the release; the request start also releases it. */
+export function holdChatSendAdmission(tabId: string, token: string): () => void {
+  const key = admissionKey(tabId, token);
+  preparingAdmissions.add(key);
+  return () => { preparingAdmissions.delete(key); };
+}
 type ReconciliationRun = { phase: "hydrating" | "reading"; dirty: boolean; promise: Promise<ChatSendStatus[]> };
 const reconciliationRuns = new Map<string, ReconciliationRun>();
 
@@ -28,6 +42,14 @@ type WireChatSendStatus = import("../../../gen/ChatSendStatus").ChatSendStatus;
 type SystemSendView = Pick<NonNullable<WireChatSendStatus["system_send"]>, "content" | "sent_at_ms">
   & Partial<NonNullable<WireChatSendStatus["system_send"]>>;
 export type ChatSendStatus = Omit<WireChatSendStatus, "system_send"> & { system_send?: SystemSendView };
+
+/** Remote peers stamp receipts with their raw tab id; composite tabs key their ledger by `mesh:<peer>/<tab>`. */
+export function normalizeChatSendStatusTab<T extends Pick<ChatSendStatus, "tab_id">>(tabId: string, status: T): T | null {
+  if (status.tab_id === tabId) return status;
+  const remote = parseCompositeTabId(tabId);
+  if (remote && status.tab_id === remote.remoteTabId) return { ...status, tab_id: remote.ordinaryTabId };
+  return null;
+}
 
 export function useChatSendStatusSubscription(
   tabId: string | null,
@@ -43,7 +65,8 @@ export function useChatSendStatusSubscription(
       let releaseLocal: UnlistenFn | undefined;
       const stopRail = peerEventRail.observe(remote.peerId, event => {
         if (event.type === "reconcile"
-          || (event.type === "chat-send-status" && event.data.tab_id === remote.remoteTabId)) refresh();
+          || (event.type === "chat-send-status"
+            && (event.data.tab_id === remote.remoteTabId || event.data.tab_id === tabId))) refresh();
       });
       // Home-owned cloud-wake transitions (for example expired_not_delivered) emit directly for the composite tab.
       void listen<ChatSendStatus>("chat-send-status", ({ payload }) => {
@@ -52,11 +75,13 @@ export function useChatSendStatusSubscription(
         if (cancelled) release();
         else releaseLocal = release;
       }).catch(() => {});
+      const stopResync = onResync(refresh);
       refresh();
       return () => {
         cancelled = true;
         releaseLocal?.();
         stopRail();
+        stopResync();
       };
     }
     let cancelled = false;
@@ -72,6 +97,8 @@ export function useChatSendStatusSubscription(
       if (!cancelled && payload.tab_id === tabId) refresh();
     }).then(collect);
     window.addEventListener(EVENT_STREAM_READY, refresh);
+    // A lagged stream stays open and announces the lost events as a resync instead of a reconnect.
+    const stopResync = onResync(refresh);
     void Promise.allSettled([statusListener, queueListener]).then(results => {
       if (!cancelled) refresh();
       const failure = results.find(result => result.status === "rejected");
@@ -83,6 +110,7 @@ export function useChatSendStatusSubscription(
       cancelled = true;
       for (const release of releases) release();
       window.removeEventListener(EVENT_STREAM_READY, refresh);
+      stopResync();
     };
   }, [tabId, observeStatus, reconcile]);
 }
@@ -117,18 +145,24 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
   const requested = readChatSends(tabId);
   const requestedHost = readHostChatSendStatuses(tabId);
   const statusesRead = invoke<ChatSendStatus[]>("chat_send_status", { tabId });
-  const dismissalsRead = invoke<ChatSendDismissal[]>("chat_send_dismissals", { tabId });
+  const dismissalsRead = invoke<ChatSendDismissal[]>("chat_send_dismissals", { tabId }).catch(() => []);
   const queueRead = invoke<ComposerSendQueue>("chat_send_queue", { tabId }).catch(() => EMPTY_QUEUE);
-  const [statuses, dismissals, queue] = await Promise.all([
+  const [rawStatuses, dismissals, queue] = await Promise.all([
     statusesRead,
-    parseCompositeTabId(tabId) ? dismissalsRead : dismissalsRead.catch(() => []),
+    dismissalsRead,
     queueRead,
   ]);
+  const statuses = Array.isArray(rawStatuses)
+    ? rawStatuses.flatMap((status) => {
+        const normalized = normalizeChatSendStatusTab(tabId, status);
+        return normalized ? [normalized] : [];
+      })
+    : [];
   if (Array.isArray(dismissals)) for (const receipt of dismissals) if (receipt.send?.id) observeChatSendDismissal(tabId, receipt);
   reconcileDeliveryStatuses(tabId, statuses, requested, requestedHost);
   observeComposerQueue(tabId, Array.isArray(queue?.items) && Array.isArray(queue?.claimed) && Array.isArray(queue?.edits) ? queue : EMPTY_QUEUE);
-  const unresolved = readChatSends(tabId).filter((send) => !send.dismissed && !send.status && !send.admissionSettled && send.correlationId
-    && !activeAdmissions.has(admissionKey(tabId, send.correlationId)));
+  const unresolved = readChatSends(tabId).filter((send) =>
+    needsAdmissionEvidence(send, Boolean(send.correlationId) && ownsAdmission(tabId, send.correlationId!)));
   if (unresolved.length > 0) {
     for (const send of unresolved) reconcileChatSendAdmission(tabId, send.correlationId!, "unknown");
     try {
@@ -137,7 +171,7 @@ async function reconcileReadyChatMessages(tabId: string): Promise<ChatSendStatus
       );
       if (Array.isArray(evidence)) for (const item of evidence) {
         if (unresolved.some((send) => send.correlationId === item.correlationId)
-          && !activeAdmissions.has(admissionKey(tabId, item.correlationId))) {
+          && !ownsAdmission(tabId, item.correlationId)) {
           reconcileChatSendAdmission(tabId, item.correlationId, item.evidence);
         }
       }
@@ -175,6 +209,7 @@ export async function sendTrackedChatMessage(
   }
   const key = admissionKey(tabId, messageId);
   activeAdmissions.add(key);
+  preparingAdmissions.delete(key);
   let deadline: ReturnType<typeof setTimeout> | undefined;
   try {
     const request = invoke<import("../../../gen/ChatSendResult").ChatSendResult>("chat_send_text", {
@@ -182,7 +217,12 @@ export async function sendTrackedChatMessage(
       text: message,
       clientToken: messageId,
       ...target,
-    }).then(status => { observeDeliveryStatus(status); return status; });
+    }).then(raw => {
+      const status = normalizeChatSendStatusTab(tabId, raw);
+      if (!status) throw new Error("Chat send receipt tab mismatch");
+      observeDeliveryStatus(status);
+      return status;
+    });
     const status = await Promise.race([request, new Promise<never>((_resolve, reject) => {
       deadline = setTimeout(() => reject(new Error("admission_unknown: send request is still unconfirmed")), ADMISSION_DEADLINE_MS);
     })]);
@@ -233,6 +273,10 @@ export function isProvenAdmissionRefusal(error: unknown): boolean {
     "user token retention capacity reached",
     "user original exceeds 4 MiB storage bound",
     "The message recipient changed while preparing the message.",
+    "Context compaction must use the runtime compact control action",
+    "chat_backend_inbound_plain_text_required_before_admission",
+    "Image was not sent:",
+    "Attachment was not sent:",
   ].some((refusal) => message.includes(refusal));
 }
 

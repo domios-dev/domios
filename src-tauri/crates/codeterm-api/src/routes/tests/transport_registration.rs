@@ -274,6 +274,7 @@ async fn transport_domain_registration_contract_team_nonce_and_persisted_rename(
     );
     for path in [
         format!("/api/teams/{team}/rename"),
+        format!("/api/teams/{team}/move"),
         format!("/api/teams/{team}/close"),
         format!("/api/teams/{team}/members"),
         "/api/orchestration/new".into(),

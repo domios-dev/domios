@@ -49,6 +49,7 @@ fn fixture() -> (
     let request = FreshGeneralSessionRequest {
         workspace_id: Some(crate::service::general_agent::general_workspace_id(&mux).unwrap()),
         provider_id: Some(config.agent_provider.clone()),
+        launch_profile: None,
         _cwd: None,
         role: crate::service::general_agent::GENERAL_AGENT_KIND.into(),
         intent: "fresh_general".into(),
@@ -60,6 +61,34 @@ fn fixture() -> (
     .resolve(&mux, &config)
     .unwrap();
     (mux, config, request)
+}
+
+#[test]
+fn a_second_general_tab_is_refused_naming_the_general_and_the_fresh_restart() {
+    let (mut mux, _, _) = fixture();
+    let main_id = mux.resolve_tab_id(GENERAL_ALIAS).unwrap();
+    let _ = mux.rename_tab(&main_id, "Domios");
+    let tab_count = |mux: &MultiplexerState| {
+        mux.list_workspaces()
+            .iter()
+            .map(|workspace| workspace.tab_ids.len())
+            .sum::<usize>()
+    };
+    let tabs_before = tab_count(&mux);
+
+    let refusal = refuse_second_general(&mux).unwrap_err();
+
+    assert!(refusal.starts_with(SECOND_GENERAL_REFUSED));
+    assert!(refusal.contains("\"Domios\""));
+    assert!(refusal.contains(&format!("tab {main_id}")));
+    assert!(refusal.contains(&format!("domios agent restart --tab {main_id} --fresh")));
+    assert_eq!(tab_count(&mux), tabs_before);
+    assert_eq!(mux.resolve_tab_id(GENERAL_ALIAS), Some(main_id));
+}
+
+#[test]
+fn without_a_general_tab_there_is_nothing_to_refuse() {
+    assert!(refuse_second_general(&MultiplexerState::empty()).is_ok());
 }
 
 #[test]
@@ -113,8 +142,9 @@ fn fresh_general_selection_preserves_main_aliases_binding_and_focus() {
 }
 
 #[test]
-fn sanctioned_general_session_survives_durable_snapshot_restore() {
+fn snapshot_restore_keeps_only_the_machine_general() {
     let (mut mux, _, request) = fixture();
+    let main = mux.resolve_tab_id(GENERAL_ALIAS).unwrap();
     let fresh = create_fresh_tab(
         &mut mux,
         &request.workspace_id,
@@ -123,17 +153,14 @@ fn sanctioned_general_session_survives_durable_snapshot_restore() {
         &SpawnAgentParams::default(),
     )
     .unwrap();
-    mux.get_tab_mut(&fresh).unwrap().cwd = Some("changed-working-directory".into());
     let mut restored = MultiplexerState::from_session_snapshot(&mux.to_session_snapshot());
     ensure_general_workspace(&mut restored, false);
+    assert_eq!(restored.resolve_tab_id(GENERAL_ALIAS), Some(main.clone()));
+    assert!(crate::service::general_agent::is_general_agent(
+        restored.get_tab(&main).unwrap()
+    ));
+    assert!(restored.get_tab(&fresh).is_none());
     assert!(crate::service::general_agent::confine_general_agent_kind(&mut restored).is_empty());
-    let tab = restored.get_tab(&fresh).unwrap();
-    assert!(crate::service::general_agent::is_general_agent(tab));
-    assert_eq!(
-        tab.provisioned_cwd.as_deref(),
-        super::super::general_dir().to_str()
-    );
-    assert_eq!(tab.cwd.as_deref(), Some("changed-working-directory"));
 }
 
 #[test]

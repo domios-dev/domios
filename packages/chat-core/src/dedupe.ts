@@ -45,18 +45,32 @@ function fileName(path: string): string {
   return parts[parts.length - 1] || path;
 }
 
+/** The runtime copies an attachment into the agent's pad inbox and rewrites its path, but keeps the
+ *  attachment's id as `attachment:<original path>`; the bubble only ever knew the original. */
+function attachmentSourcePaths(path: string, candidate: NormalizedChatMessage): string[] {
+  const paths = [path];
+  for (const attachment of candidate.attachments ?? []) {
+    if (attachment.path !== path || !attachment.id.startsWith("attachment:")) continue;
+    const original = attachment.id.slice("attachment:".length);
+    if (original && !paths.includes(original)) paths.push(original);
+  }
+  return paths;
+}
+
 function markerEchoMatchesParsed(echo: OptimisticEcho, candidate: NormalizedChatMessage): boolean {
   const content = userEchoBody(echo.content);
   const attachments = candidate.segments?.filter((segment) => segment.type === "attachment") ?? [];
   return attachments.some((segment) => {
     if (segment.kind === "voice" && (attachments.length !== 1 || candidate.segments?.some((part) =>
       part.type === "frame" || (part.type === "text" && Boolean(part.text.trim())) || (part.type === "paste" && Boolean(part.body.trim()))))) return false;
-    if (echo.segments?.some((own) => own.type === "attachment" && own.kind === segment.kind && own.path === segment.path)) return true;
-    if (segment.kind === "voice") {
-      return content.startsWith(markVoice(segment.path)) || content.startsWith(markVoice(segment.path, null, ""));
-    }
-    return content.startsWith(formatAttachmentMarker(segment.path, segment.kind as AttachmentKind, segment.label ?? undefined))
-      || content.startsWith(buildMarker(segment.kind === "image" ? "photo" : "file", [["file", segment.path]]));
+    return attachmentSourcePaths(segment.path, candidate).some((path) => {
+      if (echo.segments?.some((own) => own.type === "attachment" && own.kind === segment.kind && own.path === path)) return true;
+      if (segment.kind === "voice") {
+        return content.startsWith(markVoice(path)) || content.startsWith(markVoice(path, null, ""));
+      }
+      return content.startsWith(formatAttachmentMarker(path, segment.kind as AttachmentKind, segment.label ?? undefined))
+        || content.startsWith(buildMarker(segment.kind === "image" ? "photo" : "file", [["file", path]]));
+    });
   });
 }
 

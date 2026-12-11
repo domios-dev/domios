@@ -2,10 +2,13 @@
 mod git_inputs;
 #[path = "../src-tauri/build/plugin_bundles.rs"]
 mod plugin_bundles;
+#[path = "../src-tauri/build/static_vcruntime.rs"]
+mod static_vcruntime;
 
 use std::process::Command;
 
 fn main() {
+    static_vcruntime::link();
     plugin_bundles::generate_system_plugin_hashes(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
     for path in ["HEAD", "packed-refs"] {
         if let Some(path) = git_output(&["rev-parse", "--git-path", path]) {

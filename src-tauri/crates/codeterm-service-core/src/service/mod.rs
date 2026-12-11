@@ -29,8 +29,11 @@ pub mod chat_wallpaper;
 mod image_attachments;
 pub mod lazy_restore;
 pub mod live_transcript;
+mod lost_turn;
 pub mod provider_accounts;
+pub mod recovery_fault;
 pub mod tab_mutation_authority;
+mod tab_processes;
 pub mod tab_todos;
 pub use ai_helper_spawn::AiHelperRequest;
 pub mod analytics;
@@ -104,10 +107,15 @@ mod tab_input_policy;
 pub use paired_planner::{bind_pending_paired_planner, tab_has_pending_paired_planner};
 pub mod orchestrator;
 pub mod ordered_actions;
+pub mod package_container;
 pub mod parked_user_delivery;
+pub mod plugin_packages;
+pub mod plugin_tray;
 pub mod post_update;
 pub mod process_tree;
+pub(crate) mod prompt_answer;
 pub mod prompt_resolution;
+pub mod prompt_suggestions;
 #[cfg(any(test, feature = "test-support"))]
 pub use prompt_resolution::tests as prompt_resolution_tests;
 pub(crate) mod protocol_recorder;
@@ -142,8 +150,10 @@ pub(crate) mod directory_trust;
 pub mod execution_sandbox;
 pub use execution_sandbox::{
     enforce_delegation_ceiling as execution_sandbox_enforce_delegation_ceiling,
+    refuse_confined_install as execution_sandbox_refuse_confined_install,
     refuse_confined_mesh_delegation as execution_sandbox_refuse_confined_mesh_delegation,
 };
+pub use spawn::inherit_remote_origin_agent_spawn;
 mod folder_trust_carryover;
 
 mod output;
@@ -213,6 +223,7 @@ pub mod step_agent_run;
 pub use spawn_cwd::CwdRefusal;
 mod remote_execution;
 pub mod spawn_factory;
+pub mod spawn_failure;
 mod spawn_hidden_launch;
 pub mod spawn_launch_verdict;
 pub mod spawn_params;
@@ -241,6 +252,7 @@ mod utility_tabs;
 pub use status_reconciliation::SNAPSHOT_BUSY_ERROR;
 pub mod blocking;
 pub use blocking::run as blocking_run;
+pub mod browser_runtime;
 pub mod launch_credentials;
 mod machine_identity;
 pub mod restored_launch;
@@ -262,6 +274,8 @@ pub mod tab_credentials;
 pub mod tab_lifecycle;
 pub mod tab_repair;
 pub(crate) mod tab_session_binding;
+pub mod tab_sleep;
+pub use tab_sleep::{TabSleepError, TabSleepOutcome};
 pub mod tab_transport;
 pub mod tab_transport_chat;
 pub mod task_lane_guard;
@@ -269,6 +283,7 @@ pub mod team_catalog;
 pub mod team_channels;
 pub mod team_core;
 pub mod team_exchange;
+pub mod team_lifecycle_admission;
 pub mod team_manager_spawn;
 pub mod team_membership;
 pub mod team_roles;
@@ -315,7 +330,8 @@ pub use worker_loss::BUSY_WORKER_CLOSE_REFUSAL_PREFIX;
 pub mod durable_delivery;
 mod worker_persona;
 mod workspace;
-pub(crate) mod workspace_cwd;
+pub mod workspace_apps;
+pub mod workspace_cwd;
 mod workspace_provision;
 
 pub const AGENT_TAB_CLOSE_REFUSAL_PREFIX: &str = "workspace close refused";
@@ -349,7 +365,7 @@ pub use inject_verify::{
     InjectionResult, VerifyOpts,
 };
 pub use orchestration_data::TabStatusInfo;
-pub use orchestration_data::{TeamPlanCaller, TeamPlanCreationError, WorkerTurnSignal};
+pub use orchestration_data::{TeamPlanCaller, TeamPlanCreationError};
 #[cfg(any(test, feature = "test-support"))]
 pub use orchestrator::arm_provider_session_for_test;
 #[cfg(any(test, feature = "test-support"))]
@@ -368,7 +384,10 @@ pub use plan_authority::{
 };
 pub use session_binding_state::SessionBindingState;
 pub use spawn_params::starter_prompt_for_role;
-pub use tab::{normalize_tab_description, task_tab_description, MAX_TAB_DESCRIPTION_CHARS};
+pub use tab::{
+    normalize_tab_description, sanitize_auto_tab_description, task_tab_description,
+    MAX_TAB_DESCRIPTION_CHARS,
+};
 pub use tab_budget::{evaluate_tab_budget, TabBudgetLevel, TabBudgetNotice};
 pub use team_core::TeamMutationCaller;
 pub use team_core::TeamPlanError;
@@ -462,6 +481,10 @@ pub struct ServiceContext {
 pub type ServiceState = Arc<ServiceContext>;
 
 impl ServiceContext {
+    pub fn data_dir(&self) -> &std::path::Path {
+        &self.agent_pad_data_dir
+    }
+
     pub fn weak_self(&self) -> std::sync::Weak<Self> {
         self.try_ext::<std::sync::Weak<Self>>()
             .cloned()
@@ -1022,7 +1045,9 @@ pub use pty_ownership::OwnershipEvent;
 
 pub use model_defaults::start as start_model_defaults;
 pub use provider_update::check_available as check_provider_update_available;
-pub use skill_mirror::{mirror_skills_to_providers, seed_bundled_skills};
+pub use skill_mirror::{
+    mirror_skills_for_registry, mirror_skills_to_providers, seed_bundled_skills,
+};
 pub use utility_deadline::restore as restore_utility_deadlines;
 
 pub use supporter_notify::record_launch as supporter_record_launch;

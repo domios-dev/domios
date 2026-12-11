@@ -17,6 +17,48 @@ module.exports = {
 "#;
 
 #[test]
+fn exact_return_never_replaces_a_missing_even_unused_thread() {
+    let (fixture, tab, peer, _cleanup) = runtime_fixture_with(PROVIDER);
+    let session = for_tab(&tab).unwrap();
+    crate::async_runtime::block_on(async {
+        bind(&fixture.service, &session, "own-thread", true).unwrap();
+        let server = tokio::spawn(async move {
+            let (reader, mut writer) = tokio::io::split(peer);
+            let mut lines = BufReader::new(reader).lines();
+            let request: Value =
+                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+            assert_eq!(request["method"], "fixture/resume");
+            let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":{}});
+            writer
+                .write_all(format!("{reply}\n").as_bytes())
+                .await
+                .unwrap();
+            lines
+        });
+        let process = session.process.lock().clone().unwrap();
+        let result = load(
+            &fixture.service,
+            &session.provider,
+            &session,
+            &process,
+            RuntimeOperation::ResumeThread {
+                thread_id: "own-thread".into(),
+                instructions: String::new(),
+                settings: RuntimeSettings::default(),
+            },
+            true,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(
+            session.context.lock().thread_id.as_deref(),
+            Some("own-thread")
+        );
+        let _reader = server.await.unwrap();
+    });
+}
+
+#[test]
 fn refused_session_load_retains_binding_and_never_opens_even_an_unused_thread() {
     for unused_thread in [false, true] {
         let source = PROVIDER.replace("thread_not_found", "session_load_refused");
@@ -49,6 +91,7 @@ fn refused_session_load_retains_binding_and_never_opens_even_an_unused_thread() 
                     instructions: String::new(),
                     settings: RuntimeSettings::default(),
                 },
+                false,
             )
             .await;
             server.await.unwrap();
@@ -153,6 +196,7 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
                     instructions: "opaque-instructions".into(),
                     settings: RuntimeSettings::default(),
                 },
+                false,
             )
             .await;
             server.await.unwrap();

@@ -2,7 +2,7 @@ use super::*;
 use crate::plan::{AgentRef, OrchestratorRef, Plan, TaskStatus};
 
 fn store_with_task() -> (PlanStore, String, String) {
-    let root = tempfile::tempdir().unwrap().keep();
+    let root = codeterm_paths::remove_at_exit(tempfile::tempdir().unwrap().keep());
     let store = PlanStore::new_for_test(&root);
     let mut plan = Plan::new(
         "T".into(),

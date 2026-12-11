@@ -1,0 +1,24 @@
+{
+  "name": "Saw bass",
+  "engine": "subtractive",
+  "tags": ["bass", "saw", "default"],
+  "notes": "Punchy analog-style saw bass with resonant lowpass envelope.",
+  "params": {
+    "amp.gain": -5,
+    "amp.env": { "a": 0.003, "d": 0.28, "s": 0.7, "r": 0.14, "curve": "exp" },
+    "amp.velocity": 0.75,
+    "voices": 1,
+    "osc1.wave": "saw",
+    "osc1.level": 0.85,
+    "osc2.wave": "saw",
+    "osc2.level": 0.4,
+    "osc2.detune": 7,
+    "sub.level": 0.55,
+    "filter.type": "lowpass",
+    "filter.cutoff": 240,
+    "filter.q": 2.2,
+    "filter.env": { "a": 0.002, "d": 0.16, "s": 0.12, "r": 0.1, "curve": "exp" },
+    "filter.env_amount": 36,
+    "filter.keytrack": 0.35
+  }
+}

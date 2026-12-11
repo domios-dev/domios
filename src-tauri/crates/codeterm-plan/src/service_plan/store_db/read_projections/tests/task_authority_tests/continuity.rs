@@ -39,6 +39,8 @@ fn rich_plan(root: &std::path::Path) -> Plan {
     task["review_evidence"] = json!([{"id":"evidence","from":{"tab_id":"reviewer","session_id":"session","title":"Reviewer"},"verdict":"accept","note":"reviewed","at":1}]);
     task["review_override"] =
         json!({"owner":"owner","reason":"reason","reproduction":"proof","at":1});
+    task["review_oracle_locked_at"] = json!(1);
+    task["owner_amendment_at"] = json!(1);
     task["review_audit"] = json!([{"id":"audit","owner":"owner","reason":"reason","reproduction":"proof","round":1,"at":1}]);
     task["tags"] = json!(["work:change"]);
     task["section_ids"] = json!(["section"]);

@@ -1,0 +1,24 @@
+❯ /model
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1.  Default (recommended)  Opus 5.5 · Best for everyday, complex tasks
+    2.  Opus 5.5               For complex work and everyday tasks
+    3.  Fable 5.2              For your toughest challenges
+    4.  Sonnet 5.5 ✔           Most efficient for simpler tasks
+    5.  Haiku 5.5              Fastest for quick answers
+  ❯ ▾   More models
+    6.  Fable 5.1              Most capable for your hardest and longest-running tasks
+    7.  Haiku 4.5              Fastest for quick answers
+    8.  Sonnet 5               Efficient for routine tasks
+    9.  Opus 5                 Best for everyday, complex tasks
+    10. Fable 5                Most capable for your hardest and longest-running tasks
+    ↓ 4 more
+
+
+
+  Use /fast to turn on fast mode (Opus 5.5).
+
+  Enter to collapse · Esc to cancel

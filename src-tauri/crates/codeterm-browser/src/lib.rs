@@ -2,12 +2,15 @@ mod capture;
 pub mod cdp;
 pub mod cdp_wire;
 pub mod completion;
+pub mod emulation_gate;
+pub mod identity;
 pub mod launch;
 pub mod locator;
 pub mod process;
 pub mod profile;
 mod resize;
 pub mod runtime;
+pub mod runtime_settings;
 pub mod screencast;
 pub mod snapshot;
 pub mod surface_contracts;
@@ -126,10 +129,15 @@ pub struct BrowserHost {
 pub enum BrowserStatus {
     Closed,
     Running,
+    NeedsBrowser,
     Error(String),
 }
 
 impl BrowserHost {
+    pub fn configured_binary(&self) -> Option<PathBuf> {
+        self.config.binary.clone()
+    }
+
     pub fn new(config: BrowserHostConfig) -> Self {
         let initial = config.initial_viewport;
         Self {
@@ -206,11 +214,17 @@ impl BrowserHost {
         outcome
     }
 
-    async fn launch(&self, profile: ProfileKind, exclusive: bool) -> Result<Arc<Runtime>, String> {
+    async fn launch(
+        &self,
+        profile: ProfileKind,
+        exclusive: bool,
+        selected: Option<locator::LocatedBrowser>,
+    ) -> Result<Arc<Runtime>, String> {
         let viewport = self.viewport.lock().current();
         self.frames.set_params(ScreencastParams::new(viewport));
         let runtime = runtime::launch(
             self.config.binary.clone(),
+            selected,
             &self.config.layout,
             profile,
             exclusive,
@@ -224,19 +238,60 @@ impl BrowserHost {
 
     /// Start or reuse this instance's Chromium; a different profile relaunches it.
     pub async fn open(&self, options: OpenOptions) -> Result<OpenedBrowser, String> {
-        self.open_with_access(options, false).await
+        self.open_with_access(options, false, || async { Ok(None) })
+            .await
     }
 
     pub async fn open_exclusive(&self, options: OpenOptions) -> Result<OpenedBrowser, String> {
         profile::validate_named_profile(&options.profile)?;
-        self.open_with_access(options, true).await
+        self.open_with_access(options, true, || async { Ok(None) })
+            .await
     }
 
-    async fn open_with_access(
+    pub async fn open_selected(
         &self,
         options: OpenOptions,
         exclusive: bool,
+        selected: locator::LocatedBrowser,
     ) -> Result<OpenedBrowser, String> {
+        if exclusive {
+            profile::validate_named_profile(&options.profile)?;
+        }
+        self.open_with_access(options, exclusive, || async move { Ok(Some(selected)) })
+            .await
+    }
+
+    pub async fn open_with_admission<F, Fut>(
+        &self,
+        options: OpenOptions,
+        exclusive: bool,
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<locator::LocatedBrowser, String>> + Send,
+    {
+        if exclusive {
+            profile::validate_named_profile(&options.profile)?;
+        }
+        self.open_with_access(
+            options,
+            exclusive,
+            || async move { admission().await.map(Some) },
+        )
+        .await
+    }
+
+    async fn open_with_access<F, Fut>(
+        &self,
+        options: OpenOptions,
+        exclusive: bool,
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<Option<locator::LocatedBrowser>, String>> + Send,
+    {
         let _lifecycle = self.lifecycle.lock().await;
         self.ensure_open()?;
         let wanted = ProfileKind::from_request(&options.profile);
@@ -253,6 +308,7 @@ impl BrowserHost {
                 return Ok(OpenedBrowser::from_runtime(runtime, true));
             }
         }
+        let selected = admission().await?;
         drop(current);
         close_result(self.stop_current().await).map_err(|error| error.to_string())?;
         {
@@ -260,7 +316,7 @@ impl BrowserHost {
             *model = ViewportModel::new(ViewportMode::Owned, model.current());
             model.apply(viewport_request(&options));
         }
-        let runtime = self.launch(wanted, exclusive).await?;
+        let runtime = self.launch(wanted, exclusive, selected).await?;
         Ok(OpenedBrowser::from_runtime(&runtime, false))
     }
 
@@ -368,6 +424,41 @@ impl BrowserHost {
 
     /// Relaunch under `name` (`""` = clean) and reopen the current web page there.
     pub async fn use_profile(&self, name: &str) -> Result<OpenedBrowser, String> {
+        self.use_profile_with_selection(name, || async { Ok(None) })
+            .await
+    }
+
+    pub async fn use_profile_selected(
+        &self,
+        name: &str,
+        selected: locator::LocatedBrowser,
+    ) -> Result<OpenedBrowser, String> {
+        self.use_profile_with_selection(name, || async move { Ok(Some(selected)) })
+            .await
+    }
+
+    pub async fn use_profile_with_admission<F, Fut>(
+        &self,
+        name: &str,
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<locator::LocatedBrowser, String>> + Send,
+    {
+        self.use_profile_with_selection(name, || async move { admission().await.map(Some) })
+            .await
+    }
+
+    async fn use_profile_with_selection<F, Fut>(
+        &self,
+        name: &str,
+        admission: F,
+    ) -> Result<OpenedBrowser, String>
+    where
+        F: FnOnce() -> Fut + Send,
+        Fut: std::future::Future<Output = Result<Option<locator::LocatedBrowser>, String>> + Send,
+    {
         let _lifecycle = self.lifecycle.lock().await;
         self.ensure_open()?;
         let wanted = ProfileKind::from_request(name);
@@ -383,6 +474,7 @@ impl BrowserHost {
         if let (OpenPlan::Reuse, Some(runtime)) = (plan_open(alive, &wanted), &current) {
             return Ok(OpenedBrowser::from_runtime(runtime, true));
         }
+        let selected = admission().await?;
         let carry = match &current {
             Some(runtime) => runtime::current_url(runtime)
                 .await
@@ -391,7 +483,7 @@ impl BrowserHost {
         };
         drop(current);
         close_result(self.stop_current().await).map_err(|error| error.to_string())?;
-        let runtime = self.launch(wanted, false).await?;
+        let runtime = self.launch(wanted, false, selected).await?;
         if let Some(url) = carry {
             if let Err(error) = runtime
                 .page

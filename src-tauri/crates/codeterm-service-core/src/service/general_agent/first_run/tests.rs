@@ -10,7 +10,13 @@ fn first_run_selects_general_instead_of_the_installer_before_announcing_state() 
     mux.set_active_tab(&workspace, &installer).unwrap();
     mux.set_focused_tab(&installer).unwrap();
 
-    prepare_first_run_general(&mut mux, true, None).unwrap();
+    prepare_first_run_general(
+        &mut mux,
+        true,
+        None,
+        crate::service::general_agent::DEFAULT_GENERAL_NAME,
+    )
+    .unwrap();
 
     let general = mux.resolve_tab_id(GENERAL_ALIAS).unwrap();
     let snapshot = mux.snapshot();
@@ -36,7 +42,13 @@ fn first_run_chat_backend_general_starts_with_chat_backing_and_no_pty_boot_stage
     let mut mux = MultiplexerState::empty();
     ensure_first_run_tab(&mut mux);
 
-    prepare_first_run_general(&mut mux, true, Some("fixture-runtime")).unwrap();
+    prepare_first_run_general(
+        &mut mux,
+        true,
+        Some("fixture-runtime"),
+        crate::service::general_agent::DEFAULT_GENERAL_NAME,
+    )
+    .unwrap();
 
     let general = mux.resolve_tab_id(GENERAL_ALIAS).unwrap();
     let tab = mux.get_tab(&general).expect("general Tab");
@@ -272,6 +284,7 @@ fn ghost_repro_restore_from_old_snapshot_drops_picker_tab() {
                     report_target_tab_id: None,
                     report_target_mesh_peer: None,
                     ownership: None,
+                    remote_origin_peer_id: None,
                     can_spawn: false,
                     depth: 0,
                     chat_view: Some(false),

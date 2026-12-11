@@ -233,7 +233,7 @@ jobs:
         id: ci-1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 1
+          fetch-depth: 2
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
         id: ci-3
         with:

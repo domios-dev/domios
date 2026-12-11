@@ -24,10 +24,7 @@ impl TabCaller {
         method: &str,
         params: &mut Option<serde_json::Value>,
     ) -> Result<(), String> {
-        if method.starts_with("model_provider.")
-            || method.starts_with("diagnostics.")
-            || method == "rest_api.restart"
-        {
+        if method.starts_with("diagnostics.") || method == "rest_api.restart" {
             return Err("RPC requires the local owner credential".into());
         }
         let body = params.get_or_insert_with(|| serde_json::json!({}));
@@ -47,6 +44,10 @@ impl TabCaller {
                 let claim = value.as_str().ok_or("Invalid caller tab claim")?;
                 self.validate_claim(Some(claim))?;
             }
+        }
+        if method == "system.capabilities" {
+            body.insert("caller_tab_id".into(), self.tab_id.clone().into());
+            return Ok(());
         }
         if method.starts_with("system.") || method.starts_with("rest_api.") {
             return Ok(());
@@ -231,9 +232,55 @@ impl TabCredentials {
         self.0.lock().remove(tab_id);
         self.1.lock().remove(tab_id);
     }
+
+    fn revoke_all(&self) {
+        let credentials = std::mem::take(&mut *self.0.lock());
+        let handoffs = std::mem::take(&mut *self.1.lock());
+        drop(credentials);
+        drop(handoffs);
+    }
 }
 
 impl super::ServiceContext {
+    /// Holds mux then credential authority through a short non-reentrant publication.
+    pub(crate) fn with_general_credential<T>(
+        &self,
+        caller: &TabCaller,
+        token: &str,
+        expected_session: Option<&str>,
+        operation: impl FnOnce(&str) -> T,
+    ) -> Result<T, ()> {
+        let mux = self.mux.read();
+        let tab = mux.get_tab(&caller.tab_id).ok_or(())?;
+        let session = tab
+            .agent_session_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or(())?;
+        if caller.binding_nonce.is_empty()
+            || tab.session_binding_nonce.as_deref() != Some(caller.binding_nonce.as_str())
+            || tab.reported_session_binding_nonce.as_deref() != Some(caller.binding_nonce.as_str())
+            || expected_session.is_some_and(|expected| expected != session)
+            || !tab.protected
+            || !super::general_agent::is_general_agent(tab)
+            || tab.neighbor_authority.is_some()
+            || tab.ownership.is_some()
+            || tab.report_target_mesh_peer.is_some()
+            || tab.exit_suspected_at.is_some()
+        {
+            return Err(());
+        }
+        let credentials = self.tab_credentials.0.lock();
+        let credential = credentials.get(&caller.tab_id).ok_or(())?;
+        if credential.caller != *caller
+            || credential.session.as_deref() != Some(session)
+            || !super::tokens::constant_time_eq(credential.token.as_bytes(), token.as_bytes())
+        {
+            return Err(());
+        }
+        Ok(operation(session))
+    }
+
     pub(crate) fn start_unused_runtime_thread_credential(&self, caller: TabCaller, thread: &str) {
         let mut credentials = self.tab_credentials.0.lock();
         let mut credential = Credential::new(caller);
@@ -400,6 +447,45 @@ impl super::ServiceContext {
                     }
                 }
                 caller.bind_rpc(method, params)?;
+                if method.starts_with("model_provider.") {
+                    let attested = self.mux.read().get_tab(&caller.tab_id).is_some_and(|tab| {
+                        tab.agent_session_id.is_some()
+                            && tab
+                                .agent_type
+                                .as_deref()
+                                .is_some_and(|id| self.agent_registry.provider_arc(id).is_some())
+                            && tab.neighbor_authority.is_none()
+                            && tab.session_binding_nonce.as_deref()
+                                == Some(caller.binding_nonce.as_str())
+                            && tab.reported_session_binding_nonce.as_deref()
+                                == Some(caller.binding_nonce.as_str())
+                    });
+                    if !attested || !self.effective_full_access(&caller.tab_id) {
+                        return Err("Model provider management requires an authenticated full-access local agent".into());
+                    }
+                    let body = params
+                        .as_mut()
+                        .and_then(serde_json::Value::as_object_mut)
+                        .ok_or("RPC params must be an object")?;
+                    let permitted = matches!(
+                        method,
+                        "model_provider.list"
+                            | "model_provider.test"
+                            | "model_provider.add_no_auth"
+                    ) || (method == "model_provider.discover"
+                        && body.get("value").is_none_or(serde_json::Value::is_null)
+                        && body
+                            .get("source_secret")
+                            .is_none_or(serde_json::Value::is_null));
+                    if !permitted {
+                        return Err(
+                            "This model provider operation requires the local owner credential"
+                                .into(),
+                        );
+                    }
+                    body.remove("caller_tab_id");
+                    body.remove("session_binding_nonce");
+                }
                 let session = self
                     .mux
                     .read()
@@ -581,6 +667,10 @@ impl super::ServiceContext {
 
     pub fn revoke_tab_credential(&self, tab_id: &str) {
         self.tab_credentials.revoke(tab_id);
+    }
+
+    pub fn revoke_all_tab_credentials(&self) {
+        self.tab_credentials.revoke_all();
     }
 }
 

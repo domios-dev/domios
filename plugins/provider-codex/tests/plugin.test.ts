@@ -231,7 +231,7 @@ eq(plugin.meta.displayName, "Codex", "meta.displayName");
     "detectLaunchSession", "releaseTabLaunchArtifacts", "sweepLaunchArtifacts", "classifiedPromptAutoResponse",
     "updatePromptSafeChoice", "providerSelfUpdateCapability", "runtimePlan", "runtimeResponse", "runtimeReduce", "runtimeStoredHistory", "runtimeStoredHistoryAvailable", "runtimeStoredRecords",
     "runAgentTask", "abortAgentTask",
-    "openSession", "sendMessage", "poll", "closeSession", "viewCall", "discoverRemoteTask",
+    "openSession", "sendMessage", "poll", "closeSession", "viewCall", "discoverRemoteTask", "pureScreenParsers",
   ].sort();
   eq(Object.keys(loadHostPlugin()).sort(), expectedSurface, "plugin exposes the supported API surface");
   eq(loadHostPlugin().sessionResume(), { exact: true }, "exact session resume is explicitly declared");

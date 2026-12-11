@@ -149,6 +149,69 @@ fn roleless_resume_reports_exact_promotion_and_relink_actions() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn sessions_resume_refuses_different_workspace_while_tab_is_alive() {
+    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
+    use codeterm_service_core::multiplexer::{state::MultiplexerState, types::TabBacking};
+    use codeterm_service_core::service::test_fixture::ServiceFixture;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let old_ws = mux.find_workspace_for_tab(&tab_id).unwrap();
+    let new_ws = mux.create_workspace("Rekap".into(), None).id;
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.chat_view = true;
+    tab.agent_type = Some("resume-fixture".into());
+    tab.agent_session_id = Some("live-session".into());
+    tab.session_binding_nonce = Some("live-nonce".into());
+    tab.reported_session_binding_nonce = Some("live-nonce".into());
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: "resume-fixture".into(),
+        session_id: "live-session".into(),
+    };
+    let fixture = ServiceFixture::new(mux);
+    fixture.set_agent_full_access(false);
+    let manifest = PluginManifest::from_json_str(
+        &json!({
+            "id":"resume-fixture","version":"1.0.0","displayName":"Fixture",
+            "capabilities":{"agentProvider":true}, "permissions":{}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let source = format!(
+        "module.exports = {{findSession(id) {{return {{sessionId:id,projectPath:{},filePath:'opaque-session-record'}};}}}};",
+        serde_json::to_string(&fixture.temp.path().display().to_string()).unwrap(),
+    );
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(JsProvider::new(
+            manifest,
+            Arc::new(PluginVm::from_source("resume-fixture", source).unwrap()),
+        )));
+
+    let state = crate::test_support::app_state(&fixture);
+    let error = resume_session_api(
+        AxumState(state),
+        HeaderMap::new(),
+        Path("live-session".into()),
+        OptionalJson(Some(ResumeSessionBody {
+            title: None,
+            workspace_id: Some(new_ws.clone()),
+            workspace_name: None,
+            model: None,
+        })),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.0, StatusCode::CONFLICT);
+    assert!(error.1.contains(&tab_id), "{error:?}");
+    assert!(error.1.contains(&old_ws), "{error:?}");
+    assert!(error.1.contains(&new_ws), "{error:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn search_sessions_api_matches_windows_leading_slash_and_backslash_project_paths() {
     use codeterm_service_core::agent::provider::{
         AgentLaunchParams, AgentProvider, ReadinessStrategy, SessionContent, SessionContentQuery,
@@ -255,4 +318,25 @@ async fn search_sessions_api_matches_windows_leading_slash_and_backslash_project
         assert_eq!(hits.len(), 1, "expected hit for project={project}");
         assert_eq!(hits[0]["meta"]["session_id"], "acp-win-session");
     }
+}
+
+#[test]
+fn resumed_session_routes_provider_title_to_description_and_keeps_tab_name_free() {
+    let (title, provenance, description) =
+        resumed_tab_identity(None, Some("  Drafting\tCanvas App Plan Tasks  "));
+    assert_eq!(title, None);
+    assert_eq!(provenance, None);
+    assert_eq!(
+        description.as_deref(),
+        Some("Drafting Canvas App Plan Tasks")
+    );
+
+    let (title, provenance, description) =
+        resumed_tab_identity(Some("Scout".into()), Some("Windows ACP session"));
+    assert_eq!(title.as_deref(), Some("Scout"));
+    assert_eq!(
+        provenance,
+        Some(codeterm_service_core::service::SpawnIdentityProvenance::UserSupplied)
+    );
+    assert_eq!(description.as_deref(), Some("Windows ACP session"));
 }

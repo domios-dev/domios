@@ -5,11 +5,15 @@ import type { ConnectBlockState } from "./connectBlockModel";
 import type { PluginBlockState, PluginLifecycleKind } from "./pluginBlockModel";
 import type { SettingBlockState, SettingValue } from "./settingBlockModel";
 import type { AgentBlockState } from "./agentBlockModel";
+import type { EntityCardState, EntityMember, EntityOpenTarget } from "./entityCardModel";
+import type { EntityRef } from "../codeterm/entityMarkers";
 import type { ChecklistBlockState } from "./checklistBlockModel";
 import type { ChoiceBlockState } from "./choiceBlockModel";
 import type { JobBlockState } from "./jobBlockModel";
 import type { TasksBlockState } from "./tasksBlockModel";
+import type { AppEmbedBlockHost } from "./AppEmbedBlock";
 import type { CanonicalMentionKind } from "../codeterm/canonicalMentions";
+import type { MediaInspectorTarget } from "./mediaInspector";
 
 export interface ChatMentionValue {
   state?: "loading" | "closed" | "ambiguous";
@@ -72,6 +76,17 @@ export interface AgentBlockHost {
   stop(tabRef: string): Promise<void>;
 }
 
+/** Teams, plans, workspaces and apps keyed by `entityKey`; Open runs the app's own navigation. */
+export interface EntityCardHost {
+  binding: LiveBindingSource<EntityCardState>;
+  /** A rejection shows as the card's failure line. */
+  open(key: string, target: EntityOpenTarget): void | Promise<void>;
+  openMember(tabId: string): void;
+  renderAvatar?(member: EntityMember): React.ReactNode;
+  /** The machine a marker names when it gives none, from the chat it appears in. */
+  scope?(entity: EntityRef, chatTabId: string | undefined): EntityRef;
+}
+
 /** Crons and Blueprints keyed by id or exact name; actions use the Jobs view's own commands. */
 export interface JobBlockHost {
   binding: LiveBindingSource<JobBlockState>;
@@ -96,9 +111,12 @@ export interface TasksBlockHost {
 
 export interface ChatCardMenuItem {
   label: string;
+  ariaLabel?: string;
   icon?: React.ReactNode;
   /** Present for an on/off item such as Pin. */
   checked?: boolean;
+  disabled?: boolean;
+  title?: string;
   testId?: string;
   /** What the item does, so a card's menu and its message's menu merge without duplicates (see `mergeMessageMenu`). */
   kind?: MessageMenuKind;
@@ -114,9 +132,11 @@ export interface ChatCardMenuSpec {
   items: readonly ChatCardMenuItem[];
 }
 
+export type ObservedDsKind = Exclude<DsKind, "audio" | "video" | "model3d" | "compare">;
+
 /** Scope-wide services for chat blocks. Absent fields hide the matching control instead of faking it. */
 export interface ChatBlockHost {
-  interacted?(kind: DsKind, action: "open" | "submit"): void;
+  interacted?(kind: ObservedDsKind, action: "open" | "submit"): void;
   openFileChange?(path: string, view: "diff" | "file", line?: number): void;
   mentionTabId?: string;
   mentions?: ChatMentionHost;
@@ -131,15 +151,21 @@ export interface ChatBlockHost {
   settings?: SettingBlockHost;
   choice?: ChoiceBlockHost;
   agents?: AgentBlockHost;
+  entities?: EntityCardHost;
   jobs?: JobBlockHost;
   checklists?: ChecklistBlockHost;
   tasks?: TasksBlockHost;
+  appEmbed?: AppEmbedBlockHost;
   renderAppearance?(id: string, machine: string): React.ReactNode;
+  pick?(value: string, context?: { label?: string; source?: string }): Promise<void> | void;
+  inspectMedia?(target: MediaInspectorTarget): void;
 }
 
+const MEDIA_INTERACTION_KINDS = new Set<string>(["audio", "video", "model3d", "compare"]);
+
 export function observeBlockInteraction(host: ChatBlockHost, kind: string, action: "open" | "submit") {
-  if (!(DS_KINDS as readonly string[]).includes(kind)) return;
-  try { host.interacted?.(kind as DsKind, action); } catch { /* Observation cannot change an action. */ }
+  if (!(DS_KINDS as readonly string[]).includes(kind) || MEDIA_INTERACTION_KINDS.has(kind)) return;
+  try { host.interacted?.(kind as ObservedDsKind, action); } catch { /* Observation cannot change an action. */ }
 }
 
 const ChatBlockHostContext = createContext<ChatBlockHost>({});

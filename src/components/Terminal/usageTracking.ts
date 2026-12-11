@@ -10,11 +10,15 @@ function settingsContainKey(fields: SettingField[], key: string): boolean {
   });
 }
 
+export function hasUsageTrackingSetting(fields: SettingField[]): boolean {
+  return settingsContainKey(fields, "usage_tracking_enabled");
+}
+
 export function usageTrackingEnabled(
   settings: SettingField[],
   configured: boolean | undefined,
 ): boolean {
-  return settingsContainKey(settings, "usage_tracking_enabled") && configured !== false;
+  return hasUsageTrackingSetting(settings) && configured !== false;
 }
 
 export function usageTrackingOverrides(

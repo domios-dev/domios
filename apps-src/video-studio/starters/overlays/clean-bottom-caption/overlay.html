@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Clean Bottom Caption</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      -webkit-font-smoothing: antialiased;
+    }
+    #safe-frame {
+      position: fixed;
+      display: flex;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #caption-box {
+      max-width: 100%;
+      text-align: center;
+      line-height: 1.28;
+      font-weight: 700;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <div id="safe-frame" data-overlay-root="true">
+    <div id="caption-box" data-overlay-text="true"></div>
+  </div>
+  <script>
+    (function () {
+      const FONT_STACKS = {
+        'Inter': '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        'IBM Plex Sans': '"IBM Plex Sans", "Segoe UI", sans-serif',
+        'JetBrains Mono': '"JetBrains Mono", ui-monospace, Consolas, monospace',
+        'Georgia': 'Georgia, "Times New Roman", serif',
+        'system-ui': 'system-ui, -apple-system, "Segoe UI", sans-serif',
+      };
+
+      function clamp(v, lo, hi) {
+        return Math.max(lo, Math.min(hi, v));
+      }
+
+      function applyAlignment(frameEl, position) {
+        const pos = typeof position === 'string' ? position : 'bottom-center';
+        const isTop = pos.startsWith('top');
+        const isCenter = pos === 'center';
+        const isLeft = pos.endsWith('left');
+        const isRight = pos.endsWith('right');
+        frameEl.style.alignItems = isTop ? 'flex-start' : isCenter ? 'center' : 'flex-end';
+        frameEl.style.justifyContent = isLeft ? 'flex-start' : isRight ? 'flex-end' : 'center';
+      }
+
+      window.render = function render(t, params, ctx) {
+        const p = params || {};
+        const c = ctx || {};
+        const width = Math.max(64, Number(c.width) || window.innerWidth || 1920);
+        const height = Math.max(64, Number(c.height) || window.innerHeight || 1080);
+        const safe = c.safeArea || {
+          top: Math.round(height * 0.05),
+          right: Math.round(width * 0.05),
+          bottom: Math.round(height * 0.1),
+          left: Math.round(width * 0.05),
+        };
+        const safeW = Math.max(32, width - safe.left - safe.right);
+        const safeH = Math.max(32, height - safe.top - safe.bottom);
+
+        const frame = document.getElementById('safe-frame');
+        const box = document.getElementById('caption-box');
+        frame.style.left = safe.left + 'px';
+        frame.style.top = safe.top + 'px';
+        frame.style.width = safeW + 'px';
+        frame.style.height = safeH + 'px';
+        applyAlignment(frame, p.position);
+
+        const activeCues = Array.isArray(c.activeCues) ? c.activeCues : [];
+        const allCues = Array.isArray(c.cues) ? c.cues : [];
+        let activeCue = activeCues[0] || null;
+        if (!activeCue && allCues.length > 0) {
+          activeCue = allCues.find((cue) => t >= cue.startSec && t < cue.endSec) || null;
+        }
+
+        let displayText = '';
+        let cueElapsed = 1;
+        if (activeCue && activeCue.text) {
+          displayText = String(activeCue.text);
+          cueElapsed = Math.max(0, t - Number(activeCue.startSec || 0));
+        } else if (allCues.length === 0 && c.previewFallback) {
+          displayText = 'Clean caption preview inside safe area';
+          cueElapsed = Math.max(0, Number(t) || 0);
+        }
+
+        if (!displayText) {
+          box.style.display = 'none';
+          box.textContent = '';
+          return;
+        }
+
+        box.style.display = 'inline-block';
+        box.textContent = displayText;
+
+        const scale = Math.min(width / 1920, height / 1080);
+        const baseSize = Number(p.fontSize ?? 36);
+        const fontSize = Math.max(10, Math.min(Math.round(baseSize * Math.max(0.28, scale)), Math.floor(safeH * 0.22)));
+        const padX = Math.max(6, Math.round(fontSize * 0.45));
+        const padY = Math.max(4, Math.round(fontSize * 0.24));
+        const radius = Math.max(4, Math.round(fontSize * 0.22));
+        const outlinePx = Math.max(0, Number(p.outline ?? 2)) * Math.max(0.4, scale);
+
+        const fontKey = String(p.font || 'Inter');
+        box.style.fontFamily = FONT_STACKS[fontKey] || FONT_STACKS['system-ui'];
+        box.style.fontSize = fontSize + 'px';
+        box.style.color = String(p.color || '#f8fafc');
+        box.style.padding = padY + 'px ' + padX + 'px';
+        box.style.borderRadius = radius + 'px';
+        box.style.maxWidth = Math.floor(safeW * 0.94) + 'px';
+
+        const bgAlpha = clamp(Number(p.bgOpacity ?? 0.72), 0, 1);
+        box.style.backgroundColor = p.bgBox === false ? 'transparent' : 'rgba(11, 15, 23, ' + bgAlpha.toFixed(3) + ')';
+
+        const shadows = [];
+        if (outlinePx > 0.05) {
+          const o = outlinePx.toFixed(1) + 'px';
+          const no = (-outlinePx).toFixed(1) + 'px';
+          shadows.push(
+            no + ' ' + no + ' 0 rgba(0,0,0,0.9)',
+            o + ' ' + no + ' 0 rgba(0,0,0,0.9)',
+            no + ' ' + o + ' 0 rgba(0,0,0,0.9)',
+            o + ' ' + o + ' 0 rgba(0,0,0,0.9)'
+          );
+        }
+        if (p.shadow !== false) {
+          shadows.push('0 ' + Math.max(1, Math.round(fontSize * 0.08)) + 'px ' + Math.max(2, Math.round(fontSize * 0.2)) + 'px rgba(0,0,0,0.65)');
+        }
+        box.style.textShadow = shadows.join(', ');
+
+        const anim = String(p.animation || 'fade');
+        let opacity = 1;
+        let transformScale = 1;
+        if (anim === 'fade') {
+          opacity = clamp(cueElapsed / 0.14, 0, 1);
+        } else if (anim === 'pop') {
+          const u = clamp(cueElapsed / 0.16, 0, 1);
+          opacity = u;
+          transformScale = 0.92 + 0.08 * u;
+        }
+        box.style.opacity = opacity.toFixed(3);
+        box.style.transform = transformScale === 1 ? 'none' : 'scale(' + transformScale.toFixed(4) + ')';
+        box.style.transformOrigin = 'center bottom';
+
+        if (p.position && typeof p.position === 'object') {
+          const rect = box.getBoundingClientRect();
+          const targetX = clamp(Number(p.position.x) * width - rect.width / 2, safe.left, width - safe.right - rect.width);
+          const targetY = clamp(Number(p.position.y) * height - rect.height / 2, safe.top, height - safe.bottom - rect.height);
+          box.style.position = 'fixed';
+          box.style.left = Math.round(targetX) + 'px';
+          box.style.top = Math.round(targetY) + 'px';
+        } else {
+          box.style.position = 'relative';
+          box.style.left = '';
+          box.style.top = '';
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

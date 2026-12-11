@@ -122,7 +122,58 @@ fn clear_exited_agent_identity(tab: &mut crate::multiplexer::types::Tab) -> Clea
     clear_agent_identity_with_prompt(tab)
 }
 
+/// A failed relaunch of the Tab's exited session keeps that session bound and
+/// the launch failure visible; only an explicit new session clears it.
+pub(crate) fn keep_session_after_failed_relaunch(
+    tab: &mut crate::multiplexer::types::Tab,
+    provider_id: &str,
+    session_id: &str,
+) -> bool {
+    let failed_relaunch = tab.boot_stage == Some(codeterm_types::pty::BootStage::SpawnFailed)
+        && tab.agent_type.as_deref() == Some(provider_id)
+        && !tab.launch_session_authenticated()
+        && tab
+            .agent_session_id
+            .as_deref()
+            .is_none_or(|session| session == session_id)
+        && tab
+            .restorable_launch
+            .exited_chat_binding
+            .as_ref()
+            .is_some_and(|exit| exit.provider_id == provider_id && exit.session_id == session_id);
+    if !failed_relaunch {
+        return false;
+    }
+    tab.agent_booting = false;
+    tab.agent_session_id = Some(session_id.to_string());
+    tab.restorable_launch.failed_provider = Some(provider_id.to_string());
+    true
+}
+
 impl ServiceContext {
+    /// A failed relaunch of an exited session leaves the Tab on that session
+    /// with its launch failure, so Restart resumes it and the transcript stays.
+    pub fn keep_session_after_failed_relaunch(
+        &self,
+        tab_id: &str,
+        provider_id: &str,
+        session_id: &str,
+    ) -> bool {
+        let kept =
+            self.mux.write().get_tab_mut(tab_id).is_some_and(|tab| {
+                keep_session_after_failed_relaunch(tab, provider_id, session_id)
+            });
+        if kept {
+            log::warn!(
+                "[agent-lifecycle] failed relaunch kept the session: tab={tab_id} provider={provider_id} session={session_id}"
+            );
+            crate::service::boot_wait::notify_boot_changed();
+            self.schedule_session_persist_debounced();
+            self.emit_state_changed(MuxEmitCause::AgentIdentity);
+        }
+        kept
+    }
+
     fn clear_exited_agent_and_browsers(
         &self,
         tab_id: &str,
@@ -132,10 +183,17 @@ impl ServiceContext {
         let mut identity = mux
             .get_tab_mut(tab_id)
             .filter(|tab| matches(tab))
-            .map(clear_exited_agent_identity)
+            .map(|tab| {
+                crate::service::lost_turn::note_provider_exit(tab);
+                clear_exited_agent_identity(tab)
+            })
             .unwrap_or_default();
         if identity.cleared {
             identity.browsers_removed = self.remove_owned_browser_tabs(&mut mux, tab_id);
+        }
+        drop(mux);
+        if identity.cleared {
+            self.clear_prompt_suggestion(tab_id);
         }
         identity
     }
@@ -169,6 +227,7 @@ impl ServiceContext {
             }
             identity
         };
+        self.clear_prompt_suggestion(&expected.id);
         if let Some(prompt) = identity.prompt_identity {
             self.resolve_prompt_notifications(&expected.id, &prompt);
         }

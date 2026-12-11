@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canSendDelayedMessage, sendCurrentDelayedMessage } from "./delayedMessageModel";
+import { canSendDelayedMessage, keepHeldEmpty, sendCurrentDelayedMessage } from "./delayedMessageModel";
 import type { DelayedMessage } from "./delayedSend";
 
 test("missing and sending entries cannot be sent from a stale stash", async () => {
@@ -27,4 +27,13 @@ test("send now uses the latest authoritative queued, stashed, or failed entry on
     await sendCurrentDelayedMessage("current", { load: async () => [{ id: "current", state }] as DelayedMessage[], send: async (id) => { sent.push(id); } });
     assert.deepEqual(sent, ["current"]);
   }
+});
+
+test("an empty feed read keeps the held empty list, and any content replaces it", () => {
+  const held: DelayedMessage[] = [];
+  assert.equal(keepHeldEmpty([])(held), held);
+  const queued = [{ id: "later", state: "queued" } as DelayedMessage];
+  assert.equal(keepHeldEmpty(queued)(held), queued);
+  const empty: DelayedMessage[] = [];
+  assert.equal(keepHeldEmpty(empty)(queued), empty);
 });

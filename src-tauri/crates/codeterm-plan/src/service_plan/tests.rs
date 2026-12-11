@@ -8,7 +8,7 @@ mod task_queries;
 mod task_text_caps;
 
 fn store_with_task(kinds: &[&str]) -> (PlanStore, String, String) {
-    let root = tempfile::tempdir().unwrap().keep();
+    let root = codeterm_paths::remove_at_exit(tempfile::tempdir().unwrap().keep());
     let store = PlanStore::new_for_test(&root);
     let mut p = Plan::new(
         "T".into(),
@@ -772,7 +772,7 @@ fn set_layout_accepts_prefixed_ids_from_cli_and_docs() {
 fn draft_task_creation_does_not_activate_execution() {
     use crate::plan::PlanMode;
 
-    let root = tempfile::tempdir().unwrap().keep();
+    let root = codeterm_paths::remove_at_exit(tempfile::tempdir().unwrap().keep());
     let store = PlanStore::new_for_test(&root);
     let mut plan = crate::plan::Plan::new(
         "Approval".into(),

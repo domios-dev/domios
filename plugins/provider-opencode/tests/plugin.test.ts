@@ -227,7 +227,8 @@ console.log("\n--- restored session lookup follows the configured session store 
   eq(
     queries.map(({ db, sql, params }) => ({ db, sql, params })),
     [
-      { db: dbPath, sql: "SELECT id FROM session WHERE id = ?1 LIMIT 1", params: [savedSession] },
+      { db: dbPath, sql: "SELECT id FROM session_v2 WHERE id = ?1 LIMIT 1", params: [savedSession] },
+      { db: dbPath, sql: "SELECT id FROM session_v2 WHERE id = ?1 LIMIT 1", params: ["ses_sibling"] },
       { db: dbPath, sql: "SELECT id FROM session WHERE id = ?1 LIMIT 1", params: ["ses_sibling"] },
     ],
     "lookup queries the configured database by the exact tab session id",
@@ -499,8 +500,12 @@ console.log("\n--- restored full-TUI command keeps the saved project, session, a
     queries,
     [
       {
-        sql: "SELECT id, directory FROM session WHERE id = ?1 LIMIT 1",
+        sql: "SELECT id, directory FROM session_v2 WHERE id = ?1 LIMIT 1",
         params: [savedSession],
+      },
+      {
+        sql: "SELECT data FROM session_message WHERE session_id = ?1 AND type = 'assistant' AND octet_length(data) <= ?2 ORDER BY time_created DESC, seq DESC LIMIT 20",
+        params: [savedSession, ASSISTANT_MESSAGE_MAX_BYTES],
       },
       {
         sql: "SELECT data FROM message WHERE session_id = ?1 AND octet_length(data) <= ?2 ORDER BY time_created DESC LIMIT 20",
@@ -635,6 +640,15 @@ console.log("\n--- captured full-TUI resume screen matches provider readiness fi
       winInstaller.includes("npm install -g opencode-ai") &&
       winInstaller.includes("https://github.com/anomalyco/opencode/releases"),
     "Windows installer uses npm when present and falls back to the official release binary",
+  );
+  const webCalls = winInstaller.match(/Invoke-(?:WebRequest|RestMethod)(?:@\{[^}]*\}|[^;{}])*/g) || [];
+  assert(
+    webCalls.length > 0 && webCalls.every((call) => /-TimeoutSec \d+/.test(call)),
+    "every Windows installer network step is bounded by its own timeout",
+  );
+  assert(
+    (winInstaller.match(/Write-Host '==> |Write-Host "==> /g) || []).length >= 4,
+    "the Windows installer reports each step before running it",
   );
   assert(
     (manifest.cliBinaryAliases || []).includes("opencode-cli") &&
@@ -911,8 +925,8 @@ console.log("\n--- detectSessionModel (identity-bound, no cwd fallback) ---\n");
   }, "findSession answers from the one session row with the enumerated record shape");
   eq(p.findSession("ses_missing"), null, "an id without a session row is not owned");
   eq(p.findSession("01900000-0000-7000-8000-000000000001"), null, "a foreign id shape is refused");
-  eq(queries.map((query) => query.params), [["ses_real"], ["ses_missing"]],
-    "each lookup issues exactly one query keyed by the requested id");
+  eq(queries.map((query) => query.params), [["ses_real"], ["ses_missing"], ["ses_missing"]],
+    "each lookup queries only by the requested id across v2 and v1 session tables");
   assert(queries.every((query) => /WHERE id = \?1 LIMIT 1/.test(query.sql) && query.sql.indexOf("ORDER BY") === -1),
     "exact lookup never scans the session table");
 }
@@ -988,7 +1002,13 @@ console.log("\n--- usageSources (session-scoped sqlite log) ---\n");
 {
   const dbPath = "~/.local/share/opencode/opencode.db";
   const p = loadOpencodeWithHost(ocHost({
-    fs: { fileExists: (pth: string) => pth === dbPath },
+    fs: {
+      fileExists: (pth: string) => pth === dbPath,
+      sqliteQuery: (_db: string, sql: string, params: unknown[]) => {
+        assert(sql.includes("FROM session") && params[0] === "ses_owned", "usage lookup is exact-session scoped");
+        return [{id:"ses_owned"}];
+      },
+    },
   }));
   eq(
     p.usageSources("/work/proj", "ses_owned"),
@@ -999,6 +1019,10 @@ console.log("\n--- usageSources (session-scoped sqlite log) ---\n");
 
   const absent = loadOpencodeWithHost(ocHost({ fs: { fileExists: () => false } }));
   eq(absent.usageSources("/work/proj", "ses_owned"), [], "a missing db declares no source");
+  const foreign = loadOpencodeWithHost(ocHost({ fs: { fileExists: () => true, sqliteQuery: () => [{id:"sibling"}] } }));
+  eq(foreign.usageSources("/work/proj", "ses_owned"), [], "a database without the exact session has no authority");
+  const unreadable = loadOpencodeWithHost(ocHost({ fs: { fileExists: () => true }, sqliteQueryAllJson: () => null }));
+  eq(unreadable.usageSources("/work/proj", "ses_owned"), [], "an unavailable lookup never supplies transcript authority");
 }
 
 console.log("\n--- canonical tool fields ---\n");
@@ -1140,6 +1164,15 @@ console.log("\n--- buildPromptResponse (horizontal ←/→ nav, NOT down) ---\n"
   eq(p.buildPromptResponse(0, screen), ["DQ=="], "index 0 → Enter only");
   // value=3 → optionIndex 2 → right, right, Enter (NOT down×2).
   eq(p.buildPromptResponse(2, screen), ["G1tD", "G1tD", "DQ=="], "index 2 → right ×2 + Enter (ESC[C, not ESC[B)");
+
+  // The host may answer from a memoized parse, so the shape must follow the given screen.
+  const vertical = fs.readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "question-picker.txt"),
+    "utf8",
+  );
+  p.parsePrompt(screen);
+  p.parsePrompt(vertical);
+  eq(p.buildPromptResponse(2, screen), ["G1tD", "G1tD", "DQ=="], "horizontal screen after a vertical parse → right ×2 + Enter");
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

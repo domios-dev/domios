@@ -207,3 +207,39 @@ test('owned Browser overflow reveals once and waits exact control without arbitr
   assert.equal(selections,1);
   await window.happyDOM.abort();
 });
+
+test('owned tab in a collapsed Sleeping disclosure is revealed through that control only',async () => {
+  const {Window} = await import('happy-dom');
+  const window = new Window();
+  const {document} = window;
+  window.HTMLElement.prototype.getClientRects = () => [{}];
+  document.body.innerHTML = `<div data-testid="workspace-detail" data-workspace-id="owned">
+    <section data-testid="team-unit"><div role="group" aria-label="Alpha sleeping workers">
+      <button aria-expanded="false" aria-label="Sleeping (1)"></button></div></section>
+    <div data-testid="tab-item" data-tab-id="other"><button aria-label="Open tab other"></button></div></div>`;
+  const detail = document.querySelector('[data-testid="workspace-detail"]');
+  const disclosure = detail.querySelector('button[aria-expanded]');
+  let expansions = 0, opened = 0;
+  disclosure.onclick = () => {
+    expansions++; disclosure.setAttribute('aria-expanded','true');
+    disclosure.parentElement.insertAdjacentHTML('beforeend','<div data-testid="tab-item" data-tab-id="sleeper"><button aria-label="Open tab sleeper"></button></div>');
+    disclosure.parentElement.querySelector('[aria-label="Open tab sleeper"]').onclick = () => { opened++; };
+  };
+  assert.equal(ownedBrowserSelection(document,'owned','sleeper','tab-ready'),false);
+  assert.throws(()=>ownedBrowserSelection(document,'owned','sleeper','tab'),/Owned tab missing or ambiguous/);
+  assert.equal(ownedBrowserSelection(document,'owned','sleeper','tab-reveal'),true);
+  assert.equal(expansions,1);
+  assert.equal(ownedBrowserSelection(document,'owned','sleeper','tab-ready'),true);
+  assert.equal(ownedBrowserSelection(document,'owned','sleeper','tab-reveal'),true);
+  assert.equal(expansions,1);
+  ownedBrowserSelection(document,'owned','sleeper','tab');
+  assert.equal(opened,1);
+  assert.equal(ownedBrowserSelection(document,'owned','other','tab-reveal'),true);
+  assert.equal(expansions,1);
+  assert.throws(()=>ownedBrowserSelection(document,'owned','missing','tab-reveal'),/collapsed sleeping workers control missing or ambiguous/);
+  detail.insertAdjacentHTML('beforeend',`<div role="group" aria-label="Beta sleeping workers"><button aria-expanded="false"></button></div>
+    <div role="group" aria-label="Gamma sleeping workers"><button aria-expanded="false"></button></div>`);
+  assert.throws(()=>ownedBrowserSelection(document,'owned','missing','tab-reveal'),/ambiguous/);
+  assert.equal(expansions,1);
+  await window.happyDOM.abort();
+});

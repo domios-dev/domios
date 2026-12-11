@@ -79,6 +79,22 @@ pub(crate) fn compose_launch_env(
     env_vars
 }
 
+/// A PTY inherits the daemon's PATH from when it started, which misses a CLI
+/// an installer added since. Keeps `base` (or the process PATH) first and
+/// appends the persisted machine and user PATH, then `install_dirs`.
+pub(crate) fn fresh_launch_path(
+    base: Option<&str>,
+    mut environment: codeterm_plugin::js_runtime::BinSearchEnvironment,
+    install_dirs: &[std::path::PathBuf],
+) -> Option<String> {
+    if let Some(base) = base {
+        environment.inherited_path = Some(base.into());
+    }
+    codeterm_plugin::js_runtime::merged_search_path(&environment, install_dirs)?
+        .into_string()
+        .ok()
+}
+
 #[cfg(test)]
 fn compose_task_env(
     plan_id: &str,
@@ -284,6 +300,9 @@ impl ServiceContext {
         if team_shell {
             super::super::spawn_shell::apply_team_shell_path(&mut identity);
         }
+        if cfg!(windows) {
+            self.apply_fresh_launch_path(&mut identity);
+        }
         let api_token = self.mint_tab_credential(tab_id, &session_binding_nonce);
         Ok(TabLaunchEnv {
             tab_id: tab_id.to_string(),
@@ -294,6 +313,29 @@ impl ServiceContext {
             identity,
             task,
         })
+    }
+
+    /// Adds the binary resolver's ladder after the PATH this PTY would inherit,
+    /// so a provider CLI installed after the daemon started launches by name.
+    fn apply_fresh_launch_path(&self, env: &mut HashMap<String, String>) {
+        let platform = crate::agent::provider::current_platform_tag();
+        let mut dirs = codeterm_plugin::js_runtime::well_known_bin_dirs();
+        for provider_id in self.agent_registry.provider_ids() {
+            dirs.extend(
+                self.agent_registry
+                    .with_provider(&provider_id, |provider| provider.cli_install_dirs(platform))
+                    .unwrap_or_default(),
+            );
+        }
+        dirs.retain(|dir| dir.is_dir());
+        let base = env.get("PATH").cloned();
+        if let Some(path) = fresh_launch_path(
+            base.as_deref(),
+            codeterm_plugin::js_runtime::BinSearchEnvironment::current(),
+            &dirs,
+        ) {
+            env.insert("PATH".into(), path);
+        }
     }
 
     pub fn tab_env(&self, tab_id: &str) -> Result<HashMap<String, String>, String> {

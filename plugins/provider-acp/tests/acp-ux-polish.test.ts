@@ -17,6 +17,15 @@ const baseCtx: RuntimeContext = {
   threadParents: [],
 };
 
+{
+  const plan=runtimePlan(baseCtx,{kind:"initialize"});
+  assert.equal(plan.action.kind,"request");
+  if (plan.action.kind === "request") {
+    const params=plan.action.call.params as {clientCapabilities:{session?:unknown}};
+    assert.deepEqual(params.clientCapabilities.session,{compaction:{}});
+  }
+}
+
 // 1. session_info_update.title sanitization, deduplication, and compaction coexistence.
 {
   assert.equal(sanitizeSessionTitle("  Fix\u0007 login\nredirect\tbug  "), "Fix login redirect bug");
@@ -32,11 +41,11 @@ const baseCtx: RuntimeContext = {
       update: {
         sessionUpdate: "session_info_update",
         title,
-        ...(compaction ? { _meta: { compaction } } : {}),
+        ...(compaction ? { _meta: { "opencode/compaction": compaction } } : {}),
       },
     },
   });
-  const first = reduceStream(ctx, null, [titleFrame("  Fix\tauth\u0007 flow  ", { id: "cmp-1" })], { prompt: 1, replay: 0, loading: false });
+  const first = reduceStream(ctx, null, [titleFrame("  Fix\tauth\u0007 flow  ", { messageId: "cmp-1", status: "completed" })], { prompt: 1, replay: 0, loading: false });
   assert.deepEqual(
     first.events.filter(event => event.kind === "sessionTitle" || event.kind === "contextCompacted"),
     [
@@ -51,6 +60,35 @@ const baseCtx: RuntimeContext = {
     updated.events.filter(event => event.kind === "sessionTitle"),
     [{ kind: "sessionTitle", threadId: "session-title", title: "Auth flow verified" }],
   );
+}
+
+{
+  const ctx={...baseCtx,threadId:"native-lifecycle"};
+  const cursor={prompt:1,replay:0,loading:false};
+  const update=(fields:Record<string,JsonValue>):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId:ctx.threadId,update:fields}});
+  const start=update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"in_progress"});
+  const chunk=update({sessionUpdate:"compaction_summary_chunk",compactionId:"native-id",content:{type:"text",text:"opaque native summary"}});
+  const started=reduceStream(ctx,null,[start,start,chunk,chunk],cursor);
+  assert.equal(started.events.filter(event=>event.kind === "contextCompacted").length,0);
+  assert.equal(started.events.filter(event=>event.kind === "turnState" && event.detail === "compacting").length,1);
+  const unknown=reduceStream(ctx,started.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"unknown"})],cursor);
+  assert.equal(unknown.events.some(event=>event.kind === "contextCompacted"),false);
+  const completed=reduceStream(ctx,unknown.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"completed"}),chunk,update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"completed"})],cursor);
+  assert.deepEqual(completed.events.filter(event=>event.kind === "contextCompacted"),[{kind:"contextCompacted",threadId:ctx.threadId,itemId:"native-id"}]);
+  const replay=reduceStream(ctx,null,[update({sessionUpdate:"session_info_update",_meta:{"opencode/compaction":{messageId:"native-id",status:"completed"}}})],{...cursor,loading:true});
+  assert.deepEqual(replay.events.filter(event=>event.kind === "contextCompacted"),completed.events.filter(event=>event.kind === "contextCompacted"));
+  for(const status of ["failed","cancelled"] as const) {
+    const failed=reduceStream(ctx,started.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status}),update({sessionUpdate:"compaction_update",compactionId:"native-id",status})],cursor);
+    assert.equal(failed.events.some(event=>event.kind === "contextCompacted"),false);
+    assert.equal(failed.events.filter(event=>event.kind === "turnState" && event.detail === (status === "cancelled" ? "interrupted" : "failed")).length,1);
+    const late=reduceStream(ctx,failed.state,[update({sessionUpdate:"compaction_update",compactionId:"native-id",status:"completed"})],cursor);
+    assert.equal(late.events.some(event=>event.kind === "contextCompacted"),false);
+  }
+  let bounded:JsonValue=null;
+  for(let index=0;index<40;index++) {
+    bounded=reduceStream(ctx,bounded,[update({sessionUpdate:"compaction_update",compactionId:`${index}-${"x".repeat(4000)}`,status:"failed"})],cursor).state;
+    assert.ok(Buffer.byteLength(JSON.stringify(bounded))<47000,"native compaction status identities retain the existing stream-state budget");
+  }
 }
 
 // 2. configOptions: boolean toggles, grouped selects, and descriptions.
@@ -171,6 +209,27 @@ const baseCtx: RuntimeContext = {
   const normalStream = reduceStream(normalCtx, null, [], { prompt: 1, replay: 0, loading: false });
   const normalSettled = settleStream(normalCtx, normalStream.state, "end_turn");
   assert.equal(normalSettled.events.some(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason"), false);
+
+  const errorWithReasonCtx = { ...baseCtx, threadId: "sess-error-reason" };
+  const errorStream = reduceStream(errorWithReasonCtx, null, [], { prompt: 1, replay: 0, loading: false });
+  const errorWithReason = settleStream(errorWithReasonCtx, errorStream.state, "error", undefined, undefined, "connect ECONNREFUSED 127.0.0.1:18084");
+  const errorRow = errorWithReason.events.find(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason");
+  assert.ok(errorRow && errorRow.kind === "chatItem");
+  assert.equal(errorRow.item.content, "connect ECONNREFUSED 127.0.0.1:18084");
+  assert.deepEqual(errorRow.item.toolInput, { stopReason: "error", reason: "connect ECONNREFUSED 127.0.0.1:18084" });
+
+  const errorNoReasonCtx = { ...baseCtx, threadId: "sess-error-empty" };
+  const emptyErrorStream = reduceStream(errorNoReasonCtx, null, [], { prompt: 1, replay: 0, loading: false });
+  const errorNoReason = settleStream(errorNoReasonCtx, emptyErrorStream.state, "error");
+  const emptyRow = errorNoReason.events.find(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason");
+  assert.ok(emptyRow && emptyRow.kind === "chatItem");
+  assert.equal(emptyRow.item.content, "");
+  assert.deepEqual(emptyRow.item.toolInput, { stopReason: "error" });
+
+  const unknownStopCtx = { ...baseCtx, threadId: "sess-unknown-stop" };
+  const unknownStopStream = reduceStream(unknownStopCtx, null, [], { prompt: 1, replay: 0, loading: false });
+  const unknownStop = settleStream(unknownStopCtx, unknownStopStream.state, "custom_vendor_noop");
+  assert.equal(unknownStop.events.some(event => event.kind === "chatItem" && event.item.systemSubtype === "turn_stop_reason"), false);
 }
 
 // 4. Under-the-hood HTTP MCP selection and automatic stdio fallback.
@@ -238,4 +297,121 @@ const baseCtx: RuntimeContext = {
   }
 }
 
-console.log("✓ ACP UX polish: auto-title, boolean/grouped configOptions, calm stopReason, and HTTP MCP fallback");
+// 5. session/resume falls back to session/load when loadSession is advertised, and refuses if session/load also fails.
+{
+  const resumeCtx = { ...baseCtx, tabId: "resume-load-fallback", threadId: "opaque-thread-1" };
+  const initOp: Operation = { kind: "initialize" };
+  const initPlan = runtimePlan(resumeCtx, initOp);
+  runtimeResponse(resumeCtx, initOp, initPlan.state, {
+    kind: "success",
+    value: {
+      protocolVersion: 1,
+      agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } },
+      authMethods: [],
+    },
+  });
+  const resumeOp: Operation = { kind: "resumeThread", threadId: "opaque-thread-1", instructions: "", settings: {} };
+  const resumePlan = runtimePlan(resumeCtx, resumeOp);
+  assert.equal(resumePlan.action.kind, "request");
+  if (resumePlan.action.kind === "request") {
+    assert.equal(resumePlan.action.call.method, "session/resume");
+  }
+  const fallback = runtimeResponse(resumeCtx, resumeOp, resumePlan.state, {
+    kind: "error",
+    error: { code: -32603, message: "opaque transient resume failure" },
+  });
+  assert.equal(fallback.kind, "continue");
+  if (fallback.kind === "continue") {
+    assert.equal(fallback.plan.action.kind, "request");
+    if (fallback.plan.action.kind === "request") {
+      assert.equal(fallback.plan.action.call.method, "session/load");
+      assert.equal((fallback.plan.action.call.params as { sessionId: string }).sessionId, "opaque-thread-1");
+    }
+    const refusedAfterLoad = runtimeResponse(resumeCtx, resumeOp, fallback.plan.state, {
+      kind: "error",
+      error: { code: -32603, message: "opaque load failure" },
+    });
+    assert.equal(refusedAfterLoad.kind, "refused");
+    if (refusedAfterLoad.kind === "refused") {
+      assert.equal(refusedAfterLoad.reason.code, "session_load_refused");
+    }
+  }
+}
+
+// 6. session/prompt RPC errors preserve real details from error.data and stay empty when none was given.
+{
+  const errCtx = { ...baseCtx, tabId: "prompt-error-reason" };
+  const initOp: Operation = { kind: "initialize" };
+  const initPlan = runtimePlan(errCtx, initOp);
+  runtimeResponse(errCtx, initOp, initPlan.state, {
+    kind: "success",
+    value: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] },
+  });
+  const openOp: Operation = { kind: "openThread", instructions: "", settings: {} };
+  const openPlan = runtimePlan(errCtx, openOp);
+  runtimeResponse(errCtx, openOp, openPlan.state, { kind: "success", value: { sessionId: "sess-err" } });
+  const bound = { ...errCtx, threadId: "sess-err" };
+
+  const submit1: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-1", input: { text: "hi", attachments: [] }, settings: {} };
+  const plan1 = runtimePlan(bound, submit1);
+  const res1 = runtimeResponse(bound, submit1, plan1.state, {
+    kind: "error",
+    error: { code: -32603, message: "Internal error", data: { details: "connect ECONNREFUSED 127.0.0.1:18084" } },
+  });
+  assert.equal(res1.kind, "refused");
+  if (res1.kind === "refused") {
+    assert.equal(res1.reason.code, "provider_refused");
+    assert.equal(res1.reason.message, "connect ECONNREFUSED 127.0.0.1:18084");
+  }
+
+  const submit2: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-2", input: { text: "again", attachments: [] }, settings: {} };
+  const plan2 = runtimePlan(bound, submit2);
+  const res2 = runtimeResponse(bound, submit2, plan2.state, {
+    kind: "error",
+    error: { code: -32603, message: "" },
+  });
+  assert.equal(res2.kind, "refused");
+  if (res2.kind === "refused") {
+    assert.equal(res2.reason.code, "provider_refused");
+    assert.equal(res2.reason.message, "");
+  }
+
+  const submit3: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-3", input: { text: "bare-data", attachments: [] }, settings: {} };
+  const plan3 = runtimePlan(bound, submit3);
+  const res3 = runtimeResponse(bound, submit3, plan3.state, {
+    kind: "error",
+    error: { code: -32603, message: "Internal error", data: "raw stack trace line 1\nraw stack trace line 2" },
+  });
+  assert.equal(res3.kind, "refused");
+  if (res3.kind === "refused") {
+    assert.equal(res3.reason.message, "Internal error");
+  }
+
+  const submit4: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-4", input: { text: "multiline-long", attachments: [] }, settings: {} };
+  const plan4 = runtimePlan(bound, submit4);
+  const longLine = `first line ${"x".repeat(400)}\nsecond line secret`;
+  const res4 = runtimeResponse(bound, submit4, plan4.state, {
+    kind: "error",
+    error: { code: -32603, message: "Internal error", data: { details: longLine } },
+  });
+  assert.equal(res4.kind, "refused");
+  if (res4.kind === "refused") {
+    assert.equal(res4.reason.message.includes("\n"), false);
+    assert.equal(res4.reason.message.includes("second line"), false);
+    assert.ok(res4.reason.message.length <= 300);
+  }
+
+  const submit5: Operation = { kind: "submitTurn", threadId: "sess-err", sendId: "s-5", input: { text: "auth", attachments: [] }, settings: {} };
+  const plan5 = runtimePlan(bound, submit5);
+  const res5 = runtimeResponse(bound, submit5, plan5.state, {
+    kind: "error",
+    error: { code: -32000, message: "Sign in required", data: { details: "https://login.example/device?code=SECRET-123" } },
+  });
+  assert.equal(res5.kind, "refused");
+  if (res5.kind === "refused") {
+    assert.equal(res5.reason.code, "authentication_required");
+    assert.equal(res5.reason.message, "Sign in required");
+  }
+}
+
+console.log("✓ ACP UX polish: auto-title, boolean/grouped configOptions, calm stopReason, HTTP MCP fallback, and resume->load fallback");

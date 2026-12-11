@@ -49,6 +49,10 @@ impl ResolvedLaunch {
         self.working_directory.as_deref().unwrap_or(tab_cwd)
     }
 
+    pub(super) fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
     pub(super) fn apply_environment(
         &self,
         env: &mut HashMap<String, String>,
@@ -198,6 +202,12 @@ pub(super) fn resolve(
             let root =
                 super::launch_profile_install::profile_root(&authority.binding().provider_id)
                     .map_err(RuntimeFailure::Refused)?;
+            super::launch_profile_install::recover_publication(
+                &authority.binding().provider_id,
+                &root,
+                name,
+            )
+            .map_err(RuntimeFailure::Refused)?;
             let receipt = super::launch_profile_install::read_receipt(&root, name, profile)
                 .map_err(RuntimeFailure::Refused)?
                 .ok_or_else(|| {

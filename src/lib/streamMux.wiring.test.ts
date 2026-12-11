@@ -567,3 +567,203 @@ describe("one multiplexed stream per origin", () => {
   });
 });
 
+describe("WebSocket mux carrier", () => {
+  interface FakeSocket extends Pick<WebSocket, "onopen" | "onmessage" | "onerror" | "onclose" | "close"> {
+    url: string;
+    closed: boolean;
+    sendFrame: (frame: unknown) => void;
+    drop: (code?: number) => void;
+  }
+
+  function createWsFixture(opts: { ticketStatus?: number } = {}) {
+    const tickets: Array<{ session: string; auth: string | null; clientId: string | null }> = [];
+    const credits: number[] = [];
+    const sockets: FakeSocket[] = [];
+    const opened: Channel[] = [];
+    const rpcs: Array<{ channel: string; method: string; path: string }> = [];
+    let stalled = false;
+    let activeSocket: FakeSocket | null = null;
+
+    const webSocket = (url: string): FakeSocket => {
+      const sock: FakeSocket = {
+        url,
+        closed: false,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        close() { sock.closed = true; },
+        sendFrame(frame) {
+          if (!sock.closed && !stalled) sock.onmessage?.call(sock as unknown as WebSocket, { data: JSON.stringify(frame) } as MessageEvent);
+        },
+        drop(code = 1006) {
+          sock.closed = true;
+          sock.onclose?.call(sock as unknown as WebSocket, { wasClean: false, code } as CloseEvent);
+        },
+      };
+      sockets.push(sock);
+      activeSocket = sock;
+      queueMicrotask(() => { if (!sock.closed) sock.onopen?.call(sock as unknown as WebSocket, new Event("open")); });
+      return sock;
+    };
+
+    const fetch = vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = new URL(String(input));
+      const method = init.method ?? "GET";
+      const headers = new Headers(init.headers);
+      if (method === "POST" && url.pathname === "/api/stream-mux/ws-ticket") {
+        const body = JSON.parse(String(init.body)) as { session: string };
+        tickets.push({
+          session: body.session,
+          auth: headers.get("Authorization"),
+          clientId: headers.get("X-CodeTerm-Client-Id"),
+        });
+        if (opts.ticketStatus && opts.ticketStatus !== 200) {
+          return new Response("refused", { status: opts.ticketStatus });
+        }
+        return Response.json({ ticket: `ticket-${tickets.length}` });
+      }
+      if (method === "POST" && url.pathname.endsWith("/credit")) {
+        const body = JSON.parse(String(init.body)) as { received: number };
+        credits.push(body.received);
+        return new Response(null, { status: 204 });
+      }
+      if (method === "POST" && url.pathname.endsWith("/channels")) {
+        opened.push(JSON.parse(String(init.body)) as Channel);
+        return Response.json({ accepted: true }, { status: 202 });
+      }
+      if (method === "DELETE") {
+        return Response.json({ accepted: true, closed: true });
+      }
+      const parts = url.pathname.split("/");
+      if (method === "POST" && parts[2] === "stream-mux" && parts[4] === "requests") {
+        const channel = parts[5];
+        const rpc = { channel, method: headers.get("X-Domios-Mux-Method")!, path: headers.get("X-Domios-Mux-Path")! };
+        rpcs.push(rpc);
+        if (rpc.path === "/api/bulk-read") {
+          activeSocket?.sendFrame({ channel, open: true, status: 200, headers: [["content-type", "application/json"]] });
+          activeSocket?.sendFrame({ channel, chunk: "{\"ok\":true}", enc: "utf8", credit: 256 * 1024 });
+          activeSocket?.sendFrame({ channel, end: { reason: "eof" } });
+        } else if (rpc.path === "/api/json-frame") {
+          activeSocket?.sendFrame({ channel, open: true, status: 200, headers: [["content-type", "application/json"]] });
+          activeSocket?.sendFrame({ channel, json: { ok: true, text: "雪\n" }, credit: 256 * 1024 });
+          activeSocket?.sendFrame({ channel, end: { reason: "eof" } });
+        } else {
+          activeSocket?.sendFrame({ channel, open: true, status: 200, headers: [["content-type", "application/json"]] });
+          activeSocket?.sendFrame({ channel, chunk: JSON.stringify({ ok: true, path: rpc.path }), enc: "utf8" });
+          activeSocket?.sendFrame({ channel, end: { reason: "eof" } });
+        }
+        return Response.json({ accepted: true }, { status: 202 });
+      }
+      return new Response("unexpected route " + url.pathname, { status: 500 });
+    });
+
+    return {
+      fetch,
+      webSocket,
+      tickets,
+      credits,
+      sockets,
+      opened,
+      rpcs,
+      current: () => activeSocket!,
+      stall: () => { stalled = true; },
+      resume: () => { stalled = false; },
+    };
+  }
+
+  it("authenticates via single-use ws-ticket, delivers events/RPCs, posts bulk credit, and replaces stalled sockets", async () => {
+    const fixture = createWsFixture();
+    const { withStreamMux, streamMuxDiagnostics, verifyStreamMuxes } = await import("./streamMux");
+    const { CARRIER_PROOF_MS } = await import("./streamMuxModel");
+    const client = withStreamMux({
+      origin: "http://127.0.0.1:7686",
+      token: "ws-secret",
+      muxCarrier: "ws",
+      fetch: fixture.fetch,
+      webSocket: fixture.webSocket,
+    });
+    const received: unknown[] = [];
+    const stop = client.subscribe("/api/events/stream", (_name, data) => { received.push(data); });
+    try {
+      await vi.waitFor(() => expect(fixture.opened).toHaveLength(1));
+      expect(fixture.tickets).toHaveLength(1);
+      expect(fixture.tickets[0].auth).toBe("Bearer ws-secret");
+      expect(fixture.tickets[0].clientId).toBeTruthy();
+      expect(fixture.sockets).toHaveLength(1);
+      const wsUrl = new URL(fixture.sockets[0].url);
+      expect(wsUrl.protocol).toBe("ws:");
+      expect(wsUrl.pathname).toBe("/api/stream-mux/ws");
+      expect(wsUrl.searchParams.get("session")).toBe(fixture.tickets[0].session);
+      expect(wsUrl.searchParams.get("ticket")).toBe("ticket-1");
+      expect(streamMuxDiagnostics()[0]).toMatchObject({ carrierKind: "ws", connected: true });
+
+      const channel = fixture.opened[0].channel;
+      fixture.current().sendFrame({ channel, open: true, status: 200, headers: [["content-type", "text/event-stream"]] });
+      fixture.current().sendFrame({ channel, chunk: `data: ${JSON.stringify({ event_type: "workspace-app-event", data: { seq: 1 } })}\n\n`, enc: "utf8" });
+      await vi.waitFor(() => expect(received).toEqual([{ seq: 1 }]));
+
+      // Bulk credited response posts cumulative credit back over POST /credit.
+      expect(await client.json("GET", "/api/bulk-read")).toEqual({ ok: true });
+      await vi.waitFor(() => expect(fixture.credits).toEqual([256 * 1024]));
+
+      // Healthy proof succeeds without replacing socket.
+      expect(await verifyStreamMuxes("http://127.0.0.1:7686")).toBe(true);
+      expect(fixture.sockets).toHaveLength(1);
+
+      // Stalled socket fails proof at deadline and closes the old socket.
+      fixture.stall();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const proof = verifyStreamMuxes("http://127.0.0.1:7686");
+      await vi.advanceTimersByTimeAsync(CARRIER_PROOF_MS);
+      expect(await proof).toBe(false);
+      vi.useRealTimers();
+      expect(fixture.sockets[0].closed).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      stop();
+    }
+  });
+
+  it("a whole JSON body frame is parsed once for JSON readers and still reads as text", async () => {
+    const fixture = createWsFixture();
+    const { withStreamMux } = await import("./streamMux");
+    const client = withStreamMux({
+      origin: "http://127.0.0.1:7686", token: "ws-secret", muxCarrier: "ws", fetch: fixture.fetch, webSocket: fixture.webSocket,
+    });
+    const body = { ok: true, text: "雪\n" };
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(await client.json("GET", "/api/json-frame")).toEqual(body);
+      expect(parse.mock.calls.some(([text]) => text === JSON.stringify(body)), "the body text is never re-parsed").toBe(false);
+      await vi.waitFor(() => expect(fixture.credits).toEqual([256 * 1024]));
+      const request = client.request!;
+      expect(await (await request("/api/json-frame")).json()).toEqual(body);
+      const response = await request("/api/json-frame");
+      expect(JSON.parse(await response.text())).toEqual(body);
+      expect(await client.json("GET", "/api/other")).toEqual({ ok: true, path: "/api/other" });
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("refuses 401/403 ticket auth errors immediately without opening a WebSocket or retrying", async () => {
+    for (const status of [401, 403]) {
+      const fixture = createWsFixture({ ticketStatus: status });
+      const { withStreamMux, __resetStreamMuxesForTest } = await import("./streamMux");
+      const client = withStreamMux({
+        origin: "http://127.0.0.1:7686",
+        token: "bad-token",
+        muxCarrier: "ws",
+        fetch: fixture.fetch,
+        webSocket: fixture.webSocket,
+      });
+      await expect(client.json("GET", "/api/health")).rejects.toMatchObject({ status });
+      expect(fixture.tickets).toHaveLength(1);
+      expect(fixture.sockets).toHaveLength(0);
+      __resetStreamMuxesForTest();
+    }
+  });
+});
+
+

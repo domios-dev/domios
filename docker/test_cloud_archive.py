@@ -408,6 +408,27 @@ class CloudArchiveTests(unittest.TestCase):
             self.assertEqual(cm_full.exception.code, "disk_full_local")
             self.assertTrue(archive_file.exists(), "Failed restore must keep source archive available")
 
+    def test_run_git_passes_safe_directory_for_cross_uid_exec(self):
+        mod = load_cloud_archive()
+        captured: list[list[str]] = []
+        orig_run = mod.subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            captured.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"ok\n", stderr=b"")
+
+        mod.subprocess.run = fake_run
+        try:
+            repo_dir = pathlib.Path("/var/lib/domios-cloud/demo-repo")
+            proc = mod._run_git(repo_dir, ["diff", "--cached", "--binary"], binary=True)
+            self.assertEqual(proc.returncode, 0)
+            self.assertEqual(
+                captured[0],
+                ["git", "-c", f"safe.directory={repo_dir}", "diff", "--cached", "--binary"],
+            )
+        finally:
+            mod.subprocess.run = orig_run
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

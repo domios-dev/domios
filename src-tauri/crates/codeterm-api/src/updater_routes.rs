@@ -217,7 +217,7 @@ pub async fn wait_update_status(
         update_status(AxumState(state), headers).await
     };
     tokio::time::timeout(std::time::Duration::from_secs(300), wait).await
-        .map_err(|_| (StatusCode::REQUEST_TIMEOUT, "update completion unverified; inspect update status and native-update-installer.json"))?
+        .map_err(|_| (StatusCode::REQUEST_TIMEOUT, "update completion unverified; run domios identify to read the running version and inspect native-update-installer.json"))?
 }
 
 #[derive(Deserialize)]
@@ -254,6 +254,15 @@ fn validate_initiating_tab(
     } else {
         Ok(())
     }
+}
+
+/// A bare `update install` installs too; only installs the app cannot replace itself get a command.
+fn applies_natively(
+    requested_method: Option<&str>,
+    install_method: &codeterm_update::InstallMethod,
+) -> bool {
+    requested_method == Some("auto")
+        || codeterm_update::native_handoff::supports_native_apply(install_method)
 }
 
 enum InstallRouteError {
@@ -374,11 +383,15 @@ async fn install_update_inner(
             .map_err(|reason| InstallRouteError::Static(StatusCode::BAD_REQUEST, reason))?;
     }
     let caller_tab_id = headers.local_tab_id();
-    if q.method.as_deref() == Some("auto") {
+    let automatic = applies_natively(
+        q.method.as_deref(),
+        &state.update_state.lock().install_method,
+    );
+    if automatic {
         validate_initiating_tab(caller_tab_id.as_deref(), q.continue_tab.as_deref())
             .map_err(|reason| InstallRouteError::Static(StatusCode::BAD_REQUEST, reason))?;
     }
-    let application_host = if q.method.as_deref() == Some("auto") {
+    let application_host = if automatic {
         Some(
             codeterm_commands::application_host::require(&state.svc).map_err(|_| {
                 InstallRouteError::Static(StatusCode::CONFLICT, "native_capability_unavailable")

@@ -3,6 +3,20 @@ use crate::service_plan::paths;
 use serde_json::Value;
 
 impl PlanStore {
+    pub fn curator_recovery_exists(&self, plan: &str, marker: &str) -> Result<bool, PlanError> {
+        self.database.curator_recovery_exists(plan, marker)
+    }
+
+    /// Keep a lifecycle decision stable until its dependent storage commit settles.
+    pub fn with_owner_lifecycle_guard<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _turn = self.mutation_writer.enter();
+        work()
+    }
+
+    pub fn plan_title(&self, id: &str) -> Option<String> {
+        self.index.read().get(id).map(|row| row.title.clone())
+    }
+
     /// codeterm-releases#56: a freshly minted Team never owns a plan, so the
     /// existence check must scope to the project instead, not the team.
     pub fn active_plan_for_project(&self, project_path: &str) -> Option<(String, String)> {
@@ -34,6 +48,14 @@ impl PlanStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_plan_touches(&self) -> Vec<String> {
         std::mem::take(&mut *self.plan_touches.lock())
+    }
+
+    /// `None` when the plan is unknown; an empty path means the plan has no project folder.
+    pub fn plan_project_path(&self, id: &str) -> Option<String> {
+        self.index
+            .read()
+            .get(id)
+            .map(|row| row.project_path.clone())
     }
 
     /// `None` when the plan is unknown; the inner value is the plan's Team binding.

@@ -15,7 +15,7 @@ function center({ left, top, width, height }: DOMRect): Origin {
   return { x: left + width / 2, y: top + height / 2 };
 }
 
-function reducedMotion(): boolean {
+export function reducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce), (prefers-contrast: more), (forced-colors: active)")?.matches ?? false;
 }
 

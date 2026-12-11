@@ -131,11 +131,24 @@ async function testDetailHeaderNavigation(countActiveJobs: boolean) {
       />,
     ));
     assert(host.querySelector('[role="heading"]')?.textContent === workspace.name, "detail header identifies the workspace");
-    const map = host.querySelector<HTMLButtonElement>('button[aria-label="Map"]');
-    const jobs = host.querySelector<HTMLButtonElement>('button[aria-label="Jobs"]');
-    assert(map && jobs, "detail header exposes Map and Jobs by accessible name even when job reads fail");
-    await act(async () => { map.click(); jobs.click(); });
-    assert(opened.join(",") === "map,jobs", "detail header wires each navigation handler exactly once");
+    const headerMap = host.querySelector<HTMLButtonElement>('button[aria-label="Map"]');
+    assert(headerMap, "detail header exposes inline Map button by accessible name");
+    await act(async () => { headerMap.click(); });
+    const trigger = host.querySelector('button[aria-label="Actions for Workspace"]');
+    assert(trigger, "detail header exposes workspace actions menu trigger");
+    await act(async () => {
+      trigger.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    const menu = document.querySelector('[role="menu"]');
+    assert(menu, "detail header opens workspace actions menu");
+    const menuItem = (label: string) =>
+      Array.from(menu.querySelectorAll('button[role="menuitem"]'))
+        .find((button) => button.textContent?.includes(label)) as HTMLButtonElement | undefined;
+    const menuMap = menuItem("Map");
+    const menuJobs = menuItem("Jobs");
+    assert(menuMap && menuJobs, "workspace actions menu exposes Map and Jobs even when job reads fail");
+    await act(async () => { menuJobs.click(); });
+    assert(opened.join(",") === "map,jobs", "detail header wires Map and menu Jobs handlers exactly once");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -150,7 +163,7 @@ async function testShellProfileMenuSelection() {
   const selected: (string | undefined)[] = [];
   const { root, menuItem } = await openWorkspaceMenu(false, () => {}, (shell) => selected.push(shell));
   try {
-    const terminal = menuItem("New Terminal");
+    const terminal = menuItem("New terminal");
     assert(terminal, "terminal submenu is reachable");
     await act(async () => terminal.click());
     const profile = Array.from(document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')).find((button) => button.textContent?.includes("WSL: Ubuntu"));

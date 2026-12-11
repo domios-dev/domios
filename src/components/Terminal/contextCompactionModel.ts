@@ -69,6 +69,7 @@ export function reconcileCompactionRows(history: CompactionHistory, messages: re
 }
 
 export function projectCompactionRows(messages: readonly NormalizedChatMessage[], history: CompactionHistory): NormalizedChatMessage[] {
+  if (history.rows.length === 0) return messages as NormalizedChatMessage[];
   const replaced = new Set(history.rows.flatMap((row) => row.providerRowId ? [row.providerRowId] : []));
   const result = messages.filter((message) => !replaced.has(message.id));
   for (const row of history.rows) {

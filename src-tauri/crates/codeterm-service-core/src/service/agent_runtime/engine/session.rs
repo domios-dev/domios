@@ -7,6 +7,7 @@ pub struct OutstandingRequest {
 }
 
 pub struct Session {
+    pub(in crate::service::agent_runtime) recovery: super::recovery::Control,
     pub(in crate::service::agent_runtime) capacity_retry:
         Mutex<super::super::capacity_retry::RetryState>,
     pub(in crate::service::agent_runtime) update_generation: std::sync::atomic::AtomicU64,
@@ -47,4 +48,6 @@ pub struct Session {
         Mutex<super::super::subscriber::CompactionState>,
     pub(in crate::service::agent_runtime) abort_note: Mutex<Option<String>>,
     pub(in crate::service::agent_runtime) history_retry: Mutex<Option<backfill::FailedReplay>>,
+    pub(in crate::service::agent_runtime) pending_store_binding:
+        Mutex<Option<crate::multiplexer::types::SessionStoreBinding>>,
 }

@@ -1,0 +1,49 @@
+{
+  "id": "salamander-piano-c4",
+  "name": "Salamander piano C4",
+  "tags": [
+    "piano",
+    "acoustic",
+    "pitched"
+  ],
+  "technique": "licensed recording in the native sampler",
+  "knobReferences": [
+    "knob: native:sampler.amp.gain"
+  ],
+  "formulas": [
+    "playback rate = source rate / output rate × 2^((note-root)/12)"
+  ],
+  "why": "A recorded grand piano key, repitched from C4; it does not supply the full velocity and key range of the original library. See knowledge:genre-palette-gaps and knowledge:capabilities-sampler.",
+  "params": {
+    "amp.gain": {
+      "min": -18,
+      "max": -6,
+      "default": -9,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "sampler",
+    "asset": "genre-palettes/salamander-c4.wav",
+    "sha256": "eba7032eb1fc349db7f69c4fba42d4bf8134d6dafccf39db4194cfe1ddb493d3",
+    "root": 60,
+    "sourceUrl": "https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404",
+    "patch": {
+      "amp.gain": -9
+    },
+    "author": "Alexander Holm",
+    "licenceUrl": "https://sfzinstruments.github.io/pianos/salamander/",
+    "licenceChecked": "2026-12-03"
+  },
+  "references": [
+    {
+      "source": "https://github.com/sfzinstruments/SalamanderGrandPiano/tree/3382bf9496bba2486f5ab0de55a264d1dfc38404",
+      "note": "Author: Alexander Holm; CC-BY-3.0; licence verified 2026-12-03 at https://sfzinstruments.github.io/pianos/salamander/."
+    },
+    {
+      "source": "https://creativecommons.org/licenses/by/3.0/",
+      "note": "“Salamander Grand Piano V3” by Alexander Holm, licensed under CC BY 3.0. Converted from FLAC to PCM WAV; playback may repitch it."
+    }
+  ],
+  "licence": "CC-BY-3.0"
+}

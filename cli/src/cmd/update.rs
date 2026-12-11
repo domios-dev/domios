@@ -1,4 +1,5 @@
 use crate::{build_local_api, read_api_config, UpdateAction};
+use codeterm_types::native_update::apply::VERSION_CHECK_COMMAND;
 
 const DEFAULT_LOCAL_INSTALL_CONTINUE_PROMPT: &str =
     "Check that the new version is installed, then continue the interrupted work.";
@@ -275,7 +276,7 @@ fn poll_update_status(http: &crate::local_api::LocalApiClient, base_url: &str) {
                             println!("Update verified. Version {} is running.", body["current_version"].as_str().unwrap_or("unknown"));
                             return;
                         }
-                        crate::cmd::print::fail(2, "Update completion is unverified: the daemon has no matching replacement-version receipt. Run domios update status after restart.");
+                        crate::cmd::print::fail(2, format!("Update completion is unverified: the daemon has no matching replacement-version receipt. Run {VERSION_CHECK_COMMAND} after restart."));
                     }
                     "error" => {
                         let failure = codeterm_types::native_update::apply::InstallHandoffFailure::classify(raw_err);
@@ -293,13 +294,13 @@ fn poll_update_status(http: &crate::local_api::LocalApiClient, base_url: &str) {
                             println!("No update available.");
                             return;
                         }
-                        crate::cmd::print::fail(2, "Update completion is unverified: the updater became idle without a completion receipt. Run domios update status.");
+                        crate::cmd::print::fail(2, format!("Update completion is unverified: the updater became idle without a completion receipt. Run {VERSION_CHECK_COMMAND}."));
                     }
                     _ => continue,
                 }
             }
-            Ok(resp) => crate::cmd::print::fail(2, format!("Update completion is unverified: {}. Run domios update status after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.", resp.text().unwrap_or_default())),
-            Err(error) => crate::cmd::print::fail(2, format!("Update connection ended before the new version was verified: {error}. Run domios update status after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.")),
+            Ok(resp) => crate::cmd::print::fail(2, format!("Update completion is unverified: {}. Run {VERSION_CHECK_COMMAND} after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.", resp.text().unwrap_or_default())),
+            Err(error) => crate::cmd::print::fail(2, format!("Update connection ended before the new version was verified: {error}. Run {VERSION_CHECK_COMMAND} after restart; inspect native-update-handoff.json and native-update-installer.json in the instance data directory.")),
         }
     }
 }
@@ -427,12 +428,9 @@ pub fn handle_update(
     });
 
     match resolved.unwrap_or(UpdateAction::Check { force: false }) {
-        UpdateAction::Check { force } => {
-            let url = if force {
-                format!("{}/api/update/availability?force=true", base_url)
-            } else {
-                format!("{}/api/update/availability", base_url)
-            };
+        // A typed check is explicit: without force the daemon answers from before the release.
+        UpdateAction::Check { .. } => {
+            let url = format!("{}/api/update/availability?force=true", base_url);
             match http.get(&url).send() {
                 Ok(resp) if resp.status().is_success() => {
                     let body: serde_json::Value = resp.json().unwrap_or_default();

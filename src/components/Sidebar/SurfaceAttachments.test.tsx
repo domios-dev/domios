@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SURFACE_PULSE_MS, recordSurfaceActivity, surfaceActivityStore } from "../../lib/surfaceActivity";
 import { surfaceControlStore } from "../../lib/surfaceControlStore";
 import type { SurfaceTabBacking, Tab } from "../../lib/types";
-import { SurfaceOwnerBlock } from "./SurfaceAttachments";
+import { SurfaceOwnerBlock, type ExtraSurfaceAttachment } from "./SurfaceAttachments";
 import { attachmentCollapseStore } from "./surfaceAttachmentModel";
 import type { AttachmentToggle } from "./TabItem";
 
@@ -49,11 +49,20 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-function Block({ attachments, compact = false }: { attachments: Tab[]; compact?: boolean }) {
+function Block({
+  attachments,
+  extraAttachments,
+  compact = false,
+}: {
+  attachments: Tab[];
+  extraAttachments?: ExtraSurfaceAttachment[];
+  compact?: boolean;
+}) {
   return (
     <SurfaceOwnerBlock
       ownerId="snake"
       attachments={attachments}
+      extraAttachments={extraAttachments}
       compact={compact}
       renderOwner={(toggle) => {
         lastToggle = toggle;
@@ -64,11 +73,11 @@ function Block({ attachments, compact = false }: { attachments: Tab[]; compact?:
   );
 }
 
-async function mount(attachments: Tab[], compact = false) {
+async function mount(attachments: Tab[], compact = false, extraAttachments?: ExtraSurfaceAttachment[]) {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root!.render(<Block attachments={attachments} compact={compact} />));
+  await act(async () => root!.render(<Block attachments={attachments} extraAttachments={extraAttachments} compact={compact} />));
 }
 
 const all = (testId: string) => [...host!.querySelectorAll(`[data-testid='${testId}']`)];
@@ -130,5 +139,27 @@ describe("surface owner block", () => {
     await act(async () => recordSurfaceActivity({ tab_id: "s1", verb: "click" }));
     expect(all("surface-tether")[0].getAttribute("data-state")).toBe("controlled");
     expect(all("surface-tether-droplet")).toHaveLength(0);
+  });
+
+  it("tethers extraAttachments (bound workspace apps) alone and alongside browser surfaces", async () => {
+    const extra: ExtraSurfaceAttachment[] = [
+      {
+        id: "app:shader",
+        node: <div data-testid="extra-app-row"><span data-testid="tab-tab-icon" /></div>,
+      },
+    ];
+    await mount([], false, extra);
+    expect(all("surface-owner-block")).toHaveLength(1);
+    expect(all("extra-app-row")).toHaveLength(1);
+    expect(all("surface-tether").map((s) => s.getAttribute("data-surface-tab-id"))).toEqual(["app:shader"]);
+    expect(all("surface-tether")[0].getAttribute("d")).toBe("M22 22.5C22 31 28.75 39.5 35.5 39.5");
+
+    await act(async () => root!.render(<Block attachments={[surface("s1")]} extraAttachments={extra} compact={false} />));
+    expect(all("attachment-row")).toHaveLength(1);
+    expect(all("extra-app-row")).toHaveLength(1);
+    const strands = all("surface-tether");
+    expect(strands.map((s) => s.getAttribute("data-surface-tab-id"))).toEqual(["s1", "app:shader"]);
+    expect(strands[0].getAttribute("d")).toBe("M22 22.5C22 31 28.75 39.5 35.5 39.5");
+    expect(strands[1].getAttribute("d")).toBe("M22 22.5C22 41 28.75 59.5 35.5 59.5");
   });
 });

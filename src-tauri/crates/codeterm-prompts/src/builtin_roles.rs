@@ -61,6 +61,8 @@ pub fn default_registrations(team_id: &str) -> Vec<RoleRegistration> {
                 consent_decision_id: None,
                 files: Vec::new(),
                 skills: role.skills.clone(),
+                specialization: None,
+                planning_enabled: true,
                 registered_at: 0,
             })
         })

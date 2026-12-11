@@ -2,6 +2,7 @@ import { browserUploadBody } from "./browserUploadBody";
 import { baseDaemonTransport, daemonTransportForPeer, DAEMON_TOKEN_PREFIX } from "./daemonBootstrap";
 import { decodeTransportResponse, type TransportClient } from "./transportClient";
 import { withRestRequestSignal } from "./restTimeoutPolicy";
+import { linkAbortSignals } from "./abortLink";
 export { TransportError as WebApiError } from "./transportClient";
 
 import { RELAY_PROTOCOL_VERSION } from "./types";
@@ -165,21 +166,17 @@ export async function webFetch(
 ): Promise<Response> {
   const generation = requestContextGeneration;
   const target = relayTarget();
-  const controller = new AbortController();
-  requestControllers.add(controller);
-  const externalSignal = init.signal;
-  const abortFromExternal = () => controller.abort(externalSignal?.reason);
-  if (externalSignal?.aborted) abortFromExternal();
-  else externalSignal?.addEventListener("abort", abortFromExternal, { once: true });
-
+  const link = linkAbortSignals([init.signal ?? undefined]);
+  requestControllers.add(link.controller);
   try {
-    const requestInit = { ...init, signal: controller.signal };
+    const requestInit = { ...init, signal: link.signal };
+    // `request` drains the body before resolving, so a caller or peer-context abort also reaches the body read.
     const response = await daemonTransportForPeer(target?.id).request!(path, requestInit);
     assertWebRequestContext(generation);
     return response;
   } finally {
-    requestControllers.delete(controller);
-    externalSignal?.removeEventListener("abort", abortFromExternal);
+    requestControllers.delete(link.controller);
+    link.release();
   }
 }
 
@@ -220,4 +217,61 @@ export async function webJson<T>(
     assertWebRequestContext(generation);
     return decodeTransportResponse<T>(res.status, path, text, res.headers.get("content-type"));
   });
+}
+
+export interface MediaLeaseResponse {
+  lease?: string;
+  id?: string;
+  token?: string;
+  content_type?: string;
+  size?: number;
+}
+
+function parseMeshCompositeTabId(value: string): { peerId: string; remoteTabId: string } | null {
+  if (!value.startsWith("mesh:")) return null;
+  const slash = value.indexOf("/", 5);
+  if (slash < 6 || slash === value.length - 1 || value.indexOf("/", slash + 1) >= 0) return null;
+  if (/[?&#\s]/.test(value)) return null;
+  return { peerId: value.slice(5, slash), remoteTabId: value.slice(slash + 1) };
+}
+
+export async function leaseMedia(
+  tabId: string | undefined,
+  path: string,
+  signal?: AbortSignal,
+  options?: { remotePeerId?: string | null },
+): Promise<string> {
+  if (!tabId) throw new Error("A tab identity is required to stream media");
+  const origin = daemonHttpBase().replace(/\/+$/, "");
+  const composite = parseMeshCompositeTabId(tabId);
+  const peerId = composite?.peerId ?? options?.remotePeerId ?? relayTarget()?.id ?? null;
+  const effectiveTabId = composite?.remoteTabId ?? tabId;
+  const leasePath = `/api/tabs/${encodeURIComponent(effectiveTabId)}/media/lease`;
+
+  let response: MediaLeaseResponse;
+  if (composite) {
+    response = await daemonTransportForPeer(composite.peerId).json<MediaLeaseResponse>(
+      "POST",
+      leasePath,
+      { path },
+      { signal },
+    );
+  } else if (options?.remotePeerId && !relayTarget()) {
+    response = await daemonTransportForPeer(options.remotePeerId).json<MediaLeaseResponse>(
+      "POST",
+      leasePath,
+      { path },
+      { signal },
+    );
+  } else {
+    response = await webJson<MediaLeaseResponse>("POST", leasePath, { path }, { signal });
+  }
+
+  const lease = response?.lease ?? response?.id ?? response?.token;
+  if (!lease) throw new Error("Daemon did not return a media lease");
+
+  if (peerId) {
+    return `${origin}/api/mesh/relay-media/${encodeURIComponent(peerId)}/${encodeURIComponent(effectiveTabId)}/${encodeURIComponent(lease)}`;
+  }
+  return `${origin}/api/tabs/${encodeURIComponent(effectiveTabId)}/media/${encodeURIComponent(lease)}`;
 }

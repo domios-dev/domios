@@ -222,3 +222,59 @@ fn kernel_stored_page_matches_text_projection_for_445kb_and_oversized_records() 
         }
     }
 }
+
+#[test]
+fn stored_window_populates_runtime_source_item_id_from_row_id_for_record_provider() {
+    use codeterm_plugin::provider::AgentProvider;
+    let plugins = crate::test_support::fixture_manifest_dir().join("../../../plugins");
+    let provider = std::fs::read_dir(plugins)
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path().join("plugin.json");
+            let manifest = codeterm_plugin::js_runtime::PluginManifest::load(&path).ok()?;
+            manifest
+                .capabilities
+                .record_sources
+                .contains_key("storedHistory")
+                .then(|| codeterm_plugin::js_runtime::load_one(&path).unwrap())
+        })
+        .next()
+        .expect("bundled stored record provider");
+    let item_id = "msg_03bee4c66d0d006c016b15864e9bbc87d28761676fe0948c8c";
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), stored_item(item_id, 12)).unwrap();
+    let parsed = super::super::jsonl_kernel::stored_window(
+        &provider,
+        "own",
+        file.path(),
+        None,
+        WINDOW_BYTES,
+    )
+    .unwrap();
+    let mut rows = provider.runtime_stored_records("own", &parsed).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, item_id);
+    assert!(rows[0].source_record.is_none());
+    assert!(rows[0].runtime_source_item_id.is_none());
+
+    stamp_stored_item_cursors(&mut rows);
+    assert_eq!(rows[0].runtime_source_item_id.as_deref(), Some(item_id));
+
+    let mut explicit = vec![
+        ChatMsg {
+            id: "row-explicit".into(),
+            runtime_source_item_id: Some("explicit-cursor".into()),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: String::new(),
+            ..Default::default()
+        },
+    ];
+    stamp_stored_item_cursors(&mut explicit);
+    assert_eq!(
+        explicit[0].runtime_source_item_id.as_deref(),
+        Some("explicit-cursor")
+    );
+    assert!(explicit[1].runtime_source_item_id.is_none());
+}

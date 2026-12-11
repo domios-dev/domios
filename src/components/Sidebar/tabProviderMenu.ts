@@ -15,15 +15,18 @@ export function tabProviderMenuView(tab: Tab, descriptors: ProviderDescriptor[],
   const current = tab.agent_type;
   if (!current) return null;
   const providers = descriptors.filter(supportsProviderHandoff);
-  if (!providers.some((provider) => provider.id === current) || providers.length < 2) return null;
+  const own = providers.find((provider) => provider.id === current);
+  // Worth offering when there is another harness to continue on, or another model on this one.
+  if (!own || (providers.length < 2 && own.available_models.length < 2)) return null;
   return { providers, currentProviderId: current, blockedReason: tabActivity(tab, status).active ? "Wait for idle or stop the current turn before switching." : null };
 }
 
+/** One entry for model and harness: the same harness changes the model in place, another continues through a handoff. */
 export function tabProviderEntryLabel(_view: TabProviderMenuView): string {
-  return "Switch provider…";
+  return "Switch harness…";
 }
 
-export interface ProviderSwitchOptions { model?: string; reasoningEffort?: string; force?: boolean }
+export interface ProviderSwitchOptions { model?: string; reasoningEffort?: string; launchProfile?: string; resumeSessionId?: string; expectLatest?: boolean; expectedSource?: { provider: string; session_id: string | null; nonce: string | null }; force?: boolean }
 export type ProviderSwitchResult = import("../../../gen/ProviderSwitchOutcome").ProviderSwitchOutcome;
 
 export type ProviderSwitchStatus = import("../../../gen/ProviderSwitchStatus").ProviderSwitchStatus;

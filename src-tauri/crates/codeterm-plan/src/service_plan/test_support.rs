@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use super::ports::{PlanIndexHit, PlanIndexQuery, PlanSearchPort};
 
-static TEST_DATA_DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+static TEST_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 impl super::PlanStore {
     pub fn with_mutation_writer_held_for_test<T>(&self, work: impl FnOnce() -> T) -> T {
@@ -85,9 +85,11 @@ pub(super) fn seed_plan_database(path: &Path) {
 
 pub fn test_data_dir() -> PathBuf {
     TEST_DATA_DIR
-        .get_or_init(|| tempfile::tempdir().expect("tempdir for test search port"))
-        .path()
-        .to_path_buf()
+        .get_or_init(|| {
+            let directory = tempfile::tempdir().expect("tempdir for test search port");
+            codeterm_paths::remove_at_exit(directory.keep())
+        })
+        .clone()
 }
 
 fn map_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<PlanIndexHit> {

@@ -26,6 +26,7 @@ mod directory_trust;
 mod model_launch;
 mod session_detection;
 mod session_wire;
+mod text_prompt;
 #[macro_use]
 mod usage_sources;
 
@@ -427,7 +428,7 @@ impl AgentProvider for JsProvider {
     }
 
     fn parse_prompt(&self, text: &str) -> Option<PendingPrompt> {
-        if let Some(v) = self.try_call::<Option<Value>>("parsePrompt", &[json!(text)]) {
+        if let Some(v) = self.try_call_screen("parsePrompt", text) {
             return v.and_then(prompt_parse::parsed_prompt_from_js);
         }
         crate::detector::parse_permission_prompt(text)
@@ -435,9 +436,7 @@ impl AgentProvider for JsProvider {
     }
 
     fn parse_directory_trust_prompt(&self, screen: &str) -> Option<PendingPrompt> {
-        if let Some(value) =
-            self.try_call::<Option<Value>>("parseDirectoryTrustPrompt", &[json!(screen)])
-        {
+        if let Some(value) = self.try_call_screen("parseDirectoryTrustPrompt", screen) {
             return value.and_then(prompt_parse::parsed_prompt_from_js);
         }
         self.native()
@@ -470,6 +469,12 @@ impl AgentProvider for JsProvider {
         screen: &str,
     ) -> Option<crate::provider::DirectoryTrustPromptResponse> {
         self.js_directory_trust_prompt_response(screen)
+    }
+    fn prompt_text_entry(&self, screen: &str) -> Option<crate::provider::PromptTextEntry> {
+        self.js_prompt_text_entry(screen)
+    }
+    fn text_prompt_response(&self, text: &str, screen: &str) -> Option<Vec<Vec<u8>>> {
+        self.js_text_prompt_response(text, screen)
     }
 
     fn pre_trust_directory(&self, path: &str) -> Result<crate::provider::PreTrustOutcome, String> {
@@ -749,6 +754,10 @@ impl AgentProvider for JsProvider {
 
     fn session_jsonl_path(&self, cwd: &str, session_id: &str) -> Option<std::path::PathBuf> {
         self.js_session_jsonl_path(cwd, session_id)
+    }
+
+    fn session_store_signal(&self, id: &str) -> Option<crate::session_locator::SessionStoreSignal> {
+        self.js_session_store_signal(id)
     }
 
     fn structured_tool_file_diffs(&self, part: &serde_json::Value) -> Option<serde_json::Value> {
@@ -1034,6 +1043,13 @@ impl AgentProvider for JsProvider {
 
     fn supports_lazy_skills(&self) -> bool {
         self.manifest.spawn.supports_lazy_skills
+    }
+
+    fn skill_mirror_dir(&self) -> Option<PathBuf> {
+        self.manifest
+            .skills
+            .as_ref()
+            .and_then(|skills| super::super::PluginManifest::expand_home(&skills.dir))
     }
 
     fn icon_hint(&self) -> Option<&str> {

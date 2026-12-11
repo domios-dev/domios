@@ -1,6 +1,5 @@
 import {creditExpiryHint} from "./creditExpiry";
 import {useRef, useSyncExternalStore, type ReactNode} from "react";
-import {createPortal} from "react-dom";
 import {formatUntil} from "../../lib/timeLabels";
 import type {ResetCredit, ResetCredits} from "@codeterm/plugin-sdk";
 import {ConfirmDialog} from "../Extensions/ConfirmDialog";
@@ -49,14 +48,7 @@ export function ResetCreditsSection({resets, model, readOnlyReason}: {resets?:Re
     {model.busy && <div role="status" className="ct-usage-reset-note">Resetting limits…</div>}
     {model.outcome && <div role="status" className="ct-usage-reset-note">{resetOutcomeLabels[model.outcome]} · {resetBalanceLabel(model.beforeCount, model.afterCount)}</div>}
     {model.error && <InlineErrorNotice error={model.error} operation="resetting the rate limits" />}
-    {model.confirming && createPortal(<div data-anchored-popover="" onMouseDown={event => event.stopPropagation()} ref={node => node?.querySelector<HTMLButtonElement>("button")?.focus()} onKeyDown={event => {
-      if (event.key === "Escape") {event.stopPropagation();cancel();}
-      if (event.key === "Tab") {
-        const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
-        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-        event.preventDefault(); buttons[(index + (event.shiftKey ? buttons.length - 1 : 1)) % buttons.length]?.focus();
-      }
-    }}><ConfirmDialog
+    {model.confirming && <ConfirmDialog
       icon={resetIcon}
       title="Use a session reset?"
       message={<>
@@ -68,7 +60,7 @@ export function ResetCreditsSection({resets, model, readOnlyReason}: {resets?:Re
       </>}
       confirmLabel="Use reset"
       onCancel={cancel}
-      onConfirm={() => {void model.confirm();}} /></div>, document.body)}
+      onConfirm={() => {void model.confirm();}} />}
   </section>;
 }
 

@@ -6,13 +6,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod archive;
 mod binding;
 mod distribution;
+mod durable;
+mod journal;
 mod npm;
 #[cfg(test)]
 mod tests;
 
 pub(super) use binding::{bound_by, fingerprint, Binding};
+pub(super) use journal::{
+    begin as begin_publication, pending as publication_pending, recover as recover_publication,
+};
 
 pub const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RECEIPT_BYTES: u64 = 64 * 1024;
@@ -22,6 +28,8 @@ static RECEIPT_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstallReceipt {
     pub profile_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation_id: Option<String>,
     pub declaration_sha256: String,
     pub package: String,
     pub version: String,
@@ -80,6 +88,27 @@ pub fn read_receipt(
     id: &str,
     profile: &RuntimeLaunchProfile,
 ) -> Result<Option<InstallReceipt>, String> {
+    read_receipt_mode(root, id, profile, true, true)
+}
+
+pub(crate) fn read_receipt_readonly(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+) -> Result<Option<InstallReceipt>, String> {
+    read_receipt_mode(root, id, profile, false, false)
+}
+
+fn read_receipt_mode(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    allow_rebind: bool,
+    verify_tree: bool,
+) -> Result<Option<InstallReceipt>, String> {
+    if journal::pending(root, id)? {
+        return Err("Install publication recovery is pending".into());
+    }
     let path = receipt_path(root, id)?;
     let file = match std::fs::File::open(&path) {
         Ok(file) => file,
@@ -133,12 +162,57 @@ pub fn read_receipt(
         .as_ref()
         .is_some_and(|spec| spec.distribution.as_deref() == Some("binary"))
     {
-        let bytes = distribution::read_executable(Path::new(&receipt.command.binary))?;
-        if receipt.sha256.as_deref() != Some(format!("{:x}", Sha256::digest(&bytes)).as_str()) {
-            return Err("Installed binary checksum mismatch".into());
+        let executable = profile
+            .install
+            .as_ref()
+            .and_then(|spec| spec.executable.as_deref())
+            .ok_or("Invalid binary executable path")?
+            .trim_start_matches("./");
+        let binary = Path::new(&receipt.command.binary);
+        if !binary.ends_with(executable) {
+            return Err("Installed binary identity mismatch".into());
+        }
+        let mut tree = binary;
+        for _ in Path::new(executable).components() {
+            tree = tree.parent().ok_or("Invalid installed binary path")?;
+        }
+        let profile_dir = root.join(id);
+        if std::fs::symlink_metadata(&profile_dir)
+            .map_err(|_| "Installed tree unavailable")?
+            .file_type()
+            .is_symlink()
+        {
+            return Err("Installed profile directory is a link".into());
+        }
+        let expected_parent = profile_dir
+            .canonicalize()
+            .map_err(|_| "Installed tree unavailable")?;
+        let stage = tree.parent().ok_or("Invalid installed tree")?;
+        if [stage, tree].iter().any(|path| {
+            std::fs::symlink_metadata(path)
+                .map_or(true, |metadata| metadata.file_type().is_symlink())
+        }) {
+            return Err("Installed tree contains a linked directory".into());
+        }
+        let canonical_tree = tree
+            .canonicalize()
+            .map_err(|_| "Installed tree unavailable")?;
+        if tree.file_name().is_none_or(|name| name != "tree")
+            || canonical_tree.parent().and_then(Path::parent) != Some(expected_parent.as_path())
+            || binary
+                .canonicalize()
+                .map_err(|_| "Installed binary unavailable")?
+                != canonical_tree.join(executable)
+        {
+            return Err("Installed binary escapes its managed tree".into());
+        }
+        if verify_tree
+            && receipt.sha256.as_deref() != Some(archive::tree_hash(&canonical_tree)?.as_str())
+        {
+            return Err("Installed binary tree checksum mismatch".into());
         }
     }
-    if bound == Binding::LegacyDeclaration {
+    if bound == Binding::LegacyDeclaration && allow_rebind {
         return Ok(Some(rebind(&path, &bytes, receipt, profile)?));
     }
     Ok(Some(receipt))
@@ -171,12 +245,46 @@ fn write_receipt(root: &Path, receipt: &InstallReceipt) -> Result<(), String> {
         let _writes = RECEIPT_WRITES
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        codeterm_util::atomic_write::write_atomic(&path, bytes)
-            .map_err(|_| "Install receipt could not be saved".to_string())?;
+        match receipt.operation_id.as_deref() {
+            Some(operation) => journal::matches_operation(root, &receipt.profile_id, operation)?,
+            None if journal::pending(root, &receipt.profile_id)? => {
+                return Err("Install publication recovery is pending".into())
+            }
+            None => {}
+        }
+        if receipt.operation_id.is_some() {
+            durable::write(&path, &bytes, true)?;
+        } else {
+            codeterm_util::atomic_write::write_atomic(&path, bytes)
+                .map_err(|_| "Install receipt could not be saved".to_string())?;
+        }
     }
     crate::provider::invalidate_profile_readiness(root);
     Ok(())
 }
+pub(super) fn snapshot_receipt(root: &Path, id: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let path = receipt_path(root, id)?;
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        _ => return Err("Install receipt unavailable".into()),
+    }
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("Install receipt unavailable".into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Install receipt unavailable")?;
+    if bytes.len() as u64 > MAX_RECEIPT_BYTES {
+        return Err("Oversized install receipt".into());
+    }
+    Ok(Some(bytes))
+}
+
 pub(super) fn remove_file_if_present(path: &Path) -> Result<(), String> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -188,6 +296,9 @@ pub(super) fn remove_file_if_present(path: &Path) -> Result<(), String> {
 /// Deletes what Domios keeps for exactly this profile: its `<id>/` tree of installs and process
 /// folders, its options and its receipt.
 pub(super) fn remove_files(root: &Path, id: &str) -> Result<(), String> {
+    if journal::pending(root, id)? {
+        return Err("Install publication recovery is pending".into());
+    }
     let receipt = receipt_path(root, id)?;
     let directory = root.join(id);
     match std::fs::remove_dir_all(&directory) {
@@ -237,7 +348,26 @@ pub fn detect(
     profile: &RuntimeLaunchProfile,
     dirs: &[PathBuf],
 ) -> InstallState {
-    match read_receipt(root, id, profile) {
+    detect_with_receipt(root, id, profile, dirs, read_receipt_readonly)
+}
+
+pub(crate) fn detect_readonly(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    dirs: &[PathBuf],
+) -> InstallState {
+    detect_with_receipt(root, id, profile, dirs, read_receipt_readonly)
+}
+
+fn detect_with_receipt(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    dirs: &[PathBuf],
+    read: impl FnOnce(&Path, &str, &RuntimeLaunchProfile) -> Result<Option<InstallReceipt>, String>,
+) -> InstallState {
+    match read(root, id, profile) {
         Ok(Some(_)) => InstallState::Installed,
         Err(_) => InstallState::Unknown,
         Ok(None) if profile.install.is_some() || profile.owner_configured => {
@@ -259,8 +389,21 @@ fn receipt(
     sha256: Option<String>,
     command: AgentRuntimeCommand,
 ) -> Result<InstallReceipt, String> {
+    make_receipt(root, id, profile, package, version, sha256, command, None)
+}
+fn make_receipt(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    package: String,
+    version: String,
+    sha256: Option<String>,
+    command: AgentRuntimeCommand,
+    operation: Option<&str>,
+) -> Result<InstallReceipt, String> {
     let receipt = InstallReceipt {
         profile_id: id.into(),
+        operation_id: operation.map(str::to_owned),
         declaration_sha256: fingerprint(profile)?,
         package,
         version,
@@ -282,6 +425,9 @@ pub fn confirm_local(
     dirs: &[PathBuf],
     confirmed: bool,
 ) -> Result<InstallReceipt, String> {
+    if journal::pending(root, id)? {
+        return Err("Install publication recovery is pending".into());
+    }
     if !confirmed || !profile.owner_configured {
         return Err("Owner confirmation of the local command is required".into());
     }
@@ -305,6 +451,22 @@ pub async fn install(
     profile: &RuntimeLaunchProfile,
     confirmed: bool,
 ) -> Result<InstallReceipt, String> {
+    install_with_operation(root, id, profile, confirmed, None).await
+}
+pub(super) async fn install_with_operation(
+    root: &Path,
+    id: &str,
+    profile: &RuntimeLaunchProfile,
+    confirmed: bool,
+    operation: Option<&str>,
+) -> Result<InstallReceipt, String> {
+    match operation {
+        Some(operation) => journal::matches_operation(root, id, operation)?,
+        None if journal::pending(root, id)? => {
+            return Err("Install publication recovery is pending".into())
+        }
+        None => {}
+    }
     if !confirmed {
         return Err("Explicit install confirmation is required".into());
     }
@@ -331,10 +493,23 @@ pub async fn install(
         return Err("Invalid package registry URL".into());
     }
     let target = root.join(id).join(uuid::Uuid::new_v4().to_string());
-    let (mut command, sha256) = match kind {
-        "npx" => npm::install(&target, package, version).await?,
-        "uvx" => distribution::python(&target, &spec.package).await?,
-        "binary" => distribution::binary(&target, spec).await?,
+    let (mut command, sha256, staged) = match kind {
+        "npx" => {
+            let (command, sha) = npm::install(&target, package, version).await?;
+            (command, sha, None)
+        }
+        "uvx" => {
+            let (command, sha) = distribution::python(&target, &spec.package).await?;
+            (command, sha, None)
+        }
+        "binary" => {
+            let operation_id = operation
+                .map(str::to_owned)
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            let (command, sha, stage) =
+                distribution::binary(&root.join(id), spec, &operation_id).await?;
+            (command, sha, Some(stage))
+        }
         _ => return Err("Unsupported install distribution".into()),
     };
     command.args.extend(
@@ -344,7 +519,7 @@ pub async fn install(
             .skip(usize::from(kind != "binary"))
             .cloned(),
     );
-    receipt(
+    let saved = make_receipt(
         root,
         id,
         profile,
@@ -352,9 +527,14 @@ pub async fn install(
         version.into(),
         Some(sha256),
         command,
-    )
+        operation,
+    )?;
+    if let Some(stage) = staged {
+        stage.keep();
+    }
+    Ok(saved)
 }
-pub(super) fn exact_package(spec: &str) -> Result<(&str, &str), String> {
+pub(crate) fn exact_package(spec: &str) -> Result<(&str, &str), String> {
     let (package, version) = spec
         .rsplit_once('@')
         .ok_or("An exact package version is required")?;

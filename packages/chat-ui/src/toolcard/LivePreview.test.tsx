@@ -1,0 +1,106 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it } from "vitest";
+import { reduceToolEvents, type NormalizedChatMessage } from "@codeterm/chat-core";
+import { MessageBubble } from "../MessageBubble";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | null = null;
+let host: HTMLElement | null = null;
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  host?.remove();
+  root = null;
+  host = null;
+});
+
+async function render(messages: NormalizedChatMessage[]): Promise<HTMLElement> {
+  if (!host) { host = document.createElement("div"); document.body.append(host); root = createRoot(host); }
+  await act(async () => root?.render(<>{reduceToolEvents(messages).map((item) => {
+    const message = item.kind === "message" ? item.message : item.event.message;
+    return <MessageBubble key={message.id} message={message} item={item.kind === "tool" ? item : undefined} />;
+  })}</>));
+  return host;
+}
+
+// Runtime adapters move a call's own toolStatus from "running" to "completed" when it ends.
+const edit = (status?: "running" | "completed"): NormalizedChatMessage => ({
+  id: "edit-1", type: "tool_call", content: "Edit", toolId: "tu-edit", toolName: "Edit", toolKind: "edit",
+  toolEdits: [{ path: "src/a.ts", old: "const a = 1;", new: "const a = 2;\nconst b = 3;" }],
+  ...(status ? { toolStatus: status } : {}),
+});
+const done = (toolId: string): NormalizedChatMessage => ({ id: `${toolId}-r`, type: "tool_result", content: "", toolId, toolResult: "ok" });
+const step = (i: number, running = false): NormalizedChatMessage => ({
+  id: `call-${i}`, sourceSessionId: "s", type: "tool_call", content: "browser", toolId: `tu-${i}`, toolName: "browser", toolKind: "generic",
+  toolInput: { action: "click", action_summary: `Click ${i}` }, toolStatus: running ? "running" : "completed",
+});
+
+describe("live work on running tool calls", () => {
+  it("marks a running edit live and shows its newest changed line inside the header, not under it", async () => {
+    const view = await render([edit("running")]);
+    const card = view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]');
+    expect(card?.dataset.live).toBe("true");
+    const line = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe("+ const b = 3;");
+    expect(line?.dataset.mark).toBe("+");
+    expect(line?.closest(".ct-card__header")).not.toBeNull();
+  });
+
+  it("replaces its one line as the diff streams, never adding rows", async () => {
+    const big: NormalizedChatMessage = { ...edit("running"), toolEdits: [{ path: "src/a.ts", old: "a\nb\nc", new: "d\ne\nf" }] };
+    for (const message of [{ ...big, toolEdits: [{ path: "src/a.ts", old: "", new: "x" }] }, big]) {
+      const view = await render([message]);
+      expect(view.querySelectorAll('[data-testid="chat-live-preview"]').length).toBe(1);
+      expect(view.querySelector('[data-testid="chat-live-preview"]')?.textContent).toBe(message === big ? "+ f" : "+ x");
+    }
+  });
+
+  it("reads the newest changed line of unified hunks when the runtime sends a file diff instead of old/new text", async () => {
+    const view = await render([{ id: "patch-1", type: "tool_call", content: "edit_file", toolId: "tu-patch", toolName: "edit_file", toolKind: "edit", toolStatus: "running",
+      fileDiffs: [{ path: "src/a.ts", additions: 1, deletions: 1, hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [" keep", "-const a = 1;", "+const a = 2;"] }] }] }]);
+    const line = view.querySelector('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe("+ const a = 2;");
+    expect(line?.closest('[data-testid="file-diff-header"]')).not.toBeNull();
+  });
+
+  it("reads the line being written from the raw argument text while a write streams without input or diff", async () => {
+    const streaming = (args: string): NormalizedChatMessage => ({
+      id: "write-1", type: "tool_call", content: args, toolId: "tu-write", toolName: "write_file", toolKind: "edit", toolStatus: "running",
+    });
+    let view = await render([streaming('{"path":"src/a.ts","content":"const a = 1;\\nconst b')]);
+    expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]')?.dataset.live).toBe("true");
+    let line = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe("+ const b");
+    expect(line?.closest(".ct-card__header")).not.toBeNull();
+    view = await render([streaming('{"path":"src/a.ts","content":"const a = 1;\\nconst b = \\"привет 😀\\";\\n')]);
+    line = view.querySelector<HTMLElement>('[data-testid="chat-live-preview"]');
+    expect(line?.textContent).toBe('+ const b = "привет 😀";');
+    expect(line?.dataset.mark).toBe("+");
+  });
+
+  it("prefers the settled input over the raw argument text", async () => {
+    const view = await render([{ id: "write-2", type: "tool_call", content: '{"content":"streamed"}', toolId: "tu-write-2", toolName: "write_file", toolKind: "edit",
+      toolStatus: "running", toolInput: { content: "settled" } }]);
+    expect(view.querySelector('[data-testid="chat-live-preview"]')).toBeNull();
+  });
+
+  it("is not live once the call finished, nor while it only waits (not running)", async () => {
+    let view = await render([edit("completed"), done("tu-edit")]);
+    expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-call"]')?.dataset.live).toBeUndefined();
+    expect(view.querySelector('[data-testid="chat-live-preview"]')).toBeNull();
+    view = await render([{ ...edit(), id: "edit-2", toolId: "tu-edit-2" }]);
+    expect(view.querySelector('[data-testid="chat-live-preview"]')).toBeNull();
+  });
+
+  it("a collapsed group names the call running now and drops it when the group finishes", async () => {
+    let view = await render([step(1), done("tu-1"), step(2), done("tu-2"), step(3, true)]);
+    const run = view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]');
+    expect(run?.dataset.live).toBe("true");
+    expect(view.querySelector('[data-testid="chat-tool-run-now"]')?.textContent).toContain("#3 Click 3");
+    expect(view.querySelector('[data-testid="chat-tool-run-now"]')?.closest('[data-testid="chat-tool-run-toggle"]')).not.toBeNull();
+    view = await render([step(1), done("tu-1"), step(2), done("tu-2"), step(3), done("tu-3")]);
+    expect(view.querySelector('[data-testid="chat-tool-run-now"]')).toBeNull();
+    expect(view.querySelector<HTMLElement>('[data-testid="chat-tool-run"]')?.dataset.live).toBeUndefined();
+  });
+});

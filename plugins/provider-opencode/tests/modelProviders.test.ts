@@ -41,3 +41,41 @@ try {
   else Reflect.deleteProperty(globalThis, "host");
 }
 console.log("4 effective config source checks passed");
+
+const local = { id: "blackstar-llama", kind: "openai-compatible" as const, baseUrl: "http://127.0.0.1:18084/v1", models: ["qwen4-35b-a3b"] };
+const localConfig = applyDomiosProviders({}, [local]).config;
+assert.deepEqual(readModelProviders(localConfig), [local]);
+assert.equal(JSON.stringify(localConfig).includes("apiKey"), false);
+
+type ModelConfig = { provider: Record<string, { models: Record<string, Record<string, unknown>> }> };
+const managed = localConfig as ModelConfig;
+const customModels = managed.provider[local.id].models;
+assert.deepEqual(customModels[local.models[0]].modalities, { input: ["text"], output: ["text"] });
+const declaredVision = {
+  ...localConfig,
+  provider: {
+    [local.id]: {
+      ...managed.provider[local.id],
+      models: {
+        [local.models[0]]: {
+          modalities: { input: ["text", "image"], output: ["text"] },
+          limit: { context: 131072, output: 2048 },
+        },
+      },
+    },
+  },
+};
+const preserved = applyDomiosProviders(declaredVision, [local]);
+assert.equal(preserved.changed, false);
+assert.deepEqual(readModelProviders(preserved.config), [local]);
+const omittedCapabilities = {
+  ...localConfig,
+  provider: {
+    [local.id]: { ...managed.provider[local.id], models: { [local.models[0]]: {} } },
+  },
+};
+const repaired = applyDomiosProviders(omittedCapabilities, [local]);
+assert.equal(repaired.changed, true);
+assert.deepEqual((repaired.config as ModelConfig).provider[local.id].models[local.models[0]].modalities, { input: ["text"], output: ["text"] });
+const partialModalities = { ...managed, provider: { [local.id]: { ...managed.provider[local.id], models: { [local.models[0]]: { modalities: { output: ["text"] } } } } } };
+assert.deepEqual((applyDomiosProviders(partialModalities, [local]).config as ModelConfig).provider[local.id].models[local.models[0]].modalities, { input: ["text"], output: ["text"] });

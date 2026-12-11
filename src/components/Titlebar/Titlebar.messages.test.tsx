@@ -17,8 +17,9 @@ const stores = vi.hoisted(() => ({
     plan: { authority: "billing", fullAccess: false, plan: "pro", status: "unavailable", stale: false, periodEnd: null, cancelAtPeriodEnd: false },
     manage: vi.fn(async () => new Error("billing-store-error")),
   },
-  update: { error: "update-store-error", busy: false, checking: false, items: [] as UpdateRow[], rows: [] as UpdateRow[],
+  update: { error: "update-store-error", busy: false, checking: false, items: [] as UpdateRow[], rows: [] as UpdateRow[], providerRows: [],
     diagnostics: [], history: [], information: [], checkDetails: [], blockingTabs: [], retry: vi.fn() },
+  showPluginTray: false,
 }));
 
 vi.mock("../Settings/useAccount", () => ({ useAccount: () => stores.account }));
@@ -37,8 +38,13 @@ vi.mock("../Settings/useAccountPlan", () => ({ useAccountPlan: () => stores.bill
 vi.mock("../billing/useDesktopBilling", () => ({ useDesktopBilling: () => ({ subscription: { paid_subscription: { tier: "pro" } } }) }));
 vi.mock("../../hooks/useUpdatePanel", () => ({ useUpdatePanel: () => stores.update }));
 vi.mock("../../hooks/useUpdate", () => ({ useUpdate: () => ({ phase: "idle", installing: false, downloadedBytes: 0, downloadTotalBytes: null }) }));
-vi.mock("./KeepAwakeTray", () => ({ KeepAwakeTray: () => null }));
-vi.mock("./ExtensionsTray", () => ({ ExtensionsTray: () => null }));
+vi.mock("./PluginTray", () => ({
+  PluginTray: () => stores.showPluginTray
+    ? <button type="button" data-testid="plugin-tray-sample" aria-label="Sample Tray" />
+    : null,
+}));
+vi.mock("./KeepAwakeTray", () => ({ KeepAwakeTray: () => <button type="button" data-testid="keepawake-tray" aria-label="Keep Awake" /> }));
+vi.mock("./ExtensionsTray", () => ({ ExtensionsTray: () => <button type="button" data-testid="extensions-tray" aria-label="Apps" /> }));
 vi.mock("../WebPeerPicker/WebPeerPicker", () => ({ WebPeerPicker: () => null }));
 
 import { Titlebar } from "./Titlebar";
@@ -49,8 +55,8 @@ Object.assign(globalThis, {
   __APP_VERSION__: "test",
 });
 
-function Harness({ locked = false, onAnalytics, onExtensions }: {
-  locked?: boolean; onAnalytics?: () => void; onExtensions?: () => void;
+function Harness({ locked = false, onAnalytics, onExtensions, withBell = false }: {
+  locked?: boolean; onAnalytics?: () => void; onExtensions?: () => void; withBell?: boolean;
 }) {
   const [toasts, setToasts] = useState<Notification[]>([]);
   const actions = {
@@ -67,6 +73,13 @@ function Harness({ locked = false, onAnalytics, onExtensions }: {
       onOpenExtensions={onExtensions}
       toasts={toasts}
       onDismissToast={(id) => setToasts((current) => current.filter((toast) => toast.id !== id))}
+      {...(withBell ? {
+        onMarkNotificationRead: () => {},
+        onMarkAllNotificationsRead: () => {},
+        onDeleteNotification: () => {},
+        onClearNotifications: () => {},
+        onNavigateToast: () => {},
+      } : {})}
     />
   </MultiplexerActionsContext.Provider>;
 }
@@ -94,11 +107,15 @@ it("keeps an available Update operable beside the keyboard-accessible phone over
     overflow.focus();
     await act(async () => overflow.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
     const menu = document.querySelector('[role="menu"][aria-label="More actions"]')!;
+    const firstItem = menu.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+    expect(firstItem.textContent).toContain("Apps");
+    expect(document.activeElement).toBe(firstItem);
+    expect(menu.textContent).toContain("Apps");
+    expect(menu.textContent).toContain("Plugins");
+    expect(menu.textContent).toContain("Analytics");
+    expect(menu.textContent).toContain("Settings");
     const analytics = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')]
       .find(item => item.textContent?.includes("Analytics"))!;
-    expect(document.activeElement).toBe(analytics);
-    expect(menu.textContent).toContain("Extensions");
-    expect(menu.textContent).toContain("Settings");
     await act(async () => analytics.click());
     expect(onAnalytics).toHaveBeenCalledOnce();
     expect(update.getAttribute("aria-expanded")).toBe("false");
@@ -191,5 +208,61 @@ it("keeps sign-in and native window controls usable while app settings stay lock
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it("orders right-side utility icons as Keep Awake | Apps Analytics | Bell Settings Account Updates", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Harness onExtensions={() => {}} onAnalytics={() => {}} withBell />));
+    const titlebar = host.querySelector<HTMLElement>('[data-testid="titlebar"]')!;
+    const tray = titlebar.querySelector<HTMLElement>(".ml-auto")!;
+    const orderedLabels = Array.from(tray.querySelectorAll<HTMLButtonElement>("button"))
+      .filter((btn) => !btn.closest('[data-testid="toast-host"]'))
+      .map((btn) => btn.getAttribute("aria-label"));
+    expect(orderedLabels).toEqual([
+      "Keep Awake",
+      "Apps",
+      "Analytics",
+      "Notifications",
+      "Settings",
+      "Account",
+      "Update",
+    ]);
+    const dividers = tray.querySelectorAll(':scope > span[aria-hidden="true"]');
+    expect(dividers).toHaveLength(2);
+    const keepAwake = tray.querySelector('[data-testid="keepawake-tray"]')!;
+    const apps = tray.querySelector('[data-testid="extensions-tray"]')!;
+    const analytics = tray.querySelector('button[aria-label="Analytics"]')!;
+    const bell = tray.querySelector('button[aria-label="Notifications"]')!;
+    expect(keepAwake.compareDocumentPosition(dividers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dividers[0].compareDocumentPosition(apps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(analytics.compareDocumentPosition(dividers[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dividers[1].compareDocumentPosition(bell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("renders PluginTray immediately to the left of KeepAwakeTray before the first divider", async () => {
+  stores.showPluginTray = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Harness onExtensions={() => {}} onAnalytics={() => {}} withBell />));
+    const tray = host.querySelector<HTMLElement>('[data-testid="titlebar"] .ml-auto')!;
+    const pluginBtn = tray.querySelector('[data-testid="plugin-tray-sample"]')!;
+    const keepAwake = tray.querySelector('[data-testid="keepawake-tray"]')!;
+    const dividers = tray.querySelectorAll(':scope > span[aria-hidden="true"]');
+    expect(pluginBtn.compareDocumentPosition(keepAwake) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(keepAwake.compareDocumentPosition(dividers[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    stores.showPluginTray = false;
   }
 });

@@ -178,6 +178,16 @@ function button(host: HTMLElement, selector: string): HTMLButtonElement {
   return node;
 }
 
+function findButtonByName(host: ParentNode, name: string): HTMLButtonElement | null {
+  return (
+    Array.from(host.querySelectorAll("button")).find((node) => {
+      const ariaLabel = node.getAttribute("aria-label")?.trim();
+      const label = ariaLabel || (node.textContent ?? "").replace(/\s+/g, " ").trim();
+      return label === name;
+    }) ?? null
+  );
+}
+
 function changeInput(input: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
   setter?.call(input, value);
@@ -201,33 +211,44 @@ function cleanup() {
 
 setupDom();
 
-test("installed plugin rows have no titlebar pin control", async () => {
+test("installed up-to-date plugin cards have no button while updatable cards offer Update", async () => {
+  const { host: upToDateHost, root: upToDateRoot } = await renderExtensions(UPDATED_SNAPSHOT);
+  const upToDateRow = upToDateHost.querySelector('[data-testid="extensions-plugin-row"][data-plugin-id="git"]');
+  assert(upToDateRow, "installed up-to-date plugin card should render");
+  assert(upToDateRow.querySelectorAll("button").length === 0, "installed up-to-date plugin card should not render a Configure or pin button");
+  await act(async () => upToDateRoot.unmount());
+  upToDateHost.remove();
+  cleanup();
+
   const { host, root } = await renderExtensions(UPDATE_SNAPSHOT);
   const row = host.querySelector('[data-testid="extensions-plugin-row"][data-plugin-id="git"]');
-  assert(row, "installed plugin row should render");
-  assert(row.querySelectorAll("button").length === 0, "installed plugin rows should not render a secondary control");
+  assert(row, "installed updatable plugin card should render");
+  const buttons = Array.from(row.querySelectorAll("button"));
+  assert(buttons.length === 1 && buttons[0].textContent === "Update", "updatable plugin card should offer only Update");
 
   await act(async () => root.unmount());
   cleanup();
 });
 
-test("selecting a plugin opens its detail view and back returns to the list", async () => {
+test("selecting a plugin opens its detail sheet and close dismisses it with no empty pane", async () => {
   const { host, root } = await renderExtensions();
+  assert(host.querySelector('[role="dialog"]') === null, "no detail sheet renders before a card is selected");
+  assert(host.querySelector('[data-testid="extensions-empty-state"]') === null, "no empty right pane renders when unselected");
+
   const row = host.querySelector('[data-testid="extensions-plugin-row"]');
-  assert(row instanceof window.HTMLElement, "plugin row should render");
+  assert(row instanceof window.HTMLElement, "plugin card should render");
 
   await act(async () => {
     row.click();
   });
 
-  const layout = host.querySelector("[data-narrow-view]");
-  assert(layout?.getAttribute("data-narrow-view") === "detail", "selection should open the narrow detail view");
-  assert(host.querySelector('button[aria-label="Back to Plugins"]'), "detail view provides a named return control");
+  assert(host.querySelector('[role="dialog"]'), "selection should open the right detail sheet");
+  assert(host.querySelector('button[aria-label="Close details"]'), "detail sheet provides a named close control");
 
   await act(async () => {
-    button(host, '[data-testid="extensions-detail-back"]').click();
+    button(host, 'button[aria-label="Close details"]').click();
   });
-  assert(layout?.getAttribute("data-narrow-view") === "list", "back should restore the narrow plugin list");
+  assert(host.querySelector('[role="dialog"]') === null, "close should dismiss the detail sheet");
 
   await act(async () => root.unmount());
   cleanup();
@@ -384,8 +405,10 @@ test("selecting a channel shows channel attributes in the preview", async () => 
   const { host, root } = await renderExtensions();
   await openChannels(host);
 
+  const labCard = host.querySelector<HTMLElement>('[data-channel-name="lab"]');
+  assert(labCard, "lab channel card should render");
   await act(async () => {
-    button(host, '[data-channel-name="lab"]').click();
+    labCard.click();
   });
 
   const detail = host.querySelector('[data-testid="extensions-channel-detail"]');
@@ -607,6 +630,10 @@ test("plugin settings save to and reload from the plugin's own settings store", 
       view.host.querySelector<HTMLElement>('[data-testid="extensions-plugin-row"][data-plugin-id="dictation"]')?.click();
     });
     await flush();
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="store-sheet-tabs"] button[data-value="settings"]')?.click();
+    });
+    await flush();
     return view;
   };
 
@@ -625,6 +652,129 @@ test("plugin settings save to and reload from the plugin's own settings store", 
   assert(languageInput()?.value === "ru", "a reload should render the persisted value");
   await act(async () => reopened.root.unmount());
   reopened.host.remove();
+  cleanup();
+});
+
+test("Check for updates shows available count with Update all and updates plugins sequentially", async () => {
+  __resetPluginSnapshotStoreForTest();
+  const TWO_UPDATES: PluginSnapshot = {
+    plugins: [
+      { id: "git", display_name: "Git", version: "0.1.4", removable: true, source: { kind: "channel", channel: "codeterm-plugins", path: "git" }, update: { available: true, reason: "newer_version", remote_version: "0.1.5" } },
+      { id: "linear", display_name: "Linear Sync", version: "0.4.1", removable: true, source: { kind: "channel", channel: "codeterm-plugins", path: "linear" }, update: { available: true, reason: "newer_version", remote_version: "0.4.2" } },
+    ],
+    channels: SNAPSHOT.channels,
+    diff: [],
+    marketplace: [],
+  };
+  let current: PluginSnapshot = {
+    ...TWO_UPDATES,
+    plugins: TWO_UPDATES.plugins.map((p) => ({ ...p, update: { available: false, reason: "same_version" } })),
+  };
+  const actions: Array<{ kind?: string; pluginId?: string }> = [];
+  __setInvokeForTest(async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+    if (cmd === "get_config") return { plugins: {} } as T;
+    if (cmd === "plugin_manager_snapshot") return structuredClone(current) as T;
+    if (cmd === "plugin_manager_action") {
+      const action = (args?.action ?? {}) as { kind?: string; pluginId?: string };
+      actions.push(action);
+      if (action.kind === "refresh-channel") {
+        current = structuredClone(TWO_UPDATES);
+        return structuredClone(current) as T;
+      }
+      if (action.kind === "update" && action.pluginId) {
+        current = {
+          ...current,
+          plugins: current.plugins.map((p) =>
+            p.id === action.pluginId
+              ? { ...p, version: p.update?.remote_version ?? p.version, update: { available: false, reason: "same_version" } }
+              : p,
+          ),
+        };
+        return structuredClone(current) as T;
+      }
+    }
+    throw new Error(`unexpected invoke: ${cmd}`);
+  });
+
+  const { host, root } = await renderExtensionsView();
+  await flush();
+
+  const checkBtn = findButtonByName(host, "Check for updates");
+  assert(checkBtn && checkBtn.textContent?.includes("Check for updates"), "Plugins header should expose a labelled Check for updates button");
+  await act(async () => checkBtn.click());
+  await flush();
+
+  const statusText = host.querySelector('[role="status"]')?.textContent?.trim();
+  assert(statusText === "2 updates available", `expected 2 updates available, got ${statusText}`);
+  const updateAllBtn = findButtonByName(host, "Update all");
+  assert(updateAllBtn, "Update all button should render when updates are available");
+
+  await act(async () => updateAllBtn.click());
+  await flush();
+
+  assert(
+    JSON.stringify(actions) === JSON.stringify([
+      { kind: "refresh-channel" },
+      { kind: "update", pluginId: "git" },
+      { kind: "update", pluginId: "linear" },
+    ]),
+    `expected refresh-channel then sequential per-plugin updates, got ${JSON.stringify(actions)}`,
+  );
+  assert(
+    host.querySelector('[role="status"]')?.textContent?.trim() === "Updated 2 plugins. All plugins are up to date.",
+    `unexpected completion status: ${host.querySelector('[role="status"]')?.textContent}`,
+  );
+  assert(findButtonByName(host, "Update all") === null, "Update all should disappear once all plugins are up to date");
+
+  await act(async () => root.unmount());
+  host.remove();
+  cleanup();
+});
+
+test("Check for updates shows All plugins are up to date and Update all reports per-plugin failures", async () => {
+  __resetPluginSnapshotStoreForTest();
+  let current: PluginSnapshot = UPDATED_SNAPSHOT;
+  __setInvokeForTest(async <T,>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+    if (cmd === "get_config") return { plugins: {} } as T;
+    if (cmd === "plugin_manager_snapshot") return structuredClone(current) as T;
+    if (cmd === "plugin_manager_action") {
+      const action = (args?.action ?? {}) as { kind?: string; pluginId?: string };
+      if (action.kind === "refresh-channel") return structuredClone(current) as T;
+      if (action.kind === "update" && action.pluginId === "git") {
+        throw new Error("Download verification failed");
+      }
+      if (action.kind === "update") return structuredClone(current) as T;
+    }
+    throw new Error(`unexpected invoke: ${cmd}`);
+  });
+
+  const { host, root } = await renderExtensionsView();
+  await flush();
+
+  await act(async () => findButtonByName(host, "Check for updates")!.click());
+  await flush();
+  assert(
+    host.querySelector('[role="status"]')?.textContent?.trim() === "All plugins are up to date",
+    `expected All plugins are up to date, got ${host.querySelector('[role="status"]')?.textContent}`,
+  );
+
+  current = UPDATE_SNAPSHOT;
+  await act(async () => findButtonByName(host, "Check for updates")!.click());
+  await flush();
+  assert(
+    host.querySelector('[role="status"]')?.textContent?.trim() === "1 update available",
+    `expected 1 update available, got ${host.querySelector('[role="status"]')?.textContent}`,
+  );
+
+  await act(async () => findButtonByName(host, "Update all")!.click());
+  await flush();
+  const alert = host.querySelector('[role="alert"]');
+  assert(alert, "failed Update all should render an accessible alert");
+  assert(alert.textContent?.includes("Could not update Git"), `expected plugin failure title, got ${alert.textContent}`);
+  assert(alert.textContent?.includes("Git: Download verification failed"), `expected per-plugin failure detail, got ${alert.textContent}`);
+
+  await act(async () => root.unmount());
+  host.remove();
   cleanup();
 });
 

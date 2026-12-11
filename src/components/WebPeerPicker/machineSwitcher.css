@@ -39,6 +39,15 @@
   font-weight: 600;
 }
 
+/* A truncated name clips at its line box, and the UI face's descenders (g, p, y) hang below a tight line height.
+   Give the clip room below and above, then take the room back, so nothing is cut and nothing moves. */
+.ct-machine-switcher__label,
+.ct-machine-option__name > .truncate,
+.ct-machine-option__status > .truncate {
+  padding-block: .2em;
+  margin-block: -.2em;
+}
+
 .ct-titlebar-machine .ct-machine-switcher__this {
   padding: 1px 6px;
   font-size: 10.5px;

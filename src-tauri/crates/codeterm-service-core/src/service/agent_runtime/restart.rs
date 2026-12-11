@@ -57,6 +57,9 @@ pub async fn restart_with_selection(
     retry_refused_start: bool,
     requested: Option<RestartSelection<'_>>,
 ) -> AccountRestartResult {
+    if let Some(session) = engine::for_tab(tab) {
+        session.recovery.cancel();
+    }
     if svc
         .mux
         .read()
@@ -529,6 +532,7 @@ async fn restart_inner(
     svc.stage_runtime_restart_binding(tab, binding);
     let mut bridge_retired = Ok(());
     if let Some(session) = &session {
+        session.recovery.reset();
         // The client bridge is found by the old epoch and nonce, so it retires (its pending
         // requests answered, terminals killed) before the context moves to the new epoch.
         let process = session.process.lock().clone();
@@ -582,7 +586,7 @@ async fn restart_inner(
             return Err(RuntimeFailure::Superseded);
         }
         target.agent_booting = true;
-        target.boot_stage = None;
+        target.set_boot_stage(None, None);
         // Without a live session the tab's retained state is all the launch guard reads.
         if rebound || (session.is_none() && (fresh || trigger == Trigger::RetryRefused)) {
             let mut state = RuntimeState::unloaded(old_thread.clone());
@@ -601,6 +605,7 @@ async fn restart_inner(
             target.agent_session_id = None;
             target.agent_session_name = None;
             target.restored_from_snapshot = false;
+            target.restorable_launch.session_store = None;
             target.agent_state = Some(codeterm_types::pty::AgentLiveState::from(
                 codeterm_types::pty::TabVerdict {
                     state: codeterm_types::pty::TimelineState::Idle,
@@ -661,10 +666,16 @@ async fn restart_inner(
             let process = account_process
                 .clone()
                 .or_else(|| session.process.lock().clone());
+            let retain_for_resume = !fresh && !rebound && account.is_none();
             if let Some(process) = process {
+                if !retain_for_resume {
+                    process.recheck_owned_cleanup().await?;
+                }
                 process.finish().await?;
             }
-            session.process.lock().take();
+            if !retain_for_resume {
+                session.process.lock().take();
+            }
         }
         bridge_retired?;
         if let Some(AccountTransition::Rollback { witness, .. }) = transition.as_ref() {
@@ -751,7 +762,10 @@ fn publish_failure(
             .get_tab_mut(tab)
             .filter(|target| target.session_binding_nonce.as_deref() == Some(nonce))
         {
-            target.boot_stage = Some(codeterm_types::pty::BootStage::SpawnFailed);
+            target.set_boot_stage(
+                Some(codeterm_types::pty::BootStage::SpawnFailed),
+                Some(&reason.to_string()),
+            );
         }
     }
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);

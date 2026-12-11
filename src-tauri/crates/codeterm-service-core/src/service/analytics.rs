@@ -45,16 +45,6 @@ pub(crate) fn agent_spawned(provider: Option<&str>, role: Option<&str>) -> Optio
     })
 }
 impl ServiceContext {
-    pub(crate) fn record_product_canvas_file(
-        &self,
-        outcome: &Result<codeterm_local_preview::html_preview::CanvasWrite, String>,
-        before: &str,
-        after: &str,
-    ) {
-        for event in actions::canvas_file_events(outcome, before, after) {
-            self.record_product_event(event);
-        }
-    }
     pub async fn set_product_analytics_consent(
         &self,
         consent: codeterm_analytics::Consent,
@@ -95,6 +85,33 @@ impl ServiceContext {
             self.record_product_event(event);
             self.record_product_activity();
         }
+    }
+    /// Waits for analytics startup so the install's first General Agent start follows its first-run event.
+    pub(crate) fn record_product_first_general_agent(self: &Arc<Self>, provider: &str) {
+        let Some(event) = agent_spawned(
+            Some(provider),
+            Some(super::general_agent::GENERAL_AGENT_KIND),
+        ) else {
+            return;
+        };
+        fn record(service: &ServiceContext, worker: &Worker, event: Event) {
+            if worker.record_first_agent_nowait(event).is_ok() {
+                service.record_product_activity();
+            } else {
+                log::debug!("[analytics] first General Agent start unavailable");
+            }
+        }
+        if let Some(worker) = self.ext::<AnalyticsCell>().0.get() {
+            record(self, worker, event);
+            return;
+        }
+        let service = self.clone();
+        crate::async_runtime::spawn(async move {
+            match service.analytics_worker().await {
+                Ok(worker) => record(&service, worker, event),
+                Err(_) => log::debug!("[analytics] first General Agent start unavailable"),
+            }
+        });
     }
     pub(crate) fn record_product_agent_spawned(&self, tab_id: &str) {
         let resolved = {

@@ -101,7 +101,53 @@ export function platformLane(lane, packages, hasPlatformTests) {
       index++;
     } else targets.push(flag);
   }
-  return { ...lane, targets };
+  // Each linked test binary costs most of a platform compile, so shards balance on their count.
+  const binaries = (pkg) => pkg.targets.filter((target) => target.kind.some((kind) => LIB_KINDS.includes(kind) || kind === 'bin' || kind === 'test')).length;
+  return { ...lane, targets, weights: Object.fromEntries(kept.map((pkg) => [pkg.name, Math.max(1, binaries(pkg))])) };
+}
+
+const packagesOf = (targets) => targets.filter((arg, index) => targets[index - 1] === '-p');
+
+// CI_RUST_SHARD=k/n runs the k-th of n slices of the platform lanes on one runner of an OS.
+export function parseShard(value) {
+  if (!value) return null;
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value);
+  if (!match || Number(match[1]) > Number(match[2])) throw new Error(`Invalid CI_RUST_SHARD ${value}`);
+  return { index: Number(match[1]), total: Number(match[2]) };
+}
+
+// Heaviest package first onto the lightest shard, ties by name: every shard of a run derives the same split.
+export function shardUnits(units, total) {
+  const loads = Array.from({ length: total }, () => 0);
+  const assigned = new Map();
+  const ordered = [...units].sort((a, b) => b.weight - a.weight || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const unit of ordered) {
+    const shard = loads.indexOf(Math.min(...loads));
+    loads[shard] += unit.weight;
+    assigned.set(unit.key, shard + 1);
+  }
+  return assigned;
+}
+
+// Keeps this shard's packages in every lane; a lane left without a package is dropped (null).
+export function shardLanes(lanes, { index, total }) {
+  const key = (lane, name) => `${lane.lane}:${name}`;
+  const units = lanes.filter(Boolean).flatMap((lane) => packagesOf(lane.targets)
+    .map((name) => ({ key: key(lane, name), weight: lane.weights?.[name] ?? 1 })));
+  const assigned = shardUnits(units, total);
+  return lanes.map((lane) => {
+    if (!lane) return null;
+    const packages = packagesOf(lane.targets);
+    const mine = new Set(packages.filter((name) => assigned.get(key(lane, name)) === index));
+    if (!mine.size) return null;
+    if (mine.size < packages.length && lane.targets.includes('--test')) throw new Error(`${lane.lane}: named --test targets cannot be split across shards`);
+    const targets = [];
+    for (let at = 0; at < lane.targets.length; at++) {
+      if (lane.targets[at] !== '-p') targets.push(lane.targets[at]);
+      else if (mine.has(lane.targets[++at])) targets.push('-p', lane.targets[at]);
+    }
+    return { ...lane, targets };
+  });
 }
 
 function narrowToPlatformPackages(lane) {
@@ -237,17 +283,22 @@ async function run(mode, { compileOnly = false } = {}) {
   if (process.platform === 'linux') process.env.TAURI_CONFIG = TEST_SERVER_RESOURCES;
   const env = { ...process.env, TEST_CAP_SECS: '1800', CODETERM_CONPTY_TEST_ISOLATION: '1' };
   const os = process.env.RUNNER_OS || { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform];
+  const shard = mode === 'platform' ? parseShard(process.env.CI_RUST_SHARD) : null;
   const start = performance.now();
-  const receipt = { mode, os, run_id: process.env.GITHUB_RUN_ID, repository: process.env.GITHUB_REPOSITORY, run_attempt: Number(process.env.GITHUB_RUN_ATTEMPT || 1), producer: process.env.GITHUB_JOB, arch: process.env.RUNNER_ARCH, runner: process.env.RUNNER_NAME, sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), executed: 0, exit: 1, seconds: 0 };
+  const receipt = { mode, os, run_id: process.env.GITHUB_RUN_ID, repository: process.env.GITHUB_REPOSITORY, run_attempt: Number(process.env.GITHUB_RUN_ATTEMPT || 1), producer: process.env.GITHUB_JOB, arch: process.env.RUNNER_ARCH, runner: process.env.RUNNER_NAME, sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), ...(shard ? { shard } : {}), executed: 0, exit: 1, seconds: 0 };
+  const label = `${mode}-${os}${shard ? `-${shard.index}of${shard.total}` : ''}`;
   const directory = path.resolve('ci-rust-receipts');
   fs.mkdirSync(directory, { recursive: true });
   const targetEnv = { ...env };
   const timings = [];
   try {
-    for (const planned of lanes) {
-      const lane = mode === 'platform' && !planned.whole ? narrowToPlatformPackages(planned) : planned;
-      if (!lane) { console.log(`[platform] ${planned.lane}: no package holds cfg-gated tests; nothing to compile`); continue; }
-      if (lane !== planned) console.log(`[platform] ${lane.lane}: compiling ${lane.targets.filter((arg, index) => lane.targets[index - 1] === '-p').join(', ')}`);
+    const narrowed = lanes.map((planned) => mode === 'platform' && !planned.whole ? narrowToPlatformPackages(planned) : planned);
+    const sharded = shard ? shardLanes(narrowed, shard) : narrowed;
+    for (const [at, planned] of lanes.entries()) {
+      const lane = sharded[at];
+      if (!narrowed[at]) { console.log(`[platform] ${planned.lane}: no package holds cfg-gated tests; nothing to compile`); continue; }
+      if (!lane) { console.log(`[platform] ${planned.lane}: no package in shard ${shard.index}/${shard.total}`); continue; }
+      if (lane !== planned) console.log(`[platform] ${lane.lane}${shard ? ` shard ${shard.index}/${shard.total}` : ''}: compiling ${packagesOf(lane.targets).join(', ')}`);
       const targetDir = testTargetDir(lane, { env: targetEnv, mode });
       if (targetDir) process.env.CARGO_TARGET_DIR = env.CARGO_TARGET_DIR = targetDir;
       console.log(`[rust-tests] ${mode}/${lane.lane} target=${targetDir}`);
@@ -304,15 +355,15 @@ async function run(mode, { compileOnly = false } = {}) {
   function reportSlowTests() {
     const { count, markdown } = slowTestReport(timings, mode, receipt.runner);
     if (!count) return;
-    fs.writeFileSync(path.join(directory, `slow-tests-${mode}-${os}.md`), markdown);
+    fs.writeFileSync(path.join(directory, `slow-tests-${label}.md`), markdown);
     console.log(`::warning::${count} Rust ${mode} tests ran longer than ${SLOW_TEST_WARNING_SECONDS} s; see the job summary`);
     if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
   }
 
   function recordReceipt() {
     receipt.seconds = (performance.now() - start) / 1000;
-    fs.writeFileSync(path.join(directory, `rust-tests-${mode}-${os}.json`), JSON.stringify(receipt, null, 2));
-    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nRust ${mode} tests: **${receipt.runner}** (${os} ${receipt.arch}), ${receipt.executed} executed, ${receipt.seconds.toFixed(1)} s, exit ${receipt.exit}\n`);
+    fs.writeFileSync(path.join(directory, `rust-tests-${label}.json`), JSON.stringify(receipt, null, 2));
+    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\nRust ${mode}${shard ? ` ${shard.index}/${shard.total}` : ''} tests: **${receipt.runner}** (${os} ${receipt.arch}), ${receipt.executed} executed, ${receipt.seconds.toFixed(1)} s, exit ${receipt.exit}\n`);
   }
 }
 

@@ -79,11 +79,18 @@ pub(crate) fn validate_worker_plan_task_spawn(params: &SpawnAgentParams) -> Resu
             return Err("authorized gates require read-only execution intent".into());
         }
     }
+    // A local Worker without `--parent-tab` belongs to the tab that spawned it.
     if worker_spawn_has_kind(params)
-        && params
-            .parent_tab_id
-            .as_deref()
-            .is_none_or(|parent| parent.trim().is_empty())
+        && [
+            params.parent_tab_id.as_deref(),
+            params
+                .spawned_by_tab_id
+                .as_deref()
+                .filter(|_| params.report_target_mesh_peer.is_none()),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|parent| parent.trim().is_empty())
     {
         return Err("Worker kinds require a parent tab".into());
     }

@@ -9,6 +9,10 @@ use std::time::Duration;
 mod neighbor_authority;
 #[path = "tests/ordered_rows.rs"]
 mod ordered_rows;
+#[path = "tests/reap_fence.rs"]
+mod reap_fence;
+#[path = "tests/startup_reservation.rs"]
+mod startup_reservation;
 
 #[test]
 fn restored_shell_fields_preserve_command_profile_and_stopped_state() {
@@ -945,4 +949,114 @@ fn desk_leaf_fields_accept_a_surface_backing_object_only() {
     assert!(DeskLeafFields::new(resumable).validate().is_ok());
     let malformed = serde_json::json!({ "surface": "dash:board" });
     assert!(DeskLeafFields::new(malformed).validate().is_err());
+}
+
+fn workspace_app_row(app_id: &str) -> DeskWorkspaceApp {
+    DeskWorkspaceApp {
+        app_id: app_id.into(),
+        slug: Some("telemetry".into()),
+        workspace_id: "ws-a".into(),
+        scope_json: r#"{"kind":"tab","tab_id":"tab-a"}"#.into(),
+        bundled_by_team: None,
+        bundled_by_plugin: None,
+        bundled_by_plugin_name: None,
+        title: "Telemetry".into(),
+        description: "Live metrics".into(),
+        icon: "chart".into(),
+        open_handles_json: r#"["alert"]"#.into(),
+        saved: true,
+        source_json: r#"{"kind":"dir","path":"/tmp/telemetry","entry":"index.html"}"#.into(),
+        backend_spec_json: Some(r#"{"command":"node","args":["server.js"],"mount":"/api"}"#.into()),
+        backend_base_dir: Some("/tmp/telemetry".into()),
+        controller_tab_id: Some("tab-a".into()),
+        controller_tab_title: Some("Alpha".into()),
+        revision: 3,
+        state_json: Some(r#"{"count":42}"#.into()),
+        created_at: 1_700_000_000_000,
+    }
+}
+
+#[test]
+fn storage_desk_workspace_apps_round_trip_single_row_and_delete() {
+    let (root, storage) = storage();
+    let first = workspace_app_row("app_00000001");
+    let mut second = workspace_app_row("app_00000002");
+    second.slug = None;
+    second.saved = false;
+    second.scope_json = r#"{"kind":"general"}"#.into();
+    second.controller_tab_id = None;
+    second.controller_tab_title = None;
+    second.backend_spec_json = None;
+    second.state_json = None;
+
+    let first_write = storage
+        .desk()
+        .upsert_workspace_app(first.clone())
+        .wait(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(first_write.receipt.rows_written, 1);
+
+    let second_write = storage
+        .desk()
+        .upsert_workspace_app(second.clone())
+        .wait(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(second_write.receipt.rows_written, 1);
+
+    let mut updated_first = first.clone();
+    updated_first.title = "Telemetry Renamed".into();
+    updated_first.revision = 4;
+    updated_first.state_json = Some(r#"{"count":99}"#.into());
+    let update_write = storage
+        .desk()
+        .upsert_workspace_app(updated_first.clone())
+        .wait(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(update_write.receipt.rows_written, 1);
+
+    storage.shutdown().wait(Duration::from_secs(5)).unwrap();
+    drop(storage);
+
+    let reopened = Storage::open(root.path(), StorageConfig::default()).unwrap();
+    let rows = reopened
+        .desk()
+        .list_workspace_apps()
+        .wait(Duration::from_secs(5))
+        .unwrap()
+        .value;
+    assert_eq!(rows, vec![updated_first, second.clone()]);
+
+    let delete_write = reopened
+        .desk()
+        .delete_workspace_app("app_00000001".into())
+        .wait(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(delete_write.receipt.rows_written, 1);
+
+    let remaining = reopened
+        .desk()
+        .list_workspace_apps()
+        .wait(Duration::from_secs(5))
+        .unwrap()
+        .value;
+    assert_eq!(remaining, vec![second]);
+    reopened.shutdown().wait(Duration::from_secs(5)).unwrap();
+}
+
+#[test]
+fn storage_desk_workspace_app_validation_bounds_state_and_json() {
+    let mut oversized = workspace_app_row("app_00000003");
+    oversized.state_json = Some(format!(
+        "\"{}\"",
+        "x".repeat(MAX_DESK_WORKSPACE_APP_STATE_BYTES)
+    ));
+    assert!(oversized.validate().is_err());
+
+    let mut invalid_json = workspace_app_row("app_00000004");
+    invalid_json.scope_json = "{not-json".into();
+    assert!(invalid_json.validate().is_err());
+
+    let mut zero_revision = workspace_app_row("app_00000005");
+    zero_revision.revision = 0;
+    assert!(zero_revision.validate().is_err());
 }

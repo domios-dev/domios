@@ -30,13 +30,6 @@ pub(super) struct SwitchReceipt {
     wallpaper_switched: bool,
 }
 
-fn owner_target(state: &AppState, headers: &HeaderMap, machine: &str) -> Result<Machine, Refusal> {
-    if crate::auth::authenticated_origin(state, headers)? != AuthenticatedOrigin::Owner {
-        return Err((StatusCode::FORBIDDEN, "Owner authorization required".into()));
-    }
-    target(state, headers, machine)
-}
-
 fn palette_preset(name: &str) -> Result<ThemeConfig, Refusal> {
     presets::all()
         .into_iter()
@@ -52,7 +45,7 @@ pub(super) async fn preview(
     Json(draft): Json<PresetPreview>,
 ) -> Result<Json<AppearanceLook>, ApiRefusal> {
     crate::auth::off_runtime(&state, &headers, move |state, headers| {
-        owner_target(state, headers, &machine)?;
+        target(state, headers, &machine)?;
         let theme = palette_preset(&draft.name)?;
         let _writer = assets.settings_writer.lock();
         let current = AppearanceLook::from_config(&state.config.lock());
@@ -71,7 +64,7 @@ pub(super) async fn apply(
     Json(selection): Json<Selection>,
 ) -> Result<Json<Option<SwitchReceipt>>, ApiRefusal> {
     crate::auth::off_runtime(&state, &headers, move |state, headers| {
-        let machine = owner_target(state, headers, &machine)?;
+        let (machine, actor) = target(state, headers, &machine)?;
         let (theme, label, expected) = match selection {
             Selection::Settings { name } => {
                 if !crate::theme_routes::valid_theme_id(&name) {
@@ -88,7 +81,7 @@ pub(super) async fn apply(
         let id = uuid::Uuid::new_v4().simple().to_string();
         let mut refused = None;
         let config = update_appearance(state, &assets, |config| {
-            commit(config, &assets, &id, theme, expected.as_deref()).map_err(|error| {
+            commit(config, &assets, &id, theme, expected.as_deref(), actor).map_err(|error| {
                 let message = error.1.clone();
                 refused = Some(error);
                 message
@@ -126,6 +119,7 @@ fn commit(
     id: &str,
     theme: ThemeConfig,
     expected: Option<&AppearanceLook>,
+    actor: AppearanceActor,
 ) -> Result<(), Refusal> {
     let previous = AppearanceLook::from_config(config);
     if let Some(expected) = expected {
@@ -144,6 +138,9 @@ fn commit(
         previous_active: config.appearance_active.clone(),
         state: AppearanceState::Proposed,
         applied_at: None,
+        proposed_by: Some(actor.clone()),
+        applied_by: Some(actor),
+        undone_by: None,
     };
     apply_look(config, &mut proposal, ContrastPolicy::NamedTheme)?;
     retain_proposal(config, proposal);

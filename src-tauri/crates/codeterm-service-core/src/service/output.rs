@@ -27,6 +27,8 @@ pub(crate) use manual_update::observation_revision as manual_update_observation_
 mod prompt_steps;
 #[path = "output/shell_markers.rs"]
 mod shell_markers;
+#[path = "output/stable_prompt.rs"]
+mod stable_prompt;
 #[path = "output/trust_launch_detection.rs"]
 mod trust_launch_detection;
 #[cfg(test)]
@@ -84,8 +86,7 @@ fn store_agent_state_and_record_turn_resume_edge(
     {
         return (false, false);
     }
-    tab.record_activity();
-    tab.agent_state = Some(new_state);
+    tab.store_agent_state(new_state);
     let mark_changed = start_epoch.is_some_and(|start_epoch| {
         crate::service::turn_resume::record_turn_resume_edge_if_active(
             tab,
@@ -232,6 +233,7 @@ impl ServiceContext {
         if screen_changed {
             if let Some(ref pid) = tab_id {
                 self.ext::<crate::usage::TabActivity>().mark(pid);
+                self.emit_startup_screen_progress_if_needed(pid, pty_id);
             }
         }
         let current_status = self.agent_tracker.lock().get_status(pty_id);
@@ -339,7 +341,18 @@ impl ServiceContext {
                     || trust_candidate
                     || trust_prompt_candidate
                     || update_candidate;
-                let (native_prompt_input, mut clean_text) = {
+                let structured = if check_screen {
+                    self.structured_pending_prompt(
+                        pid,
+                        at,
+                        tab_cwd.as_deref(),
+                        agent_session_id.as_deref(),
+                    )
+                } else {
+                    None
+                };
+                // The attributed screen is a full cell copy; only a structured prompt reads it.
+                let (native_prompt_input, has_screen, mut clean_text) = {
                     let screen_state = self.screen_state.existing(pty_id);
                     let screen_state = screen_state.as_ref().map(|screen| screen.lock());
                     let clean_text = if check_screen {
@@ -353,22 +366,18 @@ impl ServiceContext {
                     } else {
                         None
                     };
-                    (
-                        screen_state
-                            .as_ref()
-                            .and_then(|screen| screen.native_prompt_input()),
-                        clean_text,
-                    )
-                };
-                let structured = if check_screen {
-                    self.structured_pending_prompt(
-                        pid,
-                        at,
-                        tab_cwd.as_deref(),
-                        agent_session_id.as_deref(),
-                    )
-                } else {
-                    None
+                    let native_prompt_input = structured
+                        .is_some()
+                        .then(|| {
+                            screen_state
+                                .as_ref()
+                                .and_then(|screen| screen.native_prompt_input())
+                        })
+                        .flatten();
+                    let has_screen = screen_state
+                        .as_ref()
+                        .is_some_and(|screen| screen.has_screen());
+                    (native_prompt_input, has_screen, clean_text)
                 };
                 if model_owned && !command_owned && structured.is_none() && screen_changed {
                     if let Some(screen) = changed_screen
@@ -457,7 +466,7 @@ impl ServiceContext {
                     self.prompt_detector.lock().evaluate_pty_output_parsed(
                         pid,
                         check_screen || prompt_signal,
-                        clean_text.is_some() || native_prompt_input.is_some(),
+                        clean_text.is_some() || has_screen,
                         parsed,
                     )
                 };
@@ -611,11 +620,8 @@ impl ServiceContext {
             let Some((lines, tail)) = screen_state.lines_and_tail(LIVE_TAIL_ROWS) else {
                 return;
             };
-            let cursor_hidden = screen_state
-                .native_prompt_input()
-                .map(|input| input.cursor_hidden)
-                .unwrap_or(false);
             let cursor_state = screen_state.cursor_input_state();
+            let cursor_hidden = cursor_state.is_some_and(|(_alt, visible, _row, _rows)| !visible);
             let composer_ready = if composer_position
                 == crate::agent::provider::ComposerCursorPosition::PromptLine
             {
@@ -694,29 +700,27 @@ impl ServiceContext {
             composer_position,
             verdict,
             || {
-                let snapshot = crate::agent::tab_state::TabStateSnapshot {
-                    tab_id: tab_id.clone(),
-                    agent_type: agent_type.clone(),
-                    session_id,
-                    cwd,
-                    screen_text: tail,
-                };
-                self.agent_registry
-                    .with_provider(&agent_type, |provider| {
-                        crate::service::provider_signals::classify_for(
-                            self,
-                            &snapshot,
-                            provider.classify_tab_state(&snapshot),
-                        )
-                    })
-                    .flatten()
+                self.classify_tab_screen_for_state(
+                    &tab_id,
+                    &agent_type,
+                    session_id.clone(),
+                    cwd.clone(),
+                    &tail,
+                )
             },
+        );
+        let (verdict, classified_question) = stable_prompt::resolve_stable_prompt_verdict(
+            stable_prompt::StablePromptCheckInput {
+                verdict,
+                has_picker_question: prompt_question.is_some(),
+                screen_lines: &lines,
+                semantic_idle_ms,
+            },
+            || self.classify_tab_screen_for_state(&tab_id, &agent_type, session_id, cwd, &tail),
         );
         let became_idle =
             previous.state != TimelineState::Idle && verdict.state == TimelineState::Idle;
         let mut new_state: AgentLiveState = verdict.into();
-        // Surface the live status/progress line while working (UI shows it verbatim);
-        // when idle, surface the completed-turn summary as a muted secondary line.
         match new_state.state {
             TimelineState::Working => {
                 if let Some(status) = status {
@@ -734,6 +738,7 @@ impl ServiceContext {
             TimelineState::Question => {
                 new_state.question = prompt_question
                     .clone()
+                    .or(classified_question)
                     .or_else(|| extract_question_message(&lines, new_state.subtype));
             }
         }
@@ -763,10 +768,6 @@ impl ServiceContext {
                 // The turn boundary, not a status value: the pass itself runs on the
                 // ledger thread, never here.
                 self.on_agent_turn_settled(&tab_id);
-                self.orchestration().complete_worker_turn_without_report(
-                    &tab_id,
-                    crate::service::orchestration_data::WorkerTurnSignal::IdleTransition,
-                );
             }
         }
     }
@@ -985,6 +986,7 @@ impl ServiceContext {
                     );
                 }
                 let identity = codeterm_types::pty::PromptIdentity::new(prompt_kind, prompt);
+                let text_entry = self.live_prompt_text_entry(agent_type.as_deref(), screen_text);
                 let pending_prompt_changed = {
                     let mut mux = self.mux.write();
                     if let Some(tab) = mux.get_tab_mut(tab_id) {
@@ -992,6 +994,7 @@ impl ServiceContext {
                         let changed = previous_identity.as_ref() != Some(&identity);
                         tab.pending_prompt = Some(prompt.clone());
                         tab.pending_prompt_kind = Some(prompt_kind);
+                        super::prompt_answer::set_text_entry(tab, text_entry);
                         Some((changed, previous_identity))
                     } else {
                         None

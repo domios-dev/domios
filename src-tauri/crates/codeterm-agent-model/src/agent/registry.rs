@@ -397,6 +397,24 @@ impl AgentRegistry {
             .map(|p| p.build_prompt_response(option_index, screen))
     }
 
+    pub fn prompt_text_entry(
+        &self,
+        agent_type: &str,
+        screen: &str,
+    ) -> Option<crate::agent::provider::PromptTextEntry> {
+        self.provider_arc(agent_type)?.prompt_text_entry(screen)
+    }
+
+    pub fn text_prompt_response(
+        &self,
+        agent_type: &str,
+        text: &str,
+        screen: &str,
+    ) -> Option<Vec<Vec<u8>>> {
+        self.provider_arc(agent_type)?
+            .text_prompt_response(text, screen)
+    }
+
     /// Check if any providers are registered.
     pub fn is_empty(&self) -> bool {
         self.providers.read().is_empty()

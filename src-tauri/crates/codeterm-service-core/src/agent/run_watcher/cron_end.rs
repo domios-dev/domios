@@ -103,6 +103,42 @@ where
     start(svc, run, Some(Box::new(deliver))).map(|handle| handle.thread)
 }
 
+/// Live cron-run-end threads; a detached thread keeps writing cron state after its caller returns.
+#[derive(Default)]
+pub(crate) struct CronEndThreads {
+    live: Mutex<usize>,
+    idle: parking_lot::Condvar,
+}
+
+pub(super) struct CronEndThreadGuard(Arc<CronEndThreads>);
+
+impl CronEndThreads {
+    pub(super) fn enter(self: &Arc<Self>) -> CronEndThreadGuard {
+        *self.live.lock() += 1;
+        CronEndThreadGuard(self.clone())
+    }
+
+    /// True once no cron-run-end thread is alive; false when `deadline` passes first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn wait_idle(&self, deadline: std::time::Duration) -> bool {
+        let mut live = self.live.lock();
+        !self
+            .idle
+            .wait_while_for(&mut live, |live| *live > 0, deadline)
+            .timed_out()
+    }
+}
+
+impl Drop for CronEndThreadGuard {
+    fn drop(&mut self) {
+        let mut live = self.0.live.lock();
+        *live -= 1;
+        if *live == 0 {
+            self.0.idle.notify_all();
+        }
+    }
+}
+
 struct Running<'a> {
     owner: &'a Finalizer,
     svc: &'a ServiceContext,
@@ -312,7 +348,10 @@ fn start_gated(
     };
     let svc = svc.clone();
     let (settled, terminal) = std::sync::mpsc::channel();
+    let live = svc.run_watcher.cron_end_threads.enter();
     let thread = codeterm_util::named_thread::spawn("cron-run-end", move || {
+        // Declared first so it is released after every write and emit below.
+        let _live = live;
         let _running = Running {
             owner: &finalizer,
             svc: &svc,

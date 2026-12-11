@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -26,6 +26,72 @@ export function requiredPaths(target) {
   }
   if (mac) files.push(`domios-server/domios-server-${target}`);
   return files;
+}
+
+const coreAppStubMarker = '<!-- codeterm-core-app-compile-stub -->';
+
+function coreAppDirs(root) {
+  const apps = path.join(root, 'apps');
+  if (!existsSync(apps)) return [];
+  return readdirSync(apps, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && existsSync(path.join(apps, entry.name, 'domios-app.json')))
+    .map(entry => path.join(apps, entry.name));
+}
+
+function studioPayloadDirs(root) {
+  const catalog = JSON.parse(readFileSync(path.join(root, 'core-apps.json'), 'utf8'));
+  return catalog.studios.map(slug => path.join(root, 'apps-src', slug, 'core-dist'));
+}
+
+export function studioPreparationPaths({ root = repo } = {}) {
+  return studioPayloadDirs(root).flatMap(dir => [
+    path.join(dir, 'index.html'), path.join(dir, 'domios-app.json'),
+    path.join(dir, 'dist', 'server', 'index.mjs'), path.join(path.dirname(dir), 'domios-app.json'),
+  ]);
+}
+
+export function coreAppIndexPaths({ root = repo } = {}) {
+  return coreAppDirs(root).map(dir => path.join(dir, 'dist', 'index.html'));
+}
+
+// Compile-only builds embed core apps without running the frontend build; the marker keeps these out of packages.
+export function prepareCoreAppStubs({ root = repo } = {}) {
+  let created = 0;
+  for (const index of coreAppIndexPaths({ root })) {
+    if (checkedFile(index)) continue;
+    const assets = path.join(path.dirname(index), 'assets');
+    mkdirSync(assets, { recursive: true });
+    writeFileSync(index, `<!doctype html><html><head>${coreAppStubMarker}</head><body><div id="root"></div><script type="module" src="./assets/compile-stub.js"></script></body></html>\n`, { flag: 'wx' });
+    writeFileSync(path.join(assets, 'compile-stub.js'), '// compile-only core app stub\n', { flag: 'wx' });
+    created += 1;
+  }
+  for (const payload of studioPayloadDirs(root)) {
+    if (existsSync(payload)) {
+      const index = path.join(payload, 'index.html');
+      if (checkedFile(index) && readFileSync(index, 'utf8').includes(coreAppStubMarker)) {
+        copyFileSync(path.join(path.dirname(payload), 'domios-app.json'), path.join(payload, 'domios-app.json'));
+      }
+      continue;
+    }
+    mkdirSync(path.join(payload, 'dist', 'server'), { recursive: true });
+    writeFileSync(path.join(payload, 'index.html'), coreAppStubMarker);
+    writeFileSync(path.join(payload, 'dist', 'server', 'index.mjs'), '// compile-only core app stub\n');
+    copyFileSync(path.join(path.dirname(payload), 'domios-app.json'), path.join(payload, 'domios-app.json'));
+    created += 1;
+  }
+  return created;
+}
+
+export function removeCoreAppStubs({ root = repo } = {}) {
+  for (const payload of studioPayloadDirs(root)) {
+    const index = path.join(payload, 'index.html');
+    if (checkedFile(index) && readFileSync(index, 'utf8').includes(coreAppStubMarker)) rmSync(payload, { recursive: true, force: true });
+  }
+  for (const index of coreAppIndexPaths({ root })) {
+    if (checkedFile(index) && readFileSync(index, 'utf8').includes(coreAppStubMarker)) {
+      rmSync(path.dirname(index), { recursive: true, force: true });
+    }
+  }
 }
 
 function checkedFile(file) {
@@ -66,6 +132,21 @@ export function prepareCompileBundleStubs({ root = repo, target }) {
 export function assertNoCompileBundleStubs({ root = repo } = {}) {
   const marker = path.join(stageRoot(root), markerName);
   if (existsSync(marker)) throw new Error(`compile-only resource stage cannot be packaged: ${marker}`);
+  assertBuiltCoreApps({ root });
+}
+
+export function assertBuiltCoreApps({ root = repo } = {}) {
+  for (const payload of studioPayloadDirs(root)) {
+    const index = path.join(payload, 'index.html');
+    if (!checkedFile(index) || readFileSync(index, 'utf8').includes(coreAppStubMarker) || !checkedFile(path.join(payload, 'dist', 'server', 'index.mjs'))) {
+      throw new Error(`core app runtime is not built for packaging: ${payload}; run \`npm run build:core-apps\``);
+    }
+  }
+  for (const index of coreAppIndexPaths({ root })) {
+    if (!checkedFile(index) || readFileSync(index, 'utf8').includes(coreAppStubMarker)) {
+      throw new Error(`core app is not built for packaging: ${index}; run \`npm run build:core-apps\``);
+    }
+  }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

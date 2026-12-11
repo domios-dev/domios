@@ -77,6 +77,23 @@ fn verified_peer_status_and_up_to_date_report_clean_outcomes() {
 }
 
 #[test]
+fn a_plain_peer_install_applies_unless_a_package_manager_owns_it() {
+    let native = serde_json::json!({"update_available": true, "update_command": null});
+    assert_eq!(mesh_install_step(&native, false), MeshInstallStep::Install);
+    let managed = serde_json::json!({"update_available": true, "update_command": "opaque upgrade"});
+    assert_eq!(
+        mesh_install_step(&managed, false),
+        MeshInstallStep::RunCommand("opaque upgrade".into())
+    );
+    let current = serde_json::json!({"update_available": false});
+    assert_eq!(
+        mesh_install_step(&current, false),
+        MeshInstallStep::UpToDate
+    );
+    assert_eq!(mesh_install_step(&current, true), MeshInstallStep::Install);
+}
+
+#[test]
 fn peer_idle_without_no_update_receipt_is_a_failure() {
     let idle = serde_json::json!({ "phase": "idle", "current_version": "1.23.0" });
     assert!(matches!(

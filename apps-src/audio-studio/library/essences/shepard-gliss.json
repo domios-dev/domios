@@ -1,0 +1,44 @@
+{
+  "id": "shepard-gliss",
+  "name": "Shepard glissando",
+  "tags": [
+    "shepard",
+    "risset",
+    "motion"
+  ],
+  "technique": "octave voices under a spectral window",
+  "knobReferences": ["knob: wam:essence-lab.color", "knob: wam:essence-lab.gain", "knob: wam:essence-lab.mode", "knob: wam:essence-lab.rate"],
+  "formulas": [
+    "f\u1d62(t) = f\u2080 \u00d7 2^(6 frac(rt + i/6) - 3); a\u1d62 = sin\u00b2(\u03c0 frac(rt + i/6))"
+  ],
+  "why": "Overlapping octave voices fade through a fixed register window to suggest continuous ascent.",
+  "params": {
+    "rate": {
+      "min": 0.15,
+      "max": 0.8,
+      "default": 0.3
+    },
+    "gain": {
+      "min": 0.15,
+      "max": 0.45,
+      "default": 0.3
+    }
+  },
+  "recipe": {
+    "type": "wam",
+    "plugin": "essence-lab",
+    "state": {
+      "mode": 2,
+      "gain": 0.3,
+      "color": 0.5,
+      "rate": 0.3
+    },
+    "note": 50
+  },
+  "references": [
+    {
+      "source": "Roger N. Shepard, Circularity in Judgments of Relative Pitch, 1964"
+    }
+  ],
+  "licence": "MIT"
+}

@@ -4,8 +4,9 @@ import type { ComponentProps } from "react";
 import { AnchoredPopover, type AnchoredPopoverProps } from "./AnchoredPopover";
 import { groupOptionsByLabel } from "../../lib/optionGroups";
 import { useBackDismissal } from "../../lib/backDismissal";
+import { DROPDOWN_OPEN_EVENT } from "./dropdownBus";
+import { KebabGlyph } from "./RowMenuButton";
 
-const DROPDOWN_OPEN_EVENT = "codeterm:dropdown-open";
 const MENU_ITEM_SELECTOR =
   '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
 const MENU_NAVIGATION_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
@@ -27,6 +28,8 @@ export interface DropdownMenuItem {
     showDescription?: boolean;
     items: DropdownMenuEntry[];
   };
+  /** Give the submenu its own trailing control and keep the main row actionable. */
+  submenuTrigger?: "kebab";
   danger?: boolean;
   /** Renders inert (no click, no hover state) with reduced opacity — e.g. a
    *  group child's close action, replaced by an explanation via `title`. */
@@ -45,6 +48,8 @@ export interface DropdownMenuItem {
   selected?: boolean;
   /** Present ⇒ an independent on/off item: `menuitemcheckbox` + `aria-checked`. */
   checked?: boolean;
+  /** A setting rather than a mark: the on/off item shows a small switch in both states. */
+  switch?: boolean;
   "data-testid"?: string;
 }
 
@@ -177,6 +182,7 @@ export function DropdownMenu({
   const [pageWidth, setPageWidth] = useState<number | null>(null);
   const ownerRef = useRef(Symbol("dropdown"));
   const [contextPoint, setContextPoint] = useState<{ x: number; y: number } | null>(null);
+  const returnFrameRef = useRef<HTMLIFrameElement | null>(null);
   const descriptionIdBase = useId();
   const menuId = useId();
   const activeSubmenu = submenuKey === null
@@ -258,6 +264,25 @@ export function DropdownMenu({
     menuItems[next]?.focus();
   }, []);
 
+  // Keys typed into an app iframe never reach this document, so an open menu takes focus back from it.
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (active?.tagName !== "IFRAME") {
+      returnFrameRef.current = null;
+      return;
+    }
+    returnFrameRef.current = active as HTMLIFrameElement;
+    menuRef.current?.focus({ preventScroll: true });
+  }, [contextPoint, open]);
+
+  const dismissByEscape = useCallback((restoreFocus: boolean) => {
+    const frame = returnFrameRef.current;
+    returnFrameRef.current = null;
+    closeMenu(restoreFocus && !frame?.isConnected);
+    if (frame?.isConnected) frame.focus();
+  }, [closeMenu]);
+
   useEffect(() => {
     if (!open || !focusOnOpenRef.current) return;
     const focus = focusOnOpenRef.current;
@@ -289,7 +314,9 @@ export function DropdownMenu({
     return () => document.removeEventListener("mousedown", handler, true);
   }, [open]);
 
+  // Only an open menu has anything to close; every mounted tab keeps several closed menus.
   useEffect(() => {
+    if (!open) return;
     const handleOtherDropdown = (event: Event) => {
       if ((event as CustomEvent<symbol>).detail === ownerRef.current) return;
       setOpen(false);
@@ -297,7 +324,7 @@ export function DropdownMenu({
     };
     document.addEventListener(DROPDOWN_OPEN_EVENT, handleOtherDropdown);
     return () => document.removeEventListener(DROPDOWN_OPEN_EVENT, handleOtherDropdown);
-  }, []);
+  }, [open]);
 
   useEffect(() => {
     const target = contextMenuTargetRef?.current;
@@ -331,15 +358,15 @@ export function DropdownMenu({
       const active = document.activeElement;
       // A pointer open leaves focus where it was; when that is nowhere, Escape lands on the trigger rather than body.
       const focusLost = !active || active === document.body;
-      closeMenu(focusLost || Boolean(menuRef.current?.contains(active) || triggerRef.current?.contains(active)));
+      dismissByEscape(focusLost || Boolean(menuRef.current?.contains(active) || triggerRef.current?.contains(active)));
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [closeMenu, inSubmenu, leaveSubmenu, open]);
+  }, [dismissByEscape, inSubmenu, leaveSubmenu, open]);
 
   const activate = (item: DropdownMenuItem) => {
     if (item.disabled || item.unavailable) return;
-    if (item.submenu) {
+    if (item.submenu && item.submenuTrigger !== "kebab") {
       enterSubmenu(itemKey(item));
       return;
     }
@@ -369,7 +396,10 @@ export function DropdownMenu({
         ref={triggerRef}
         onPointerDown={disabled ? undefined : (event) => toggle(event, focusOnPointerOpen)}
         onPointerUp={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (!disabled && event.detail === 0) toggle(event, true);
+        }}
         onKeyDown={(event) => {
           if (disabled) return;
           if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
@@ -385,7 +415,7 @@ export function DropdownMenu({
           if (!open || (event.key !== "Escape" && event.key !== "ArrowDown")) return;
           event.preventDefault();
           event.stopPropagation();
-          if (event.key === "Escape") closeMenu(true);
+          if (event.key === "Escape") dismissByEscape(true);
           else moveFocus("Home");
         }}
         className={className}
@@ -393,11 +423,12 @@ export function DropdownMenu({
         {triggerWithPopup}
       </div>
       {!open && <div id={menuId} role="menu" aria-label={menuLabel} hidden />}
-      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} gap={contextPoint ? 0 : 2} portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
+      <AnchoredPopover open={open} anchor={contextPoint ?? triggerRef} placement={placement} width={maxWidth} gap={contextPoint ? 0 : 2} shift portalContainer={triggerRef.current?.closest('[aria-modal="true"]')}>
           <div
             ref={menuRef}
             id={menuId}
             role="menu"
+            tabIndex={-1}
             aria-label={menuLabel}
             data-testid={menuTestId}
             onKeyDown={(event) => {
@@ -405,7 +436,7 @@ export function DropdownMenu({
               if (event.key === "Escape") {
                 event.preventDefault();
                 if (inSubmenu) leaveSubmenu();
-                else closeMenu(true);
+                else dismissByEscape(true);
                 return;
               }
               if (event.key === "Tab") {
@@ -473,6 +504,7 @@ export function DropdownMenu({
                     item={item}
                     descriptionId={`${descriptionIdBase}-${i}-${j}`}
                     onActivate={() => activate(item)}
+                    onOpenSubmenu={() => enterSubmenu(itemKey(item))}
                   />
                 ))}
               </div>
@@ -482,6 +514,7 @@ export function DropdownMenu({
                 item={entry}
                 descriptionId={`${descriptionIdBase}-${i}`}
                 onActivate={() => activate(entry)}
+                onOpenSubmenu={() => enterSubmenu(itemKey(entry))}
               />
             ))}
             </div>
@@ -495,22 +528,25 @@ function DropdownMenuRow({
   item,
   descriptionId,
   onActivate,
+  onOpenSubmenu,
 }: {
   item: DropdownMenuItem;
   descriptionId: string;
   onActivate: () => void;
+  onOpenSubmenu: () => void;
 }) {
-  return (
+  const separateSubmenu = Boolean(item.submenu && item.submenuTrigger === "kebab");
+  const row = (
     <button
       type="button"
       role={menuItemRole(item)}
       aria-label={item["aria-label"] ?? (item.labelContent === undefined && !item.truncateDescription ? undefined : item.label)}
       aria-checked={item.checked ?? item.selected}
-      aria-haspopup={item.submenu ? "menu" : undefined}
-      aria-expanded={item.submenu ? false : undefined}
+      aria-haspopup={item.submenu && !separateSubmenu ? "menu" : undefined}
+      aria-expanded={item.submenu && !separateSubmenu ? false : undefined}
       aria-disabled={item.unavailable || undefined}
       aria-describedby={item.description ? descriptionId : undefined}
-      data-menu-key={item.submenu ? itemKey(item) : undefined}
+      data-menu-key={item.submenu && !separateSubmenu ? itemKey(item) : undefined}
       data-testid={item["data-testid"]}
       data-danger={item.danger ? "true" : undefined}
       title={item.title}
@@ -547,9 +583,23 @@ function DropdownMenuRow({
         )}
       </span>
       {item.shortcut && <kbd className="ct-menu-row__shortcut">{item.shortcut}</kbd>}
-      {item.checked === true && <Check aria-hidden size={14} className="ct-menu-row__check shrink-0" />}
-      {item.submenu && <ChevronRight aria-hidden size={14} className="ct-menu-row__chevron" />}
+      {item.switch && item.checked !== undefined
+        ? <span aria-hidden className="ct-menu-row__switch" data-on={item.checked ? "true" : "false"}><span /></span>
+        : item.checked === true && <Check aria-hidden size={14} className="ct-menu-row__check shrink-0" />}
+      {item.submenu && !separateSubmenu && <ChevronRight aria-hidden size={14} className="ct-menu-row__chevron" />}
     </button>
+  );
+  if (!separateSubmenu) return row;
+  return (
+    <div role="none" className="flex items-center gap-0.5">
+      {row}
+      <button type="button" role="menuitem" className="ct-row-kebab shrink-0"
+        aria-label={`Actions for ${item.label}`} aria-haspopup="menu" aria-expanded={false}
+        data-menu-key={itemKey(item)} disabled={item.disabled || item.unavailable}
+        onClick={(event) => { event.stopPropagation(); onOpenSubmenu(); }}>
+        <KebabGlyph />
+      </button>
+    </div>
   );
 }
 

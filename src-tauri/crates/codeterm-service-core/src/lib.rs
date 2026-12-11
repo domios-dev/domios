@@ -83,7 +83,7 @@ pub type MeshStateHandle = mesh::MeshState;
 pub type KeepAwakeStateHandle = keepawake::KeepAwakeState;
 pub type ResizeOwnerState = resize_owner::ResizeOwnerState;
 
-pub use startup::{spawn_telegram_bridge, start_telegram_bridge};
+pub use startup::{restart_telegram_bridge, spawn_telegram_bridge, start_telegram_bridge};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

@@ -137,3 +137,80 @@ fn confirmed_chat_close_awaits_a_native_backend_process() {
     js.close_session_confirmed("owned", Instant::now() + Duration::from_secs(5))
         .unwrap();
 }
+
+// Turn cancel parity: an exported cancelTurn reports the owning session's verdict
+// exactly like a native backend; an absent export matches the native default.
+struct NativeCancel {
+    running: &'static str,
+}
+
+impl ChatBackendProvider for NativeCancel {
+    fn id(&self) -> &str {
+        "cancel-fixture"
+    }
+    fn open_session(&self, _: serde_json::Value) -> Result<String, ChatBackendError> {
+        unreachable!()
+    }
+    fn send_message(&self, _: &str, _: &str) -> Result<(), ChatBackendError> {
+        unreachable!()
+    }
+    fn poll(&self, _: &str, _: Option<&str>) -> Result<StructuredChat, ChatBackendError> {
+        unreachable!()
+    }
+    fn close_session(&self, _: &str) -> Result<(), ChatBackendError> {
+        unreachable!()
+    }
+    fn list_models(&self) -> Result<Vec<ModelInfo>, ChatBackendError> {
+        unreachable!()
+    }
+    fn cancel_turn(&self, session: &str) -> Result<bool, ChatBackendError> {
+        Ok(session == self.running)
+    }
+}
+
+struct NativeWithoutCancel;
+
+impl ChatBackendProvider for NativeWithoutCancel {
+    fn id(&self) -> &str {
+        "cancel-absent"
+    }
+    fn open_session(&self, _: serde_json::Value) -> Result<String, ChatBackendError> {
+        unreachable!()
+    }
+    fn send_message(&self, _: &str, _: &str) -> Result<(), ChatBackendError> {
+        unreachable!()
+    }
+    fn poll(&self, _: &str, _: Option<&str>) -> Result<StructuredChat, ChatBackendError> {
+        unreachable!()
+    }
+    fn close_session(&self, _: &str) -> Result<(), ChatBackendError> {
+        unreachable!()
+    }
+    fn list_models(&self) -> Result<Vec<ModelInfo>, ChatBackendError> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn turn_cancel_native_js_parity() {
+    let native = NativeCancel { running: "owned" };
+    let source =
+        "module.exports.default = { cancelTurn(id) { return { cancelled: id === 'owned' }; } };";
+    let vm = Arc::new(PluginVm::from_source("cancel-parity", source.into()).unwrap());
+    let js = JsChatBackend::new(vm, "cancel-fixture");
+    for session in ["owned", "foreign"] {
+        assert_eq!(
+            native.cancel_turn(session).unwrap(),
+            js.cancel_turn(session).unwrap(),
+            "{session}"
+        );
+    }
+    let vm = Arc::new(
+        PluginVm::from_source("cancel-absent", "module.exports.default = {};".into()).unwrap(),
+    );
+    let absent = JsChatBackend::new(vm, "cancel-absent");
+    assert_eq!(
+        NativeWithoutCancel.cancel_turn("owned").unwrap(),
+        absent.cancel_turn("owned").unwrap()
+    );
+}

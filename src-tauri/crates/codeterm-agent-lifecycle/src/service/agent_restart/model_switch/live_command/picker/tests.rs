@@ -16,7 +16,11 @@ fn commands() -> crate::agent::provider::ModelSwitchCommands {
         "/../../../plugins/provider-claude/plugin.json"
     )))
     .unwrap();
-    serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap()
+    let mut commands: crate::agent::provider::ModelSwitchCommands =
+        serde_json::from_value(manifest["commands"]["modelSwitchCommands"].clone()).unwrap();
+    commands.model.picker =
+        Some(serde_json::from_str(captured_picker!("picker-declaration.json")).unwrap());
+    commands
 }
 
 fn column_picker() -> crate::agent::provider::ModelSwitchPicker {
@@ -51,7 +55,7 @@ const MODEL_SCREEN: &str = captured_picker!("model-picker.txt");
 const EFFORT_SCREEN: &str = captured_picker!("effort-picker.txt");
 
 #[test]
-fn idle_model_and_effort_switch_uses_current_session_only_picker() {
+fn model_and_effort_commands_and_session_only_picker() {
     let commands = commands();
     let plan = planned_commands(&commands, true, Some("medium"), Some("low"));
     let mut target = target();
@@ -62,7 +66,7 @@ fn idle_model_and_effort_switch_uses_current_session_only_picker() {
     };
     assert_eq!(
         render_command(&model.command, &target.model, *model_effort).unwrap(),
-        "/model"
+        "/model sonnet"
     );
     assert_eq!(
         render_command(&effort.command, &target.model, *requested_effort).unwrap(),
@@ -189,8 +193,9 @@ fn combined_switch_selects_current_sonnet_label_across_reordered_and_stale_frame
         .replace("❯ 4.", "  4.")
         .replace("    3.", "  ❯ 3.");
     picker
-        .respond(&format!("{initial}\n{middle}"), |_| {
-            panic!("intermediate cursor must not repeat batched navigation")
+        .respond(&format!("{initial}\n{middle}"), |key| {
+            keys.push(key.to_vec());
+            Ok(())
         })
         .unwrap();
     picker
@@ -199,7 +204,10 @@ fn combined_switch_selects_current_sonnet_label_across_reordered_and_stale_frame
             Ok(())
         })
         .unwrap();
-    assert_eq!(keys, [b"\x1b[B\x1b[B".to_vec(), b"s".to_vec()]);
+    assert_eq!(
+        keys,
+        [b"\x1b[B".to_vec(), b"\x1b[B".to_vec(), b"s".to_vec()]
+    );
     let mut reordered = CommandPicker::new(&declaration, &selection, None).unwrap();
     reordered.injected();
     let screen = MODEL_SCREEN
@@ -214,7 +222,7 @@ fn combined_switch_selects_current_sonnet_label_across_reordered_and_stale_frame
 }
 
 #[test]
-fn picker_batches_numbered_moves_and_observes_final_cursor_before_session_only_submit() {
+fn picker_steps_one_key_per_observed_cursor_change_before_session_only_submit() {
     let mut picker =
         CommandPicker::new(&commands().model.picker.unwrap(), &target(), None).unwrap();
     let mut keys = Vec::new();
@@ -233,8 +241,9 @@ fn picker_batches_numbered_moves_and_observes_final_cursor_before_session_only_s
         .unwrap();
     let middle = MODEL_SCREEN.replace("❯ 4.", "  4.").replace("  3.", "❯ 3.");
     picker
-        .respond(&middle, |_| {
-            panic!("intermediate cursor must not repeat batched navigation")
+        .respond(&middle, |key| {
+            keys.push(key.to_vec());
+            Ok(())
         })
         .unwrap();
     let final_frame = MODEL_SCREEN.replace("❯ 4.", "  4.").replace("  2.", "❯ 2.");
@@ -247,7 +256,86 @@ fn picker_batches_numbered_moves_and_observes_final_cursor_before_session_only_s
     picker
         .respond(&final_frame, |_| panic!("duplicate submit"))
         .unwrap();
-    assert_eq!(keys, vec![b"\x1b[A\x1b[A".to_vec(), b"s".to_vec()]);
+    assert_eq!(
+        keys,
+        vec![b"\x1b[A".to_vec(), b"\x1b[A".to_vec(), b"s".to_vec()]
+    );
+}
+
+#[test]
+fn captured_2_1_336_picker_navigates_sonnet_to_opus_by_exact_label_and_rejects_prefix_traps() {
+    let declaration = commands().model.picker.unwrap();
+    for screen in [
+        captured_picker!("live-2.1.336-picker.txt"),
+        captured_picker!("live-2.1.336-picker-ascii.txt"),
+        &captured_picker!("live-2.1.336-picker.txt").replace(
+            "s to use this session only · Enter to save",
+            "s to use this session only · / to search · Enter to save",
+        ),
+    ] {
+        let mut picker = CommandPicker::new(&declaration, &target(), None).unwrap();
+        picker.injected();
+        let mut keys = Vec::new();
+        picker
+            .respond(screen, |key| {
+                keys.push(key.to_vec());
+                Ok(())
+            })
+            .unwrap();
+        let marker = if screen.contains("❯ 4.") {
+            "❯"
+        } else {
+            ">"
+        };
+        let step1 = screen
+            .replace(&format!("{marker} 4."), "  4.")
+            .replace("    3.", &format!("  {marker} 3."));
+        picker
+            .respond(&step1, |key| {
+                keys.push(key.to_vec());
+                Ok(())
+            })
+            .unwrap();
+        let step2 = screen
+            .replace(&format!("{marker} 4."), "  4.")
+            .replace("    2.", &format!("  {marker} 2."));
+        picker
+            .respond(&step2, |key| {
+                keys.push(key.to_vec());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            keys,
+            vec![b"\x1b[A".to_vec(), b"\x1b[A".to_vec(), b"s".to_vec()]
+        );
+    }
+
+    // Prefix trap: if Opus 5.5 is absent while Opus 5 / Opus 4.8 exist, never select the older version.
+    let without_opus_5_5 = MODEL_SCREEN.replace("2.  Opus 5.5", "2.  Unavailable");
+    let mut missing = CommandPicker::new(&declaration, &target(), None).unwrap();
+    missing.injected();
+    assert!(missing
+        .respond(&without_opus_5_5, |_| panic!(
+            "prefix-only older model must not match"
+        ))
+        .unwrap_err()
+        .contains("absent from the live picker"));
+
+    // Expanded More models screen with collapsed/unrecognized session-only footer refuses cleanly.
+    let expanded = captured_picker!("live-2.1.336-picker-expanded.txt");
+    let picker = CommandPicker::new(&declaration, &target(), None).unwrap();
+    assert!(!picker.present(expanded));
+
+    // Duplicate exact rows refuse rather than guessing.
+    let duplicated = captured_picker!("live-2.1.336-picker.txt")
+        .replace("    3.  Fable 5.2", "    3.  Opus 5.5 ");
+    let mut ambiguous = CommandPicker::new(&declaration, &target(), None).unwrap();
+    ambiguous.injected();
+    assert!(ambiguous
+        .respond(&duplicated, |_| panic!("ambiguous picker must not write"))
+        .unwrap_err()
+        .contains("matched multiple rows"));
 }
 
 #[test]
@@ -260,7 +348,7 @@ fn missing_model_refuses_without_navigation_or_submit() {
     assert!(picker
         .respond(MODEL_SCREEN, |_| panic!("missing selection write"))
         .unwrap_err()
-        .contains("requested selection is absent"));
+        .contains("absent from the live picker"));
 }
 
 #[test]
@@ -316,11 +404,7 @@ fn catalogue_labels_and_model_ids_match_lf_and_crlf_rows() {
         MODEL_SCREEN.replace("\r\n", "\n"),
         MODEL_SCREEN.replace("\r\n", "\n").replace('\n', "\r\n"),
     ] {
-        for (model, display_name) in [
-            ("opus", "Opus 5.5"),
-            ("opaque-id", "Opus 5.5"),
-            ("opus", "Custom label"),
-        ] {
+        for (model, display_name) in [("opus", "Opus 5.5"), ("opaque-id", "Opus 5.5")] {
             let mut selection = target();
             selection.model = model.into();
             selection.display_name = display_name.into();
@@ -333,12 +417,23 @@ fn catalogue_labels_and_model_ids_match_lf_and_crlf_rows() {
                     Ok(())
                 })
                 .unwrap();
-            assert_eq!(
-                keys,
-                vec![b"\x1b[A\x1b[A".to_vec()],
-                "{model} / {display_name}"
-            );
+            assert_eq!(keys, vec![b"\x1b[A".to_vec()], "{model} / {display_name}");
         }
+        // Bare model id matches an exact bare label row, never a different version prefix.
+        let bare_row = screen.replace("2.  Opus 5.5", "2.  Opus    ");
+        let mut selection = target();
+        selection.model = "opus".into();
+        selection.display_name = "Custom label".into();
+        let mut picker = CommandPicker::new(&declaration, &selection, None).unwrap();
+        picker.injected();
+        let mut keys = Vec::new();
+        picker
+            .respond(&bare_row, |key| {
+                keys.push(key.to_vec());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(keys, vec![b"\x1b[A".to_vec()]);
     }
 }
 

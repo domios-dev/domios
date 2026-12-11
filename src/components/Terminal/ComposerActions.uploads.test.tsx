@@ -1,9 +1,9 @@
-import { ComposerIssuesProvider } from "./ComposerIssuesContext";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ComposerActions } from "./ComposerActions";
+import { ComposerToolbarContext } from "./composerToolbar";
 const upload = vi.hoisted(() => vi.fn());
 const voiceConfig = vi.hoisted(() => ({ persistBlob: null as null | ((blob: Blob, name: string) => Promise<string>) }));
 vi.mock("./voice/audio", async (original) => ({ ...(await original<typeof import("./voice/audio")>()), storeBlob: upload }));
@@ -17,7 +17,7 @@ it("keeps a failed picker attachment local and retries it into the attachment si
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<ComposerIssuesProvider><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={attach} onError={error} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText><textarea /></ComposerActions></ComposerIssuesProvider>));
+    await act(async () => root.render(<><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={attach} onError={error} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText><textarea /></ComposerActions></>));
     const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
     Object.defineProperty(input, "files", { value: [new File(["photo"], "photo.png", { type: "image/png" })] });
     await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
@@ -39,7 +39,7 @@ it("a failed voice upload retries through the voice send handler once", async ()
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<ComposerIssuesProvider><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={() => {}} onError={error} onSend={() => {}} onSendWithAttachments={send} sendDisabled={false} hasText={false}><textarea /></ComposerActions></ComposerIssuesProvider>));
+    await act(async () => root.render(<><AgentRuntimeBanner state={null} onRetry={() => {}} /><ComposerActions onAttach={() => {}} onError={error} onSend={() => {}} onSendWithAttachments={send} sendDisabled={false} hasText={false}><textarea /></ComposerActions></>));
     await act(async () => { expect(await voiceConfig.persistBlob!(new Blob(["voice"], { type: "audio/webm" }), "voice.webm")).toBe(""); });
     expect(error).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
     expect(host.querySelector<HTMLButtonElement>('[data-testid="composer-send-button"]')?.disabled).toBe(false);
@@ -67,4 +67,19 @@ it("phones keep the direct file picker beside the input and scheduling inside it
     expect(picker).toHaveBeenCalledTimes(1);
     expect(row.querySelector('button[aria-label="Schedule send"]')).not.toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); }
+});
+
+it("while the agent works, a typed message swaps Stop for Send; an empty composer keeps Stop", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const render = (hasText: boolean) => root.render(<ComposerToolbarContext.Provider value={{ onStop: () => {} }}>
+    <ComposerActions onAttach={() => {}} onError={() => {}} onSend={() => {}} onSendWithAttachments={() => {}} sendDisabled={false} hasText={hasText}><textarea /></ComposerActions>
+  </ComposerToolbarContext.Provider>);
+  try {
+    await act(async () => render(true));
+    expect(host.querySelector('[data-testid="agent-stop"]')).toBeNull();
+    expect(host.querySelector('[data-testid="composer-send-button"]')).not.toBeNull();
+    await act(async () => render(false));
+    expect(host.querySelector('[data-testid="agent-stop"]')).not.toBeNull();
+  } finally { await act(async () => root.unmount()); host.remove(); }
 });

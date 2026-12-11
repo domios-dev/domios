@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  LOCK_NAME, VERBS, findPeer, jobEvent, loadPeers, newJobId, outcomeOf, parseDispatchArgs, parseDuration,
+  LOCK_NAME, VERBS, findPeer, jobEvent, jobTabOf,loadPeers, newJobId, outcomeOf, parseDispatchArgs, parseDuration,
   parseJobLog, parseSeriesSpec, parseStatusOutput, pathPrefix, seriesSummary, pickPeer, remoteCommand, STATUS_MARKER, summarizeGateway,
 } from './build-peer-lib.mjs';
 import { gatewayDirOf, otherGatewayJobs, runSeries } from './build-peer-series.mjs';
@@ -141,9 +141,9 @@ function launch({ config, peer, verb, sha, runnerTail, deadlineSecs, replyTab, c
   if (peer.shell) tabArgs.push('--shell', peer.shell);
   tabArgs.push('--cmd', command);
   const created = cli(tabArgs, { timeoutMs: 60000 });
-  if (created.status !== 0) throw new Refusal(`peer ${peer.name} refused the job tab: ${(created.stderr || created.stdout).trim().slice(0, 300)}`);
-  const tab = parseJson(created.stdout, 'tab new').result;
-  const record = { job_id: jobId, peer: peer.name, verb, sha, remote_tab: tab.tab_id ?? tab.id, reply_tab: replyTab,
+  const job = jobTabOf(peer.name, created);
+  if (job.refusal) throw new Refusal(job.refusal);
+  const record = { job_id: jobId, peer: peer.name, verb, sha, remote_tab: job.tabId, reply_tab: replyTab,
     deadline_secs: deadlineSecs, dispatched_at: new Date().toISOString(), prerequisite: prereq ? { file: prereq.file, sha256: prereq.sha256 } : null };
   for (const name of [jobId, ...recordNames]) writeRecord(stateDir, name, record);
   console.log(`peer-job: id=${jobId} peer=${peer.name} verb=${verb} sha=${sha} remote-tab=${record.remote_tab} deadline=${deadlineSecs}s`);

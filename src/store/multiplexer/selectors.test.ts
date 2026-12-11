@@ -9,7 +9,9 @@ import {
   selectTabTitleMap,
   selectTabCommunicationNameMap,
   selectTeams,
+  selectTabAsks,
   teamsEqual,
+  workspacesEqualExceptActiveTab,
 } from "./selectors";
 import type { ExtendedState } from "./tree";
 
@@ -105,4 +107,29 @@ assert.equal(teamsBefore[0].name, "Launch", "teams selector exposes the snapshot
 assert.equal(teamsAfter[0].lifecycle, "active", "teams selector exposes lifecycle changes");
 assert.equal(teamsEqual(teamsBefore, teamsAfter), false, "teams equality does not mask a renamed lifecycle change");
 
+const shown = [
+  { id: "ws-a", name: "A", tabs: ["one", "two"], active_tab_id: "one", cwd: "/a" },
+  { id: "ws-b", name: "B", tabs: ["three"], active_tab_id: "three", cwd: null },
+];
+const switched = [{ ...shown[0], tabs: [...shown[0].tabs], active_tab_id: "two" }, shown[1]];
+assert.equal(workspacesEqualExceptActiveTab(shown, switched), true, "a tab switch alone keeps the workspaces a membership reader sees");
+assert.equal(workspacesEqualExceptActiveTab(shown, [{ ...switched[0], tabs: ["one"] }, shown[1]]), false, "a closed tab changes membership");
+assert.equal(workspacesEqualExceptActiveTab(shown, [{ ...switched[0], tabs: ["one", "four"] }, shown[1]]), false, "a replaced tab changes membership");
+assert.equal(workspacesEqualExceptActiveTab(shown, [{ ...shown[0], cwd: "/moved" }, shown[1]]), false, "a moved workspace changes");
+assert.equal(workspacesEqualExceptActiveTab(shown, [{ ...shown[0], name: "Renamed" }, shown[1]]), false, "a renamed workspace changes");
+assert.equal(workspacesEqualExceptActiveTab(shown, [shown[1], shown[0]]), false, "reordered workspaces change");
+assert.equal(workspacesEqualExceptActiveTab(shown, shown.slice(0, 1)), false, "a closed workspace changes");
+
 console.log("selectors.test.ts: all passed");
+
+const promptTab: Tab = { ...sampleTab("prompt"), pending_prompt_kind: "provider",
+  pending_prompt: { question: "Choose", options: [{ label: "One", value: "1" }] } };
+const promptState = sampleState({ prompt: promptTab });
+promptState.notifications = [{ id: "notice", tab_id: "prompt", workspace_id: null, title: "Choose", body: null,
+  severity: "Warning", level: "action_needed", timestamp: 1, read: false,
+  answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+  actions: [{ type: "respond_prompt_option", label: "One", value: "1",
+    identity: { kind: "provider", options: [{ label: "One", value: "1" }] } }] }];
+assert.equal(selectTabAsks(promptState, "prompt").length, 1);
+assert.equal(selectTabAsks({ ...promptState, notifications: [{ ...promptState.notifications[0], resolved: true }] }, "prompt").length, 0);
+assert.equal(selectTabAsks({ ...promptState, tabs: { prompt: { ...promptTab, agent_type: "codex", pending_prompt: null, pending_prompt_kind: null } } }, "prompt").length, 0);

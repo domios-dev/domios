@@ -2,6 +2,7 @@ use clap::Subcommand;
 
 pub mod channel;
 pub mod exchange;
+pub mod specialization;
 pub mod template_start;
 
 #[derive(Subcommand)]
@@ -24,6 +25,13 @@ pub enum TeamAction {
         team_id: String,
         /// New Team name
         name: String,
+    },
+    /// Move a Team and everything bound to it (member tabs, Team record, plan binding, crons) to another workspace
+    Move {
+        /// Team ID
+        team_id: String,
+        /// Destination workspace ID or name
+        workspace_id: String,
     },
     /// Close every member tab and remove the Team registry entry. Refused while
     /// a Team task is in progress or a Worker is working, unless --force.
@@ -51,6 +59,13 @@ pub enum TeamAction {
         /// Peer that owns the running remote worker; the Team stays local
         #[arg(long)]
         peer: Option<String>,
+    },
+    /// Remove a remote member record from a Team without contacting its peer (Orchestrator only)
+    ReleaseMember {
+        /// Team ID
+        team_id: String,
+        /// Member as `team show` lists it: mesh:<peer>/<tab>, remote tab ID, or title
+        member: String,
     },
     /// Attach the one optional Cartographer Manager to a Team
     AttachCartographer {
@@ -109,6 +124,11 @@ pub enum TeamAction {
     Recall(exchange::RecallArgs),
     /// Remove a saved template from My templates
     DeleteTemplate(exchange::DeleteArgs),
+    /// Inspect or revise Team role harness specializations
+    Specialization {
+        #[command(subcommand)]
+        action: specialization::TeamSpecializationAction,
+    },
 }
 
 #[cfg(test)]

@@ -46,7 +46,10 @@
                 "readTextFile": true,
                 "writeTextFile": true
               },
-              "terminal": true
+              "terminal": true,
+              "session": {
+                "compaction": {}
+              }
             },
             "clientInfo": {
               "name": "domios",
@@ -137,7 +140,10 @@
         "step": {
           "kind": "complete",
           "result": {
-            "kind": "initialized"
+            "kind": "initialized",
+            "sessionCapabilities": {
+              "compactCommand": "compact"
+            }
           },
           "events": [
             {

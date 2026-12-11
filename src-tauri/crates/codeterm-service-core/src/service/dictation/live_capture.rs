@@ -12,7 +12,8 @@ use uuid::Uuid;
 use super::{
     rotation::{cancelled, open_engine, Engine, RotatingEngine, RotationOutput},
     select_backend, Authority, DictationAdmission, DictationSessions, MicrophoneLease,
-    ServiceContext, TabIdentity, TranscribeRegistry, Transcriber, IDLE, MAX_PCM_BYTES,
+    ServiceContext, TabIdentity, TargetAuthority, TranscribeRegistry, Transcriber, IDLE,
+    MAX_PCM_BYTES,
 };
 
 type ResultUpdate = Result<LiveCaptureUpdate, String>;
@@ -87,9 +88,12 @@ pub struct LiveCaptureUpdate {
 #[derive(Default)]
 pub struct LiveCaptureSessions(Slot);
 
+type FlushReply = oneshot::Sender<Result<(), String>>;
+
 struct Recording {
     identity: LiveCaptureIdentity,
     commands: mpsc::Sender<Request>,
+    flush: mpsc::Sender<FlushReply>,
     cancel: watch::Sender<bool>,
 }
 
@@ -108,6 +112,7 @@ struct Claim {
     slot: Slot,
     identity: LiveCaptureIdentity,
     commands: mpsc::Receiver<Request>,
+    flush: mpsc::Receiver<FlushReply>,
     cancel: watch::Receiver<bool>,
     _microphone: MicrophoneLease,
 }
@@ -119,24 +124,57 @@ impl Drop for Claim {
 }
 
 impl LiveCaptureSessions {
+    pub fn active_owner(&self) -> Option<String> {
+        self.0.lock().as_ref().and_then(|recording| {
+            (!*recording.cancel.borrow()).then(|| recording.identity.tab_id.clone())
+        })
+    }
+
     pub fn active_for_owner(&self, owner: &str) -> bool {
         self.0.lock().as_ref().is_some_and(|recording| {
             recording.identity.tab_id == owner && !*recording.cancel.borrow()
         })
     }
 
+    pub async fn flush_owner(&self, owner: &str) -> Result<bool, String> {
+        let sender = {
+            let slot = self.0.lock();
+            slot.as_ref()
+                .filter(|recording| {
+                    recording.identity.tab_id == owner && !*recording.cancel.borrow()
+                })
+                .map(|recording| recording.flush.clone())
+        };
+        let Some(sender) = sender else {
+            return Ok(false);
+        };
+        let (reply, result) = oneshot::channel();
+        sender
+            .send(reply)
+            .await
+            .map_err(|_| "The live capture lease has ended.".to_string())?;
+        timeout(Duration::from_secs(10), result)
+            .await
+            .map_err(|_| "Timed out flushing live speech.".to_string())?
+            .map_err(|_| "The live capture lease has ended.".to_string())??;
+        Ok(true)
+    }
+
     fn claim(&self, identity: LiveCaptureIdentity, microphone: MicrophoneLease) -> Claim {
         let (sender, commands) = mpsc::channel(1);
+        let (flush_tx, flush_rx) = mpsc::channel(1);
         let (cancel, cancelled) = watch::channel(false);
         *self.0.lock() = Some(Recording {
             identity: identity.clone(),
             commands: sender,
+            flush: flush_tx,
             cancel,
         });
         Claim {
             slot: self.0.clone(),
             identity,
             commands,
+            flush: flush_rx,
             cancel: cancelled,
             _microphone: microphone,
         }
@@ -151,6 +189,19 @@ impl LiveCaptureSessions {
         {
             recording.cancel.send_replace(true);
         }
+    }
+
+    pub fn cancel_owner(&self, owner: &str) -> bool {
+        if let Some(recording) = self
+            .0
+            .lock()
+            .as_ref()
+            .filter(|r| r.identity.tab_id == owner && !*r.cancel.borrow())
+        {
+            recording.cancel.send_replace(true);
+            return true;
+        }
+        false
     }
 
     pub async fn frame(
@@ -298,8 +349,10 @@ impl ServiceContext {
         let authority = Authority {
             svc: Arc::downgrade(self),
             registry,
-            tab,
-            tab_id: request.tab_id,
+            target: TargetAuthority::Local {
+                tab_id: request.tab_id,
+                identity: tab,
+            },
             plugin: backend.id().to_owned(),
             registration,
         };
@@ -428,6 +481,11 @@ impl CaptureStream {
             let request = tokio::select! {
                 biased;
                 _ = cancelled(&mut claim.cancel) => return None,
+                Some(flush_reply) = claim.flush.recv() => {
+                    let flushed = self.flush(context).await;
+                    let _ = flush_reply.send(flushed);
+                    continue;
+                }
                 received = timeout(IDLE, claim.commands.recv()) => match received {
                     Ok(request) => request?,
                     Err(_) => {
@@ -481,6 +539,10 @@ impl CaptureStream {
             self.resume = false;
         }
         self.engine.audio(context, pcm).await
+    }
+
+    async fn flush(&mut self, context: &mut CaptureContext) -> Result<(), String> {
+        self.engine.rotate(context).await
     }
 
     async fn pause(

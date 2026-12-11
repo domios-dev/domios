@@ -1,0 +1,115 @@
+{
+  "id": "composition-groove-timing",
+  "name": "Groove and deliberate timing",
+  "tags": [
+    "composition",
+    "genre-general",
+    "groove",
+    "timing"
+  ],
+  "technique": "native score with expression curves",
+  "knobReferences": [
+    "knob: native:subtractive.amp.gain",
+    "knob: native:subtractive.amp.env",
+    "knob: native:subtractive.osc1.wave",
+    "knob: lane.gain"
+  ],
+  "formulas": [
+    "-5+2*cos(2*pi*beat/2)"
+  ],
+  "why": "A clear pulse leaves room to compare offbeat accents; moderate syncopation was preferred on average in one study, while microtiming depends on musical context.",
+  "genreExamples": [
+    "Hip-hop: compare a late backbeat with a tight one.",
+    "Jazz: contrast swing subdivision with deliberate offsets.",
+    "Rock: place a syncopated bass accent against a steady pulse."
+  ],
+  "params": {
+    "amp.gain": {
+      "min": -24,
+      "max": -12,
+      "default": -18,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -18,
+      "amp.env": {
+        "a": 0.01,
+        "d": 0.1,
+        "s": 0.75,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "osc1.wave": "sine"
+    },
+    "composition": {
+      "bpm": 120,
+      "beats": 4,
+      "root": 60,
+      "notes": [
+        {
+          "pitch": 60,
+          "startBeat": 0,
+          "durBeats": 0.35,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 60,
+          "startBeat": 0.75,
+          "durBeats": 0.22,
+          "velocity": 0.5
+        },
+        {
+          "pitch": 60,
+          "startBeat": 1.48,
+          "durBeats": 0.35,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 60,
+          "startBeat": 2,
+          "durBeats": 0.22,
+          "velocity": 0.55
+        },
+        {
+          "pitch": 60,
+          "startBeat": 3,
+          "durBeats": 0.35,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 60,
+          "startBeat": 3.5,
+          "durBeats": 0.2,
+          "velocity": 0.5
+        }
+      ],
+      "automation": [
+        {
+          "param": "gain",
+          "startBeat": 0,
+          "endBeat": 4,
+          "from": -3,
+          "to": -3,
+          "expression": "-5+2*cos(2*pi*beat/2)"
+        }
+      ]
+    }
+  },
+  "references": [
+    {
+      "source": "library/knowledge/research/groove-syncopation-witek.md"
+    },
+    {
+      "source": "library/knowledge/research/swing-microtiming.md"
+    },
+    {
+      "source": "library/knowledge/owner-taste.md",
+      "note": "Track-specific feedback, not a general rule."
+    }
+  ],
+  "licence": "MIT"
+}

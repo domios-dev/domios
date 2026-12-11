@@ -16,6 +16,12 @@ pub struct RenameTeamBody {
 }
 
 #[derive(Deserialize)]
+pub struct MoveTeamBody {
+    #[serde(alias = "to_workspace_id")]
+    workspace_id: String,
+}
+
+#[derive(Deserialize)]
 pub struct AddTeamMemberBody {
     provider: String,
     role: String,
@@ -118,6 +124,25 @@ pub(crate) fn rename_team_with_caller(
     state
         .svc
         .rename_team(&team_id, body.name, caller)
+        .map_err(map_rename_error)
+}
+
+pub(crate) fn move_team_with_caller(
+    state: &AppState,
+    team_id: String,
+    caller: codeterm_service_core::service::TeamMutationCaller,
+    body: MoveTeamBody,
+) -> Result<codeterm_orchestration::MoveTeamResult, (StatusCode, String)> {
+    let workspace_id = body.workspace_id.trim();
+    if workspace_id.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Destination workspace_id must not be empty".into(),
+        ));
+    }
+    state
+        .svc
+        .move_team(&team_id, workspace_id, caller)
         .map_err(map_rename_error)
 }
 
@@ -254,6 +279,97 @@ pub async fn add_team_member(
         },
     )
     .await?;
+    Ok(Json(result))
+}
+
+pub(crate) fn map_specialization_error(error: String) -> (StatusCode, String) {
+    if error.contains("revision conflict") {
+        (StatusCode::CONFLICT, error)
+    } else if error.contains("not found") || error.contains("not registered") {
+        (StatusCode::NOT_FOUND, error)
+    } else if error.contains("not authorized")
+        || error.contains("not a member")
+        || error.contains("Unattributed caller")
+        || error.contains("not granted")
+    {
+        (StatusCode::FORBIDDEN, error)
+    } else {
+        (StatusCode::BAD_REQUEST, error)
+    }
+}
+
+pub(crate) fn revise_specialization_adapter<T>(
+    headers: &crate::auth::ActorHeaders,
+    team_id: String,
+    role: String,
+    body: codeterm_service_core::service::team_roles::SpecializationRevisionRequest,
+    revise: impl FnOnce(
+        String,
+        String,
+        codeterm_service_core::service::team_roles::SpecializationRevisionRequest,
+        codeterm_service_core::service::TeamMutationCaller,
+    ) -> Result<T, String>,
+) -> Result<T, (StatusCode, String)> {
+    let caller = rename_team_caller(headers)?;
+    revise(team_id, role, body, caller).map_err(map_specialization_error)
+}
+
+pub async fn inspect_team_specializations(
+    AxumState(state): AxumState<AppState>,
+    Path(team_id): Path<String>,
+) -> Result<
+    Json<codeterm_service_core::service::team_roles::TeamSpecializationsProjection>,
+    (StatusCode, String),
+> {
+    let result = tokio::task::spawn_blocking(move || {
+        codeterm_orchestration::inspect_team_specializations(&state.svc, &team_id)
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map_err(map_specialization_error)?;
+    Ok(Json(result))
+}
+
+pub async fn inspect_team_role_specialization(
+    AxumState(state): AxumState<AppState>,
+    Path((team_id, role)): Path<(String, String)>,
+) -> Result<
+    Json<Option<codeterm_service_core::service::team_roles::TeamRoleSpecializationDetail>>,
+    (StatusCode, String),
+> {
+    let result = tokio::task::spawn_blocking(move || {
+        codeterm_orchestration::inspect_team_role_specialization(&state.svc, &team_id, &role)
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map_err(map_specialization_error)?;
+    Ok(Json(result))
+}
+
+pub async fn revise_team_role_specialization(
+    AxumState(state): AxumState<AppState>,
+    headers: crate::auth::ActorHeaders,
+    Path((team_id, role)): Path<(String, String)>,
+    Json(body): Json<codeterm_service_core::service::team_roles::SpecializationRevisionRequest>,
+) -> Result<
+    Json<codeterm_service_core::service::team_roles::SpecializationRevisionResult>,
+    (StatusCode, String),
+> {
+    let result = tokio::task::spawn_blocking(move || {
+        revise_specialization_adapter(
+            &headers,
+            team_id,
+            role,
+            body,
+            |team_id, role, body, caller| {
+                codeterm_orchestration::revise_team_role_specialization(
+                    &state.svc, &team_id, &role, body, &caller,
+                )
+            },
+        )
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))??;
     Ok(Json(result))
 }
 

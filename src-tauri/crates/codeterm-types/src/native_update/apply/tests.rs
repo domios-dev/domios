@@ -43,6 +43,7 @@ fn admission_and_holder_and_network_failures_keep_distinct_codes_and_statuses() 
         "native update outcome uncertain; execution will not be replayed: DisconnectedAfterDispatch",
     );
     assert_eq!(uncertain.code, InstallFailureCode::UpdateOutcomeUncertain);
+    assert!(uncertain.recovery.contains(VERSION_CHECK_COMMAND));
     assert_eq!(
         InstallHandoffFailure::from_wire(&uncertain.to_wire_string()),
         Some(uncertain)

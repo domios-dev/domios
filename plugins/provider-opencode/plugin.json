@@ -1,7 +1,7 @@
 {
   "id": "opencode",
-  "version": "1.14.39",
-  "minCodeterm": "1.23.3",
+  "version": "1.14.49",
+  "minCodeterm": "1.24.0",
   "hostApi": 2,
   "capabilities": {
     "attachments": {
@@ -93,6 +93,57 @@
           "--port={httpPort}"
         ]
       },
+      "storeEnvironment": [
+        {
+          "variable": "OPENCODE_DB",
+          "role": "data",
+          "kind": "file"
+        },
+        {
+          "variable": "XDG_DATA_HOME",
+          "role": "data",
+          "defaultPath": "~/.local/share",
+          "instanceSubdir": "data",
+          "subdir": "opencode",
+          "kind": "directory",
+          "required": true
+        },
+        {
+          "variable": "XDG_CONFIG_HOME",
+          "role": "config",
+          "defaultPath": "~/.config",
+          "instanceSubdir": "config",
+          "subdir": "opencode",
+          "kind": "directory",
+          "required": true
+        },
+        {
+          "variable": "OPENCODE_CONFIG_DIR",
+          "role": "config",
+          "kind": "directory"
+        },
+        {
+          "variable": "OPENCODE_CONFIG",
+          "role": "config",
+          "kind": "file"
+        },
+        {
+          "variable": "XDG_STATE_HOME",
+          "role": "data",
+          "defaultPath": "~/.local/state",
+          "instanceSubdir": "state",
+          "subdir": "opencode",
+          "kind": "directory"
+        },
+        {
+          "variable": "XDG_CACHE_HOME",
+          "role": "data",
+          "defaultPath": "~/.cache",
+          "instanceSubdir": "cache",
+          "subdir": "opencode",
+          "kind": "directory"
+        }
+      ],
       "httpSse": {
         "readinessPrefix": "opencode server listening on ",
         "passwordEnv": "OPENCODE_SERVER_PASSWORD",
@@ -172,6 +223,10 @@
           "session.abort": {
             "method": "POST",
             "path": "/session/{sessionID}/abort"
+          },
+          "session.summarize": {
+            "method": "POST",
+            "path": "/session/{sessionID}/summarize"
           },
           "permission.reply": {
             "method": "POST",
@@ -256,6 +311,10 @@
                 "method": "POST",
                 "path": "/api/session/{sessionID}/interrupt"
               },
+              "v2.session.compact": {
+                "method": "POST",
+                "path": "/api/session/{sessionID}/compact"
+              },
               "v2.permission.reply": {
                 "method": "POST",
                 "path": "/api/session/{sessionID}/permission/{requestID}/reply"
@@ -271,6 +330,10 @@
               "v2.provider.list": {
                 "method": "GET",
                 "path": "/api/provider"
+              },
+              "v2.model.list": {
+                "method": "GET",
+                "path": "/api/model"
               }
             },
             "requestEvents": {
@@ -306,6 +369,14 @@
         "completionEvents": true
       },
       "hostApprovals": true,
+      "infrastructureProcesses": [
+        {
+          "executable": "opencode-pty",
+          "argsPrefix": [
+            "daemon"
+          ]
+        }
+      ],
       "interrupt": {
         "beforeFirstTurn": true
       },
@@ -320,7 +391,8 @@
           "provider.list",
           "provider.auth",
           "v2.integration.list",
-          "v2.provider.list"
+          "v2.provider.list",
+          "v2.model.list"
         ],
         "openThread": [
           "session.create",
@@ -355,6 +427,10 @@
           "v2.form.reject"
         ],
         "control": [
+          "session.get",
+          "v2.session.get",
+          "session.summarize",
+          "v2.session.compact",
           "provider.list",
           "provider.auth",
           "provider.authorize",
@@ -532,7 +608,7 @@
   "installer": {
     "macos": "curl -fsSL https://opencode.ai/install | bash",
     "linux": "curl -fsSL https://opencode.ai/install | bash",
-    "windows": "if (Get-Command npm -ErrorAction SilentlyContinue) { npm install -g opencode-ai } else { $ErrorActionPreference = 'Stop'; $repo = 'https://github.com/anomalyco/opencode/releases'; $arch = 'x64-baseline'; if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $arch = 'arm64' }; $asset = \"opencode-windows-$arch.zip\"; $v = $null; try { $pkg = Invoke-RestMethod -Uri 'https://registry.npmjs.org/opencode-ai/latest' -TimeoutSec 15; if ($pkg.version -match '^1\\.\\d+\\.\\d+$') { $null = Invoke-WebRequest -Method Head -Uri \"$repo/download/v$($pkg.version)/$asset\" -UseBasicParsing -TimeoutSec 15; $v = $pkg.version } } catch {}; if (-not $v) { $rels = Invoke-RestMethod -Uri 'https://api.github.com/repos/anomalyco/opencode/releases?per_page=100' -Headers @{ 'User-Agent' = 'domios' } -TimeoutSec 30; $rel = $rels | Where-Object { $_.tag_name -match '^v1\\.\\d+\\.\\d+$' } | Select-Object -First 1; if ($rel) { $v = $rel.tag_name.TrimStart('v') } }; if (-not $v) { throw 'Could not determine latest OpenCode v1 release' }; $dir = Join-Path $HOME '.opencode\\bin'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $zip = Join-Path $env:TEMP \"codeterm-opencode-$v.zip\"; try { Invoke-WebRequest -Uri \"$repo/download/v$v/$asset\" -OutFile $zip -UseBasicParsing; Expand-Archive -Path $zip -DestinationPath $dir -Force } finally { Remove-Item $zip -ErrorAction SilentlyContinue }; $userPath = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not $userPath -or -not (($userPath -split ';') -contains $dir)) { $nextPath = $dir; if ($userPath) { $nextPath = \"$userPath;$dir\" }; [Environment]::SetEnvironmentVariable('Path', $nextPath, 'User') } }"
+    "windows": "if (Get-Command npm -ErrorAction SilentlyContinue) { Write-Host '==> Installing opencode-ai with npm'; npm install -g opencode-ai } else { $ErrorActionPreference = 'Stop'; $repo = 'https://github.com/anomalyco/opencode/releases'; $arch = 'x64-baseline'; if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $arch = 'arm64' }; $asset = \"opencode-windows-$arch.zip\"; $v = $null; Write-Host '==> Resolving the latest OpenCode release'; try { $pkg = Invoke-RestMethod -Uri 'https://registry.npmjs.org/opencode-ai/latest' -TimeoutSec 15; if ($pkg.version -match '^1\\.\\d+\\.\\d+$') { $null = Invoke-WebRequest -Method Head -Uri \"$repo/download/v$($pkg.version)/$asset\" -UseBasicParsing -TimeoutSec 15; $v = $pkg.version } } catch {}; if (-not $v) { try { $rels = Invoke-RestMethod -Uri 'https://api.github.com/repos/anomalyco/opencode/releases?per_page=100' -Headers @{ 'User-Agent' = 'domios' } -TimeoutSec 30 } catch { throw \"Could not reach registry.npmjs.org or api.github.com to find the latest OpenCode release: $($_.Exception.Message)\" }; $rel = $rels | Where-Object { $_.tag_name -match '^v1\\.\\d+\\.\\d+$' } | Select-Object -First 1; if ($rel) { $v = $rel.tag_name.TrimStart('v') } }; if (-not $v) { throw 'Could not determine latest OpenCode v1 release' }; $dir = Join-Path $HOME '.opencode\\bin'; New-Item -ItemType Directory -Force -Path $dir | Out-Null; $zip = Join-Path $env:TEMP \"codeterm-opencode-$v.zip\"; try { Write-Host \"==> Downloading OpenCode $v ($asset)\"; try { Invoke-WebRequest -Uri \"$repo/download/v$v/$asset\" -OutFile $zip -UseBasicParsing -TimeoutSec 300 } catch { throw \"Could not download OpenCode $v from $repo/download/v$v/${asset}: $($_.Exception.Message)\" }; Write-Host \"==> Extracting OpenCode to $dir\"; Expand-Archive -Path $zip -DestinationPath $dir -Force } finally { Remove-Item $zip -ErrorAction SilentlyContinue }; Write-Host '==> Adding OpenCode to the user PATH'; $userPath = [Environment]::GetEnvironmentVariable('Path', 'User'); if (-not $userPath -or -not (($userPath -split ';') -contains $dir)) { $nextPath = $dir; if ($userPath) { $nextPath = \"$userPath;$dir\" }; [Environment]::SetEnvironmentVariable('Path', $nextPath, 'User') }; Write-Host \"OpenCode $v installed to $dir\" }"
   },
   "cliInstallDirs": {
     "macos": [
@@ -615,11 +691,12 @@
   "cliCompatibility": {
     "supported": [
       "=1.18.35",
-      ">=1.19.0, <1.20.0"
+      ">=1.19.0, <1.20.0",
+      ">=2.3.0, <2.4.0"
     ],
     "breaking": [
       {
-        "range": ">=2.0.0, <3.0.0",
+        "range": ">=2.0.0, <2.3.0",
         "reasons": [
           "sqlite_schema_conversion",
           "event_route_changed",

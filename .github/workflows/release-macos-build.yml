@@ -61,9 +61,9 @@ jobs:
   build:
     name: build
     if: ${{ (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && ((github.ref == 'refs/heads/release/next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.path == '.github/workflows/tests.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.actor.login == 'rollacode' && github.event.workflow_run.triggering_actor.login == 'rollacode' && github.event.workflow_run.head_branch == 'release/next')) }}
-    environment: release
+    environment: release-build
     runs-on: ${{ fromJSON(matrix.runner_label) }}
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -265,7 +265,8 @@ jobs:
       - name: Smoke built release bundle
         run: node scripts/release-bundle-smoke.mjs macos "$ART" "${{ inputs.source_ref }}"
 
-      - name: Verify updater signatures (including dry run)
+      - name: Verify updater signatures (non-dry-run)
+        if: ${{ !inputs.dry_run }}
         env:
           RELEASE_VERIFY_ONLY: 'true'
           SOURCE_SHA: ${{ inputs.source_ref }}

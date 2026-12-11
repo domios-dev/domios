@@ -258,6 +258,7 @@ fn analytics_includes_runtime_turn_acp_usage_and_leaves_unreported_uncounted() {
             cache_write_tokens: Some(0),
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         turn_at_ms,
     );
@@ -274,6 +275,7 @@ fn analytics_includes_runtime_turn_acp_usage_and_leaves_unreported_uncounted() {
             cache_write_tokens: Some(1_000),
             used_tokens: None,
             window_tokens: None,
+            compaction_threshold_tokens: None,
         },
         turn_at_ms + 5_000,
     );

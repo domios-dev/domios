@@ -53,8 +53,8 @@ const FROZEN: &[(&str, &[&str], Local, MeshRelay, ApiVerdict)] = &[
         "capabilities",
         &["codeterm", "capabilities"],
         Local::Socket,
-        MeshRelay::Fallthrough,
-        ApiVerdict::Unsupported("capabilities is socket-only; run it on the target machine"),
+        MeshRelay::SocketRpc,
+        ApiVerdict::Unsupported("capabilities is relayed through mesh RPC"),
     ),
     (
         "curator",
@@ -456,6 +456,11 @@ fn transport_table_matches_declared_behaviour() {
             "`{name}` api_map verdict drifted"
         );
     }
+
+    let view = transport_for(&parse(&["codeterm", "canvas", "view", "brd_1"]));
+    assert_eq!(view.local, Local::Socket);
+    assert_eq!(view.mesh_relay, MeshRelay::Fallthrough);
+    assert_eq!(view.api_verdict, ApiVerdict::Rest);
 
     for (argv, local) in FROZEN_MEM_LOCAL {
         assert_eq!(

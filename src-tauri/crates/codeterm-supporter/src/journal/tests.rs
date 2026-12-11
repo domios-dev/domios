@@ -34,7 +34,7 @@ fn supporter_feed_includes_rotated_records_newest_first() {
     )
     .unwrap();
     journal.append(&new).unwrap();
-    let entries = journal.feed(2, None).unwrap();
+    let entries = journal.feed(2, None, false).unwrap();
     assert_eq!(
         entries
             .iter()
@@ -42,7 +42,7 @@ fn supporter_feed_includes_rotated_records_newest_first() {
             .collect::<Vec<_>>(),
         vec![2, 1]
     );
-    assert_eq!(journal.feed(1, None).unwrap()[0]["time"], 2);
+    assert_eq!(journal.feed(1, None, false).unwrap()[0]["time"], 2);
 }
 
 #[test]
@@ -71,7 +71,7 @@ fn supporter_journal_question_answer_optional_field_round_trip() {
     value["time"] = json!(1);
     journal.append(&value).unwrap();
     let restored = Journal::new(dir.path().into());
-    let feed = restored.feed(10, None).unwrap();
+    let feed = restored.feed(10, None, false).unwrap();
     assert_eq!(feed.len(), 1);
     assert_eq!(feed[0]["asked"][0]["question"], question);
     assert_eq!(feed[0]["asked"][0]["answer"], answer);
@@ -127,7 +127,9 @@ fn supporter_journal_keeps_observation_identity_and_scrubbed_narrative_together(
     assert!(!text.contains(secret));
     assert!(!text.contains(code));
     let stored: Value = serde_json::from_str(text.trim()).unwrap();
-    let feed = Journal::new(dir.path().into()).feed(10, None).unwrap();
+    let feed = Journal::new(dir.path().into())
+        .feed(10, None, false)
+        .unwrap();
     for value in [&stored, &feed[0]] {
         assert_eq!(value["observation_id"], 42);
         assert_eq!(value["decided_by"], "adapter");

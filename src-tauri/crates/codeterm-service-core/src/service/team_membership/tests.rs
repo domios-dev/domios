@@ -24,6 +24,7 @@ fn a_member_caller_resolves_the_team_anchor() {
             team_id: team_id.clone(),
             caller_tab_id: orchestrator.clone(),
             manager_tab_id: orchestrator,
+            inherited: false,
         }
     );
 }
@@ -107,6 +108,182 @@ fn a_teamless_creator_keeps_an_ordinary_shell_teamless() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn role_bearing_agent_spawn_does_not_inherit_creator_team() {
+    let (mut mux, team_id, orchestrator, workspace_id) = anchored_team();
+    let other_ws = mux.create_workspace("Other".into(), None).id;
+    let same_ws =
+        resolve_agent_team_attachment(&mux, None, Some(&orchestrator), &workspace_id, false, true)
+            .unwrap();
+    assert!(same_ws.attachment.is_none());
+    assert!(same_ws.warning.is_none());
+    let cross_ws =
+        resolve_agent_team_attachment(&mux, None, Some(&orchestrator), &other_ws, false, true)
+            .unwrap();
+    assert!(cross_ws.attachment.is_none());
+    assert!(cross_ws.warning.is_none());
+    let conflict = resolve_agent_team_attachment(
+        &mux,
+        Some(&team_id),
+        Some(&orchestrator),
+        &workspace_id,
+        true,
+        true,
+    )
+    .unwrap_err();
+    assert!(conflict.contains("cannot be combined"), "{conflict}");
+}
+
+#[test]
+fn inherited_helper_keeps_non_anchor_spawner_and_report_to_target() {
+    use crate::service::report_target::{resolve_report_target, ReportTarget};
+
+    let (mut mux, team_id, orchestrator, workspace_id) = anchored_team();
+    let worker = mux.create_tab(&workspace_id).unwrap();
+    mux.set_tab_role_kind(
+        &worker,
+        crate::multiplexer::types::AgentRole::Worker,
+        None,
+        Some(&orchestrator),
+    )
+    .unwrap();
+    assert_eq!(mux.get_tab(&worker).unwrap().depth, 2);
+
+    let inherited =
+        resolve_agent_team_attachment(&mux, None, Some(&worker), &workspace_id, false, false)
+            .unwrap()
+            .attachment
+            .expect("worker inherits Team");
+    assert!(inherited.inherited);
+
+    let helper = mux.create_tab(&workspace_id).unwrap();
+    apply_agent_team_attachment(&mut mux, &inherited, &helper, None).unwrap();
+    let tab = mux.get_tab(&helper).unwrap();
+    assert_eq!(tab.team_id.as_deref(), Some(team_id.as_str()));
+    assert_eq!(tab.parent_tab_id.as_deref(), Some(worker.as_str()));
+    assert_eq!(tab.spawned_by_tab_id.as_deref(), Some(worker.as_str()));
+    assert_eq!(tab.depth, 3);
+    assert_eq!(
+        resolve_report_target(&mux, &helper).unwrap().1,
+        Some(ReportTarget::Local(worker.clone()))
+    );
+
+    let custom_target = mux.create_tab(&workspace_id).unwrap();
+    let report_to_helper = mux.create_tab(&workspace_id).unwrap();
+    mux.get_tab_mut(&report_to_helper)
+        .unwrap()
+        .report_target_tab_id = Some(custom_target.clone());
+    apply_agent_team_attachment(&mut mux, &inherited, &report_to_helper, None).unwrap();
+    let tab = mux.get_tab(&report_to_helper).unwrap();
+    assert_eq!(tab.team_id.as_deref(), Some(team_id.as_str()));
+    assert_eq!(tab.parent_tab_id, None);
+    assert_eq!(
+        resolve_report_target(&mux, &report_to_helper).unwrap().1,
+        Some(ReportTarget::Local(custom_target))
+    );
+
+    let explicit_parent = mux.create_tab(&workspace_id).unwrap();
+    let parented_helper = mux.create_tab(&workspace_id).unwrap();
+    apply_agent_team_attachment(
+        &mut mux,
+        &inherited,
+        &parented_helper,
+        Some(&explicit_parent),
+    )
+    .unwrap();
+    let tab = mux.get_tab(&parented_helper).unwrap();
+    assert_eq!(tab.team_id.as_deref(), Some(team_id.as_str()));
+    assert_eq!(tab.parent_tab_id.as_deref(), Some(explicit_parent.as_str()));
+    assert_eq!(
+        resolve_report_target(&mux, &parented_helper).unwrap().1,
+        Some(ReportTarget::Local(explicit_parent))
+    );
+
+    let explicit = resolve_agent_team_attachment(
+        &mux,
+        Some(&team_id),
+        Some(&worker),
+        &workspace_id,
+        false,
+        false,
+    )
+    .unwrap()
+    .attachment
+    .expect("explicit --team attaches");
+    assert!(!explicit.inherited);
+    let anchored_helper = mux.create_tab(&workspace_id).unwrap();
+    apply_agent_team_attachment(&mut mux, &explicit, &anchored_helper, None).unwrap();
+    let tab = mux.get_tab(&anchored_helper).unwrap();
+    assert_eq!(tab.team_id.as_deref(), Some(team_id.as_str()));
+    assert_eq!(tab.parent_tab_id.as_deref(), Some(orchestrator.as_str()));
+    assert_eq!(tab.depth, 2);
+}
+
+#[test]
+fn inherited_agent_spawn_falls_back_with_warning_when_team_cannot_authorize() {
+    let (mut mux, team_id, orchestrator, workspace_id) = anchored_team();
+    let other_ws = mux.create_workspace("Other".into(), None).id;
+
+    let stale =
+        resolve_agent_team_attachment(&mux, None, Some("tab_stale"), &workspace_id, false, false)
+            .unwrap();
+    assert!(stale.attachment.is_none());
+    let warning = stale.warning.expect("stale creator warns");
+    assert!(warning.contains("not found"), "{warning}");
+
+    let cross_ws =
+        resolve_agent_team_attachment(&mux, None, Some(&orchestrator), &other_ws, false, false)
+            .unwrap();
+    assert!(cross_ws.attachment.is_none());
+    let warning = cross_ws.warning.expect("cross-workspace Team warns");
+    assert!(warning.contains("belongs to workspace"), "{warning}");
+
+    let mut locked_access = codeterm_entitlements::compiled_free();
+    locked_access.limits.teams.max = Some(0);
+    mux.set_limit_gate(codeterm_entitlements::LimitGate::new(locked_access, true));
+    assert!(mux
+        .item_write_lock(codeterm_entitlements::LimitKey::Teams, &team_id)
+        .is_some());
+    let locked =
+        resolve_agent_team_attachment(&mux, None, Some(&orchestrator), &workspace_id, false, false)
+            .unwrap();
+    assert!(locked.attachment.is_none());
+    let warning = locked.warning.expect("write-locked Team warns");
+    assert!(
+        warning.contains(codeterm_entitlements::PLAN_LIMIT_LOCKED),
+        "{warning}"
+    );
+    assert!(resolve_agent_team_attachment(
+        &mux,
+        Some(&team_id),
+        Some(&orchestrator),
+        &workspace_id,
+        false,
+        false,
+    )
+    .is_err());
+
+    mux.set_limit_gate(codeterm_entitlements::LimitGate::dormant());
+    let member = mux.create_tab(&workspace_id).unwrap();
+    mux.get_tab_mut(&member).unwrap().team_id = Some(team_id.clone());
+    mux.get_tab_mut(&orchestrator).unwrap().role = None;
+    let no_anchor =
+        resolve_agent_team_attachment(&mux, None, Some(&member), &workspace_id, false, false)
+            .unwrap();
+    assert!(no_anchor.attachment.is_none());
+    let warning = no_anchor.warning.expect("missing Orchestrator warns");
+    assert!(warning.contains("no live Orchestrator"), "{warning}");
+    assert!(resolve_agent_team_attachment(
+        &mux,
+        Some(&team_id),
+        Some(&member),
+        &workspace_id,
+        false,
+        false,
+    )
+    .is_err());
 }
 
 #[test]

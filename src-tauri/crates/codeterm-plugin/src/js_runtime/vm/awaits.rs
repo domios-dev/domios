@@ -35,7 +35,7 @@ pub(super) fn validate(
             "await job is foreign, unavailable or denied".into(),
         ));
     }
-    let inner = VmEntry::acquire(vm, method, operation)?;
+    let inner = VmEntry::acquire(vm, method, operation, true)?;
     inner._ctx.with(|ctx| {
         let validate: Function = ctx
             .globals()

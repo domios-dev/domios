@@ -241,3 +241,31 @@ it("dispatches codeterm-gateway-state only on availability transitions", async (
   await client.localJson("GET", "/api/health");
   expect(events).toEqual([true, false, true]);
 });
+
+it("passes host-reported muxCarrier capability into the stream mux on boot and post-reload restore", async () => {
+  const { streamMuxDiagnostics } = await import("./streamMux");
+  const bootShell = {
+    location: { origin: "http://127.0.0.1:7697" },
+    __TAURI_INTERNALS__: {},
+    __CODETERM_DAEMON__: { origin: "http://127.0.0.1:7697", token: "shell-token", muxCarrier: "ws" as const },
+    sessionStorage: { getItem: () => null },
+  };
+  vi.stubGlobal("window", bootShell);
+  const { initializeDaemonTransport } = await import("./daemonBootstrap");
+  initializeDaemonTransport();
+  expect(streamMuxDiagnostics()[0]?.carrierKind).toBe("ws");
+
+  vi.resetModules();
+  (await import("./streamMux")).__resetStreamMuxesForTest();
+  const reloadShell = {
+    location: { origin: "http://127.0.0.1:7697" },
+    __TAURI_INTERNALS__: {},
+    __CODETERM_DAEMON__: { origin: "http://127.0.0.1:7697", token: "initial-token", muxCarrier: "ws" as const },
+    sessionStorage: { getItem: () => JSON.stringify({ apiOrigin: "http://127.0.0.1:7697", token: "swap-token" }) },
+  };
+  vi.stubGlobal("window", reloadShell);
+  const reloaded = await import("./daemonBootstrap");
+  const muxAfterReload = await import("./streamMux");
+  expect(reloaded.initializeDaemonTransport()!.currentToken()).toBe("swap-token");
+  expect(muxAfterReload.streamMuxDiagnostics()[0]?.carrierKind).toBe("ws");
+});

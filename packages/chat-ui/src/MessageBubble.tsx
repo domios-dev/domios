@@ -1,17 +1,22 @@
 import React, { useState, useMemo, useCallback, useContext, useEffect, useDeferredValue, useLayoutEffect } from "react";
+import { describeTurnStop, isBareTurnError, isOwnerTurnStop } from "./turnStopCopy";
+import "./turnStop.css";
 import type {
   ChatOrigin,
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { isTabMarkerPlaceholderLabel, materializeToolEvent, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
-  Network,         // mesh
   ChevronsRight,   // slash-command chip
   Settings,        // plugin_config (Configure card)
   Puzzle,          // plugin webhook fallback
   Info,
+  BookOpen,
+  CircleAlert,
+  Square,
+  StepForward,
 } from "lucide-react";
 import { ToolCallBubble } from "./ToolCallBubble";
 import { retainStreamedCommandShell, toolPresentationKey } from "./toolPresentationState";
@@ -24,14 +29,18 @@ import { ThoughtLine } from "./toolcard/ThoughtLine";
 import { ShellCommandItem } from "./ShellCommandItem";
 import { ReminderCard } from "./codeterm/ReminderCard";
 import { AutomationCard } from "./codeterm/AutomationCard";
+import { AppAreaQuestionCard } from "./codeterm/AppAreaQuestionCard";
 import { InboundReportCard, parseInboundReport } from "./codeterm/InboundReportCard";
 import { InboundMessageCard } from "./codeterm/InboundMessageCard";
 import { NeighborOriginHeader } from "./codeterm/NeighborOriginHeader";
 import { CompactMessageContent } from "./codeterm/CompactMessageContent";
 import { TaskStridesBlock } from "./TaskStridesBlock";
 import { ChatNoticeCard } from "./ChatNoticeCard";
+import { SystemInboundRow } from "./SystemInboundRow";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import { BoundedNoticeText } from "./BoundedNoticeText";
+import { ChatRowUiScopeProvider, readChatRowUiValue, writeChatRowUiValue } from "./chatRowUiState";
+import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { ProviderErrorNotice } from "./ProviderErrorNotice";
 import { MessageTimeFrame } from "./MessageTimeFrame";
 import { messageRowTime } from "./messageRowTime";
@@ -56,11 +65,15 @@ import { WatcherVerdictCard } from "./WatcherVerdictCard";
 import { hasCanonicalMentions } from "./codeterm/canonicalMentions";
 import { LinkedText, PlanRefCards, type ResolvedChatPlanRef } from "./codeterm/LinkedText";
 import { hasPlanRefs } from "./codeterm/planRefs";
+import { hasEntityMarkers } from "./codeterm/entityMarkers";
 import { parseCoordinationReport } from "./codeterm/coordinationReport";
 import { useDsSegments } from "./blocks/useDsSegments";
 import { DsRenderContext } from "./blocks/DsRenderContext";
+import { EmbedActionChip } from "./blocks/EmbedActionChip";
 import { ChatBlockMessageProvider } from "./blocks/ChatBlockHost";
 import { normalizedTimelineMarker, TimelineMarkerRow } from "./timelineMarkers";
+import { resolveTurnInterruptedMarker } from "./turnInterruptedModel";
+import { resolveModelSwitchMarker } from "./modelSwitchModel";
 import {
   hasMeaningfulToolResult,
   isRenderableMessage,
@@ -76,6 +89,8 @@ interface MessageBubbleProps {
   /** A system notice's own send state, shown in its header while the body stays collapsed. */
   noticeStatus?: React.ReactNode;
   userProgress?: React.ReactNode;
+  /** The message still waits in the tab's queue (under the Queued divider). */
+  queued?: boolean;
   item?: TimelineItem;
   isLatestFailedToolCall?: boolean;
   /** Route an interactive widget's answer back to the agent (existing send path). */
@@ -105,14 +120,15 @@ interface MessageBubbleProps {
   onJumpToShellCommand?: (message: ChatMessage) => void;
   onStopReminder?: (id: string) => void;
   /** Opens the Jobs view for a cron or blueprint delivery card. */
-  onOpenJobs?: () => void;
+  onOpenJobs?: (origin?: Extract<ChatOrigin, { kind: "automation" }>) => void;
   /** Scroll to a quoted message; a user bubble's reply block calls it with the quoted id. */
   onJumpToMessage?: (messageId: string) => void;
   /** Continue a turn that stopped at an output or turn limit. */
   onContinueTurn?: () => void;
+  /** Runs a provider error's fix command in a new terminal. */
+  onRunCommand?: (command: string) => void;
 }
 
-const TOOL_EXPANDED_BY_ID = new Map<string, boolean>();
 const ARCHIVED_SESSION_UNAVAILABLE_TEXT = "Earlier messages in this tab aren't available.";
 
 function tabOriginTitle(origin: Extract<ChatOrigin, { kind: "tab" }>, resolveTabName?: TabNameResolver): string {
@@ -131,7 +147,7 @@ function recordBubbleRender(id: string): void {
   counts[id] = (counts[id] ?? 0) + 1;
 }
 
-const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, userProgress, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn }: MessageBubbleProps) {
+const MessageBubbleContent = React.memo(function MessageBubbleContent({ message, streaming, onContentLayout, userFooter, noticeStatus, userProgress, queued, item, origin, originAvatar, onOriginClick, resolveTabName, resolvePeerName, onFocusTab, onOpenPlan, resolvePlanRef, fontScale, onRerunShellCommand, onJumpToShellCommand, onStopReminder, onOpenJobs, onJumpToMessage, onContinueTurn, onRunCommand }: MessageBubbleProps) {
   const dsScope = useContext(DsRenderContext);
   const sourceIdentity = `${dsScope.authority}:${message.sourceSessionId ?? ""}:${message.sourceMessageId ?? message.id}:${message.contextEpoch ?? 0}`;
   const source = useMemo(() => ({ authority: sourceIdentity, text: message.content }), [sourceIdentity, message.content]);
@@ -140,7 +156,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   const referenceSegments = useDsSegments(message.type === "assistant" ? renderedText : "", { id: `references:${sourceIdentity}`, trusted: dsScope.trusted && origin?.kind !== "neighbor" }, streaming ?? dsScope.streaming, dsScope.cancelled);
   useLayoutEffect(() => { onContentLayout?.(); });
   recordBubbleRender(message.id);
-  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
+  const isInboundCommunication = origin?.kind === "tab" || origin?.kind === "mesh" || origin?.kind === "pebble" || origin?.kind === "plugin" || message.inboundKind === "tab" || message.inboundKind === "report" || message.inboundKind === "mesh" || message.inboundKind === "pebble" || message.inboundKind === "plugin";
   const isCoordinationReport = message.inboundKind === "report" && parseCoordinationReport(message.content) != null;
   const isCompactStatusReport = message.inboundKind === "report" && /^(?:partial|in[ _-]?review)$/i.test(parseInboundReport(message.content).status ?? "");
   const [startedPendingCommand] = useState(() => {
@@ -149,9 +165,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   });
   const isToolOperation = item?.kind === "tool" || message.type === "tool_call" || message.type === "tool_result";
   const shouldAutoExpand = !isToolOperation && !startedPendingCommand && isInboundCommunication && !isCoordinationReport && !isCompactStatusReport;
-  const persistKey = toolPresentationKey(message, item);
+  const persistKey = `tool:${toolPresentationKey(message, item)}`;
   const [expanded, setExpanded] = useState(() => {
-    const persisted = TOOL_EXPANDED_BY_ID.get(persistKey);
+    const persisted = readChatRowUiValue<boolean>(persistKey);
     return persisted ?? shouldAutoExpand;
   });
 
@@ -171,21 +187,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }, [message.id, message.type, renderedText, fontScale, onOpenPlan, resolvePlanRef, streaming, origin?.kind, sourceIdentity, referenceSegments, dsScope.trusted, dsScope.cancelled, dsScope.streaming]);
 
   useEffect(() => {
-    const persisted = TOOL_EXPANDED_BY_ID.get(persistKey);
+    const persisted = readChatRowUiValue<boolean>(persistKey);
     if (persisted != null) {
       setExpanded(persisted);
       return;
     }
-    if (shouldAutoExpand) {
-      setExpanded(true);
-      TOOL_EXPANDED_BY_ID.set(persistKey, true);
-    } else {
-      setExpanded(false);
-    }
+    setExpanded(shouldAutoExpand);
   }, [persistKey, shouldAutoExpand]);
 
   const setExpandedPersistent = useCallback((next: boolean) => {
-    TOOL_EXPANDED_BY_ID.set(persistKey, next);
+    writeChatRowUiValue(persistKey, next);
     setExpanded(next);
   }, [persistKey]);
 
@@ -222,11 +233,45 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "user") {
+    if (message.parsePending) {
+      return (
+        <div className="ct-chat-message-row ct-chat-message-row--user mb-3 w-full min-w-0">
+          <div
+            data-testid="chat-parse-skeleton"
+            role="status"
+            aria-label="Loading message"
+            className="ct-chat-parse-skeleton rounded-lg border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2.5 opacity-70"
+          >
+            <div className="h-2.5 w-24 rounded bg-[var(--ct-muted-fg)]/20" />
+            <div className="mt-2 h-2.5 w-3/4 rounded bg-[var(--ct-muted-fg)]/15" />
+          </div>
+        </div>
+      );
+    }
     const attachments = message.attachments;
     const userText = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
     const structuredInbound = structuredInboundFromMessage(message);
     const effectiveOrigin = origin ?? structuredInbound?.origin;
     const inboundKind = structuredInbound?.kind;
+    const guideQuestion = !effectiveOrigin && !message.inboundKind && !attachments?.length
+      ? guideQuestionLabel(message.content) : null;
+
+    if (guideQuestion) {
+      return (
+        <div className="mb-3 w-full min-w-0">
+          <div className="ct-card ct-card--static mx-auto w-fit max-w-full" role="group" aria-label="Question from the Guide">
+            <div className="ct-card__head gap-2.5">
+              <span className="ct-card__icon size-[24px]!"><BookOpen size={14} aria-hidden="true" /></span>
+              <div className="min-w-0">
+                <div className="ct-card__meta">Question from the Guide</div>
+                <div className={`${userText} ${TEXT_WRAP_CLASS}`}>{guideQuestion}</div>
+              </div>
+            </div>
+          </div>
+          {userFooter}
+        </div>
+      );
+    }
 
     if (effectiveOrigin?.kind === "system" && effectiveOrigin.context === "provider-handoff") {
       const provider = message.routing?.label ?? message.fromLabel;
@@ -247,23 +292,35 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
-    if (effectiveOrigin?.kind === "system_prompt" || effectiveOrigin?.kind === "system") {
-      const prompt = effectiveOrigin.kind === "system_prompt";
-      const curatorStarted = !prompt && effectiveOrigin.context
-        ? /^curator:round_started:(\d+)$/.exec(effectiveOrigin.context) : null;
-      const reminder = prompt ? null : readableSystemReminder(message.content);
+    if (effectiveOrigin?.kind === "system_prompt") {
       return (
         <ChatNoticeCard
-          testId={prompt ? "chat-system-prompt-card" : "chat-system-event"}
-          role={prompt ? undefined : "status"}
-          tone={prompt ? "var(--ct-green)" : undefined}
+          testId="chat-system-prompt-card"
+          tone="var(--ct-green)"
           icon={<Info size={14} strokeWidth={2} aria-hidden="true" />}
-          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : prompt ? "System prompt" : systemOriginLabel(effectiveOrigin.context)}
-          subtitle={prompt ? "This is the shell system prompt." : reminder?.title}
+          title="System prompt"
+          subtitle="This is the shell system prompt."
           expanded={expanded}
           onToggle={() => setExpandedPersistent(!expanded)}
           bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
-          status={prompt ? undefined : noticeStatus}
+        >
+          <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
+        </ChatNoticeCard>
+      );
+    }
+
+    if (effectiveOrigin?.kind === "system") {
+      const curatorStarted = effectiveOrigin.context
+        ? /^curator:round_started:(\d+)$/.exec(effectiveOrigin.context) : null;
+      const reminder = readableSystemReminder(message.content);
+      return (
+        <SystemInboundRow
+          title={curatorStarted ? `Curator round ${curatorStarted[1]} started` : systemOriginLabel(effectiveOrigin.context)}
+          subtitle={reminder?.title}
+          expanded={expanded}
+          onToggle={() => setExpandedPersistent(!expanded)}
+          bodyClassName={`${userText} ${TEXT_WRAP_CLASS}`}
+          status={noticeStatus}
         >
           {reminder && reminder.sections.some((section) => section.taskStrides)
             ? reminder.sections.map((section, index) => section.taskStrides
@@ -289,7 +346,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             : reminder
               ? <CompactMessageContent text={reminder.text} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
               : <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />}
-        </ChatNoticeCard>
+        </SystemInboundRow>
       );
     }
 
@@ -298,7 +355,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       return (
         <AutomationCard
           origin={effectiveOrigin}
-          onOpen={tabSender ? onOriginClick : onOpenJobs}
+          onOpen={tabSender ? onOriginClick : onOpenJobs ? () => onOpenJobs(effectiveOrigin) : undefined}
           openLabel={tabSender ? "Open tab" : "Open job"}
         >
           <CompactMessageContent segments={message.segments} text={message.content} fontScale={fontScale} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} collapseAfter={Number.POSITIVE_INFINITY} />
@@ -323,6 +380,16 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
+    if (effectiveOrigin?.kind === "app") {
+      return (
+        <AppAreaQuestionCard
+          message={message}
+          origin={effectiveOrigin}
+          fontScale={fontScale}
+        />
+      );
+    }
+
     if (effectiveOrigin?.kind === "tab" && effectiveOrigin.report) {
       return (
         <InboundReportCard
@@ -334,6 +401,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onOpenPlan={onOpenPlan}
           resolvePlanRef={resolvePlanRef}
           fontScale={fontScale}
+          queued={queued}
         />
       );
     }
@@ -355,11 +423,29 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       );
     }
 
-    // codeterm channel (cross-tab, Telegram, plugin, Pebble, mesh) or wraps slash-commands.
+    if (effectiveOrigin?.kind === "mesh") {
+      const peerName = resolvePeerName?.(effectiveOrigin.peerId) ?? effectiveOrigin.peerId;
+      const sender = effectiveOrigin.label?.trim() || peerName;
+      return (
+        <InboundMessageCard
+          message={message}
+          sender={sender}
+          model={effectiveOrigin.model}
+          channel="mesh"
+          expanded={expanded}
+          onToggle={() => setExpandedPersistent(!expanded)}
+          onFocusTab={onOriginClick}
+          onOpenPlan={onOpenPlan}
+          resolvePlanRef={resolvePlanRef}
+          fontScale={fontScale}
+        />
+      );
+    }
+
+    // codeterm channel (Telegram, plugin, Pebble, neighbor) or wraps slash-commands.
     const originHeader = effectiveOrigin ? (() => {
       if (effectiveOrigin.kind === "neighbor") return <NeighborOriginHeader origin={effectiveOrigin} />;
       const OriginIcon =
-        effectiveOrigin.kind === "mesh"          ? Network :
         effectiveOrigin.kind === "command"       ? ChevronsRight :
         effectiveOrigin.kind === "plugin_config" ? Settings :
         effectiveOrigin.kind === "plugin"       ? Puzzle :
@@ -368,7 +454,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         effectiveOrigin.kind === "telegram"     ? `Telegram · ${effectiveOrigin.userId.slice(0, 12)}` :
         effectiveOrigin.kind === "pebble"       ? "Pebble" :
         effectiveOrigin.kind === "plugin"       ? effectiveOrigin.name || effectiveOrigin.pluginId :
-        effectiveOrigin.kind === "mesh"         ? `Mesh · ${effectiveOrigin.peerId.slice(0, 10)}` :
         effectiveOrigin.kind === "plugin_config"? `Configure · ${effectiveOrigin.name}` :
         effectiveOrigin.kind === "command" ? (
           effectiveOrigin.commands.length === 1
@@ -399,13 +484,18 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 
     const appearanceContext = !effectiveOrigin && message.content.startsWith("Make me a new look for ")
       ? /\n\n<context>\nAppearance Lab · for ([^\n]+)\nInstallation: [^\n]+\nCurrent look: [^\n]*\nSee domios docs APPEARANCE[^\n]*\n<\/context>\s*$/.exec(message.content) : null;
-    const userContent = appearanceContext ? message.content.slice(0, appearanceContext.index) : message.content;
+    const rawUserContent = appearanceContext ? message.content.slice(0, appearanceContext.index) : message.content;
+    const segmentedEmbedAction = !effectiveOrigin && message.segments ? parseEmbedActionSegments(message.segments) : null;
+    const embedAction = !effectiveOrigin && !message.segments ? parseEmbedActionMessage(rawUserContent) : null;
+    const embedActionMeta = segmentedEmbedAction?.meta ?? embedAction?.meta ?? null;
+    const userSegments = segmentedEmbedAction ? segmentedEmbedAction.segments : message.segments;
+    const userContent = embedAction ? embedAction.visibleText : rawUserContent;
     const userAttachments = message.segments ? { text: userContent, images: attachments ?? [], files: [], inline: null, reply: null } : userMessageAttachments(userContent, attachments);
     const renderUserText = (content: string) => {
       if (effectiveOrigin?.kind === "neighbor") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={false} fontScale={fontScale} />;
-      if (effectiveOrigin?.kind === "mesh" || effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
+      if (effectiveOrigin?.kind === "telegram") return <RichMarkdown text={content} sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} fontScale={fontScale} />;
       if (effectiveOrigin?.kind === "command") return <CommandBody commands={effectiveOrigin.commands} body={message.content} />;
-      const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text)
+      const renderText = (text: string) => hasPlanRefs(text) || hasCanonicalMentions(text) || hasYoutubeMarkers(text) || hasEntityMarkers(text)
         ? <LinkedText text={text} onOpenPlan={onOpenPlan} resolvePlanRef={resolvePlanRef} /> : text;
       if (message.segments) return renderUserContent(content, false, renderText);
       const userAttachments = userMessageAttachments(content, attachments);
@@ -422,7 +512,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
       </>;
     };
     const renderInlineUserText = (content: string) => {
-      if (effectiveOrigin?.kind === "neighbor" || effectiveOrigin?.kind === "mesh" || effectiveOrigin?.kind === "telegram") {
+      if (effectiveOrigin?.kind === "neighbor" || effectiveOrigin?.kind === "telegram") {
         return <RichMarkdown text={content} inlineParagraphs sourceIdentity={sourceIdentity} streaming={streaming} interactivePreviews={false} localArtifacts={effectiveOrigin.kind !== "neighbor"} fontScale={fontScale} />;
       }
       if (effectiveOrigin?.kind === "command") return renderUserText(content);
@@ -440,9 +530,10 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             onOpen={onJumpToMessage && quotedId ? () => onJumpToMessage(quotedId) : undefined}
           />
         )}
-        {userProgress ?? (message.segments
-        ? <EnvelopeContent segments={message.segments} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} onJumpToMessage={onJumpToMessage} attachmentNames={message.attachmentNames} />
+        {userProgress ?? (userSegments
+        ? <EnvelopeContent segments={userSegments} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} onJumpToMessage={onJumpToMessage} attachmentNames={message.attachmentNames} />
           : <OrderedAttachmentContent content={userContent} attachments={attachments} renderText={renderUserText} renderInlineText={renderInlineUserText} attachmentNames={message.attachmentNames} />)}
+        {embedActionMeta && <EmbedActionChip meta={embedActionMeta} />}
       </>
     );
 
@@ -456,6 +547,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
               <div data-testid="user-bubble-row" className="ct-user-bubble-row relative ml-auto w-fit max-w-full min-w-0">
                 <BoundedMessageContent
                   collapsedHeight={`${LONG_ARTIFACT_PREVIEW_MAX_HEIGHT}px`}
+                  stateKey={`user:${sourceIdentity}`}
                   role="group"
                   aria-label="User message"
                   className={`ct-user-bubble${effectiveOrigin ? " ct-user-bubble--relayed" : ""} min-w-0 ${userText} select-text cursor-text ${TEXT_WRAP_CLASS}`}
@@ -471,17 +563,24 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     );
   }
 
+  if (message.type === "assistant" && !streaming && isBareTurnError(message.content)) {
+    return <TurnStopNotice content={message.content} repeatCount={message.repeatCount} onContinueTurn={onContinueTurn} />;
+  }
+
   if (message.type === "assistant") {
     const assistantText = pickUiFontScaleValue(fontScale, ["text-xs", "text-sm", "text-base", "text-lg"]);
     return (
       <div className="ct-chat-message-row ct-chat-message-row--agent mb-3 w-full min-w-0">
         <div className="ct-chat-message-column relative w-full min-w-0">
-          <div
+          <CollapsibleMessageBody
+            streaming={Boolean(streaming)}
+            contentLength={message.content.length}
+            resetKey={sourceIdentity}
             className={`min-w-0 max-w-full ${assistantText} leading-relaxed select-text cursor-text ${TEXT_WRAP_CLASS}`}
             style={{ color: "var(--ct-fg)" }}
           >
             {renderedContent}
-          </div>
+          </CollapsibleMessageBody>
         </div>
       </div>
     );
@@ -491,48 +590,57 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.systemSubtype === "api_error") {
       const remediation = parseProviderErrorRemediation(message.toolInput);
       if (remediation) {
-        return <ProviderErrorNotice remediation={remediation} onRetry={remediation.retry ? onContinueTurn : undefined} />;
+        return <ProviderErrorNotice remediation={remediation} repeatCount={message.repeatCount} onRetry={remediation.retry ? onContinueTurn : undefined} onRunCommand={onRunCommand} />;
       }
-      return <div role="alert" aria-label="Provider API error" className="mb-2 w-full rounded-md border p-3 text-sm" style={{ color: "var(--ct-red)", borderColor: "var(--ct-red)" }}><BoundedNoticeText text={message.content} /></div>;
+      return (
+        <div role="alert" aria-label="Provider API error" data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined} className="mb-2 flex w-full items-start gap-2 rounded-md border p-3 text-sm" style={{ color: "var(--ct-red)", borderColor: "var(--ct-red)" }}>
+          <div className="min-w-0 flex-1"><BoundedNoticeText text={message.content} /></div>
+          {message.repeatCount && message.repeatCount > 1 && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>}
+        </div>
+      );
     }
     if (message.systemSubtype === "turn_stop_reason") {
-      const rawReason = message.toolInput && typeof message.toolInput === "object" && "stopReason" in message.toolInput
-        ? (message.toolInput as { stopReason?: unknown }).stopReason
+      const toolInput = message.toolInput && typeof message.toolInput === "object"
+        ? message.toolInput as { stopReason?: unknown; reason?: unknown; sentQueued?: unknown }
         : undefined;
-      const reason = typeof rawReason === "string" ? rawReason : undefined;
-      const isRefusal = reason === "refusal";
-      const label = reason === "max_tokens"
-        ? "Stopped at output limit"
-        : reason === "max_turn_requests"
-          ? "Stopped at turn limit"
-          : isRefusal
-            ? "Agent refused this request"
-            : message.content || "Stopped early";
-      const dotColor = isRefusal
-        ? "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))"
-        : "color-mix(in srgb, var(--ct-yellow, #d29922) 78%, var(--ct-muted-fg))";
-      const continuable = reason === "max_tokens" || reason === "max_turn_requests";
+      return <TurnStopNotice
+        reason={typeof toolInput?.stopReason === "string" ? toolInput.stopReason : undefined}
+        structuredReason={typeof toolInput?.reason === "string" ? toolInput.reason : undefined}
+        content={message.content}
+        repeatCount={message.repeatCount}
+        onContinueTurn={onContinueTurn}
+        sentQueued={typeof toolInput?.sentQueued === "number" ? toolInput.sentQueued : undefined}
+      />;
+    }
+    if (message.systemSubtype === "runtime_warning" || message.systemSubtype === "provider_retry") {
+      return <TurnStopNotice
+        reason={message.systemSubtype}
+        content={message.content}
+        repeatCount={message.repeatCount}
+        toneOverride="warning"
+      />;
+    }
+    if (message.systemSubtype === "recovery_stopped") {
       return (
         <div
           role="status"
-          data-testid="chat-turn-stop-reason"
-          data-stop-reason={reason ?? "unknown"}
+          data-testid="chat-recovery-stopped"
+          data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined}
           className="mb-2 flex w-full min-w-0 items-center gap-2 text-xs"
           style={{ color: "var(--ct-muted-fg)" }}
         >
           <span
             aria-hidden="true"
             className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{ background: dotColor }}
+            style={{ background: "color-mix(in srgb, var(--ct-red, #f85149) 78%, var(--ct-muted-fg))" }}
           />
-          <span className="min-w-0 truncate">{label}</span>
-          {continuable && onContinueTurn && (
-            <button
-              type="button"
-              className="ct-btn ct-btn-ghost ct-btn-compact"
-              onClick={onContinueTurn}
-            >
-              Continue
+          <span className="min-w-0 flex-1 break-words">{message.content}</span>
+          {message.repeatCount && message.repeatCount > 1 && (
+            <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+          )}
+          {onContinueTurn && (
+            <button type="button" className="ct-btn ct-btn-ghost ct-btn-compact" onClick={onContinueTurn}>
+              Retry
             </button>
           )}
         </div>
@@ -567,13 +675,46 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         </div>
       );
     }
+    const interruptedMarker = resolveTurnInterruptedMarker(message);
+    if (interruptedMarker) {
+      return (
+        <div
+          role="separator"
+          aria-label={interruptedMarker.accessibleName}
+          data-testid="chat-turn-interrupted-marker"
+          data-interrupt-reason={interruptedMarker.reason}
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] truncate text-center text-[11px]">{interruptedMarker.label}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
+    const modelSwitchMarker = resolveModelSwitchMarker(message);
+    if (modelSwitchMarker) {
+      return (
+        <div
+          role="separator"
+          aria-label={modelSwitchMarker.accessibleName}
+          data-testid="chat-model-switch-marker"
+          data-model-switch-action={modelSwitchMarker.action}
+          className="mb-3 flex w-full min-w-0 items-center gap-3"
+          style={{ color: "var(--ct-muted-fg)" }}
+        >
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+          <span className="max-w-[70%] truncate text-center text-[11px]">{modelSwitchMarker.label}</span>
+          <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />
+        </div>
+      );
+    }
     const label = message.tagName || message.systemSubtype || "system";
     const isCaveat = message.tagName === "local-command-caveat";
     const isSkillContext = message.systemSubtype === "skill_context";
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;
     const isAgentInstructions = message.systemSubtype === "agent_instructions";
     const isEnvironmentContext = message.systemSubtype === "environment_context";
-    const isTurnAborted = message.systemSubtype === "turn_aborted";
     if (isCompactSummary) {
       return (
         <LongArtifact
@@ -583,19 +724,6 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
           onToggle={() => setExpandedPersistent(!expanded)}
           markdown
         />
-      );
-    }
-    if (isTurnAborted) {
-      // chat turn. Render as the centered status chip, never the raw XML text.
-      return (
-        <div className="flex w-full min-w-0 justify-center mb-2">
-          <span
-            className="inline-flex items-center gap-1 text-[10px] px-2.5 py-0.5 rounded-full"
-            style={{ color: "var(--ct-muted-fg)", background: "var(--ct-surface)" }}
-          >
-            ⊘ Turn interrupted
-          </span>
-        </div>
       );
     }
     if (isAgentInstructions || isEnvironmentContext) {
@@ -740,7 +868,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   if (message.type === "thinking") {
     return (
       <div className="mb-1.5 w-full min-w-0">
-        <ThoughtLine text={message.content} expanded={expanded} onToggle={setExpandedPersistent} />
+        <ThoughtLine text={message.content} streaming={streaming} expanded={expanded} onToggle={setExpandedPersistent} />
       </div>
     );
   }
@@ -757,8 +885,21 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
   }
 
   if (message.type === "status") {
+    if (message.systemSubtype === "turn_stop_reason") {
+      const toolInput = message.toolInput && typeof message.toolInput === "object"
+        ? message.toolInput as { stopReason?: unknown; reason?: unknown; sentQueued?: unknown }
+        : undefined;
+      return <TurnStopNotice
+        reason={typeof toolInput?.stopReason === "string" ? toolInput.stopReason : undefined}
+        structuredReason={typeof toolInput?.reason === "string" ? toolInput.reason : undefined}
+        content={message.content}
+        repeatCount={message.repeatCount}
+        onContinueTurn={onContinueTurn}
+        sentQueued={typeof toolInput?.sentQueued === "number" ? toolInput.sentQueued : undefined}
+      />;
+    }
     return (
-      <div className="flex w-full min-w-0 justify-center mb-2">
+      <div className="flex w-full min-w-0 items-center justify-center gap-1.5 mb-2" data-repeat-count={message.repeatCount && message.repeatCount > 1 ? message.repeatCount : undefined}>
         <BoundedNoticeText
           text={message.content}
           className="max-w-full items-center text-[10px]"
@@ -768,6 +909,9 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
             background: "var(--ct-surface)",
           }}
         />
+        {message.repeatCount && message.repeatCount > 1 && (
+          <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${message.repeatCount} times`}>×{message.repeatCount}</span>
+        )}
       </div>
     );
   }
@@ -776,8 +920,14 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
 });
 
 export const MessageBubble = React.memo(function MessageBubble(props: MessageBubbleProps) {
+  const dsScope = useContext(DsRenderContext);
+  const rowKey = `${dsScope.authority}:${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}:${props.message.contextEpoch ?? 0}`;
   const time = messageRowTime(props.message, props.item, props.origin);
-  const content = <MessageBubbleContent {...props} />;
+  const content = (
+    <ChatRowUiScopeProvider rowKey={rowKey}>
+      <MessageBubbleContent {...props} />
+    </ChatRowUiScopeProvider>
+  );
   if (!isRenderableMessage(props.message)) return null;
   if (props.origin?.kind === "system" && props.origin.context === "checklist") return null;
   return (
@@ -786,3 +936,47 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
     </MessageTimeFrame>
   );
 });
+
+
+/** Why a turn stopped: a calm callout with a plain title, what to do next, Continue when it can, and the raw
+ *  runtime reason folded under Details. Shared by stop-reason rows and older plugins' bare "Error: …" prose. */
+export function TurnStopNotice({ reason, structuredReason, content, repeatCount, toneOverride, onContinueTurn, sentQueued = 0 }: {
+  reason?: string;
+  structuredReason?: string;
+  content?: string;
+  repeatCount?: number;
+  toneOverride?: "warning" | "error";
+  onContinueTurn?: () => void;
+  /** Queued messages the Stop let through to the agent: the press moved on to them rather than only stopping. */
+  sentQueued?: number;
+}) {
+  if (isOwnerTurnStop(content, reason)) {
+    // The person pressed Stop: their own action, so a quiet note on their side of the chat, not a warning.
+    return <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "owner"} data-tone="owner"
+      data-sent-queued={sentQueued || undefined} className="ct-turn-stop-owner">
+      {sentQueued > 0
+        ? <StepForward size={11} strokeWidth={2} aria-hidden="true" />
+        : <Square size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />}
+      <span>{sentQueued > 0 ? `Stopped by you, sent ${sentQueued === 1 ? "the queued message" : `${sentQueued} queued messages`}` : "Stopped by you"}</span>
+    </div>;
+  }
+  const copy = describeTurnStop(content, reason, structuredReason);
+  const count = repeatCount && repeatCount > 1 ? repeatCount : undefined;
+  const tone = toneOverride ?? (reason === "refusal" || reason === "provider_refused" || reason === "error" || reason === "failed" ? "error" : "warning");
+  return (
+    <div role="status" data-testid="chat-turn-stop-reason" data-stop-reason={reason ?? "unknown"} data-tone={tone} data-repeat-count={count} className="ct-turn-stop">
+      <span className="ct-turn-stop__mark" aria-hidden="true"><CircleAlert size={14} strokeWidth={2} /></span>
+      <div className="ct-turn-stop__body">
+        <div className="ct-turn-stop__header">
+          <div className="ct-turn-stop__title">{copy.title}</div>
+          {count && <span className="ct-turn-stop__count" data-testid="chat-turn-stop-count" aria-label={`Occurred ${count} times`}>×{count}</span>}
+        </div>
+        {copy.hint && <div className="ct-turn-stop__hint">{copy.hint}</div>}
+        {copy.detail && <details className="ct-turn-stop__details"><summary>Details</summary><code>{copy.detail}</code></details>}
+      </div>
+      {copy.continuable && onContinueTurn && (
+        <button type="button" className="ct-btn ct-btn-outline ct-btn-compact ct-turn-stop__action" onClick={onContinueTurn}>Continue</button>
+      )}
+    </div>
+  );
+}

@@ -50,6 +50,7 @@ impl std::fmt::Display for LaunchProfileRefusal {
 pub enum SpawnTargetRefusal {
     LaunchProfile(LaunchProfileRefusal),
     ExecutionSandbox { provider: String, message: String },
+    Model(Box<crate::service::spawn::InvalidModelError>),
     Other(String),
 }
 
@@ -61,6 +62,11 @@ impl SpawnTargetRefusal {
                 "type":"execution_sandbox_unsupported", "code":"execution_sandbox_unsupported",
                 "provider":provider, "message":message,
             })),
+            Self::Model(error) => {
+                let mut data = error.rpc_data();
+                data["code"] = data["type"].clone();
+                Some(data)
+            }
             Self::Other(_) => None,
         }
     }
@@ -71,6 +77,7 @@ impl std::fmt::Display for SpawnTargetRefusal {
         match self {
             Self::LaunchProfile(error) => std::fmt::Display::fmt(error, f),
             Self::ExecutionSandbox { message, .. } | Self::Other(message) => f.write_str(message),
+            Self::Model(error) => std::fmt::Display::fmt(error, f),
         }
     }
 }
@@ -111,7 +118,7 @@ impl From<SpawnTargetRefusal> for String {
     }
 }
 
-fn validate(
+pub(crate) fn validate(
     provider: &str,
     capability: Option<&AgentRuntimeCapability>,
     requested: Option<&str>,
@@ -139,12 +146,38 @@ fn validate(
     Ok(())
 }
 
+pub(crate) fn validate_registry_launch_profile(
+    registry: &crate::agent::registry::AgentRegistry,
+    provider: &str,
+    requested: Option<&str>,
+) -> Result<(), LaunchProfileRefusal> {
+    let adapter = registry.provider_arc(provider);
+    let capability = adapter.as_ref().and_then(|p| p.agent_runtime());
+    validate(provider, capability.as_ref(), requested, |id, profile| {
+        let Some(adapter) = adapter.as_ref() else {
+            return false;
+        };
+        launch_profile_install::profile_root(provider).is_ok_and(|root| {
+            matches!(
+                launch_profile_install::detect(&root, id, profile, &adapter.cli_search_dirs()),
+                InstallState::Installed | InstallState::Detected
+            )
+        })
+    })
+}
+
 impl ServiceContext {
     pub fn validate_spawn_options(
         &self,
         provider: &str,
         params: &crate::service::SpawnAgentParams,
     ) -> Result<(), SpawnTargetRefusal> {
+        crate::service::spawn::validate_agent_model(
+            &self.agent_registry,
+            provider,
+            params.model.as_deref(),
+        )
+        .map_err(|error| SpawnTargetRefusal::Model(Box::new(error)))?;
         self.validate_launch_profile(provider, params.launch_profile.as_deref())?;
         self.resolve_spawn_profile_options(provider, &mut params.clone())?;
         crate::service::execution_sandbox::preflight(
@@ -160,19 +193,7 @@ impl ServiceContext {
         provider: &str,
         requested: Option<&str>,
     ) -> Result<(), LaunchProfileRefusal> {
-        let adapter = self.agent_registry.provider_arc(provider);
-        let capability = adapter.as_ref().and_then(|p| p.agent_runtime());
-        validate(provider, capability.as_ref(), requested, |id, profile| {
-            let Some(adapter) = adapter.as_ref() else {
-                return false;
-            };
-            launch_profile_install::profile_root(provider).is_ok_and(|root| {
-                matches!(
-                    launch_profile_install::detect(&root, id, profile, &adapter.cli_search_dirs()),
-                    InstallState::Installed | InstallState::Detected
-                )
-            })
-        })
+        validate_registry_launch_profile(&self.agent_registry, provider, requested)
     }
 }
 

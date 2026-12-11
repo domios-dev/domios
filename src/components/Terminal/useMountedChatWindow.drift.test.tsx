@@ -82,9 +82,11 @@ function Harness({ list = rows }: { list?: typeof rows }) {
 const spacer = () => host.querySelector<HTMLElement>('[data-testid="spacer"]')!;
 const mountedRows = () => Array.from(host.querySelectorAll<HTMLElement>("[data-chat-window-row]"));
 
+let onRectRead: (() => void) | null = null;
 beforeEach(() => {
   scrollTop = 3000;
   writes = 0;
+  onRectRead = null;
   userScrolling.current = true;
   for (const { msg } of rows) heights.set(msg.id, 100);
   observers = [];
@@ -93,6 +95,7 @@ beforeEach(() => {
   vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => { frames.push(callback); return frames.length; });
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    onRectRead?.();
     const top = this === scroller ? 0 : contentTop(this) - scrollTop;
     const height = this === scroller ? VIEWPORT : extent(this);
     return { top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
@@ -270,5 +273,36 @@ describe("useMountedChatWindow spacer drift", () => {
     expect(mountedRows()[0]?.dataset.chatWindowRow).toBe("m0");
     expect(mountedRows()[0]?.getBoundingClientRect().top).toBe(0);
     expect(writes).toBe(0);
+  });
+
+  it("never transiently shrinks scrollHeight when mounting shorter unmeasured rows above near the bottom", async () => {
+    for (let index = 0; index < 45; index++) heights.set(`m${index}`, 40);
+    for (let index = 45; index < rows.length; index++) heights.set(`m${index}`, 120);
+    userScrolling.current = false;
+    followTailRef.current = true;
+    await act(async () => root.render(<Harness />));
+    const bottomScrollHeight = scroller!.scrollHeight;
+    scrollTop = bottomScrollHeight - VIEWPORT;
+    followTailRef.current = false;
+    await scrollTo(scrollTop);
+    writes = 0;
+
+    // Track minimum scrollHeight observed during layout reads while scrolling slowly up from near the bottom.
+    let minScrollHeight = scroller!.scrollHeight;
+    onRectRead = () => {
+      if (scroller) minScrollHeight = Math.min(minScrollHeight, extent(scroller));
+    };
+
+    userScrolling.current = true;
+    const anchor = mountedRows().find((row) => row.getBoundingClientRect().top <= 0 && row.getBoundingClientRect().bottom > 0)!;
+    const anchorId = anchor.dataset.chatWindowRow!;
+    const beforeTop = anchor.getBoundingClientRect().top;
+    // Scroll up 60px so overscan mounts shorter 40px rows above while scrollTop is still very close to the bottom.
+    await scrollTo(scrollTop - 60);
+
+    expect(minScrollHeight).toBeGreaterThanOrEqual(bottomScrollHeight);
+    expect(writes).toBe(0);
+    const retained = host.querySelector<HTMLElement>(`[data-chat-window-row="${anchorId}"]`)!;
+    expect(retained.getBoundingClientRect().top).toBe(beforeTop + 60);
   });
 });

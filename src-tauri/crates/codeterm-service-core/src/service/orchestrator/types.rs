@@ -96,6 +96,12 @@ pub struct SpawnResult {
     pub budget_notice: Option<crate::service::tab_budget::TabBudgetNotice>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ChatBackendPromptLayers {
+    pub host_system_prompt: Option<String>,
+    pub custom_prompt: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SpawnAgentParams {
     /// Host provenance is installed before launch and cannot come from wire input.
@@ -183,11 +189,15 @@ pub struct SpawnAgentParams {
     /// Team a roleless spawn attaches to (`agent spawn --team`). Requires
     /// `creator_tab_id`; membership is authorized, never assumed.
     pub team_id: Option<String>,
-    /// Calling tab that must already belong to `team_id`.
+    /// Calling tab that owns inherited Team membership or authorizes `team_id`.
     pub creator_tab_id: Option<String>,
+    #[serde(default)]
+    pub detach_from_team: bool,
     /// Authenticated control ownership carried to the spawned tab (peer identity
     /// re-stamped at the relay boundary, never trusted from the payload).
     pub ownership: Option<codeterm_types::pty::RemoteOwnership>,
+    /// Immutable remote mesh peer id inherited from a remote-origin caller or direct remote spawn.
+    pub remote_origin_peer_id: Option<String>,
     /// Provider decides flag syntax via `AgentProvider::model_launch_args`.
     pub model: Option<String>,
     pub speed: Option<String>,
@@ -204,6 +214,10 @@ pub struct SpawnAgentParams {
     pub system_prompt: Option<String>,
     #[serde(skip)]
     pub regenerable_runtime_prompt: bool,
+    #[serde(skip)]
+    pub chatbackend_prompt_layers: Option<ChatBackendPromptLayers>,
+    #[serde(default, skip)]
+    pub chatbackend_moved_task: bool,
     #[serde(default, skip)]
     pub manager_bootstrap: Option<crate::service::role_identity::ManagerBootstrapInputs>,
     pub preset: Option<String>,

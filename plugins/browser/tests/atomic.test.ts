@@ -49,7 +49,7 @@ describe("Browser agent presentation", () => {
     } finally { window.happyDOM.abort(); }
   });
 
-  it("flips the name tag at viewport edges and measures only when the name changes", async () => {
+  it("flips the name tag at viewport edges and measures only when the label changes", async () => {
     const {window,root,api} = presentation(true);
     try {
       const tag = root.querySelector(".tag")!;
@@ -65,8 +65,8 @@ describe("Browser agent presentation", () => {
         [24, 24, false, false],
       ] as const) {
         await api.present({kind:"move",name:"Opaque agent",x,y});
-        expect(tag.classList.contains("flip-x")).toBe(flipX);
-        expect(tag.classList.contains("flip-y")).toBe(flipY);
+        expect(parseFloat((tag as HTMLElement).style.left) < 0).toBe(flipX);
+        expect(parseFloat((tag as HTMLElement).style.top) < 0).toBe(flipY);
       }
       expect(measurements).toBe(1);
       api.hide();
@@ -74,6 +74,9 @@ describe("Browser agent presentation", () => {
       expect(measurements).toBe(1);
       await api.present({kind:"move",name:"Another agent",x:24,y:24});
       expect(measurements).toBe(2);
+      await api.present({kind:"click",name:"Another agent",x:24,y:24});
+      expect(tag.textContent).toBe("Another agent· clicking");
+      expect(measurements).toBe(3);
     } finally { window.happyDOM.abort(); }
   });
 
@@ -110,28 +113,21 @@ describe("Browser agent presentation", () => {
       api.hide();
       await cancelled;
       expect((root.querySelector(".cursor") as HTMLElement).hidden).toBe(true);
-      expect((root.querySelector(".field") as HTMLElement).hidden).toBe(true);
     } finally { window.happyDOM.abort(); }
   });
 
-  it("uses static reduced-motion markers, masks secrets and never edits the field", async () => {
+  it("uses static reduced-motion markers, labels typing without its text and never edits the field", async () => {
     const {window,root,api} = presentation(true);
     try {
       window.document.body.innerHTML = '<input value="original">';
       const field = window.document.querySelector("input")!;
-      const label = root.querySelector(".typing")!;
-      await api.present({kind:"typing",text:"visible"}, field);
-      expect(label.textContent).toBe("visible▏");
+      const action = root.querySelector(".tag .action")!;
+      await api.present({kind:"typing",name:"Opaque agent",text:"visible"}, field);
+      expect(action.textContent).toBe("· typing");
       expect(root.querySelectorAll('[style*="animation:"]')).toHaveLength(0);
-      await api.present({kind:"typing",text:"opaque-secret",secret:true}, field);
-      expect(label.textContent).toBe("••••  ▏");
+      await api.present({kind:"typing",name:"Opaque agent",text:"opaque-secret",secret:true}, field);
       expect(root.textContent).not.toContain("opaque-secret");
-      field.type = "password";
-      await api.present({kind:"typing",text:"password-value"}, field);
-      expect(label.textContent).toBe("••••  ▏");
-      field.type = "text";
-      await api.present({kind:"typing",text:"x".repeat(100)}, field);
-      expect(label.textContent).toBe("Typing  ▏");
+      expect(root.textContent).not.toContain("visible");
       expect(field.value).toBe("original");
       api.capture(true);
       expect((root.host as HTMLElement).style.visibility).toBe("hidden");

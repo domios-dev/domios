@@ -245,7 +245,10 @@ pub(crate) fn join_cli_words(value: Option<Vec<String>>) -> Option<String> {
 }
 
 mod report_refusal;
+mod restart_render;
+mod sleep;
 use report_refusal::handle_report_refusal;
+use restart_render::{render_restart_success, restart_response_outcome};
 
 pub(crate) fn normalize_tab_description(value: &str) -> Result<Option<String>, String> {
     let trimmed = value.trim();
@@ -693,18 +696,19 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
                     std::env::var("CODETERM_LANE_BASE").ok(),
                 )
             };
-            let (branch, sha, changed_files) = match crate::cmd::report_guard::enrich_ready_report(
-                task_scope.as_ref(),
-                status,
-                branch,
-                sha,
-                report_base,
-                changed_files,
-                acknowledge_dirty,
-            ) {
-                Ok(fields) => fields,
-                Err(refusal) => handle_report_refusal(client, json, body, refusal),
-            };
+            let (branch, sha, changed_files, resolved_base) =
+                match crate::cmd::report_guard::enrich_ready_report_with_base(
+                    task_scope.as_ref(),
+                    status,
+                    branch,
+                    sha,
+                    report_base,
+                    changed_files,
+                    acknowledge_dirty,
+                ) {
+                    Ok(fields) => fields,
+                    Err(refusal) => handle_report_refusal(client, json, body, refusal),
+                };
             if acknowledge_dirty && !canonical_writer {
                 if let Some(ref files) = changed_files {
                     if !files.is_empty() {
@@ -736,7 +740,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
             if let Some(s) = sha {
                 body["sha"] = serde_json::json!(s);
             }
-            if let Some(b) = base_for_report {
+            if let Some(b) = resolved_base.or(base_for_report) {
                 body["base"] = serde_json::json!(b);
             }
             if let Some(cf) = changed_files {
@@ -894,19 +898,10 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
         }
         AgentAction::Compact { tab } => {
             let tab_id = resolve_tab(client, tab);
-            let cmd = "/compact\n";
-            match local_http
-                .post(format!("{}/api/tabs/{}/send", base, tab_id))
-                .json(&serde_json::json!({"text": cmd}))
-                .send()
-            {
-                Ok(_) => {
-                    println!("Sent /compact to {}", tab_id);
-                }
-                Err(e) => {
-                    crate::cmd::print::fail(1, e.to_string());
-                }
-            }
+            super::agent_runtime::handle_compact(&local_http, &base, json, &tab_id);
+        }
+        AgentAction::Sleep { tab } => {
+            sleep::handle(client, tab, json);
         }
         AgentAction::Restart {
             tab,
@@ -976,6 +971,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
             provider,
             model,
             launch_profile,
+            resume_session_id,
             reasoning_effort,
             force,
         } => {
@@ -988,6 +984,7 @@ pub fn handle_agent(client: &mut SocketClient, json: bool, action: AgentAction) 
                     provider,
                     model,
                     launch_profile,
+                    resume_session_id,
                     reasoning_effort,
                     force,
                 },
@@ -1084,62 +1081,6 @@ fn render_startup_hold(value: &serde_json::Value) -> String {
         field("attempt_id"),
         field("creator_tab_id"),
         field("team_id"),
-    )
-}
-
-/// A `202` means accepted; readiness and the completed action must also be observed.
-fn restart_response_outcome(
-    status: reqwest::StatusCode,
-    val: &serde_json::Value,
-) -> Result<(), String> {
-    if status.is_success() {
-        if val.get("agent_ready").and_then(serde_json::Value::as_bool) != Some(true) {
-            return Err("restart response did not confirm agent readiness".to_string());
-        }
-        return match val
-            .get("session_action")
-            .and_then(serde_json::Value::as_str)
-        {
-            Some("resumed")
-                if val
-                    .get("session_id")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|session_id| !session_id.is_empty()) =>
-            {
-                Ok(())
-            }
-            Some("fresh_launch") => Ok(()),
-            _ => Err("restart response did not confirm the completed action".to_string()),
-        };
-    }
-    let msg = val
-        .get("error")
-        .and_then(|v| v.as_str())
-        .unwrap_or_else(|| val.as_str().unwrap_or("restart failed"));
-    Err(msg.to_string())
-}
-
-fn render_restart_success(val: &serde_json::Value, tab_id: &str) -> String {
-    let action = val
-        .get("session_action")
-        .and_then(|v| v.as_str())
-        .unwrap_or("unknown");
-    let full_access = val
-        .get("full_access")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
-    let sid = val.get("session_id").and_then(|v| v.as_str());
-    let session = match (action, sid) {
-        ("resumed", Some(s)) => format!("session_id={s}"),
-        ("fresh_launch", _) => "new session".to_string(),
-        _ => "session details unavailable".to_string(),
-    };
-    format!(
-        "Restarting Tab {}: action={}, {}, full access={}",
-        tab_id,
-        action,
-        session,
-        if full_access { "on" } else { "off" }
     )
 }
 

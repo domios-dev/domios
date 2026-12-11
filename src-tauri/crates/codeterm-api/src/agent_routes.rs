@@ -6,6 +6,7 @@ use axum::{
 };
 use codeterm_neighbors_service::NeighborsNeighborsCapabilitiesSpawn1Ext;
 use codeterm_orchestration::traits::HierarchyExt;
+use codeterm_service_core::service::spawn_failure::AgentSpawnLedger;
 use serde::Deserialize;
 
 use crate::routes::AppState;
@@ -81,6 +82,8 @@ pub struct SpawnAgentBody {
     /// service authorizes as an existing member of that Team.
     team_id: Option<String>,
     creator_tab_id: Option<String>,
+    #[serde(default)]
+    detach_from_team: bool,
     /// Authenticated control ownership injected by the origin relay-out from its
     /// local caller tab; the target relay boundary re-stamps `peer_id`/`peer_name`.
     ownership: Option<codeterm_types::pty::RemoteOwnership>,
@@ -227,7 +230,19 @@ pub async fn forget_remote_worker(
 pub async fn spawn_agent(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
-    Json(mut body): Json<SpawnAgentBody>,
+    Json(body): Json<SpawnAgentBody>,
+) -> Result<Json<serde_json::Value>, SpawnRejection> {
+    let mut spawn = AgentSpawnLedger::new(&Default::default());
+    spawn_agent_recorded(state, headers, body, &mut spawn)
+        .await
+        .map_err(|rejection| rejection.recorded(&spawn.ledger))
+}
+
+async fn spawn_agent_recorded(
+    state: AppState,
+    headers: HeaderMap,
+    mut body: SpawnAgentBody,
+    spawn: &mut AgentSpawnLedger,
 ) -> Result<Json<serde_json::Value>, SpawnRejection> {
     let remote_agent = crate::auth::remote_agent(&state, &headers)
         .map_err(|(status, message)| SpawnRejection::new(status, "forbidden", message))?;
@@ -311,20 +326,30 @@ pub async fn spawn_agent(
         },
     )?;
     let mut params = spawn_request::into_params(body, role_probe, ownership);
+    *spawn = AgentSpawnLedger::new(&params);
     state
         .svc
         .inherit_neighbor_agent_spawn(&mut params)
         .await
         .map_err(SpawnRejection::from)?;
+    let header_caller = local_actor
+        .as_ref()
+        .and_then(crate::tab_routes::caller_tab_header);
+    codeterm_service_core::service::inherit_remote_origin_agent_spawn(
+        &state.svc,
+        &mut params,
+        header_caller.as_deref(),
+    );
     codeterm_service_core::service::execution_sandbox_enforce_delegation_ceiling(
         &state.svc,
         &params,
-        local_actor
-            .as_ref()
-            .and_then(crate::tab_routes::caller_tab_header)
-            .as_deref(),
+        header_caller.as_deref(),
     )
     .map_err(|message| SpawnRejection::new(StatusCode::FORBIDDEN, "sandbox_ceiling", message))?;
+    state
+        .svc
+        .validate_agent_spawn_workspace(&params)
+        .map_err(SpawnRejection::from)?;
     let cwd_params = params.clone();
     spawn_rejection::validate_spawn_cwd(
         &state.svc,
@@ -354,6 +379,15 @@ pub async fn spawn_agent(
     let result = match state.svc.spawn_agent(params, ready_tx).await {
         Ok(result) => result,
         Err(error) => {
+            let (svc, mut recorded) = (state.svc.clone(), spawn.clone());
+            if let Ok(recorded) = tokio::task::spawn_blocking(move || {
+                recorded.spawn_failed(&svc);
+                recorded
+            })
+            .await
+            {
+                *spawn = recorded;
+            }
             spawn_rejection::validate_spawn_cwd(
                 &state.svc,
                 cwd_params.workspace_id.as_deref(),
@@ -369,12 +403,16 @@ pub async fn spawn_agent(
     };
     let launch = match ready_rx {
         Some(ready_rx) => {
-            verify_spawn_delivery(&state, &result.tab_id, ready_rx).await?;
+            let attempt = AgentSpawnLedger::bound_attempt(&state.svc, &result.tab_id);
+            verify_spawn_delivery(&state, &result.tab_id, ready_rx)
+                .await
+                .inspect_err(|_| spawn.delivery_failed(attempt))?;
             None
         }
         None => match spawn_rejection::await_spawn_launch(&state.svc, &result.tab_id).await {
             Ok(launch) => Some(launch),
             Err(error) => {
+                spawn.launch_failed(&state.svc, &result.tab_id);
                 spawn_rejection::validate_spawn_cwd(
                     &state.svc,
                     cwd_params.workspace_id.as_deref(),
@@ -796,11 +834,6 @@ pub async fn respond_prompt(
     let tab_id = crate::routes::resolve_tab_async(&state, &raw_tab_id)
         .await
         .map_err(|(s, m)| (s, m.to_string()))?;
-    let value = body
-        .get("value")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing 'value' field".to_string()))?
-        .to_string();
     let identity = body
         .get("identity")
         .map(|identity| {
@@ -808,6 +841,25 @@ pub async fn respond_prompt(
         })
         .transpose()
         .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if let Some(text) = body.get("text").and_then(|v| v.as_str()) {
+        let identity = identity.ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "A text answer requires 'identity'".to_string(),
+            )
+        })?;
+        let outcome = state
+            .svc
+            .respond_prompt_text_async(&tab_id, text, &identity)
+            .await
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        return Ok(respond_prompt_response(outcome));
+    }
+    let value = body
+        .get("value")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing 'value' field".to_string()))?
+        .to_string();
     let svc = state.svc.clone();
     let pid = tab_id.clone();
     let outcome = svc

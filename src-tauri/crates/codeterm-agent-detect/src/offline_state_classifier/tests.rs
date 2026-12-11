@@ -1,5 +1,6 @@
 use super::{extract_question_message, QuestionSubtype};
 
+mod completed_foreground;
 mod prompt_line;
 
 fn lines(rows: &[&str]) -> Vec<String> {

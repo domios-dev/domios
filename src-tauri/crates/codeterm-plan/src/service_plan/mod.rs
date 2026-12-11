@@ -117,6 +117,7 @@ pub use store_db::read_projections::team_readers::TeamExecutionRead;
 pub mod board_state;
 mod document_projection;
 mod store_index;
+pub use store_index::{RelocatedPlanSnapshot, TeamPlanRelocation};
 mod store_persist;
 mod store_queries;
 mod store_rows;
@@ -241,6 +242,17 @@ pub struct PlanStore {
     curator_schedule_reads: Mutex<Vec<String>>,
     #[cfg(test)]
     shared_git_observer: RwLock<Option<Arc<dyn Fn(&str, &[&str]) + Send + Sync>>>,
+    #[cfg(all(feature = "test-support", not(test)))]
+    drain_index_on_drop: bool,
+}
+
+#[cfg(all(feature = "test-support", not(test)))]
+impl Drop for PlanStore {
+    fn drop(&mut self) {
+        if self.drain_index_on_drop {
+            let _ = search_index::wait_for_fixture_index_idle(std::time::Duration::from_secs(5));
+        }
+    }
 }
 
 #[derive(Default)]
@@ -299,7 +311,20 @@ impl PlanStore {
         search_index::init_search_port(std::sync::Arc::new(test_support::TestSearchPort));
         let path = root.join(".domios").join("plans.db");
         test_support::seed_plan_database(&path);
-        Self::open(path).expect("open test PlanStore database")
+        let store = Self::open(path).expect("open test PlanStore database");
+        #[cfg(all(feature = "test-support", not(test)))]
+        let mut store = store;
+        #[cfg(all(feature = "test-support", not(test)))]
+        {
+            store.drain_index_on_drop = true;
+        }
+        store
+    }
+
+    /// Lets a fixture remove its data directory on Windows while store clones survive.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn release_database_files_for_test(&self) -> Result<(), PlanError> {
+        self.database.release_files()
     }
 
     /// Reads the plan index from SQL columns and the specs; no plan row is parsed.
@@ -336,6 +361,8 @@ impl PlanStore {
             curator_schedule_reads: Mutex::new(Vec::new()),
             #[cfg(test)]
             shared_git_observer: RwLock::new(None),
+            #[cfg(all(feature = "test-support", not(test)))]
+            drain_index_on_drop: false,
         };
         for spec in specs {
             let id = spec.id.clone();

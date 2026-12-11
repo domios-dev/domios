@@ -93,8 +93,16 @@ fn plan_call_cli_error(error: SocketCallError, params: &Value) -> CliError {
         SocketCallError::Rpc(rpc) => rpc.data.clone(),
         SocketCallError::Transport(_) => None,
     };
+    // Plan text paths print only the message, so the contract rides in it.
+    let mut message = render_plan_call_error(error, params);
+    if let Some(failure) = data
+        .as_ref()
+        .and_then(codeterm_types::launch_failure::render_launch_failure)
+    {
+        message = format!("{message}\n{failure}");
+    }
     CliError {
-        message: render_plan_call_error(error, params),
+        message,
         code,
         data,
     }

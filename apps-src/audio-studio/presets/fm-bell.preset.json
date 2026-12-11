@@ -1,0 +1,22 @@
+{
+  "name": "FM bell",
+  "engine": "fm",
+  "tags": ["bell", "fm", "percussive", "default"],
+  "notes": "Crystalline metallic FM bell with inharmonic 3.5 and 7.04 modulators.",
+  "params": {
+    "amp.gain": -6,
+    "amp.env": { "a": 0.002, "d": 1.4, "s": 0.0, "r": 1.2, "curve": "exp" },
+    "amp.velocity": 0.85,
+    "fm.algorithm": "2>1 3>1",
+    "op1.ratio": 1,
+    "op1.level": 1.0,
+    "op1.env": { "a": 0.002, "d": 1.4, "s": 0.0, "r": 1.2, "curve": "exp" },
+    "op2.ratio": 3.5,
+    "op2.level": 0.62,
+    "op2.env": { "a": 0.001, "d": 0.65, "s": 0.0, "r": 0.45, "curve": "exp" },
+    "op3.ratio": 7.04,
+    "op3.level": 0.28,
+    "op3.env": { "a": 0.001, "d": 0.22, "s": 0.0, "r": 0.15, "curve": "exp" },
+    "op4.level": 0
+  }
+}

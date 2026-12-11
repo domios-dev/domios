@@ -975,6 +975,8 @@ pub async fn move_tab(
             .map_err(|message| {
                 let status = if message.starts_with("Workspace not found:") {
                     StatusCode::NOT_FOUND
+                } else if message.contains("domios team move ") {
+                    StatusCode::CONFLICT
                 } else {
                     StatusCode::BAD_REQUEST
                 };
@@ -1109,7 +1111,7 @@ pub async fn rename_tab(
     Json(body): Json<RenameTabBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::tab::validate_tab_title(&body.title)
+        codeterm_service_core::service::tab::validate_manual_tab_title(&body.title)
             .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
         state
             .svc

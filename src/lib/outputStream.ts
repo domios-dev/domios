@@ -170,6 +170,8 @@ function readBoot(): string | null {
 }
 
 function saveBoot(b: string): void {
+  // Every output frame carries the boot; only a change reaches synchronous storage.
+  if (boot === b) return;
   boot = b;
   try {
     sessionStorage.setItem(BOOT_KEY, b);
@@ -1124,6 +1126,17 @@ export function pokeOutputStream(): void {
 }
 
 onResync(() => pokeOutputStream());
+
+/** Evict retained PTY output and cursor state for closed tabs that have no active sinks. */
+export function pruneOutputRetention(liveTabIds: ReadonlySet<string>): void {
+  if (!liveTabIds.size) return;
+  const keep = new Set(liveTabIds);
+  for (const activeTabId of sinks.keys()) keep.add(activeTabId);
+  retainedOutput.prune(keep);
+  for (const tabId of offsets.keys()) if (!keep.has(tabId)) offsets.delete(tabId);
+  for (const tabId of rings.keys()) if (!keep.has(tabId)) rings.delete(tabId);
+  for (const tabId of completedReplays.keys()) if (!keep.has(tabId)) completedReplays.delete(tabId);
+}
 
 /** Tear down (peer switch) — next subscription reconnects to the current host. */
 export function resetOutputStream(): void {

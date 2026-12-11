@@ -132,6 +132,7 @@ describe("remote workspace close", () => {
       crons: ["Daily check"],
       blueprints: ["Deploy B"],
       warnings: ["dirty worktree"],
+      remoteMemberCount: 0,
     });
     expect(mapped.teams[0].lanes).toEqual([
       "Release Plan: Ship API (orphan task)",
@@ -413,6 +414,53 @@ describe("remote workspace close", () => {
       expect(result).toMatchObject({ kind: "inventory_failed", detail: "authority revoked" });
       expect(mounted.hook.pending).toBeNull();
       expect(port.closeWorkspace).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => mounted.root.unmount());
+      mounted.host.remove();
+    }
+  });
+
+  it("closes an empty remote workspace immediately without opening confirmation, while non-empty waits for confirm", async () => {
+    const emptyInventory = {
+      workspaceName: "Empty B",
+      agentTitles: [],
+      crons: [],
+      blueprints: [],
+      teams: [],
+      warnings: [],
+      remoteMemberCount: 0,
+    };
+    const closeWorkspace = vi.fn(async () => {});
+    const workspaceExists = vi.fn(async () => false);
+    const readInventory = vi.fn<RemoteWorkspaceClosePort["readInventory"]>()
+      .mockResolvedValueOnce(emptyInventory)
+      .mockResolvedValueOnce({ ...emptyInventory, remoteMemberCount: 1 });
+    const port: RemoteWorkspaceClosePort = {
+      readInventory,
+      closeWorkspace,
+      workspaceExists,
+    };
+    const mounted = mount(port);
+    try {
+      await act(async () => mounted.root.render(<mounted.Harness />));
+      let immediate!: Awaited<ReturnType<typeof mounted.hook.request>>;
+      await act(async () => { immediate = await mounted.hook.request(target, () => true); });
+      expect(immediate.kind).toBe("closed_immediate");
+      if (immediate.kind === "closed_immediate") {
+        expect(immediate.outcome.kind).toBe("closed");
+      }
+      expect(mounted.hook.pending).toBeNull();
+      expect(closeWorkspace).toHaveBeenCalledTimes(1);
+      expect(closeWorkspace).toHaveBeenCalledWith("peer-b", "shared-id");
+      expect(workspaceExists).toHaveBeenCalledTimes(1);
+      expect(mounted.onClosed).toHaveBeenCalledTimes(1);
+      expect(mounted.onClosed).toHaveBeenCalledWith("peer-b", "shared-id");
+
+      let nonEmpty!: Awaited<ReturnType<typeof mounted.hook.request>>;
+      await act(async () => { nonEmpty = await mounted.hook.request(target, () => true); });
+      expect(nonEmpty.kind).toBe("ready");
+      expect(mounted.hook.pending).toMatchObject({ peerId: "peer-b", workspaceId: "shared-id", remoteMemberCount: 1 });
+      expect(closeWorkspace).toHaveBeenCalledTimes(1);
     } finally {
       await act(async () => mounted.root.unmount());
       mounted.host.remove();

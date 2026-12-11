@@ -13,7 +13,6 @@
     "domios-dev/domios/.github/workflows/release-linux-arm64.yml@refs/heads/release/next",
     "domios-dev/domios/.github/workflows/release-windows.yml@refs/heads/release/next",
     "domios-dev/domios/.github/workflows/release-windows-arm64.yml@refs/heads/release/next",
-    "domios-dev/domios/.github/workflows/release-manifest-dry-run.yml@refs/heads/release/next",
     "domios-dev/domios/.github/workflows/release-manifest-validate.yml@refs/heads/release/next",
     "domios-dev/domios/.github/workflows/frontend-release.yml@refs/heads/release/next",
     "domios-dev/domios/.github/workflows/qualification.yml@refs/heads/release/next",

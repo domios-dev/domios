@@ -14,6 +14,7 @@ pub mod bundle_hash;
 #[cfg(any(test, feature = "test-support"))]
 mod bundle_test_support;
 pub mod bundled;
+pub mod bundled_apps;
 pub mod capability;
 pub mod chatbackend_provider;
 pub mod chatpreprocessor;
@@ -39,6 +40,7 @@ pub mod permission_prompt;
 pub mod plugin_connection;
 pub mod plugin_icon;
 pub mod plugin_index;
+pub mod plugin_input;
 pub mod plugin_lifecycle;
 pub mod plugin_manager;
 pub mod prompt;
@@ -53,11 +55,14 @@ pub mod provider_version;
 pub mod remote_tasks;
 pub mod rich_to_chat;
 pub mod session_evidence;
+pub mod session_locator;
+pub mod specializations;
 pub mod structured_prompt;
 pub mod surfaces;
 pub mod system_plugins;
 pub mod tab_menu;
 pub mod tab_state;
+pub mod titlebar_tray;
 pub mod token_usage;
 pub(crate) mod toml_folder_trust;
 pub mod transcribe;
@@ -73,6 +78,7 @@ pub use graph_nodes::GraphNodeRegistry;
 pub use host_traits::{PluginHostCtx, PluginProviderRegistrar, SecretBackendRegistrar};
 pub use js_runtime::hot_reload::{set_watcher_service, CapabilityRegistries, HotReloadRegistry};
 pub use js_runtime::manifest::WebhookReceiverKind;
+pub use js_runtime::{close_plugin_execs, disabled_plugin_ids, shutdown_plugin_execs};
 pub use plugin_manager::{
     Plugin, PluginActivation, PluginCapabilities, PluginManager, PluginManifest, PluginMeta,
     PluginPermissions, PluginPrompt, PluginTier,

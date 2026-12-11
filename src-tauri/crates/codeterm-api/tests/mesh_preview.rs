@@ -106,11 +106,11 @@ impl AgentProvider for JsonlPreviewProvider {
 }
 
 fn initialize() {
-    static ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let root = tempfile::tempdir().unwrap();
-        let config = root.path().join("config");
-        let data = root.path().join("data");
+        let root = codeterm_paths::remove_at_exit(tempfile::tempdir().unwrap().keep());
+        let config = root.join("config");
+        let data = root.join("data");
         std::fs::create_dir_all(&config).unwrap();
         std::fs::create_dir_all(&data).unwrap();
         std::env::set_var("CODETERM_CONFIG_DIR", config);
@@ -241,7 +241,7 @@ async fn mesh_owner_relay_opens_jsonl_chat_page_document_image_and_canvas_while_
     let items = json!([{"id": "pic", "kind": "image", "src": canvas_img, "x": 0, "y": 0, "w": 100, "h": 100}]);
     std::fs::write(
         &canvas,
-        format!(r#"{{"format":"domios.canvas/1","title":"Mesh board","items":{items}}}"#),
+        format!(r#"{{"format":"domios.canvas/2","title":"Mesh board","items":{items}}}"#),
     )
     .unwrap();
     std::fs::write(&unreferenced, "<main>unreferenced</main>").unwrap();

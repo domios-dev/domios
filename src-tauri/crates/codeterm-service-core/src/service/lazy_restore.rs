@@ -7,6 +7,51 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 static WAKING: LazyLock<parking_lot::Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+static WAKE_CHANGED: parking_lot::Condvar = parking_lot::Condvar::new();
+const WAKE_JOIN_BOUND: std::time::Duration = std::time::Duration::from_secs(120);
+
+#[derive(Debug, PartialEq, Eq)]
+enum WakeClaim {
+    Own,
+    Join,
+    AlreadyAwake,
+}
+
+/// A request that meets an in-flight wake may only return once the tab stopped sleeping.
+fn wake_claim(in_flight: bool, frozen: bool) -> WakeClaim {
+    match (in_flight, frozen) {
+        (false, _) => WakeClaim::Own,
+        (true, true) => WakeClaim::Join,
+        (true, false) => WakeClaim::AlreadyAwake,
+    }
+}
+
+fn claim_wake(svc: &ServiceContext, id: &str) -> Result<Option<WakeRequest>, String> {
+    let mut waking = WAKING.lock();
+    loop {
+        let frozen = svc.mux.read().get_tab(id).is_some_and(|tab| tab.frozen);
+        match wake_claim(waking.contains(id), frozen) {
+            WakeClaim::Own => {
+                waking.insert(id.to_owned());
+                return Ok(Some(WakeRequest(id.to_owned())));
+            }
+            WakeClaim::AlreadyAwake => return Ok(None),
+            WakeClaim::Join => {
+                if WAKE_CHANGED
+                    .wait_for(&mut waking, WAKE_JOIN_BOUND)
+                    .timed_out()
+                {
+                    return Err(format!("Tab {id} did not finish waking in time"));
+                }
+            }
+        }
+    }
+}
+
+fn announce_wake_progress() {
+    let _waking = WAKING.lock();
+    WAKE_CHANGED.notify_all();
+}
 
 mod policy;
 #[cfg(test)]
@@ -51,6 +96,7 @@ enum WakeIntent {
 impl Drop for WakeRequest {
     fn drop(&mut self) {
         WAKING.lock().remove(&self.0);
+        WAKE_CHANGED.notify_all();
     }
 }
 
@@ -117,11 +163,82 @@ pub fn initialize(svc: &ServiceContext, active_window_hours: u64) {
     });
 }
 
+pub(crate) fn clear_recovered_removed_chatbackend_for_tab(svc: &ServiceContext, tab_id: &str) {
+    let plugin_id = {
+        let mux = svc.mux.read();
+        let Some(tab) = mux.get_tab(tab_id) else {
+            return;
+        };
+        if tab.boot_stage != Some(BootStage::SpawnFailed) {
+            return;
+        }
+        match &tab.backing {
+            TabBacking::ChatBackend { plugin_id, .. }
+                if super::tab_transport_chat::is_recoverable_chatbackend_error(
+                    tab.boot_failure_reason.as_deref(),
+                    plugin_id,
+                ) =>
+            {
+                plugin_id.clone()
+            }
+            _ => return,
+        }
+    };
+    if svc.chatbackend_registry.get(&plugin_id).is_none() {
+        return;
+    }
+    let mut mux = svc.mux.write();
+    if let Some(tab) = mux.get_tab_mut(tab_id) {
+        if tab.boot_stage == Some(BootStage::SpawnFailed)
+            && matches!(&tab.backing, TabBacking::ChatBackend { plugin_id: current, .. } if current == &plugin_id)
+            && super::tab_transport_chat::is_recoverable_chatbackend_error(
+                tab.boot_failure_reason.as_deref(),
+                &plugin_id,
+            )
+        {
+            tab.boot_stage = None;
+            tab.boot_failure_reason = None;
+        }
+    }
+}
+
+fn clear_recovered_removed_chatbackend_failures(svc: &ServiceContext) {
+    let candidates: Vec<(String, String)> = {
+        let mux = svc.mux.read();
+        mux.snapshot()
+            .tabs
+            .values()
+            .filter_map(|tab| {
+                if !tab.restored_from_snapshot || tab.boot_stage != Some(BootStage::SpawnFailed) {
+                    return None;
+                }
+                match &tab.backing {
+                    TabBacking::ChatBackend { plugin_id, .. }
+                        if super::tab_transport_chat::is_recoverable_chatbackend_error(
+                            tab.boot_failure_reason.as_deref(),
+                            plugin_id,
+                        ) =>
+                    {
+                        Some((tab.id.clone(), plugin_id.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    };
+    for (tab_id, plugin_id) in candidates {
+        if svc.chatbackend_registry.get(&plugin_id).is_some() {
+            clear_recovered_removed_chatbackend_for_tab(svc, &tab_id);
+        }
+    }
+}
+
 fn initialize_with_continuing(
     svc: &ServiceContext,
     active_window_hours: u64,
     read: impl Fn(&str) -> Result<bool, String>,
 ) {
+    clear_recovered_removed_chatbackend_failures(svc);
     let snapshot = svc.mux.read().snapshot();
     let continuing = snapshot
         .tabs
@@ -210,6 +327,27 @@ impl ServiceContext {
         self.wake_tab(tab_id, false, WakeIntent::Open)
     }
 
+    /// Wakes a sleeping tab someone is opening or addressing; a preserved failed
+    /// launch stays asleep and reports its own reason.
+    pub(super) fn wake_addressed_tab(&self, tab_id: &str) -> Result<(), String> {
+        let sleeping = |svc: &Self| {
+            let mux = svc.mux.read();
+            mux.get_tab(tab_id)
+                .filter(|tab| tab.frozen)
+                .map(|tab| tab.boot_failure_reason.clone())
+        };
+        if sleeping(self).is_none() {
+            return Ok(());
+        }
+        self.wake_tab_on_open(tab_id)?;
+        match sleeping(self) {
+            Some(reason) => Err(reason.unwrap_or_else(|| {
+                "This session could not be restored; restart the agent to recover it".into()
+            })),
+            None => Ok(()),
+        }
+    }
+
     fn wake_tab(&self, tab_id: &str, allow_failed: bool, intent: WakeIntent) -> Result<(), String> {
         wake_with_intent(
             self,
@@ -292,7 +430,12 @@ fn wake_with_intent(
         {
             return outcome;
         }
-        if intent == WakeIntent::Open
+        let retirement = super::agent_lifecycle::sleep_transition::request_wake(
+            svc.ext::<super::agent_lifecycle::RestartTracker>(),
+            &resolved,
+        );
+        if retirement.is_none()
+            && intent == WakeIntent::Open
             && !mux
                 .get_tab(&resolved)
                 .is_some_and(|tab| wake_eligible_for_intent(tab, allow_failed, intent))
@@ -302,10 +445,7 @@ fn wake_with_intent(
         if let Some(tab) = mux.get_tab_mut(&resolved) {
             tab.record_activity();
         }
-        super::agent_lifecycle::sleep_transition::request_wake(
-            svc.ext::<super::agent_lifecycle::RestartTracker>(),
-            &resolved,
-        )
+        retirement
     };
     super::agent_lifecycle::sleep_transition::wait_for_retirement(
         retirement,
@@ -327,10 +467,9 @@ fn wake_with_intent(
         }
         id
     };
-    if !WAKING.lock().insert(id.clone()) {
+    let Some(_request) = claim_wake(svc, &id)? else {
         return Ok(());
-    }
-    let _request = WakeRequest(id.clone());
+    };
     let bypass = svc
         .mux
         .read()
@@ -391,6 +530,7 @@ fn wake_with_intent(
         }
         (retry_started_agent, retained_pty_progress)
     };
+    announce_wake_progress();
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);
     let result = materialize(&id, retry_started_agent);
     if let Err(reason) = &result {

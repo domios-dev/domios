@@ -33,6 +33,18 @@ export function isFreeTextPromptOption(option: PromptOption): boolean {
   return /^(?:\(?\s*)?(?:other|custom|none of (?:the above|these)|type (?:your own|something(?: else)?)|write your own|enter (?:your own|custom|text)|free[\s-]?text|something else)/i.test(option.label.trim());
 }
 
+/** A typed answer is always fenced to the prompt the owner saw. */
+export function promptTextResponseArgs(tabId: string, text: string, prompt: PendingPrompt, kind: NotificationPromptIdentity["kind"]) {
+  return {
+    tabId, text,
+    identity: {
+      kind,
+      options: prompt.options.map((option) => ({ ...option })),
+      ...(prompt.request_id != null ? { request_id: prompt.request_id } : {}),
+    },
+  };
+}
+
 export function promptResponseArgs(tabId: string, value: string, prompt: PendingPrompt | null, kind: NotificationPromptIdentity["kind"] = "structured") {
   return {
     tabId, value,

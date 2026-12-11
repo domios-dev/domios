@@ -1,4 +1,7 @@
-use super::{AgentRestartError, RestartAttemptError, RestartMode, RestartOptions, RestartOutcome};
+use super::{
+    AgentRestartError, RestartAttemptError, RestartMode, RestartOptions, RestartOutcome,
+    RestartReturn,
+};
 use crate::prelude::*;
 use crate::service::ServiceContext;
 
@@ -19,8 +22,6 @@ impl RestartOptionsExt for ServiceContext {
         if let Some(refusal) = self.tab_write_lock(tab_id) {
             return Err(AgentRestartError::BadRequest(refusal.to_string()).into());
         }
-        self.thaw_tab_for_restart(tab_id)
-            .map_err(AgentRestartError::BadRequest)?;
         let RestartOptions {
             force,
             grace_secs,
@@ -29,7 +30,13 @@ impl RestartOptionsExt for ServiceContext {
             handoff_history,
             fresh,
             retry_refused_start,
+            return_on_admission,
         } = options;
+        let returns = if return_on_admission {
+            RestartReturn::Admission
+        } else {
+            RestartReturn::Readiness
+        };
         let (resolved, current_provider, backing) = {
             let mux = self.mux.read();
             let resolved = mux
@@ -40,6 +47,40 @@ impl RestartOptionsExt for ServiceContext {
                 .ok_or_else(|| AgentRestartError::NotFound(format!("Tab {resolved} not found")))?;
             (resolved, tab.agent_type.clone(), tab.backing.clone())
         };
+        let in_process_chatbackend = |backing: &crate::multiplexer::types::TabBacking,
+                                      provider: Option<&str>| {
+            matches!(
+                backing,
+                crate::multiplexer::types::TabBacking::ChatBackend { .. }
+            ) && !provider.is_some_and(|provider| {
+                crate::service::agent_runtime::engine::requested(self, provider)
+            })
+        };
+        if in_process_chatbackend(&backing, current_provider.as_deref())
+            && (fresh
+                || handoff_history
+                || account_restart.is_some()
+                || target_provider
+                    .as_deref()
+                    .is_some_and(|target| Some(target) != current_provider.as_deref()))
+        {
+            return Err(AgentRestartError::BadRequest(
+                "A chat backend restart reopens its own session; it cannot start fresh or change provider, account or history".into(),
+            )
+            .into());
+        }
+        self.thaw_tab_for_restart(tab_id)
+            .map_err(AgentRestartError::BadRequest)?;
+        let (current_provider, backing) = {
+            let mux = self.mux.read();
+            let tab = mux
+                .get_tab(&resolved)
+                .ok_or_else(|| AgentRestartError::NotFound(format!("Tab {resolved} not found")))?;
+            (tab.agent_type.clone(), tab.backing.clone())
+        };
+        if in_process_chatbackend(&backing, current_provider.as_deref()) {
+            return self.restart_chatbackend_session(&resolved, force);
+        }
         if let Some(account) = account_restart.as_ref() {
             if fresh || handoff_history || target_provider.is_some() {
                 return Err(AgentRestartError::BadRequest(
@@ -77,6 +118,7 @@ impl RestartOptionsExt for ServiceContext {
                 None,
                 RestartMode::Standard,
                 Some(account),
+                RestartReturn::Readiness,
             );
         }
         if let Some(source) = current_provider.as_deref() {
@@ -113,7 +155,15 @@ impl RestartOptionsExt for ServiceContext {
                 .into());
             }
             let snap = self.fresh_restart_snapshot(tab_id, force)?;
-            return self.restart_live_agent(snap, force, grace_secs, None, RestartMode::Fresh);
+            return self.restart_live_agent_with_account(
+                snap,
+                force,
+                grace_secs,
+                None,
+                RestartMode::Fresh,
+                None,
+                returns,
+            );
         }
         if handoff_history && target_provider.is_none() {
             return Err(AgentRestartError::BadRequest(
@@ -137,12 +187,14 @@ impl RestartOptionsExt for ServiceContext {
             if current_provider != target_provider {
                 let mut snap = self.snapshot_tab_for_restart(tab_id)?;
                 self.prepare_provider_change(&mut snap, target_provider, handoff_history)?;
-                return self.restart_live_agent(
+                return self.restart_live_agent_with_account(
                     snap,
                     force,
                     grace_secs,
                     None,
                     RestartMode::Standard,
+                    None,
+                    returns,
                 );
             }
         }
@@ -150,15 +202,39 @@ impl RestartOptionsExt for ServiceContext {
             return outcome;
         }
         if let Some(snap) = self.failed_launch_restart_snapshot(tab_id)? {
-            return self.restart_live_agent(snap, force, grace_secs, None, RestartMode::SkipExit);
+            return self.restart_live_agent_with_account(
+                snap,
+                force,
+                grace_secs,
+                None,
+                RestartMode::SkipExit,
+                None,
+                returns,
+            );
         }
         if let Some(snap) = self.unverified_launch_shell_snapshot(tab_id)? {
-            return self.restart_live_agent(snap, force, grace_secs, None, RestartMode::SkipExit);
+            return self.restart_live_agent_with_account(
+                snap,
+                force,
+                grace_secs,
+                None,
+                RestartMode::SkipExit,
+                None,
+                returns,
+            );
         }
         if let Some(exited_tab_id) = self.absent_restart_target(tab_id)? {
             return self.recover_exited_provider(&exited_tab_id, force, false);
         }
         let snap = self.snapshot_tab_for_restart(tab_id)?;
-        self.restart_live_agent(snap, force, grace_secs, None, RestartMode::Standard)
+        self.restart_live_agent_with_account(
+            snap,
+            force,
+            grace_secs,
+            None,
+            RestartMode::Standard,
+            None,
+            returns,
+        )
     }
 }

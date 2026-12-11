@@ -31,9 +31,22 @@ export function useComposerMentions(input: string, setInput: (next: string) => v
   const loading = active && (!compatible || result.key !== key || result.loading === true);
   const error = compatible && result.key === key && result.error === true;
   const optionId = (mention: ComposerMention) => `${listboxId}-${encodeURIComponent(mention.id)}`;
-  const latest = useRef({ key, session, registry });
-  latest.current = { key, session, registry };
-  const syncSelection = (element: HTMLTextAreaElement) => setSelection({ start: element.selectionStart, end: element.selectionEnd });
+  const activeDescendantId = mentions[highlighted] ? optionId(mentions[highlighted]) : null;
+  const latest = useRef({ key, session, registry, input, active, dismissed, onInsert });
+  latest.current = { key, session, registry, input, active, dismissed, onInsert };
+  const syncSelection = (element: HTMLTextAreaElement) => {
+    const start = element.selectionStart;
+    const end = element.selectionEnd;
+    const state = latest.current;
+    // Skip selection commits on plain typing when no mention/action query is active or triggered.
+    if (!state.active && !state.dismissed) {
+      const value = element.value;
+      const nextCandidate = activeMentionQuery(value, start, end)
+        ?? (state.onInsert ? composerActionQuery(value, start, end) : null);
+      if (!nextCandidate) return;
+    }
+    setSelection((previous) => (previous.start === start && previous.end === end ? previous : { start, end }));
+  };
   const setHighlighted = (index: number) => {
     const row = mentions[index];
     if (row) setSelected({ session, id: row.id });
@@ -87,9 +100,8 @@ export function useComposerMentions(input: string, setInput: (next: string) => v
     editor.setAttribute("aria-expanded", String(active));
     editor.setAttribute("aria-busy", String(loading));
     if (active) editor.setAttribute("aria-controls", listboxId); else editor.removeAttribute("aria-controls");
-    const row = mentions[highlighted];
-    if (row) editor.setAttribute("aria-activedescendant", optionId(row)); else editor.removeAttribute("aria-activedescendant");
-  });
+    if (activeDescendantId) editor.setAttribute("aria-activedescendant", activeDescendantId); else editor.removeAttribute("aria-activedescendant");
+  }, [textarea, active, loading, listboxId, activeDescendantId]);
   useLayoutEffect(() => {
     if (pendingCaret.current === null) return;
     const caret = pendingCaret.current;

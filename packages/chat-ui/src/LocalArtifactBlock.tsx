@@ -1,9 +1,17 @@
 import { attachmentPathName as fileName } from "@codeterm/chat-core";
 import { BoundedMessageContent } from "./BoundedMessageContent";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileText, RefreshCw, Maximize2, FolderOpen } from "lucide-react";
+import { Box, Columns2, FileText, Film, FolderOpen, Link2, Maximize2, RefreshCw, Table2 } from "lucide-react";
+import { ChatCardMenu, copyPlainText } from "./ChatCardMenu";
 import { LocalImageGallery } from "./LocalImageGallery";
 import { CanvasFileBlock } from "./blocks/CanvasFileBlock";
+import { AudioBlock } from "./blocks/AudioBlock";
+import { VideoBlock } from "./blocks/VideoBlock";
+import { Model3dBlock } from "./blocks/Model3dBlock";
+import { CompareBlock } from "./blocks/CompareBlock";
+import { MediaFullscreenLightbox } from "./blocks/mediaBlockShared";
+import { TableDocumentView } from "./blocks/TableDocumentView";
+import { isExcelExtension, isTabularExtension, parseTableDocument } from "./blocks/tableParser";
 import { FullscreenOverlay, useFullscreenViewer } from "./FullscreenOverlay";
 import { HtmlPreviewBlock } from "./HtmlPreviewBlock";
 import {
@@ -12,6 +20,7 @@ import {
   localArtifactOpeningAvailable,
   type LocalPreviewFile,
 } from "./localArtifactLoader";
+import type { ChatCardMenuItem } from "./blocks/ChatBlockHost";
 
 import { useLocalArtifactTabId } from "./LocalArtifactScope";
 import { localArtifactMemory, localArtifactMemoryKey } from "./localArtifactMemory";
@@ -52,6 +61,46 @@ interface LocalArtifactProps {
   onLoaded?: (file: LocalPreviewFile | null) => void;
 }
 
+function MediaFullscreenShell({
+  icon,
+  label,
+  meta,
+  path,
+  fullscreenRequest,
+  children,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  meta?: string;
+  path: string;
+  fullscreenRequest: number;
+  children: (fullscreen: boolean) => React.ReactNode;
+}) {
+  const tabId = useLocalArtifactTabId();
+  const [fullscreen, setFullscreen] = useState(false);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setFullscreen(false), []);
+  useEffect(() => {
+    if (fullscreenRequest) setFullscreen(true);
+  }, [fullscreenRequest]);
+  return (
+    <div ref={hostRef} className="min-w-0">
+      <MediaFullscreenLightbox
+        open={fullscreen}
+        onClose={close}
+        returnFocusRef={hostRef}
+        icon={icon}
+        label={label}
+        meta={meta}
+        path={path}
+        tabId={tabId}
+      >
+        {children(fullscreen)}
+      </MediaFullscreenLightbox>
+    </div>
+  );
+}
+
 export function LocalArtifactBlock({
   directive,
   renderMarkdown,
@@ -64,8 +113,49 @@ export function LocalArtifactBlock({
 }: LocalArtifactProps) {
   if (directive.kind === "image") return <LocalImageGallery directive={directive} fullscreenRequest={fullscreenRequest} onLoaded={onLoaded} bare={bare} renderError={renderError} onOpen={onOpen} />;
   if (directive.kind === "canvas") return <CanvasFileBlock src={directive.path} view={directive.view} fullscreenRequest={fullscreenRequest} onLoaded={onLoaded} onOpen={onOpen} />;
+  if (directive.kind === "audio") return <AudioBlock src={directive.path} label={directive.label} meta={directive.meta} bare={bare} onOpen={onOpen} />;
+  if (directive.kind === "video") {
+    if (!bare && !fullscreenRequest) {
+      return <VideoBlock src={directive.path} poster={directive.poster} label={directive.label} meta={directive.meta} onOpen={onOpen} />;
+    }
+    const label = directive.label?.trim() || fileName(directive.path);
+    return (
+      <MediaFullscreenShell icon={<Film size={14} />} label={label} meta={directive.meta} path={directive.path} fullscreenRequest={fullscreenRequest}>
+        {(fullscreen) => (
+          <VideoBlock src={directive.path} poster={directive.poster} label={directive.label} meta={directive.meta} bare={bare || fullscreen} inspector={fullscreen} onOpen={onOpen} />
+        )}
+      </MediaFullscreenShell>
+    );
+  }
+  if (directive.kind === "model3d") {
+    if (!bare && !fullscreenRequest) {
+      return <Model3dBlock src={directive.path} poster={directive.poster} clip={directive.clip} label={directive.label} meta={directive.meta} onOpen={onOpen} />;
+    }
+    const label = directive.label?.trim() || fileName(directive.path);
+    return (
+      <MediaFullscreenShell icon={<Box size={14} />} label={label} meta={directive.meta} path={directive.path} fullscreenRequest={fullscreenRequest}>
+        {(fullscreen) => (
+          <Model3dBlock src={directive.path} poster={directive.poster} clip={directive.clip} label={directive.label} meta={directive.meta} bare={bare || fullscreen} inspector={fullscreen} autoMount={fullscreen} onOpen={onOpen} />
+        )}
+      </MediaFullscreenShell>
+    );
+  }
+  if (directive.kind === "compare") {
+    const after = directive.after ?? directive.paths?.[1] ?? directive.path;
+    if (!bare && !fullscreenRequest) {
+      return <CompareBlock before={directive.path} after={after} label={directive.label} meta={directive.meta} onOpen={onOpen} />;
+    }
+    const label = directive.label?.trim() || fileName(after);
+    return (
+      <MediaFullscreenShell icon={<Columns2 size={14} />} label={label} meta={directive.meta} path={after} fullscreenRequest={fullscreenRequest}>
+        {(fullscreen) => (
+          <CompareBlock before={directive.path} after={after} label={directive.label} meta={directive.meta} bare={bare || fullscreen} inspector={fullscreen} onOpen={onOpen} />
+        )}
+      </MediaFullscreenShell>
+    );
+  }
   if (directive.kind === "page" && !/\.(md|markdown)$/i.test(directive.path)) {
-    return <HtmlPreviewBlock filePath={directive.path} renderError={renderError} fullscreenRequest={fullscreenRequest} onOpen={onOpen} />;
+    return <HtmlPreviewBlock filePath={directive.path} bare={bare} renderError={renderError} fullscreenRequest={fullscreenRequest} onOpen={onOpen} />;
   }
   return (
     <LoadedLocalArtifact directive={directive.kind === "page" ? { ...directive, kind: "document" } : directive} renderMarkdown={renderMarkdown} renderText={renderText} renderError={renderError} fullscreenRequest={fullscreenRequest} bare={bare} onLoaded={onLoaded} onOpen={onOpen} />
@@ -127,19 +217,56 @@ function LoadedLocalArtifact({
     };
   }, [reload]);
 
-  const icon = <FileText size={14} aria-hidden />;
+  const parsedTable = useMemo(
+    () => (state.status === "ready" && !renderText ? parseTableDocument(directive.path, state.file.data, state.file.media_type) : null),
+    [state, renderText, directive.path],
+  );
+  const icon = parsedTable || isTabularExtension(directive.path) ? <Table2 size={14} aria-hidden /> : <FileText size={14} aria-hidden />;
+  const errorMessage = state.status === "error"
+    ? isExcelExtension(directive.path) && /binary|utf-8|unavailable/i.test(state.error)
+      ? "Binary Excel workbook (.xlsx/.xls) preview is unavailable here. Reveal the file in your file manager or export as .csv/.tsv to inspect as an interactive table."
+      : state.error
+    : "";
 
   const content = useMemo(() => <>
     {state.status === "loading" && <p>Loading…</p>}
-    {state.status === "error" && (renderError ? renderError(state.error) : <p role="alert">{state.error}</p>)}
-    {state.status === "ready" && (state.file.media_type === "text/markdown" ? renderMarkdown(state.file.data)
-        : renderText ? renderText(state.file.data) : <DocumentText path={directive.path} text={state.file.data} />)}
-  </>, [state, renderError, renderMarkdown, renderText, directive.path]);
+    {state.status === "error" && (renderError ? renderError(errorMessage) : <p role="alert">{errorMessage}</p>)}
+    {state.status === "ready" && (
+      parsedTable
+        ? <TableDocumentView table={parsedTable} rawText={state.file.data} bare={bare} renderRaw={(raw) => <DocumentText path={directive.path} text={raw} />} />
+        : state.file.media_type === "text/markdown"
+          ? renderMarkdown(state.file.data)
+          : renderText
+            ? renderText(state.file.data)
+            : <DocumentText path={directive.path} text={state.file.data} />
+    )}
+  </>, [state, errorMessage, parsedTable, bare, renderError, renderMarkdown, renderText, directive.path]);
   const reveal = () => void openLocalArtifact(directive.path).catch((error: unknown) => setState({ status: "error", file: null, error: String(error) }));
+  const docMenuItems: ChatCardMenuItem[] = [
+    {
+      label: "Reveal in file manager",
+      ariaLabel: `Reveal ${name}`,
+      icon: <FolderOpen size={14} aria-hidden />,
+      disabled: !canReveal,
+      title: canReveal ? "Reveal in file manager" : "Revealing files is available only in the desktop app",
+      onSelect: reveal,
+    },
+    {
+      label: "Refresh",
+      ariaLabel: `Reload ${name}`,
+      icon: <RefreshCw size={14} aria-hidden />,
+      onSelect: () => void reload(),
+    },
+    {
+      label: "Copy path",
+      icon: <Link2 size={14} aria-hidden />,
+      onSelect: () => copyPlainText(directive.path),
+    },
+  ];
   return (
     <section ref={sectionRef}
       data-testid={`chat-ds-${directive.kind}`}
-      className={bare ? "" : "my-2 overflow-hidden rounded-lg border"}
+      className={bare ? "" : "ct-doc-card my-2 overflow-hidden rounded-lg border"}
       style={bare ? undefined : { borderColor: "var(--ct-border)", background: "var(--ct-surface)" }}
       aria-label={`${directive.kind} preview: ${name}`}
     >
@@ -150,24 +277,17 @@ function LoadedLocalArtifact({
         {icon}
         <span className="font-medium" style={{ color: "var(--ct-fg)" }}>{name}</span>
         <span className="min-w-0 flex-1 truncate opacity-60" title={directive.path}>{directive.path}</span>
-        <button type="button" hidden={Boolean(outerFullscreen)} onClick={() => { setFullscreen(true); onOpen?.(); }} aria-label={`Fullscreen ${name}`} title="Fullscreen"><Maximize2 size={13} aria-hidden /></button>
-        <button type="button" onClick={reveal} disabled={!canReveal} aria-label={`Reveal ${name}`} title={canReveal ? "Reveal in file manager" : "Revealing files is available only in the desktop app"}><FolderOpen size={13} aria-hidden /></button>
-        <button
-          type="button"
-          onClick={() => void reload()}
-          className="rounded p-1 hover:brightness-125"
-          aria-label={`Reload ${name}`}
-          title="Reload"
-        >
-          <RefreshCw size={13} aria-hidden />
-        </button>
+        <button type="button" className="ct-media-icon-btn" hidden={Boolean(outerFullscreen)} style={{ display: outerFullscreen ? "none" : undefined }} onClick={() => { setFullscreen(true); onOpen?.(); }} aria-label={`Fullscreen ${name}`} title="Fullscreen"><Maximize2 size={13} aria-hidden /></button>
+        <ChatCardMenu label={`Actions for ${name}`} items={docMenuItems} fallback />
       </div>}
       <FullscreenOverlay panelRef={fullscreenRef} open={fullscreen} label={`Fullscreen ${name}`} onClose={close} returnFocusRef={sectionRef}
-        header={fullscreen && <header className="flex items-center gap-2 p-2 text-sm"><span className="min-w-0 flex-1 break-words" title={directive.path}>{directive.path}</span>
-          <button type="button" onClick={reveal} disabled={!canReveal} aria-label={`Reveal ${name}`}><FolderOpen size={15} /></button>
+        header={fullscreen && <header className="ct-doc-card flex items-center gap-2 px-2 py-1 text-sm">
+          <span className="shrink-0 opacity-75">{icon}</span>
+          <span className="min-w-0 flex-1 truncate font-medium" title={directive.path}>{name}</span>
+          <ChatCardMenu label={`Actions for ${name}`} items={docMenuItems} fallback />
         </header>}>
-        <div className={fullscreen ? "min-h-0 flex-1 overflow-auto p-4 text-sm" : "text-sm"}>
-          <BoundedMessageContent unbounded={bare} collapsedHeight={fullscreen ? "none" : "720px"} className={bare || fullscreen ? "" : "px-3 py-2 text-sm"}>{content}</BoundedMessageContent>
+        <div className={fullscreen ? "flex min-h-0 flex-1 flex-col overflow-auto p-4 text-sm" : "text-sm"}>
+          <BoundedMessageContent unbounded={bare || Boolean(parsedTable)} collapsedHeight={fullscreen ? "none" : "720px"} className={bare || fullscreen || Boolean(parsedTable) ? "" : "px-3 py-2 text-sm"}>{content}</BoundedMessageContent>
         </div>
       </FullscreenOverlay>
     </section>

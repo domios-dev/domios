@@ -16,11 +16,25 @@ pub fn retained_group_start(counts: &[usize], limit: usize) -> usize {
 }
 
 pub fn retain_tail(rows: &[RichMessage], read_start: u64) -> (u64, Vec<ChatMsg>) {
-    let mut groups: Vec<(u64, Vec<ChatMsg>)> = Vec::new();
+    let mut groups: Vec<(Option<u64>, Vec<ChatMsg>)> = Vec::new();
+    let mut last_anchor: Option<u64> = None;
     for (ordinal, row) in rows.iter().enumerate() {
-        let start = row.record_start.unwrap_or(read_start);
-        if groups.last().is_none_or(|group| group.0 != start) {
-            groups.push((start, vec![]));
+        let anchor = match row.record_start {
+            Some(offset) => {
+                let monotonic = last_anchor.map_or(offset, |prev| prev.max(offset));
+                last_anchor = Some(monotonic);
+                Some(monotonic)
+            }
+            // Anchorless rows inherit the previous row's anchor so they never split
+            // into a trailing `read_start` group that regresses `start_offset`.
+            None => last_anchor,
+        };
+        match groups.last_mut() {
+            Some(last) if last.0 == anchor => {}
+            Some(last) if last.0.is_none() && anchor.is_some_and(|offset| offset <= read_start) => {
+                last.0 = anchor;
+            }
+            _ => groups.push((anchor, vec![])),
         }
         groups
             .last_mut()
@@ -33,7 +47,18 @@ pub fn retain_tail(rows: &[RichMessage], read_start: u64) -> (u64, Vec<ChatMsg>)
     }
     let counts: Vec<usize> = groups.iter().map(|group| group.1.len()).collect();
     let first = retained_group_start(&counts, SNAPSHOT_ROW_LIMIT);
-    let start = groups.get(first).map_or(read_start, |group| group.0);
+    let start = if first == 0 {
+        groups
+            .first()
+            .and_then(|group| group.0)
+            .unwrap_or(read_start)
+    } else {
+        groups
+            .iter()
+            .skip(first)
+            .find_map(|group| group.0)
+            .unwrap_or(read_start)
+    };
     (
         start,
         groups
@@ -83,5 +108,38 @@ mod tests {
         let (start, retained) = retain_tail(&rich, 0);
         assert_eq!(start, 0);
         assert_eq!(retained.len(), 150);
+    }
+
+    #[test]
+    fn anchorless_rows_inherit_previous_anchor_and_never_regress_start_offset() {
+        let mut trailing_anchorless = rows(100, 1);
+        trailing_anchorless.extend(rows(200, 150));
+        trailing_anchorless.push(RichMessage {
+            role: "assistant".into(),
+            record_start: None,
+            blocks: vec![crate::agent::chat_types::MessageBlock {
+                kind: "text".into(),
+                data: serde_json::json!({"text":"anchorless-tail"}),
+            }],
+            ..Default::default()
+        });
+        let (start, retained) = retain_tail(&trailing_anchorless, 100);
+        assert_eq!(start, 200);
+        assert_eq!(retained.len(), 151);
+
+        let all_anchorless: Vec<_> = (0..200)
+            .map(|_| RichMessage {
+                role: "assistant".into(),
+                record_start: None,
+                blocks: vec![crate::agent::chat_types::MessageBlock {
+                    kind: "text".into(),
+                    data: serde_json::json!({"text":"no-anchor"}),
+                }],
+                ..Default::default()
+            })
+            .collect();
+        let (start, retained) = retain_tail(&all_anchorless, 100);
+        assert_eq!(start, 100);
+        assert_eq!(retained.len(), 200);
     }
 }

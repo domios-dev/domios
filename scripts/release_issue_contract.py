@@ -48,6 +48,20 @@ PUBLIC_ISSUE_URL = re.compile(
     r"https?://(?:www\.)?github\.com/rollacode/codeterm-releases/issues/[0-9]+\b",
     re.IGNORECASE,
 )
+# Public release text is written in English; Cyrillic there means the owner's chat was quoted.
+CYRILLIC = re.compile("[Ѐ-ӿԀ-ԯ]")
+CYRILLIC_REFUSAL = (
+    "Cyrillic text in public release text; the owner's chat is never quoted in a PR, "
+    "release or issue text: paraphrase it in English"
+)
+
+
+def public_text_errors(text: str) -> list[str]:
+    return [
+        f"line {line_number}: {CYRILLIC_REFUSAL}"
+        for line_number, line in enumerate(text.splitlines(), 1)
+        if CYRILLIC.search(line)
+    ]
 
 
 class ContractError(ValueError):
@@ -59,11 +73,13 @@ def parse_metadata(
     *,
     reject_incidental_references: bool = True,
     allow_repository_closes: bool = False,
+    public_text: bool = False,
 ) -> tuple[list[str], list[str]]:
     public_references: list[str] = []
     repository_references: list[str] = []
-    seen: set[str] = set()
-    errors: list[str] = []
+    # A generated `Closes #N` restates a declared issue; only the same form twice is a duplicate.
+    seen: dict[str, set[str]] = {}
+    errors: list[str] = public_text_errors(body) if public_text else []
     for line_number, line in enumerate(body.splitlines(), 1):
         public_match = PUBLIC_REFERENCE.search(line)
         repository_match = REPOSITORY_REFERENCE.search(line)
@@ -72,12 +88,14 @@ def parse_metadata(
         if declaration:
             repository = PUBLIC_REPOSITORY if public_match else SOURCE_REPOSITORY
             reference = f"{repository}#{declaration.group(1)}"
-            if reference in seen:
+            form = "closes" if repository_close else "declaration"
+            forms = seen.setdefault(reference, set())
+            if form in forms:
                 errors.append(f"line {line_number}: duplicate {reference}")
-            else:
-                seen.add(reference)
+            elif not forms:
                 target = public_references if public_match else repository_references
                 target.append(reference)
+            forms.add(form)
         # Text around a declaration is still prose, held to the same rules.
         remainder = f"{line[: declaration.start()]} {line[declaration.end():]}" if declaration else line
         # A backticked span quotes the syntax rather than using it. Without this a
@@ -106,14 +124,21 @@ def parse_metadata(
 
 
 def parse_body(body: str, *, reject_incidental_references: bool = True) -> list[str]:
-    return parse_metadata(body, reject_incidental_references=reject_incidental_references)[0]
+    return parse_metadata(
+        body, reject_incidental_references=reject_incidental_references, public_text=True
+    )[0]
 
 
 def repository_closes(body: str) -> list[str]:
     return [
         f"Closes #{reference.rsplit('#', 1)[1]}"
-        for reference in parse_metadata(body)[1]
+        for reference in parse_metadata(body, public_text=True)[1]
     ]
+
+
+def check_public_text(body: str) -> tuple[list[str], list[str]]:
+    """The final release PR body as the pipeline will publish it, closing lines included."""
+    return parse_metadata(body, allow_repository_closes=True, public_text=True)
 
 
 def _reference_numbers(references: list[str]) -> set[int]:
@@ -260,13 +285,11 @@ def plan_close(resolved: dict, states: dict, version: str) -> list[dict]:
             continue
         number = int(reference.rsplit("#", 1)[1])
         for source in issue["sources"]:
-            actions.append(
-                {
-                    "number": number,
-                    "reference": reference,
-                    "comment": f"Released in v{version}\n\n{source['url']}",
-                }
-            )
+            comment = f"Released in v{version}\n\n{source['url']}"
+            errors = public_text_errors(comment)
+            if errors:
+                raise ContractError(f"comment for {reference}: " + "; ".join(errors))
+            actions.append({"number": number, "reference": reference, "comment": comment})
             break
     return actions
 
@@ -392,6 +415,8 @@ def main() -> int:
     parse_parser.add_argument("--body-file", required=True)
     closes_parser = subparsers.add_parser("repository-closes")
     closes_parser.add_argument("--body-file", required=True)
+    public_text_parser = subparsers.add_parser("public-text")
+    public_text_parser.add_argument("--body-file", required=True)
     resolve_parser = subparsers.add_parser("resolve")
     resolve_parser.add_argument("--commits-file", required=True)
     resolve_parser.add_argument("--prs-file", required=True)
@@ -417,6 +442,9 @@ def main() -> int:
         if args.command == "parse":
             for reference in parse_body(Path(args.body_file).read_text(encoding="utf-8")):
                 print(reference)
+        elif args.command == "public-text":
+            public, repository = check_public_text(Path(args.body_file).read_text(encoding="utf-8"))
+            print(json.dumps({"public_issues": public, "repository_issues": repository}))
         elif args.command == "repository-closes":
             for line in repository_closes(Path(args.body_file).read_text(encoding="utf-8")):
                 print(line)

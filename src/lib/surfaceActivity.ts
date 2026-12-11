@@ -102,6 +102,21 @@ export function recordSurfaceActivity(payload: unknown): void {
   surfaceActivityStore.record(payload);
 }
 
+/** An agent's call into a workspace app; the daemon sends `{ app_id, verb, actor? }`. */
+export const APP_ACTIVITY_EVENT = "app-activity";
+
+/** Apps share the surface store under their own key, so one pulse model drives every chip. */
+export function appActivityKey(appId: string): string {
+  return `app:${appId}`;
+}
+
+export function recordAppActivity(payload: unknown, store: SurfaceActivityStore = surfaceActivityStore): void {
+  if (typeof payload !== "object" || payload === null) return;
+  const { app_id, verb, actor } = payload as Record<string, unknown>;
+  if (typeof app_id !== "string" || !app_id) return;
+  store.record({ tab_id: appActivityKey(app_id), verb, actor });
+}
+
 /** The pass in flight for a surface tab, or null once it has landed. */
 export function useSurfacePulse(surfaceTabId: string | null | undefined, store: SurfaceActivityStore = surfaceActivityStore): SurfacePulse | null {
   const read = useCallback(() => (surfaceTabId ? store.pulse(surfaceTabId) : null), [store, surfaceTabId]);

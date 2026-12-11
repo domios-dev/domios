@@ -169,7 +169,7 @@ describe("remote tab transport adapter", () => {
       "get_tab_output", "get_tab_history_raw", "write_pty_string", "interrupt_agent",
       "resize_pty", "read_pty", "claim_resize_owner", "chat_start", "chat_stop",
       "chat_backfill", "chat_send_text", "chat_send_status", "shell_command_snapshot",
-      "delayed_send_list", "delayed_send_create", "mux_respond_prompt", "restart_agent_tab", "switch_agent_provider", "provider_switch_status", "read_provider_history",
+      "delayed_send_list", "delayed_send_create", "mux_respond_prompt", "restart_agent_tab", "sleep_tab", "switch_agent_provider", "provider_switch_status", "provider_switch_sessions", "read_provider_history",
       "switch_agent_model",
     ];
 
@@ -189,6 +189,10 @@ describe("remote tab transport adapter", () => {
     expect(modelSwitch?.body).toEqual({ model: "opaque-model-5d", reasoning_effort: "high", runtime_mode: "auto", service_tier: {id:null} });
     const fallbackSwitch = remoteTransportCall("switch_agent_model", { tabId: composite, model: "opaque-model-5d", restartResume: true });
     expect(fallbackSwitch?.body).toEqual({ model: "opaque-model-5d", reasoning_effort: undefined, runtime_mode: undefined, restart_resume: true });
+    const sessions = remoteTransportCall("provider_switch_sessions", { tabId: composite, providerId: "target" });
+    expect(sessions?.suffix).toBe("/agent/switch-provider/sessions?provider=target");
+    const providerSwitch = remoteTransportCall("switch_agent_provider", { tabId: composite, providerId: "target", resumeSessionId: "old-session" });
+    expect(providerSwitch?.body).toMatchObject({ provider: "target", resume_session_id: "old-session" });
 
     // INBOUND: parse is the exact inverse, so a raw peer tab id remaps only to its composite owner.
     const identity = parseCompositeTabId(composite);

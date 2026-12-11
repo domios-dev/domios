@@ -841,3 +841,33 @@ fn turn_scoped_requests_native_quickjs_declaration_parity() {
         vec!["submitTurn"]
     );
 }
+
+#[test]
+fn store_environment_native_quickjs_declaration_parity() {
+    let store_env = json!([
+        {"variable":"XDG_DATA_HOME","defaultPath":"~/.local/share","subdir":"fixture","kind":"directory","required":true},
+        {"variable":"FIXTURE_DB","kind":"file"}
+    ]);
+    let mut raw = json!({"id":"store-fixture","version":"1.0.0","hostIoJobs":true,"displayName":"Store fixture",
+        "capabilities":{"agentProvider":true,"chatBackend":{"spawnable":true,"sessionConfig":true,"agentTasks":true},
+            "agentRuntime":{"runtime":"stdio-jsonrpc","command":{"binary":"fixture-engine","args":[]},
+                "storeEnvironment":store_env,"requestMethods":{"initialize":["initialize"]},"notificationMethods":[]}},
+        "permissions":{"subprocess":{"allow":["fixture-engine"]}}});
+    let native_cap: AgentRuntimeCapability =
+        serde_json::from_value(raw["capabilities"]["agentRuntime"].clone()).unwrap();
+    let native = native::NativeRuntime(native_cap);
+    let manifest = PluginManifest::from_json_str(&raw.to_string()).unwrap();
+    manifest.validate_agent_runtime().unwrap();
+    let js = JsProvider::new(
+        manifest,
+        Arc::new(PluginVm::from_source("store-fixture", "module.exports={}".into()).unwrap()),
+    );
+    assert_eq!(native.agent_runtime(), js.agent_runtime());
+    assert_eq!(
+        js.agent_runtime().unwrap().store_environment,
+        serde_json::from_value::<Vec<RuntimeStoreEnvironmentEntry>>(store_env).unwrap()
+    );
+    raw["capabilities"]["agentRuntime"]["storeEnvironment"] =
+        json!([{"variable":"CODETERM_API_TOKEN"}]);
+    assert!(PluginManifest::from_json_str(&raw.to_string()).is_err());
+}

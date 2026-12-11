@@ -984,3 +984,14 @@ fn prompt_answer_capability_native_js_parity() {
     assert!(!js.supports_structured_prompts());
     assert!(load_js("codex").supports_prompt_answers());
 }
+
+#[test]
+fn skill_mirror_dir_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let expected = native.skill_mirror_dir();
+    assert!(expected.is_some());
+    assert_eq!(js.skill_mirror_dir(), expected);
+}

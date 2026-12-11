@@ -128,7 +128,6 @@ impl ServiceContext {
         self.output_stream_pty_changed(pty_id);
         let tab_id = self.mux.read().tab_id_for_pty(pty_id);
         if let Some(ref pid) = tab_id {
-            self.neighbors().observe_neighbor_pty_handling(pid, now);
             if now == TabStatus::Idle {
                 self.apply_staged_model_switch_on_idle(pid);
             }
@@ -154,6 +153,7 @@ impl ServiceContext {
     }
 
     pub fn mark_agent_turn_started(&self, tab_id: &str) -> bool {
+        self.clear_prompt_suggestion(tab_id);
         self.staged_model_turn_started(tab_id);
         self.mark_agent_turn_status(tab_id, TabStatus::Working)
     }

@@ -221,6 +221,9 @@ pub fn build_service_context(
     );
     extensions.insert::<crate::glance::GlanceRegistryHandle>(glance_registry.clone());
     extensions.insert::<crate::bubble::BubbleRegistryHandle>(bubble_registry.clone());
+    extensions.insert::<codeterm_plugin::titlebar_tray::TitlebarTrayRegistryHandle>(
+        cap_registries.titlebar_tray.clone(),
+    );
     extensions.insert::<crate::repowatch::RepoWatchRegistryHandle>(repo_watch);
     extensions.insert::<crate::view_host::ViewRegistryHandle>(view_registry.clone());
     extensions.insert::<Arc<crate::service::tab_transport_chat::TabReopenGuards>>(Arc::new(
@@ -249,6 +252,15 @@ pub fn build_service_context(
     extensions
         .insert::<codeterm_plugin::tab_menu::TabMenuRegistryHandle>(tab_menu_registry.clone());
     extensions.insert::<codeterm_plugin::surfaces::SurfaceRegistryHandle>(surface_registry);
+    extensions.insert::<codeterm_plugin::bundled_apps::BundledAppRegistryHandle>(
+        cap_registries.bundled_apps.clone(),
+    );
+    extensions.insert::<codeterm_plugin::specializations::SpecializationRegistryHandle>(
+        cap_registries.specializations.clone(),
+    );
+    extensions.insert::<codeterm_plugin::plugin_input::PluginInputRegistryHandle>(
+        cap_registries.plugin_input.clone(),
+    );
     extensions.insert::<Arc<crate::service::surface::SurfaceRuntimeRegistry>>(
         crate::service::surface::builtin_runtimes(),
     );

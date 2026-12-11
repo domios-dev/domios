@@ -4,6 +4,8 @@ With Storage available, every tab open at shutdown returns. The append-only jour
 
 ## Utility shell deadlines
 
+Use an agent's quick command tool only for short synchronous checks (a few seconds). For long-running commands, dev servers, builds, watchers, and heavy test suites, prefer a Domios utility tab (`domios tab new --purpose build|qa|dev --description "..."`, adding `--team <team-id>` in a Team) over a harness's internal background shell so live output stays visible, stops and restarts cleanly via `domios tab restart`, and nothing is orphaned on turn end. Workspace Apps with their own backend should use Managed App Backends (`--backend-cmd`), not a stray utility shell tab. `--purpose build|dev|qa|deploy|logs|db|shell` labels the shell in the sidebar (default `shell`) and survives `tab restart` and desk restore. Running/idle and last exit come only from shell command marks; no evidence stays unknown.
+
 Test/QA/build shells need per-command bounds (`60m` recommended; positive `s`, `m` or `h`, maximum 365 days); dev servers take none. Only the creating agent controls deadlines; mesh requests are refused.
 
 ```bash
@@ -171,4 +173,4 @@ Working tabs continue. Success: idle tabs (General included) `agent restart` as 
 
 Summary counts restarted/pending/failed restarts and updates in place as pending tabs finish. Supporter journals update runs, safe prompt answers and individual restart outcomes.
 
-<!-- revision: 68 -->
+<!-- revision: 70 -->

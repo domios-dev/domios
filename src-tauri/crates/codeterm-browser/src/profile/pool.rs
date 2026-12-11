@@ -76,12 +76,16 @@ fn slots() -> &'static Mutex<HashMap<PathBuf, Weak<Slot>>> {
     SLOTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn slot_for(dir: &PathBuf) -> Arc<Slot> {
-    let key = if crate::sweep::paths_case_insensitive() {
+fn slot_key(dir: &PathBuf) -> PathBuf {
+    if crate::sweep::paths_case_insensitive() {
         PathBuf::from(dir.to_string_lossy().to_ascii_lowercase())
     } else {
         dir.clone()
-    };
+    }
+}
+
+fn slot_for(dir: &PathBuf) -> Arc<Slot> {
+    let key = slot_key(dir);
     let mut slots = slots().lock();
     slots.retain(|_, slot| slot.strong_count() > 0);
     if let Some(slot) = slots.get(&key).and_then(Weak::upgrade) {
@@ -98,6 +102,56 @@ pub struct ProfileLease {
     pub(crate) browser: Arc<SharedBrowser>,
     pub(crate) target_id: Option<String>,
     pub(crate) session_id: Option<String>,
+}
+
+pub async fn create_named_profile(layout: &super::ProfileLayout, name: &str) -> Result<(), String> {
+    let name = super::validate_named_profile(name)?;
+    let dir = layout.dir_for(&ProfileKind::Named { name: name.into() });
+    let slot = slot_for(&dir);
+    let _guard = slot.lock().await;
+    tokio::fs::create_dir_all(layout.profiles_dir())
+        .await
+        .map_err(|error| error.to_string())?;
+    tokio::fs::create_dir(dir)
+        .await
+        .map_err(|error| format!("could not create profile {name}: {error}"))
+}
+
+pub async fn rename_named_profile(
+    layout: &super::ProfileLayout,
+    name: &str,
+    next_name: &str,
+) -> Result<(), String> {
+    let name = layout.resolve_named(name)?;
+    let next_name = super::validate_named_profile(next_name)?;
+    if name.eq_ignore_ascii_case(next_name) {
+        return Err("choose a different profile name".into());
+    }
+    let old = layout.dir_for(&ProfileKind::Named { name: name.clone() });
+    let new = layout.dir_for(&ProfileKind::Named {
+        name: next_name.into(),
+    });
+    let (first, second) = if slot_key(&old) < slot_key(&new) {
+        (&old, &new)
+    } else {
+        (&new, &old)
+    };
+    let first_slot = slot_for(first);
+    let second_slot = slot_for(second);
+    let first_guard = first_slot.lock().await;
+    let second_guard = second_slot.lock().await;
+    if first_guard.handle().is_some() || second_guard.handle().is_some() {
+        return Err("the profile is in use; close every browser using it first".into());
+    }
+    layout.require_named(&name)?;
+    match tokio::fs::symlink_metadata(&new).await {
+        Ok(_) => return Err(format!("profile {next_name} already exists")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    tokio::fs::rename(old, new)
+        .await
+        .map_err(|error| format!("could not rename profile {name}: {error}"))
 }
 
 pub async fn delete_named_profile(layout: &super::ProfileLayout, name: &str) -> Result<(), String> {

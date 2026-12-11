@@ -38,12 +38,14 @@ pub async fn cron_list(
     _headers: HeaderMap,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let ws_id = query.get("workspace_id").map(|s| s.as_str());
-    let jobs = state
-        .svc
-        .cron_list(&state.cron, ws_id)
-        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
-    Ok(Json(serde_json::to_value(jobs).unwrap()))
+    let ws_id = query.get("workspace_id").cloned();
+    let jobs = off_runtime(&state, move |svc, cron, _| {
+        svc.cron_list_json(cron, ws_id.as_deref())
+    })
+    .await
+    .map_err(worker_failed_text)?
+    .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
+    Ok(Json(jobs))
 }
 
 pub async fn cron_get(

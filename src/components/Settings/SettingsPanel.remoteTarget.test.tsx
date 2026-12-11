@@ -487,8 +487,8 @@ describe("Settings remote target routing", () => {
     await act(async () => reads[0].resolve(stale));
     await flush();
 
-    const fontInput = host.querySelector<HTMLInputElement>('[data-testid="settings-font-family-input"]');
-    expect(fontInput?.value).toBe("newer-remote-font");
+    const fontPicker = host.querySelector<HTMLButtonElement>('[aria-label="Font: newer-remote-font"]');
+    expect(fontPicker).not.toBeNull();
     const librarian = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Enable Librarian (background skill vectorizer)"]');
     expect(librarian?.getAttribute("aria-checked")).toBe("false");
 
@@ -536,8 +536,7 @@ describe("Settings remote target routing", () => {
     await act(async () => writes[0].resolve());
     await flush();
 
-    const fontInput = host.querySelector<HTMLInputElement>('[data-testid="settings-font-family-input"]');
-    expect(fontInput?.value).toBe("concurrent-peer-font");
+    expect(host.querySelector('button[aria-label="Font: concurrent-peer-font"]')).not.toBeNull();
 
     // Next edit (W2) must preserve concurrent-peer-font rather than reverting to W1's stale snapshot.
     const ligatures = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Ligatures"]');

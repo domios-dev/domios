@@ -22,6 +22,8 @@ pub(in crate::service_plan) struct LifecyclePlanRows {
     pub planner: Option<PlannerRef>,
     pub team_id: Option<String>,
     pub orphaned: Option<PlanOrphan>,
+    #[serde(default)]
+    pub closed_team_id: Option<String>,
     pub updated_at: u64,
     #[serde(default)]
     pub revision: i64,
@@ -279,7 +281,7 @@ fn read_rows(
     let mut out = Vec::new();
     let tabs_json = serde_json::to_string(tabs).map_err(json_error)?;
     for (id, _) in revisions(tx, selector)? {
-        let (document, revision, owner_history_len, lifecycle_events_len, stride_count, stride_digest, stride_digest_invalid): (String, i64, usize, usize, usize, i64, bool) = tx.query_row("SELECT json_object('id',id,'title',title,'project_path',project_path,'status',status,'team_id',team_id,'owner',json(coalesce(json_extract(header_json,'$.owner'),'{}')),'planner',json(json_extract(header_json,'$.planner')),'orphaned',json(json_extract(header_json,'$.orphaned')),'updated_at',updated_at), coalesce(json_extract(header_json,'$._revision'),0), coalesce(json_array_length(header_json,'$.owner_history'),0), coalesce(json_array_length(header_json,'$.lifecycle_events'),0), stride_count, stride_digest, coalesce(json_extract(header_json,'$._stride_digest_invalid'),0) FROM plans WHERE id=?1", [&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))).map_err(db_error)?;
+        let (document, revision, owner_history_len, lifecycle_events_len, stride_count, stride_digest, stride_digest_invalid): (String, i64, usize, usize, usize, i64, bool) = tx.query_row("SELECT json_object('id',id,'title',title,'project_path',project_path,'status',status,'team_id',team_id,'owner',json(coalesce(json_extract(header_json,'$.owner'),'{}')),'planner',json(json_extract(header_json,'$.planner')),'orphaned',json(json_extract(header_json,'$.orphaned')),'closed_team_id',json_extract(header_json,'$.closed_team_id'),'updated_at',updated_at), coalesce(json_extract(header_json,'$._revision'),0), coalesce(json_array_length(header_json,'$.owner_history'),0), coalesce(json_array_length(header_json,'$.lifecycle_events'),0), stride_count, stride_digest, coalesce(json_extract(header_json,'$._stride_digest_invalid'),0) FROM plans WHERE id=?1", [&id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?))).map_err(db_error)?;
         let mut plan: LifecyclePlanRows = serde_json::from_str(&document).map_err(json_error)?;
         plan.revision = revision;
         plan.owner_history_len = owner_history_len;

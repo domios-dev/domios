@@ -63,7 +63,8 @@ async fn native_session_returns_pre_stop_text_and_finishes_once() {
             "client",
             DictationStart {
                 session: "session".into(),
-                tab_id: tab.clone()
+                tab_id: tab.clone(),
+                remote_peer_id: None,
             }
         )
         .await,
@@ -129,4 +130,111 @@ async fn exact_cancellation_keeps_the_slot_until_its_owner_releases_it() {
     let next = sessions.claim("client", "new").unwrap();
     sessions.cancel("client", "old");
     assert!(!*next.cancellation.borrow());
+}
+
+#[tokio::test]
+async fn remote_peer_dictation_runs_on_local_transcriber_and_tracks_plugin_authority() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let svc = Arc::new(fixture.service.clone());
+    svc.ext::<Arc<TranscribeRegistry>>()
+        .register("native", Arc::new(NativeFixture));
+
+    assert!(matches!(
+        svc.start_dictation(
+            "client",
+            DictationStart {
+                session: "remote-1".into(),
+                tab_id: "remote-tab-1".into(),
+                remote_peer_id: Some("peer-vps".into()),
+            }
+        )
+        .await,
+        DictationStartResult::Ready
+    ));
+    let sessions = svc.ext::<DictationSessions>();
+    let partial = sessions
+        .frame("client", "remote-1", 1, vec![7, 8], false)
+        .await
+        .unwrap();
+    assert_eq!(partial.update.provisional, "interim speech");
+    let final_update = sessions
+        .frame("client", "remote-1", 2, Vec::new(), true)
+        .await
+        .unwrap();
+    assert!(final_update.update.is_final);
+    assert_eq!(final_update.update.committed, "final speech");
+
+    // Composite mesh:<peer>/<tab> targets without remote_peer_id also resolve to the local transcriber.
+    assert!(matches!(
+        svc.start_dictation(
+            "client",
+            DictationStart {
+                session: "remote-2".into(),
+                tab_id: "mesh:peer-vps/remote-tab-2".into(),
+                remote_peer_id: None,
+            }
+        )
+        .await,
+        DictationStartResult::Ready
+    ));
+    // Replacing the local transcriber still fences an active remote-target dictation session.
+    svc.ext::<Arc<TranscribeRegistry>>()
+        .register("native", Arc::new(NativeFixture));
+    assert!(sessions
+        .frame("client", "remote-2", 1, vec![7, 8], false)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn missing_local_tab_and_malformed_remote_targets_are_refused() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let svc = Arc::new(fixture.service.clone());
+    svc.ext::<Arc<TranscribeRegistry>>()
+        .register("native", Arc::new(NativeFixture));
+
+    let missing_local = svc
+        .start_dictation(
+            "client",
+            DictationStart {
+                session: "local-missing".into(),
+                tab_id: "closed-local-tab".into(),
+                remote_peer_id: None,
+            },
+        )
+        .await;
+    assert!(matches!(
+        missing_local,
+        DictationStartResult::Unavailable { ref reason } if reason.contains("no longer open")
+    ));
+
+    for (tab_id, remote_peer_id) in [
+        ("tab-1", Some("")),
+        ("", Some("peer-vps")),
+        ("tab 1", Some("peer-vps")),
+        ("tab-1", Some("peer\nvps")),
+        ("tab/1", Some("peer-vps")),
+        ("mesh:peer-other/tab-1", Some("peer-vps")),
+        ("mesh:broken", None),
+        ("mesh:/tab-1", None),
+        ("mesh:peer-vps/", None),
+        ("mesh:peer-vps/tab?x=1", None),
+    ] {
+        let result = svc
+            .start_dictation(
+                "client",
+                DictationStart {
+                    session: "invalid-remote".into(),
+                    tab_id: tab_id.into(),
+                    remote_peer_id: remote_peer_id.map(str::to_owned),
+                },
+            )
+            .await;
+        assert!(
+            matches!(result, DictationStartResult::Unavailable { .. }),
+            "expected Unavailable for tab_id={tab_id:?}, remote_peer_id={remote_peer_id:?}, got {result:?}"
+        );
+    }
 }

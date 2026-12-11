@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, sign as edSign } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { admitDraft, draftNotes, qualificationTag, requireQualificationPush, prepareDraft, pruneSupersededDrafts,
   resetPlatform, sealDraft, supersededDrafts, uploadDraft } from './release-qualification-draft.mjs';
-import { checksumManifest, promoteQualifiedDrafts } from './release-promote.mjs';
-import { fetchPlatformEvidence, PLATFORMS, storeAsync } from './release-dry-run-manifest.mjs';
+import { checksumManifest, promoteQualifiedDrafts, retargetQualifiedDrafts } from './release-promote.mjs';
+import { aggregateFromDraft, fetchPlatformEvidence, PLATFORMS, storeAsync } from './release-dry-run-manifest.mjs';
+import { HEADLESS_TARGETS, headlessAssetNames } from './headless-release-package.mjs';
+import { qualifiedMetadata } from './release-served-metadata.mjs';
 
 const tag = 'v1.20.1';
 const sourceSha = 'a'.repeat(40);
@@ -243,4 +249,179 @@ test('waived publication cannot restore a missing hidden draft', async () => {
     fetchEvidence: () => assert.fail('waiver must not fetch fallback bytes'),
     run: () => assert.fail('waiver must not mutate a missing draft'),
   }), /requires complete existing qualification drafts/);
+});
+
+function makeMinisignFixture(version) {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const spki = publicKey.export({ format: 'der', type: 'spki' });
+  const rawPub = spki.subarray(spki.length - 32);
+  const keyId = Buffer.from('0102030405060708', 'hex');
+  const pubPayload = Buffer.concat([Buffer.from('RW'), keyId, rawPub]).toString('base64');
+  const pubkey = Buffer.from(`untrusted comment: test pubkey\n${pubPayload}\n`).toString('base64');
+  const signComment = (body, ver = version) => {
+    const prehash = createHash('blake2b512').update(body).digest();
+    const sig = edSign(null, prehash, privateKey);
+    const sigLine = Buffer.concat([Buffer.from('ED'), keyId, sig]).toString('base64');
+    const trustedComment = `timestamp:1\tfile:test\tversion:${ver}`;
+    const commentSig = edSign(null, Buffer.concat([sig, Buffer.from(trustedComment)]), privateKey).toString('base64');
+    return Buffer.from(`untrusted comment: test\n${sigLine}\ntrusted comment: ${trustedComment}\n${commentSig}\n`).toString('base64');
+  };
+  return { pubkey, signComment };
+}
+
+function buildDraftFixture({ version = tag.slice(1), sigVersion = version } = {}) {
+  const { pubkey, signComment } = makeMinisignFixture(version);
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  const sourceAssets = [];
+  const mirrorAssets = [];
+  const blobs = new Map();
+  let nextId = 100;
+  const addAsset = (list, name, bytes) => {
+    const id = nextId++;
+    const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+    const digest = `sha256:${sha(buf)}`;
+    list.push({ id, name, size: buf.length, state: 'uploaded', digest });
+    blobs.set(id, buf);
+    return { id, name, size: buf.length, sha256: sha(buf) };
+  };
+  for (const platform of PLATFORMS) {
+    const arm = platform.endsWith('aarch64');
+    const payloads = platform.startsWith('darwin-')
+      ? [`Domios_${arm ? 'aarch64' : 'x64'}.app.tar.gz`]
+      : platform.startsWith('windows-') ? [`Domios_${version}_${arm ? 'arm64' : 'x64'}-setup.exe`]
+        : [`Domios_${version}_${arm ? 'aarch64' : 'amd64'}.AppImage`, `Domios_${version}_${arm ? 'arm64' : 'amd64'}.deb`];
+    const installers = platform.startsWith('darwin-') ? [`Domios_${version}_${arm ? 'aarch64' : 'x64'}.dmg`] : [];
+    const headless = headlessAssetNames(tag, platform);
+    const files = [];
+    for (const [index, name] of payloads.entries()) {
+      const payloadBytes = Buffer.from(`payload-${platform}-${name}`);
+      const row = addAsset(sourceAssets, name, payloadBytes);
+      addAsset(mirrorAssets, name, payloadBytes);
+      files.push({ name, size: row.size, sha256: row.sha256 });
+      const fragName = `updater-${platform}${index ? '-deb' : ''}.json`;
+      const fragBytes = Buffer.from(JSON.stringify({
+        version, notes: `Domios ${version}`, pub_date: '2026-12-09T00:00:00Z',
+        platforms: { [platform]: {
+          url: `https://github.com/domios-dev/domios/releases/download/${tag}/${name}`,
+          signature: signComment(payloadBytes, sigVersion), size: row.size, sha256: row.sha256,
+        } },
+      }));
+      const fragRow = addAsset(sourceAssets, fragName, fragBytes);
+      files.push({ name: fragName, size: fragRow.size, sha256: fragRow.sha256 });
+    }
+    for (const name of installers) {
+      const bytes = Buffer.from(`installer-${platform}-${name}`);
+      const row = addAsset(sourceAssets, name, bytes);
+      addAsset(mirrorAssets, name, bytes);
+      files.push({ name, size: row.size, sha256: row.sha256 });
+    }
+    const archiveBytes = Buffer.from(`headless-${platform}`);
+    const archiveRow = addAsset(sourceAssets, headless.archive, archiveBytes);
+    addAsset(mirrorAssets, headless.archive, archiveBytes);
+    const checksumBytes = Buffer.from(`${archiveRow.sha256}  ${headless.archive}\n`);
+    const checksumRow = addAsset(sourceAssets, headless.checksum, checksumBytes);
+    addAsset(mirrorAssets, headless.checksum, checksumBytes);
+    const manifestBytes = Buffer.from(JSON.stringify({
+      schema_version: 1, variant: 'headless', platform, target: HEADLESS_TARGETS[platform].target,
+      tag, version, source_sha: sourceSha, archive: headless.archive, checksum: headless.checksum,
+      archive_sha256: archiveRow.sha256,
+    }));
+    const manifestRow = addAsset(sourceAssets, headless.manifest, manifestBytes);
+    addAsset(mirrorAssets, headless.manifest, manifestBytes);
+    files.push(
+      { name: headless.archive, size: archiveRow.size, sha256: archiveRow.sha256 },
+      { name: headless.checksum, size: checksumRow.size, sha256: checksumRow.sha256 },
+      { name: headless.manifest, size: manifestRow.size, sha256: manifestRow.sha256 },
+    );
+    files.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    const receiptBytes = Buffer.from(JSON.stringify({ schema: 1, tag, platform, source_sha: sourceSha, files }));
+    addAsset(sourceAssets, `qualification-${platform}.json`, receiptBytes);
+    addAsset(mirrorAssets, `qualification-${platform}.json`, receiptBytes);
+  }
+  return { pubkey, sourceAssets, mirrorAssets, blobs };
+}
+
+test('aggregateFromDraft assembles and verifies manifests without downloading binary payloads', async () => {
+  const fixture = buildDraftFixture();
+  const downloaded = [];
+  const mirrorRepo = 'rollacode/codeterm-releases';
+  const mirrorDraft = { ...draft, databaseId: 9, targetCommitish: null };
+  const out = await mkdtemp(path.join(os.tmpdir(), 'domios-draft-agg-'));
+  try {
+    const result = await aggregateFromDraft({
+      tag, sourceSha, runId, outputDirectory: out, pubkey: fixture.pubkey,
+      repository, mirrorRepository: mirrorRepo, env: { GH_TOKEN: 's', MIRROR_TOKEN: 'm' },
+      run: async args => {
+        if (args[1] === 'view') {
+          return JSON.stringify(args.includes(mirrorRepo) ? mirrorDraft : draft);
+        }
+        const list = args.at(-1).includes(mirrorRepo) ? fixture.mirrorAssets : fixture.sourceAssets;
+        return list.map(row => JSON.stringify(row)).join('\n');
+      },
+      download: async ({ assetId, name }) => {
+        downloaded.push(name);
+        return fixture.blobs.get(assetId);
+      },
+    });
+    assert.equal(result.retained_via, 'qualification-draft');
+    assert.equal(result.verification_mode, 'draft_metadata');
+    assert.equal(downloaded.some(name => /\.(dmg|exe|deb|AppImage|tar\.gz)$/.test(name)), false);
+    assert.equal(downloaded.length, 6 + 8 + 6 + 6);
+    const receipt = JSON.parse(await readFile(path.join(out, 'manifest-local-verification.json'), 'utf8'));
+    const verified = qualifiedMetadata(receipt, tag, sourceSha, runId);
+    assert.equal(verified.size, 36);
+  } finally {
+    await rm(out, { recursive: true, force: true });
+  }
+});
+
+test('aggregateFromDraft refuses tampered payload digest, bad signature version, stray asset, and mirror mismatch', async () => {
+  const mirrorRepo = 'rollacode/codeterm-releases';
+  const mirrorDraft = { ...draft, databaseId: 9, targetCommitish: null };
+  const invokeWith = async (fixture, mutate) => {
+    mutate?.(fixture);
+    const out = await mkdtemp(path.join(os.tmpdir(), 'domios-draft-neg-'));
+    try {
+      return await aggregateFromDraft({
+        tag, sourceSha, runId, outputDirectory: out, pubkey: fixture.pubkey,
+        repository, mirrorRepository: mirrorRepo, env: { GH_TOKEN: 's', MIRROR_TOKEN: 'm' },
+        run: async args => {
+          if (args[1] === 'view') return JSON.stringify(args.includes(mirrorRepo) ? mirrorDraft : draft);
+          const list = args.at(-1).includes(mirrorRepo) ? fixture.mirrorAssets : fixture.sourceAssets;
+          return list.map(row => JSON.stringify(row)).join('\n');
+        },
+        download: async ({ assetId }) => fixture.blobs.get(assetId),
+      });
+    } finally { await rm(out, { recursive: true, force: true }); }
+  };
+
+  await assert.rejects(invokeWith(buildDraftFixture(), f => {
+    const appImage = f.sourceAssets.find(a => a.name.endsWith('.AppImage'));
+    appImage.digest = 'sha256:' + 'f'.repeat(64);
+  }), /differs from its retained receipt/);
+
+  await assert.rejects(invokeWith(buildDraftFixture({ sigVersion: '9.9.9' })), /trusted comment must bind exactly/);
+
+  await assert.rejects(invokeWith(buildDraftFixture(), f => {
+    f.sourceAssets.push({ id: 9999, name: 'stray.bin', size: 1, state: 'uploaded', digest: 'sha256:' + '0'.repeat(64) });
+  }), /unlisted qualification draft assets/);
+
+  await assert.rejects(invokeWith(buildDraftFixture(), f => {
+    const mirrorExe = f.mirrorAssets.find(a => a.name.endsWith('-setup.exe'));
+    mirrorExe.digest = 'sha256:' + 'e'.repeat(64);
+  }), /differs from its retained receipt/);
+});
+
+test('retargetQualifiedDrafts patches unsealed qualification drafts without MinIO downloads', async () => {
+  const unsealed = { ...draft, body: draftNotes(sourceSha, runId) };
+  const calls = [];
+  await retargetQualifiedDrafts({
+    tag, sourceSha, runId,
+    repositories: [[repository, 'tok']],
+    drafts: { readDraft: async () => unsealed, admitDraft, qualificationTag },
+    run: async args => { calls.push(args); return ''; },
+  });
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes(`repos/${repository}/releases/7`));
+  assert.ok(calls[0].includes(`tag_name=${tag}`));
 });

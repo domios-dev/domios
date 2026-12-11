@@ -27,19 +27,36 @@ pub(crate) fn bind_manager_launch_identity(
             .and_then(|team| team.name.clone())
             .unwrap_or_else(|| crate::service::spawn_factory::UNNAMED_TEAM.into());
     }
-    if let Some(prompt) = params.system_prompt.as_mut() {
-        if prompt.contains(&previous) {
-            *prompt = prompt.replacen(&previous, &bootstrap.compose(), 1);
-        } else if prompt.contains(ROLE_AUTHORITY) {
-            return Err("Composed manager launch identity absent".into());
+    let current = bootstrap.compose();
+    let rebind = |prompt: &Option<String>| -> Result<Option<String>, String> {
+        match prompt {
+            Some(prompt) if prompt.contains(&previous) => {
+                Ok(Some(prompt.replacen(&previous, &current, 1)))
+            }
+            Some(prompt) if prompt.contains(ROLE_AUTHORITY) => {
+                Err("Composed manager launch identity absent".into())
+            }
+            _ => Ok(prompt.clone()),
         }
+    };
+    let system = rebind(&params.system_prompt)?;
+    let host = params
+        .chatbackend_prompt_layers
+        .as_ref()
+        .map(|layers| rebind(&layers.host_system_prompt))
+        .transpose()?;
+    params.system_prompt = system;
+    if let (Some(layers), Some(host)) = (&mut params.chatbackend_prompt_layers, host) {
+        layers.host_system_prompt = host;
     }
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 struct RuntimeFragments<'a> {
     primer: &'a str,
     plugins: Option<&'a str>,
+    core_apps: Option<&'a str>,
     context: &'a str,
     pad: &'a str,
     rendering: &'a str,
@@ -57,6 +74,7 @@ fn compose_with(
         crate::prompts::AGENT_ROUTING_CONTRACT.trim().to_string(),
     ];
     sections.extend(fragments.plugins.map(str::to_string));
+    sections.extend(fragments.core_apps.map(str::to_string));
     sections.push(fragments.authority.to_string());
     let (identity, assignment) = params
         .task
@@ -128,6 +146,13 @@ pub fn compose_runtime_system_prompt(params: &mut SpawnAgentParams) -> Option<St
     let worker = preset
         .as_ref()
         .is_some_and(|preset| preset.role == AgentRole::Worker);
+    let core_apps_audience = if worker {
+        crate::service::workspace_apps::core_prompt::PromptAudience::Workers
+    } else {
+        crate::service::workspace_apps::core_prompt::PromptAudience::Managers
+    };
+    let core_apps =
+        crate::service::workspace_apps::core_prompt::section_for_audience(core_apps_audience);
     let context = if worker {
         crate::prompts::WORKER_CODETERM_CONTEXT.trim().to_string()
     } else if preset.is_none() {
@@ -139,23 +164,33 @@ pub fn compose_runtime_system_prompt(params: &mut SpawnAgentParams) -> Option<St
     } else {
         crate::prompts::UTILITY_TAB_GUIDANCE.trim().to_string()
     };
-    let prompt = compose_with(
-        params,
+    let fragments = RuntimeFragments {
+        primer: crate::prompts::AGENT_CODETERM_PRIMER.trim(),
+        plugins: plugins.as_deref(),
+        core_apps: core_apps.as_deref(),
+        context: &context,
+        pad: if params.execution_intent == Some(crate::plan::ExecutionIntent::ReadOnly) {
+            crate::prompts::READ_ONLY_WORKER_GUIDANCE.trim()
+        } else {
+            crate::prompts::AGENT_PAD_RULE.trim()
+        },
+        rendering: crate::prompts::RICH_RENDERING_GUIDANCE.trim(),
+        authority: ROLE_AUTHORITY,
+    };
+    let prompt = compose_with(params, preset.as_ref(), bootstrap.as_deref(), fragments);
+    let custom_prompt = params.system_prompt.clone();
+    let mut host_params = params.clone();
+    host_params.system_prompt = None;
+    let host_system_prompt = Some(compose_with(
+        &host_params,
         preset.as_ref(),
         bootstrap.as_deref(),
-        RuntimeFragments {
-            primer: crate::prompts::AGENT_CODETERM_PRIMER.trim(),
-            plugins: plugins.as_deref(),
-            context: &context,
-            pad: if params.execution_intent == Some(crate::plan::ExecutionIntent::ReadOnly) {
-                crate::prompts::READ_ONLY_WORKER_GUIDANCE.trim()
-            } else {
-                crate::prompts::AGENT_PAD_RULE.trim()
-            },
-            rendering: crate::prompts::RICH_RENDERING_GUIDANCE.trim(),
-            authority: ROLE_AUTHORITY,
-        },
-    );
+        fragments,
+    ));
+    params.chatbackend_prompt_layers = Some(super::super::types::ChatBackendPromptLayers {
+        host_system_prompt,
+        custom_prompt,
+    });
     params.regenerable_runtime_prompt = params
         .system_prompt
         .as_deref()

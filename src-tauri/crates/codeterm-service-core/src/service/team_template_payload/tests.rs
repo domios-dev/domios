@@ -12,6 +12,8 @@ struct FakePort {
     memory: RefCell<Vec<PackageMemory>>,
     skills: RefCell<Vec<SkillFolder>>,
     automation: RefCell<Vec<AutomationItem>>,
+    apps: RefCell<Vec<CollectedTeamApp>>,
+    installed_apps: RefCell<Vec<(TeamBundledAppSpec, Vec<(String, Vec<u8>)>)>>,
     history: u32,
     failing_skills: bool,
     orchestrator_live: bool,
@@ -66,6 +68,20 @@ impl PayloadPort for FakePort {
     }
     fn automation(&self, _team_id: &str) -> Result<Vec<AutomationItem>, String> {
         Ok(self.automation.borrow().clone())
+    }
+    fn apps(&self, _team_id: &str) -> Result<Vec<CollectedTeamApp>, String> {
+        Ok(self.apps.borrow().clone())
+    }
+    fn install_bundled_app(
+        &self,
+        _team_id: &str,
+        spec: &TeamBundledAppSpec,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<(), String> {
+        self.installed_apps
+            .borrow_mut()
+            .push((spec.clone(), files.to_vec()));
+        Ok(())
     }
 }
 

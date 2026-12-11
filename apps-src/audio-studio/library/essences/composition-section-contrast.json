@@ -1,0 +1,115 @@
+{
+  "id": "composition-section-contrast",
+  "name": "Section contrast",
+  "tags": [
+    "composition",
+    "genre-general",
+    "section",
+    "contrast"
+  ],
+  "technique": "native score with expression curves",
+  "knobReferences": [
+    "knob: native:subtractive.amp.gain",
+    "knob: native:subtractive.amp.env",
+    "knob: native:subtractive.osc1.wave",
+    "knob: lane.gain"
+  ],
+  "formulas": [
+    "-8+4*smoothstep(0.45,0.55,phase)"
+  ],
+  "why": "Changes in register, density or timbre can make a new section perceptible; compare versions before adding layers because contrast depends on context.",
+  "genreExamples": [
+    "Rock: contrast a sparse verse and a full chorus.",
+    "Ambient: shift register and spectral density.",
+    "Film: move from a solo line to an ensemble."
+  ],
+  "params": {
+    "amp.gain": {
+      "min": -24,
+      "max": -12,
+      "default": -18,
+      "unit": "dB"
+    }
+  },
+  "recipe": {
+    "type": "native",
+    "engine": "subtractive",
+    "patch": {
+      "amp.gain": -18,
+      "amp.env": {
+        "a": 0.01,
+        "d": 0.1,
+        "s": 0.75,
+        "r": 0.1,
+        "curve": "exp"
+      },
+      "osc1.wave": "sine"
+    },
+    "composition": {
+      "bpm": 120,
+      "beats": 4,
+      "root": 60,
+      "notes": [
+        {
+          "pitch": 48,
+          "startBeat": 0,
+          "durBeats": 1,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 55,
+          "startBeat": 1,
+          "durBeats": 1,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 72,
+          "startBeat": 2,
+          "durBeats": 0.5,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 76,
+          "startBeat": 2.5,
+          "durBeats": 0.5,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 79,
+          "startBeat": 3,
+          "durBeats": 0.5,
+          "velocity": 0.75
+        },
+        {
+          "pitch": 76,
+          "startBeat": 3.5,
+          "durBeats": 0.5,
+          "velocity": 0.75
+        }
+      ],
+      "automation": [
+        {
+          "param": "gain",
+          "startBeat": 0,
+          "endBeat": 4,
+          "from": -8,
+          "to": -4,
+          "expression": "-8+4*smoothstep(0.45,0.55,phase)"
+        }
+      ]
+    }
+  },
+  "references": [
+    {
+      "source": "library/knowledge/research/masking-mix.md"
+    },
+    {
+      "source": "library/knowledge/research/house-arrangement.md"
+    },
+    {
+      "source": "library/knowledge/owner-taste.md",
+      "note": "Track-specific feedback, not a general rule."
+    }
+  ],
+  "licence": "MIT"
+}

@@ -4,11 +4,22 @@ use super::remote_worker_transfer::{RemoteWorkerTransfer, RemoteWorkerTransferRe
 
 mod commands;
 pub mod inventory;
+mod live;
 mod origin;
+mod presence;
 mod store;
 mod teardown;
 mod worker;
 pub use origin::{RemoteTeamPeer, RemoteTransferTarget};
+pub use presence::{member_presence, row_is_member, MemberPresence, PeerReport};
+
+/// What the peer last reported for a member's tab; identity stays on [`RemoteTeamMember`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteMemberView {
+    pub title: String,
+    pub description: Option<String>,
+    pub activity: Option<String>,
+}
 pub use store::{RemoteTeamData, RemoteTeamStore};
 pub use worker::{
     RemoteFinalizationReceipt, RemoteWorkerFinalize, RemoteWorkerInfo, RemoteWorkerLookup,

@@ -11,8 +11,10 @@ import { describeError } from "../../lib/describeError";
 import { resolveEffort, resolveProviderModel } from "../../lib/newSessionChoice";
 import type { ProviderDescriptor, Tab } from "../../lib/types";
 import { getTabProviderApi } from "./tabProviderApi";
+import { getTabModelApi } from "./tabModelApi";
 import { supportsProviderHandoff, switchTabProvider, type ProviderSwitchResult, type ProviderSwitchStatus } from "./tabProviderMenu";
 import { preferProviderSwitchStatus, type ProviderSwitchStatusPhase } from "./providerSwitchStatusModel";
+import { useLaunchProfileSelection } from "../Terminal/useLaunchProfileSelection";
 
 function providerSwitchStatusEvent(tabId: string): string {
   return classifyTabTarget(tabId).kind === "remote" ? `provider-switch-status:${tabId}` : "provider-switch-status";
@@ -21,16 +23,25 @@ function providerSwitchStatusEvent(tabId: string): string {
 type DialogPhase = "choosing" | "waiting" | "switching" | "complete";
 type StatusRegistration = () => Promise<void>;
 type SwitchTarget = { provider: ProviderDescriptor; model?: string; effort?: string };
+type ReturnSession = { session_id: string; model: string | null; session_name: string | null; last_used_ms: number };
 const MAX_EARLY_STATUS_OPERATIONS = 128;
 
 export function useProviderSwitch(tab: Tab, initialProviderId: string) {
-  const providers = useAgentDescriptors().filter((provider) => supportsProviderHandoff(provider) && provider.id !== tab.agent_type);
+  // The current harness stays in the list: choosing it changes only the model, in place.
+  const providers = useAgentDescriptors().filter(supportsProviderHandoff);
   const [providerId, updateProviderId] = useState(initialProviderId);
+  const [resumeSessionId, setResumeSessionId] = useState<string>();
+  const [sessionSnapshot, setSessionSnapshot] = useState<{ tab: string; provider: string; profile: string; sessions: ReturnSession[]; error: string | null } | null>(null);
+  const sameHarness = providerId === tab.agent_type;
   const provider = providers.find((candidate) => candidate.id === providerId && isProviderSelectable(candidate));
-  const [selectedModel, setModel] = useState<string>();
-  const model = resolveProviderModel(provider, selectedModel) ?? selectedModel;
+  const remoteStatusTarget = classifyTabTarget(tab.id).kind === "remote";
+  const profileSupported = !remoteStatusTarget || sameHarness || !provider?.agent_runtime?.launchProfiles;
+  const profileSelection = useLaunchProfileSelection(sameHarness || !profileSupported ? undefined : provider, "switch-profile");
+  // On the current harness the picker starts on the model that runs now, so nothing changes by accident.
+  const [selectedModel, setModel] = useState<string | undefined>(initialProviderId === tab.agent_type ? tab.agent_session_model ?? undefined : undefined);
+  const model = profileSelection.profile ? profileSelection.model || undefined : resolveProviderModel(provider, selectedModel) ?? selectedModel;
   const [selectedEffort, setEffort] = useState<string>();
-  const effort = resolveEffort(provider, model, selectedEffort);
+  const effort = profileSelection.profile ? profileSelection.effort || undefined : resolveEffort(provider, model, selectedEffort);
   const activity = useTabActivity(tab.id, tab);
   const [phase, setPhase] = useState<DialogPhase>("choosing");
   const [error, setError] = useState<string | null>(null);
@@ -48,7 +59,23 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
   const reconciliationAgain = useRef(new Set<string>());
   const ready = activity.status === "Idle" && !activity.launching;
   const statusEvent = providerSwitchStatusEvent(tab.id);
-  const remoteStatusTarget = classifyTabTarget(tab.id).kind === "remote";
+  const hasPrior = !sameHarness && (tab.context_epoch_archives ?? []).some((archive) => archive.provider === providerId);
+  const sessionsLoading = hasPrior && profileSupported && (!profileSelection.ready || sessionSnapshot?.tab !== tab.id || sessionSnapshot?.provider !== providerId || sessionSnapshot?.profile !== profileSelection.profile);
+  const sessions = sessionsLoading || !hasPrior ? [] : sessionSnapshot?.sessions ?? [];
+  const sessionsError = sessionsLoading || !hasPrior ? null : sessionSnapshot?.error ?? null;
+
+  useEffect(() => {
+    if (!hasPrior || !profileSupported || !profileSelection.ready) return;
+    let active = true;
+    void invoke<ReturnSession[]>("provider_switch_sessions", { tabId: tab.id, providerId, launchProfile: profileSelection.profile || undefined }).then((items) => {
+      if (!Array.isArray(items)) throw new Error("The session list was unavailable.");
+      if (active) setSessionSnapshot({ tab: tab.id, provider: providerId, profile: profileSelection.profile, sessions: items, error: null });
+    }).catch((failure) => {
+      if (active) setSessionSnapshot({ tab: tab.id, provider: providerId, profile: profileSelection.profile, sessions: [], error: failure instanceof Error ? failure.message : String(failure) });
+    });
+    return () => { active = false; };
+  }, [tab.id, providerId, hasPrior, profileSupported, profileSelection.profile, profileSelection.ready]);
+  useEffect(() => { setResumeSessionId(undefined); }, [providerId, profileSelection.profile]);
 
   function clearAttempt() {
     activeOperationId.current = null;
@@ -200,6 +227,7 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
 
   function setProviderId(id: string) {
     updateProviderId(id);
+    setResumeSessionId(undefined);
     setError(null);
     setStatusUncertainty(null);
     setSwitchStatus(null);
@@ -207,7 +235,7 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
 
   async function submit(force = false) {
     const registration = statusRegistration.current;
-    if (!registration || !provider || submitting.current || activeOperationId.current !== null || retryAfterSeconds !== null) return;
+    if (!registration || !provider || !profileSupported || !profileSelection.ready || sessionsLoading || sessionsError || submitting.current || activeOperationId.current !== null || retryAfterSeconds !== null) return;
     submitting.current = true;
     clearAttempt();
     setSwitchStatus(null);
@@ -215,11 +243,28 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
     setSubmittedTarget({ provider, model, effort });
     setPhase("switching");
     setError(null);
+    if (sameHarness) {
+      // Same harness: the session and its history stay; only the model (and effort) change.
+      try {
+        await getTabModelApi().switchModel(tab.id, model ?? "", effort);
+      } catch (failure) {
+        submitting.current = false;
+        failSwitch(failure instanceof Error ? failure.message : String(failure));
+        return;
+      }
+      submitting.current = false;
+      setSwitchStatus({ phase: "completed", error: null });
+      setPhase("complete");
+      return;
+    }
     let accepted: ProviderSwitchStatus | ProviderSwitchResult | void;
     try {
       await registration();
       if (statusRegistration.current !== registration) return;
-      accepted = await switchTabProvider(getTabProviderApi(), tab.id, provider.id, { model, reasoningEffort: effort, force });
+      const selectedSession = resumeSessionId ?? sessions[0]?.session_id;
+      const expectedSource = tab.agent_type
+        ? { provider: tab.agent_type, session_id: tab.agent_session_id ?? null, nonce: tab.session_binding_nonce ?? null } : undefined;
+      accepted = await switchTabProvider(getTabProviderApi(), tab.id, provider.id, { model, reasoningEffort: effort, ...(profileSelection.profile ? { launchProfile: profileSelection.profile } : {}), ...(selectedSession ? { resumeSessionId: selectedSession } : {}), ...(!resumeSessionId && selectedSession ? { expectLatest: true } : {}), ...(expectedSource ? { expectedSource } : {}), force });
     } catch (failure) {
       if (statusRegistration.current !== registration) return;
       submitting.current = false;
@@ -260,6 +305,6 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
     if (phase === "waiting" && ready) void submitRef.current();
   }, [phase, ready]);
 
-  return { providers, providerId, setProviderId, provider, selectedModel, setModel, model, setEffort, effort,
+  return { providers, providerId, setProviderId, provider, sameHarness, selectedModel, setModel, model, setEffort, effort, resumeSessionId, setResumeSessionId, sessions, sessionsLoading, sessionsError, profileSelection, profileSupported,
     phase, setPhase, error, statusUncertainty, retryAfterSeconds, switchStatus, submittedTarget, ready, activity, submit, stopObserving };
 }

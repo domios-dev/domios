@@ -44,6 +44,97 @@ fn team_show_keeps_the_team_object_and_includes_durable_remote_members() {
     assert!(rows
         .iter()
         .any(|row| row["tab_id"] == "mesh:peer/worker" && row["session_id"] == "session"));
+    assert!(result["managed_by"].is_null());
+    assert_eq!(result["specializations"], json!([]));
+}
+
+#[test]
+fn team_show_and_specialization_verbs_surface_management_binding_and_revisions() {
+    let (mut mux, orchestrator) =
+        codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    let team = mux
+        .resolve_or_mint_team_for_parent(&orchestrator)
+        .unwrap()
+        .team_id;
+    let workspace = mux.find_workspace_for_tab(&orchestrator).unwrap();
+    let worker = mux.create_tab(&workspace).unwrap();
+    mux.set_tab_role(
+        &worker,
+        codeterm_types::agent::roles::AgentRole::Worker,
+        Some(&orchestrator),
+    )
+    .unwrap();
+    let fixture = codeterm_neighbors_service::test_support::fixture(mux);
+    let service = std::sync::Arc::new(fixture.service.clone());
+
+    let revised = dispatch(
+        "team.specialization.revise",
+        &Some(json!({
+            "team_id": team,
+            "role": "orchestrator",
+            "caller_tab_id": orchestrator,
+            "session_binding_nonce": "nonce-session-1",
+            "caller_binding_nonce": "nonce-caller-1",
+            "harness": "rotterdom",
+            "profile_id": "audio-producer",
+            "source": "team",
+            "summary": "Manages audio stems and mastering.",
+            "reason": "Initial team specialization"
+        })),
+        &service.mux,
+        &service,
+    )
+    .expect("orchestrator can revise specialization");
+    assert_eq!(revised["specialization"]["revision"], 1);
+
+    let refused = dispatch(
+        "team.specialization.revise",
+        &Some(json!({
+            "team_id": team,
+            "role": "orchestrator",
+            "caller_tab_id": worker,
+            "harness": "rotterdom",
+            "profile_id": "audio-producer",
+            "source": "team",
+            "summary": "Unauthorized edit"
+        })),
+        &service.mux,
+        &service,
+    )
+    .expect_err("worker cannot revise team specialization");
+    assert!(
+        refused.message.contains("not authorized"),
+        "{}",
+        refused.message
+    );
+
+    let shown = dispatch(
+        "team.show",
+        &Some(json!({ "team_id": team })),
+        &service.mux,
+        &service,
+    )
+    .unwrap();
+    assert_eq!(shown["managed_by"]["source"], "team");
+    assert_eq!(shown["managed_by"]["profile"], "audio-producer");
+    assert_eq!(shown["managed_by"]["revision"], 1);
+    assert_eq!(
+        shown["managed_by"]["summary"],
+        "Manages audio stems and mastering."
+    );
+    assert_eq!(shown["specializations"].as_array().unwrap().len(), 1);
+
+    let inspected = dispatch(
+        "team.specialization.show",
+        &Some(json!({ "team_id": team, "role": "orchestrator" })),
+        &service.mux,
+        &service,
+    )
+    .unwrap();
+    assert_eq!(inspected["specialization"]["profile_id"], "audio-producer");
+    assert_eq!(inspected["specialization"]["revision"], 1);
+
+    let _ = codeterm_service_core::service::team_roles::TeamRoleStore::global().forget(&team);
 }
 
 #[test]
@@ -167,4 +258,50 @@ fn active_team_plans_never_loads_unmatched_plans() {
     );
     assert_never_loaded(store, &[&other]);
     assert!(store.plan_loads_for_test().is_empty());
+}
+
+#[test]
+fn team_move_socket_dispatch_moves_team_and_members_by_workspace_name() {
+    let (mut mux, orchestrator) =
+        codeterm_service_core::multiplexer::state::MultiplexerState::new();
+    let from_ws = mux.find_workspace_for_tab(&orchestrator).unwrap();
+    mux.set_orchestrator_role(&orchestrator).unwrap();
+    let team_id = mux
+        .resolve_or_mint_team_for_parent(&orchestrator)
+        .unwrap()
+        .team_id;
+    let to_ws = mux.create_workspace("Rekap".into(), None).id;
+    let fixture = codeterm_neighbors_service::test_support::fixture(mux);
+    let service = std::sync::Arc::new(fixture.service.clone());
+
+    let result = dispatch(
+        "team.move",
+        &Some(json!({
+            "team_id": team_id,
+            "workspace_id": "Rekap",
+        })),
+        &service.mux,
+        &service,
+    )
+    .unwrap();
+
+    assert_eq!(result["team"]["workspace_id"], to_ws);
+    assert_eq!(result["from_workspace_id"], from_ws);
+    assert_eq!(result["to_workspace_id"], to_ws);
+    assert_eq!(result["moved_tabs"], json!([orchestrator]));
+}
+
+#[test]
+fn leaf_pair_refusal_maps_to_structured_refused_rpc_error() {
+    let error = crate::server::team_template_start::template_result_error(
+        "Manager and Worker Tabs need an explicit declaration: pass --acknowledge-leaf.".into(),
+    );
+    assert_eq!(error.code, -32000);
+    let data = error.data.expect("structured refusal data");
+    assert_eq!(data["code"], "refused");
+    assert_eq!(data["reason"], "leaf_acknowledgement_required");
+    assert!(data["hint"]
+        .as_str()
+        .unwrap_or("")
+        .contains("--acknowledge-leaf"));
 }

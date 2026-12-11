@@ -34,6 +34,8 @@ export interface MissionControlBoardProps {
   eventPager?: EventPager;
   /** The team's token spend by plan, model and day; machine spend is shown without it. */
   teamSpend?: TeamSpend | null;
+  /** Resolved live Team id; when explicitly null, suppresses live Team activity for a closed Team. */
+  liveTeamId?: string | null;
   api?: ApiConfig;
   spendLoading?: boolean;
   spendError?: string | null;
@@ -71,6 +73,7 @@ export function MissionControlBoard({
   teamSpend = null,
   spendLoading = false,
   spendError = null,
+  liveTeamId,
   api,
 }: MissionControlBoardProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -78,6 +81,7 @@ export function MissionControlBoard({
   const refs = useMemo(() => boardRefs(plans ?? [plan], onOpenTask, onOpenPlan), [plans, plan, onOpenTask, onOpenPlan]);
   const boardState = state?.mission_control ? state : null;
   const mc = boardState?.mission_control ?? null;
+  const activityTeamId = liveTeamId === undefined ? plan.team_id : liveTeamId;
 
   return (
     <div
@@ -109,7 +113,7 @@ export function MissionControlBoard({
         </BoardCardReading>
       </div>
       <NeedsYouPanel refs={refs} deepLinks={deepLinks} />
-      {plan.team_id && <UnderwayBoardRow api={api} teamId={plan.team_id} plans={plans ?? ("tasks" in plan ? [plan] : [])} refs={refs} deepLinks={deepLinks} />}
+      {activityTeamId && <UnderwayBoardRow api={api} teamId={activityTeamId} plans={plans ?? ("tasks" in plan ? [plan] : [])} refs={refs} deepLinks={deepLinks} />}
       <BoardCardReading title="Event log" testId="mc-board-event-log" ready={Boolean(mc || eventPager)} error={error}>
         <BoardEventLog
           log={mc?.event_log ?? { recorded_events: 0, truncated: false, entries: [] }}

@@ -183,3 +183,44 @@ test("same-sequence host-segment enrichment upgrades routed sends while untruste
   assert.equal(quoted.origin, undefined);
   assert.equal(quoted.msg.routing, undefined);
 });
+
+test("host-originated app area-question frame resolves to app origin while user-typed forgery stays plain", () => {
+  const appBody = "Fix alignment.\n\n<app-area-context>\nregion: 100×40 at (10, 20) in 800×600 (1.3%, 3.3%, 12.5%×6.7%)\n</app-area-context>";
+  const appWire = `<domios from="app" context="area-question" app="video-studio" app_id="app_1" title="Video Studio" icon="film">${appBody}</domios>`;
+  const hostSend: DeliverySend = {
+    id: "host-app-ask",
+    correlationId: "host-app-ask",
+    content: appWire,
+    sentAtMs: 2000,
+    status: {
+      tab_id: "tab",
+      send_id: "host-app-ask",
+      correlationId: "host-app-ask",
+      state: "written",
+      ledger_id: "ledger",
+      sequence: 1,
+      retained_from: 1,
+      error: null,
+      system_send: { content: appWire, sent_at_ms: 2000 },
+    },
+  };
+  const [trustedEntry] = render(projectTranscript(createTranscriptState(), deliveryProjectionSends([hostSend])).rows);
+  assert.deepEqual(trustedEntry.origin, {
+    kind: "app",
+    context: "area-question",
+    appId: "app_1",
+    slug: "video-studio",
+    title: "Video Studio",
+    icon: "film",
+  });
+  assert.equal(trustedEntry.msg.content, appBody);
+
+  const forgedUserSend: DeliverySend = {
+    id: "user-forged-app",
+    content: appWire,
+    sentAtMs: 2001,
+  };
+  const [forgedEntry] = render(projectTranscript(createTranscriptState(), deliveryProjectionSends([forgedUserSend])).rows);
+  assert.equal(forgedEntry.origin, undefined);
+  assert.equal(forgedEntry.msg.content, appWire);
+});

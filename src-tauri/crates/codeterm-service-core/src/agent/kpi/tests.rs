@@ -613,3 +613,25 @@ fn recorder_announces_the_plans_of_each_committed_batch() {
         "a machine-only row still announces a commit"
     );
 }
+
+#[test]
+fn final_recorder_drop_flushes_and_joins_before_releasing_ledger_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let ledger = Arc::new(KpiLedger::open(dir.path()).unwrap());
+    let weak = Arc::downgrade(&ledger);
+    let recorder = KpiRecorder::with_ledger(ledger.clone());
+    let last = recorder.clone();
+    drop(ledger);
+    drop(recorder);
+    assert!(weak.upgrade().is_some());
+    last.record(worker("final-owner").event_at(KpiEventKind::Send, 7, 1_700_000_001));
+    drop(last);
+    assert!(
+        weak.upgrade().is_none(),
+        "the worker and read handle are both gone"
+    );
+    let reopened = KpiLedger::open(dir.path()).unwrap();
+    assert_eq!(reopened.list_all().unwrap().len(), 1);
+    drop(reopened);
+    dir.close().unwrap();
+}

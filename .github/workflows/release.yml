@@ -113,7 +113,7 @@ jobs:
     name: prepare release
     needs: qualified-source
     if: ${{ always() && (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/next')) && needs.qualified-source.result == 'success' && needs.qualified-source.outputs.source_sha != '' }}
-    environment: release
+    environment: release-build
     # GitHub's runner: ubunta's single runner is often busy with the Rust suite, and every build waits on this job.
     runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && '"ubuntu-24.04"' || vars.CI_LINUX_LIGHT_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 30
@@ -174,7 +174,7 @@ jobs:
         run: node scripts/ci-runner-paths.mjs packaging
 
       - name: Require green push qualification for the exact release SHA
-        if: ${{ !inputs.dry_run || github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           PROMOTE_RUN_ID: ${{ needs.qualified-source.outputs.promote_run_id }}
           RELEASE_TEST_WAIVER: ${{ needs.qualified-source.outputs.test_waiver }}
@@ -277,7 +277,7 @@ jobs:
     name: frontend bundle
     needs: prepare
     if: ${{ !cancelled() && (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/next')) && needs.prepare.result == 'success' && needs.prepare.outputs.published != 'true' && needs.prepare.outputs.kind == 'app' && needs.prepare.outputs.promote_run_id == '' }}
-    environment: release
+    environment: release-build
     # GitHub's runner: ubunta's single runner is often busy with the Rust suite, and every build waits on this job.
     runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && '"ubuntu-24.04"' || vars.CI_LINUX_LIGHT_RUNNER || '"ubuntu-24.04"') }}
     timeout-minutes: 20
@@ -427,76 +427,11 @@ jobs:
       frontend_sha256: ${{ needs.frontend-dist.outputs.sha256 }}
     secrets: inherit
 
-  dry-run-manifest:
-    name: local dry-run manifest verification
-    needs: [prepare, macos-arm64, macos-x64, linux-arm64, linux-x86_64, windows-x64, windows-arm64]
-    if: ${{ needs.prepare.outputs.dry_run == 'true' }}
-    uses: ./.github/workflows/release-manifest-dry-run.yml
-    with:
-      tag: ${{ needs.prepare.outputs.tag }}
-      source_ref: ${{ needs.prepare.outputs.source_sha }}
-      artifact_run_id: ${{ format('{0}', github.run_id) }}
-    secrets: inherit
-
-  # The retained bytes of the qualified dry run become the platform assets; nothing is rebuilt or re-signed.
-  promote-evidence:
-    name: promote qualified dry-run evidence
-    needs: prepare
-    if: ${{ !cancelled() && (github.repository_owner == 'rollacode' || github.repository_owner == 'domios-dev') && github.actor == 'rollacode' && github.triggering_actor == 'rollacode' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/release/next')) && needs.prepare.result == 'success' && needs.prepare.outputs.promote_run_id != '' && vars.RELEASE_PUBLISH_ENABLED == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.published != 'true' && needs.prepare.outputs.kind == 'app' }}
-    environment: release
-    # The LAN store makes our Linux runner fastest; CI_RELEASE_EVIDENCE_RUNNER=hosted moves it to the public edge.
-    runs-on: ${{ fromJSON(github.ref == 'refs/heads/master' && '"ubuntu-24.04"' || vars.CI_RELEASE_EVIDENCE_RUNNER || '"ubuntu-24.04"') }}
-    timeout-minutes: 120
-    env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.SCCACHE_AWS_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.SCCACHE_AWS_SECRET_ACCESS_KEY }}
-      CI_STORE_LAN_ENDPOINT: ${{ secrets.CI_STORE_LAN_ENDPOINT }}
-      CI_STORE_PUBLIC_ENDPOINT: ${{ secrets.CI_STORE_PUBLIC_ENDPOINT }}
-    steps:
-      - name: Use the runner bundled Node
-        if: runner.environment == 'self-hosted'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
-        with:
-          script: |-
-            const path = require('node:path');
-            core.addPath(path.dirname(process.execPath));
-            core.info('Using runner Node ' + process.version);
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          package-manager-cache: false
-          node-version: 22.22.0
-        if: runner.environment == 'github-hosted'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.prepare.outputs.source_sha }}
-          fetch-depth: 1
-      - name: Discover installed runner tools
-        if: runner.environment == 'self-hosted'
-        run: node scripts/ci-runner-paths.mjs --paths-only
-      - name: Runner preflight
-        run: node scripts/ci-runner-paths.mjs receipt
-      - name: Admit qualification drafts or restore missing drafts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # 1.19 transition mirror: rollacode/codeterm-releases write; delete after 1.19 ships.
-          MIRROR_TOKEN: ${{ secrets.PACKAGE_REPOS_TOKEN }}
-          PUBLISH_MIRROR: ${{ needs.prepare.outputs.mirror }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
-          PROMOTE_RUN_ID: ${{ needs.prepare.outputs.promote_run_id }}
-          RELEASE_TEST_WAIVER: ${{ needs.prepare.outputs.test_waiver }}
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d "$RUNNER_TEMP/promote.XXXXXX")
-          trap 'rm -rf "$work"' EXIT
-          node scripts/release-promote.mjs publish "$TAG" "$SOURCE_SHA" "$PROMOTE_RUN_ID" "$work"
-          echo "Promoted the retained bytes of run $PROMOTE_RUN_ID for $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
-
   release-manifest:
     name: release manifest, mirror, and verification
-    needs: [prepare, macos-arm64, macos-x64, linux-arm64, linux-x86_64, windows-x64, windows-arm64, promote-evidence]
+    needs: [prepare, macos-arm64, macos-x64, linux-arm64, linux-x86_64, windows-x64, windows-arm64]
     if: >-
-      !cancelled() && (needs.promote-evidence.result == 'success' || (needs.macos-arm64.result == 'success' && needs.macos-x64.result == 'success' && needs.linux-arm64.result == 'success' && needs.linux-x86_64.result == 'success' && needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success')) && vars.RELEASE_PUBLISH_ENABLED == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.published != 'true' && needs.prepare.outputs.kind == 'app'
+      !cancelled() && (needs.prepare.outputs.promote_run_id != '' || (needs.macos-arm64.result == 'success' && needs.macos-x64.result == 'success' && needs.linux-arm64.result == 'success' && needs.linux-x86_64.result == 'success' && needs.windows-x64.result == 'success' && needs.windows-arm64.result == 'success')) && vars.RELEASE_PUBLISH_ENABLED == 'true' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.published != 'true' && needs.prepare.outputs.kind == 'app'
     uses: ./.github/workflows/release-manifest-validate.yml
     with:
       tag: ${{ needs.prepare.outputs.tag }}
