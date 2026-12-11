@@ -30,16 +30,25 @@ impl ModelSwitchLaunch {
         let refused = || {
             AgentRestartError::BadRequest("first-turn launch changed before model switch".into())
         };
-        if !self.is_sessionless()
-            || svc
+        if !self.is_sessionless() {
+            return Err(refused());
+        }
+        let empty = match self.retired_empty_session.as_deref() {
+            Some(session) => Some((
+                session,
+                super::empty_session::OffTabEvidence::gather(svc, snap, session),
+            )),
+            None if svc
                 .agent_registry
                 .with_provider(&snap.provider, |provider| {
                     provider.session_starts_on_first_user_turn()
                 })
-                != Some(true)
-        {
-            return Err(refused());
-        }
+                == Some(true) =>
+            {
+                None
+            }
+            None => return Err(refused()),
+        };
         let attempt = self.sessionless_attempt.as_ref().ok_or_else(refused)?;
         let reservation = LaunchAttempt {
             tab_id: attempt.tab_id.clone(),
@@ -49,8 +58,19 @@ impl ModelSwitchLaunch {
         {
             let mut mux = svc.mux.write();
             let tab = mux.get_tab_mut(&snap.tab_id).ok_or_else(refused)?;
-            if !eligible(tab, snap, attempt) {
+            let admitted = match &empty {
+                Some((session, evidence)) => {
+                    snap.session_id.is_none()
+                        && attempt_owns_tab(tab, attempt)
+                        && evidence.admits(tab, snap, session).is_ok()
+                }
+                None => eligible(tab, snap, attempt),
+            };
+            if !admitted {
                 return Err(refused());
+            }
+            if empty.is_some() {
+                super::empty_session::retire_empty_session(tab);
             }
             // The send-id claim uses this same lock; retiring its nonce fences every old input path.
             tab.session_binding_nonce = Some(reservation.binding_nonce.clone());
