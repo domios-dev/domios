@@ -75,6 +75,15 @@ pub trait NativeUpdateApply: Send + Sync {
 
 pub struct NativeUpdateApplyState(pub Arc<dyn NativeUpdateApply>);
 
+/// Blocking: cleans up, starts the client binary installed at this path and exits this process.
+pub fn relaunch_installed_client(app: &AppHandle) -> Result<(), String> {
+    codeterm_crash::crash::shutdown::mark_shutting_down_for(
+        codeterm_crash::crash::lifecycle::ShutdownReason::Restart,
+    );
+    codeterm_util::restart_stdio::detach_for_restart();
+    crate::update::restart::restart(app)
+}
+
 pub struct DesktopApplicationHost {
     pub app: AppHandle,
     pub update_state: UpdateStateHandle,
@@ -92,11 +101,7 @@ impl ApplicationHost for DesktopApplicationHost {
     }
 
     fn restart(&self) -> Result<(), String> {
-        codeterm_crash::crash::shutdown::mark_shutting_down_for(
-            codeterm_crash::crash::lifecycle::ShutdownReason::Restart,
-        );
-        codeterm_util::restart_stdio::detach_for_restart();
-        crate::update::restart::restart(&self.app)
+        relaunch_installed_client(&self.app)
     }
 
     fn exit(&self, code: i32) -> Result<(), String> {

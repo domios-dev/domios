@@ -460,8 +460,7 @@ pub(super) fn verify_install(
     )?;
     startup_started(ClientStartupStage::ServerArtifact);
     if file_sha256(&server_executable)? != manifest.server_sha256 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
+        return Err(super::install_skew::mismatched(
             "Server executable digest does not match the installed manifest",
         ));
     }
@@ -494,9 +493,14 @@ pub(super) fn verify_install(
         }
         _ => false,
     };
-    if client_executable == server_executable || !identity_matches {
+    if client_executable == server_executable {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
+            "Client executable differs from the installed component manifest",
+        ));
+    }
+    if !identity_matches {
+        return Err(super::install_skew::mismatched(
             "Client executable differs from the installed component manifest",
         ));
     }
