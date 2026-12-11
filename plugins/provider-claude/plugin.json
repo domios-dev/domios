@@ -488,7 +488,7 @@
           "session/fork"
         ],
         "readHistory": [
-          "commands/list"
+          "session/history"
         ],
         "submitTurn": [
           "turn/start"

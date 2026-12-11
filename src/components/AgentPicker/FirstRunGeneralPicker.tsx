@@ -2,10 +2,11 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { ProviderPrerequisitesNotice } from "../shared/ProviderPrerequisitesNotice";
 import { CodeBlock } from "@codeterm/chat-ui/CodeBlock";
 import { ChartColumn } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { ProviderDescriptor } from "../../lib/types";
 import { installerShellLanguage } from "../../lib/providerCli";
 import { AgentProviderPicker } from "./AgentProviderPicker";
+import { ClaudeFirstRunConsent } from "./ClaudeFirstRunConsent";
 import { generalAgentProviders } from "./preselectProvider";
 import { usePickerNavigation, type TabRef } from "./pickerNavigation";
 import { useFirstRunStart } from "./useFirstRunStart";
@@ -23,9 +24,26 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
   const { enabled: analyticsOn } = useAnalyticsConsent();
 
   const { busy, phase, error, failedInstallProviderId, failedInstallPrerequisites, progress, onConfirm, onInstall } = useFirstRunStart(navigation.show);
+  const [claudeConsent, setClaudeConsent] = useState<{ providerId: string; present: boolean; nonce: string; epoch: number } | null>(null);
+  const consentEpoch = useRef(0);
   const failedProvider = failedInstallProviderId
     ? eligibleProviders.find((provider) => provider.id === failedInstallProviderId) ?? null
     : null;
+
+  const handleConfirm = (providerId: string) => {
+    if (providerId === "claude") {
+      const descriptor = eligibleProviders.find((p) => p.id === providerId);
+      consentEpoch.current += 1;
+      setClaudeConsent({
+        providerId,
+        present: Boolean(descriptor?.available),
+        nonce: `claude-consent-${consentEpoch.current}`,
+        epoch: consentEpoch.current,
+      });
+      return;
+    }
+    void onConfirm(providerId);
+  };
 
   return (
     <div className="h-full w-full bg-[var(--ct-bg)]" data-testid="first-run-general-picker">
@@ -37,7 +55,7 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
         confirmLabel="Start General agent"
         busy={busy}
         retry={Boolean(error)}
-        onConfirm={onConfirm}
+        onConfirm={handleConfirm}
         onInstall={onInstall}
         progress={progress}
         navigation={navigation}
@@ -45,6 +63,24 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
         belowConfirm={analyticsOn && <AnalyticsNote />}
       >
         {providersError && !providersLoading && <InlineErrorNotice error={providersError} operation="loading agent providers" blocking />}
+        {claudeConsent && (
+          <ClaudeFirstRunConsent
+            key={`${claudeConsent.nonce}:${claudeConsent.epoch}`}
+            binding={{
+              tabId: home?.tabId ?? "first-run",
+              nonce: claudeConsent.nonce,
+              epoch: claudeConsent.epoch,
+            }}
+            providerPresent={claudeConsent.present}
+            busy={busy}
+            onCancel={() => setClaudeConsent(null)}
+            onComplete={() => {
+              const targetProvider = claudeConsent.providerId;
+              setClaudeConsent(null);
+              void onConfirm(targetProvider);
+            }}
+          />
+        )}
         <FirstRunSetupProgress phase={phase} />
         {error && <FirstRunErrorBlock error={error} failedProvider={failedProvider} installFailed={Boolean(failedInstallProviderId)} prerequisites={failedInstallPrerequisites} />}
       </AgentProviderPicker>

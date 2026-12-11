@@ -94,16 +94,47 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   return out;
 }
 
-export function classifyBillingMode(raw = {}) {
-  const authMethod = String(raw.authMethod ?? raw.tokenSource ?? "").toLowerCase();
-  const subscriptionType = String(raw.subscriptionType ?? "").trim();
-  if (authMethod === "api_key" || authMethod === "console" || authMethod === "anthropic_api_key") {
+/**
+ * Classifies billing strictly from verified SDK `Query.accountInfo()` fields
+ * (`apiKeySource`, `tokenSource`, `subscriptionType`, `authMethod`).
+ * Never infers paid API billing from ambient environment variables alone.
+ */
+export function classifyBillingMode(accountInfo = null) {
+  if (!accountInfo || typeof accountInfo !== "object") {
+    return "unknown";
+  }
+  const apiKeySource = String(accountInfo.apiKeySource ?? "").trim().toLowerCase();
+  const tokenSource = String(accountInfo.tokenSource ?? "").trim().toLowerCase();
+  const authMethod = String(accountInfo.authMethod ?? "").trim().toLowerCase();
+  const subscriptionType = String(accountInfo.subscriptionType ?? "").trim();
+
+  if (
+    (apiKeySource && apiKeySource !== "none")
+    || tokenSource === "api_key"
+    || tokenSource === "console"
+    || tokenSource === "anthropic_api_key"
+    || authMethod === "api_key"
+    || authMethod === "console"
+  ) {
     return "api";
   }
-  if (authMethod === "sso" || authMethod === "enterprise_sso") {
+  if (
+    tokenSource === "sso"
+    || tokenSource === "enterprise_sso"
+    || authMethod === "sso"
+    || authMethod === "enterprise_sso"
+  ) {
     return "sso";
   }
-  if (subscriptionType || authMethod === "oauth" || authMethod === "claudeai" || authMethod === "subscription") {
+  if (
+    subscriptionType
+    || tokenSource === "oauth"
+    || tokenSource === "claudeai"
+    || tokenSource === "claude.ai"
+    || authMethod === "oauth"
+    || authMethod === "claudeai"
+    || authMethod === "subscription"
+  ) {
     return "subscription";
   }
   return "unknown";
@@ -113,6 +144,7 @@ export function evaluateAuthAndEntitlement({
   cliAuth = { status: "unknown" },
   sdkAuth = { status: "unknown" },
   billingMode = "unknown",
+  selectedBillingMethod = null,
   subscriberApproval = "unverified",
   targetInstallationId = null,
   targetAccountId = "default",
@@ -120,6 +152,23 @@ export function evaluateAuthAndEntitlement({
 } = {}) {
   const cliAuthenticated = cliAuth.status === "authenticated";
   const skipLogin = cliAuthenticated;
+
+  // Never silently switch a subscriber selection onto paid API billing.
+  if (selectedBillingMethod === "subscription" && billingMode === "api") {
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: "blocked_unverified",
+      allowedForInference: false,
+      skipLogin,
+      recoveryAction:
+        "Account selected Subscription mode, but an API key is active; refusing silent paid API billing. Switch explicitly to Console or remove conflicting API key.",
+    };
+  }
 
   if (billingMode === "subscription") {
     if (subscriberApproval !== "approved_verified") {
@@ -134,7 +183,7 @@ export function evaluateAuthAndEntitlement({
         allowedForInference: false,
         skipLogin,
         recoveryAction: cliAuthenticated
-          ? "CLI is already signed in; subscriber SDK use is blocked pending affirmative Anthropic authorization. Configure an approved Anthropic Console API key or wait for verified subscriber entitlement."
+          ? "CLI is already signed in; subscriber SDK use is blocked pending affirmative Anthropic authorization. Existing subscriber account is preserved without switching to paid API billing."
           : "Sign in with an approved method; subscriber SDK turns remain blocked until affirmative Anthropic authorization is verified.",
       };
     }
@@ -181,7 +230,7 @@ export function evaluateAuthAndEntitlement({
       allowedForInference: false,
       skipLogin,
       recoveryAction: cliAuthenticated
-        ? "CLI is already authenticated, but SDK authorization is unavailable for this target profile. Check SDK runtime prerequisites without starting another sign-in loop."
+        ? "CLI is already authenticated, but SDK authorization could not be verified via Query.accountInfo(). Check SDK runtime prerequisites without starting another sign-in loop."
         : "Complete approved provider sign-in for this target installation and profile.",
     };
   }
@@ -197,7 +246,7 @@ export function evaluateAuthAndEntitlement({
     allowedForInference: false,
     skipLogin,
     recoveryAction: cliAuthenticated
-      ? "Account authentication is present, but billing authority is unverified. Confirm account billing mode before starting a turn."
+      ? "Account authentication is present, but verified SDK billing authority could not be confirmed. Confirm account billing mode before starting a turn."
       : "Sign in through an approved provider flow on this target installation.",
   };
 }

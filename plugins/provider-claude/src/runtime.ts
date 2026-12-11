@@ -1,4 +1,5 @@
 import type {
+  ChatMsg,
   JsonValue,
   Operation,
   RpcReply,
@@ -9,6 +10,12 @@ import type {
   RuntimeStep,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import {
+  applyOnboardingDecision,
+  createClaudeOnboardingState,
+  onboardingReadyForInference,
+  retryDeclinedOnboarding,
+} from "./onboardingFlow";
 export { runtimeReduce } from "./runtimeReduce";
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -57,6 +64,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
   switch (op.kind) {
     case "initialize":
       return rpcRequest("initialize", {
+        cwd: ctx.cwd,
         clientInfo: { name: "domios", version: ctx.hostVersion },
       });
     case "openThread":
@@ -89,7 +97,15 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       if (!ctx.threadId) {
         fail("binding_mismatch", "History requires a bound Claude SDK session");
       }
-      return rpcRequest("commands/list", { threadId: op.threadId }, { stage: "readHistory" });
+      return rpcRequest(
+        "session/history",
+        {
+          threadId: op.threadId,
+          cursor: op.cursor ?? null,
+          order: op.order ?? "asc",
+        },
+        { stage: "readHistory", threadId: op.threadId },
+      );
     case "submitTurn":
       return rpcRequest("turn/start", {
         threadId: op.threadId,
@@ -220,17 +236,27 @@ export function runtimeResponse(
         },
       };
     }
-    case "readHistory":
+    case "readHistory": {
+      const responseThreadId = asText(value.threadId);
+      if (responseThreadId !== op.threadId || !Array.isArray(value.items)) {
+        return refused("Claude SDK session history payload unverified", "binding_mismatch");
+      }
+      const items = value.items.filter(
+        (row): row is ChatMsg => Boolean(row && typeof row === "object" && typeof (row as ChatMsg).id === "string"),
+      );
+      const nextCursor = asText(value.nextCursor);
       return {
         kind: "complete",
         result: {
           kind: "historyPage",
           threadId: op.threadId,
-          items: [],
+          items,
           openItems: [],
+          ...(nextCursor ? { nextCursor } : {}),
           ...(op.order ? { order: op.order } : {}),
         },
       };
+    }
     case "submitTurn": {
       const turnId = asText(value.turnId);
       return {
@@ -276,3 +302,10 @@ export function runtimeResponse(
 export function runtimeStoredHistoryAvailable(): boolean {
   return false;
 }
+
+export {
+  applyOnboardingDecision,
+  createClaudeOnboardingState,
+  onboardingReadyForInference,
+  retryDeclinedOnboarding,
+};

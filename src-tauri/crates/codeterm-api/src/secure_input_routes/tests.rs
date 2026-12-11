@@ -942,3 +942,85 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
     assert_eq!(status, StatusCode::OK);
     assert!(owner_get.contains("owner-only-secret-state"));
 }
+
+#[tokio::test]
+async fn remote_browser_action_endpoint_enforces_owner_authority_installation_id_and_exact_scope() {
+    let (mut mux, tab) = MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let own_id = state.mesh.lock().status().instance_id;
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = test_app(state.clone());
+
+    let scope = serde_json::json!({
+        "targetInstallationId": own_id,
+        "tabId": tab,
+        "providerId": "claude",
+        "account": "work",
+        "loginId": "login-9",
+        "nonce": "nonce-9",
+        "epoch": 4,
+    });
+
+    // 1. Agent tab caller is forbidden from fetching owner browser actions.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/browser-action",
+        &agent_token,
+        Some(scope.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 2. Wrong installation id is rejected with 409 CONFLICT.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/browser-action",
+        "owner-token",
+        Some(serde_json::json!({
+            "targetInstallationId": "inst-foreign-peer",
+            "tabId": tab,
+            "providerId": "claude",
+            "account": "work",
+            "loginId": "login-9",
+            "nonce": "nonce-9",
+            "epoch": 4,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // 3. Exact installation id with no matching pending CLI login returns 404 NOT_FOUND.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/browser-action",
+        "owner-token",
+        Some(scope),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 4. Downgraded ReadOnly peer is rejected before any remote browser-action lookup.
+    state.mesh.lock().paired_peers.insert(
+        "peer-ro-browser".into(),
+        paired_peer("peer-ro-browser", "readonly-remote", AccessLevel::ReadOnly),
+    );
+    let err = crate::mesh_routes::relay::fetch_owner_remote_browser_action(
+        &state,
+        "peer-ro-browser",
+        serde_json::json!({}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, StatusCode::FORBIDDEN);
+}

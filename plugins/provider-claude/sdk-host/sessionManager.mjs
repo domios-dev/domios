@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -14,6 +15,8 @@ import {
 import { MAX_PENDING_REQUESTS, RPC_ERROR, makeRpcNotification } from "./protocol.mjs";
 
 const require = createRequire(import.meta.url);
+const CONTROL_PROBE_TIMEOUT_MS = 15_000;
+const HISTORY_PAGE_LIMIT = 200;
 
 export function defaultSdkLoader(packageName = PINNED_SDK_PACKAGE) {
   return async () => {
@@ -29,18 +32,73 @@ export function defaultSdkLoader(packageName = PINNED_SDK_PACKAGE) {
   };
 }
 
+function emptyPromptStream(signal) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      if (signal?.aborted) return;
+      await new Promise((resolve) => {
+        if (!signal) {
+          resolve();
+          return;
+        }
+        signal.addEventListener("abort", resolve, { once: true });
+      });
+    },
+  };
+}
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+function mapSessionMessageToChatMsg(raw, seq) {
+  if (!raw || typeof raw !== "object") return null;
+  const rawType = raw.type === "user" || raw.type === "assistant" ? raw.type : null;
+  if (!rawType) return null;
+  const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
+  let content = "";
+  if (typeof msg.content === "string") {
+    content = msg.content;
+  } else if (Array.isArray(msg.content)) {
+    content = msg.content
+      .map((block) => {
+        if (!block || typeof block !== "object") return "";
+        if (block.type === "text" && typeof block.text === "string") return block.text;
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (!content) return null;
+  return {
+    id: typeof raw.uuid === "string" && raw.uuid ? raw.uuid : `hist-${seq}`,
+    seq,
+    type: rawType,
+    content,
+    ...(typeof raw.timestamp === "string" ? { timestamp: raw.timestamp } : {}),
+  };
+}
+
 export class ClaudeSdkSessionManager {
   constructor({
     env = process.env,
     nodeVersion = process.version,
     fsPort = fs,
     sdkLoader = null,
+    allocateSessionId = () => crypto.randomUUID(),
     emit = () => {},
   } = {}) {
     this.env = env;
     this.nodeVersion = nodeVersion;
     this.fsPort = fsPort;
     this.sdkLoader = sdkLoader || defaultSdkLoader(env.DOMIOS_SDK_PACKAGE || PINNED_SDK_PACKAGE);
+    this.allocateSessionId = allocateSessionId;
     this.emit = emit;
 
     this.initialized = false;
@@ -49,6 +107,7 @@ export class ClaudeSdkSessionManager {
     this.executablePath = null;
     this.launchScope = null;
     this.authState = null;
+    this.cachedCommands = [];
     this.session = null;
     this.activeTurn = null;
     this.pendingControls = new Map();
@@ -88,6 +147,8 @@ export class ClaudeSdkSessionManager {
         return this.resumeSession(params);
       case "session/fork":
         return this.forkSession(params);
+      case "session/history":
+        return this.readHistory(params);
       case "turn/start":
         return this.startTurn(params);
       case "turn/interrupt":
@@ -160,8 +221,10 @@ export class ClaudeSdkSessionManager {
       accountId,
       configDir,
       endpoint,
+      cwd: typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd(),
       isolatedAccount: accountId !== "default",
       allowInheritedApiKey: Boolean(params.allowInheritedApiKey),
+      selectedBillingMethod: params.selectedBillingMethod || null,
       subscriberApproval: params.subscriberApproval || "unverified",
     };
     this.initialized = true;
@@ -184,47 +247,116 @@ export class ClaudeSdkSessionManager {
     };
   }
 
+  /**
+   * Probes real `Query.initializationResult()` and `Query.accountInfo()` without sending any
+   * user prompt (zero inference). Never treats ambient env vars as verified SDK authorization.
+   */
+  async #probeQueryAccountAndCommands() {
+    if (this.activeTurn?.query) {
+      const activeQuery = this.activeTurn.query;
+      const info = typeof activeQuery.accountInfo === "function"
+        ? await withTimeout(activeQuery.accountInfo(), CONTROL_PROBE_TIMEOUT_MS, "Query.accountInfo")
+        : null;
+      if (typeof activeQuery.supportedCommands === "function") {
+        try {
+          const cmds = await withTimeout(activeQuery.supportedCommands(), CONTROL_PROBE_TIMEOUT_MS, "Query.supportedCommands");
+          if (Array.isArray(cmds)) this.cachedCommands = cmds;
+        } catch {
+          // Keep previously cached commands.
+        }
+      }
+      return info;
+    }
+
+    const controller = new AbortController();
+    const probeQuery = this.sdk.query({
+      prompt: emptyPromptStream(controller.signal),
+      options: {
+        cwd: this.session?.cwd || this.launchScope.cwd,
+        persistSession: false,
+        pathToClaudeCodeExecutable: this.executablePath,
+        env: buildScopedSdkEnv(this.env, this.launchScope),
+        abortController: controller,
+      },
+    });
+    try {
+      if (typeof probeQuery?.initializationResult === "function") {
+        const init = await withTimeout(
+          probeQuery.initializationResult(),
+          CONTROL_PROBE_TIMEOUT_MS,
+          "Query.initializationResult",
+        );
+        if (Array.isArray(init?.commands)) {
+          this.cachedCommands = init.commands;
+        }
+      }
+      if (typeof probeQuery?.supportedCommands === "function" && this.cachedCommands.length === 0) {
+        try {
+          const cmds = await withTimeout(
+            probeQuery.supportedCommands(),
+            CONTROL_PROBE_TIMEOUT_MS,
+            "Query.supportedCommands",
+          );
+          if (Array.isArray(cmds)) this.cachedCommands = cmds;
+        } catch {
+          // Non-fatal; commands remain empty.
+        }
+      }
+      if (typeof probeQuery?.accountInfo === "function") {
+        return await withTimeout(
+          probeQuery.accountInfo(),
+          CONTROL_PROBE_TIMEOUT_MS,
+          "Query.accountInfo",
+        );
+      }
+      return null;
+    } finally {
+      controller.abort();
+      if (typeof probeQuery?.close === "function") {
+        try {
+          await probeQuery.close();
+        } catch {
+          // Bounded probe teardown ignores late close errors.
+        }
+      }
+    }
+  }
+
   async readAccount() {
     this.#requireInitialized();
     let info = null;
-    if (typeof this.sdk.accountInfo === "function") {
-      try {
-        info = await this.sdk.accountInfo({
-          pathToClaudeCodeExecutable: this.executablePath,
-          env: buildScopedSdkEnv(this.env, this.launchScope),
-        });
-      } catch {
-        info = null;
-      }
+    let probeVerified = false;
+    try {
+      info = await this.#probeQueryAccountAndCommands();
+      probeVerified = Boolean(info && typeof info === "object");
+    } catch {
+      info = null;
+      probeVerified = false;
     }
-    const hasApiKey = Boolean(
-      buildScopedSdkEnv(this.env, this.launchScope).ANTHROPIC_API_KEY,
+
+    const billingMode = probeVerified ? classifyBillingMode(info) : "unknown";
+    const accountLabel =
+      typeof info?.email === "string" && info.email.includes("@")
+        ? info.email
+        : null;
+    const hasAccountProof = Boolean(
+      probeVerified
+      && (accountLabel || billingMode !== "unknown" || info?.organization || info?.apiKeySource || info?.tokenSource),
     );
-    const billingMode = info
-      ? classifyBillingMode(info)
-      : hasApiKey
-        ? "api"
-        : "unknown";
-    const cliStatus = info?.loggedIn === true
+    const cliStatus = hasAccountProof
       ? "authenticated"
       : info?.loggedIn === false
         ? "signed_out"
-        : hasApiKey
-          ? "authenticated"
-          : "unknown";
-    const sdkStatus = info?.sdkAuthorized === true || (billingMode === "api" && hasApiKey)
-      ? "authorized"
-      : info?.sdkAuthorized === false
-        ? "missing"
         : "unknown";
-    const accountLabel = typeof info?.email === "string" && info.email.includes("@")
-      ? info.email
-      : null;
+    const sdkStatus = hasAccountProof && billingMode !== "unknown"
+      ? "authorized"
+      : "missing";
 
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus },
       sdkAuth: { status: sdkStatus },
       billingMode,
+      selectedBillingMethod: this.launchScope.selectedBillingMethod,
       subscriberApproval: this.launchScope.subscriberApproval,
       targetInstallationId: this.launchScope.installationId,
       targetAccountId: this.launchScope.accountId,
@@ -239,22 +371,18 @@ export class ClaudeSdkSessionManager {
     this.#requireInitialized();
     if (this.activeTurn?.query && typeof this.activeTurn.query.supportedCommands === "function") {
       const commands = await this.activeTurn.query.supportedCommands();
-      return { commands: Array.isArray(commands) ? commands : [] };
+      if (Array.isArray(commands)) {
+        this.cachedCommands = commands;
+      }
     }
-    if (typeof this.sdk.supportedCommands === "function") {
-      const commands = await this.sdk.supportedCommands();
-      return { commands: Array.isArray(commands) ? commands : [] };
-    }
-    return { commands: [] };
+    return { commands: this.cachedCommands };
   }
 
   async startSession(params = {}) {
     this.#requireInitialized();
     const cwd = typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : null;
     if (!cwd) this.#fail(RPC_ERROR.INVALID_PARAMS, "Session cwd is required");
-    const sessionId = typeof params.sessionId === "string" && params.sessionId.trim()
-      ? params.sessionId.trim()
-      : `claude-sdk-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const sessionId = this.allocateSessionId();
     this.session = {
       sessionId,
       cwd,
@@ -262,6 +390,9 @@ export class ClaudeSdkSessionManager {
       effort: params.effort || null,
       permissionMode: params.permissionMode || "default",
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",
+      persisted: false,
+      forkedFrom: null,
+      forkConsumed: false,
       scope: { ...this.launchScope },
     };
     this.emit(makeRpcNotification("session/updated", {
@@ -283,25 +414,66 @@ export class ClaudeSdkSessionManager {
     this.#requireInitialized();
     const threadId = typeof params.threadId === "string" && params.threadId.trim() ? params.threadId.trim() : null;
     if (!threadId) this.#fail(RPC_ERROR.INVALID_PARAMS, "Resume requires exact threadId");
+    const cwd = typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : null;
+    if (!cwd) this.#fail(RPC_ERROR.INVALID_PARAMS, "Resume requires session cwd");
     if (params.expectedAccountId && params.expectedAccountId !== this.launchScope.accountId) {
-      this.#fail(
-        RPC_ERROR.ACCOUNT_MISMATCH,
-        "Cross-account session resume is forbidden",
-      );
+      this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "Cross-account session resume is forbidden");
     }
     if (params.expectedInstallationId && this.launchScope.installationId && params.expectedInstallationId !== this.launchScope.installationId) {
-      this.#fail(
-        RPC_ERROR.ACCOUNT_MISMATCH,
-        "Cross-installation session resume is forbidden",
-      );
+      this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "Cross-installation session resume is forbidden");
     }
     if (params.expectedConfigDir && this.launchScope.configDir && path.resolve(params.expectedConfigDir) !== path.resolve(this.launchScope.configDir)) {
+      this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "Cross-profile session resume is forbidden");
+    }
+
+    // Prove the persisted session transcript exists before binding a resumed session.
+    if (typeof this.sdk.getSessionMessages !== "function") {
       this.#fail(
-        RPC_ERROR.ACCOUNT_MISMATCH,
-        "Cross-profile session resume is forbidden",
+        RPC_ERROR.RUNTIME_UNAVAILABLE,
+        "SDK getSessionMessages() is unavailable; cannot prove session exists for resume",
       );
     }
-    return this.startSession({ ...params, sessionId: threadId });
+    let existingMessages;
+    try {
+      existingMessages = await this.sdk.getSessionMessages(threadId, { dir: cwd });
+    } catch (error) {
+      this.#fail(
+        RPC_ERROR.RUNTIME_UNAVAILABLE,
+        `Cannot resume unproven Claude session '${threadId}': ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    if (!Array.isArray(existingMessages) || existingMessages.length === 0) {
+      this.#fail(
+        RPC_ERROR.RUNTIME_UNAVAILABLE,
+        `No persisted Claude transcript found for session '${threadId}'`,
+      );
+    }
+
+    this.session = {
+      sessionId: threadId,
+      cwd,
+      model: params.model || null,
+      effort: params.effort || null,
+      permissionMode: params.permissionMode || "default",
+      systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",
+      persisted: true,
+      forkedFrom: null,
+      forkConsumed: false,
+      scope: { ...this.launchScope },
+    };
+    this.emit(makeRpcNotification("session/updated", {
+      sessionId: threadId,
+      model: this.session.model,
+      effort: this.session.effort,
+      permissionMode: this.session.permissionMode,
+    }));
+    return {
+      threadId,
+      model: this.session.model,
+      effort: this.session.effort,
+      mode: this.session.permissionMode,
+      account: this.authState,
+    };
   }
 
   async forkSession(params = {}) {
@@ -310,21 +482,91 @@ export class ClaudeSdkSessionManager {
       ? params.sourceThreadId.trim()
       : null;
     if (!sourceThreadId) this.#fail(RPC_ERROR.INVALID_PARAMS, "Fork requires sourceThreadId");
-    const nextId = `claude-sdk-fork-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const cwd = (typeof params.cwd === "string" && params.cwd.trim()) || this.session?.cwd || this.launchScope.cwd;
+
+    if (typeof this.sdk.forkSession === "function") {
+      const forked = await this.sdk.forkSession(sourceThreadId, { dir: cwd });
+      const nextId = typeof forked?.sessionId === "string" && forked.sessionId.trim()
+        ? forked.sessionId.trim()
+        : null;
+      if (!nextId || nextId === sourceThreadId) {
+        this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK forkSession did not return a distinct session id");
+      }
+      this.session = {
+        sessionId: nextId,
+        cwd,
+        model: params.model || this.session?.model || null,
+        effort: params.effort || this.session?.effort || null,
+        permissionMode: params.permissionMode || this.session?.permissionMode || "default",
+        systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
+        persisted: true,
+        forkedFrom: null,
+        forkConsumed: true,
+        scope: { ...this.launchScope },
+      };
+      return {
+        sourceThreadId,
+        threadId: nextId,
+        turnId: params.turnId || "",
+      };
+    }
+
+    const nextId = this.allocateSessionId();
     this.session = {
       sessionId: nextId,
-      forkedFrom: sourceThreadId,
-      cwd: params.cwd || this.session?.cwd || process.cwd(),
+      cwd,
       model: params.model || this.session?.model || null,
       effort: params.effort || this.session?.effort || null,
       permissionMode: params.permissionMode || this.session?.permissionMode || "default",
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
+      persisted: false,
+      forkedFrom: sourceThreadId,
+      forkConsumed: false,
       scope: { ...this.launchScope },
     };
     return {
       sourceThreadId,
       threadId: nextId,
       turnId: params.turnId || "",
+    };
+  }
+
+  async readHistory(params = {}) {
+    this.#requireInitialized();
+    const threadId = typeof params.threadId === "string" && params.threadId.trim() ? params.threadId.trim() : null;
+    if (!this.session || !threadId || threadId !== this.session.sessionId) {
+      this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "History read requires the exact bound Claude session");
+    }
+    if (!this.session.persisted) {
+      return {
+        threadId,
+        items: [],
+        nextCursor: null,
+      };
+    }
+    if (typeof this.sdk.getSessionMessages !== "function") {
+      this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "SDK getSessionMessages() is unavailable");
+    }
+    const rawMessages = await this.sdk.getSessionMessages(threadId, { dir: this.session.cwd });
+    if (!Array.isArray(rawMessages)) {
+      this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK getSessionMessages() returned an invalid transcript");
+    }
+    const mapped = [];
+    for (let i = 0; i < rawMessages.length; i++) {
+      const row = mapSessionMessageToChatMsg(rawMessages[i], i + 1);
+      if (row) mapped.push(row);
+    }
+    const ordered = params.order === "desc" ? [...mapped].reverse() : mapped;
+    const offset = params.cursor ? Number.parseInt(String(params.cursor), 10) : 0;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > ordered.length) {
+      this.#fail(RPC_ERROR.INVALID_PARAMS, "Invalid history cursor");
+    }
+    const page = ordered.slice(offset, offset + HISTORY_PAGE_LIMIT);
+    const nextOffset = offset + page.length;
+    return {
+      threadId,
+      items: page,
+      nextCursor: nextOffset < ordered.length ? String(nextOffset) : null,
     };
   }
 
@@ -387,6 +629,20 @@ export class ClaudeSdkSessionManager {
       });
     };
 
+    // Fresh session passes `sessionId` (never `resume`); resumed session passes `resume`;
+    // deferred fork passes `{ resume: source, forkSession: true }` exactly once.
+    const sessionBindingOptions = {};
+    if (this.session.forkedFrom && !this.session.forkConsumed) {
+      sessionBindingOptions.resume = this.session.forkedFrom;
+      sessionBindingOptions.forkSession = true;
+      this.session.forkConsumed = true;
+      this.session.forkedFrom = null;
+    } else if (this.session.persisted) {
+      sessionBindingOptions.resume = this.session.sessionId;
+    } else {
+      sessionBindingOptions.sessionId = this.session.sessionId;
+    }
+
     const queryHandle = this.sdk.query({
       prompt,
       options: {
@@ -395,8 +651,7 @@ export class ClaudeSdkSessionManager {
         effort: params.effort || this.session.effort || undefined,
         permissionMode: params.permissionMode || this.session.permissionMode || "default",
         systemPrompt: this.session.systemPrompt || undefined,
-        resume: this.session.forkedFrom || this.session.sessionId,
-        forkSession: Boolean(this.session.forkedFrom),
+        ...sessionBindingOptions,
         persistSession: true,
         pathToClaudeCodeExecutable: this.executablePath,
         env: scopedEnv,
@@ -412,7 +667,7 @@ export class ClaudeSdkSessionManager {
       sendId: params.sendId || null,
     }));
 
-    void this.#drainTurn(this.session.sessionId, turnId, queryHandle);
+    void this.#drainTurn(turnId, queryHandle);
     return {
       threadId: this.session.sessionId,
       turnId,
@@ -420,11 +675,31 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  async #drainTurn(threadId, turnId, queryHandle) {
+  async #drainTurn(turnId, queryHandle) {
+    let observedMessage = false;
     try {
       for await (const msg of queryHandle) {
         if (this.closed) break;
+        observedMessage = true;
+        if (typeof msg?.session_id === "string" && msg.session_id.trim()) {
+          const providerId = msg.session_id.trim();
+          const changed = this.session && this.session.sessionId !== providerId;
+          if (this.session) {
+            this.session.sessionId = providerId;
+            this.session.persisted = true;
+          }
+          if (changed) {
+            this.emit(makeRpcNotification("session/updated", {
+              sessionId: providerId,
+              model: this.session.model,
+              effort: this.session.effort,
+              permissionMode: this.session.permissionMode,
+            }));
+          }
+        }
+        const threadId = this.session?.sessionId || "";
         if (msg?.type === "result") {
+          if (this.session) this.session.persisted = true;
           this.emit(makeRpcNotification("usage/updated", {
             threadId,
             turnId,
@@ -440,9 +715,12 @@ export class ClaudeSdkSessionManager {
           }));
         }
       }
+      if (observedMessage && this.session) {
+        this.session.persisted = true;
+      }
       if (!this.closed) {
         this.emit(makeRpcNotification("turn/completed", {
-          threadId,
+          threadId: this.session?.sessionId || "",
           turnId,
           status: this.activeTurn?.controller.signal.aborted ? "interrupted" : "completed",
         }));
@@ -450,7 +728,7 @@ export class ClaudeSdkSessionManager {
     } catch (error) {
       if (!this.closed) {
         this.emit(makeRpcNotification("turn/completed", {
-          threadId,
+          threadId: this.session?.sessionId || "",
           turnId,
           status: this.activeTurn?.controller.signal.aborted ? "interrupted" : "failed",
           error: error instanceof Error ? error.message : String(error),
@@ -523,6 +801,13 @@ export class ClaudeSdkSessionManager {
           await this.activeTurn.query.interrupt();
         } catch {
           // Bounded close ignores late query errors.
+        }
+      }
+      if (typeof this.activeTurn.query?.close === "function") {
+        try {
+          await this.activeTurn.query.close();
+        } catch {
+          // Bounded close ignores late query close errors.
         }
       }
       this.activeTurn = null;

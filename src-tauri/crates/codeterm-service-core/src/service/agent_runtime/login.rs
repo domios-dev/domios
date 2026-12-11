@@ -225,6 +225,21 @@ pub(crate) fn session_login_binding(
     )
 }
 
+pub use cli::PendingCliBrowserAction;
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_browser_action(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<PendingCliBrowserAction> {
+    cli::pending_browser_action(svc, tab_id, provider_id, account, login_id, nonce, epoch)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn pending_cli_official_url(
     svc: &ServiceContext,

@@ -263,8 +263,28 @@ fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCliBrowserAction {
+    pub url: String,
+    pub provider_id: String,
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_auth_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdk_auth_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_supported: Option<bool>,
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn pending_official_url(
+pub(super) fn pending_browser_action(
     svc: &ServiceContext,
     tab: &str,
     provider_id: Option<&str>,
@@ -272,7 +292,7 @@ pub(super) fn pending_official_url(
     login_id: Option<&str>,
     nonce: Option<&str>,
     epoch: Option<u64>,
-) -> Option<String> {
+) -> Option<PendingCliBrowserAction> {
     let jobs = JOBS.lock();
     let job = jobs.get(tab)?;
     if svc
@@ -296,7 +316,47 @@ pub(super) fn pending_official_url(
     {
         return None;
     }
-    job.state["login"]["url"].as_str().map(str::to_owned)
+    let url = job.state["login"]["url"].as_str()?.to_owned();
+    let auth = job.state.get("authAuthority");
+    Some(PendingCliBrowserAction {
+        url,
+        provider_id: job.provider.clone(),
+        account: job.account.clone(),
+        account_label: auth
+            .and_then(|a| a.get("accountLabel"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        billing_mode: auth
+            .and_then(|a| a.get("billingMode"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        cli_auth_state: auth
+            .and_then(|a| a.get("cliAuth"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        sdk_auth_state: auth
+            .and_then(|a| a.get("sdkAuth"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        entitlement_state: auth
+            .and_then(|a| a.get("entitlement"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        callback_supported: job.state.get("loginCodeInput").and_then(Value::as_bool),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pending_official_url(
+    svc: &ServiceContext,
+    tab: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<String> {
+    pending_browser_action(svc, tab, provider_id, account, login_id, nonce, epoch).map(|a| a.url)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

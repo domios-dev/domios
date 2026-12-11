@@ -48,6 +48,10 @@ pub(crate) fn router() -> Router<AppState> {
             post(cancel_request),
         )
         .route("/api/secure-input/deliver", post(deliver_secret))
+        .route(
+            "/api/secure-input/provider-login/browser-action",
+            post(fetch_pending_browser_action),
+        )
 }
 
 #[derive(Deserialize)]
@@ -96,6 +100,19 @@ struct CreateRequestBody {
     recovery_action: Option<String>,
     #[serde(default)]
     callback_supported: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BrowserActionScopeBody {
+    target_installation_id: String,
+    tab_id: String,
+    provider_id: String,
+    #[serde(default)]
+    account: Option<String>,
+    login_id: String,
+    nonce: String,
+    epoch: u64,
 }
 
 #[derive(Deserialize)]
@@ -314,9 +331,48 @@ fn sanitize_optional_meta(value: Option<String>, max_chars: usize) -> Option<Str
         .filter(|s| !s.is_empty())
 }
 
-fn resolve_browser_action(
+fn validate_verified_browser_action(
+    state: &AppState,
+    resolved_provider_id: Option<&str>,
+    raw_url: &str,
+    meta: BrowserActionMeta,
+) -> Result<SecureInputBrowserAction, (StatusCode, String)> {
+    let provider = resolved_provider_id
+        .and_then(|id| state.svc.agent_registry.provider_arc(id))
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Provider sign-in destination could not be verified".to_owned(),
+            )
+        })?;
+    let cli_login = provider.cli_login().ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "Provider does not declare an official HTTPS sign-in destination".to_owned(),
+        )
+    })?;
+    let (url, destination_host) =
+        secure_input::validate_official_provider_login_url(raw_url, &cli_login.url_pattern)
+            .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+
+    Ok(SecureInputBrowserAction {
+        url,
+        destination_host,
+        account_label: sanitize_optional_meta(meta.account_label, 128),
+        billing_mode: sanitize_optional_meta(meta.billing_mode, 32),
+        cli_auth_state: sanitize_optional_meta(meta.cli_auth_state, 32),
+        sdk_auth_state: sanitize_optional_meta(meta.sdk_auth_state, 32),
+        entitlement_state: sanitize_optional_meta(meta.entitlement_state, 32),
+        next_action: sanitize_optional_meta(meta.next_action, 160),
+        recovery_action: sanitize_optional_meta(meta.recovery_action, 200),
+        callback_supported: Some(meta.callback_supported.unwrap_or(cli_login.code_input)),
+    })
+}
+
+async fn resolve_browser_action(
     state: &AppState,
     is_tab_requester: bool,
+    target_installation_id: &str,
     is_remote: bool,
     consumer: &SecureInputConsumer,
     browser_url: Option<&str>,
@@ -349,24 +405,28 @@ fn resolve_browser_action(
         ));
     }
 
-    let candidate_url = if !is_tab_requester {
-        if let Some(url) = browser_url {
-            Some(url.to_owned())
-        } else if !is_remote {
-            codeterm_service_core::service::agent_runtime::login::pending_cli_official_url(
-                &state.svc,
-                tab_id,
-                provider_id.as_deref(),
-                account.as_deref(),
-                login_id.as_deref(),
-                nonce.as_deref(),
-                *epoch,
+    if !is_tab_requester {
+        if let Some(raw_url) = browser_url {
+            let resolved_provider_id = provider_id.clone().or_else(|| {
+                state
+                    .svc
+                    .mux
+                    .read()
+                    .get_tab(tab_id)
+                    .and_then(|tab| tab.agent_type.clone())
+            });
+            return validate_verified_browser_action(
+                state,
+                resolved_provider_id.as_deref(),
+                raw_url,
+                meta,
             )
-        } else {
-            None
+            .map(Some);
         }
-    } else if !is_remote {
-        codeterm_service_core::service::agent_runtime::login::pending_cli_official_url(
+    }
+
+    if !is_remote {
+        let Some(local) = codeterm_service_core::service::agent_runtime::login::pending_cli_browser_action(
             &state.svc,
             tab_id,
             provider_id.as_deref(),
@@ -374,26 +434,150 @@ fn resolve_browser_action(
             login_id.as_deref(),
             nonce.as_deref(),
             *epoch,
+        ) else {
+            return Ok(None);
+        };
+        return validate_verified_browser_action(
+            state,
+            Some(local.provider_id.as_str()),
+            &local.url,
+            BrowserActionMeta {
+                account_label: meta.account_label.or(local.account_label),
+                billing_mode: meta.billing_mode.or(local.billing_mode),
+                cli_auth_state: meta.cli_auth_state.or(local.cli_auth_state),
+                sdk_auth_state: meta.sdk_auth_state.or(local.sdk_auth_state),
+                entitlement_state: meta.entitlement_state.or(local.entitlement_state),
+                next_action: meta.next_action,
+                recovery_action: meta.recovery_action,
+                callback_supported: meta.callback_supported.or(local.callback_supported),
+            },
         )
-    } else {
-        None
-    };
+        .map(Some);
+    }
 
-    let Some(raw_url) = candidate_url else {
+    // Remote target: retrieve verified browser action directly from the Full-access paired
+    // peer using the owner daemon's signed Owner origin and exact pending scope, then
+    // independently re-validate URL and metadata on the owner host.
+    let (Some(pid), Some(lid), Some(n), Some(ep)) = (
+        provider_id.as_deref(),
+        login_id.as_deref(),
+        nonce.as_deref(),
+        *epoch,
+    ) else {
         return Ok(None);
     };
-
-    let resolved_provider_id = provider_id.clone().or_else(|| {
-        state
-            .svc
-            .mux
-            .read()
-            .get_tab(tab_id)
-            .and_then(|tab| tab.agent_type.clone())
+    let scope = serde_json::json!({
+        "targetInstallationId": target_installation_id,
+        "tabId": tab_id,
+        "providerId": pid,
+        "account": account,
+        "loginId": lid,
+        "nonce": n,
+        "epoch": ep,
     });
-    let provider = resolved_provider_id
-        .as_deref()
-        .and_then(|id| state.svc.agent_registry.provider_arc(id))
+    let reply = match crate::mesh_routes::relay::fetch_owner_remote_browser_action(
+        state,
+        target_installation_id,
+        scope,
+    )
+    .await
+    {
+        Ok(resp) => resp,
+        Err((StatusCode::FORBIDDEN, reason)) => return Err((StatusCode::FORBIDDEN, reason)),
+        Err((status, reason)) => {
+            log::debug!(
+                "[secure_input] remote owner browser-action lookup skipped: status={status} reason={reason}"
+            );
+            return Ok(None);
+        }
+    };
+    if !reply.ok {
+        if reply.status == StatusCode::FORBIDDEN.as_u16() {
+            return Err((
+                StatusCode::FORBIDDEN,
+                reply
+                    .error
+                    .unwrap_or_else(|| "Remote peer denied owner browser-action lookup".to_owned()),
+            ));
+        }
+        return Ok(None);
+    }
+    let Some(data) = reply.data else {
+        return Ok(None);
+    };
+    let remote_action: codeterm_service_core::service::agent_runtime::login::PendingCliBrowserAction =
+        serde_json::from_value(data).map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Remote peer returned malformed sign-in browser action metadata".to_owned(),
+            )
+        })?;
+    if remote_action.provider_id != pid
+        || account
+            .as_deref()
+            .is_some_and(|expected| expected != remote_action.account)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Remote peer returned sign-in metadata for a mismatched provider or account".to_owned(),
+        ));
+    }
+    validate_verified_browser_action(
+        state,
+        Some(pid),
+        &remote_action.url,
+        BrowserActionMeta {
+            account_label: remote_action.account_label.or(meta.account_label),
+            billing_mode: remote_action.billing_mode.or(meta.billing_mode),
+            cli_auth_state: remote_action.cli_auth_state.or(meta.cli_auth_state),
+            sdk_auth_state: remote_action.sdk_auth_state.or(meta.sdk_auth_state),
+            entitlement_state: remote_action.entitlement_state.or(meta.entitlement_state),
+            next_action: meta.next_action,
+            recovery_action: meta.recovery_action,
+            callback_supported: remote_action.callback_supported.or(meta.callback_supported),
+        },
+    )
+    .map(Some)
+}
+
+async fn fetch_pending_browser_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<BrowserActionScopeBody>,
+) -> Result<
+    (
+        HeaderMap,
+        Json<codeterm_service_core::service::agent_runtime::login::PendingCliBrowserAction>,
+    ),
+    (StatusCode, String),
+> {
+    require_delivery_authority(&state, &headers)?;
+    let own_id = state.mesh.lock().status().instance_id;
+    if body.target_installation_id != own_id {
+        return Err((
+            StatusCode::CONFLICT,
+            "Browser action request belongs to a different installation".to_owned(),
+        ));
+    }
+    let action = codeterm_service_core::service::agent_runtime::login::pending_cli_browser_action(
+        &state.svc,
+        &body.tab_id,
+        Some(body.provider_id.as_str()),
+        body.account.as_deref(),
+        Some(body.login_id.as_str()),
+        Some(body.nonce.as_str()),
+        Some(body.epoch),
+    )
+    .ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            "No matching pending provider sign-in for the exact binding".to_owned(),
+        )
+    })?;
+    let provider = state
+        .svc
+        .agent_registry
+        .provider_arc(&action.provider_id)
         .ok_or_else(|| {
             (
                 StatusCode::BAD_REQUEST,
@@ -406,22 +590,9 @@ fn resolve_browser_action(
             "Provider does not declare an official HTTPS sign-in destination".to_owned(),
         )
     })?;
-    let (url, destination_host) =
-        secure_input::validate_official_provider_login_url(&raw_url, &cli_login.url_pattern)
-            .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
-
-    Ok(Some(SecureInputBrowserAction {
-        url,
-        destination_host,
-        account_label: sanitize_optional_meta(meta.account_label, 128),
-        billing_mode: sanitize_optional_meta(meta.billing_mode, 32),
-        cli_auth_state: sanitize_optional_meta(meta.cli_auth_state, 32),
-        sdk_auth_state: sanitize_optional_meta(meta.sdk_auth_state, 32),
-        entitlement_state: sanitize_optional_meta(meta.entitlement_state, 32),
-        next_action: sanitize_optional_meta(meta.next_action, 160),
-        recovery_action: sanitize_optional_meta(meta.recovery_action, 200),
-        callback_supported: Some(meta.callback_supported.unwrap_or(cli_login.code_input)),
-    }))
+    secure_input::validate_official_provider_login_url(&action.url, &cli_login.url_pattern)
+        .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+    Ok(no_store_json(action))
 }
 
 async fn create_request(
@@ -489,6 +660,7 @@ async fn create_request(
     let browser_action = resolve_browser_action(
         &state,
         requester_tab_id.is_some(),
+        &target_machine.installation_id,
         target_machine.is_remote,
         &consumer,
         body.browser_url.as_deref(),
@@ -502,7 +674,8 @@ async fn create_request(
             recovery_action: body.recovery_action,
             callback_supported: body.callback_supported,
         },
-    )?;
+    )
+    .await?;
 
     let is_tab_requester = requester_tab_id.is_some();
     let view = state

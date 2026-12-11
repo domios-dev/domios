@@ -116,6 +116,27 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.ok(reduced.events.some((e) => e.kind === "turnState" && e.state === "idle"));
   assert.ok(!reduced.events.some((e) => "threadId" in e && e.threadId === "foreign-sess"));
   assert.equal(runtimeStoredHistoryAvailable(), false);
+
+  // readHistory maps strictly to session/history (never commands/list) and refuses unverified payloads.
+  const histPlan = runtimePlan(boundCtx, { kind: "readHistory", threadId: "sess-1" });
+  assert.equal(histPlan.action.kind, "request");
+  assert.equal(histPlan.action.call.method, "session/history");
+  const histOk = runtimeResponse(boundCtx, { kind: "readHistory", threadId: "sess-1" }, histPlan.state, {
+    kind: "success",
+    value: {
+      threadId: "sess-1",
+      items: [{ id: "u-1", seq: 1, type: "user", content: "hello" }],
+      nextCursor: null,
+    },
+  });
+  assert.equal(histOk.kind, "complete");
+  assert.equal(histOk.result.kind, "historyPage");
+  assert.equal(histOk.result.items.length, 1);
+  const histBad = runtimeResponse(boundCtx, { kind: "readHistory", threadId: "sess-1" }, histPlan.state, {
+    kind: "success",
+    value: { threadId: "wrong-sess", items: [] },
+  });
+  assert.equal(histBad.kind, "refused");
 }
 
 // 3. R4: Structured onboarding preserves absent-provider offer, decline, retry, stale binding rejection, and reordered/unknown choice refusal.
