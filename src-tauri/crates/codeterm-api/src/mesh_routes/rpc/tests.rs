@@ -214,6 +214,7 @@ fn mesh_rpc_never_erases_an_agent_actor_into_owner_authority() {
             "plan.task.close",
             "plan.task.remote_ack",
             "plan.task.remote_report",
+            "plugin:opaque.verb",
         ] {
             let expected = origin.owner_trusted()
                 || (origin == AuthenticatedOrigin::Agent
@@ -265,8 +266,9 @@ fn agent_remote_ack_and_report_match_the_signed_worker() {
 }
 
 #[test]
-fn allowlist_is_plan_domain_and_capability_discovery_only() {
+fn allowlist_is_plan_domain_capability_discovery_and_plugin_verbs_only() {
     for method in [
+        "plugin:opaque.verb",
         "plan.get",
         "spec.show",
         "effort.link",
@@ -282,6 +284,7 @@ fn allowlist_is_plan_domain_and_capability_discovery_only() {
         "system.identify",
         "system.capabilities.extra",
         "plugin.exec",
+        "plugin.receiver_target.set",
         "cron.list",
     ] {
         assert!(!method_allowed(method), "{method}");
@@ -307,12 +310,14 @@ fn response_cache_is_bounded() {
 fn remote_context_cannot_claim_a_local_tab() {
     let mut params = Some(serde_json::json!({
         "caller_tab_id": "foreign-tab",
+        "sessionId": "foreign-tab",
         "owner": {"tab_id": "foreign-tab", "session_id": "foreign-session"},
         "body": "kept",
     }));
     sanitize_remote_context(&mut params);
     let params = params.unwrap();
     assert!(params.get("caller_tab_id").is_none());
+    assert!(params.get("sessionId").is_none());
     assert!(params["owner"].get("tab_id").is_none());
     assert_eq!(params["body"], "kept");
 }

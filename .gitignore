@@ -96,6 +96,7 @@ ci-rust-warnings/
 release-artifacts/
 
 # Local run evidence and scratch output never belong in the repository.
+/BUILD-TROUBLESHOOTING.local.md
 /.research/
 /artifacts/
 

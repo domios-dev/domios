@@ -84,6 +84,31 @@ fn canonical_cwd_preserves_case_and_strips_verbatim() {
 }
 
 #[test]
+fn canonical_cwd_of_possibly_missing_resolves_the_existing_ancestor() {
+    // Hosted Windows TEMP is an 8.3 short path and macOS TEMP sits behind /var.
+    let root = tempfile::tempdir().unwrap();
+    let resolved_root = PathBuf::from(canonical_cwd(&root.path().to_string_lossy()));
+    let missing = root.path().join("gone").join("lane");
+
+    assert_eq!(
+        canonical_cwd_of_possibly_missing(&missing.to_string_lossy()),
+        resolved_root
+            .join("gone")
+            .join("lane")
+            .display()
+            .to_string()
+    );
+    assert_eq!(
+        canonical_cwd_of_possibly_missing(&root.path().to_string_lossy()),
+        canonical_cwd(&root.path().to_string_lossy())
+    );
+    assert_eq!(
+        canonical_cwd_of_possibly_missing("relative/missing/"),
+        "relative/missing"
+    );
+}
+
+#[test]
 fn normalize_cwd_ignores_verbatim_drive_and_unc_prefixes() {
     assert_eq!(
         normalize_cwd(r"\\?\C:\lanes\worker"),

@@ -9,7 +9,7 @@ pub(crate) mod api_map;
 pub(crate) mod cloud;
 mod parse;
 mod relay;
-mod rpc;
+pub(crate) mod rpc;
 mod tab_list;
 mod tty_line_guard;
 mod update;
@@ -21,7 +21,9 @@ mod tests;
 pub use cloud::MeshCloudAction;
 pub use parse::parse_ip_port;
 pub use relay::mesh_relay_cmd;
-pub(crate) use relay::{mesh_relay_fetch_json, mesh_relay_invoke_result};
+pub(crate) use relay::{
+    mesh_relay_fetch_json, mesh_relay_invoke_result, with_answering_peer, AnsweringPeer,
+};
 
 fn remote_close_tab_id(command: &Commands) -> Option<&str> {
     match command {
@@ -190,6 +192,9 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
             Commands::Radar { action } => {
                 crate::cmd::radar::handle_radar(&mut client, cli.json, action)
             }
+            Commands::Plugin {
+                action: crate::PluginAction::Pass(parts),
+            } => crate::cmd::plugin::remote::handle_pass(&mut client, cli.json, parts),
             _ => unreachable!(),
         }
         return;
@@ -214,7 +219,7 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
 
     let (base, _) = super::read_api_config();
 
-    // `update install --auto` is a two-step flow: force-check then install.
+    // `update install` is a two-step flow: force-check then install, with or without `--auto`.
     if let Commands::Update {
         action,
         manifest_url,
@@ -227,7 +232,7 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
             after_update.clone(),
         );
         if let UpdateAction::Install {
-            auto: true,
+            auto: _,
             manifest_url,
             from_file: None,
             continue_prompt: None,

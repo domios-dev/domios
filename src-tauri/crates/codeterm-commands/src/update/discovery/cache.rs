@@ -2,22 +2,38 @@ use std::future::Future;
 
 pub struct SingleFlight<T> {
     gate: tokio::sync::Mutex<()>,
-    completed: parking_lot::Mutex<(u64, Option<Result<T, String>>)>,
+    completed: parking_lot::Mutex<Completed<T>>,
+}
+
+struct Completed<T> {
+    generation: u64,
+    explicit: bool,
+    result: Option<Result<T, String>>,
 }
 
 impl<T: Clone> SingleFlight<T> {
     pub const fn new() -> Self {
         Self {
             gate: tokio::sync::Mutex::const_new(()),
-            completed: parking_lot::Mutex::new((0, None)),
+            completed: parking_lot::Mutex::new(Completed {
+                generation: 0,
+                explicit: false,
+                result: None,
+            }),
         }
     }
 
     pub fn generation(&self) -> u64 {
-        self.completed.lock().0
+        self.completed.lock().generation
     }
 
-    pub async fn run<F, Fut>(&self, generation: u64, refresh: F) -> Result<T, String>
+    /// An explicit caller never shares an automatic result, which may come from the throttled cache.
+    pub async fn run<F, Fut>(
+        &self,
+        generation: u64,
+        explicit: bool,
+        refresh: F,
+    ) -> Result<T, String>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T, String>>,
@@ -25,16 +41,17 @@ impl<T: Clone> SingleFlight<T> {
         let _guard = self.gate.lock().await;
         {
             let completed = self.completed.lock();
-            if completed.0 != generation {
-                if let Some(result) = &completed.1 {
+            if completed.generation != generation && (completed.explicit || !explicit) {
+                if let Some(result) = &completed.result {
                     return result.clone();
                 }
             }
         }
         let result = refresh().await;
         let mut completed = self.completed.lock();
-        completed.0 = completed.0.wrapping_add(1);
-        completed.1 = Some(result.clone());
+        completed.generation = completed.generation.wrapping_add(1);
+        completed.explicit = explicit;
+        completed.result = Some(result.clone());
         result
     }
 }

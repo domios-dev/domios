@@ -1,6 +1,7 @@
 use crate::{
-    state::{Queued, State, BATCH_CAP, QUEUE_CAP, RETRY_DELAYS_MS},
-    AnalyticsSink, Config, Consent, Counters, DeliveryEvent, DeliveryResult, Event, Mode,
+    state::{Pending, Queued, State, BATCH_CAP, QUEUE_CAP, RETRY_DELAYS_MS},
+    AnalyticsSink, Config, Consent, Counters, DeliveryEvent, DeliveryResult, Event, InstallKind,
+    Mode,
 };
 use serde::Serialize;
 use std::{path::PathBuf, sync::Arc};
@@ -31,6 +32,18 @@ impl Engine {
         state.user_id = None;
         if state.consent == Consent::Off {
             state.clear();
+            // A new install that stays opted out across a restart opts in late, not during onboarding.
+            if !state.first_run_recorded && state.install == Some(InstallKind::New) {
+                state.install = Some(InstallKind::LateOptIn);
+            }
+        }
+        if state.install.is_none() && !state.first_run_recorded {
+            // Settings from before install tracking are an upgrade: updates report update_installed, never a first run.
+            state.first_run_recorded = true;
+            state.first_run_time = None;
+            state
+                .queue
+                .retain(|queued| !matches!(queued.event, Event::AppFirstRun { .. }));
         }
         if state.config.project != config.project
             || state.config.zone != config.zone
@@ -112,6 +125,36 @@ impl Engine {
         }
     }
 
+    /// Queues a new install's first General Agent start, or keeps it as a local marker until consent is On.
+    /// An upgrade takes the normal event path.
+    pub fn first_agent(&mut self, event: Event, now: u64) -> Result<bool, String> {
+        if self.state.install.is_none()
+            || (self.state.consent == Consent::On && self.sink.enabled())
+        {
+            return self.enqueue(event, now);
+        }
+        if self.state.first_agent.is_none() {
+            let mut next = self.state.clone();
+            next.first_agent = Some(Pending { time: now, event });
+            self.commit(next)?;
+        }
+        Ok(false)
+    }
+
+    pub fn replay_first_agent(&mut self, now: u64) -> Result<(), String> {
+        if self.state.consent != Consent::On
+            || !self.sink.enabled()
+            || self.state.first_agent.is_none()
+        {
+            return Ok(());
+        }
+        let mut next = self.state.clone();
+        if let Some(pending) = next.first_agent.take() {
+            push(&mut next, pending.event, pending.time, now);
+        }
+        self.commit(next)
+    }
+
     pub fn enqueue(&mut self, event: Event, now: u64) -> Result<bool, String> {
         self.enqueue_on_day(event, now, chrono::Local::now().date_naive())
     }
@@ -151,26 +194,22 @@ impl Engine {
                     Event::AppFirstRun {
                         version: *version,
                         platform: *platform,
+                        install: next.install,
                     },
                     first_run_time,
                 ));
             }
             events.push((Event::AppOpened {}, now));
         }
+        let startup = matches!(event, Event::AppStarted { .. });
         events.push((event, now));
-        for (event, event_time) in events {
-            next.queue.push_back(Queued {
-                insert_id: Uuid::new_v4(),
-                time: event_time,
-                event,
-                user_id: next.user_id.clone(),
-                failures: 0,
-                retry_at: now,
-            });
-            if next.queue.len() > QUEUE_CAP {
-                next.queue.pop_front();
-                next.counters.dropped_oldest += 1;
+        if startup {
+            if let Some(pending) = next.first_agent.take() {
+                events.push((pending.event, pending.time));
             }
+        }
+        for (event, event_time) in events {
+            push(&mut next, event, event_time, now);
         }
         self.commit(next)?;
         Ok(true)
@@ -249,5 +288,20 @@ impl Engine {
             next.counters.retry_exhausted += exhausted;
         }
         self.commit(next)
+    }
+}
+
+fn push(next: &mut State, event: Event, time: u64, now: u64) {
+    next.queue.push_back(Queued {
+        insert_id: Uuid::new_v4(),
+        time,
+        event,
+        user_id: next.user_id.clone(),
+        failures: 0,
+        retry_at: now,
+    });
+    if next.queue.len() > QUEUE_CAP {
+        next.queue.pop_front();
+        next.counters.dropped_oldest += 1;
     }
 }

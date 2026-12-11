@@ -1,5 +1,6 @@
 use super::*;
 use crate::engine::Engine;
+mod activation;
 mod injected;
 trait TestDestination {
     fn destination(&mut self, endpoint: String);
@@ -376,6 +377,10 @@ fn catalog_every_event_rejects_extra_properties_and_unknown_enum_values() {
         let mut properties = serde_json::Map::new();
         for (field, kind) in fields.as_object().unwrap() {
             let kind = kind.as_str().unwrap();
+            let kind = kind
+                .strip_prefix("Option<")
+                .and_then(|inner| inner.strip_suffix('>'))
+                .unwrap_or(kind);
             let value = match kind {
                 "Version" => serde_json::json!("1.2.3"),
                 "u32" => serde_json::json!(1),

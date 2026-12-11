@@ -27,6 +27,17 @@ fn qualify(id: &str, arguments: Value, expected: Value) {
         })
         .collect::<Vec<_>>();
     let mut definition = document.bind(&assignments).unwrap();
+    // Cards are qualified on their lines, not on shell start-up time: a cold hosted
+    // Windows VM passes the 10s default, so a command step gets the longest bound allowed.
+    let hang_bound = format!(
+        "{}s",
+        codeterm_blueprint_types::blueprint_pipeline::MAX_COMMAND_STEP_RUNTIME_MS / 1000
+    );
+    for step in definition["steps"].as_array_mut().into_iter().flatten() {
+        if step.get("run").is_some() {
+            step["timeout"] = json!({ "lit": hang_bound });
+        }
+    }
     definition["trigger"] = json!({"type":"schedule","every":{"lit":"1h"}});
     definition["result"] = json!({"to":"notify"});
     let root = tempfile::tempdir().unwrap();
@@ -119,10 +130,6 @@ fn blueprint_v2_intent_catalog_native_checks_fan_in() {
     );
 }
 #[test]
-#[cfg_attr(
-    windows,
-    ignore = "cold child starts on hosted windows-2025 exceed the native deadline; fix in the next version"
-)]
 fn blueprint_v2_intent_catalog_native_command_lines() {
     let command = if cfg!(windows) {
         "Write-Output 'disk ok', '', 'mem ok'"

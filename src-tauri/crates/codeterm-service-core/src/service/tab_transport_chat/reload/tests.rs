@@ -4,6 +4,7 @@ use crate::chatbackend::ChatBackendError;
 use crate::multiplexer::state::MultiplexerState;
 use crate::service::test_fixture::ServiceFixture;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,8 @@ struct Generation {
     busy: Arc<Mutex<HashSet<String>>>,
     closed: Arc<Mutex<Vec<String>>>,
     polled: Arc<Mutex<mpsc::Sender<String>>>,
+    /// Refuses calls pre-entry, as the plugin runtime does while an install holds its bundle.
+    refusing: Arc<AtomicBool>,
 }
 
 impl Generation {
@@ -26,6 +29,7 @@ impl Generation {
             busy: Arc::default(),
             closed: Arc::default(),
             polled: Arc::new(Mutex::new(sender)),
+            refusing: Arc::default(),
         };
         (generation, polled)
     }
@@ -53,6 +57,9 @@ impl ChatBackendProvider for Generation {
     }
 
     fn poll(&self, session: &str, _: Option<&str>) -> Result<StructuredChat, ChatBackendError> {
+        if self.refusing.load(Ordering::SeqCst) {
+            return Err(ChatBackendError::Busy("opaque refusal".into()));
+        }
         let _ = self.polled.lock().send(session.to_owned());
         Ok(StructuredChat {
             done: Some(!self.busy.lock().contains(session)),
@@ -170,6 +177,99 @@ fn reload_reopens_idle_tabs_on_the_new_vm_and_defers_a_working_tab_until_idle() 
             .all(|(_, result)| *result == Ok(ChatBackendRebind::Current)),
         "a second pass finds nothing left on the replaced VM: {settled:?}"
     );
+}
+
+fn assert_not_failed(service: &ServiceContext, tab_id: &str) {
+    let mux = service.mux.read();
+    let tab = mux.get_tab(tab_id).unwrap();
+    assert_ne!(
+        tab.boot_stage,
+        Some(codeterm_types::pty::BootStage::SpawnFailed)
+    );
+    assert!(
+        tab.boot_failure_reason.is_none(),
+        "{:?}",
+        tab.boot_failure_reason
+    );
+    assert_ne!(
+        tab.agent_state.as_ref().and_then(|live| live.subtype),
+        Some(QuestionSubtype::Error)
+    );
+}
+
+#[test]
+fn only_a_typed_refusal_counts_as_busy() {
+    assert!(is_admission_busy(
+        &ChatBackendError::Busy("opaque".into()).to_string()
+    ));
+    for reason in [
+        ChatBackendError::Call("Script(\"AdmissionBusy chat_backend_busy:\")".into()).to_string(),
+        "AdmissionBusy".to_owned(),
+    ] {
+        assert!(!is_admission_busy(&reason), "{reason}");
+    }
+}
+
+#[test]
+fn install_refusing_calls_during_a_running_turn_defers_the_reload_without_cutting_it() {
+    let (old, _) = Generation::new("old");
+    let (fixture, tabs) = live_tabs(1, &old);
+    let service = &fixture.service;
+    let tab = &tabs[0];
+    let session = old.session(tab);
+    old.busy.lock().insert(session.clone());
+
+    // The install holds the bundle: every call into the running plugin is refused pre-entry.
+    old.refusing.store(true, Ordering::SeqCst);
+    let refused = service.chatbackend_poll(PLUGIN, &session, None);
+    assert!(
+        matches!(&refused, Err(error) if is_admission_busy(error)),
+        "{refused:?}"
+    );
+    assert_not_failed(service, tab);
+    let bound = service.chatbackend_bound_session(PLUGIN, &session).unwrap();
+    assert_eq!(
+        bound.current(),
+        Ok(()),
+        "a refused call never fails the session"
+    );
+
+    // The reload lands while the old VM still refuses: the turn's state is unknown, so it waits.
+    let (new, new_polls) = Generation::new("new");
+    service
+        .chatbackend_registry
+        .register(PLUGIN, Arc::new(new.clone()));
+    let results = service.reopen_reloaded_chatbackend_tabs_now(PLUGIN);
+    assert_eq!(
+        results,
+        vec![(tab.clone(), Ok(ChatBackendRebind::Deferred))]
+    );
+    assert!(old.closed.lock().is_empty(), "the running turn was cut");
+    assert_eq!(backing_session(service, tab), Some(session.clone()));
+    assert!(service.chatbackend_rebind_pending(tab));
+
+    // The install ends; the turn keeps running on the old VM until it finishes.
+    old.refusing.store(false, Ordering::SeqCst);
+    let running = service.chatbackend_poll(PLUGIN, &session, None).unwrap();
+    assert_eq!(running.done, Some(false));
+    assert!(old.closed.lock().is_empty());
+    assert_not_failed(service, tab);
+
+    old.busy.lock().remove(&session);
+    let _ = service.chatbackend_poll(PLUGIN, &session, None);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let polled = new_polls
+            .recv_timeout(remaining)
+            .expect("the finished turn never moved to the new VM");
+        if polled == new.session(tab) {
+            break;
+        }
+    }
+    assert_eq!(backing_session(service, tab), Some(new.session(tab)));
+    assert_eq!(*old.closed.lock(), vec![session]);
+    assert_not_failed(service, tab);
 }
 
 #[test]

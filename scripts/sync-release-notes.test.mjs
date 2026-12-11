@@ -56,3 +56,10 @@ test('placeholder qualification drafts take the replacement notes', () => {
   const notes = changelogNotes('v1.22.0', changelog);
   assert.equal(chooseCanonicalBody('v1.22.0', marker, notes), notes);
 });
+
+test('release notes quoting the owner chat in Cyrillic refuse publication with the rule', () => {
+  const marker = '<!-- qualification:{"source_sha":"a","run_id":"1"} -->';
+  const quoted = changelogNotes('v1.22.0', changelog) + '\n\n- Релизьте сейчас.';
+  assert.throws(() => chooseCanonicalBody('v1.22.0', marker, quoted),
+    /release notes for v1\.22\.0 has Cyrillic text on line \d+; the owner's chat is never quoted/);
+});

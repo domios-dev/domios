@@ -36,6 +36,66 @@ each failed run. An untested proposal must not become an established recipe.
 - Keep PROD 7685 untouched. Native builds, suites and installs follow the assigned machine and
   checkout ownership. Do not stop another owner's process or replace installed files manually.
 
+## From the owner's word to an updated fleet
+
+The owner's one-word release order ("релизьте") is the publication GO for the next application
+version. It authorizes every `gh` write the release needs from then on; never send the owner to the
+GitHub UI. The documented path is one command, run from the reviewed candidate checkout:
+
+```bash
+bash build.sh release-train --dry-run                    # stage plan and refusals, no writes
+bash build.sh release-train [--version X.Y.Z]            # release GO: run or resume up to a green release PR
+bash build.sh release-train --publish [--version X.Y.Z]  # the owner's word: merge, approve, publish, verify, fleet
+```
+
+Without `--publish` the train stops (exit 0) before the merge and the `release-publish` approval and
+says it awaits the owner's publication GO; pass `--publish` only with that word. A run started with
+`--publish` from the beginning goes straight through.
+
+The version defaults to package.json, or its next patch when that is already published. Stages:
+merge `origin/master` into the release line when it is not an ancestor (master requires an up-to-date
+release PR and the previous release's merge commit exists only there; a conflict stops the train) ->
+preflight (clean tree, unpublished version, gh as `rollacode`, an English `## [X.Y.Z]` CHANGELOG
+section, runner load, then `build.sh release-preflight` once per candidate before any write; the bump
+commit inherits its parent's pass) -> route each release selector to its self-hosted runner or hosted image
+-> version bump and sync (one commit) -> fast-forward push of `release/next`
+-> wait for its exact-SHA push CI -> open the release PR with its complete generated body -> wait for
+the required checks -> `gh pr merge --merge --admin --match-head-commit <head>` -> find the master
+push release run -> verify it is that push and approve the single `release-publish` deployment ->
+wait for publication -> verify the public release, `releases/latest`, served `domios-latest*.json` and
+the closure boundary (`check-release-closure.mjs` over the records `release-served-metadata.mjs` minted)
+-> confirm fixed issues closed -> sync develop through the master -> develop merge PR
+(`release: sync develop with the published Domios X.Y.Z`, `gh pr merge --merge --admin`) ->
+`domios update install --auto` on every reachable mesh peer -> report in
+`<git-common-dir>/release-train/vX.Y.Z.md`. The local machine updates last: the train writes the
+complete report first, starts the local install and exits, because that update restarts its host;
+confirm the local version with `domios identify` after the restart.
+
+Every run re-reads git, GitHub and the fleet, judges each stage from that state alone
+(`scripts/release-train-stages.mjs`) and executes only the first unfinished one, so a rerun after
+any failure resumes there; push, PR creation, merge and approval are never repeated once GitHub shows
+them. A refused stage stops with its reason: fix the cause and rerun, never hand-finish a stage.
+A fix after the release PR's checks failed is a new candidate: commit it on the release line and rerun.
+Before pushing, the train closes that PR (it never touches a green one) and opens a fresh PR with the
+new body once the new push CI passes. Closed PRs never count as the release's PR.
+A daemon restart loses the train's running command; Domios reports the loss to the tab owner. Re-issuing
+the same command on that report is a resume, not a manual step; any other rerun is logged as manual.
+Runner routing: `scripts/release-runner-preferences.json` names each release selector's preferred
+self-hosted labels, so a selector routed hosted earlier returns to them. A selector stays or returns
+self-hosted when a matching runner is online and idle per the GitHub runners API, which decides
+whether a job can run; its `host-<machine>` mesh peer only samples load. A sample under the free
+memory and CPU limits, or no sample at all ("load unverified": the peer is off the mesh or a remote
+probe tab needs an owner credential), keeps self-hosted. An offline or busy runner or a sampled host
+over the limit routes to the hosted image. The route stage writes only variables whose value differs and logs each restore command
+(`bash scripts/check-release-runners.sh` reports the same decision). Hosted is always a working
+fallback: packaging job timeouts fit a cold hosted build.
+
+- Never edit the release PR (title, body, base) after its checks are green: an edit reruns the
+  body-reading Release qualification. Write the complete body at creation.
+- Public PR, release-note and issue text never carries the owner's chat. Paraphrase in English;
+  `release_issue_contract.py public-text`, the release PR check and `sync-release-notes.mjs` refuse
+  Cyrillic text with that rule.
+
 ## Public repository policy
 
 Follow [the public repository handoff](../../../docs/release/public-repo.md) before enabling public Actions.
@@ -67,11 +127,14 @@ Release workflows split into two protected environments, provisioned and read ba
   `required_reviewers` per job, keeping one `release-publish` job per publication path ensures
   strictly one owner gate per release.
 
-CI pending with no jobs = an older run is waiting on `release-publish` approval; `release-queue.yml` cancels it on push; manual: `gh api -X POST repos/domios-dev/domios/actions/runs/<id>/force-cancel`.
+CI pending with no jobs = an older run is waiting on `release-publish` approval; `release-queue.yml` cancels it on push (`scripts/release-queue.mjs`; a run that completed before the cancel counts as done, any other error fails).
 
 - **Publication** (the master merge of the release PR and its `release-publish` gate) requires the
-  owner's explicit GO for each release. After verifying the run's event (`push`), branch (`master`),
-  and exact head SHA, approve the single `release-publish` deployment and read it back:
+  owner's explicit GO for each release, given in the agent chat. With that GO the agent drives the
+  release to the end itself through `build.sh release-train`, which issues these `gh` commands (release
+  PR merge, the `release-publish` approval, readback); never send the owner to the GitHub UI. After
+  verifying the run's event (`push`), branch (`master`), and exact head SHA, approve the single
+  `release-publish` deployment and read it back:
 
   ```bash
   gh api repos/domios-dev/domios/actions/runs/RUN_ID/pending_deployments
@@ -210,9 +273,10 @@ then sync them here. Never hand-edit the bundled snapshot.
    evidence; do not rerun identical suites in the release graph.
 4. Verify configured runner selectors with `bash scripts/check-release-runners.sh` and
    credential preflight through `release-credentials.yml`. The local check needs the owner's
-   gh login: it skips private-runner discovery for hosted images and requires one online runner
-   matching every label in each self-hosted array. It does not prove hosted capacity or signing;
-   completed Actions jobs do. Confirm the intended version is unpublished.
+   gh login: it skips private-runner discovery for hosted images and requires, per self-hosted
+   array, one online idle runner on a host without foreign memory/CPU load; it exits 1 and names
+   the hosted image for every other selector, which the release train routes there. It does not
+   prove hosted capacity or signing; completed Actions jobs do. Confirm the intended version is unpublished.
    **Initial setup or workflow-list change:** after the owner creates `release/next`, the release
    Orchestrator uses standing owner permission to apply the reviewed
    [runner-group payload](../../../.github/admin/runner-group-policy.json) to `domios-trusted`
@@ -225,8 +289,9 @@ then sync them here. Never hand-edit the bundled snapshot.
    for a new version uses the same policy. Confirm runner assignment on the new push.
    Do not manually create `vX.Y.Z`; release.yml owns tag creation and promotion.
 5. The final manifest job requires all builds and test gates, publishes and verifies served
-   bytes after the admin merge starts promotion. The master ruleset reports the PR as BLOCKED, so
-   the admin merges with `gh pr merge <n> --merge --admin` (never squash or rebase). Merge within
+   bytes after the admin merge starts promotion. The owner merges with
+   `gh pr merge <n> --merge --admin --match-head-commit <head>` (never squash or rebase): `--admin`
+   uses only the owner's update bypass, while the master required checks have no bypass actor. Merge within
    three days of the green run: its qualification artifact expires after that. Synchronize develop
    through an admin merge PR. After verified publication and synchronization, confirm the remote
    release tip is the merged source and no release jobs are active. The owner deletes
@@ -251,7 +316,8 @@ plugin tests, script test contracts and the Rust full/platform/embeddings suites
 job qualifies only when its failed steps are the test steps: compilation, formatting,
 generated-bundle checks, setup, receipt storage and cleanup failures cannot be waived.
 
-Admission checks the exact completed owner tests.yml push run directly because its normal
+Admission reads the hidden draft through the authenticated releases list; the by-tag endpoint
+never returns drafts. Admission checks the exact completed owner tests.yml push run directly because its normal
 qualification receipt may be skipped. It derives only the fixed test reporting consequences:
 CI result, Rust test receipts, Rust warning report and qualification receipt. A report must
 fail only in its known dependency-check step; the warning log must prove no missing
@@ -277,7 +343,9 @@ version's line; do not change this qualified head or mix runs' assets.
 
 ## PR CI tiers
 
-All PRs into develop, including forks and Dependabot, use tests-side.yml:
+All PRs into develop, including forks and Dependabot, use tests-side.yml (never on `edited`: no job
+reads the title or body, so an edit neither restarts it nor resets PR result; a base retarget reruns
+only through a push or reopen):
 repository guards, fmt-check, TS static/unit/Vitest, plugin bundles/tests and
 one cargo check --workspace --all-targets --locked. Every job defaults to
 ubuntu-24.04 with read-only permissions and no repository/environment secrets.
@@ -762,7 +830,8 @@ Public-Issue: rollacode/codeterm-releases#<number>
 ```
 
 Integration PRs use metadata; the final master PR gets generated closing keywords through
-`release_issue_contract.py repository-closes`, `reconcile` and `audit-commits`. Record investigated
+`release_issue_contract.py repository-closes`, `reconcile` and `audit-commits`. A generated
+`Closes #N` beside the same declared `Repository-Issue` is one reference; the same form twice fails. Record investigated
 and deferred issues with reasons; do not invent fixes or handwrite a second closing set.
 Public issues close only after qualification plus this version's served metadata/status/size verification passes
 `check-release-closure.mjs`. The closure boundary records validator run ID/repository/URL and source
@@ -890,4 +959,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 37 -->
+<!-- revision: 45 -->

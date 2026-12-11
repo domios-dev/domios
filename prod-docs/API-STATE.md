@@ -179,7 +179,7 @@ the change instead — `domios notify send --offer <surface> --offer-accept <lab
 | Method | Path | Body / Query | Description |
 |--------|------|------|-------------|
 | GET | `/api/update/check` | `?force=true` | Check the active channel; cached for one hour, and limited to about twice an hour across restarts, unless forced. A failed check answers 502 with `{error}` and leaves the updater idle. |
-| POST | `/api/update/install` | `?method=auto&manifest_url=...&after_update=...&continue_tab=...` | Install as described below; without `auto`, requires a prior check and returns a package-manager command, browser URL, or `up_to_date`. |
+| POST | `/api/update/install` | `?method=auto&manifest_url=...&after_update=...&continue_tab=...` | Install as described below. DMG, NSIS, MSI, Debian and AppImage installs apply natively with or without `method=auto`; other installs without it require a prior check and return a package-manager command, browser URL, or `up_to_date`. |
 | GET | `/api/update/channel` | — | Active diagnostic channel: normally `{"channel":"stable"}`. |
 | POST | `/api/update/channel` | `{channel}` | Disabled; `409 update channel switching is disabled`. |
 | GET | `/api/update/status` | — | Updater progress plus durable `native_update` operation ID, sequence and outcome when readable. Unreadable handoffs are logged and omitted. |
@@ -196,7 +196,7 @@ Native auto-install uses stable, requires an attached application-host updater, 
 
 Automatic app updates save the desk before stopping its processes. Interrupted agents continue once when their own sessions are ready. A running shell with a recorded command can update even with `updater.require_idle_for_app_update = true`. The same tab restores stopped and offers **Rerun command**. Refusals name the affected tabs, their workspaces, and the reason. The authenticated calling tab is exempt from the idle requirement and its updater command is omitted from restore.
 
-`success` requires a verified replacement running the target version. The CLI exits 2 if its connection ends before verification; run `domios update status` after restart. The instance data directory retains `native-update-handoff.json` and `native-update-installer.json`. Logs print the installer evidence path and, on Windows, the expected `%TEMP%\Domios-installer.log` path; the latter records installer preflight and completion with the actual installer path. A relaunched old version reports the expected/running versions and last installer stage.
+`success` requires a verified replacement running the target version. The CLI exits 2 if its connection ends before verification; run `domios identify` after restart to read the running version. The instance data directory retains `native-update-handoff.json` and `native-update-installer.json`. Logs print the installer evidence path and, on Windows, the expected `%TEMP%\Domios-installer.log` path; the latter records installer preflight and completion with the actual installer path. A relaunched old version reports the expected/running versions and last installer stage.
 
 After restart, valid recorded provider sessions resume; stale or missing sessions launch fresh. `continue_tab` must match the authenticated local caller and uses its continuation owner. A plain shell caller has no agent session to continue and needs no `--no-continue`; agents still require their own resumable session. Full-access peers (or Custom Admin) may install remotely without a local caller continuation, subject to the same updater capability and installation method. `after_update` persists the requester's message and identity for the General Agent continuation; failure to persist refuses installation.
 
@@ -223,4 +223,4 @@ Responses carry `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, an
 
 Related documents — service registration, health, and activity: `domios docs API-SERVICES`. Bridge and cron integrations: `domios docs API-INTEGRATIONS`.
 
-<!-- revision: 56 -->
+<!-- revision: 57 -->

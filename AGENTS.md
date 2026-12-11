@@ -46,6 +46,7 @@
 - No git hooks; checks run through explicit gates and CI.
 - Builds/checks run in Team utility tabs with timeouts; DEV servers in `--purpose dev` tabs without one (`utility-shell-reports`). A busy gateway refuses: continue source work, never poll or evade it.
 - Never hand-edit generated files; regenerate CLI contracts only when definitions change.
+- When a build machine, runner or CI job misbehaves, first read the local `BUILD-TROUBLESHOOTING.local.md` in the repository root if it exists (owner's private notes, gitignored).
 
 ## Build speed (worktrees, tests, profiles)
 

@@ -614,6 +614,22 @@ impl CloudSleepReason {
     }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum InstallKind {
+    #[serde(rename = "new")]
+    New,
+    #[serde(rename = "late_opt_in")]
+    LateOptIn,
+}
+impl InstallKind {
+    pub fn from_catalog(value: &str) -> Option<Self> {
+        match value {
+            "new" => Some(Self::New),
+            "late_opt_in" => Some(Self::LateOptIn),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ProviderId {
     #[serde(rename = "acp")]
     Acp,
@@ -652,6 +668,7 @@ pub enum Event {
     AppFirstRun {
         version: Version,
         platform: Platform,
+        install: Option<InstallKind>,
     },
     AppOpened {},
     PlanViewed {},

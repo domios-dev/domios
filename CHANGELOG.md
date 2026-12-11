@@ -7,6 +7,24 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.3]
+
+### Highlights
+
+- **Updating With `domios update` Alone**: `domios update` and `domios update check` always ask for a fresh answer, locally and on paired machines, and a bare `domios update install` applies the new release natively on DMG, NSIS, MSI, Debian and AppImage installs. Debian installs pick the Debian update feed even when an AppImage environment variable was inherited.
+- **Plugin Reinstalls Keep Running Chats**: Reinstalling or reloading a chat plugin no longer cuts a chat turn that is in progress; the turn waits for the install to finish and continues on the new version.
+- **Plugin Commands Run on the Machine You Name**: `domios plugin <id> <verb> --mesh PEER` now runs on that peer and names the machine that answered, instead of silently running on the local machine.
+
+### Fixed
+
+- Update hints name `domios identify` instead of a command that does not exist.
+- Removing a worktree reached through a Windows short (8.3) path or a linked parent folder now matches the path Git recorded, and orphaned Windows terminal hosts started through a short path are cleaned up.
+- Upgrades are no longer counted as a first run in the opt-in usage analytics.
+
+### Known issues
+
+- None reported for this version.
+
 ## [1.24.2]
 
 ### Highlights

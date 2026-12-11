@@ -1,8 +1,10 @@
 name: PR CI
+# No job reads the PR title or body, so `edited` is not a trigger: an edit would cancel and restart
+# every job and reset the required PR result. Release-PR body checks live in release-pr.yml.
 on:
   pull_request:
     branches: [develop, master]
-    types: [opened, synchronize, reopened, ready_for_review, edited]
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
 concurrency:

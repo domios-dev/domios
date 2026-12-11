@@ -11,6 +11,7 @@
 #   ./build.sh release-inputs — build target-aware frontend/CLI bundle inputs
 #   ./build.sh release-bundle [--fresh-target] [tauri args...] — prepare and bundle in one gateway session
 #   ./build.sh release-preflight — run fast local sanity guards before pushing
+#   ./build.sh release-train [--dry-run] [--publish] [--version X.Y.Z] — resumable release; merge and publication need --publish
 #   ./build.sh worktree-check — explicit isolated, nonincremental checkout check
 #   ./build.sh build     — production build
 #   ./build.sh install-local — incremental production build + self-install, then resume the calling tab
@@ -108,6 +109,10 @@ if [ "$CMD" = test-related ]; then
   local related_shell="$BASH"
   if command -v cygpath >/dev/null 2>&1; then related_shell="$(cygpath -w "$BASH")"; fi
   CT_TEST_RELATED_SHELL="$related_shell" node scripts/test-related.mjs "${@:2}"
+  return $?
+fi
+if [ "$CMD" = release-train ]; then
+  node scripts/release-train.mjs "${@:2}"
   return $?
 fi
 CT_DEV_WAIT=0
@@ -2775,6 +2780,7 @@ Domios build commands
   release-bundle [--fresh-target] [tauri args...]  Package in one session; optionally use the fresh release target policy
   release-arm64-compile TAG SHA ARCHIVE  Build unsigned hosted bundles and freeze handoff in one session
   release-finalize [stage args...]  Verify/package final bytes while the stable gateway path exists
+  release-train [--dry-run] [--publish] [--version X.Y.Z]  Resumable release: preflight, bump, PR; with --publish merge, publish, verify, fleet
   ci-tests full|platform|embeddings [compile]  Compile and run ordinary, OS-specific, or embeddings Rust tests; compile stops after building
   ci-clippy                   Run the clippy repo gate through the shared compile cache
   ci-cli-tests                Run every CLI test target (contracts included) in the fast tier

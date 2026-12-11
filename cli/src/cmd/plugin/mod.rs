@@ -3,6 +3,7 @@ pub(crate) mod cli_status;
 mod context;
 pub(crate) mod package;
 mod receiver_target;
+pub(crate) mod remote;
 mod update;
 mod validate;
 
@@ -261,6 +262,16 @@ fn print_human(value: &serde_json::Value) {
 /// commands the plugin declared at spawn. A plugin-reported `{ error }` surfaces
 /// as a non-zero exit.
 fn pass_command(parts: Vec<String>) -> Result<serde_json::Value, String> {
+    let (method, mut params) = pass_request(parts)?;
+    let (mut client, _) = crate::client::SocketClient::connect_local()?;
+    params["sessionId"] = crate::nonempty_env("CODETERM_WORKER_ID")
+        .or_else(|| crate::nonempty_env("CODETERM_TAB_ID"))
+        .unwrap_or_default()
+        .into();
+    send_pass(&mut client, &method, params)
+}
+
+fn pass_request(parts: Vec<String>) -> Result<(String, serde_json::Value), String> {
     let mut it = parts.into_iter();
     let id = it
         .next()
@@ -270,16 +281,19 @@ fn pass_command(parts: Vec<String>) -> Result<serde_json::Value, String> {
         .ok_or("usage: domios plugin <id> <verb> [args…]")?;
     let (args, body) = body_source::resolve(it.collect())?;
 
-    let (mut client, _) = crate::client::SocketClient::connect_local()?;
-    let session_id = crate::nonempty_env("CODETERM_WORKER_ID")
-        .or_else(|| crate::nonempty_env("CODETERM_TAB_ID"))
-        .unwrap_or_default();
-    let method = format!("plugin:{id}.{verb}");
-    let mut params = serde_json::json!({ "args": args, "sessionId": session_id });
+    let mut params = serde_json::json!({ "args": args });
     if let Some(body) = body {
         params["body"] = body.into();
     }
-    let resp = client.call(&method, Some(params))?;
+    Ok((format!("plugin:{id}.{verb}"), params))
+}
+
+fn send_pass(
+    client: &mut impl crate::client::RpcClient,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let resp = client.call(method, Some(params))?;
     if let Some(e) = resp.get("error").and_then(|v| v.as_str()) {
         return Err(e.to_string());
     }

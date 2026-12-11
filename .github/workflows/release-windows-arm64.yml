@@ -47,7 +47,7 @@ jobs:
     environment: release-build
     # Our x64 Windows runner cross-compiles; it never receives signing credentials.
     runs-on: ${{ fromJSON(vars.RELEASE_WINDOWS_ARM64_COMPILE_RUNNER || '"windows-2025"') }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     outputs:
       sha256: ${{ steps.compile.outputs.sha256 }}
     env:

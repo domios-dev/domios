@@ -14,25 +14,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: scripts/release-queue.mjs
+          sparse-checkout-cone-mode: false
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |-
-            const branch = context.ref.replace(/^refs\/heads\//, '');
-            const statuses = ['waiting', 'pending', 'queued', 'in_progress'];
-            for (const status of statuses) {
-              const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-                ...context.repo, workflow_id: 'tests.yml', branch, status, per_page: 100,
-              });
-              for (const run of runs) {
-                if (run.head_sha === context.sha) continue;
-                const head = await github.rest.repos.getBranch({ ...context.repo, branch });
-                if (head.data.commit.sha !== context.sha) {
-                  core.info(`A newer push superseded ${context.sha}; stopping queue cleanup`);
-                  return;
-                }
-                core.info(`Force-cancelling stale CI run ${run.id} (${run.head_sha}, ${run.status})`);
-                await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel', {
-                  ...context.repo, run_id: run.id,
-                });
-              }
-            }
+            const {pathToFileURL} = require('node:url');
+            const {cancelStaleRuns} = await import(pathToFileURL(process.env.GITHUB_WORKSPACE + '/scripts/release-queue.mjs').href);
+            await cancelStaleRuns({github, context, core});

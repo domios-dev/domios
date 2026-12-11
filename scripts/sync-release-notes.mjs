@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { waiverReleaseNotes } from './release-test-waiver.mjs';
+import { assertPublicText } from './release-public-text.mjs';
 import { sourceRepository } from './source-repository.mjs';
 // Caller: CI release-manifest-validate.yml; scripts sync-release-notes.test.mjs; skill github-release
 
@@ -167,6 +168,7 @@ export function chooseCanonicalBody(tag, sourceBody, replacementBody) {
   if (isPlaceholderBody(body, tag) || body.length < 80) {
     throw new Error(`release notes for ${tag} are still not meaningful`);
   }
+  assertPublicText(body, `release notes for ${tag}`);
   return tag === "v1.15.2" && !body.includes("### Move from CodeTerm 1.15.1") ? `${body}\n\n${manualInstallNotes}` : body;
 }
 

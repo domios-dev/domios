@@ -241,6 +241,31 @@ pub fn canonical_cwd(raw: &str) -> String {
     }
 }
 
+/// `canonical_cwd` for a path whose leaf may already be gone. The nearest existing
+/// ancestor is resolved, so Windows 8.3 short names and symlinked parents read the
+/// same as the long form Git records, and the missing components are appended as given.
+pub fn canonical_cwd_of_possibly_missing(raw: &str) -> String {
+    let raw = strip_verbatim_prefix(raw);
+    let path = Path::new(&raw);
+    if path.is_absolute() {
+        for ancestor in path.ancestors() {
+            let Ok(canonical) = std::fs::canonicalize(ancestor) else {
+                continue;
+            };
+            let (Some(canonical), Ok(missing)) = (canonical.to_str(), path.strip_prefix(ancestor))
+            else {
+                break;
+            };
+            let resolved = PathBuf::from(strip_verbatim_prefix(canonical));
+            if missing.as_os_str().is_empty() {
+                return resolved.display().to_string();
+            }
+            return resolved.join(missing).display().to_string();
+        }
+    }
+    canonical_cwd(&raw)
+}
+
 /// `std::fs::canonicalize` on Windows returns an extended-length path with a
 /// `\\?\` (or `\\?\UNC\`) verbatim prefix. Agent CLIs encode the plain cwd, so
 /// the prefix's extra leading slashes would corrupt any dir-name encoding.

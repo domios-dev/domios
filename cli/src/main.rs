@@ -191,6 +191,11 @@ fn main_impl() {
     cmd::error_contract::set_json_mode(cli.json);
     cmd::output::set_verbose(cli.verbose);
     cmd::output::configure(&args);
+    if let Commands::Plugin { action } = &mut cli.command {
+        if let Err(error) = action.lift_mesh_target(&mut cli.mesh) {
+            cmd::print::fail(2, error);
+        }
+    }
     if cli.mesh.is_some()
         && matches!(
             &cli.command,

@@ -145,7 +145,10 @@ fn history_page_native_js_parity_walks_the_whole_log_once() {
             .to_string();
         let ChatBackendError::Call(reason) = NativeHistory
             .history_page(session, cursor, 100)
-            .unwrap_err();
+            .unwrap_err()
+        else {
+            panic!("native history refusal is a call error");
+        };
         assert!(js_error.contains(&reason), "{js_error} carries {reason}");
     }
 }
