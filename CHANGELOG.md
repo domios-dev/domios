@@ -7,6 +7,16 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.4]
+
+### Fixed
+
+- No product changes. This release carries release-pipeline fixes only: release qualification, release PR handling and fleet updates.
+
+### Known issues
+
+- None reported for this version.
+
 ## [1.24.3]
 
 ### Highlights
