@@ -44,12 +44,17 @@ pub(super) async fn classify(
     error
 }
 
-/// Files whose change can end a transient start failure: the swap marker, the server helper and its manifest.
+/// Files whose change can end a transient start failure: the swap marker, the installed executables and their inventory.
 pub(crate) fn recovery_signal_paths(app: &AppHandle) -> Vec<PathBuf> {
     let mut paths = vec![update_marker()];
     if let Some(gate) = app.try_state::<NativeClientInitializationGate>() {
         paths.push(helper_path(&gate.inputs));
         paths.push(manifest_path(&gate.inputs));
+    } else if let Ok(resources) = app.path().resource_dir() {
+        paths.push(resources.join("server-component.json"));
+    }
+    if let Ok(client) = std::env::current_exe() {
+        paths.push(client);
     }
     paths
 }

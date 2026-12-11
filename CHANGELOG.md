@@ -7,6 +7,17 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.4]
+
+### Fixed
+
+- Opening Domios while an update is still installing no longer stops on a "could not start" page: the window waits until the install completes, then continues, or hands over to the newly installed version.
+- `domios update install --mesh PEER --json` reports a started installer hand-off as success with one JSON document, instead of exiting with an error and no output while the peer restarts.
+
+### Known issues
+
+- None reported for this version.
+
 ## [1.24.3]
 
 ### Highlights
