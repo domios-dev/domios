@@ -464,3 +464,46 @@ it("preserves uncertain and refused code reasons when a remote card merges updat
     await act(async () => root.unmount());
   }
 });
+
+it("skips redundant sign-in when CLI is authenticated and surfaces independent SDK/entitlement recovery", async () => {
+  bridge.invoke.mockReset();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const state: AgentRuntimeState = {
+    state: "loaded",
+    epoch: 2,
+    auth: "signedIn",
+    loginProviderName: "Claude Code",
+    loginChoices: [
+      { id: "subscription", label: "Subscription" },
+      { id: "console", label: "Console" },
+    ],
+    authAuthority: {
+      targetInstallationId: "inst-local-1",
+      targetAccount: "default",
+      accountLabel: "owner@example.test",
+      billingMode: "subscription",
+      cliAuth: "authenticated",
+      sdkAuth: "missing",
+      entitlement: "blocked_unverified",
+      skipLogin: true,
+      recoveryAction: "Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.",
+    },
+  };
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
+    const status = host.querySelector('[role="status"][aria-label="Claude Code authorization status"]');
+    expect(status).not.toBeNull();
+    expect(status!.textContent).toContain("inst-local-1");
+    expect(status!.textContent).toContain("owner@example.test");
+    expect(status!.textContent).toContain("subscription");
+    expect(status!.textContent).toContain("CLI: authenticated");
+    expect(status!.textContent).toContain("SDK: missing");
+    expect(status!.textContent).toContain("Entitlement: blocked_unverified");
+    expect(status!.textContent).toContain("unverified");
+    expect(host.querySelectorAll("button").length).toBe(0);
+    expect(bridge.invoke).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

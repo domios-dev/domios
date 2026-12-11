@@ -256,10 +256,130 @@ fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
         installation_id: job.installation_id.clone(),
         tab_id: Some(tab.to_owned()),
         provider_id: Some(job.provider.clone()),
+        account: Some(job.account.clone()),
         session_id: job.session_id.clone(),
         nonce: job.nonce.clone().unwrap_or_default(),
         epoch: job.epoch,
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pending_official_url(
+    svc: &ServiceContext,
+    tab: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<String> {
+    let jobs = JOBS.lock();
+    let job = jobs.get(tab)?;
+    if svc
+        .mux
+        .read()
+        .get_tab(tab)
+        .is_none_or(|target| !matches_tab(job, target))
+    {
+        return None;
+    }
+    if provider_id.is_some_and(|p| p != job.provider)
+        || account.is_some_and(|a| a != job.account)
+        || login_id.is_some_and(|id| job.state["login"]["loginId"].as_str() != Some(id))
+        || nonce.is_some_and(|n| job.nonce.as_deref() != Some(n))
+        || epoch.is_some_and(|e| job.epoch != e)
+    {
+        return None;
+    }
+    if job.state["login"]["status"] != "pending"
+        || job.expires_at_ms.is_some_and(|expiry| expiry <= now_ms())
+    {
+        return None;
+    }
+    job.state["login"]["url"].as_str().map(str::to_owned)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CliAuthObservation {
+    logged_in: bool,
+    account_label: Option<String>,
+    auth_method: Option<String>,
+    subscription_type: Option<String>,
+    config_directory: Option<String>,
+}
+
+fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
+    let method = obs
+        .auth_method
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if matches!(method.as_str(), "api_key" | "apikey" | "console") {
+        return "api";
+    }
+    if obs
+        .subscription_type
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+        || matches!(method.as_str(), "claudeai" | "oauth" | "subscription" | "sso")
+    {
+        return "subscription";
+    }
+    "unknown"
+}
+
+fn classify_auth_authority(
+    obs: &CliAuthObservation,
+    target_installation_id: Option<&str>,
+    target_account: &str,
+    sdk_ready: bool,
+    subscriber_approved: bool,
+) -> Value {
+    let billing_mode = classify_billing_mode(obs);
+    let cli_auth = if obs.logged_in {
+        "authenticated"
+    } else {
+        "signed_out"
+    };
+    let sdk_auth = if sdk_ready || (billing_mode == "api" && obs.logged_in) {
+        "authorized"
+    } else {
+        "missing"
+    };
+    let entitlement = if billing_mode == "api" && obs.logged_in {
+        "api_key_authorized"
+    } else if billing_mode == "subscription" {
+        if subscriber_approved {
+            "verified"
+        } else {
+            "blocked_unverified"
+        }
+    } else {
+        "unknown"
+    };
+    // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
+    let skip_login = obs.logged_in;
+    let recovery_action: Option<&'static str> = if obs.logged_in && entitlement == "blocked_unverified"
+    {
+        Some("Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.")
+    } else if obs.logged_in && sdk_auth == "missing" {
+        Some("CLI sign-in is already active for this installation; configure SDK access without repeating sign-in.")
+    } else if !obs.logged_in {
+        Some("Sign in through the approved provider flow.")
+    } else {
+        None
+    };
+    json!({
+        "targetInstallationId": target_installation_id,
+        "targetAccount": target_account,
+        "accountLabel": obs.account_label,
+        "billingMode": billing_mode,
+        "cliAuth": cli_auth,
+        "sdkAuth": sdk_auth,
+        "entitlement": entitlement,
+        "skipLogin": skip_login,
+        "recoveryAction": recovery_action,
+    })
 }
 
 fn project_job_state(job: &Job, now: u64) -> Value {
@@ -281,7 +401,7 @@ fn project_job_state(job: &Job, now: u64) -> Value {
     snapshot
 }
 
-async fn authenticated(provider: Arc<dyn AgentProvider>) -> Result<bool, String> {
+async fn probe_auth_observation(provider: Arc<dyn AgentProvider>) -> Result<CliAuthObservation, String> {
     codeterm_plugin::js_runtime::spawn_blocking(move || {
         let probe = provider
             .auth_status_probe()
@@ -294,10 +414,21 @@ async fn authenticated(provider: Arc<dyn AgentProvider>) -> Result<bool, String>
         let record =
             crate::service::provider_signals_probe::capture_in(binary, &install_dirs, &probe)
                 .ok_or("Authentication status could not be verified")?;
-        provider
+        let status = provider
             .parse_auth_status(&record)
-            .map(|auth| auth.logged_in)
-            .ok_or("Provider returned an invalid authentication status")
+            .ok_or("Provider returned an invalid authentication status")?;
+        let account_label = provider
+            .account_identity(Some(&record))
+            .ok()
+            .flatten()
+            .map(|id| id.label);
+        Ok(CliAuthObservation {
+            logged_in: status.logged_in,
+            account_label,
+            auth_method: status.auth_method,
+            subscription_type: status.subscription_type,
+            config_directory: status.config_directory,
+        })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -331,11 +462,12 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
         drop(jobs);
         let provider = provider_for(svc, tab, None)?;
         let cap = provider.cli_login().ok_or("CLI sign-in unsupported")?;
-        let (_, nonce, session_id) = tab_identity(svc, tab)?;
+        let (account, nonce, session_id) = tab_identity(svc, tab)?;
         let binding = build_login_binding(
             svc,
             tab,
             provider.id(),
+            Some(account.as_str()),
             session_id.as_deref(),
             nonce.as_deref().unwrap_or(""),
             0,
@@ -402,6 +534,7 @@ pub(super) async fn operate(
                 svc,
                 tab,
                 provider.id(),
+                Some(account.as_str()),
                 session_id.as_deref(),
                 nonce.as_deref().unwrap_or(""),
                 expected_epoch,
@@ -641,6 +774,60 @@ pub(super) async fn operate(
             job.notification = Some(id.clone());
             return Ok(json!({"notificationId":id}));
         }
+        Some("logout") => {
+            if request.api_key.is_some() || request.code.is_some() {
+                return Err("Sign-out cannot carry credentials or codes".into());
+            }
+            let logout_args = cap
+                .logout_args
+                .clone()
+                .filter(|args| !args.is_empty())
+                .ok_or("Provider does not declare CLI sign-out")?;
+            close_and_wait(tab, provider.id(), &account, nonce.as_deref()).await?;
+            process::run_logout(provider.clone(), logout_args).await?;
+            let obs = probe_auth_observation(provider.clone())
+                .await
+                .unwrap_or_default();
+            let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+            let installation_id = local_installation_id(svc);
+            let binding = build_login_binding(
+                svc,
+                tab,
+                provider.id(),
+                Some(account.as_str()),
+                session_id.as_deref(),
+                nonce.as_deref().unwrap_or(""),
+                epoch,
+            );
+            let mut snapshot = state(provider.as_ref(), &cap, obs.logged_in, epoch);
+            snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
+            snapshot["authAuthority"] = classify_auth_authority(
+                &obs,
+                installation_id.as_deref(),
+                &account,
+                false,
+                false,
+            );
+            JOBS.lock().insert(
+                tab.into(),
+                Job {
+                    installation_id,
+                    provider: provider.id().into(),
+                    account,
+                    session_id,
+                    nonce,
+                    epoch,
+                    expires_at_ms: None,
+                    code_submission: None,
+                    state: snapshot,
+                    stop: None,
+                    notification: None,
+                    input: None,
+                },
+            );
+            publish(svc, tab);
+            return show(svc, tab);
+        }
         None | Some("start" | "check") => {}
         _ => return Err("Unsupported CLI sign-in action".into()),
     }
@@ -664,7 +851,8 @@ pub(super) async fn operate(
     {
         return Err("A sign-in process is still finishing for this account".into());
     }
-    let signed_in = authenticated(provider.clone()).await?;
+    let obs = probe_auth_observation(provider.clone()).await?;
+    let signed_in = obs.logged_in;
     if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone()) {
         return Err("Sign-in tab binding changed during authentication".into());
     }
@@ -674,12 +862,20 @@ pub(super) async fn operate(
         svc,
         tab,
         provider.id(),
+        Some(account.as_str()),
         session_id.as_deref(),
         nonce.as_deref().unwrap_or(""),
         epoch,
     );
     let mut snapshot = state(provider.as_ref(), &cap, signed_in, epoch);
     snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
+    snapshot["authAuthority"] = classify_auth_authority(
+        &obs,
+        installation_id.as_deref(),
+        &account,
+        false,
+        false,
+    );
     JOBS.lock().insert(
         tab.into(),
         Job {
@@ -746,8 +942,13 @@ pub(super) async fn operate(
         job.stop = Some(stop);
         job.input = Some(input);
         job.expires_at_ms = Some(expires_at_ms);
-        job.state["login"] =
-            json!({"status":"pending","loginId":id,"method":"browser","expiresAtMs":expires_at_ms});
+        job.state["login"] = json!({
+            "status": "pending",
+            "loginId": id,
+            "method": "browser",
+            "choice": method.id,
+            "expiresAtMs": expires_at_ms
+        });
     }
     publish(svc, tab);
     let owner = svc.clone();
@@ -775,7 +976,7 @@ pub(super) async fn operate(
             .await;
             let cleanup_confirmed = result.cleanup_confirmed;
             let verified = match result.outcome {
-                Ok(()) => authenticated(provider).await,
+                Ok(()) => probe_auth_observation(provider).await,
                 Err(error) => Err(error),
             };
             finish(&owner, &target, &id, verified);
@@ -792,7 +993,7 @@ pub(super) async fn operate(
     Ok(response)
 }
 
-fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<bool, String>) {
+fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObservation, String>) {
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(tab).filter(|job| {
         job.state["login"]["loginId"] == id
@@ -810,12 +1011,24 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<bool, String
     if job.state["login"]["status"] == "canceled" {
         return;
     }
-    let success = matches!(result, Ok(true));
-    let failure_error = (!success).then(|| {
-        result
-            .err()
-            .unwrap_or_else(|| "The provider is still signed out. Try again.".into())
-    });
+    let (success, failure_error, obs) = match result {
+        Ok(obs) if obs.logged_in => (true, None, Some(obs)),
+        Ok(obs) => (
+            false,
+            Some("The provider is still signed out. Try again.".into()),
+            Some(obs),
+        ),
+        Err(error) => (false, Some(error), None),
+    };
+    if let Some(obs) = obs.as_ref() {
+        job.state["authAuthority"] = classify_auth_authority(
+            obs,
+            job.installation_id.as_deref(),
+            &job.account,
+            false,
+            false,
+        );
+    }
     if let Some(submission) = job.code_submission.as_mut() {
         if success {
             submission.status = CodeSubmissionStatus::Completed;

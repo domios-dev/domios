@@ -601,3 +601,114 @@ async fn cli_code_submission_never_leaks_secret_to_logs_events_or_state() {
     }
     close(&tab);
 }
+
+#[test]
+fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverified_subscriber() {
+    let obs = CliAuthObservation {
+        logged_in: true,
+        account_label: Some("owner@example.test".into()),
+        auth_method: Some("claudeai".into()),
+        subscription_type: Some("pro".into()),
+        config_directory: Some("/home/owner/.claude".into()),
+    };
+    let authority = classify_auth_authority(&obs, Some("inst-a"), "work", false, false);
+    assert_eq!(authority["targetInstallationId"], "inst-a");
+    assert_eq!(authority["targetAccount"], "work");
+    assert_eq!(authority["accountLabel"], "owner@example.test");
+    assert_eq!(authority["billingMode"], "subscription");
+    assert_eq!(authority["cliAuth"], "authenticated");
+    assert_eq!(authority["sdkAuth"], "missing");
+    assert_eq!(authority["entitlement"], "blocked_unverified");
+    assert_eq!(authority["skipLogin"], true);
+    assert!(authority["recoveryAction"]
+        .as_str()
+        .is_some_and(|s| s.contains("unverified")));
+
+    let api_obs = CliAuthObservation {
+        logged_in: true,
+        account_label: None,
+        auth_method: Some("console".into()),
+        subscription_type: None,
+        config_directory: None,
+    };
+    let api_auth = classify_auth_authority(&api_obs, Some("inst-a"), "default", false, false);
+    assert_eq!(api_auth["billingMode"], "api");
+    assert_eq!(api_auth["cliAuth"], "authenticated");
+    assert_eq!(api_auth["sdkAuth"], "authorized");
+    assert_eq!(api_auth["entitlement"], "api_key_authorized");
+    assert_eq!(api_auth["skipLogin"], true);
+    assert!(api_auth["recoveryAction"].is_null());
+}
+
+#[tokio::test]
+async fn cli_code_submission_rejects_mismatched_account_binding() {
+    let (fixture, tab, _codes) = pending_with_code_channel(14, now_ms().saturating_add(60_000));
+    let req: LoginRequest = serde_json::from_value(json!({
+        "action": "code",
+        "code": "opaque-code-account-check",
+        "loginId": "flow-current",
+        "providerId": "fixture",
+        "binding": {
+            "installationId": "inst-target",
+            "tabId": tab,
+            "providerId": "fixture",
+            "account": "other-account",
+            "sessionId": "own-session",
+            "nonce": "own-nonce",
+            "epoch": 14
+        }
+    }))
+    .unwrap();
+    let err = operate(&fixture.service, &tab, req).await.unwrap_err();
+    assert!(err.contains("different account"), "{err}");
+    close(&tab);
+}
+
+#[test]
+fn pending_official_url_requires_exact_binding_and_live_pending_flow() {
+    let (fixture, tab, _codes) = pending_with_code_channel(15, now_ms().saturating_add(60_000));
+    assert_eq!(
+        pending_official_url(
+            &fixture.service,
+            &tab,
+            Some("fixture"),
+            Some("default"),
+            Some("flow-current"),
+            Some("own-nonce"),
+            Some(15),
+        )
+        .as_deref(),
+        Some("https://example.test/oauth/authorize?state=current")
+    );
+    assert!(pending_official_url(
+        &fixture.service,
+        &tab,
+        Some("fixture"),
+        Some("other-account"),
+        Some("flow-current"),
+        Some("own-nonce"),
+        Some(15),
+    )
+    .is_none());
+    assert!(pending_official_url(
+        &fixture.service,
+        &tab,
+        Some("fixture"),
+        Some("default"),
+        Some("flow-stale"),
+        Some("own-nonce"),
+        Some(15),
+    )
+    .is_none());
+    assert!(pending_official_url(
+        &fixture.service,
+        &tab,
+        Some("fixture"),
+        Some("default"),
+        Some("flow-current"),
+        Some("own-nonce"),
+        Some(99),
+    )
+    .is_none());
+    close(&tab);
+}

@@ -6,6 +6,9 @@ import {
   type SecureInputRequestView,
 } from "./SecureInputRequestCard";
 
+const nativeBridgeMock = vi.hoisted(() => ({ openUrl: vi.fn() }));
+vi.mock("../../lib/nativeBridge", () => ({ nativeBridge: nativeBridgeMock }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function sampleRequest(
@@ -336,6 +339,132 @@ describe("SecureInputRequestCard", () => {
       expect(buttons[0].getAttribute("aria-label")).toBe("Dismiss");
       await act(async () => buttons[0].click());
       expect(onDismiss).toHaveBeenCalledWith("sir_ui_test_1");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("renders one owner-only browser action for verified HTTPS destinations without exposing raw OAuth URL in DOM text", async () => {
+    nativeBridgeMock.openUrl.mockReset();
+    nativeBridgeMock.openUrl.mockResolvedValue(undefined);
+    const officialUrl = "https://claude.ai/oauth/authorize?client_id=abc&state=hidden-oauth-state-99";
+    const req = sampleRequest({
+      isRemote: false,
+      targetMachineName: "local-dev",
+      consumer: {
+        type: "provider_login",
+        tab_id: "tab-claude-1",
+        provider_id: "claude",
+        account: "work",
+        login_id: "login-1",
+        nonce: "nonce-1",
+        epoch: 3,
+      },
+      targetLabel: "provider-login:tab-claude-1",
+      kind: "code",
+      reason: "Complete Claude sign-in for work account",
+      browserAction: {
+        url: officialUrl,
+        destinationHost: "claude.ai",
+        accountLabel: "owner@example.test",
+        billingMode: "subscription",
+        cliAuthState: "signed_out",
+        sdkAuthState: "missing",
+        entitlementState: "blocked_unverified",
+        nextAction: "Open official Claude sign-in page and paste the single-use code",
+        callbackSupported: true,
+      },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={req}
+            onSubmit={vi.fn(async () => ({ ...req, status: "delivered", browserAction: null }))}
+            onRefuse={vi.fn(async () => {})}
+          />,
+        );
+      });
+
+      expect(host.textContent).toContain("Destination: claude.ai");
+      expect(host.textContent).toContain("Target: local-dev");
+      expect(host.textContent).toContain("Account: owner@example.test");
+      expect(host.textContent).toContain("Billing: subscription");
+      expect(host.textContent).toContain("CLI: signed_out");
+      expect(host.textContent).toContain("SDK: missing");
+      expect(host.textContent).toContain("Entitlement: blocked_unverified");
+      expect(host.textContent).not.toContain("hidden-oauth-state-99");
+      expect(host.innerHTML).not.toContain("hidden-oauth-state-99");
+
+      const openButtons = Array.from(host.querySelectorAll("button")).filter((b) =>
+        b.textContent?.includes("Open sign-in page"),
+      );
+      expect(openButtons).toHaveLength(1);
+      await act(async () => openButtons[0].click());
+      expect(nativeBridgeMock.openUrl).toHaveBeenCalledExactlyOnceWith(officialUrl);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("refuses spoofed browser action host and hides code form when callback is unsupported", async () => {
+    nativeBridgeMock.openUrl.mockReset();
+    const req = sampleRequest({
+      consumer: { type: "provider_login", tab_id: "tab-claude-2", provider_id: "claude" },
+      kind: "code",
+      reason: "Browser sign-in without code callback",
+      browserAction: {
+        url: "https://evil.example/oauth/authorize?state=spoof",
+        destinationHost: "claude.ai",
+        callbackSupported: false,
+      },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={req}
+            onSubmit={vi.fn(async () => ({ ...req, status: "delivered" }))}
+            onRefuse={vi.fn(async () => {})}
+          />,
+        );
+      });
+      const openButtons = Array.from(host.querySelectorAll("button")).filter((b) =>
+        b.textContent?.includes("Open sign-in page"),
+      );
+      expect(openButtons).toHaveLength(0);
+
+      // Valid host with callbackSupported=false shows browser action without guessing code input.
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={{
+              ...req,
+              browserAction: {
+                url: "https://claude.ai/oauth/authorize?state=ok",
+                destinationHost: "claude.ai",
+                callbackSupported: false,
+              },
+            }}
+            onSubmit={vi.fn(async () => ({ ...req, status: "delivered" }))}
+            onRefuse={vi.fn(async () => {})}
+          />,
+        );
+      });
+      expect(host.querySelector('input[type="password"]')).toBeNull();
+      expect(
+        Array.from(host.querySelectorAll("button")).filter((b) =>
+          b.textContent?.includes("Open sign-in page"),
+        ),
+      ).toHaveLength(1);
     } finally {
       await act(async () => root.unmount());
       host.remove();

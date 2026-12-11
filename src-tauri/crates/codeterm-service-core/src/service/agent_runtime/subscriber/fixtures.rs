@@ -89,6 +89,7 @@ impl AgentProvider for Adapter {
     }
     fn agent_runtime(&self) -> Option<AgentRuntimeCapability> {
         Some(AgentRuntimeCapability {
+            sdk_runtime: None,
             http_sse: None,
             local_image_paths: false,
             host_mcp: None,

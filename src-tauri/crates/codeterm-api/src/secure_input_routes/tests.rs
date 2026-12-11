@@ -783,3 +783,162 @@ async fn plugin_input_routes_enforce_eligibility_deliver_once_and_never_leak_sec
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(!reveal_body.contains(opaque_key));
 }
+
+#[tokio::test]
+async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_action_from_agent_views()
+{
+    let (mut mux, tab) = MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = test_app(state.clone());
+
+    // 1. Agent tab cannot inject any browserUrl redirect.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": format!("provider-login:{tab}"),
+            "providerId": "claude",
+            "account": "default",
+            "loginId": "login-1",
+            "nonce": "nonce-1",
+            "epoch": 1,
+            "kind": "code",
+            "reason": "Complete Claude sign-in",
+            "browserUrl": "https://claude.ai/oauth/authorize?client_id=x&state=agent-injected",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "agent url should fail: {body}");
+
+    // 2. Even local owner cannot attach a spoofed/non-official HTTPS destination.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        "owner-token",
+        Some(serde_json::json!({
+            "target": format!("provider-login:{tab}"),
+            "providerId": "claude",
+            "account": "default",
+            "loginId": "login-1",
+            "nonce": "nonce-1",
+            "epoch": 1,
+            "kind": "code",
+            "reason": "Complete Claude sign-in",
+            "browserUrl": "https://evil.example/oauth/authorize?client_id=x&state=spoof",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "spoofed url should fail: {body}");
+
+    // 3. Verified official HTTPS destination succeeds for local owner.
+    let official_url = "https://claude.ai/oauth/authorize?client_id=x&state=owner-only-secret-state";
+    let (status, created_body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        "owner-token",
+        Some(serde_json::json!({
+            "target": format!("provider-login:{tab}"),
+            "providerId": "claude",
+            "account": "work",
+            "loginId": "login-1",
+            "nonce": "nonce-1",
+            "epoch": 1,
+            "kind": "code",
+            "reason": "Complete Claude sign-in",
+            "browserUrl": official_url,
+            "accountLabel": "owner@example.test",
+            "billingMode": "subscription",
+            "cliAuthState": "signed_out",
+            "sdkAuthState": "missing",
+            "entitlementState": "blocked_unverified",
+            "nextAction": "Open official Claude sign-in page",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner official url failed: {created_body}");
+    let created: serde_json::Value = serde_json::from_str(&created_body).unwrap();
+    assert_eq!(created["browserAction"]["destinationHost"], "claude.ai");
+    assert_eq!(created["browserAction"]["url"], official_url);
+    assert_eq!(created["browserAction"]["accountLabel"], "owner@example.test");
+    assert_eq!(created["browserAction"]["billingMode"], "subscription");
+    assert_eq!(created["consumer"]["account"], "work");
+
+    // 4. Request created by an agent tab with host-owned browser action stays redacted on GET.
+    let agent_view = state
+        .svc
+        .secure_input()
+        .create(
+            SecureInputCreateParams {
+                target_installation_id: state.mesh.lock().status().instance_id,
+                target_machine_name: "local".into(),
+                is_remote: false,
+                consumer: SecureInputConsumer::ProviderLogin {
+                    tab_id: tab.clone(),
+                    provider_id: Some("claude".into()),
+                    account: Some("work".into()),
+                    login_id: Some("login-2".into()),
+                    session_id: None,
+                    nonce: Some("nonce-2".into()),
+                    epoch: Some(2),
+                    method_id: None,
+                },
+                kind: SecureInputKind::Code,
+                reason: "Agent-triggered sign-in".into(),
+                requester_tab_id: Some(tab.clone()),
+                ttl_secs: Some(120),
+                plugin_input: None,
+                browser_action: Some(SecureInputBrowserAction {
+                    url: official_url.into(),
+                    destination_host: "claude.ai".into(),
+                    account_label: Some("owner@example.test".into()),
+                    billing_mode: Some("subscription".into()),
+                    cli_auth_state: Some("signed_out".into()),
+                    sdk_auth_state: Some("missing".into()),
+                    entitlement_state: Some("blocked_unverified".into()),
+                    next_action: Some("Open sign-in".into()),
+                    recovery_action: None,
+                    callback_supported: Some(true),
+                }),
+            },
+            secure_input::now_ms(),
+        )
+        .unwrap();
+
+    let (status, agent_get) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{}", agent_view.request_id),
+        &agent_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !agent_get.contains("owner-only-secret-state") && !agent_get.contains("browserAction"),
+        "agent GET must be status-only without browser link: {agent_get}"
+    );
+
+    let (status, owner_get) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{}", agent_view.request_id),
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(owner_get.contains("owner-only-secret-state"));
+}

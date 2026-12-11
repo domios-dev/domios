@@ -137,6 +137,8 @@ pub struct LoginBinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     pub nonce: String,
     pub epoch: u64,
@@ -183,6 +185,7 @@ pub(crate) fn build_login_binding(
     svc: &ServiceContext,
     tab_id: &str,
     provider_id: &str,
+    account: Option<&str>,
     session_id: Option<&str>,
     nonce: &str,
     epoch: u64,
@@ -191,6 +194,7 @@ pub(crate) fn build_login_binding(
         installation_id: local_installation_id(svc),
         tab_id: Some(tab_id.to_owned()),
         provider_id: Some(provider_id.to_owned()),
+        account: account.filter(|s| !s.is_empty()).map(str::to_owned),
         session_id: session_id.filter(|s| !s.is_empty()).map(str::to_owned),
         nonce: nonce.to_owned(),
         epoch,
@@ -203,6 +207,7 @@ pub(crate) fn session_login_binding(
     session: &Session,
 ) -> LoginBinding {
     let context = session.context.lock();
+    let account = session.account.lock().clone();
     let tab_session_id = svc
         .mux
         .read()
@@ -213,10 +218,24 @@ pub(crate) fn session_login_binding(
         svc,
         tab_id,
         &session.provider,
+        Some(account.as_str()),
         session_id,
         &context.binding_nonce,
         context.epoch,
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_official_url(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<String> {
+    cli::pending_official_url(svc, tab_id, provider_id, account, login_id, nonce, epoch)
 }
 
 pub(super) fn validate_binding_fields(
@@ -242,6 +261,11 @@ pub(super) fn validate_binding_fields(
     if let Some(provided_provider) = provided.provider_id.as_deref() {
         if expected.provider_id.as_deref() != Some(provided_provider) {
             return Err("Sign-in belongs to a different provider".into());
+        }
+    }
+    if let Some(provided_account) = provided.account.as_deref() {
+        if expected.account.as_deref() != Some(provided_account) {
+            return Err("Sign-in belongs to a different account".into());
         }
     }
     if require_exact_context {

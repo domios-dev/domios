@@ -41,6 +41,18 @@ export type RuntimeRestoreState =
       reason: string;
     };
 
+export interface RuntimeAuthAuthority {
+  targetInstallationId?: string | null;
+  targetAccount?: string | null;
+  accountLabel?: string | null;
+  billingMode?: "subscription" | "api" | "unknown";
+  cliAuth: "authenticated" | "signed_out" | "unknown";
+  sdkAuth: "authorized" | "missing" | "unknown";
+  entitlement: "verified" | "blocked_unverified" | "api_key_authorized" | "not_required" | "unknown";
+  skipLogin: boolean;
+  recoveryAction?: string | null;
+}
+
 export interface AgentRuntimeState {
   /** Set while Domios restarts this dead runtime by itself. */
   autoRestart?: { attempt: number; limit: number };
@@ -63,11 +75,13 @@ export interface AgentRuntimeState {
     installationId?: string;
     tabId?: string;
     providerId?: string;
+    account?: string;
     sessionId?: string;
     nonce: string;
     epoch: number;
   };
   auth?: "signedIn"|"signedOut"|"unknown";
+  authAuthority?: RuntimeAuthAuthority | null;
   loginCodeInput?: boolean;
   codeSubmission?: {
     status: "submitted" | "accepted" | "completed" | "uncertain" | "failed";

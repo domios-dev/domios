@@ -269,7 +269,11 @@
     ],
     "urlPattern": "(https://(?:claude\\.ai|console\\.anthropic\\.com|platform\\.claude\\.com)/oauth/authorize\\?[^\\s\\x1b\\x07]+)[\\s\\x1b\\x07]",
     "timeoutMs": 900000,
-    "codeInput": true
+    "codeInput": true,
+    "logoutArgs": [
+      "auth",
+      "logout"
+    ]
   },
   "installer": {
     "macos": "curl -fsSL https://claude.ai/install.sh | bash",
@@ -387,6 +391,7 @@
     "subprocess": {
       "allow": [
         "claude",
+        "node",
         "security"
       ]
     },
@@ -433,6 +438,114 @@
       "imagePaths": true
     },
     "agentProvider": true,
+    "chatBackend": {
+      "spawnable": true,
+      "sessionConfig": true,
+      "agentTasks": true
+    },
+    "agentRuntime": {
+      "runtime": "stdio-jsonrpc",
+      "envelope": "jsonrpc2",
+      "localImagePaths": true,
+      "hostApprovals": true,
+      "storedHistory": false,
+      "usage": true,
+      "command": {
+        "binary": "node",
+        "args": []
+      },
+      "sdkRuntime": {
+        "bundleScript": "sdk-host/index.mjs",
+        "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+        "sdkVersion": "0.3.321",
+        "minHostRuntimeVersion": "18.14.0",
+        "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
+        "requiredCliBinary": "claude"
+      },
+      "inheritedEnvironmentExclusions": [
+        "CLAUDECODE",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR"
+      ],
+      "storeEnvironment": [
+        {
+          "variable": "CLAUDE_CONFIG_DIR",
+          "role": "config",
+          "defaultPath": "~/.claude",
+          "kind": "directory"
+        }
+      ],
+      "requestMethods": {
+        "initialize": [
+          "initialize"
+        ],
+        "openThread": [
+          "session/start"
+        ],
+        "resumeThread": [
+          "session/resume"
+        ],
+        "forkThread": [
+          "session/fork"
+        ],
+        "readHistory": [
+          "commands/list"
+        ],
+        "submitTurn": [
+          "turn/start"
+        ],
+        "interrupt": [
+          "turn/interrupt"
+        ],
+        "answer": [
+          "permission/respond"
+        ],
+        "answerQuestion": [
+          "question/respond"
+        ],
+        "control": [
+          "account/read",
+          "session/setModel",
+          "session/compact",
+          "session/close"
+        ]
+      },
+      "notificationMethods": [
+        "account/updated",
+        "session/updated",
+        "turn/started",
+        "turn/completed",
+        "item/started",
+        "item/delta",
+        "item/completed",
+        "usage/updated",
+        "rateLimits/updated",
+        "permission/request",
+        "question/request",
+        "error"
+      ],
+      "runtimeModes": [
+        {
+          "id": "default",
+          "displayName": "Default"
+        },
+        {
+          "id": "acceptEdits",
+          "displayName": "Accept edits"
+        },
+        {
+          "id": "plan",
+          "displayName": "Plan"
+        },
+        {
+          "id": "dontAsk",
+          "displayName": "Don't ask"
+        },
+        {
+          "id": "bypassPermissions",
+          "displayName": "Bypass permissions"
+        }
+      ]
+    },
     "subagentVisibility": true,
     "recordSources": {
       "sessionTranscript": {

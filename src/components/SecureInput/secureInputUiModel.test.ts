@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SecureInputRequestView } from "./SecureInputRequestCard";
 import {
+  isVerifiedOfficialHttpsUrl,
   primaryPendingSecureInputForTab,
   requestBelongsToTab,
   secureInputComposerPlaceholder,
@@ -148,5 +149,29 @@ describe("secureInputUiModel", () => {
       "sir_live",
     );
     expect(primaryPendingSecureInputForTab([settled], "tab-a")).toBeNull();
+  });
+
+  it("verifies official HTTPS browser action URLs and rejects spoofed/non-HTTPS/userinfo URLs", () => {
+    expect(
+      isVerifiedOfficialHttpsUrl(
+        "https://claude.ai/oauth/authorize?client_id=abc&state=secret",
+        "claude.ai",
+      ),
+    ).toBe(true);
+    expect(
+      isVerifiedOfficialHttpsUrl("http://claude.ai/oauth/authorize?a=1", "claude.ai"),
+    ).toBe(false);
+    expect(
+      isVerifiedOfficialHttpsUrl("https://evil.example/oauth/authorize?a=1", "claude.ai"),
+    ).toBe(false);
+    expect(
+      isVerifiedOfficialHttpsUrl("https://user:pass@claude.ai/oauth/authorize?a=1", "claude.ai"),
+    ).toBe(false);
+    expect(
+      isVerifiedOfficialHttpsUrl("javascript:alert(1)", "claude.ai"),
+    ).toBe(false);
+    expect(
+      isVerifiedOfficialHttpsUrl("https://claude.ai/oauth/authorize?a=1 bad", "claude.ai"),
+    ).toBe(false);
   });
 });
