@@ -284,7 +284,7 @@ fn bound_empty_fixture() -> (
     ServiceFixture,
     TabRestartSnapshot,
     ModelSwitchLaunch,
-    crate::service::test_fixture::TestPtyGuard,
+    codeterm_service_core::service::test_fixture::TestPtyGuard,
 ) {
     let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
     let tab = mux.get_tab_mut(&id).unwrap();
