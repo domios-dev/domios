@@ -277,3 +277,133 @@ fn failed_teardown_keeps_old_input_retired_without_model_commit_or_replacement_m
         }
     }
 }
+
+const EMPTY_SESSION: &str = "opaque-empty-session";
+
+fn bound_empty_fixture() -> (
+    ServiceFixture,
+    TabRestartSnapshot,
+    ModelSwitchLaunch,
+    crate::service::test_fixture::TestPtyGuard,
+) {
+    let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.agent_type = Some("bound-empty-fixture".into());
+    tab.cwd = Some(std::env::temp_dir().display().to_string());
+    tab.restorable_launch.model = Some("vendor/prior-model".into());
+    let fixture = ServiceFixture::new(mux);
+    fixture.service.agent_registry.register_provider(Box::new(
+        MockProvider::new("bound-empty-fixture").with_model_switch(ModelSwitchMode::RestartResume),
+    ));
+    let pty = fixture.bind_test_pty_session(&id, EMPTY_SESSION, "bound-nonce");
+    let mut snap = fixture.service.snapshot_tab_restart_state(&id).unwrap();
+    assert!(fixture.service.bound_empty_model_switch_ready(&snap));
+    let empty_session = snap.session_id.take();
+    let mut launch =
+        ModelSwitchLaunch::prepare(&fixture.service, &snap, "", "vendor/next-model").unwrap();
+    launch.retired_empty_session = empty_session;
+    (fixture, snap, launch, pty)
+}
+
+fn bound_tab(
+    fixture: &ServiceFixture,
+    snap: &TabRestartSnapshot,
+) -> crate::multiplexer::types::Tab {
+    fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&snap.tab_id)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn input_admitted_after_the_readiness_check_refuses_the_empty_session_relaunch() {
+    let (fixture, snap, launch, _pty) = bound_empty_fixture();
+    crate::service::launch_input_mark::mark_pty_input(&fixture.service.mux, &snap.pty_id);
+    let teardowns = AtomicUsize::new(0);
+    let commits = AtomicUsize::new(0);
+    let result = launch.teardown_sessionless_switch(
+        &fixture.service,
+        &snap,
+        || {
+            teardowns.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        },
+        || {
+            commits.fetch_add(1, Ordering::SeqCst);
+        },
+    );
+    assert!(matches!(
+        result,
+        Err(SessionlessTeardownError::Admission(_))
+    ));
+    assert_eq!(teardowns.load(Ordering::SeqCst), 0);
+    assert_eq!(commits.load(Ordering::SeqCst), 0);
+    let tab = bound_tab(&fixture, &snap);
+    assert_eq!(tab.agent_session_id.as_deref(), Some(EMPTY_SESSION));
+    assert_eq!(tab.session_binding_nonce.as_deref(), Some("bound-nonce"));
+    assert!(fixture
+        .service
+        .pty
+        .lock()
+        .issue_guarded_input_permit(&snap.pty_id)
+        .is_ok());
+}
+
+#[test]
+fn reserved_empty_session_relaunch_fences_old_input_and_retires_only_after_teardown() {
+    let (fixture, snap, launch, _pty) = bound_empty_fixture();
+    let claim = fixture.service.pty_ownership.acquire(&snap.tab_id).unwrap();
+    let retirement = fixture
+        .service
+        .reserve_pty_input_retirement(&claim)
+        .unwrap();
+    let keys = crate::service::messenger::HumanKeys::new(b"opaque keys");
+    let result = launch.teardown_sessionless_switch(
+        &fixture.service,
+        &snap,
+        || {
+            assert!(fixture
+                .service
+                .pty
+                .lock()
+                .issue_guarded_input_permit(&snap.pty_id)
+                .is_err());
+            assert!(fixture
+                .service
+                .write_human_keys(&snap.tab_id, &keys)
+                .is_err());
+            assert_eq!(
+                bound_tab(&fixture, &snap).agent_session_id.as_deref(),
+                Some(EMPTY_SESSION),
+                "the session stays with its process until teardown succeeds"
+            );
+            Ok(())
+        },
+        || {},
+    );
+    drop(retirement);
+    assert!(result.is_ok(), "{result:?}");
+    let tab = bound_tab(&fixture, &snap);
+    assert!(tab.agent_session_id.is_none());
+    assert!(tab.reported_session_binding_nonce.is_none());
+    assert_ne!(tab.session_binding_nonce.as_deref(), Some("bound-nonce"));
+}
+
+#[test]
+fn failed_teardown_keeps_the_empty_session_with_its_live_process() {
+    let (fixture, snap, launch, _pty) = bound_empty_fixture();
+    let result = launch.teardown_sessionless_switch(
+        &fixture.service,
+        &snap,
+        || Err("opaque teardown refusal".into()),
+        || panic!("a failed teardown never commits"),
+    );
+    assert!(matches!(result, Err(SessionlessTeardownError::Teardown(_))));
+    assert_eq!(
+        bound_tab(&fixture, &snap).agent_session_id.as_deref(),
+        Some(EMPTY_SESSION)
+    );
+}

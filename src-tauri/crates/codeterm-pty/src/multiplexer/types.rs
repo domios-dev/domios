@@ -930,6 +930,11 @@ pub struct Tab {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub provisional_launch: Option<codeterm_types::pty::ProvisionalLaunch>,
+    /// Binding nonce of the launch whose agent PTY admitted input. Runtime-only:
+    /// a launch whose nonce is recorded here may have accepted a user turn.
+    #[serde(skip, default)]
+    #[ts(skip)]
+    pub input_launch_nonce: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

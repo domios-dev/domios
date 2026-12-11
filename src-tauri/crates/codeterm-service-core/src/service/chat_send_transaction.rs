@@ -215,7 +215,7 @@ impl ChatSendLedger {
         )
     }
 
-    pub(crate) fn has_records_for_tab(&self, tab_id: &str) -> bool {
+    pub fn has_records_for_tab(&self, tab_id: &str) -> bool {
         self.state
             .lock()
             .by_id

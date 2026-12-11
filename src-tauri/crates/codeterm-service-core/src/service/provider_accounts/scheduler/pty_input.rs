@@ -45,6 +45,7 @@ pub(crate) fn admit_pty_input(svc: &ServiceContext, tab: &str) {
 }
 
 fn admit(svc: &ServiceContext, tab: &str, user_send_id: Option<&str>) {
+    crate::service::launch_input_mark::mark_tab_input(&svc.mux, tab);
     let state = svc.ext_or_init::<State>(State::default);
     {
         let mut scheduler = state.scheduler.lock();

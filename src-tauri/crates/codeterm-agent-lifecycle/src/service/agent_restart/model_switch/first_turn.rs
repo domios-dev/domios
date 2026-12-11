@@ -1,5 +1,6 @@
 use super::*;
 
+pub mod empty_session;
 pub mod reservation;
 pub(in crate::service::agent_restart) use reservation::SessionlessTeardownError;
 
@@ -25,6 +26,8 @@ impl ModelSwitchLaunch {
 
 pub trait FirstTurnSwitchExt {
     fn sessionless_model_switch_ready(&self, snap: &TabRestartSnapshot) -> bool;
+    /// The bound session has no history and its launch admitted no input.
+    fn bound_empty_model_switch_ready(&self, snap: &TabRestartSnapshot) -> bool;
     fn switch_model_before_first_turn(
         &self,
         snap: TabRestartSnapshot,
@@ -51,16 +54,37 @@ impl FirstTurnSwitchExt for ServiceContext {
         })
     }
 
+    fn bound_empty_model_switch_ready(&self, snap: &TabRestartSnapshot) -> bool {
+        let Some(session) = snap.session_id.as_deref() else {
+            return false;
+        };
+        let evidence = empty_session::OffTabEvidence::gather(self, snap, session);
+        let verdict = self
+            .mux
+            .read()
+            .get_tab(&snap.tab_id)
+            .map(|tab| evidence.admits(tab, snap, session));
+        if let Some(Err(refusal)) = verdict {
+            log::debug!(
+                "[agent-model] tab={} bound empty-session relaunch refused: {refusal:?}",
+                snap.tab_id
+            );
+        }
+        verdict == Some(Ok(()))
+    }
+
     fn switch_model_before_first_turn(
         &self,
-        snap: TabRestartSnapshot,
+        mut snap: TabRestartSnapshot,
         requested: &str,
         effort: Option<String>,
         previous_model: Option<String>,
         force: bool,
     ) -> Result<ModelSwitchOutcome, ModelSwitchError> {
         self.require_background_work_safe(&snap.tab_id, force)?;
+        let empty_session = snap.session_id.take();
         let mut launch = ModelSwitchLaunch::prepare(self, &snap, "", requested)?;
+        launch.retired_empty_session = empty_session;
         launch.params.reasoning_effort = effort.clone();
         launch.launch.requested_reasoning_effort = effort.clone();
         launch.launch.resolved_reasoning_effort = effort;
