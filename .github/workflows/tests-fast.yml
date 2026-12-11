@@ -107,7 +107,7 @@ jobs:
             const path = require('node:path');
             core.addPath(path.dirname(process.execPath));
             core.info('Using runner Node ' + process.version);
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: ci-4
         with:
           package-manager-cache: false
@@ -201,7 +201,7 @@ jobs:
       CODETERM_SCCACHE_VERIFY_ONLY: "0"
       CI_ARTIFACT_STORAGE: github
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: ci-2
         with:
           package-manager-cache: false
@@ -225,7 +225,7 @@ jobs:
           dest: ${{ runner.tool_cache }}/setup-pnpm
         if: runner.environment == 'github-hosted'
       - name: Install pinned nextest prerequisite
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6
         with:
           tool: cargo-nextest@0.9.148
         if: runner.environment == 'github-hosted'
@@ -291,7 +291,7 @@ jobs:
       CI_CANCEL_RUN: "false"
       CODETERM_SCCACHE_VERIFY_ONLY: "0"
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: ci-2
         with:
           package-manager-cache: false
@@ -334,7 +334,7 @@ jobs:
     steps:
       - name: Setup Node.js
         id: ci-2
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 22.22.0
@@ -388,7 +388,7 @@ jobs:
       CI_CANCEL_RUN: "false"
       CODETERM_SCCACHE_VERIFY_ONLY: "0"
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         id: ci-2
         with:
           package-manager-cache: false
@@ -430,7 +430,7 @@ jobs:
     steps:
       - name: Setup Node.js
         id: ci-3
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 22.22.0
@@ -518,7 +518,7 @@ jobs:
     steps:
       - name: Setup Node.js
         id: ci-2
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 22.22.0
@@ -561,7 +561,7 @@ jobs:
     steps:
       - name: Setup Node.js
         id: ci-2
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 22.22.0
@@ -604,7 +604,7 @@ jobs:
     steps:
       - name: Setup Node.js
         id: ci-2
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version: 22.22.0
