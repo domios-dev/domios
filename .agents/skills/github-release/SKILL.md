@@ -53,6 +53,8 @@ says it awaits the owner's publication GO; pass `--publish` only with that word.
 `--publish` from the beginning goes straight through.
 
 The version defaults to package.json, or its next patch when that is already published. Stages:
+merge `origin/master` into the release line when it is not an ancestor (master requires an up-to-date
+release PR and the previous release's merge commit exists only there; a conflict stops the train) ->
 preflight (clean tree, unpublished version, gh as `rollacode`, an English `## [X.Y.Z]` CHANGELOG
 section, runner load, then `build.sh release-preflight` once per candidate before any write; the bump
 commit inherits its parent's pass) -> route each release selector to its self-hosted runner or hosted image
@@ -957,4 +959,4 @@ never sweep caches or delete worktrees merely because the release ended.
 Implementation entry points: [release stage](../../../scripts/release-stage.mjs),
 [macOS x64 helper](../../../scripts/release-macos-x86_64.sh).
 
-<!-- revision: 44 -->
+<!-- revision: 45 -->

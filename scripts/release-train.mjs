@@ -92,6 +92,8 @@ export function collect({ version: requested, dryRun, publish }) {
   if (pushRuns[0]) state.pushRun = { id: pushRuns[0].databaseId, status: pushRuns[0].status, conclusion: pushRuns[0].conclusion };
   if (state.pr?.mergeSha) Object.assign(state, readPublication(state));
   if (!state.pr || state.pr.state !== 'MERGED') {
+    git('fetch', '--no-tags', 'origin', 'master');
+    state.masterContained = spawnSync('git', ['merge-base', '--is-ancestor', 'FETCH_HEAD', head]).status === 0;
     state.runners = readRunnerLoad({ repo: REPO, sample: host => sampleHost(host, { remote: !dryRun }) });
     state.preflight = { errors: preflightErrors({ status, version, head, published: publishedVersions }) };
     state.preflight.ok = state.preflight.errors.length === 0;
@@ -210,6 +212,16 @@ function reportPath(version) {
 }
 
 const ACTIONS = {
+  master(state, log) {
+    git('fetch', '--no-tags', 'origin', 'master');
+    const result = spawnSync('git', ['merge', '--no-ff', '-m', `release: merge the published master into the ${state.tag} release line`,
+      'FETCH_HEAD'], { encoding: 'utf8' });
+    if (result.status !== 0) {
+      spawnSync('git', ['merge', '--abort']);
+      throw new Error(`master does not merge cleanly into the release line; resolve it on the release line and rerun\n${result.stdout}${result.stderr}`);
+    }
+    log.push(`Merged origin/master into the release line at ${git('rev-parse', 'HEAD')}`);
+  },
   preflight(state, log) {
     run('bash', ['build.sh', 'release-preflight'], { inherit: true });
     const receipt = guardReceipt(state.candidate.sha);

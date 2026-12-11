@@ -24,6 +24,9 @@ export function supersededPr(s) {
 
 // Each stage: done(state) proves completion from state; blocked(state) names a refusal needing a fix, not a retry.
 export const STAGES = [
+  // master requires the release PR to be up to date; the previous release's merge commit lives only on master.
+  { id: 'master', title: 'Merge the published master into the release line so the release PR is up to date',
+    done: s => merged(s) || s.masterContained !== false },
   { id: 'preflight', title: 'Preflight: clean tree, versions, credentials, runner load, release-preflight guards',
     done: s => pastPush(s) || published(s) || (s.preflight?.ok === true && s.guards?.passed === true),
     blocked: s => s.preflight?.errors?.length ? s.preflight.errors.join('; ') : null },

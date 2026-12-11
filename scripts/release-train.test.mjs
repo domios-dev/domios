@@ -42,6 +42,14 @@ test('resume picks the first unfinished stage from observed state alone', () => 
   assert.equal(nextStage({ ...fleetDone, reportWritten: true }), null);
 });
 
+test('a release line missing the published master merges it first, even after a push, but never after the merge', () => {
+  for (const state of [fresh, pushGreen, prOpen]) {
+    assert.equal(nextStage({ ...state, masterContained: false }).id, 'master');
+  }
+  assert.equal(nextStage({ ...merged, masterContained: false }).id, 'release-run');
+  assert.equal(nextStage({ ...pushGreen, masterContained: true }).id, 'pr');
+});
+
 test('a published step whose GitHub evidence exists is never offered again', () => {
   const published = STAGES.filter(stage => stage.published).map(stage => stage.id);
   assert.deepEqual(published, ['push', 'pr', 'merge', 'approve', 'develop']);
@@ -82,7 +90,7 @@ test('develop sync follows verified publication and refuses a sync PR closed unm
 test('release-preflight guards pass before any repository variable write or bump commit', () => {
   const unguarded = { ...fresh, guards: { passed: false }, runners: [{ key: 'RELEASE_WINDOWS_X64_RUNNER', status: 'loaded', write: true }] };
   const plan = planStages(unguarded);
-  assert.deepEqual([plan[0].id, plan[0].status], ['preflight', 'next']);
+  assert.deepEqual([nextStage(unguarded).id, plan.find(row => row.id === 'preflight').status], ['preflight', 'next']);
   for (const id of ['route', 'bump', 'push']) assert.equal(plan.find(row => row.id === id).status, 'pending', id);
   // Preflight refusals still win over running the guards.
   assert.equal(nextStage({ ...unguarded, preflight: { ok: false, errors: ['working tree is not clean'] } }).status, 'blocked');
