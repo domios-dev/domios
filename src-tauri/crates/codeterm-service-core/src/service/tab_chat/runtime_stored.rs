@@ -206,6 +206,13 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
     else {
         return Ok(None);
     };
+    bootstrap_origin::restore(
+        tab_id,
+        provider.id(),
+        session,
+        tab.cwd.as_deref().unwrap_or_default(),
+        &mut stored.messages,
+    );
     let current = svc.mux.read().get_tab(tab_id).is_some_and(|current| {
         current.agent_type == tab.agent_type
             && current.agent_session_id == tab.agent_session_id
@@ -214,13 +221,6 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
     if !current {
         return Err("Transcript binding changed during stored read".into());
     }
-    bootstrap_origin::restore(
-        tab_id,
-        provider.id(),
-        session,
-        tab.cwd.as_deref().unwrap_or_default(),
-        &mut stored.messages,
-    );
     log::debug!(
         "[chat-attach] tab={tab_id} phase=stored_snapshot elapsed_ms={} read_us={} projection_us={} bytes={} rows={}",
         stored.elapsed_ms,
