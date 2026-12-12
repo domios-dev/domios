@@ -22,8 +22,43 @@ function entrySessionId(raw) {
   return asTrimmedText(raw.session_id) ?? asTrimmedText(raw.sessionId);
 }
 
+function isSidechainEntry(raw) {
+  return Boolean(
+    raw && typeof raw === "object" && (raw.isSidechain === true || raw.is_sidechain === true),
+  );
+}
+
+function isMetaEntry(raw) {
+  return Boolean(
+    raw
+      && typeof raw === "object"
+      && (
+        raw.isMeta === true
+        || raw.is_meta === true
+        || raw.isVisibleInTranscriptOnly === true
+        || raw.is_visible_in_transcript_only === true
+      ),
+  );
+}
+
+function isCompactSummaryEntry(raw) {
+  return Boolean(
+    raw
+      && typeof raw === "object"
+      && (raw.isCompactSummary === true || raw.is_compact_summary === true),
+  );
+}
+
+function isApiErrorEntry(raw) {
+  return Boolean(
+    raw
+      && typeof raw === "object"
+      && (raw.isApiErrorMessage === true || raw.is_api_error_message === true),
+  );
+}
+
 function isToolResultOnlyUserEntry(raw) {
-  if (!raw || typeof raw !== "object" || raw.type !== "user") return false;
+  if (!raw || typeof raw !== "object" || raw.type !== "user" || isCompactSummaryEntry(raw)) return false;
   const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
   if (!Array.isArray(msg.content) || msg.content.length === 0) return false;
   let sawToolResult = false;
@@ -92,11 +127,10 @@ function isIneligibleAssistantFlags(raw) {
     || raw.type !== "assistant"
     || raw.parent_tool_use_id != null
     || Boolean(raw.parent_agent_id)
-    || raw.isSidechain === true
-    || raw.isMeta === true
-    || raw.isCompactSummary === true
-    || raw.isVisibleInTranscriptOnly === true
-    || raw.isApiErrorMessage === true;
+    || isSidechainEntry(raw)
+    || isMetaEntry(raw)
+    || isCompactSummaryEntry(raw)
+    || isApiErrorEntry(raw);
 }
 
 export function computeHistoryEligibleAssistantCursors(
@@ -135,7 +169,7 @@ export function computeHistoryEligibleAssistantCursors(
     const raw = rawMessages[i];
     if (isIneligibleAssistantFlags(raw)) continue;
     const sid = entrySessionId(raw);
-    if (expectedSessionId && sid && sid !== expectedSessionId) continue;
+    if (!sid || (expectedSessionId && sid !== expectedSessionId)) continue;
 
     const rawUuid = asTrimmedText(raw.uuid);
     if (!isNativeClaudeAssistantUuid(rawUuid)) continue;
@@ -157,8 +191,9 @@ export function computeHistoryEligibleAssistantCursors(
       const candidate = rawMessages[next];
       if (!candidate || typeof candidate !== "object") continue;
       if (
-        candidate.isSidechain === true
-        || candidate.isMeta === true
+        isSidechainEntry(candidate)
+        || isMetaEntry(candidate)
+        || isCompactSummaryEntry(candidate)
         || candidate.type === "progress"
         || candidate.type === "system"
       ) {
@@ -222,7 +257,13 @@ function stableJson(value) {
 function normalizeMessageSignature(raw) {
   if (!raw || typeof raw !== "object") return null;
   if (raw.type !== "user" && raw.type !== "assistant") return null;
-  if (raw.isSidechain === true || raw.isMeta === true || raw.parent_tool_use_id != null || raw.parent_agent_id) {
+  if (
+    isSidechainEntry(raw)
+    || isMetaEntry(raw)
+    || isCompactSummaryEntry(raw)
+    || raw.parent_tool_use_id != null
+    || raw.parent_agent_id
+  ) {
     return null;
   }
   const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
@@ -285,23 +326,27 @@ export function verifySourceCursorBoundary(sourceMessages, sourceThreadId, curso
     };
   }
 
-  let anySessionIdPresent = false;
   let matchIndex = -1;
   let matchCount = 0;
 
   for (let i = 0; i < sourceMessages.length; i++) {
     const raw = sourceMessages[i];
-    if (!raw || typeof raw !== "object") continue;
+    if (!raw || typeof raw !== "object") {
+      return {
+        ok: false,
+        code: RPC_ERROR.ACCOUNT_MISMATCH,
+        reason: `Source transcript entry lacks exact source session ownership for '${sourceThreadId}'`,
+      };
+    }
     const sid = entrySessionId(raw);
-    if (sid) {
-      anySessionIdPresent = true;
-      if (sid !== sourceThreadId) {
-        return {
-          ok: false,
-          code: RPC_ERROR.ACCOUNT_MISMATCH,
-          reason: `Source transcript contains foreign session '${sid}' instead of '${sourceThreadId}'`,
-        };
-      }
+    if (!sid || sid !== sourceThreadId) {
+      return {
+        ok: false,
+        code: RPC_ERROR.ACCOUNT_MISMATCH,
+        reason: sid
+          ? `Source transcript contains foreign session '${sid}' instead of '${sourceThreadId}'`
+          : `Source transcript entry lacks exact source session ownership for '${sourceThreadId}'`,
+      };
     }
     const rawUuid = asTrimmedText(raw.uuid);
     if (rawUuid === cursorUuid) {
@@ -326,7 +371,7 @@ export function verifySourceCursorBoundary(sourceMessages, sourceThreadId, curso
   }
 
   const targetEntry = sourceMessages[matchIndex];
-  if (anySessionIdPresent && entrySessionId(targetEntry) !== sourceThreadId) {
+  if (entrySessionId(targetEntry) !== sourceThreadId) {
     return {
       ok: false,
       code: RPC_ERROR.ACCOUNT_MISMATCH,
@@ -374,13 +419,21 @@ export function verifyForkedChildPrefix(sourceVerification, childSessionId, chil
 
   const seenChildUuids = new Set();
   for (const raw of childMessages) {
-    if (!raw || typeof raw !== "object") continue;
-    const sid = entrySessionId(raw);
-    if (sid && sid !== childSessionId) {
+    if (!raw || typeof raw !== "object") {
       return {
         ok: false,
         code: RPC_ERROR.ACCOUNT_MISMATCH,
-        reason: `Fork child transcript contains mismatched session '${sid}' instead of '${childSessionId}'`,
+        reason: `Fork child transcript entry lacks exact child session ownership for '${childSessionId}'`,
+      };
+    }
+    const sid = entrySessionId(raw);
+    if (!sid || sid !== childSessionId) {
+      return {
+        ok: false,
+        code: RPC_ERROR.ACCOUNT_MISMATCH,
+        reason: sid
+          ? `Fork child transcript contains mismatched session '${sid}' instead of '${childSessionId}'`
+          : `Fork child transcript entry lacks exact child session ownership for '${childSessionId}'`,
       };
     }
     const rawUuid = asTrimmedText(raw.uuid);

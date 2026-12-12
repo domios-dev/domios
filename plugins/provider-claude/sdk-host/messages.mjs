@@ -557,7 +557,7 @@ export function mapHistoryMessages(
 
     if (raw.type === "user") {
       const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
-      if (raw.isCompactSummary === true) {
+      if (raw.isCompactSummary === true || raw.is_compact_summary === true) {
         const text = typeof msg.content === "string" ? msg.content : "";
         if (text.trim()) {
           rows.push({
