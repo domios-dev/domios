@@ -37,9 +37,10 @@ fresh visible dev instance with `.\build.ps1 dev`. Never remove
 
 `evals.json` includes first-run ids 14–16. They judge the localized greeting,
 accurate area-specific Domios workflows, conversational continuation and actual
-work on a direct request. Setup fragments stay opaque; conversational output
+work on a direct request. Conversational output
 must be visible to the judge so a generic menu cannot stand in for useful help.
-Identity files are unnecessary. Direction-only replies never trigger cleanup.
+Identity files are unnecessary. Onboarding artifacts belong exclusively to the
+host; the agent receives no file-management instructions or completion protocol.
 No stage schedules an unsolicited Guide or Spinal Cord pitch. A finished flow
 does not repeat onboarding after reload or provider switch; explicitly requested
 Guide access remains available.
@@ -53,9 +54,10 @@ Judge relevance, accurate capability grounding, tangible value and the natural
 next invitation; naming features alone is insufficient. Canvas supports visual
 review; Video Studio supports timeline editing and HTML/WebGL scene clips.
 Neither establishes a particular local integration's availability. A second
-card is optional, never a gate. Direction-only explanations use no tools or
-cleanup; concrete requested work retains normal tools and consent. The current
-cleanup protocol remains after substantive work pending separate host work.
+card is optional, never a gate. Direction-only and question-only explanations
+use no tools; concrete requested work retains normal tools and consent. No
+conversation stage asks the agent to manage onboarding artifacts or announce
+technical setup. Genuine unrelated commands remain visible.
 
 The bootstrap is delivered alongside the General Agent instructions. Evaluating
 only `bootstrap_instructions.md` against the existing machine-control cases
@@ -121,8 +123,9 @@ scripts/test-capped.sh --exec npm run test:unit -- \
   packages/chat-ui/src/blocks/registry
 ```
 
-The canonical Rust verification owner also runs `test_bootstrap_template_renders_general_dir`
-in `codeterm-service-core`. Workers do not build or run Rust checks in lanes.
+The canonical Rust verification owner runs the affected host locale/rendering
+and artifact-ownership selectors from the host-owned onboarding change. Workers
+do not build or run Rust checks in lanes.
 
 Each A/B report contains the old and new arm, distinct live samples and delta.
 Existing general-agent ids 1–13 and primer ids 1–7 must not regress. New
@@ -132,8 +135,7 @@ responses for any failed or flaky case; a judge timeout is not behavioral proof.
 Record reports and the observed delta as a plan stride. A source edit or a
 prepared prompt is not an executed bench result.
 
-The offline test retains completion-marker uniqueness and placement after the
-last cleanup action; obsolete automatic Guide-scheduling assertions are removed.
+Locale/rendering and host artifact ownership retain their independent Rust coverage.
 The independent happy-dom Guide test renders the real Markdown and SettingsPanel, clicks the
 native control and checks section selection, scroll, heading focus, repeat
 navigation and unknown-id fallback. It rejects inline text, quotes, code fences
@@ -148,13 +150,13 @@ workflow and one natural invitation about the user's project. General should
 make direct help, Team responsibilities or an App review loop tangible for that
 goal, without a feature dump, generic six-step plan or unsupported tool promise.
 At that terminal state, confirm exactly the greeting, one user direction reply
-and the contextual reply, without tool call, cleanup, setup announcement or
+and the contextual reply, without tool call, technical setup announcement or
 unsolicited Guide. Optional two choices must help the dialogue, not replace the
 explanation or force another selection. Something else uses any supplied goal
 or asks one relevant question. Test development, video/audio and an unseen
 freeform example as well as 3D; follow the actual answer instead of repeating a
 pitch. A new user should understand what to say next and how to review/control
-the result. Clarification alone still waits without completing setup.
+the result. Clarification alone still waits for the user's answer.
 Confirm typed input and failure/retry preserve the native choice behavior.
 Check Welcome wide and narrow, keyboard selection and explicit Start, consent
 decline/retry, and the unchanged install path. Only the selected local launch's
@@ -164,8 +166,8 @@ copy. Change selection during refresh and confirm no stale label appears.
 Observe no identity questions, profile writes, tour, scan or optional mention.
 Tap once and confirm one user reply and relevant help. On another fresh account,
 type a direct task instead and confirm the choice closes and the task receives
-help without another selection screen. After useful help and bootstrap deletion,
-continue the work without a promotional note or automatic Guide. Separately ask
+help without another selection screen. After useful help, continue the work
+without an onboarding-file action, promotional note or automatic Guide. Separately ask
 for the Guide and verify its ordinary navigation remains available.
 Check reload during setup, completed reload, returning history and provider
 switches without a repeated greeting or card. Record the platform and health SHA
@@ -173,4 +175,4 @@ with the wide/narrow screenshots and Iris review of that same build.
 This checks the real first-run journey beyond the sandbox bench and DOM harness.
 Never reset the production profile or use Playwright for this check.
 
-<!-- revision: 8 -->
+<!-- revision: 9 -->
