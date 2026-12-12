@@ -25,8 +25,8 @@ function historyResponse(ctx:RuntimeContext, op:Operation, plan:RuntimePlan, bod
   if (checked.kind !== "complete" || checked.result.kind !== "historyPage") throw new Error("history status required");
   return {result:{...checked.result,items:read.history.items},events:checked.events};
 }
-function initialized(tab:string, model="fixture/fixture") {
-  const ctx={...copy(fixture.context),tabId:tab,settings:{model}}, op:Operation={kind:"initialize"};
+function initialized(tab:string, model="fixture/fixture", nonce?:string) {
+  const ctx={...copy(fixture.context),tabId:tab,...(nonce ? {bindingNonce:nonce} : {}),settings:{model}}, op:Operation={kind:"initialize"};
   let plan=runtimePlan(ctx,op);
   plan=continued(response(ctx,op,plan,fixture.health));assert.equal(call(plan).method,"v2.provider.list");
   plan=continued(response(ctx,op,plan,fixture.providers));assert.equal(call(plan).method,"v2.integration.list");
@@ -35,15 +35,15 @@ function initialized(tab:string, model="fixture/fixture") {
   if (step.kind === "complete" && step.result.kind === "initialized") assert.equal(step.result.midTurnInput,true);
   return ctx;
 }
-function loaded(tab:string) {
-  const ctx=initialized(tab), op:Operation={kind:"resumeThread",threadId:ctx.threadId!,instructions:"opaque instructions",settings:ctx.settings};
+function loaded(tab:string, nonce?:string) {
+  const ctx=initialized(tab, undefined, nonce), op:Operation={kind:"resumeThread",threadId:ctx.threadId!,instructions:"opaque instructions",settings:ctx.settings};
   let plan=runtimePlan(ctx,op);
   plan=continued(response(ctx,op,plan,fixture.session));assert.equal(call(plan).method,"v2.session.model");
   plan=continued(response(ctx,op,plan,null));assert.equal(call(plan).method,"v2.session.instructions");
   assert.equal(response(ctx,op,plan,null).kind,"complete");return ctx;
 }
-function prepared(tab:string) {
-  const ctx=loaded(tab), op:Operation={kind:"submitTurn",threadId:ctx.threadId!,sendId:"send-owned",input:copy(ctx.claimedSends[0].input),settings:ctx.settings};
+function prepared(tab:string, nonce?:string) {
+  const ctx=loaded(tab, nonce), op:Operation={kind:"submitTurn",threadId:ctx.threadId!,sendId:"send-owned",input:copy(ctx.claimedSends[0].input),settings:ctx.settings};
   const plan=runtimePlan(ctx,op), id=String((call(plan).params as Record<string,JsonValue>).body && ((call(plan).params as Record<string,JsonValue>).body as Record<string,JsonValue>).id);
   const frames=JSON.parse(JSON.stringify(fixture.frames).replaceAll("@message",id)) as RuntimeFrame[];
   ctx.streamWindow={frameSequences:frames.map((_,i)=>101+i),turnRequests:[{sendId:op.sendId,turnId:id,afterSequence:100,written:true}]};
@@ -971,6 +971,7 @@ check("control getSession verifies an existing v2 session via v2.session.get and
     assert.deepEqual(missing.result.sessions,[]);
   } else assert.fail("expected empty sessionsListed on 404");
 });
+// Sequential retry scenarios use one tab with a fresh binding per scenario.
 function retryFrame(ctx:RuntimeContext, id:string, seq:number|undefined, data:Record<string,JsonValue>={}, directory=ctx.cwd):RuntimeFrame {
   return {
     kind:"notification",method:"http/event",
@@ -983,7 +984,7 @@ function retryFrame(ctx:RuntimeContext, id:string, seq:number|undefined, data:Re
   };
 }
 check("provider-scheduled retries show bounded progress with valid attempt, clear on recovery, and settle once",()=>{
-  const {ctx,id}=prepared("v2-retry-recover");
+  const {ctx,id}=prepared("v2-retry", "v2-retry-recover");
   ctx.activeTurnId=id;
   let state:JsonValue=null;
   const step=(frames:RuntimeFrame[])=>{const reduced=runtimeReduce(ctx,state,frames);state=reduced.state;return reduced.events;};
@@ -1029,7 +1030,7 @@ check("provider-scheduled retries show bounded progress with valid attempt, clea
   assert.deepEqual(step([retryFrame(ctx,"evt-retry-after-idle",20,{attempt:5})]),[],"late retry after settlement never reopens turn");
 });
 check("duplicate, stale, malformed, foreign, retired and ambiguous retry frames never reopen or misattribute across executions",()=>{
-  const {ctx,id}=prepared("v2-retry-guards");
+  const {ctx,id}=prepared("v2-retry", "v2-retry-guards");
   delete ctx.activeTurnId;
   assert.deepEqual(runtimeReduce(ctx,null,[retryFrame(ctx,"evt-idle-retry",1,{attempt:1})]).events,[],"idle session never opens a turn on retry");
 
@@ -1075,7 +1076,7 @@ check("duplicate, stale, malformed, foreign, retired and ambiguous retry frames 
   ]);
 });
 check("retry settles once on failure or interruption and preserves prompt and compaction handling",()=>{
-  const failedRun=prepared("v2-retry-fail");
+  const failedRun=prepared("v2-retry", "v2-retry-fail");
   failedRun.ctx.activeTurnId=failedRun.id;
   let state=runtimeReduce(failedRun.ctx,null,[nativeFrame(failedRun.ctx,"session.execution.started",2),retryFrame(failedRun.ctx,"evt-fail-retry",6,{attempt:2})]).state;
   const failed=runtimeReduce(failedRun.ctx,state,[nativeFrame(failedRun.ctx,"session.execution.failed",8,{error:{type:"provider.quota",status:402,body:{error:{type:"insufficient_balance_error",message:"Insufficient Balance"}}}})]);
@@ -1089,14 +1090,14 @@ check("retry settles once on failure or interruption and preserves prompt and co
     retryFrame(failedRun.ctx,"evt-fail-late",10,{attempt:3}),
   ]).events,[]);
 
-  const interruptedRun=prepared("v2-retry-interrupt");
+  const interruptedRun=prepared("v2-retry", "v2-retry-interrupt");
   interruptedRun.ctx.activeTurnId=interruptedRun.id;
   state=runtimeReduce(interruptedRun.ctx,null,[nativeFrame(interruptedRun.ctx,"session.execution.started",2),retryFrame(interruptedRun.ctx,"evt-int-retry",6,{attempt:2})]).state;
   const interrupted=runtimeReduce(interruptedRun.ctx,state,[nativeFrame(interruptedRun.ctx,"session.execution.interrupted",8)]);
   assert.deepEqual(interrupted.events,[{kind:"turnState",threadId:interruptedRun.ctx.threadId,turnId:interruptedRun.id,state:"idle",detail:"interrupted"}]);
   assert.deepEqual(runtimeReduce(interruptedRun.ctx,interrupted.state,[retryFrame(interruptedRun.ctx,"evt-int-late",9,{attempt:3})]).events,[]);
 
-  const promptRun=prepared("v2-retry-prompt");
+  const promptRun=prepared("v2-retry", "v2-retry-prompt");
   promptRun.ctx.activeTurnId=promptRun.id;
   const permission=promptRun.frames.find(frame=>(frame.params as Record<string,JsonValue>).type === "permission.asked")!;
   const replied=promptRun.frames.find(frame=>(frame.params as Record<string,JsonValue>).type === "permission.replied")!;
@@ -1118,7 +1119,7 @@ check("retry settles once on failure or interruption and preserves prompt and co
   const firstToken=runtimeReduce(promptRun.ctx,resumedRetry.state,[nativeFrame(promptRun.ctx,"session.step.first-token",9,{assistantMessageID:"msg_retry_step"})]);
   assert.deepEqual(firstToken.events,[{kind:"turnState",threadId:promptRun.ctx.threadId,turnId:promptRun.id,state:"working"}]);
 
-  const compactRun=prepared("v2-retry-compact");
+  const compactRun=prepared("v2-retry", "v2-retry-compact");
   compactRun.ctx.activeTurnId=compactRun.id;
   const compacting=runtimeReduce(compactRun.ctx,null,[nativeFrame(compactRun.ctx,"session.execution.started",2),nativeFrame(compactRun.ctx,"session.compaction.started",3,{reason:"manual"})]);
   assert.deepEqual(runtimeReduce(compactRun.ctx,compacting.state,[retryFrame(compactRun.ctx,"evt-compact-retry",4,{attempt:2})]).events,[]);
