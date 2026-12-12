@@ -222,9 +222,13 @@ fn resolve_sdk_runtime(
         .ok_or_else(|| RuntimeFailure::SpawnFailed {
             reason: format!("{} SDK runtime host script missing", adapter.display_name()),
         })?;
-    let vendor =
-        super::sdk_runtime_preflight::verify_packaged_sdk_vendor(&script, &bundle_dir, &sdk)
-            .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    let vendor = super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        adapter,
+        &script,
+        &bundle_dir,
+        &sdk,
+    )
+    .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     super::sdk_runtime_preflight::verify_executable_binary(binary, "Host runtime")
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let host_version = super::sdk_runtime_preflight::probe_host_runtime_version(

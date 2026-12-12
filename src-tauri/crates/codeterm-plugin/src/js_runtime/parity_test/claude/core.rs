@@ -1002,13 +1002,24 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
         return;
     }
     let (native, js) = pair();
+    let manifest_json =
+        std::fs::read_to_string(plugin_fixture_root().join("plugin.json")).expect("plugin.json");
+    let manifest = crate::js_runtime::PluginManifest::from_json_str(&manifest_json)
+        .expect("valid provider manifest");
+    let expected_sdk = manifest
+        .capabilities
+        .agent_runtime
+        .expect("manifest agentRuntime")
+        .sdk_runtime
+        .expect("manifest sdkRuntime");
     let native_runtime = native.agent_runtime().expect("native agent_runtime");
     let js_runtime = js.agent_runtime().expect("js agent_runtime");
     assert_eq!(native_runtime, js_runtime);
     assert!(native_runtime.stored_history);
     assert!(js_runtime.stored_history);
     let sdk = native_runtime.sdk_runtime.expect("pinned sdk_runtime");
-    assert_eq!(sdk.sdk_package, "@anthropic-ai/claude-agent-sdk");
+    assert_eq!(sdk, expected_sdk);
+    assert!(sdk.sdk_package.starts_with("@anthropic-ai/"));
     assert_eq!(sdk.sdk_version, "0.3.321");
     assert_eq!(sdk.min_host_runtime_version, "18.14.0");
     assert_eq!(sdk.bundle_script, "sdk-host/index.mjs");
@@ -1026,17 +1037,17 @@ fn runtime_stored_history_native_js_parity() {
     }
     let (native, js) = pair();
     let jsonl = concat!(
-        "{\"type\":\"user\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"u-1\",\"timestamp\":\"2026-05-01T10:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Run checks\"}}\n",
-        "{\"type\":\"assistant\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"a-1\",\"timestamp\":\"2026-05-01T10:00:01Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Inspecting\"},{\"type\":\"tool_use\",\"id\":\"tu-1\",\"name\":\"Read\",\"input\":{\"file_path\":\"src/lib.rs\"}},{\"type\":\"tool_use\",\"id\":\"tu-agent\",\"name\":\"Agent\",\"input\":{\"description\":\"Subcheck\",\"model\":\"haiku\"}},{\"type\":\"text\",\"text\":\"Done.\"}]}}\n",
-        "{\"type\":\"user\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"u-res\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu-1\",\"content\":\"ok\",\"is_error\":false}]}}\n",
-        "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"cmp-1\"}\n",
-        "{\"type\":\"user\",\"isSidechain\":true,\"sessionId\":\"sess-claude-1\",\"uuid\":\"side-1\",\"message\":{\"role\":\"user\",\"content\":\"ignore\"}}\n"
+        "{\"type\":\"user\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"u-1\",\"timestamp\":\"2026-05-01T10:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Run checks\"}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"a-1\",\"timestamp\":\"2026-05-01T10:00:01Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Inspecting\"},{\"type\":\"tool_use\",\"id\":\"tu-1\",\"name\":\"Read\",\"input\":{\"file_path\":\"src/lib.rs\"}},{\"type\":\"tool_use\",\"id\":\"tu-agent\",\"name\":\"Agent\",\"input\":{\"description\":\"Subcheck\",\"model\":\"haiku\"}},{\"type\":\"text\",\"text\":\"Done.\"}]}}\n",
+        "{\"type\":\"user\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"u-res\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu-1\",\"content\":\"ok\",\"is_error\":false}]}}\n",
+        "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"cmp-1\"}\n",
+        "{\"type\":\"user\",\"isSidechain\":true,\"sessionId\":\"sess-parity-1\",\"uuid\":\"side-1\",\"message\":{\"role\":\"user\",\"content\":\"ignore\"}}\n"
     );
     let native_rows = native
-        .runtime_stored_history("sess-claude-1", jsonl)
+        .runtime_stored_history("sess-parity-1", jsonl)
         .expect("native stored history");
     let js_rows = js
-        .runtime_stored_history("sess-claude-1", jsonl)
+        .runtime_stored_history("sess-parity-1", jsonl)
         .expect("js stored history");
     assert_eq!(
         serde_json::to_value(&native_rows).unwrap(),

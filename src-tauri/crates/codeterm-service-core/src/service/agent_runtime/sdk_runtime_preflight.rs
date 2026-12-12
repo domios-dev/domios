@@ -10,7 +10,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 const VENDOR_DIR_NAME: &str = "vendor";
-const VENDOR_MANIFEST_FILE: &str = "claude-agent-sdk.manifest.json";
 const DISALLOWED_SHELLS: &[&str] = &[
     "sh",
     "bash",
@@ -382,11 +381,77 @@ pub(crate) fn validate_executable_header(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SdkPackageIdentity<'a> {
+    scope: Option<&'a str>,
+    name: &'a str,
+}
+
+fn valid_package_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.len() <= 128
+        && !segment.starts_with('.')
+        && segment != "."
+        && segment != ".."
+        && !segment.contains("..")
+        && segment
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn parse_sdk_package_identity(package: &str) -> Result<SdkPackageIdentity<'_>, String> {
+    if package.is_empty() || package.len() > 128 || package.contains(['\\', '\0']) {
+        return Err(format!("SDK package identifier '{package}' is invalid"));
+    }
+    if let Some(rest) = package.strip_prefix('@') {
+        let Some((scope_name, pkg_name)) = rest.split_once('/') else {
+            return Err(format!(
+                "Scoped SDK package identifier '{package}' is missing package name"
+            ));
+        };
+        if pkg_name.contains('/')
+            || !valid_package_segment(scope_name)
+            || !valid_package_segment(pkg_name)
+        {
+            return Err(format!("SDK package identifier '{package}' is invalid"));
+        }
+        let scope = &package[..scope_name.len() + 1];
+        Ok(SdkPackageIdentity {
+            scope: Some(scope),
+            name: pkg_name,
+        })
+    } else {
+        if package.contains('/') || !valid_package_segment(package) {
+            return Err(format!("SDK package identifier '{package}' is invalid"));
+        }
+        Ok(SdkPackageIdentity {
+            scope: None,
+            name: package,
+        })
+    }
+}
+
 pub(crate) fn verify_packaged_sdk_vendor(
+    adapter: &dyn AgentProvider,
     script_path: &Path,
     bundle_dir: &Path,
     sdk: &RuntimeSdkHost,
 ) -> Result<VerifiedSdkVendor, String> {
+    let provider_name = adapter.display_name();
+    let provider_id = adapter.id();
+    let identity = parse_sdk_package_identity(&sdk.sdk_package)?;
+    let vendor_manifest_file = format!("{}.manifest.json", identity.name);
+    if Path::new(&vendor_manifest_file).components().count() != 1 {
+        return Err(format!(
+            "Packaged {provider_name} SDK manifest name '{vendor_manifest_file}' is invalid"
+        ));
+    }
+    let forbidden_prefix = format!("{}-", identity.name);
+    let required_cli = sdk
+        .required_cli_binary
+        .as_deref()
+        .or_else(|| adapter.cli_binary());
+
     let canonical_root = fs::canonicalize(bundle_dir).map_err(|error| {
         format!(
             "SDK runtime bundle root {} is unreadable: {error}",
@@ -414,81 +479,114 @@ pub(crate) fn verify_packaged_sdk_vendor(
     let vendor_dir = script_dir.join(VENDOR_DIR_NAME);
     let vendor_meta = fs::symlink_metadata(&vendor_dir).map_err(|_| {
         format!(
-            "Packaged Claude SDK runtime directory is missing at {}. Reinstall Domios or run `domios plugin update-system claude`.",
+            "Packaged {provider_name} SDK runtime directory is missing at {}. Reinstall Domios or run `domios plugin update-system {provider_id}`.",
             vendor_dir.display()
         )
     })?;
     if vendor_meta.file_type().is_symlink() || !vendor_meta.is_dir() {
         return Err(format!(
-            "Packaged Claude SDK runtime directory {} must be a regular directory",
+            "Packaged {provider_name} SDK runtime directory {} must be a regular directory",
             vendor_dir.display()
         ));
     }
     let canonical_vendor = fs::canonicalize(&vendor_dir).map_err(|error| {
         format!(
-            "Packaged Claude SDK runtime directory {} cannot be resolved: {error}",
+            "Packaged {provider_name} SDK runtime directory {} cannot be resolved: {error}",
             vendor_dir.display()
         )
     })?;
     if !canonical_vendor.starts_with(&canonical_root) {
         return Err(format!(
-            "Packaged Claude SDK runtime directory {} escapes plugin root",
+            "Packaged {provider_name} SDK runtime directory {} escapes plugin root",
             vendor_dir.display()
         ));
     }
-    reject_forbidden_platform_packages(&canonical_vendor)?;
-    reject_forbidden_platform_packages(&canonical_root.join("node_modules").join("@anthropic-ai"))?;
+    reject_forbidden_platform_packages(
+        &canonical_vendor,
+        &forbidden_prefix,
+        provider_name,
+        required_cli,
+    )?;
+    let node_modules_dir = canonical_root.join("node_modules");
+    if let Some(scope) = identity.scope {
+        reject_forbidden_platform_packages(
+            &node_modules_dir.join(scope),
+            &forbidden_prefix,
+            provider_name,
+            required_cli,
+        )?;
+    }
+    reject_forbidden_platform_packages(
+        &node_modules_dir,
+        &forbidden_prefix,
+        provider_name,
+        required_cli,
+    )?;
 
-    let manifest_path = canonical_vendor.join(VENDOR_MANIFEST_FILE);
+    let manifest_path = canonical_vendor.join(&vendor_manifest_file);
     let manifest_meta = fs::symlink_metadata(&manifest_path).map_err(|_| {
         format!(
-            "Packaged Claude SDK manifest is missing at {}. Reinstall Domios or run `domios plugin update-system claude`.",
+            "Packaged {provider_name} SDK manifest is missing at {}. Reinstall Domios or run `domios plugin update-system {provider_id}`.",
             manifest_path.display()
         )
     })?;
     if manifest_meta.file_type().is_symlink() || !manifest_meta.is_file() {
         return Err(format!(
-            "Packaged Claude SDK manifest {} must be a regular non-symlink file",
+            "Packaged {provider_name} SDK manifest {} must be a regular non-symlink file",
             manifest_path.display()
         ));
     }
-    let raw_manifest = fs::read_to_string(&manifest_path).map_err(|error| {
+    let canonical_manifest = fs::canonicalize(&manifest_path).map_err(|error| {
         format!(
-            "Packaged Claude SDK manifest {} is unreadable: {error}",
+            "Packaged {provider_name} SDK manifest {} cannot be resolved: {error}",
+            manifest_path.display()
+        )
+    })?;
+    if !canonical_manifest.starts_with(&canonical_vendor) {
+        return Err(format!(
+            "Packaged {provider_name} SDK manifest {} escapes vendor directory",
+            manifest_path.display()
+        ));
+    }
+    let raw_manifest = fs::read_to_string(&canonical_manifest).map_err(|error| {
+        format!(
+            "Packaged {provider_name} SDK manifest {} is unreadable: {error}",
             manifest_path.display()
         )
     })?;
     let manifest: VendorSdkManifest = serde_json::from_str(&raw_manifest).map_err(|error| {
         format!(
-            "Packaged Claude SDK manifest {} is invalid JSON: {error}",
+            "Packaged {provider_name} SDK manifest {} is invalid JSON: {error}",
             manifest_path.display()
         )
     })?;
     if manifest.schema != 1 {
         return Err(format!(
-            "Packaged Claude SDK manifest {} has unsupported schema {}",
+            "Packaged {provider_name} SDK manifest {} has unsupported schema {}",
             manifest_path.display(),
             manifest.schema
         ));
     }
     if manifest.package != sdk.sdk_package || manifest.version != sdk.sdk_version {
         return Err(format!(
-            "Packaged Claude SDK mismatch: expected {}@{}, found {}@{}. Reinstall Domios or run `domios plugin update-system claude`.",
+            "Packaged {provider_name} SDK mismatch: expected {}@{}, found {}@{}. Reinstall Domios or run `domios plugin update-system {provider_id}`.",
             sdk.sdk_package, sdk.sdk_version, manifest.package, manifest.version
         ));
     }
     if manifest.min_host_runtime_version != sdk.min_host_runtime_version {
         return Err(format!(
-            "Packaged Claude SDK minimum host runtime mismatch: expected {}, found {}",
+            "Packaged {provider_name} SDK minimum host runtime mismatch: expected {}, found {}",
             sdk.min_host_runtime_version, manifest.min_host_runtime_version
         ));
     }
     if manifest.entry.is_empty()
+        || manifest.entry.starts_with('.')
         || manifest.entry.contains(['/', '\\', '\0'])
         || manifest.entry.contains("..")
+        || Path::new(&manifest.entry).components().count() != 1
     {
         return Err(format!(
-            "Packaged Claude SDK manifest entry '{}' is invalid",
+            "Packaged {provider_name} SDK manifest entry '{}' is invalid",
             manifest.entry
         ));
     }
@@ -498,44 +596,46 @@ pub(crate) fn verify_packaged_sdk_vendor(
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {
-        return Err("Packaged Claude SDK manifest digest is invalid".into());
+        return Err(format!(
+            "Packaged {provider_name} SDK manifest digest is invalid"
+        ));
     }
 
     let entry_path = canonical_vendor.join(&manifest.entry);
     let entry_meta = fs::symlink_metadata(&entry_path).map_err(|_| {
         format!(
-            "Packaged Claude SDK module is missing at {}. Reinstall Domios or run `domios plugin update-system claude`.",
+            "Packaged {provider_name} SDK module is missing at {}. Reinstall Domios or run `domios plugin update-system {provider_id}`.",
             entry_path.display()
         )
     })?;
     if entry_meta.file_type().is_symlink() || !entry_meta.is_file() {
         return Err(format!(
-            "Packaged Claude SDK module {} must be a regular non-symlink file",
+            "Packaged {provider_name} SDK module {} must be a regular non-symlink file",
             entry_path.display()
         ));
     }
     let canonical_entry = fs::canonicalize(&entry_path).map_err(|error| {
         format!(
-            "Packaged Claude SDK module {} cannot be resolved: {error}",
+            "Packaged {provider_name} SDK module {} cannot be resolved: {error}",
             entry_path.display()
         )
     })?;
     if !canonical_entry.starts_with(&canonical_vendor) {
         return Err(format!(
-            "Packaged Claude SDK module {} escapes vendor directory",
+            "Packaged {provider_name} SDK module {} escapes vendor directory",
             entry_path.display()
         ));
     }
     let bytes = fs::read(&canonical_entry).map_err(|error| {
         format!(
-            "Packaged Claude SDK module {} cannot be read: {error}",
+            "Packaged {provider_name} SDK module {} cannot be read: {error}",
             canonical_entry.display()
         )
     })?;
     let actual_sha256 = sha256_normalized(&bytes);
     if actual_sha256 != manifest.sha256 {
         return Err(format!(
-            "Packaged Claude SDK integrity check failed for {}: expected sha256 {}, observed {}. Reinstall Domios or run `domios plugin update-system claude`.",
+            "Packaged {provider_name} SDK integrity check failed for {}: expected sha256 {}, observed {}. Reinstall Domios or run `domios plugin update-system {provider_id}`.",
             canonical_entry.display(),
             manifest.sha256,
             actual_sha256
@@ -546,18 +646,38 @@ pub(crate) fn verify_packaged_sdk_vendor(
     })
 }
 
-fn reject_forbidden_platform_packages(dir: &Path) -> Result<(), String> {
+fn reject_forbidden_platform_packages(
+    dir: &Path,
+    forbidden_prefix: &str,
+    provider_name: &str,
+    required_cli: Option<&str>,
+) -> Result<(), String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Ok(());
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("claude-agent-sdk-") {
+        let path = entry.path();
+        if name.starts_with(forbidden_prefix) {
+            let cli_requirement = match required_cli {
+                Some(cli) => format!("the explicit installed {cli} CLI"),
+                None => "an explicit installed provider CLI".to_string(),
+            };
             return Err(format!(
-                "Forbidden optional Claude SDK platform binary package detected at {}; Domios requires the explicit installed claude CLI.",
-                entry.path().display()
+                "Forbidden optional {provider_name} SDK platform binary package detected at {}; Domios requires {cli_requirement}.",
+                path.display()
             ));
+        }
+        if let Ok(meta) = fs::symlink_metadata(&path) {
+            if !meta.file_type().is_symlink() && meta.is_dir() {
+                reject_forbidden_platform_packages(
+                    &path,
+                    forbidden_prefix,
+                    provider_name,
+                    required_cli,
+                )?;
+            }
         }
     }
     Ok(())

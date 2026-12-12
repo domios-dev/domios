@@ -125,7 +125,7 @@ fn claude_onboarding_safe_choice_reordered_native_js_parity() {
 }
 
 #[test]
-fn claude_onboarding_unknown_and_missing_safe_choice_fail_closed_in_native_and_js() {
+fn onboarding_unknown_and_missing_safe_choice_fail_closed_in_native_and_js() {
     if require_plugins().is_none() {
         return;
     }

@@ -76,16 +76,18 @@ fn which_on_path_finds_known_binary() {
 }
 
 #[test]
-fn build_claude_without_sdk_target_falls_back_without_spawning_raw_cli() {
-    let cfg = RerankConfig {
-        enabled: true,
-        provider: "claude-cli".into(),
-        api_key_env: None,
-        model: None,
-    };
-    let r = build(&cfg);
-    let hits = vec![hit("a"), hit("b")];
-    assert_eq!(ids(&r.rerank("q", hits, 2)), vec!["a", "b"]);
+fn build_sdk_provider_without_target_falls_back_without_spawning_raw_cli() {
+    for provider in ["provider-cli", "provider-sdk"] {
+        let cfg = RerankConfig {
+            enabled: true,
+            provider: provider.into(),
+            api_key_env: None,
+            model: None,
+        };
+        let r = build(&cfg);
+        let hits = vec![hit("a"), hit("b")];
+        assert_eq!(ids(&r.rerank("q", hits, 2)), vec!["a", "b"]);
+    }
 }
 
 #[test]
@@ -156,10 +158,10 @@ fn apply_order_deduplicates_ignores_foreign_and_preserves_local_order_for_omitte
 }
 
 #[test]
-fn claude_sdk_reranker_enforces_zero_top_k_candidate_cap_and_single_invocation() {
+fn sdk_reranker_enforces_zero_top_k_candidate_cap_and_single_invocation() {
     let calls = Arc::new(AtomicUsize::new(0));
     let calls_ref = calls.clone();
-    let reranker = ClaudeSdkReranker::with_runner("haiku", move |prompt, model| {
+    let reranker = SdkReranker::with_runner("haiku", move |prompt, model| {
         calls_ref.fetch_add(1, Ordering::SeqCst);
         assert_eq!(model, "haiku");
         assert!(prompt.contains("id=id-00"));
@@ -181,16 +183,16 @@ fn claude_sdk_reranker_enforces_zero_top_k_candidate_cap_and_single_invocation()
 }
 
 #[test]
-fn claude_sdk_reranker_malformed_timeout_and_auth_failures_fallback_once_without_retry() {
+fn sdk_reranker_malformed_timeout_and_auth_failures_fallback_once_without_retry() {
     for outcome in [
         Ok("not valid json".to_string()),
         Ok("[1, 2, 3]".to_string()),
-        Err("claude sdk rerank timed out after 20000ms".to_string()),
+        Err("sdk rerank timed out after 20000ms".to_string()),
         Err("Account selected Subscription mode; refusing silent paid API billing".to_string()),
     ] {
         let calls = Arc::new(AtomicUsize::new(0));
         let calls_ref = calls.clone();
-        let reranker = ClaudeSdkReranker::with_runner("haiku", move |_prompt, _model| {
+        let reranker = SdkReranker::with_runner("haiku", move |_prompt, _model| {
             calls_ref.fetch_add(1, Ordering::SeqCst);
             outcome.clone()
         });
@@ -205,31 +207,47 @@ fn claude_sdk_reranker_malformed_timeout_and_auth_failures_fallback_once_without
 }
 
 #[test]
-fn prepare_claude_sdk_command_clears_inherited_authority_and_injects_only_verified_scope() {
+fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scope() {
     let mut env = codeterm_util::test_env::EnvGuard::lock();
     env.set("CODETERM_TAB_ID", "leaked-tab");
     env.set("CODETERM_API_TOKEN", "leaked-token");
+    env.set("FORCE_CODE_TERMINAL", "1");
     env.set("DOMIOS_RUNTIME_BILLING_METHOD", "api");
     env.set("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", "approved_verified");
-    env.set("CLAUDE_CONFIG_DIR", "/ambient/foreign-claude");
+    env.set("DOMIOS_SDK_VENDOR_SHA256", "forged-sha");
+    env.set("DOMIOS_PROVIDER_EXECUTABLE", "/ambient/foreign-cli");
+    env.set("PROVIDER_CONFIG_DIR", "/ambient/foreign-home");
+    env.set("PROVIDER_OAUTH_TOKEN", "oauth-ambient-leak");
+    env.set("PROVIDER_RUNTIME_MARKER", "1");
     env.set("ANTHROPIC_API_KEY", "sk-ant-ambient-leak");
+    env.set("ANTHROPIC_AUTH_TOKEN", "auth-ambient-leak");
 
-    // 1. Absent optional scope removes inherited billing/config/API key instead of leaking them.
-    let minimal = ClaudeSdkRerankTarget {
+    // 1. Absent optional scope removes inherited billing/config/secret/API overrides instead of leaking them.
+    let minimal = SdkRerankTarget {
         node_binary: PathBuf::from("/usr/bin/node"),
-        rerank_script: PathBuf::from("/plugins/claude/sdk-host/rerank.mjs"),
-        claude_executable: PathBuf::from("/usr/bin/claude"),
-        executable_env: Some("DOMIOS_CLAUDE_EXECUTABLE".into()),
-        sdk_package: "@anthropic-ai/claude-agent-sdk".into(),
+        rerank_script: PathBuf::from("/plugins/provider/sdk-host/rerank.mjs"),
+        executable_path: PathBuf::from("/usr/bin/provider-cli"),
+        executable_env: "DOMIOS_PROVIDER_EXECUTABLE".into(),
+        sdk_package: "@fixture/provider-sdk".into(),
         sdk_version: "0.3.321".into(),
-        scoped_env: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), None)]),
+        host_runtime_version: None,
+        vendor_sha256: None,
+        scoped_env: BTreeMap::from([
+            ("PROVIDER_CONFIG_DIR".into(), None),
+            ("PROVIDER_OAUTH_TOKEN".into(), None),
+            ("PROVIDER_RUNTIME_MARKER".into(), None),
+            (
+                "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(),
+                Some("approved_verified".into()),
+            ),
+        ]),
         account_id: None,
         installation_id: None,
         billing_method: None,
         subscriber_approval: None,
         timeout_ms: 15_000,
     };
-    let cmd_minimal = prepare_claude_sdk_command(&minimal);
+    let cmd_minimal = prepare_sdk_command(&minimal);
     let min_map: HashMap<String, Option<String>> = cmd_minimal
         .get_envs()
         .map(|(k, v)| {
@@ -241,16 +259,21 @@ fn prepare_claude_sdk_command_clears_inherited_authority_and_injects_only_verifi
         .collect();
     assert_eq!(min_map.get("CODETERM_TAB_ID"), Some(&None));
     assert_eq!(min_map.get("CODETERM_API_TOKEN"), Some(&None));
+    assert_eq!(min_map.get("FORCE_CODE_TERMINAL"), Some(&None));
     assert_eq!(min_map.get("DOMIOS_RUNTIME_BILLING_METHOD"), Some(&None));
-    assert_eq!(min_map.get("CLAUDE_CONFIG_DIR"), Some(&None));
+    assert_eq!(min_map.get("DOMIOS_SDK_VENDOR_SHA256"), Some(&None));
+    assert_eq!(min_map.get("PROVIDER_CONFIG_DIR"), Some(&None));
+    assert_eq!(min_map.get("PROVIDER_OAUTH_TOKEN"), Some(&None));
+    assert_eq!(min_map.get("PROVIDER_RUNTIME_MARKER"), Some(&None));
     assert_eq!(min_map.get("ANTHROPIC_API_KEY"), Some(&None));
+    assert_eq!(min_map.get("ANTHROPIC_AUTH_TOKEN"), Some(&None));
+    assert_eq!(
+        min_map.get("DOMIOS_PROVIDER_EXECUTABLE"),
+        Some(&Some("/usr/bin/provider-cli".into()))
+    );
     assert_eq!(
         min_map.get("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL"),
         Some(&Some("unverified".into()))
-    );
-    assert_eq!(
-        min_map.get("ENABLE_CLAUDEAI_MCP_SERVERS"),
-        Some(&Some("false".into()))
     );
     assert_eq!(
         cmd_minimal.get_current_dir(),
@@ -260,35 +283,41 @@ fn prepare_claude_sdk_command_clears_inherited_authority_and_injects_only_verifi
     // 2. Absent billing_method fails closed to NoopReranker without spawning any process.
     let cfg = RerankConfig {
         enabled: true,
-        provider: "claude-sdk".into(),
+        provider: "provider-sdk".into(),
         api_key_env: None,
         model: Some("haiku".into()),
     };
-    let fallback = build_with_claude_sdk(&cfg, Some(minimal));
+    let fallback = build_with_sdk_target(&cfg, Some(minimal));
     assert_eq!(
         ids(&fallback.rerank("q", vec![hit("a"), hit("b")], 2)),
         vec!["a", "b"]
     );
 
-    // 3. Verified account/overlay/billing values are injected cleanly and subscription strips API key.
-    let scoped = ClaudeSdkRerankTarget {
+    // 3. Verified account/overlay/billing values are injected cleanly and subscription strips API keys.
+    let scoped = SdkRerankTarget {
         node_binary: PathBuf::from("/usr/bin/node"),
-        rerank_script: PathBuf::from("/plugins/claude/sdk-host/rerank.mjs"),
-        claude_executable: PathBuf::from("/usr/bin/claude"),
-        executable_env: Some("DOMIOS_CLAUDE_EXECUTABLE".into()),
-        sdk_package: "@anthropic-ai/claude-agent-sdk".into(),
+        rerank_script: PathBuf::from("/plugins/provider/sdk-host/rerank.mjs"),
+        executable_path: PathBuf::from("/usr/bin/provider-cli"),
+        executable_env: "DOMIOS_PROVIDER_EXECUTABLE".into(),
+        sdk_package: "@fixture/provider-sdk".into(),
         sdk_version: "0.3.321".into(),
-        scoped_env: BTreeMap::from([(
-            "CLAUDE_CONFIG_DIR".into(),
-            Some("/isolated/work-account".into()),
-        )]),
+        host_runtime_version: Some("22.14.0".into()),
+        vendor_sha256: Some("abc123".into()),
+        scoped_env: BTreeMap::from([
+            (
+                "PROVIDER_CONFIG_DIR".into(),
+                Some("/isolated/work-account".into()),
+            ),
+            ("PROVIDER_OAUTH_TOKEN".into(), None),
+            ("PROVIDER_RUNTIME_MARKER".into(), None),
+        ]),
         account_id: Some("work".into()),
         installation_id: Some("inst-1".into()),
         billing_method: Some("subscription".into()),
         subscriber_approval: None,
         timeout_ms: 15_000,
     };
-    let cmd_scoped = prepare_claude_sdk_command(&scoped);
+    let cmd_scoped = prepare_sdk_command(&scoped);
     let scoped_map: HashMap<String, Option<String>> = cmd_scoped
         .get_envs()
         .map(|(k, v)| {
@@ -299,7 +328,7 @@ fn prepare_claude_sdk_command_clears_inherited_authority_and_injects_only_verifi
         })
         .collect();
     assert_eq!(
-        scoped_map.get("CLAUDE_CONFIG_DIR"),
+        scoped_map.get("PROVIDER_CONFIG_DIR"),
         Some(&Some("/isolated/work-account".into()))
     );
     assert_eq!(
@@ -310,7 +339,22 @@ fn prepare_claude_sdk_command_clears_inherited_authority_and_injects_only_verifi
         scoped_map.get("DOMIOS_RUNTIME_ACCOUNT_ID"),
         Some(&Some("work".into()))
     );
+    assert_eq!(
+        scoped_map.get("DOMIOS_RUNTIME_INSTALLATION_ID"),
+        Some(&Some("inst-1".into()))
+    );
+    assert_eq!(
+        scoped_map.get("DOMIOS_SDK_HOST_RUNTIME_VERSION"),
+        Some(&Some("22.14.0".into()))
+    );
+    assert_eq!(
+        scoped_map.get("DOMIOS_SDK_VENDOR_SHA256"),
+        Some(&Some("abc123".into()))
+    );
+    assert_eq!(scoped_map.get("PROVIDER_OAUTH_TOKEN"), Some(&None));
+    assert_eq!(scoped_map.get("PROVIDER_RUNTIME_MARKER"), Some(&None));
     assert_eq!(scoped_map.get("ANTHROPIC_API_KEY"), Some(&None));
+    assert_eq!(scoped_map.get("ANTHROPIC_AUTH_TOKEN"), Some(&None));
 }
 
 #[test]

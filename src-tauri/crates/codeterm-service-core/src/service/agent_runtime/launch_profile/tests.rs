@@ -226,7 +226,7 @@ fn verify_min_runtime_version_accepts_supported_and_rejects_old_or_malformed() {
 #[test]
 fn billing_method_normalization_maps_approved_modes_and_rejects_unknown() {
     use crate::service::provider_accounts::normalize_billing_method;
-    assert_eq!(normalize_billing_method("claudeai"), Some("subscription"));
+    assert_eq!(normalize_billing_method("oauth"), Some("subscription"));
     assert_eq!(
         normalize_billing_method("subscription"),
         Some("subscription")
@@ -245,10 +245,10 @@ fn sdk_runtime_missing_host_binary_reports_node_prerequisite_without_cli_install
     let manifest_json = json!({
         "id": "sdk-missing-host-fixture",
         "version": "1.15.0",
-        "displayName": "Claude Code",
-        "binaryName": "claude",
-        "cliBinary": "claude",
-        "installer": { platform: "opaque-claude-cli-installer" },
+        "displayName": "SDK Runtime Fixture",
+        "binaryName": "fixture-cli",
+        "cliBinary": "fixture-cli",
+        "installer": { platform: "opaque-fixture-cli-installer" },
         "capabilities": {
             "agentProvider": true,
             "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
@@ -257,17 +257,17 @@ fn sdk_runtime_missing_host_binary_reports_node_prerequisite_without_cli_install
                 "command": { "binary": "node", "args": [] },
                 "sdkRuntime": {
                     "bundleScript": "sdk-host/index.mjs",
-                    "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+                    "sdkPackage": "@fixture/runtime-sdk",
                     "sdkVersion": "0.3.321",
                     "minHostRuntimeVersion": "18.14.0",
-                    "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
-                    "requiredCliBinary": "claude"
+                    "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
+                    "requiredCliBinary": "fixture-cli"
                 },
                 "requestMethods": { "initialize": ["initialize"] },
                 "notificationMethods": []
             }
         },
-        "permissions": { "subprocess": { "allow": ["node", "claude"] } }
+        "permissions": { "subprocess": { "allow": ["node", "fixture-cli"] } }
     })
     .to_string();
     let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
@@ -286,7 +286,7 @@ fn sdk_runtime_missing_host_binary_reports_node_prerequisite_without_cli_install
         panic!("expected SpawnFailed, got {failure:?}");
     };
     assert!(reason.contains("Node.js >= 18.14.0"), "{reason}");
-    assert!(!reason.contains("opaque-claude-cli-installer"), "{reason}");
+    assert!(!reason.contains("opaque-fixture-cli-installer"), "{reason}");
     assert!(reason.contains("does not download runtimes"), "{reason}");
 }
 
@@ -300,10 +300,10 @@ fn sdk_runtime_trust_gate_rejects_unverified_bundle() {
     let manifest_json = json!({
         "id": "sdk-trust-fixture",
         "version": "1.15.0",
-        "displayName": "Claude Code",
-        "binaryName": "claude",
+        "displayName": "SDK Trust Fixture",
+        "binaryName": "fixture-cli",
         "capabilities": { "agentProvider": true },
-        "permissions": { "subprocess": { "allow": ["node", "claude"] } }
+        "permissions": { "subprocess": { "allow": ["node", "fixture-cli"] } }
     })
     .to_string();
     let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
@@ -321,7 +321,27 @@ fn sdk_runtime_trust_gate_rejects_unverified_bundle() {
 
 #[test]
 fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_packages() {
-    use codeterm_plugin::agent_runtime::RuntimeSdkHost;
+    use codeterm_plugin::{
+        agent_runtime::RuntimeSdkHost,
+        js_runtime::{JsProvider, PluginManifest, PluginVm},
+    };
+
+    let manifest_json = json!({
+        "id": "sdk-vendor-fixture",
+        "version": "1.15.0",
+        "displayName": "SDK Vendor Fixture",
+        "binaryName": "fixture-cli",
+        "cliBinary": "fixture-cli",
+        "capabilities": { "agentProvider": true },
+        "permissions": { "subprocess": { "allow": ["node", "fixture-cli"] } }
+    })
+    .to_string();
+    let adapter = JsProvider::new(
+        PluginManifest::from_json_str(&manifest_json).unwrap(),
+        std::sync::Arc::new(
+            PluginVm::from_source("sdk-vendor-fixture", "module.exports = {};".into()).unwrap(),
+        ),
+    );
 
     let tmp = tempfile::tempdir().unwrap();
     let bundle_dir = tmp.path().join("Plugin Dir With Spaces");
@@ -330,19 +350,19 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
     std::fs::create_dir_all(&vendor_dir).unwrap();
     let script_path = script_dir.join("index.mjs");
     std::fs::write(&script_path, "export {};\n").unwrap();
-    let bundle_path = vendor_dir.join("claude-agent-sdk.mjs");
+    let bundle_path = vendor_dir.join("runtime-sdk.mjs");
     let bundle_bytes = b"export function query() { return null; }\r\n";
     std::fs::write(&bundle_path, bundle_bytes).unwrap();
     let expected_sha = super::super::sdk_runtime_preflight::sha256_normalized(bundle_bytes);
-    let manifest_path = vendor_dir.join("claude-agent-sdk.manifest.json");
+    let manifest_path = vendor_dir.join("runtime-sdk.manifest.json");
     let write_manifest = |version: &str, sha256: &str| {
         std::fs::write(
             &manifest_path,
             serde_json::to_string_pretty(&json!({
                 "schema": 1,
-                "package": "@anthropic-ai/claude-agent-sdk",
+                "package": "@fixture/runtime-sdk",
                 "version": version,
-                "entry": "claude-agent-sdk.mjs",
+                "entry": "runtime-sdk.mjs",
                 "sha256": sha256,
                 "minHostRuntimeVersion": "18.14.0"
             }))
@@ -353,14 +373,15 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
     write_manifest("0.3.321", &expected_sha);
     let sdk = RuntimeSdkHost {
         bundle_script: "sdk-host/index.mjs".into(),
-        sdk_package: "@anthropic-ai/claude-agent-sdk".into(),
+        sdk_package: "@fixture/runtime-sdk".into(),
         sdk_version: "0.3.321".into(),
         min_host_runtime_version: "18.14.0".into(),
-        executable_env: "DOMIOS_CLAUDE_EXECUTABLE".into(),
-        required_cli_binary: Some("claude".into()),
+        executable_env: "DOMIOS_FIXTURE_EXECUTABLE".into(),
+        required_cli_binary: Some("fixture-cli".into()),
     };
 
     let verified = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
         &script_path,
         &bundle_dir,
         &sdk,
@@ -368,9 +389,24 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
     .unwrap();
     assert_eq!(verified.sha256, expected_sha);
 
+    // Unsafe package identifiers with path traversal are rejected before filesystem lookups.
+    for bad_pkg in ["../escape", "@fixture/../escape", "@fixture/a/b", ".hidden"] {
+        let mut bad_sdk = sdk.clone();
+        bad_sdk.sdk_package = bad_pkg.into();
+        let pkg_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+            &adapter,
+            &script_path,
+            &bundle_dir,
+            &bad_sdk,
+        )
+        .unwrap_err();
+        assert!(pkg_err.contains("invalid"), "{bad_pkg}: {pkg_err}");
+    }
+
     // Tampered bundle bytes fail digest verification.
     std::fs::write(&bundle_path, b"export function query() { return 1; }\n").unwrap();
     let tampered_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
         &script_path,
         &bundle_dir,
         &sdk,
@@ -380,11 +416,16 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         tampered_err.contains("integrity check failed"),
         "{tampered_err}"
     );
+    assert!(
+        tampered_err.contains("update-system sdk-vendor-fixture"),
+        "{tampered_err}"
+    );
     std::fs::write(&bundle_path, bundle_bytes).unwrap();
 
     // Version mismatch fails closed.
     write_manifest("0.2.0", &expected_sha);
     let version_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
         &script_path,
         &bundle_dir,
         &sdk,
@@ -393,31 +434,43 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
     assert!(version_err.contains("mismatch"), "{version_err}");
     write_manifest("0.3.321", &expected_sha);
 
-    // Forbidden optional platform binary package directory fails closed.
-    let forbidden_dir = vendor_dir.join("claude-agent-sdk-win32-x64");
-    std::fs::create_dir_all(&forbidden_dir).unwrap();
-    let forbidden_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
-        &script_path,
-        &bundle_dir,
-        &sdk,
-    )
-    .unwrap_err();
-    assert!(
-        forbidden_err.contains("Forbidden optional Claude SDK platform binary"),
-        "{forbidden_err}"
-    );
-    std::fs::remove_dir_all(&forbidden_dir).unwrap();
+    // Forbidden optional platform binary package directory fails closed (direct and nested).
+    for forbidden_dir in [
+        vendor_dir.join("runtime-sdk-win32-x64"),
+        vendor_dir.join("nested").join("runtime-sdk-linux-x64"),
+    ] {
+        std::fs::create_dir_all(&forbidden_dir).unwrap();
+        let forbidden_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+            &adapter,
+            &script_path,
+            &bundle_dir,
+            &sdk,
+        )
+        .unwrap_err();
+        assert!(
+            forbidden_err.contains("Forbidden optional SDK Vendor Fixture SDK platform binary"),
+            "{forbidden_err}"
+        );
+        std::fs::remove_dir_all(
+            forbidden_dir
+                .ancestors()
+                .find(|p| p.parent() == Some(vendor_dir.as_path()))
+                .unwrap(),
+        )
+        .unwrap();
+    }
 
     // Missing vendor directory fails with recovery hint.
     std::fs::remove_dir_all(&vendor_dir).unwrap();
     let missing_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
         &script_path,
         &bundle_dir,
         &sdk,
     )
     .unwrap_err();
     assert!(
-        missing_err.contains("update-system claude"),
+        missing_err.contains("update-system sdk-vendor-fixture"),
         "{missing_err}"
     );
 }
@@ -461,45 +514,63 @@ fn sdk_runtime_executable_header_and_shell_checks_enforce_target_architecture() 
         bytes
     };
 
-    validate_executable_header(&pe(0x8664), HostPlatform::WindowsX64, "claude").unwrap();
-    validate_executable_header(&pe(0xaa64), HostPlatform::WindowsArm64, "claude").unwrap();
-    assert!(validate_executable_header(&pe(0xaa64), HostPlatform::WindowsX64, "claude").is_err());
-    assert!(validate_executable_header(&pe(0x8664), HostPlatform::LinuxX64, "claude").is_err());
+    validate_executable_header(&pe(0x8664), HostPlatform::WindowsX64, "fixture-cli").unwrap();
+    validate_executable_header(&pe(0xaa64), HostPlatform::WindowsArm64, "fixture-cli").unwrap();
+    assert!(
+        validate_executable_header(&pe(0xaa64), HostPlatform::WindowsX64, "fixture-cli").is_err()
+    );
+    assert!(
+        validate_executable_header(&pe(0x8664), HostPlatform::LinuxX64, "fixture-cli").is_err()
+    );
 
-    validate_executable_header(&elf(62), HostPlatform::LinuxX64, "claude").unwrap();
-    validate_executable_header(&elf(183), HostPlatform::LinuxArm64, "claude").unwrap();
-    assert!(validate_executable_header(&elf(183), HostPlatform::LinuxX64, "claude").is_err());
+    validate_executable_header(&elf(62), HostPlatform::LinuxX64, "fixture-cli").unwrap();
+    validate_executable_header(&elf(183), HostPlatform::LinuxArm64, "fixture-cli").unwrap();
+    assert!(validate_executable_header(&elf(183), HostPlatform::LinuxX64, "fixture-cli").is_err());
 
-    validate_executable_header(&macho_thin(0x0100_000c), HostPlatform::MacosArm64, "claude")
-        .unwrap();
-    validate_executable_header(&macho_thin(0x0100_0007), HostPlatform::MacosX64, "claude").unwrap();
+    validate_executable_header(
+        &macho_thin(0x0100_000c),
+        HostPlatform::MacosArm64,
+        "fixture-cli",
+    )
+    .unwrap();
+    validate_executable_header(
+        &macho_thin(0x0100_0007),
+        HostPlatform::MacosX64,
+        "fixture-cli",
+    )
+    .unwrap();
     assert!(validate_executable_header(
         &macho_thin(0x0100_0007),
         HostPlatform::MacosArm64,
-        "claude"
+        "fixture-cli"
     )
     .is_err());
 
     let universal = macho_fat(&[0x0100_0007, 0x0100_000c]);
-    validate_executable_header(&universal, HostPlatform::MacosArm64, "claude").unwrap();
-    validate_executable_header(&universal, HostPlatform::MacosX64, "claude").unwrap();
-    assert!(validate_executable_header(&universal, HostPlatform::LinuxX64, "claude").is_err());
+    validate_executable_header(&universal, HostPlatform::MacosArm64, "fixture-cli").unwrap();
+    validate_executable_header(&universal, HostPlatform::MacosX64, "fixture-cli").unwrap();
+    assert!(validate_executable_header(&universal, HostPlatform::LinuxX64, "fixture-cli").is_err());
     assert!(validate_executable_header(
         &macho_fat(&[0x0100_0007]),
         HostPlatform::MacosArm64,
-        "claude"
+        "fixture-cli"
     )
     .is_err());
 
     // Shebang script passes header check on all targets.
-    validate_executable_header(b"#!/usr/bin/env node\n", HostPlatform::LinuxX64, "claude").unwrap();
+    validate_executable_header(
+        b"#!/usr/bin/env node\n",
+        HostPlatform::LinuxX64,
+        "fixture-cli",
+    )
+    .unwrap();
 
     // Shell wrappers are rejected before reading.
     let tmp = tempfile::tempdir().unwrap();
     for shell_name in ["bash", "cmd.exe", "powershell.exe", "pwsh.exe"] {
         let p = tmp.path().join(shell_name);
         std::fs::write(&p, b"#!/bin/sh\n").unwrap();
-        let err = verify_executable_binary(&p, "Claude Code").unwrap_err();
+        let err = verify_executable_binary(&p, "SDK Runtime Fixture").unwrap_err();
         assert!(err.contains("cannot be a shell wrapper"), "{err}");
     }
 }
