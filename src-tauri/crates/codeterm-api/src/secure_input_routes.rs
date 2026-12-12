@@ -33,7 +33,11 @@ use crate::{
 };
 
 mod browser_refresh;
-pub(crate) use browser_refresh::install_provider_login_change_hook;
+
+pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
+    let guard = browser_refresh::install_provider_login_change_hook(state);
+    router().layer(axum::Extension(guard))
+}
 
 pub(crate) fn router() -> Router<AppState> {
     Router::new()

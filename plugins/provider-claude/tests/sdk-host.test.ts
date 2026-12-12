@@ -150,7 +150,11 @@ try {
     { type: "assistant", uuid: "a-1", message: { content: [{ type: "text", text: "Hello from Haiku" }] } },
   ];
   const apiMgr = new ClaudeSdkSessionManager({
-    env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner" },
+    env: {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      HOME: "/home/owner",
+      DOMIOS_RUNTIME_BILLING_METHOD: "api",
+    },
     nodeVersion: "v22.14.0",
     emit: (msg: any) => emitted.push(msg),
     sdkLoader: async () => ({
@@ -239,7 +243,11 @@ try {
   // 9. Deferred fork fallback (when sdk.forkSession is absent) sets forkSession:true ONLY on the first turn.
   const deferredTurnOpts: any[] = [];
   const deferredForkMgr = new ClaudeSdkSessionManager({
-    env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner" },
+    env: {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      HOME: "/home/owner",
+      DOMIOS_RUNTIME_BILLING_METHOD: "api",
+    },
     nodeVersion: "v22.14.0",
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
@@ -331,6 +339,34 @@ try {
     selectedBillingMethod: "sso",
   });
   assert.equal(mismatchSso.allowedForInference, false);
+  // Missing explicit billing selection with observed API key is DENIED before inference.
+  let unselectedInferenceCalls = 0;
+  const unselectedApiMgr = new ClaudeSdkSessionManager({
+    env: {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      HOME: "/home/owner",
+    },
+    nodeVersion: "v22.14.0",
+    sdkLoader: async () => ({
+      version: PINNED_SDK_VERSION,
+      module: {
+        query: ({ prompt }: any) => {
+          if (typeof prompt === "string") unselectedInferenceCalls++;
+          return makeProbeQuery({ accountInfo: { email: "api@example.test", apiKeySource: "user" } });
+        },
+      },
+    }),
+  });
+  const unselectedInit = await unselectedApiMgr.handle("initialize", { cwd: tmpDir });
+  assert.equal(unselectedInit.account.billingMode, "api");
+  assert.equal(unselectedInit.account.entitlement, "blocked_unverified");
+  assert.equal(unselectedInit.account.allowedForInference, false);
+  await unselectedApiMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
+  await assert.rejects(
+    () => unselectedApiMgr.handle("turn/start", { prompt: "must not bill without selection" }),
+    (err: any) => err.rpcCode === RPC_ERROR.ENTITLEMENT_BLOCKED,
+  );
+  assert.equal(unselectedInferenceCalls, 0);
 
   // 11. Secret redaction & bounded transport framing.
   const secrets = collectSecrets({ ANTHROPIC_API_KEY: "sk-ant-secret-99999" });

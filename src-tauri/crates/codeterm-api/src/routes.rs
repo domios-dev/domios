@@ -85,7 +85,6 @@ pub(super) fn create_router_with_preview_admission(
     preview_check_admission: std::sync::Arc<super::local_preview_routes::Admission>,
 ) -> Router {
     state.svc.install_live_transcript_capture();
-    super::secure_input_routes::install_provider_login_change_hook(&state);
     let router = Router::new()
         .route(
             "/api/tabs/{id}/preview/prepare",
@@ -109,6 +108,7 @@ pub(super) fn create_router_with_preview_admission(
             ),
         )
         .merge(super::tab_media_routes::router())
+        .merge(super::secure_input_routes::router_for(&state))
         .route(
             "/api/automation/blueprints/solutions/list",
             post(super::blueprint_solution_routes::list),
@@ -1165,7 +1165,6 @@ fn domain_transport_routes(router: Router<AppState>) -> Router<AppState> {
         .merge(super::transport_orchestration::router())
         .merge(super::team_template_routes::router())
         .merge(super::frontend_shell_routes::router())
-        .merge(super::secure_input_routes::router())
 }
 
 #[cfg(test)]

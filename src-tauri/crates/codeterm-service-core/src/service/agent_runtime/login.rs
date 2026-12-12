@@ -890,14 +890,14 @@ pub(super) fn now_ms() -> u64 {
 }
 
 #[derive(Default)]
-struct ProviderLoginChangeHook(parking_lot::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>);
+struct ProviderLoginChangeHook(parking_lot::Mutex<Option<Weak<dyn Fn() + Send + Sync>>>);
 
-/// Registers a metadata-free notification callback fired whenever local CLI login state
-/// changes (URL observed, cancelled, finished, or expired) so paired Full-access owner peers
-/// can refresh or clear pending remote sign-in browser actions without polling or secret leakage.
+/// Registers a non-owning (`Weak`) metadata-free notification callback fired whenever local CLI
+/// login state changes (URL observed, cancelled, finished, or expired) so paired Full-access owner
+/// peers can refresh or clear pending remote sign-in browser actions without retaining `ServiceContext`.
 pub fn register_provider_login_change_hook(
     svc: &ServiceContext,
-    hook: Arc<dyn Fn() + Send + Sync>,
+    hook: Weak<dyn Fn() + Send + Sync>,
 ) {
     let slot = svc.ext_or_init::<ProviderLoginChangeHook>(ProviderLoginChangeHook::default);
     *slot.0.lock() = Some(hook);
@@ -964,8 +964,8 @@ pub(super) fn notify_provider_login_browser_action_changed(svc: &ServiceContext,
         crate::service::secure_input::emit_requests_changed(svc);
     }
     if let Some(slot) = svc.try_ext::<ProviderLoginChangeHook>() {
-        let hook = slot.0.lock().clone();
-        if let Some(hook) = hook {
+        let upgraded = slot.0.lock().as_ref().and_then(Weak::upgrade);
+        if let Some(hook) = upgraded {
             hook();
         }
     }

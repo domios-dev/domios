@@ -24,17 +24,30 @@ use crate::{
     routes::AppState,
 };
 
-pub(crate) fn install_provider_login_change_hook(state: &AppState) {
-    let hook_state = state.clone();
+/// Router-owned lifetime guard for the provider-login change invalidation hook.
+/// `ServiceContext` holds only a `Weak` handle; dropping the router drops this guard,
+/// closes the coalescing channel, and terminates the worker without retaining `AppState`.
+#[derive(Clone)]
+pub(crate) struct ProviderLoginChangeGuard {
+    _hook: Arc<dyn Fn() + Send + Sync>,
+}
+
+pub(crate) fn install_provider_login_change_hook(state: &AppState) -> ProviderLoginChangeGuard {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<()>(1);
+    let hook: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = tx.try_send(());
+    });
     codeterm_service_core::service::agent_runtime::login::register_provider_login_change_hook(
         &state.svc,
-        Arc::new(move || {
-            let state = hook_state.clone();
-            codeterm_service_core::async_runtime::spawn(async move {
-                crate::mesh_routes::relay::broadcast_provider_login_changed(&state).await;
-            });
-        }),
+        Arc::downgrade(&hook),
     );
+    let worker_state = state.clone();
+    codeterm_service_core::async_runtime::spawn(async move {
+        while rx.recv().await.is_some() {
+            crate::mesh_routes::relay::broadcast_provider_login_changed(&worker_state).await;
+        }
+    });
+    ProviderLoginChangeGuard { _hook: hook }
 }
 
 /// Reconciles stale browser actions on pending `ProviderLogin` requests before serving owner

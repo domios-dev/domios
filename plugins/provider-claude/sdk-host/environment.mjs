@@ -248,6 +248,21 @@ export function evaluateAuthAndEntitlement({
   }
 
   if (billingMode === "api" || billingMode === "sso") {
+    if (!normalizedSelection) {
+      return {
+        targetInstallationId,
+        targetAccountId,
+        accountLabel,
+        billingMode,
+        cliAuth: cliAuth.status,
+        sdkAuth: sdkAuth.status,
+        entitlement: "blocked_unverified",
+        allowedForInference: false,
+        skipLogin,
+        recoveryAction:
+          "No explicit billing method is selected for this account; choose Console/API, SSO, or Subscription before starting inference.",
+      };
+    }
     if (sdkAuth.status === "authorized") {
       return {
         targetInstallationId,

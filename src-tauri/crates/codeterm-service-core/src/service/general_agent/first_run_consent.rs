@@ -56,18 +56,18 @@ struct ActiveChallenge {
 static EPOCH_COUNTER: AtomicU64 = AtomicU64::new(1);
 static ACTIVE_CHALLENGE: LazyLock<Mutex<Option<ActiveChallenge>>> = LazyLock::new(|| Mutex::new(None));
 
-fn resolve_first_run_tab_id(svc: &crate::ServiceState) -> String {
+fn resolve_first_run_tab_id(svc: &crate::ServiceState) -> Result<String, String> {
     let mux = svc.mux.read();
     for ws in mux.list_workspaces() {
         for pid in &ws.tab_ids {
             if mux.get_tab(pid).and_then(|p| p.description.as_deref())
                 == Some(super::FIRST_RUN_TAB_MARKER)
             {
-                return pid.clone();
+                return Ok(pid.clone());
             }
         }
     }
-    "first-run".to_owned()
+    Err("No active first-run picker tab; cannot issue or verify first-run consent".into())
 }
 
 fn bypass_warning_applicable(
@@ -152,9 +152,9 @@ pub fn prepare_first_run_consent(
     provider_id: &str,
 ) -> Result<FirstRunConsentContext, String> {
     super::validate_general_agent_provider(&svc.agent_registry, provider_id, None)?;
+    let tab_id = resolve_first_run_tab_id(svc)?;
     super::ensure_directories();
     let workspace_cwd = super::general_dir().to_string_lossy().to_string();
-    let tab_id = resolve_first_run_tab_id(svc);
     let required_steps = svc
         .agent_registry
         .with_provider(provider_id, |provider| {
@@ -189,6 +189,7 @@ fn validate_consent_decision(
     provider_id: &str,
     expected_tab_id: &str,
     expected_workspace_cwd: &str,
+    current_required: &[String],
     decision: &FirstRunConsentDecision,
 ) -> Result<(), String> {
     if challenge.provider_id != provider_id
@@ -201,7 +202,13 @@ fn validate_consent_decision(
                 .into(),
         );
     }
-    for step in &challenge.required_steps {
+    if challenge.required_steps != current_required {
+        return Err(
+            "First-run onboarding requirements changed since setup began; reload and confirm again"
+                .into(),
+        );
+    }
+    for step in current_required {
         match step.as_str() {
             "theme" => match decision.theme.as_deref() {
                 Some("dark" | "light" | "system") => {}
@@ -238,6 +245,20 @@ pub fn apply_first_run_consent(
     api_port: Option<u16>,
     consent: Option<&FirstRunConsentDecision>,
 ) -> Result<(), String> {
+    let has_onboarding_cap = svc
+        .agent_registry
+        .with_provider(provider_id, |provider| {
+            provider.first_run_onboarding().is_some()
+        })
+        .ok_or_else(|| format!("Unknown provider: {provider_id}"))?;
+    if !has_onboarding_cap {
+        if consent.is_some() {
+            return Err("Unexpected first-run consent decision for a provider without onboarding requirements".into());
+        }
+        return Ok(());
+    }
+
+    let expected_tab_id = resolve_first_run_tab_id(svc)?;
     super::ensure_directories();
     let workspace_cwd = super::general_dir().to_string_lossy().to_string();
     let current_required = svc
@@ -248,26 +269,36 @@ pub fn apply_first_run_consent(
         .ok_or_else(|| format!("Unknown provider: {provider_id}"))?;
     if current_required.is_empty() {
         *ACTIVE_CHALLENGE.lock() = None;
+        if consent.is_some() {
+            return Err(
+                "Stale first-run consent decision rejected; onboarding requirements changed".into(),
+            );
+        }
         return Ok(());
     }
 
     let decision = consent.ok_or_else(|| {
         "First-run onboarding consent is required for this provider before launch".to_owned()
     })?;
-    let expected_tab_id = resolve_first_run_tab_id(svc);
     let consumed_challenge = {
         let mut guard = ACTIVE_CHALLENGE.lock();
         let active = guard.as_ref().ok_or_else(|| {
             "No active host-issued first-run consent binding; reload setup and confirm again"
                 .to_owned()
         })?;
-        validate_consent_decision(
+        if let Err(err) = validate_consent_decision(
             active,
             provider_id,
             &expected_tab_id,
             &workspace_cwd,
+            &current_required,
             decision,
-        )?;
+        ) {
+            if active.required_steps != current_required {
+                *guard = None;
+            }
+            return Err(err);
+        }
         guard.take().expect("checked active challenge")
     };
 

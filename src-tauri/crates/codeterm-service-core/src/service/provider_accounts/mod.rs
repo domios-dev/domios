@@ -256,33 +256,31 @@ pub(crate) fn normalize_billing_method(raw: &str) -> Option<&'static str> {
     }
 }
 
-/// Resolves the host-authoritative billing/login method for a tab and account.
-/// Never reads untrusted RPC params; checks only host-owned tab state, active sign-in
-/// records, and host configuration.
+/// Resolves the host-authoritative explicit billing/login method for a tab and account.
+/// Never reads untrusted RPC params and never infers selection from observed auth authority;
+/// checks only explicit host-owned selections (tab config/login choice, active sign-in, config).
 pub(crate) fn selected_billing_method(
     svc: &super::ServiceContext,
     tab: &crate::multiplexer::types::Tab,
     provider: &str,
     account: &str,
 ) -> Option<String> {
-    if let Some(state) = tab.agent_runtime_state.as_ref() {
-        for pointer in [
-            "/login/choice",
-            "/preferredLoginMethod/choice",
-            "/preferredLoginMethod/method",
-            "/authAuthority/selectedBillingMethod",
-            "/authAuthority/billingMode",
-        ] {
-            if let Some(raw) = state.pointer(pointer).and_then(serde_json::Value::as_str) {
+    if let Some(config) = tab.agent_runtime_config.as_ref() {
+        for key in ["billingMethod", "loginChoice"] {
+            if let Some(raw) = config.get(key).and_then(serde_json::Value::as_str) {
                 if let Some(normalized) = normalize_billing_method(raw) {
                     return Some(normalized.to_owned());
                 }
             }
         }
     }
-    if let Some(config) = tab.agent_runtime_config.as_ref() {
-        for key in ["billingMethod", "loginChoice"] {
-            if let Some(raw) = config.get(key).and_then(serde_json::Value::as_str) {
+    if let Some(state) = tab.agent_runtime_state.as_ref() {
+        for pointer in [
+            "/login/choice",
+            "/preferredLoginMethod/choice",
+            "/preferredLoginMethod/method",
+        ] {
+            if let Some(raw) = state.pointer(pointer).and_then(serde_json::Value::as_str) {
                 if let Some(normalized) = normalize_billing_method(raw) {
                     return Some(normalized.to_owned());
                 }

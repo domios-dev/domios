@@ -108,22 +108,23 @@ impl AgentProvider for OnboardingFixtureProvider {
 }
 
 #[test]
-fn validate_decision_rejects_stale_binding_and_unaccepted_steps() {
+fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() {
     let binding = FirstRunConsentBinding {
         tab_id: "tab-1".into(),
         nonce: "nonce-a".into(),
         workspace_cwd: "/tmp/general".into(),
         epoch: 7,
     };
+    let required = vec![
+        "theme".to_owned(),
+        "security_acknowledgement".to_owned(),
+        "directory_trust".to_owned(),
+        "environment_setup".to_owned(),
+    ];
     let challenge = ActiveChallenge {
         provider_id: "fixture".into(),
         binding: binding.clone(),
-        required_steps: vec![
-            "theme".into(),
-            "security_acknowledgement".into(),
-            "directory_trust".into(),
-            "environment_setup".into(),
-        ],
+        required_steps: required.clone(),
     };
 
     let stale = FirstRunConsentDecision {
@@ -137,9 +138,15 @@ fn validate_decision_rejects_stale_binding_and_unaccepted_steps() {
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
     };
-    assert!(
-        validate_consent_decision(&challenge, "fixture", "tab-1", "/tmp/general", &stale).is_err()
-    );
+    assert!(validate_consent_decision(
+        &challenge,
+        "fixture",
+        "tab-1",
+        "/tmp/general",
+        &required,
+        &stale
+    )
+    .is_err());
 
     let wrong_workspace = FirstRunConsentDecision {
         binding: FirstRunConsentBinding {
@@ -148,10 +155,15 @@ fn validate_decision_rejects_stale_binding_and_unaccepted_steps() {
         },
         ..stale.clone()
     };
-    assert!(
-        validate_consent_decision(&challenge, "fixture", "tab-1", "/tmp/general", &wrong_workspace)
-            .is_err()
-    );
+    assert!(validate_consent_decision(
+        &challenge,
+        "fixture",
+        "tab-1",
+        "/tmp/general",
+        &required,
+        &wrong_workspace
+    )
+    .is_err());
 
     let declined_trust = FirstRunConsentDecision {
         binding: binding.clone(),
@@ -161,10 +173,15 @@ fn validate_decision_rejects_stale_binding_and_unaccepted_steps() {
         environment_choice: Some("configure".into()),
         bypass_acknowledged: false,
     };
-    assert!(
-        validate_consent_decision(&challenge, "fixture", "tab-1", "/tmp/general", &declined_trust)
-            .is_err()
-    );
+    assert!(validate_consent_decision(
+        &challenge,
+        "fixture",
+        "tab-1",
+        "/tmp/general",
+        &required,
+        &declined_trust
+    )
+    .is_err());
 
     let accepted = FirstRunConsentDecision {
         binding,
@@ -174,9 +191,39 @@ fn validate_decision_rejects_stale_binding_and_unaccepted_steps() {
         environment_choice: Some("not_now".into()),
         bypass_acknowledged: false,
     };
-    assert!(
-        validate_consent_decision(&challenge, "fixture", "tab-1", "/tmp/general", &accepted).is_ok()
-    );
+    assert!(validate_consent_decision(
+        &challenge,
+        "fixture",
+        "tab-1",
+        "/tmp/general",
+        &required,
+        &accepted
+    )
+    .is_ok());
+
+    // Added bypass_warning after prepare invalidates the old challenge.
+    let mut expanded_required = required.clone();
+    expanded_required.push("bypass_warning".into());
+    assert!(validate_consent_decision(
+        &challenge,
+        "fixture",
+        "tab-1",
+        "/tmp/general",
+        &expanded_required,
+        &accepted
+    )
+    .is_err());
+
+    // Changed trust state (steps narrowed or emptied) invalidates the old challenge.
+    assert!(validate_consent_decision(
+        &challenge,
+        "fixture",
+        "tab-1",
+        "/tmp/general",
+        &[],
+        &accepted
+    )
+    .is_err());
 }
 
 #[test]
