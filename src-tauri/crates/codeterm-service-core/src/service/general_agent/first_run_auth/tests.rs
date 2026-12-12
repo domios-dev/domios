@@ -242,6 +242,14 @@ impl AgentProvider for ProviderOverride {
     fn detect_from_output(&self, output: &str) -> bool {
         self.provider.detect_from_output(output)
     }
+    fn detect_session_id(
+        &self,
+        cwd: &str,
+        exclude: &[String],
+        max_age: Option<std::time::Duration>,
+    ) -> Option<String> {
+        self.provider.detect_session_id(cwd, exclude, max_age)
+    }
     fn auth_status_probe(&self) -> Option<AuthStatusProbe> {
         self.provider.auth_status_probe()
     }
