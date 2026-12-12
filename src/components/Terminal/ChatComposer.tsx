@@ -234,8 +234,9 @@ function ChatComposerImpl({
 }) {
   recordComposerRender(tabId);
   const provider = useAgentDescriptor(tabProvider);
+  const nativePromptSuggestions = provider?.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true;
   const transcript = useLiveTranscriptHost();
-  const { config } = useConfig(Boolean(transcript) || provider?.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true);
+  const { config } = useConfig(Boolean(transcript) || nativePromptSuggestions);
   const liveTranscriptDefaultMicTap = Boolean((config as { live_transcript?: { default_mic_tap?: boolean } } | null)?.live_transcript?.default_mic_tap);
   const transcriptOwner = transcript?.ownerId === tabId;
   const liveLocked = transcriptOwner && transcript?.locked === true;
@@ -454,7 +455,7 @@ function ChatComposerImpl({
     composing: composing || compositionGate.active,
     voiceActive: dictation.phase !== "idle" || voiceComposerHidden || liveLocked,
     isActive,
-  }, isPromptSuggestionEnabledForProvider(tabProvider, provider, config), `${tabProvider ?? ""}:${dictationIdentity}`);
+  }, isPromptSuggestionEnabledForProvider(tabProvider, provider, config), `${tabProvider ?? ""}:${dictationIdentity}`, nativePromptSuggestions);
   const prevDraftContentRef = useRef({ tabId, hasDraftContent });
   useEffect(() => {
     const prev = prevDraftContentRef.current;

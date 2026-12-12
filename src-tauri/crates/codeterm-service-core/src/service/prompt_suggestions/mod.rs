@@ -432,6 +432,26 @@ impl ServiceContext {
         emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
     }
 
+    pub fn dismiss_prompt_suggestion_for_turn(&self, tab_id: &str, turn_key: Option<&str>) {
+        match turn_key {
+            Some(expected) => {
+                if self
+                    .prompt_suggestion_store()
+                    .clear_if_turn(tab_id, expected)
+                {
+                    emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+                }
+            }
+            None => self.dismiss_prompt_suggestion(tab_id),
+        }
+    }
+
+    pub fn arm_native_prompt_suggestion_turn(&self, tab_id: &str) {
+        if self.prompt_suggestion_store().arm_native_turn(tab_id) {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
     pub fn clear_prompt_suggestion(&self, tab_id: &str) {
         if self.prompt_suggestion_store().clear(tab_id) {
             emit_changed(self, &PromptSuggestionPayload::empty(tab_id));

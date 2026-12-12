@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import {
+  DIRECT_LOCAL_OWNER_ORIGIN,
   MIN_NODE_VERSION,
   PINNED_SDK_VERSION,
   buildScopedSdkEnv,
@@ -1137,7 +1138,7 @@ try {
     await suggMgr.handle("initialize", { cwd: tmpDir });
     await suggMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
     assert.equal(seenOpts[0].promptSuggestions, undefined);
-    for (const extra of [{}, { promptSuggestions: false }]) {
+    for (const extra of [{}, { promptSuggestions: false }, { promptSuggestions: true }]) {
       const done = defer(); onCompleted = done.resolve;
       scripts.push({ items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "No" }], onClose: defer() });
       evs.length = 0;
@@ -1157,7 +1158,7 @@ try {
       ],
     });
     evs.length = 0;
-    const turnB = await suggMgr.handle("turn/start", { prompt: "on", sendId: "s-on-1", promptSuggestions: true });
+    const turnB = await suggMgr.handle("turn/start", { prompt: "on", sendId: "s-on-1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
     await doneB.promise;
     assert.equal(seenOpts.at(-1).promptSuggestions, true);
     assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
@@ -1171,10 +1172,10 @@ try {
     scripts.push({ gate: gateC1, onClose: closedC1, items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "Stale" }] });
     scripts.push({ onClose: closedC2, items: [] });
     evs.length = 0;
-    await suggMgr.handle("turn/start", { prompt: "first", sendId: "s-c1", promptSuggestions: true });
+    await suggMgr.handle("turn/start", { prompt: "first", sendId: "s-c1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
     await doneC1.promise;
     onCompleted = null;
-    await suggMgr.handle("turn/start", { prompt: "second", sendId: "s-c2", promptSuggestions: true });
+    await suggMgr.handle("turn/start", { prompt: "second", sendId: "s-c2", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
     gateC1.resolve();
     await Promise.all([closedC1.promise, closedC2.promise]);
     assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);

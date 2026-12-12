@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  DIRECT_LOCAL_OWNER_ORIGIN,
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
@@ -763,7 +764,8 @@ export class ClaudeSdkSessionManager {
       sessionBindingOptions.sessionId = this.session.sessionId;
     }
 
-    const promptSuggestionsEnabled = params.promptSuggestions === true;
+    const promptSuggestionsEnabled = params.promptSuggestions === true
+      && params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
     const queryOptions = {
       cwd: this.session.cwd,
       model: this.session.model || undefined,

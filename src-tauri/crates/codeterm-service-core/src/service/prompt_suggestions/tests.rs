@@ -536,7 +536,18 @@ async fn runtime_thread_sample_sends_rpc_and_falls_back_on_error() {
 fn native_prompt_suggestion_store_lifecycle_and_invalidation() {
     let store = store::PromptSuggestionStore::default();
     assert!(!store.commit_native_turn("tab-1", "thr:t1", "Unarmed".into()));
+    // Without arm_native_turn, begin_native_turn refuses to open pending state.
+    assert!(!store.begin_native_turn("tab-1", "thr:t0".into()));
+    assert!(!store.commit_native_turn("tab-1", "thr:t0", "Never armed".into()));
 
+    // Early dismiss during a turn (before begin_native_turn arms) prevents delayed revival.
+    assert!(!store.arm_native_turn("tab-1"));
+    assert!(!store.clear("tab-1"));
+    assert!(!store.begin_native_turn("tab-1", "thr:t-dismissed".into()));
+    assert!(!store.commit_native_turn("tab-1", "thr:t-dismissed", "Revived".into()));
+
+    // Armed eligible turn commits once; stale/duplicate turns rejected.
+    assert!(!store.arm_native_turn("tab-1"));
     assert!(!store.begin_native_turn("tab-1", "thr:t1".into()));
     assert!(!store.commit_native_turn("tab-1", "thr:other", "Stale".into()));
     assert!(store.commit_native_turn("tab-1", "thr:t1", "Run unit tests".into()));
@@ -546,17 +557,35 @@ fn native_prompt_suggestion_store_lifecycle_and_invalidation() {
         Some(("thr:t1".into(), "Run unit tests".into()))
     );
 
-    assert!(store.begin_native_turn("tab-1", "thr:t2".into()));
+    // Turn-key-scoped clear_if_turn never deletes or disarms a newer turn.
+    assert!(store.arm_native_turn("tab-1"));
     assert!(store.get("tab-1").is_none());
-    assert!(!store.clear("tab-1"));
-    assert!(!store.commit_native_turn("tab-1", "thr:t2", "After clear".into()));
+    assert!(!store.clear_if_turn("tab-1", "thr:t1"));
+    assert!(!store.begin_native_turn("tab-1", "thr:t2".into()));
+    assert!(!store.clear_if_turn("tab-1", "thr:t1"));
+    assert!(store.commit_native_turn("tab-1", "thr:t2", "Inspect diff".into()));
+    assert!(store.clear_if_turn("tab-1", "thr:t2"));
+    assert!(store.get("tab-1").is_none());
 
-    store.begin_native_turn("tab-1", "thr:t3".into());
+    assert!(!store.arm_native_turn("tab-1"));
+    assert!(!store.begin_native_turn("tab-1", "thr:t3".into()));
     assert!(store.commit_native_turn("tab-1", "thr:t3", "Inspect logs".into()));
-    store.begin_native_turn("tab-2", "thr:t9".into());
+    assert!(!store.arm_native_turn("tab-2"));
+    assert!(!store.begin_native_turn("tab-2", "thr:t9".into()));
     let cleared = store.clear_all();
     assert_eq!(cleared, vec!["tab-1".to_string()]);
     assert!(!store.commit_native_turn("tab-2", "thr:t9", "Cleared pending".into()));
+}
+
+#[test]
+fn direct_local_owner_provenance_distinguishes_explicit_owner_from_automated_human_input() {
+    use crate::service::messenger::{AgentInput, HumanInput};
+
+    assert!(!AgentInput::Human(HumanInput::composer("automated route")).is_direct_local_owner());
+    assert!(
+        AgentInput::Human(HumanInput::local_owner_composer("explicit owner"))
+            .is_direct_local_owner()
+    );
 }
 
 #[test]
@@ -676,6 +705,7 @@ async fn native_runtime_suggestion_filters_stale_non_live_and_skips_sampling() {
         .lock()
         .agent
         .native_prompt_suggestions = true;
+    fixture.service.arm_native_prompt_suggestion_turn(&tab_id);
     crate::service::agent_runtime::engine::record_completed_turn(
         &session,
         "thr-native",
