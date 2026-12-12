@@ -1,5 +1,10 @@
 import { makeRpcNotification, redactText } from "./protocol.mjs";
 import {
+  compareQueryFingerprints,
+  matchesReusableModel,
+  matchesReusablePermissionMode,
+} from "./controls.mjs";
+import {
   compactionThresholdFromWindow,
   computeToolDiffs,
   extractContextTokens,
@@ -119,6 +124,7 @@ export function createTurnStreamState({
     sawUserAccepted: false,
     sawSubstantiveOutput: false,
     sawResult: false,
+    preResultSuggestionCount: 0,
     resultOutcome: null,
     resultError: null,
   };
@@ -139,9 +145,12 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
       : `${turnId}:msg:${++streamState.msgOrdinal}`;
     streamState.blocksByIndex.clear();
     streamState.finalizedBlockIndices.clear();
-    if (typeof msg.model === "string" && msg.model && session && msg.model !== session.model) {
-      session.model = msg.model;
-      onSessionUpdated();
+    if (typeof msg.model === "string" && msg.model) {
+      ctx.onObservedRuntimeState?.({ model: msg.model });
+      if (session && msg.model !== session.model) {
+        session.model = msg.model;
+        onSessionUpdated();
+      }
     }
     if (msg.usage) {
       const used = extractContextTokens(msg.usage);
@@ -357,6 +366,7 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
     : streamState.currentMessageId || `${turnId}:msg:${++streamState.msgOrdinal}`;
 
   if (!isSubagentMessage && typeof inner.model === "string" && inner.model && inner.model !== "<synthetic>") {
+    ctx.onObservedRuntimeState?.({ model: inner.model });
     if (session && session.model !== inner.model) {
       session.model = inner.model;
       onSessionUpdated();
@@ -528,11 +538,13 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
   if (subtype === "init") {
     const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
     if (cmds.length > 0) setCommands(cmds);
-    if (typeof msg.model === "string" && msg.model && session) {
-      session.model = msg.model;
+    if (typeof msg.model === "string" && msg.model) {
+      ctx.onObservedRuntimeState?.({ model: msg.model });
+      if (session) session.model = msg.model;
     }
-    if (typeof msg.permissionMode === "string" && session) {
-      session.permissionMode = msg.permissionMode;
+    if (typeof msg.permissionMode === "string" && msg.permissionMode) {
+      ctx.onObservedRuntimeState?.({ permissionMode: msg.permissionMode });
+      if (session) session.permissionMode = msg.permissionMode;
     }
     onSessionUpdated();
     return;
@@ -737,11 +749,34 @@ export async function teardownQueryHandle(iterator, queryHandle) {
   ]);
 }
 
+function classifyIdleFrameKind(msg) {
+  const type = typeof msg?.type === "string" ? msg.type : "";
+  if (type === "system") {
+    return msg?.subtype === "session_state_changed" ? "sys_state" : "sys_other";
+  }
+  if (type === "rate_limit_event") return "rate_limit";
+  if (type === "user") return "user";
+  if (type === "assistant") return "assistant";
+  if (type === "stream_event") return "stream_event";
+  if (type === "result") return "result";
+  return "other";
+}
+
+function emptyPostResultStats() {
+  return {
+    idleSysState: 0,
+    idleOther: 0,
+    lastIdleKind: "none",
+    preResultSuggestions: 0,
+  };
+}
+
 export function createReusableQuerySession({
   queryHandle,
   channel,
   queryController,
   fingerprint,
+  optionPassed = false,
   emit,
   getSecrets,
   isCurrentSession,
@@ -751,12 +786,21 @@ export function createReusableQuerySession({
   onDead = () => {},
 }) {
   const iterator = queryHandle[Symbol.asyncIterator]();
+  const observed = { model: null, permissionMode: null };
+  let initAck = typeof queryHandle?.initializationResult === "function" ? "pending" : "unsupported";
+  if (initAck === "pending") {
+    Promise.resolve(queryHandle.initializationResult()).then(
+      () => { initAck = "ok"; },
+      () => { initAck = "error"; },
+    );
+  }
   let dead = false;
   let sendCount = 0;
   let currentTurn = null;
   let suggestionWindow = null;
   let lastSuggestionDiag = null;
   let bufferedPostResultSuggestion = null;
+  let postResultStats = emptyPostResultStats();
   let idleTimer = null;
   let teardownPromise = null;
   let windowSeq = 0;
@@ -766,6 +810,17 @@ export function createReusableQuerySession({
       clearTimeout(idleTimer);
       idleTimer = null;
     }
+  };
+
+  const recordNonSuggestionIdleFrame = (msg) => {
+    const kind = classifyIdleFrameKind(msg);
+    const target = suggestionWindow || postResultStats;
+    if (kind === "sys_state") {
+      target.idleSysState = Math.min(65535, target.idleSysState + 1);
+    } else {
+      target.idleOther = Math.min(65535, target.idleOther + 1);
+    }
+    target.lastIdleKind = kind;
   };
 
   const closeSuggestionWindow = (fallbackOutcome, stageAtEnd = "post_result_tail") => {
@@ -784,17 +839,28 @@ export function createReusableQuerySession({
         outcome,
         mismatchCount: win.mismatchCount,
         stageAtEnd,
+        idleSysState: win.idleSysState,
+        idleOther: win.idleOther,
+        lastIdleKind: win.lastIdleKind,
+        preResultSuggestions: win.preResultSuggestions,
+        initAck,
       });
     }
     lastSuggestionDiag = {
       diagnosticsEnabled: win.diagnosticsEnabled,
       mismatchCount: win.mismatchCount,
+      idleSysState: win.idleSysState,
+      idleOther: win.idleOther,
+      lastIdleKind: win.lastIdleKind,
+      preResultSuggestions: win.preResultSuggestions,
       lateReported: false,
     };
   };
 
   const handleIdleMessage = (msg) => {
-    if (!msg || typeof msg !== "object" || msg.type !== "prompt_suggestion") {
+    if (!msg || typeof msg !== "object") return;
+    if (msg.type !== "prompt_suggestion") {
+      recordNonSuggestionIdleFrame(msg);
       return;
     }
     if (!suggestionWindow) {
@@ -805,6 +871,11 @@ export function createReusableQuerySession({
           outcome: "rejected_late",
           mismatchCount: lastSuggestionDiag.mismatchCount,
           stageAtEnd: "idle_late",
+          idleSysState: lastSuggestionDiag.idleSysState,
+          idleOther: lastSuggestionDiag.idleOther,
+          lastIdleKind: lastSuggestionDiag.lastIdleKind,
+          preResultSuggestions: lastSuggestionDiag.preResultSuggestions,
+          initAck,
         });
       }
       return;
@@ -887,22 +958,43 @@ export function createReusableQuerySession({
     }
   })();
 
+  const checkReuse = (nextFingerprint) => {
+    if (dead) return { ok: false, reason: "dead" };
+    if (isClosed()) return { ok: false, reason: "closed" };
+    if (currentTurn !== null) return { ok: false, reason: "busy" };
+    if (channel.isClosed()) return { ok: false, reason: "channel_closed" };
+    if (queryController.signal.aborted) return { ok: false, reason: "aborted" };
+    return compareQueryFingerprints(fingerprint, nextFingerprint, observed);
+  };
+
   const sessionObj = {
     queryHandle,
     channel,
     activeToolHandler: null,
     isDead: () => dead,
     getSendCount: () => sendCount,
-    canReuse: (nextFingerprint) => (
-      !dead
-      && !isClosed()
-      && currentTurn === null
-      && !channel.isClosed()
-      && !queryController.signal.aborted
-      && Boolean(nextFingerprint)
-      && fingerprint.sessionRef === nextFingerprint.sessionRef
-      && fingerprint.sessionId === nextFingerprint.sessionId
-      && fingerprint.key === nextFingerprint.key
+    promptSuggestionsPassed: () => Boolean(optionPassed),
+    getInitAck: () => initAck,
+    checkReuse,
+    canReuse: (nextFingerprint) => checkReuse(nextFingerprint).ok,
+    noteObservedState: ({ model, permissionMode } = {}) => {
+      if (typeof model === "string" && model.trim()) {
+        observed.model = model.trim();
+      }
+      if (typeof permissionMode === "string" && permissionMode.trim()) {
+        observed.permissionMode = permissionMode.trim();
+      }
+    },
+    matchesSettings: ({ model, effort, permissionMode, allowDangerouslySkipPermissions }) => (
+      (effort || "") === fingerprint.effort
+      && matchesReusableModel(fingerprint.model, observed.model, model)
+      && matchesReusablePermissionMode(
+        fingerprint.permissionMode,
+        fingerprint.allowDangerouslySkipPermissions,
+        observed.permissionMode,
+        permissionMode,
+        allowDangerouslySkipPermissions,
+      )
     ),
     updateSessionId: (nextSessionId) => {
       if (typeof nextSessionId === "string" && nextSessionId) {
@@ -914,18 +1006,22 @@ export function createReusableQuerySession({
       closeSuggestionWindow("cancelled", "post_result_tail");
       lastSuggestionDiag = null;
       bufferedPostResultSuggestion = [];
+      postResultStats = emptyPostResultStats();
       sendCount = Math.min(65535, sendCount + 1);
       currentTurn = { onMessage, onEnded };
       return sendCount;
     },
-    detachCurrentTurn: () => {
+    detachCurrentTurn: (preResultSuggestions = 0) => {
       currentTurn = null;
+      postResultStats.preResultSuggestions = Math.min(65535, Math.max(0, Number(preResultSuggestions) || 0));
     },
     finishTurn: ({ keepAlive, armSuggestion = null }) => {
       currentTurn = null;
       sessionObj.activeToolHandler = null;
       const buffered = bufferedPostResultSuggestion || [];
       bufferedPostResultSuggestion = null;
+      const stats = postResultStats;
+      postResultStats = emptyPostResultStats();
       if (!keepAlive || dead || isClosed()) {
         return closeInternal("cancelled");
       }
@@ -939,6 +1035,10 @@ export function createReusableQuerySession({
           mismatchCount: 0,
           rejectedOutcome: null,
           outcomeReported: false,
+          idleSysState: stats.idleSysState,
+          idleOther: stats.idleOther,
+          lastIdleKind: stats.lastIdleKind,
+          preResultSuggestions: stats.preResultSuggestions,
           timer: null,
         };
         win.timer = setTimeout(() => {
@@ -1008,6 +1108,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     return;
   }
   if (msg?.type === "prompt_suggestion") {
+    streamState.preResultSuggestionCount = Math.min(65535, streamState.preResultSuggestionCount + 1);
     return;
   }
   if (msg?.type === "result") {

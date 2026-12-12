@@ -859,6 +859,8 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
                 "optionPassed": true,
                 "resumedHistory": true,
                 "queryReused": true,
+                "reuseReject": "none",
+                "initAck": "ok",
                 "querySends": 2
             }),
         );
@@ -869,6 +871,11 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
                 "stage": "sdk_tail",
                 "outcome": "received",
                 "mismatchCount": 1,
+                "preResultSuggestions": 0,
+                "idleSysState": 1,
+                "idleOther": 0,
+                "lastIdleKind": "sys_state",
+                "initAck": "ok",
                 "stageAtEnd": "post_result_tail"
             }),
         );
@@ -926,7 +933,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
             .native_prompt_suggestion_diag_header(&tab_id)
             .expect("DEV diagnostic header recorded");
         assert!(
-            diag.contains("req=1;owner=1;global=1;native=1;sdk_opt=1;resumed=1;reused=1;q_sends=2;mismatch=1;sdk_stage=post_result_tail;sdk=received;")
+            diag.contains("req=1;owner=1;global=1;native=1;sdk_opt=1;resumed=1;reused=1;reuse_reject=none;init_ack=ok;q_sends=2;mismatch=1;pre_sugg=0;idle_state=1;idle_other=0;idle_kind=sys_state;sdk_stage=post_result_tail;sdk=received;")
         );
         assert!(!diag.contains("Run focused tests"));
         assert!(!diag.contains("thr-native"));

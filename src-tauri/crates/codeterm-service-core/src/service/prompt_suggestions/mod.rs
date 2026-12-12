@@ -282,6 +282,71 @@ pub(crate) fn record_native_submit_diag(
 }
 
 #[cfg(debug_assertions)]
+fn bounded_u16(params: &serde_json::Value, key: &str) -> u16 {
+    params
+        .get(key)
+        .and_then(serde_json::Value::as_u64)
+        .map(|n| n.min(u16::MAX as u64) as u16)
+        .unwrap_or(0)
+}
+
+#[cfg(debug_assertions)]
+fn parse_reuse_reject(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("none") => "none",
+        Some("disabled") => "disabled",
+        Some("deferred_fork") => "deferred_fork",
+        Some("no_query") => "no_query",
+        Some("dead") => "dead",
+        Some("closed") => "closed",
+        Some("busy") => "busy",
+        Some("channel_closed") => "channel_closed",
+        Some("aborted") => "aborted",
+        Some("session_ref") => "session_ref",
+        Some("session_id") => "session_id",
+        Some("cwd") => "cwd",
+        Some("model") => "model",
+        Some("effort") => "effort",
+        Some("mode") => "mode",
+        Some("system_prompt") => "system_prompt",
+        Some("tools") => "tools",
+        Some("prompt_suggestions") => "prompt_suggestions",
+        Some("executable") => "executable",
+        Some("auth") => "auth",
+        Some("scope") => "scope",
+        Some("env") => "env",
+        _ => "unknown",
+    }
+}
+
+#[cfg(debug_assertions)]
+fn parse_init_ack(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("ok") => "ok",
+        Some("pending") => "pending",
+        Some("error") => "error",
+        Some("unsupported") => "unsupported",
+        _ => "none",
+    }
+}
+
+#[cfg(debug_assertions)]
+fn parse_idle_kind(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("none") => "none",
+        Some("sys_state") => "sys_state",
+        Some("sys_other") => "sys_other",
+        Some("rate_limit") => "rate_limit",
+        Some("user") => "user",
+        Some("assistant") => "assistant",
+        Some("stream_event") => "stream_event",
+        Some("result") => "result",
+        Some("other") => "other",
+        _ => "none",
+    }
+}
+
+#[cfg(debug_assertions)]
 pub(crate) fn record_native_sdk_diagnostic(
     svc: &ServiceContext,
     tab_id: &str,
@@ -301,20 +366,24 @@ pub(crate) fn record_native_sdk_diagnostic(
                 .get("queryReused")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            let query_sends = params
-                .get("querySends")
-                .and_then(serde_json::Value::as_u64)
-                .map(|n| n.min(u16::MAX as u64) as u16)
-                .unwrap_or(0);
+            let reuse_reject =
+                parse_reuse_reject(params.get("reuseReject").and_then(serde_json::Value::as_str));
+            let init_ack =
+                parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
+            let query_sends = bounded_u16(params, "querySends");
             svc.prompt_suggestion_store().record_diag_sdk_query(
                 tab_id,
-                option_passed,
-                resumed_history,
-                query_reused,
-                query_sends,
+                store::SdkQueryDiag {
+                    option_passed,
+                    resumed_history,
+                    query_reused,
+                    reuse_reject,
+                    init_ack,
+                    query_sends,
+                },
             );
             log::debug!(
-                "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} resumed={resumed_history} reused={query_reused} q_sends={query_sends}"
+                "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} resumed={resumed_history} reused={query_reused} reuse_reject={reuse_reject} init_ack={init_ack} q_sends={query_sends}"
             );
         }
         Some("sdk_tail") => {
@@ -331,11 +400,14 @@ pub(crate) fn record_native_sdk_diagnostic(
                 Some("not_started_status") => "not_started_status",
                 _ => "unknown",
             };
-            let mismatch_count = params
-                .get("mismatchCount")
-                .and_then(serde_json::Value::as_u64)
-                .map(|n| n.min(u16::MAX as u64) as u16)
-                .unwrap_or(0);
+            let mismatch_count = bounded_u16(params, "mismatchCount");
+            let pre_result_suggestions = bounded_u16(params, "preResultSuggestions");
+            let idle_sys_state = bounded_u16(params, "idleSysState");
+            let idle_other = bounded_u16(params, "idleOther");
+            let last_idle_kind =
+                parse_idle_kind(params.get("lastIdleKind").and_then(serde_json::Value::as_str));
+            let init_ack =
+                parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
             let sdk_stage = match params.get("stageAtEnd").and_then(serde_json::Value::as_str) {
                 Some("post_result_tail") => "post_result_tail",
                 Some("idle_late") => "idle_late",
@@ -344,12 +416,19 @@ pub(crate) fn record_native_sdk_diagnostic(
             };
             svc.prompt_suggestion_store().record_diag_sdk_outcome(
                 tab_id,
-                outcome,
-                mismatch_count,
-                sdk_stage,
+                store::SdkTailDiag {
+                    outcome,
+                    mismatch_count,
+                    sdk_stage,
+                    pre_result_suggestions,
+                    idle_sys_state,
+                    idle_other,
+                    last_idle_kind,
+                    init_ack,
+                },
             );
             log::debug!(
-                "[prompt-suggestion-diag] stage=sdk_tail outcome={outcome} mismatch={mismatch_count} sdk_stage={sdk_stage}"
+                "[prompt-suggestion-diag] stage=sdk_tail outcome={outcome} mismatch={mismatch_count} pre_sugg={pre_result_suggestions} idle_state={idle_sys_state} idle_other={idle_other} idle_kind={last_idle_kind} init_ack={init_ack} sdk_stage={sdk_stage}"
             );
         }
         _ => {}
