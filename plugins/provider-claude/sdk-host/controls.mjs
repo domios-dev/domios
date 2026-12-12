@@ -461,3 +461,110 @@ export function createCanUseToolHandler({
     });
   };
 }
+
+export function buildQueryCompatibilityFingerprint({
+  session,
+  promptSuggestionsEnabled,
+  executablePath,
+  auth,
+  launchScope,
+  scopedEnv,
+}) {
+  const sortedEnv = Object.entries(scopedEnv || {})
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const key = JSON.stringify({
+    cwd: session?.cwd || "",
+    model: session?.model || "",
+    effort: session?.effort || "",
+    permissionMode: session?.permissionMode || "default",
+    allowDangerouslySkipPermissions: Boolean(session?.allowDangerouslySkipPermissions),
+    systemPrompt: session?.systemPrompt || "",
+    disallowedTools: Array.isArray(session?.disallowedTools) ? session.disallowedTools : [],
+    allowedTools: Array.isArray(session?.allowedTools) ? session.allowedTools : [],
+    promptSuggestionsEnabled: Boolean(promptSuggestionsEnabled),
+    executablePath: executablePath || "",
+    auth: {
+      billingMode: auth?.billingMode || "",
+      entitlement: auth?.entitlement || "",
+      cliAuth: auth?.cliAuth || "",
+      sdkAuth: auth?.sdkAuth || "",
+      accountLabel: auth?.accountLabel || "",
+      targetInstallationId: auth?.targetInstallationId || "",
+      targetAccountId: auth?.targetAccountId || "",
+      confirmedBillingMethod: auth?.confirmedBillingMethod ?? null,
+    },
+    launchScope: {
+      subscriptionScope: launchScope?.subscriptionScope || "",
+      configDir: launchScope?.configDir || "",
+      selectedBillingMethod: launchScope?.selectedBillingMethod ?? null,
+      isolatedAccount: Boolean(launchScope?.isolatedAccount),
+      allowInheritedApiKey: Boolean(launchScope?.allowInheritedApiKey),
+    },
+    env: sortedEnv,
+  });
+  return { sessionRef: session, sessionId: session?.sessionId || "", key };
+}
+
+export function buildTurnQueryOptions({
+  session,
+  sessionBindingOptions,
+  promptSuggestionsEnabled,
+  executablePath,
+  scopedEnv,
+  abortController,
+  canUseTool,
+}) {
+  return {
+    cwd: session.cwd,
+    model: session.model || undefined,
+    effort: session.effort || undefined,
+    permissionMode: session.permissionMode || "default",
+    ...(session.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
+    ...(session.disallowedTools.length > 0 ? { disallowedTools: [...session.disallowedTools] } : {}),
+    ...(session.allowedTools.length > 0 ? { allowedTools: [...session.allowedTools] } : {}),
+    systemPrompt: session.systemPrompt || undefined,
+    ...sessionBindingOptions,
+    persistSession: true,
+    replayUserMessages: true,
+    extraArgs: { "replay-user-messages": null },
+    includePartialMessages: true,
+    ...(promptSuggestionsEnabled ? { promptSuggestions: true } : {}),
+    thinking: { type: "adaptive", display: "summarized" },
+    settings: { showThinkingSummaries: true },
+    pathToClaudeCodeExecutable: executablePath,
+    env: scopedEnv,
+    abortController,
+    canUseTool,
+  };
+}
+
+export function resolveNextSettings(session, params = {}) {
+  let nextModel = session.model;
+  let nextEffort = session.effort;
+  let nextSdkMode = session.permissionMode;
+
+  if (params.model !== undefined && params.model !== null && params.model !== "") {
+    const checked = validateRequestedModel(params.model);
+    if (!checked.ok) return { ok: false, reason: checked.reason };
+    nextModel = checked.model;
+  }
+  if (params.effort !== undefined) {
+    if (params.effort === null || params.effort === "") {
+      nextEffort = null;
+    } else if (typeof params.effort === "string") {
+      nextEffort = params.effort.trim();
+    } else {
+      return { ok: false, reason: "Effort must be a string" };
+    }
+  }
+  if (params.mode !== undefined && params.mode !== null && params.mode !== "") {
+    const mapped = normalizeRuntimeModeToSdk(params.mode);
+    if (!mapped) return { ok: false, reason: `Unsupported permission mode '${params.mode}'` };
+    nextSdkMode = mapped;
+  }
+  const changed = nextModel !== session.model
+    || nextEffort !== session.effort
+    || nextSdkMode !== session.permissionMode;
+  return { ok: true, nextModel, nextEffort, nextSdkMode, changed };
+}

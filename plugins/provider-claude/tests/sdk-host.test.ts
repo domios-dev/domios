@@ -1101,17 +1101,17 @@ try {
     assert.equal(unconfirmedApi.allowedForInference, false);
   }
 
-  // 18. Native promptSuggestions lifecycle: default off, immediate turn/completed, at-most-one, foreign/duplicate/stale/EOF invalidation.
+  // 18. Native promptSuggestions lifecycle: off/non-owner suppression, stdin open post-result, single-query reuse across turns, bounded cleanup.
   {
     const defer = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
     const seenOpts: any[] = [], evs: any[] = [];
-    let onCompleted: (() => void) | null = null;
+    let onCompleted: (() => void) | null = null, onHint: (() => void) | null = null;
     const sid = "33333333-4444-4555-8666-777777777777";
-    const scripts: Array<{ items: any[]; gate?: ReturnType<typeof defer>; onClose: ReturnType<typeof defer>; promptEnded?: boolean; promptEndPromise?: Promise<void> }> = [];
+    const scripts: Array<{ turns: Array<{ items: any[]; gate?: ReturnType<typeof defer> }>; onClose: ReturnType<typeof defer>; promptEnded?: boolean }> = [];
     const suggMgr = new ClaudeSdkSessionManager({
       env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
       nodeVersion: "v22.14.0",
-      emit: (msg: any) => { evs.push(msg); if (msg.method === "turn/completed") onCompleted?.(); },
+      emit: (msg: any) => { evs.push(msg); if (msg.method === "turn/completed") onCompleted?.(); if (msg.method === "prompt/suggestion") onHint?.(); },
       sdkLoader: async () => ({
         version: PINNED_SDK_VERSION,
         module: {
@@ -1122,15 +1122,18 @@ try {
             sc.promptEnded = false;
             let closed = false;
             const gen: any = (async function* () {
-              const pIter = prompt[Symbol.asyncIterator]();
-              const first = (await pIter.next()).value;
-              sc.promptEndPromise = pIter.next().then(() => { sc.promptEnded = true; });
-              yield { type: "system", subtype: "init", session_id: sid };
-              yield { type: "user", isReplay: true, uuid: first.uuid, session_id: sid, parent_tool_use_id: null, message: first.message };
-              yield { id: "a-s", text: "Done", session_id: sid };
-              yield { type: "result", subtype: "success", is_error: false, session_id: sid };
-              if (sc.gate) await sc.gate.promise;
-              for (const item of sc.items) { if (closed) break; yield item; }
+              let idx = 0;
+              for await (const first of prompt) {
+                const turnSpec = sc.turns[idx++] || { items: [] };
+                if (idx === 1) yield { type: "system", subtype: "init", session_id: sid };
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: sid, parent_tool_use_id: null, message: first.message };
+                yield { id: `a-s-${idx}`, text: `Done ${idx}`, session_id: sid };
+                yield { type: "result", subtype: "success", is_error: false, session_id: sid };
+                if (turnSpec.gate) await turnSpec.gate.promise;
+                for (const item of turnSpec.items) { if (closed) break; yield item; }
+                if (closed) break;
+              }
+              sc.promptEnded = true;
             })();
             Object.assign(gen, { close: async () => { closed = true; sc.onClose.resolve(); }, interrupt: async () => {}, setModel: async () => {} });
             return gen;
@@ -1143,51 +1146,44 @@ try {
     assert.equal(seenOpts[0].promptSuggestions, undefined);
     for (const extra of [{}, { promptSuggestions: false }, { promptSuggestions: true }]) {
       const done = defer(); onCompleted = done.resolve;
-      scripts.push({ items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "No" }], onClose: defer() });
+      scripts.push({ turns: [{ items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "No" }] }], onClose: defer() });
       evs.length = 0;
       await suggMgr.handle("turn/start", { prompt: "off", sendId: `s-off-${seenOpts.length}`, ...extra });
       await done.promise;
       assert.equal(seenOpts.at(-1).promptSuggestions, undefined);
       assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
     }
-    const gateB = defer(), closedB = defer(), doneB = defer();
-    onCompleted = doneB.resolve;
-    const scB: any = { gate: gateB, onClose: closedB, items: [
-      { type: "prompt_suggestion", session_id: "99999999-9999-4999-8999-999999999999", suggestion: "Foreign" },
-      { type: "prompt_suggestion", session_id: sid, suggestion: "Run focused tests" },
-      { type: "prompt_suggestion", session_id: sid, suggestion: "Duplicate ignored" },
+    const gate1 = defer(), closedR = defer(), done1 = defer(), hint1 = defer(), done2 = defer(), hint2 = defer();
+    const scR: any = { onClose: closedR, turns: [
+      { gate: gate1, items: [
+        { type: "prompt_suggestion", session_id: "99999999-9999-4999-8999-999999999999", suggestion: "Foreign" },
+        { type: "prompt_suggestion", session_id: sid, suggestion: "Run focused tests" },
+        { type: "prompt_suggestion", session_id: sid, suggestion: "Duplicate ignored" },
+      ] },
+      { items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "Second turn hint" }] },
     ] };
-    scripts.push(scB);
-    evs.length = 0;
-    const turnB = await suggMgr.handle("turn/start", { prompt: "on", sendId: "s-on-1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
-    await doneB.promise;
+    scripts.push(scR);
+    const beforeQueries = seenOpts.length;
+    evs.length = 0; onCompleted = done1.resolve; onHint = hint1.resolve;
+    const t1 = await suggMgr.handle("turn/start", { prompt: "on-1", sendId: "s-on-1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
+    await done1.promise;
+    assert.equal(seenOpts.length, beforeQueries + 1);
     assert.equal(seenOpts.at(-1).promptSuggestions, true);
-    assert.equal(scB.promptEnded, false);
-    assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
-    gateB.resolve();
-    await closedB.promise;
-    await scB.promptEndPromise;
-    assert.equal(scB.promptEnded, true);
-    const hintsB = evs.filter((e) => e.method === "prompt/suggestion");
-    assert.equal(hintsB.length, 1);
-    assert.deepEqual(hintsB[0].params, { threadId: sid, turnId: turnB.turnId, suggestion: "Run focused tests" });
-    assert.deepEqual(evs.filter((e) => e.method === "prompt/suggestionDiagnostic").map((e) => e.params), [
-      { stage: "sdk_query", requested: true, optionPassed: true, firstTurn: false },
-      { stage: "sdk_tail", outcome: "received" },
+    assert.equal(scR.promptEnded, false);
+    gate1.resolve();
+    await hint1.promise;
+    assert.deepEqual(evs.filter((e) => e.method === "prompt/suggestion").map((e) => e.params), [{ threadId: sid, turnId: t1.turnId, suggestion: "Run focused tests" }]);
+    onCompleted = done2.resolve; onHint = hint2.resolve;
+    const t2 = await suggMgr.handle("turn/start", { prompt: "on-2", sendId: "s-on-2", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
+    await done2.promise;
+    await hint2.promise;
+    assert.equal(seenOpts.length, beforeQueries + 1); // reused SAME owned sdk.query() for turn 2
+    assert.deepEqual(evs.filter((e) => e.method === "prompt/suggestion").map((e) => e.params), [
+      { threadId: sid, turnId: t1.turnId, suggestion: "Run focused tests" },
+      { threadId: sid, turnId: t2.turnId, suggestion: "Second turn hint" },
     ]);
-    const gateC1 = defer(), closedC1 = defer(), doneC1 = defer(), closedC2 = defer();
-    onCompleted = doneC1.resolve;
-    scripts.push({ gate: gateC1, onClose: closedC1, items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "Stale" }] }, { onClose: closedC2, items: [] });
-    evs.length = 0;
-    await suggMgr.handle("turn/start", { prompt: "first", sendId: "s-c1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
-    await doneC1.promise;
-    onCompleted = null;
-    await suggMgr.handle("turn/start", { prompt: "second", sendId: "s-c2", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
-    gateC1.resolve();
-    await Promise.all([closedC1.promise, closedC2.promise]);
-    assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
-    assert.deepEqual(evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_tail").map((e) => e.params.outcome), ["cancelled", "eof_without_frame"]);
     await suggMgr.close();
+    await closedR.promise;
   }
 
   console.log("sdk-host.test.ts: all assertions passed");

@@ -75,7 +75,7 @@ function readAttachmentBytes(attachment, fsPort, maxBytes) {
   return null;
 }
 
-export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs, signal = null } = {}) {
+export function buildTurnUserMessage(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs } = {}) {
   const promptText = typeof text === "string" ? text : "";
   const list = Array.isArray(attachments) ? attachments : [];
 
@@ -144,7 +144,7 @@ export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uu
     content.push({ type: "text", text: finalText });
   }
 
-  const userMessage = {
+  return {
     type: "user",
     session_id: sessionId || "",
     parent_tool_use_id: null,
@@ -154,41 +154,89 @@ export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uu
       content,
     },
   };
+}
 
-  // Interactive SDK mode (canUseTool, AskUserQuestion, interrupt) requires streaming AsyncIterable
-  // input kept open until the turn reaches its terminal result or aborts.
-  let released = false;
-  let releaseWaiter = null;
-  const release = () => {
-    if (released) return;
-    released = true;
-    if (releaseWaiter) {
-      const fn = releaseWaiter;
-      releaseWaiter = null;
-      fn();
-    }
+export function createTurnPromptChannel({ signal = null } = {}) {
+  const queue = [];
+  let waiter = null;
+  let closed = false;
+
+  const wake = () => {
+    if (!waiter) return;
+    const fn = waiter;
+    waiter = null;
+    fn();
+  };
+  const onAbort = () => {
+    closed = true;
+    wake();
+  };
+  if (signal) {
+    if (signal.aborted) closed = true;
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+
+  const push = (userMessage) => {
+    if (closed || signal?.aborted) return false;
+    queue.push(userMessage);
+    wake();
+    return true;
+  };
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener("abort", onAbort);
+    wake();
   };
 
   const prompt = {
     async *[Symbol.asyncIterator]() {
-      yield userMessage;
-      if (released || signal?.aborted) return;
-      await new Promise((resolve) => {
-        if (released || signal?.aborted) {
-          resolve();
-          return;
+      try {
+        while (true) {
+          if (queue.length > 0) {
+            yield queue.shift();
+            continue;
+          }
+          if (closed || signal?.aborted) return;
+          await new Promise((resolve) => {
+            if (queue.length > 0 || closed || signal?.aborted) {
+              resolve();
+              return;
+            }
+            waiter = resolve;
+          });
         }
-        const onDone = () => {
-          signal?.removeEventListener("abort", onDone);
-          resolve();
-        };
-        releaseWaiter = onDone;
-        signal?.addEventListener("abort", onDone, { once: true });
-      });
+      } finally {
+        signal?.removeEventListener("abort", onAbort);
+      }
     },
   };
 
-  return { prompt, userMessage, release };
+  return { prompt, push, close, isClosed: () => closed };
+}
+
+export function paginateHistoryItems(mapped, params = {}, pageLimit = 100) {
+  const offset = params.cursor ? Number.parseInt(String(params.cursor), 10) : 0;
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > mapped.length) {
+    return { ok: false, reason: "Invalid history cursor" };
+  }
+  if (params.order === "desc") {
+    const end = mapped.length - offset;
+    const start = Math.max(0, end - pageLimit);
+    const items = mapped.slice(start, end);
+    return { ok: true, items, nextCursor: start > 0 ? String(offset + items.length) : null };
+  }
+  const items = mapped.slice(offset, offset + pageLimit);
+  const nextOffset = offset + items.length;
+  return { ok: true, items, nextCursor: nextOffset < mapped.length ? String(nextOffset) : null };
+}
+
+export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs, signal = null } = {}) {
+  const userMessage = buildTurnUserMessage(text, attachments, { sessionId, uuid, fsPort });
+  const channel = createTurnPromptChannel({ signal });
+  channel.push(userMessage);
+  return { prompt: channel.prompt, userMessage, release: channel.close };
 }
 
 export function summarizeToolCall(toolName, input) {

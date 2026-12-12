@@ -38,7 +38,11 @@ pub struct NativeSuggestionDiag {
     pub global_enabled: bool,
     pub native_enabled: bool,
     pub sdk_option_passed: Option<bool>,
-    pub first_turn: Option<bool>,
+    pub resumed_history: Option<bool>,
+    pub query_reused: Option<bool>,
+    pub query_sends: u16,
+    pub mismatch_count: u16,
+    pub sdk_stage: &'static str,
     pub sdk_outcome: &'static str,
     pub host_outcome: &'static str,
 }
@@ -53,7 +57,11 @@ impl Default for NativeSuggestionDiag {
             global_enabled: false,
             native_enabled: false,
             sdk_option_passed: None,
-            first_turn: None,
+            resumed_history: None,
+            query_reused: None,
+            query_sends: 0,
+            mismatch_count: 0,
+            sdk_stage: "none",
             sdk_outcome: "none",
             host_outcome: "none",
         }
@@ -70,13 +78,17 @@ impl NativeSuggestionDiag {
         };
         let b = |v: bool| if v { "1" } else { "0" };
         format!(
-            "req={};owner={};global={};native={};sdk_opt={};first_turn={};sdk={};host={}",
+            "req={};owner={};global={};native={};sdk_opt={};resumed={};reused={};q_sends={};mismatch={};sdk_stage={};sdk={};host={}",
             b(self.effective_request),
             b(self.direct_local_owner),
             b(self.global_enabled),
             b(self.native_enabled),
             opt_bool(self.sdk_option_passed),
-            opt_bool(self.first_turn),
+            opt_bool(self.resumed_history),
+            opt_bool(self.query_reused),
+            self.query_sends,
+            self.mismatch_count,
+            self.sdk_stage,
             self.sdk_outcome,
             self.host_outcome,
         )
@@ -349,27 +361,48 @@ impl PromptSuggestionStore {
             global_enabled,
             native_enabled,
             sdk_option_passed: None,
-            first_turn: None,
+            resumed_history: None,
+            query_reused: None,
+            query_sends: 0,
+            mismatch_count: 0,
+            sdk_stage: "none",
             sdk_outcome: if effective_request { "pending" } else { "none" },
             host_outcome: if effective_request { "pending" } else { "none" },
         };
     }
 
     #[cfg(debug_assertions)]
-    pub fn record_diag_sdk_query(&self, tab_id: &str, option_passed: bool, first_turn: bool) {
+    pub fn record_diag_sdk_query(
+        &self,
+        tab_id: &str,
+        option_passed: bool,
+        resumed_history: bool,
+        query_reused: bool,
+        query_sends: u16,
+    ) {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.diag.recorded = true;
         entry.diag.sdk_option_passed = Some(option_passed);
-        entry.diag.first_turn = Some(first_turn);
+        entry.diag.resumed_history = Some(resumed_history);
+        entry.diag.query_reused = Some(query_reused);
+        entry.diag.query_sends = query_sends;
     }
 
     #[cfg(debug_assertions)]
-    pub fn record_diag_sdk_outcome(&self, tab_id: &str, outcome: &'static str) {
+    pub fn record_diag_sdk_outcome(
+        &self,
+        tab_id: &str,
+        outcome: &'static str,
+        mismatch_count: u16,
+        sdk_stage: &'static str,
+    ) {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.diag.recorded = true;
         entry.diag.sdk_outcome = outcome;
+        entry.diag.mismatch_count = mismatch_count;
+        entry.diag.sdk_stage = sdk_stage;
     }
 
     #[cfg(debug_assertions)]

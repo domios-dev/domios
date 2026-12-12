@@ -603,6 +603,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
 }
 
 export const DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS = 15_000;
+export const DEFAULT_IDLE_QUERY_TTL_MS = 300_000;
 const SUGGESTION_TEARDOWN_TIMEOUT_MS = 2_000;
 const MAX_SUGGESTION_CHARS = 512;
 
@@ -736,113 +737,238 @@ export async function teardownQueryHandle(iterator, queryHandle) {
   ]);
 }
 
-export function createSuggestionTailController({
+export function createReusableQuerySession({
+  queryHandle,
+  channel,
+  queryController,
+  fingerprint,
   emit,
   getSecrets,
   isCurrentSession,
   isClosed,
-  hasActiveTurn,
-  timeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
+  suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
+  idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
+  onDead = () => {},
 }) {
-  let active = null;
-  let seq = 0;
+  const iterator = queryHandle[Symbol.asyncIterator]();
+  let dead = false;
+  let sendCount = 0;
+  let currentTurn = null;
+  let suggestionWindow = null;
+  let lastSuggestionDiag = null;
+  let bufferedPostResultSuggestion = null;
+  let idleTimer = null;
+  let teardownPromise = null;
+  let windowSeq = 0;
 
-  const cancel = () => {
-    seq += 1;
-    const prev = active;
-    active = null;
-    if (!prev) return Promise.resolve();
-    prev.reportOutcome("cancelled");
-    return prev.cleanup();
+  const clearIdleTimer = () => {
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
   };
 
-  const start = ({
-    iterator,
+  const closeSuggestionWindow = (fallbackOutcome, stageAtEnd = "post_result_tail") => {
+    if (!suggestionWindow) return;
+    const win = suggestionWindow;
+    suggestionWindow = null;
+    windowSeq += 1;
+    clearTimeout(win.timer);
+    if (!win.outcomeReported) {
+      win.outcomeReported = true;
+      const outcome = fallbackOutcome === "received"
+        ? "received"
+        : win.rejectedOutcome || fallbackOutcome;
+      emitSuggestionDiagnostic(emit, win.diagnosticsEnabled, {
+        stage: "sdk_tail",
+        outcome,
+        mismatchCount: win.mismatchCount,
+        stageAtEnd,
+      });
+    }
+    lastSuggestionDiag = {
+      diagnosticsEnabled: win.diagnosticsEnabled,
+      mismatchCount: win.mismatchCount,
+      lateReported: false,
+    };
+  };
+
+  const handleIdleMessage = (msg) => {
+    if (!msg || typeof msg !== "object" || msg.type !== "prompt_suggestion") {
+      return;
+    }
+    if (!suggestionWindow) {
+      if (lastSuggestionDiag?.diagnosticsEnabled && !lastSuggestionDiag.lateReported) {
+        lastSuggestionDiag.lateReported = true;
+        emitSuggestionDiagnostic(emit, true, {
+          stage: "sdk_tail",
+          outcome: "rejected_late",
+          mismatchCount: lastSuggestionDiag.mismatchCount,
+          stageAtEnd: "idle_late",
+        });
+      }
+      return;
+    }
+    if (dead || isClosed() || !isCurrentSession(fingerprint.sessionRef)) {
+      closeSuggestionWindow("cancelled", "post_result_tail");
+      return;
+    }
+    const classified = classifyPromptSuggestionMessage(msg, suggestionWindow.threadId, getSecrets());
+    if (classified?.kind === "accepted") {
+      emit(makeRpcNotification("prompt/suggestion", {
+        threadId: suggestionWindow.threadId,
+        turnId: suggestionWindow.turnId,
+        suggestion: classified.suggestion,
+        ...(classified.uuid ? { uuid: classified.uuid } : {}),
+      }));
+      closeSuggestionWindow("received", "post_result_tail");
+      return;
+    }
+    if (classified?.kind === "rejected_foreign") {
+      suggestionWindow.mismatchCount = Math.min(65535, suggestionWindow.mismatchCount + 1);
+      suggestionWindow.rejectedOutcome = "rejected_foreign";
+    } else if (classified?.kind === "rejected_empty") {
+      suggestionWindow.rejectedOutcome = suggestionWindow.rejectedOutcome || "rejected_empty";
+    }
+  };
+
+  const closeInternal = (reason = "cancelled") => {
+    dead = true;
+    clearIdleTimer();
+    closeSuggestionWindow(reason, "post_result_tail");
+    bufferedPostResultSuggestion = null;
+    channel.close();
+    if (!queryController.signal.aborted) {
+      queryController.abort();
+    }
+    if (!teardownPromise) {
+      teardownPromise = teardownQueryHandle(iterator, queryHandle);
+    }
+    return teardownPromise;
+  };
+
+  const finishTurnStream = (error) => {
+    const turn = currentTurn;
+    currentTurn = null;
+    if (turn) {
+      turn.onEnded(error);
+    }
+  };
+
+  void (async () => {
+    let streamError = null;
+    try {
+      while (!dead) {
+        const step = await iterator.next();
+        if (step.done) break;
+        if (isClosed()) break;
+        const msg = step.value;
+        if (currentTurn) {
+          currentTurn.onMessage(msg);
+          continue;
+        }
+        if (bufferedPostResultSuggestion !== null && msg?.type === "prompt_suggestion") {
+          if (bufferedPostResultSuggestion.length < 4) {
+            bufferedPostResultSuggestion.push(msg);
+          }
+          continue;
+        }
+        handleIdleMessage(msg);
+      }
+    } catch (error) {
+      streamError = error;
+    } finally {
+      dead = true;
+      clearIdleTimer();
+      finishTurnStream(streamError);
+      closeSuggestionWindow(streamError ? "error" : "eof_without_frame", "post_result_tail");
+      onDead();
+      await closeInternal(streamError ? "error" : "eof_without_frame");
+    }
+  })();
+
+  const sessionObj = {
     queryHandle,
-    controller,
-    releasePrompt,
-    threadId,
-    turnId,
-    sessionRef,
-    diagnosticsEnabled = false,
-  }) => {
-    void cancel();
-    const mySeq = ++seq;
-    let outcomeReported = false;
-    const reportOutcome = (outcome) => {
-      if (outcomeReported) return;
-      outcomeReported = true;
-      emitSuggestionDiagnostic(emit, diagnosticsEnabled, { stage: "sdk_tail", outcome });
-    };
-    const cleanup = () => {
-      if (active?.seq === mySeq) {
-        active = null;
+    channel,
+    activeToolHandler: null,
+    isDead: () => dead,
+    getSendCount: () => sendCount,
+    canReuse: (nextFingerprint) => (
+      !dead
+      && !isClosed()
+      && currentTurn === null
+      && !channel.isClosed()
+      && !queryController.signal.aborted
+      && Boolean(nextFingerprint)
+      && fingerprint.sessionRef === nextFingerprint.sessionRef
+      && fingerprint.sessionId === nextFingerprint.sessionId
+      && fingerprint.key === nextFingerprint.key
+    ),
+    updateSessionId: (nextSessionId) => {
+      if (typeof nextSessionId === "string" && nextSessionId) {
+        fingerprint.sessionId = nextSessionId;
       }
-      clearTimeout(tail.timer);
-      releasePrompt();
-      if (!controller.signal.aborted) {
-        controller.abort();
+    },
+    beginTurn: ({ onMessage, onEnded }) => {
+      clearIdleTimer();
+      closeSuggestionWindow("cancelled", "post_result_tail");
+      lastSuggestionDiag = null;
+      bufferedPostResultSuggestion = [];
+      sendCount = Math.min(65535, sendCount + 1);
+      currentTurn = { onMessage, onEnded };
+      return sendCount;
+    },
+    detachCurrentTurn: () => {
+      currentTurn = null;
+    },
+    finishTurn: ({ keepAlive, armSuggestion = null }) => {
+      currentTurn = null;
+      sessionObj.activeToolHandler = null;
+      const buffered = bufferedPostResultSuggestion || [];
+      bufferedPostResultSuggestion = null;
+      if (!keepAlive || dead || isClosed()) {
+        return closeInternal("cancelled");
       }
-      if (!tail.teardownPromise) {
-        tail.teardownPromise = teardownQueryHandle(iterator, queryHandle);
-      }
-      return tail.teardownPromise;
-    };
-    const tail = { seq: mySeq, timer: null, teardownPromise: null, cleanup, reportOutcome };
-    tail.timer = setTimeout(() => {
-      if (active?.seq !== mySeq) return;
-      seq += 1;
-      reportOutcome("timeout");
-      void cleanup();
-    }, timeoutMs);
-    tail.timer.unref?.();
-    active = tail;
-
-    void (async () => {
-      let rejectedOutcome = null;
-      try {
-        while (true) {
-          if (isClosed() || seq !== mySeq || active !== tail || !isCurrentSession(sessionRef) || hasActiveTurn()) {
-            reportOutcome("cancelled");
-            break;
-          }
-          const step = await iterator.next();
-          if (step.done) {
-            reportOutcome(rejectedOutcome || "eof_without_frame");
-            break;
-          }
-          if (isClosed() || seq !== mySeq || active !== tail || !isCurrentSession(sessionRef) || hasActiveTurn()) {
-            reportOutcome("cancelled");
-            break;
-          }
-          const classified = classifyPromptSuggestionMessage(step.value, threadId, getSecrets());
-          if (classified?.kind === "accepted") {
-            emit(makeRpcNotification("prompt/suggestion", {
-              threadId,
-              turnId,
-              suggestion: classified.suggestion,
-              ...(classified.uuid ? { uuid: classified.uuid } : {}),
-            }));
-            reportOutcome("received");
-            break;
-          }
-          if (classified?.kind === "rejected_foreign" || classified?.kind === "rejected_empty") {
-            rejectedOutcome = classified.kind;
-          }
+      if (armSuggestion) {
+        const mySeq = ++windowSeq;
+        const win = {
+          seq: mySeq,
+          threadId: armSuggestion.threadId,
+          turnId: armSuggestion.turnId,
+          diagnosticsEnabled: Boolean(armSuggestion.diagnosticsEnabled),
+          mismatchCount: 0,
+          rejectedOutcome: null,
+          outcomeReported: false,
+          timer: null,
+        };
+        win.timer = setTimeout(() => {
+          if (suggestionWindow?.seq !== mySeq) return;
+          closeSuggestionWindow("timeout", "post_result_tail");
+        }, suggestionTimeoutMs);
+        win.timer.unref?.();
+        suggestionWindow = win;
+        for (const msg of buffered) {
+          if (!suggestionWindow) break;
+          handleIdleMessage(msg);
         }
-      } catch {
-        reportOutcome("error");
-      } finally {
-        if (active === tail) {
-          seq += 1;
-        }
-        reportOutcome(rejectedOutcome || "eof_without_frame");
-        await cleanup();
       }
-    })();
+      clearIdleTimer();
+      idleTimer = setTimeout(() => {
+        if (currentTurn === null && !dead) {
+          void closeInternal("cancelled");
+        }
+      }, idleTtlMs);
+      idleTimer.unref?.();
+      return Promise.resolve();
+    },
+    close: (reason = "cancelled") => {
+      sessionObj.activeToolHandler = null;
+      finishTurnStream(null);
+      return closeInternal(reason);
+    },
   };
 
-  return { start, cancel, hasPending: () => active !== null };
+  return sessionObj;
 }
 
 export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
