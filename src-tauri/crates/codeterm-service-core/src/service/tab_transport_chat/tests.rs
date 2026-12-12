@@ -6,9 +6,12 @@ use std::sync::{Arc, Barrier};
 use parking_lot::Mutex;
 use serde_json::json;
 
+#[derive(Default)]
 struct InstructionRecordingBackend {
     session_config: bool,
     open_contexts: Arc<Mutex<Vec<serde_json::Value>>>,
+    host_turns: Option<Arc<Mutex<Vec<crate::chatbackend::HostTurn>>>>,
+    session_id: Option<String>,
 }
 
 impl crate::chatbackend::ChatBackendProvider for InstructionRecordingBackend {
@@ -25,10 +28,35 @@ impl crate::chatbackend::ChatBackendProvider for InstructionRecordingBackend {
         ctx: serde_json::Value,
     ) -> Result<String, crate::chatbackend::ChatBackendError> {
         self.open_contexts.lock().push(ctx);
-        Ok("fixture-session".into())
+        Ok(self
+            .session_id
+            .clone()
+            .unwrap_or_else(|| "fixture-session".into()))
     }
 
     fn send_message(&self, _: &str, _: &str) -> Result<(), crate::chatbackend::ChatBackendError> {
+        panic!("this fixture must not send a model turn");
+    }
+
+    fn context_owner(&self) -> crate::agent::provider::ContextOwner {
+        use crate::agent::provider::ContextOwner;
+        if self.host_turns.is_some() {
+            ContextOwner::Host
+        } else {
+            ContextOwner::Plugin
+        }
+    }
+
+    fn supports_send_turn(&self) -> bool {
+        self.host_turns.is_some()
+    }
+
+    fn send_turn(
+        &self,
+        _: &str,
+        turn: crate::chatbackend::HostTurn,
+    ) -> Result<(), crate::chatbackend::ChatBackendError> {
+        self.host_turns.as_ref().unwrap().lock().push(turn);
         Ok(())
     }
 
@@ -58,6 +86,7 @@ fn chat_backend_delivers_via_session_config() {
     let backend = InstructionRecordingBackend {
         session_config: true,
         open_contexts: opens.clone(),
+        ..Default::default()
     };
     let ctx = super::build_chatbackend_open_session_ctx(
         "tab-1",
@@ -83,6 +112,7 @@ fn chat_backend_without_session_config_blocked() {
     let backend = InstructionRecordingBackend {
         session_config: false,
         open_contexts: opens.clone(),
+        ..Default::default()
     };
     let ctx = super::build_chatbackend_open_session_ctx(
         "tab-1",
@@ -106,6 +136,7 @@ fn chat_backend_without_session_config_opens_plain_and_refuses_explicit_layers()
     let backend = InstructionRecordingBackend {
         session_config: false,
         open_contexts: opens.clone(),
+        ..Default::default()
     };
     let ctx = super::build_chatbackend_open_session_ctx("tab-1", None, None, json!({}), false);
     assert!(ctx.get("systemPrompt").is_none());
@@ -172,9 +203,9 @@ fn concurrent_chat_reconnect_has_one_open_commit_and_after_effect() {
                     &mux,
                     &guards,
                     &tab_id,
-                    |_, _, _| {
+                    |_, _, _, _| {
                         opens.fetch_add(1, Ordering::SeqCst);
-                        Ok(("new".into(), json!({})))
+                        Ok(("new".into(), json!({}), None))
                     },
                     |_, _| {
                         closes.fetch_add(1, Ordering::SeqCst);
@@ -225,7 +256,7 @@ fn restored_missing_plugin_keeps_identity_and_session_without_cleanup() {
         &mux,
         &super::TabReopenGuards::default(),
         &tab_id,
-        |plugin, _, _| Err(super::removed_chatbackend_error(plugin)),
+        |plugin, _, _, _| Err(super::removed_chatbackend_error(plugin)),
         |_, _| panic!("a missing plugin created no session to close"),
         |_, _, _, _, _| panic!("a missing plugin cannot commit a reopened session"),
     );
@@ -239,6 +270,324 @@ fn restored_missing_plugin_keeps_identity_and_session_without_cleanup() {
     assert_eq!(after.parent_tab_id, before.parent_tab_id);
     assert_eq!(after.team_id, before.team_id);
     assert!(after.restored_from_snapshot);
+}
+
+#[test]
+fn closed_chat_competing_owner_blocks_a_reopen_before_backend_open() {
+    use crate::multiplexer::commands::MuxState;
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::multiplexer::types::TabBacking;
+    use codeterm_util::lock_hold::TimedRwLock;
+
+    let (mut mux, competitor) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let original = mux.create_tab(&workspace).unwrap();
+    let backing = TabBacking::ChatBackend {
+        plugin_id: "fixture-backend".into(),
+        session_id: "opaque-original".into(),
+    };
+    mux.get_tab_mut(&original).unwrap().backing = backing.clone();
+    mux.close_tab(&original).unwrap();
+    let recovered = mux
+        .reopen_closed_tab_with_lineage(&workspace, None)
+        .unwrap();
+    mux.register_alias("recover-fixture", &recovered.live_tab_id);
+    mux.get_tab_mut(&competitor).unwrap().backing = backing;
+    let mux: MuxState = Arc::new(TimedRwLock::new("closed-chat", mux));
+    let result = super::chatbackend_reopen_transition(
+        &mux,
+        &super::TabReopenGuards::default(),
+        "recover-fixture",
+        |_, _, _, _| panic!("the competing owner must be detected before open"),
+        |_, _| panic!("a competing owner must never be closed"),
+        |_, _, _, _, _| panic!("a competing session cannot be committed"),
+    );
+    assert_eq!(result, Err(super::closed_chat_context_refusal()));
+}
+
+#[test]
+fn closed_chat_is_viewable_but_refuses_delivery_even_with_a_competing_binding() {
+    use crate::agent::chat_types::ChatMsg;
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::multiplexer::types::TabBacking;
+    use crate::service::messenger::{AgentInput, HumanInput};
+    use crate::service::tab_chat::{chatbackend_history::ChatBackendHistory, tab_chat_snapshot};
+    use crate::service::test_fixture::ServiceFixture;
+
+    let (mut mux, competitor) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let original = mux.create_tab(&workspace).unwrap();
+    let plugin = "fixture-backend";
+    let session = format!("closed-chat-{}", uuid::Uuid::new_v4());
+    let backing = TabBacking::ChatBackend {
+        plugin_id: plugin.into(),
+        session_id: session.clone(),
+    };
+    let tab = mux.get_tab_mut(&original).unwrap();
+    tab.agent_type = Some(plugin.into());
+    tab.agent_session_id = Some(session.clone());
+    tab.backing = backing.clone();
+    tab.session_binding_nonce = Some("old-nonce".into());
+    tab.reported_session_binding_nonce = Some("old-nonce".into());
+    mux.close_tab(&original).unwrap();
+
+    let fixture = ServiceFixture::new(mux);
+    let service = &fixture.service;
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(InstructionRecordingBackend {
+        session_config: true,
+        open_contexts: opens.clone(),
+        ..Default::default()
+    });
+    service
+        .chatbackend_registry
+        .register(plugin, provider.clone());
+    assert!(ChatBackendHistory::open(plugin, &session).upsert(&[
+        ChatMsg {
+            id: "opaque-1".into(),
+            kind: "user".into(),
+            content: "q-f76a".into(),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "opaque-2".into(),
+            seq: 1,
+            kind: "assistant".into(),
+            content: "r-c426".into(),
+            ..Default::default()
+        },
+    ]));
+
+    let recovered = service.reopen_closed_tab(&workspace, None).unwrap();
+    assert_ne!(recovered, original);
+    {
+        let mux = service.mux.read();
+        let tab = mux.get_tab(&recovered).unwrap();
+        assert!(mux.get_tab(&original).is_none());
+        assert_eq!(tab.backing, backing);
+        assert_eq!(tab.agent_session_id.as_deref(), Some(session.as_str()));
+        assert!(tab.session_binding_nonce.is_none());
+        assert!(tab.reported_session_binding_nonce.is_none());
+        assert_eq!(
+            tab.boot_failure_reason,
+            Some(super::closed_chat_context_reason())
+        );
+    }
+    let (rows, count) = tab_chat_snapshot(service, &recovered, 0).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        ["q-f76a", "r-c426"]
+    );
+
+    {
+        let mut mux = service.mux.write();
+        mux.forget_reopened_transcript_owner(&recovered).unwrap();
+        let tab = mux.get_tab_mut(&recovered).unwrap();
+        tab.boot_stage = None;
+        tab.boot_failure_reason = None;
+        let other = mux.get_tab_mut(&competitor).unwrap();
+        other.backing = backing;
+        other.session_binding_nonce = Some("other-nonce".into());
+    }
+    let guards = service.ext::<Arc<super::TabReopenGuards>>();
+    let bound = Arc::new(super::liveness::BoundSession::new(
+        competitor,
+        provider,
+        "other-nonce".into(),
+    ));
+    guards
+        .sessions
+        .lock()
+        .insert((plugin.into(), session.clone()), bound.clone());
+
+    let input = AgentInput::Human(HumanInput::composer("b-817e"));
+    assert_eq!(
+        service.chatbackend_tab_send(&recovered, &input),
+        Err(super::closed_chat_context_refusal())
+    );
+    let stale = super::ChatBackendTransport {
+        svc: service,
+        tab_id: original,
+        plugin_id: plugin.into(),
+        session_id: session.clone(),
+    };
+    assert_eq!(
+        super::TabTransport::send(&stale, &input, true),
+        Err("tab_busy_refused: chat backend tab no longer owns a session".into())
+    );
+    assert!(opens.lock().is_empty());
+    assert!(Arc::ptr_eq(
+        &bound,
+        &service.chatbackend_bound_session(plugin, &session).unwrap()
+    ));
+}
+
+#[test]
+fn closed_chat_host_context_reaches_only_the_first_explicit_turn() {
+    use crate::agent::chat_types::ChatMsg;
+    use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
+    use crate::service::messenger::{AgentInput, HumanInput};
+    use crate::service::tab_chat::{chatbackend_history::ChatBackendHistory, tab_chat_snapshot};
+    use crate::service::test_fixture::ServiceFixture;
+
+    let (mut mux, _) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let original = mux.create_tab(&workspace).unwrap();
+    let plugin = "closed-host-context-fixture";
+    let old_session = uuid::Uuid::new_v4().to_string();
+    let new_session = uuid::Uuid::new_v4().to_string();
+    let original_nonce = "fixture-original-nonce";
+    let tab = mux.get_tab_mut(&original).unwrap();
+    tab.agent_type = Some(plugin.into());
+    tab.agent_session_id = Some(old_session.clone());
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: plugin.into(),
+        session_id: old_session.clone(),
+    };
+    tab.session_binding_nonce = Some(original_nonce.into());
+    tab.reported_session_binding_nonce = Some(original_nonce.into());
+
+    let fixture = ServiceFixture::new(mux);
+    let service = &fixture.service;
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let turns = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(InstructionRecordingBackend {
+        open_contexts: opens.clone(),
+        host_turns: Some(turns.clone()),
+        session_id: Some(new_session.clone()),
+        ..Default::default()
+    });
+    service
+        .chatbackend_registry
+        .register(plugin, provider.clone());
+    let mut history = ChatBackendHistory::open(plugin, &old_session);
+    history.ensure_meta(&json!({}));
+    let a = AgentInput::Human(HumanInput::composer("a-68ce"));
+    super::dispatch_chatbackend_send(provider.as_ref(), plugin, &old_session, &a).unwrap();
+    assert!(history.upsert(&[
+        ChatMsg {
+            id: "fixture-user".into(),
+            kind: "user".into(),
+            content: "a-68ce".into(),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "fixture-answer".into(),
+            seq: 1,
+            kind: "assistant".into(),
+            content: "r-57e9".into(),
+            ..Default::default()
+        },
+    ]));
+    drop(history);
+    service.mux.write().close_tab(&original).unwrap();
+
+    let recovered = service.reopen_closed_tab(&workspace, None).unwrap();
+    assert_ne!(recovered, original);
+    assert_eq!(turns.lock().len(), 1);
+    let binding = service
+        .chatbackend_bound_session(plugin, &new_session)
+        .unwrap();
+    assert_eq!(binding.tab_id, recovered);
+    assert_ne!(binding.binding_nonce, original_nonce);
+    assert!(service
+        .chatbackend_bound_session(plugin, &old_session)
+        .is_err());
+    {
+        let opened = opens.lock();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0]["tabId"], recovered.as_str());
+        assert_eq!(opened[0]["bindingNonce"], binding.binding_nonce.as_str());
+    }
+    let (rows, count) = tab_chat_snapshot(service, &recovered, 0).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        ["a-68ce", "r-57e9"]
+    );
+    service
+        .chatbackend_tab_send(
+            &recovered,
+            &AgentInput::Human(HumanInput::composer("b-0f25")),
+        )
+        .unwrap();
+
+    let turns = turns.lock();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(
+        turns[1]
+            .groups
+            .iter()
+            .flat_map(|group| &group.entries)
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        ["a-68ce", "r-57e9", "b-0f25"]
+    );
+    drop(turns);
+    service.chatbackend_close(plugin, &new_session).unwrap();
+}
+
+#[test]
+fn closed_chat_recovery_gate_excludes_same_tab_and_remote_execution() {
+    use crate::multiplexer::{
+        state::MultiplexerState,
+        types::{CloseRestoreTabState, TabBacking},
+    };
+
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: "fixture".into(),
+        session_id: "session".into(),
+    };
+    tab.restored_from_snapshot = true;
+    assert!(!super::needs_closed_chat_context_proof(tab));
+    tab.close_restore = Some(CloseRestoreTabState {
+        record_id: Some("structure".into()),
+        ..Default::default()
+    });
+    assert!(!super::needs_closed_chat_context_proof(tab));
+    tab.close_restore.as_mut().unwrap().record_id = None;
+    assert!(super::needs_closed_chat_context_proof(tab));
+    tab.restorable_launch.execution_mode = Some("cloud".into());
+    assert!(!super::needs_closed_chat_context_proof(tab));
+}
+
+#[test]
+fn closed_chat_copy_refuses_aliases_and_limits_without_touching_existing_files() {
+    use crate::service::workspace::{read_closed_chat_file, ClosedChatCopy};
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let source = root.join("source");
+    let destination = root.join("destination");
+    fs::write(&source, b"opaque-source").unwrap();
+    assert!(read_closed_chat_file(&source, 4).is_err());
+    assert!(read_closed_chat_file(&root, 32).is_err());
+    let alias = root.join("alias");
+    fs::hard_link(&source, &alias).unwrap();
+    assert!(read_closed_chat_file(&source, 32).is_err());
+    assert!(read_closed_chat_file(&alias, 32).is_err());
+    fs::remove_file(alias).unwrap();
+    let (_, bytes) = read_closed_chat_file(&source, 32).unwrap();
+    fs::write(&destination, b"foreign").unwrap();
+    assert!(ClosedChatCopy::publish(destination.clone(), &bytes).is_err());
+    assert_eq!(fs::read(&destination).unwrap(), b"foreign");
+    fs::remove_file(&destination).unwrap();
+    let copy = ClosedChatCopy::publish(destination.clone(), &bytes).unwrap();
+    let displaced = root.join("displaced");
+    fs::rename(&destination, &displaced).unwrap();
+    fs::write(&destination, b"replacement").unwrap();
+    drop(copy);
+    assert_eq!(fs::read(destination).unwrap(), b"replacement");
+    assert_eq!(fs::read(displaced).unwrap(), b"opaque-source");
+    assert_eq!(fs::read(source).unwrap(), b"opaque-source");
 }
 
 #[test]
