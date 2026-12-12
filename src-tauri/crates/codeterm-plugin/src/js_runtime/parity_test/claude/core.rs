@@ -1006,10 +1006,11 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
         std::fs::read_to_string(plugin_fixture_root().join("plugin.json")).expect("plugin.json");
     let manifest = crate::js_runtime::PluginManifest::from_json_str(&manifest_json)
         .expect("valid provider manifest");
-    let expected_sdk = manifest
+    let expected_runtime = manifest
         .capabilities
         .agent_runtime
-        .expect("manifest agentRuntime")
+        .expect("manifest agentRuntime");
+    let expected_sdk = expected_runtime
         .sdk_runtime
         .expect("manifest sdkRuntime");
     let native_runtime = native.agent_runtime().expect("native agent_runtime");
@@ -1026,6 +1027,28 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
     assert!(sdk.native_local_owner_subscription);
     assert!(sdk.native_prompt_suggestions);
     assert!(sdk.live_mcp_controls);
+    let required_cli = sdk
+        .required_cli_binary
+        .as_deref()
+        .expect("required_cli_binary");
+    assert_eq!(required_cli, "claude");
+    assert_eq!(
+        native_runtime.infrastructure_processes,
+        expected_runtime.infrastructure_processes
+    );
+    assert_eq!(
+        native_runtime.infrastructure_processes,
+        vec![crate::agent_runtime::RuntimeInfrastructureProcess {
+            executable: required_cli.into(),
+            args_prefix: vec![
+                "--output-format".into(),
+                "stream-json".into(),
+                "--verbose".into(),
+                "--input-format".into(),
+                "stream-json".into(),
+            ],
+        }]
+    );
     let control_methods = native_runtime
         .request_methods
         .get("control")
