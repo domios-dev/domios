@@ -31,18 +31,25 @@ async fn recovered_read_only_chat_refuses_fresh_http_input_before_admission() {
     let state = crate::transport_tabs::fixture::app_state(&fixture);
     let router = Router::new()
         .route("/api/tabs/{id}/chat-send", post(chat_send_text))
+        .route("/api/tabs/{id}/send", post(send_text))
         .with_state(state.clone())
         .layer(axum::middleware::from_fn_with_state(
             state,
             crate::auth::auth_middleware,
         ));
-    for (replay_only, status, code) in [
-        (false, StatusCode::CONFLICT, "tab_busy_refused"),
-        (true, StatusCode::SERVICE_UNAVAILABLE, "admission_unknown"),
+    for (endpoint, replay_only, status, code) in [
+        ("chat-send", false, StatusCode::CONFLICT, "tab_busy_refused"),
+        ("send", false, StatusCode::CONFLICT, "tab_busy_refused"),
+        (
+            "chat-send",
+            true,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "admission_unknown",
+        ),
     ] {
         let mut request = Request::builder()
             .method("POST")
-            .uri(format!("/api/tabs/{recovered}/chat-send"))
+            .uri(format!("/api/tabs/{recovered}/{endpoint}"))
             .header("authorization", "Bearer preview-test-token")
             .header("content-type", "application/json")
             .body(Body::from(
@@ -69,10 +76,9 @@ async fn recovered_read_only_chat_refuses_fresh_http_input_before_admission() {
         assert_eq!(refusal["error"]["code"], code);
         if !replay_only {
             assert_eq!(refusal["error"]["bytes_written"], false);
-            assert!(refusal["error"]["detail"]
-                .as_str()
-                .unwrap()
-                .contains("chat_backend_closed_context_unavailable"));
+            let detail: serde_json::Value =
+                serde_json::from_str(refusal["error"]["detail"].as_str().unwrap()).unwrap();
+            assert_eq!(detail["code"], "chat_backend_closed_context_unavailable");
         }
     }
     assert!(!service.chat_send_ledger.has_records_for_tab(&recovered));

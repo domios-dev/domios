@@ -92,7 +92,6 @@ pub async fn chat_send_text(
     let tab_id = crate::routes::resolve_tab_async(&state, &id)
         .await
         .map_err(SendRejection::from)?;
-    state.svc.clear_prompt_suggestion(&tab_id);
     let direct_local_owner = origin.0
         && body.source_tab.is_none()
         && body.source_peer.is_none()
@@ -156,6 +155,10 @@ pub async fn chat_send_text(
                     "admission_unknown: replay admission is unavailable for this backing".into(),
                 ));
             }
+            state
+                .svc
+                .require_closed_chat_input_ready(&tab_id)
+                .map_err(|detail| DeliveryError::from_opaque(&tab_id, detail))?;
             None
         };
         #[cfg(debug_assertions)]
@@ -172,6 +175,7 @@ pub async fn chat_send_text(
             "send preflight task failed",
         ))
     })??;
+    state.svc.clear_prompt_suggestion(&tab_id);
     let svc = state.svc.clone();
     let send_tab = tab_id.clone();
     let result = tokio::task::spawn_blocking(move || {
@@ -588,9 +592,6 @@ pub async fn send_text(
         .map_err(|_| DeliveryError::TabNotReachableOnPeer {
             tab: raw_tab_id.clone(),
         })?;
-    if !body.raw && body.actions.is_none() {
-        state.svc.clear_prompt_suggestion(&tab_id);
-    }
     authority::bind_source(&state, &headers, &mut body, svc_token_match.is_some())?;
     use crate::auth::{AuthenticatedOrigin, CallerIdentity};
     let local_tab = matches!(
@@ -651,6 +652,10 @@ pub async fn send_text(
             origin,
             payload_bytes,
         )?;
+        state
+            .svc
+            .require_closed_chat_input_ready(&tab_id)
+            .map_err(|detail| DeliveryError::from_opaque(&tab_id, detail))?;
 
         let transport = if state.svc.tab_chat_backing(&tab_id).is_some() {
             TabInputTransport::ChatBackend
@@ -670,6 +675,9 @@ pub async fn send_text(
         ))
     })??;
 
+    if !body.raw && body.actions.is_none() {
+        state.svc.clear_prompt_suggestion(&tab_id);
+    }
     if transport == TabInputTransport::Pty
         && target_has_agent
         && state.svc.has_public_send_launch_gate(&tab_id)
