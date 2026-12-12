@@ -23,7 +23,7 @@ import {
 } from "./tabWindowActions";
 import { ShellPurposeIcon, ShellStatus } from "../shared/ShellStatus";
 import { isUtilityShell } from "../../lib/shellCommandState";
-import { useMemo, useCallback, useEffect, useState } from "react";
+import { useMemo, useCallback, useEffect, useRef, useState } from "react";
 import { TabModeSwitch } from "./TabModeSwitch";
 import { TabHeaderTitle } from "./TabHeaderTitle";
 import { TabHeaderOverflow } from "./TabHeaderOverflow";
@@ -56,7 +56,11 @@ import { classifyTabTarget } from "../../lib/remoteTabTransport";
 import { useRemoteChatStatus } from "../../lib/remoteChatStatus";
 import { UsageMachineContext } from "../../hooks/usageMachine";
 import { directTranscriptAvailable } from "../../lib/transport/liveTranscript";
+import { isReadOnlyTab } from "../../lib/tabInputPolicy";
+import { lockedView } from "../billing/freeLimitModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
+import { liveMcpVisible } from "./mcpModel";
+import { SessionMcpDialog } from "./SessionMcpDialog";
 
 /** Single height rhythm for every control in the bar (switch + pills). */
 export { TAB_BAR_CONTROL_H };
@@ -144,7 +148,9 @@ export function TabTopBar({
   const [reconnecting, setReconnecting] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
   const [closeBlueprints, setCloseBlueprints] = useState<string[] | null>(null);
+  const actionsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const { upsertToast } = useMultiplexer();
   const { generals, peerWorkspaces } = usePairedWorkspaceInventory();
   const memberClose = useRemoteMemberClose(useMemo(() => createNoticePublisher({ upsertToast }), [upsertToast]));
@@ -155,6 +161,22 @@ export function TabTopBar({
   const { openProviderSwitch, providerSwitchDialog } = useProviderSwitchDialog(menuTab);
   const onRename = tabMenu?.onRename;
   const canReconnect = menuTab ? tabSessionActionView(menuTab).canReconnect && !tabMenu?.context.lock?.locked && !menuTab.locked : false;
+  const canInspectMcp = Boolean(
+    tabMenu
+    && !isReadOnlyTab(tabMenu.tab)
+    && !tabMenu.tab.locked
+    && !tabMenu.tab.ownership
+    && !tabMenu.tab.neighbor_authority
+    && liveMcpVisible(tabMenu.context.descriptor?.agent_runtime, tabMenu.tab),
+  );
+  const mcpLocked = Boolean(tabMenu && (tabMenu.context.lock ?? lockedView("agent.tabs", tabMenu.tab)).locked);
+  const mcpSessionKey = `${tabId}:${menuTab?.agent_type ?? ""}:${menuTab?.agent_session_id ?? ""}:${menuTab?.session_binding_nonce ?? ""}:${menuTab?.account?.id ?? ""}`;
+  useEffect(() => {
+    setMcpOpen(false);
+  }, [tabId]);
+  useEffect(() => {
+    if (!canInspectMcp || mcpLocked) setMcpOpen(false);
+  }, [canInspectMcp, mcpLocked]);
   const pluginTabMenu = usePluginTabMenu();
   const telegramThread = useTelegramThreadMenu(tabId, menuTab !== null && !menuTab.remote_peer_id);
 
@@ -246,6 +268,7 @@ export function TabTopBar({
       surface: "header",
       canRename: Boolean(tabMenu.onRename),
       canClose: Boolean(tabMenu.onClose),
+      canOpenMcpServers: canInspectMcp,
       canOpenLiveTranscript: Boolean(liveTranscript && directTranscriptAvailable()),
       pluginTabMenu,
       telegramThread: telegramThread.state,
@@ -263,6 +286,10 @@ export function TabTopBar({
     : [];
 
   const runMenuAction = (action: TabMenuAction) => {
+    if (action.type === "openMcpServers") {
+      if (canInspectMcp && !mcpLocked) setMcpOpen(true);
+      return;
+    }
     if (action.type === "openLiveTranscript") {
       liveTranscript?.open(tabId);
       return;
@@ -432,7 +459,11 @@ export function TabTopBar({
             entries={entries}
             busy={reconnecting || restarting}
             onAction={runMenuAction}
-            onOpen={telegramThread.refresh}
+            onOpen={() => {
+              setMcpOpen(false);
+              telegramThread.refresh();
+            }}
+            triggerRef={actionsTriggerRef}
           />
         )}
         {(isWindowed || tabWindow?.splitBeside) && tabWindow && (
@@ -443,6 +474,15 @@ export function TabTopBar({
         )}
       </div>
       {providerSwitchDialog}
+      {mcpOpen && canInspectMcp && !mcpLocked && (
+        <SessionMcpDialog
+          open
+          tabId={tabId}
+          sessionKey={mcpSessionKey}
+          anchorRef={actionsTriggerRef}
+          onClose={() => setMcpOpen(false)}
+        />
+      )}
       {memberClose.dialog}
       {closeBlueprints && tabMenu && <BlueprintOwnerCloseDialog
         owner={menuTab?.title ?? "Tab"}

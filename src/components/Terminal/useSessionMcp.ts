@@ -90,7 +90,10 @@ export function useSessionMcp(tabId: string, open: boolean) {
         nextPending.kind === "refresh" ? undefined : nextPending.serverName,
         nextPending.kind === "toggle" ? nextPending.enabled : undefined,
       );
-      if (outcome.kind === "failed") {
+      if (!outcome) {
+        setError(null);
+        setNotice(null);
+      } else if (outcome.kind === "failed") {
         setNotice(null);
         setError(outcome.text);
       } else {
@@ -119,7 +122,7 @@ export function useSessionMcp(tabId: string, open: boolean) {
     if (!request) {
       setSnapshot(null);
       setNotice(null);
-      setError("Live session binding is unavailable; refresh MCP status first.");
+      setError("Session state changed. Refresh MCP servers before trying again.");
       return;
     }
     void runControl({ kind: "reconnect", serverName }, request);
@@ -130,7 +133,7 @@ export function useSessionMcp(tabId: string, open: boolean) {
     if (!request) {
       setSnapshot(null);
       setNotice(null);
-      setError("Live session binding is unavailable; refresh MCP status first.");
+      setError("Session state changed. Refresh MCP servers before trying again.");
       return;
     }
     void runControl({ kind: "toggle", serverName, enabled }, request);

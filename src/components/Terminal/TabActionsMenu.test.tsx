@@ -2,10 +2,12 @@ import { configureOrchestrationTransport } from "../../lib/transport/orchestrati
 import { orchestrationTestClient } from "../../lib/transport/orchestration.testdata";
 // Run: npx tsx src/components/Terminal/TabActionsMenu.test.tsx
 
-import { act } from "react";
+import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { TabActionsMenu } from "./TabActionsMenu";
+import { SessionMcpDialog } from "./SessionMcpDialog";
+import type { McpServersSnapshot } from "./mcpModel";
 import { buildTabMenu, type TabMenuAction, type TabMenuInput } from "./tabMenuModel";
 import { setTabPermissionAutoConfirm } from "./tabSessionActions";
 import { closeTelegramThread, fetchTelegramThreadState, openTelegramThread } from "./telegramThreadActions";
@@ -23,9 +25,12 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
+let testWindow: Window | null = null;
+
 function setupDom() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const window = new Window({ url: "http://localhost/", width: 1280, height: 800 });
+  testWindow = window;
   Object.defineProperty(globalThis, "window", { value: window, configurable: true });
   for (const key of ["document", "navigator"] as const) {
     Object.defineProperty(globalThis, key, { value: window[key], configurable: true });
@@ -268,6 +273,353 @@ test("auto-confirm keeps its command and Telegram uses authenticated HTTP", asyn
     ["POST /api/tabs/tab-7/bridge/thread", { selected_tab_id: "tab-7" }],
     ["DELETE /api/tabs/tab-7/bridge/thread", { selected_tab_id: "tab-7" }],
   ]), `commands carry the tab through: ${JSON.stringify(calls)}`);
+});
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+
+function defer<T>(): Deferred<T> {
+  let resolve: ((value: T) => void) | undefined;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  if (!resolve) throw new Error("Promise executor did not run synchronously");
+  return { promise, resolve };
+}
+
+const MCP_DESCRIPTOR: ProviderDescriptor = {
+  ...DESCRIPTOR,
+  agent_runtime: {
+    sdkRuntime: {
+      bundleScript: "sdk-host/index.mjs",
+      sdkPackage: "@anthropic-ai/claude-agent-sdk",
+      sdkVersion: "0.2.98",
+      minHostRuntimeVersion: "20.0.0",
+      executableEnv: "CODETERM_NODE_BIN",
+      liveMcpControls: true,
+    },
+  },
+};
+
+function TabActionsMcpHarness({
+  input,
+  sessionKey,
+  onAction,
+}: {
+  input: TabMenuInput;
+  sessionKey: string;
+  onAction?: (action: TabMenuAction) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  return (
+    <>
+      <TabActionsMenu
+        entries={buildTabMenu(input)}
+        busy={false}
+        triggerRef={triggerRef}
+        onOpen={() => setOpen(false)}
+        onAction={(action) => {
+          onAction?.(action);
+          if (action.type === "openMcpServers") setOpen(true);
+        }}
+      />
+      <SessionMcpDialog
+        open={open}
+        tabId={input.tab.id}
+        sessionKey={sessionKey}
+        anchorRef={triggerRef}
+        onClose={() => setOpen(false)}
+      />
+    </>
+  );
+}
+
+test("MCP servers dialog opens only on demand from keyboard menu on desktop and 390px, shows honest states, and returns focus on Escape and Close", async () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const mcpCalls: Array<{ tabId: string; request: Record<string, unknown> }> = [];
+  const binding = {
+    tabId: TAB.id,
+    threadId: "sess-live-1",
+    bindingNonce: "nonce-live",
+    epoch: 5,
+    accountId: "default",
+    generation: 3,
+  };
+  let servers: McpServersSnapshot["servers"] = [
+    { name: "alpha-long-server-name", status: "failed", scope: "project", transport: "http", toolCount: 2, error: "Connection failed", canReconnect: true, canToggle: true },
+    { name: "beta", status: "connected", scope: "user", transport: "stdio", toolCount: 1, canReconnect: true, canToggle: true },
+    { name: "gamma", status: "needs-auth", scope: "local", transport: "sse", canReconnect: true, canToggle: false },
+    { name: "delta", status: "disabled", scope: "user", transport: "stdio", canReconnect: false, canToggle: true },
+  ];
+  let reconnectOutcome: "failed" | "pending" | "connected" = "failed";
+  let failNext = false;
+
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+    if (command !== "agent_runtime_mcp") throw new Error(`unexpected invoke: ${command}`);
+    const tabId = String(args?.tabId ?? "");
+    const request = (args?.request ?? {}) as Record<string, unknown>;
+    mcpCalls.push({ tabId, request });
+    if (failNext) {
+      failNext = false;
+      throw new Error("Refused https://secret.example/mcp?token=abc Bearer tok12345678");
+    }
+    if (request.action === "reconnect" && request.serverName === "alpha-long-server-name") {
+      const nextStatus = reconnectOutcome;
+      servers = servers.map((server) => (
+        server.name === "alpha-long-server-name"
+          ? { ...server, status: nextStatus, error: nextStatus === "failed" ? "Connection failed" : undefined }
+          : server
+      ));
+      return { supported: true, available: true, binding, servers } as T;
+    }
+    if (request.action === "toggle" && request.serverName === "alpha-long-server-name") {
+      const enabled = Boolean(request.enabled);
+      servers = servers.map((server) => (
+        server.name === "alpha-long-server-name"
+          ? { ...server, status: enabled ? "connected" : "disabled", canReconnect: enabled }
+          : server
+      ));
+      return { supported: true, available: true, binding, servers } as T;
+    }
+    return { supported: true, available: true, binding, servers } as T;
+  });
+
+  const mcpInput = headerInput({ descriptor: MCP_DESCRIPTOR, canOpenMcpServers: true });
+  const renderHarness = async (nextInput: TabMenuInput, sessionKey: string) => {
+    await act(async () => {
+      root.render(<TabActionsMcpHarness input={nextInput} sessionKey={sessionKey} />);
+    });
+  };
+
+  try {
+    // 390px narrow viewport: menu trigger reachable by keyboard, zero auto-read before explicit open.
+    testWindow?.happyDOM.setWindowSize({ width: 390, height: 844 });
+    await renderHarness(mcpInput, "tab-1:sess-1");
+    assert(mcpCalls.length === 0, "rendering menu does not auto-read MCP status");
+    assert(!byTestId("session-mcp-dialog"), "MCP dialog does not mount before explicit open");
+
+    const trigger = byTestId("tab-actions-trigger");
+    assert(trigger, "tab actions trigger rendered at 390px");
+    trigger.focus();
+    await key(trigger, "Enter");
+    assert(byTestId("tab-actions-menu"), "tab actions menu opened by keyboard at 390px");
+    assert(mcpCalls.length === 0, "opening menu alone does not fetch MCP status");
+
+    const mcpMenuItem = byTestId("tab-menu-mcp-servers");
+    assert(mcpMenuItem?.getAttribute("role") === "menuitem", "MCP servers menu item is present");
+    await act(async () => { mcpMenuItem.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    assert(mcpCalls.length === 1 && mcpCalls[0].request.action === "status", "opening dialog performs one status read and no mutation");
+    const dialog = document.querySelector<HTMLElement>('[data-testid="session-mcp-dialog"]');
+    assert(dialog?.getAttribute("role") === "dialog", "MCP dialog mounts with role=dialog");
+
+    // Connected, failed (--ct-err), needs-auth (--ct-warn), disabled, comma-separated metadata without stray dot.
+    const alphaStatus = document.querySelector<HTMLElement>('[data-testid="mcp-status-alpha-long-server-name"]');
+    assert(alphaStatus?.textContent === "Failed", "failed status shown");
+    assert(alphaStatus.className.includes("--ct-err"), "failed status uses --ct-err token");
+    const gammaStatus = document.querySelector<HTMLElement>('[data-testid="mcp-status-gamma"]');
+    assert(gammaStatus?.textContent === "Needs auth", "needs-auth status shown");
+    assert(gammaStatus.className.includes("--ct-warn"), "needs-auth status uses --ct-warn token");
+    const betaMeta = document.querySelector<HTMLElement>('[data-testid="mcp-meta-beta"]');
+    assert(betaMeta?.textContent === "user, stdio, 1 tool", `metadata uses comma-separated text without dot, got ${betaMeta?.textContent}`);
+    assert(!dialog.textContent?.includes("·"), "dialog metadata has no stray bullet dot");
+
+    // Unsupported actions omitted and Enable/Disable has no redundant aria-pressed.
+    assert(!document.querySelector('button[aria-label="Disable gamma"]'), "unsupported toggle hidden for gamma");
+    assert(!document.querySelector('button[aria-label="Reconnect delta"]'), "unsupported reconnect hidden for delta");
+    const alphaToggle = document.querySelector<HTMLButtonElement>('button[aria-label="Disable alpha-long-server-name"]');
+    assert(alphaToggle, "supported toggle rendered");
+    assert(alphaToggle.getAttribute("aria-pressed") === null, "changing Enable/Disable button omits redundant aria-pressed");
+
+    // Reconnect returning unchanged failed reports alert, never Reconnected.
+    const reconnectAlpha = document.querySelector<HTMLButtonElement>('button[aria-label="Reconnect alpha-long-server-name"]');
+    assert(reconnectAlpha, "reconnect button rendered");
+    await act(async () => { reconnectAlpha.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const failedAlert = dialog.querySelector('[role="alert"]');
+    assert(failedAlert?.textContent?.includes("failed"), "unchanged failed reconnect renders alert");
+    assert(!dialog.textContent?.includes("Reconnected"), "failed reconnect never claims Reconnected");
+
+    // Pending reconnect reports pending status without alert.
+    reconnectOutcome = "pending";
+    await act(async () => { reconnectAlpha.click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert(!dialog.querySelector('[role="alert"]'), "pending reconnect has no alert");
+    assert(dialog.querySelector('[role="status"]')?.textContent?.includes("pending"), "pending reconnect reports pending");
+
+    // Verified reconnect reports verified outcome and keeps peer beta unchanged.
+    reconnectOutcome = "connected";
+    await act(async () => { reconnectAlpha.click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert(dialog.querySelector('[role="status"]')?.textContent === "Reconnected alpha-long-server-name: Connected.", "verified reconnect announces connected");
+    assert(document.querySelector('[data-testid="mcp-status-beta"]')?.textContent === "Connected", "peer server remains unchanged");
+
+    // Toggle disable succeeds honestly and flips label to Enable without aria-pressed.
+    await act(async () => { alphaToggle.click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert(dialog.querySelector('[role="status"]')?.textContent === "Disabled alpha-long-server-name.", "verified disable reported");
+    const enableAlpha = document.querySelector<HTMLButtonElement>('button[aria-label="Enable alpha-long-server-name"]');
+    assert(enableAlpha && enableAlpha.getAttribute("aria-pressed") === null, "Enable button omits aria-pressed");
+
+    // Real refresh refusal shows safe alert, clears stale rows, and leaks no secret.
+    failNext = true;
+    const refreshBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Refresh MCP servers"]');
+    assert(refreshBtn, "refresh button rendered");
+    await act(async () => { refreshBtn.click(); });
+    await act(async () => { await Promise.resolve(); });
+    const refusalAlert = dialog.querySelector('[role="alert"]');
+    assert(refusalAlert?.textContent?.includes("Could not load MCP server status"), "real refresh failure renders safe alert");
+    assert(!document.querySelector('[data-testid="mcp-server-beta"]'), "real refresh failure clears stale rows");
+    assert(!dialog.textContent?.includes("secret.example") && !dialog.textContent?.includes("tok12345678"), "raw upstream error is never disclosed");
+
+    // Escape closes dialog and returns focus to trigger.
+    const closeBtn = byTestId("session-mcp-close");
+    assert(closeBtn, "close button rendered");
+    closeBtn.focus();
+    await key(closeBtn, "Escape");
+    assert(!document.querySelector('[data-testid="session-mcp-dialog"]'), "Escape dismisses MCP dialog");
+    assert(focusedTestId() === "tab-actions-trigger", `Escape returns focus to trigger, got ${focusedTestId()}`);
+
+    // Desktop viewport: re-open and dismiss with Close button returning focus to trigger.
+    testWindow?.happyDOM.setWindowSize({ width: 1280, height: 800 });
+    await key(trigger, "Enter");
+    await act(async () => { byTestId("tab-menu-mcp-servers")?.click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert(document.querySelector('[data-testid="session-mcp-dialog"]'), "dialog reopened on desktop");
+    await act(async () => { byTestId("session-mcp-close")?.click(); });
+    assert(!document.querySelector('[data-testid="session-mcp-dialog"]'), "Close button dismisses MCP dialog");
+    assert(focusedTestId() === "tab-actions-trigger", `Close returns focus to trigger, got ${focusedTestId()}`);
+  } finally {
+    testWindow?.happyDOM.setWindowSize({ width: 1280, height: 800 });
+    __setInvokeForTest(null);
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("unavailable MCP session stays calm muted on open and refresh, and rebind discards late deferred responses", async () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let mode: "inactive" | "unsupported-runtime" | "held" | "fresh" = "inactive";
+  const held = defer<McpServersSnapshot>();
+  let heldReturned = false;
+  let heldResolved = false;
+
+  __setInvokeForTest(async <T,>(command: string): Promise<T> => {
+    if (command !== "agent_runtime_mcp") throw new Error(`unexpected invoke: ${command}`);
+    if (mode === "inactive") {
+      return { supported: true, available: false, reason: "Live session handle is not active.", servers: [] } as T;
+    }
+    if (mode === "unsupported-runtime") {
+      return { supported: true, available: false, reason: "MCP server inspection is unavailable on this runtime.", servers: [] } as T;
+    }
+    if (mode === "held") {
+      heldReturned = true;
+      return await held.promise as T;
+    }
+    return {
+      supported: true,
+      available: true,
+      binding: {
+        tabId: TAB.id,
+        threadId: "sess-rebound",
+        bindingNonce: "nonce-2",
+        epoch: 6,
+        accountId: "default",
+        generation: 4,
+      },
+      servers: [
+        { name: "fresh-server", status: "connected", scope: "project", transport: "stdio", toolCount: 3, canReconnect: true, canToggle: true },
+      ],
+    } as T;
+  });
+
+  const mcpInput = headerInput({ descriptor: MCP_DESCRIPTOR, canOpenMcpServers: true });
+  const renderHarness = async (sessionKey: string) => {
+    await act(async () => {
+      root.render(<TabActionsMcpHarness input={mcpInput} sessionKey={sessionKey} />);
+    });
+  };
+
+  try {
+    await renderHarness("tab-1:sess-inactive");
+    const trigger = byTestId("tab-actions-trigger");
+    assert(trigger, "trigger rendered");
+    trigger.focus();
+    await key(trigger, "Enter");
+    await act(async () => { byTestId("tab-menu-mcp-servers")?.click(); });
+    await act(async () => { await Promise.resolve(); });
+
+    const dialog = document.querySelector<HTMLElement>('[data-testid="session-mcp-dialog"]');
+    assert(dialog, "dialog opened for inactive session");
+    const unavailable = document.querySelector<HTMLElement>('[data-testid="session-mcp-unavailable"]');
+    assert(unavailable?.textContent === "No active connection. Send a message to establish a session.", `unexpected unavailable text: ${unavailable?.textContent}`);
+    assert(!dialog.querySelector('[role="alert"]'), "inactive session shows no red alert");
+    assert(!dialog.querySelector('[role="status"]'), "inactive session shows no duplicate status line");
+    assert(!/\b(handle|binding)\b/i.test(dialog.textContent ?? ""), "inactive copy avoids internal handle/binding jargon");
+
+    // Refreshing an inactive session stays calm muted with zero alert and zero duplicate line.
+    const refreshBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Refresh MCP servers"]');
+    assert(refreshBtn, "refresh button present when unavailable");
+    await act(async () => { refreshBtn.click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert(!dialog.querySelector('[role="alert"]'), "refreshing inactive session shows no red alert");
+    assert(!dialog.querySelector('[role="status"]'), "refreshing inactive session shows no duplicate status line");
+    assert(document.querySelector('[data-testid="session-mcp-unavailable"]')?.textContent === "No active connection. Send a message to establish a session.", "inactive message remains single calm line");
+
+    // Runtime-unsupported reason does not falsely suggest sending a message.
+    mode = "unsupported-runtime";
+    await act(async () => { refreshBtn.click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert(document.querySelector('[data-testid="session-mcp-unavailable"]')?.textContent === "MCP server inspection is unavailable for this runtime.", "runtime-unsupported message stays accurate");
+    assert(!dialog.querySelector('[role="alert"]'), "runtime-unsupported refresh shows no alert");
+
+    // Rebind while an earlier status request is held discards the late deferred response.
+    mode = "held";
+    await renderHarness("tab-1:sess-old");
+    assert(heldReturned, "deferred status request was issued");
+
+    mode = "fresh";
+    await renderHarness("tab-1:sess-rebound");
+    await act(async () => { await Promise.resolve(); });
+    assert(document.querySelector('[data-testid="mcp-server-fresh-server"]'), "fresh rebound session rendered");
+
+    held.resolve({
+      supported: true,
+      available: true,
+      binding: {
+        tabId: TAB.id,
+        threadId: "sess-old",
+        bindingNonce: "nonce-1",
+        epoch: 5,
+        accountId: "default",
+        generation: 2,
+      },
+      servers: [
+        { name: "stale-server", status: "connected", scope: "user", transport: "http", toolCount: 1, canReconnect: true, canToggle: true },
+      ],
+    });
+    heldResolved = true;
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    assert(heldResolved, "deferred resolver ran");
+    assert(document.querySelector('[data-testid="mcp-server-fresh-server"]'), "fresh server remains after stale response resolves");
+    assert(!document.querySelector('[data-testid="mcp-server-stale-server"]'), "stale deferred response was ignored");
+  } finally {
+    __setInvokeForTest(null);
+    await act(async () => root.unmount());
+    host.remove();
+  }
 });
 
 async function main() {
