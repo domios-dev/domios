@@ -360,11 +360,11 @@ fn chat_backend_background_actions_refuse_missing_or_zero_run_binding() {
     let (mut mux, tab_id) = MultiplexerState::new();
     {
         let tab = mux.get_tab_mut(&tab_id).expect("tab");
-        tab.agent_type = Some("claude".into());
+        tab.agent_type = Some("runtime-fixture".into());
         tab.agent_session_id = Some("sess-1".into());
         tab.session_binding_nonce = Some("nonce-1".into());
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "claude".into(),
+            plugin_id: "runtime-fixture".into(),
             session_id: "sess-1".into(),
         };
     }

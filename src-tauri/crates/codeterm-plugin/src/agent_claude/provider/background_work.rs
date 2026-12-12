@@ -60,6 +60,8 @@ fn add(
     }
 }
 
+const TASK_OUTPUT_ROOT: &str = "claude";
+
 fn valid_shell_output_path(path: Option<&str>, session: Option<&str>, id: &str) -> Option<String> {
     let path = path?;
     let session = session?;
@@ -70,7 +72,7 @@ fn valid_shell_output_path(path: Option<&str>, session: Option<&str>, id: &str) 
             if *name == filename
                 && *owner == session
                 && !key.is_empty()
-                && (*root == "claude"
+                && (*root == TASK_OUTPUT_ROOT
                     || root.strip_prefix("claude-").is_some_and(|uid| {
                         !uid.is_empty() && uid.bytes().all(|ch| ch.is_ascii_digit())
                     })) =>

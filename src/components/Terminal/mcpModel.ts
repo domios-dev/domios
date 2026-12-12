@@ -1,7 +1,7 @@
 import type { ProviderDescriptor, Tab } from "../../lib/types";
 
 export type McpServerStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled" | "unknown";
-export type McpTransport = "stdio" | "sse" | "http" | "sdk" | "claudeai-proxy";
+export type McpTransport = import("../../../gen/RuntimeMcpTransport").RuntimeMcpTransport;
 export type McpControlAction = "status" | "reconnect" | "toggle";
 export type McpOutcomeStatus = "verified" | "pending" | "failed";
 

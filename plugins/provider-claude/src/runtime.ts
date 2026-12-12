@@ -213,8 +213,8 @@ function sanitizeMcpServerList(raw: unknown): JsonValue[] | null {
     out.push({
       name,
       status,
-      ...(rawTransport ? { transport: rawTransport } : {}),
-      ...(rawScope ? { scope: rawScope } : {}),
+      ...(rawTransport ? { transport: rawTransport === "claudeai-proxy" ? "provider-proxy" : rawTransport } : {}),
+      ...(rawScope ? { scope: rawScope === "claudeai" ? "provider" : rawScope } : {}),
       ...(serverInfo ? { serverInfo } : {}),
       ...(toolCount !== undefined ? { toolCount } : {}),
       ...(rawError ? { error: rawError } : {}),

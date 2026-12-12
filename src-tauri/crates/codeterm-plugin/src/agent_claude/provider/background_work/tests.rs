@@ -197,6 +197,7 @@ fn system_task_lifecycle_separates_shells_subagents_foreground_and_terminal_stat
     });
     assert!(parse(&fg_start).is_empty());
 
+    let task_path = format!("/tmp/{TASK_OUTPUT_ROOT}/proj/own/tasks/t-fg.output");
     let promoted = serde_json::json!({
         "type": "system",
         "subtype": "task_updated",
@@ -207,7 +208,7 @@ fn system_task_lifecycle_separates_shells_subagents_foreground_and_terminal_stat
         "patch": {
             "is_backgrounded": true,
             "command": "sleep 30",
-            "output_file": "/tmp/claude/proj/own/tasks/t-fg.output"
+            "output_file": task_path
         }
     });
     let promoted_obs = parse(&promoted);
@@ -218,7 +219,7 @@ fn system_task_lifecycle_separates_shells_subagents_foreground_and_terminal_stat
     assert_eq!(promoted_obs[0].tool_use_id.as_deref(), Some("tu-fg"));
     assert_eq!(
         promoted_obs[0].output_path.as_deref(),
-        Some("/tmp/claude/proj/own/tasks/t-fg.output")
+        Some(task_path.as_str())
     );
 
     let progress = serde_json::json!({

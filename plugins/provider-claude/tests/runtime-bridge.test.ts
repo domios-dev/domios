@@ -653,6 +653,14 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
             canToggle: true,
             config: { url: "https://must-be-stripped.invalid?token=secret" },
           },
+          {
+            name: "hosted",
+            status: "connected",
+            transport: "claudeai-proxy",
+            scope: "claudeai",
+            canReconnect: true,
+            canToggle: true,
+          },
         ],
       },
     },
@@ -663,8 +671,16 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(result.threadId, "sess-mcp-1");
   assert.equal(result.available, true);
   assert.equal(result.generation, 2);
-  assert.equal(result.servers.length, 1);
+  assert.equal(result.servers.length, 2);
   assert.equal("config" in result.servers[0], false);
+  assert.deepEqual(result.servers[1], {
+    name: "hosted",
+    status: "connected",
+    transport: "provider-proxy",
+    scope: "provider",
+    canReconnect: true,
+    canToggle: false,
+  });
 
   // Error replies never forward raw upstream error text.
   const errReply = runtimeResponse(

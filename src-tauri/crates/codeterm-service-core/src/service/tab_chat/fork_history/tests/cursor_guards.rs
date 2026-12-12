@@ -71,12 +71,12 @@ fn thread_history_scope_and_cursor_guards_reject_mismatched_identity_and_ambiguo
         installation_id: None,
     };
     let live = LiveForkScope {
-        provider: "claude".into(),
+        provider: "runtime-fixture".into(),
         account_id: "acct-1".into(),
         tab_account_id: Some("acct-1".into()),
         launch_profile: Some("work".into()),
         installation_id: Some("inst-1".into()),
-        store_provider: Some("claude".into()),
+        store_provider: Some("runtime-fixture".into()),
         store_profile: Some("work".into()),
     };
     let exact_request = ThreadHistoryBinding {

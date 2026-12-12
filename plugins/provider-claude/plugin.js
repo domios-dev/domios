@@ -3034,8 +3034,8 @@ function sanitizeMcpServerList(raw) {
     out.push({
       name,
       status,
-      ...rawTransport ? { transport: rawTransport } : {},
-      ...rawScope ? { scope: rawScope } : {},
+      ...rawTransport ? { transport: rawTransport === "claudeai-proxy" ? "provider-proxy" : rawTransport } : {},
+      ...rawScope ? { scope: rawScope === "claudeai" ? "provider" : rawScope } : {},
       ...serverInfo ? { serverInfo } : {},
       ...toolCount !== void 0 ? { toolCount } : {},
       ...rawError ? { error: rawError } : {},

@@ -164,7 +164,7 @@ impl AgentProvider for StoredRuntimeProvider {
     }
     fn session_file_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
         let base = codeterm_plugin::provider_account::current_store_environment()
-            .and_then(|env| env.get("CLAUDE_CONFIG_DIR").cloned().flatten())
+            .and_then(|env| env.get("FIXTURE_CONFIG_DIR").cloned().flatten())
             .filter(|dir| !dir.is_empty());
         Some(Path::new(base.as_deref().unwrap_or(cwd)).join(format!("{session}.stored.jsonl")))
     }
@@ -808,7 +808,7 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         provider: "runtime-stored-fixture".into(),
         profile: Some("work".into()),
         entries: vec![SessionStoreEntry {
-            variable: "CLAUDE_CONFIG_DIR".into(),
+            variable: "FIXTURE_CONFIG_DIR".into(),
             role: SessionStoreRootRole::Config,
             value: Some(store_a_dir.to_string_lossy().into_owned()),
             resolved_path: Some(store_a_dir.to_string_lossy().into_owned()),

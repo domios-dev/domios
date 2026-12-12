@@ -1029,7 +1029,7 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
         .required_cli_binary
         .as_deref()
         .expect("required_cli_binary");
-    assert_eq!(required_cli, "claude");
+    assert_eq!(required_cli, native.id());
     assert_eq!(
         native_runtime.infrastructure_processes,
         expected_runtime.infrastructure_processes

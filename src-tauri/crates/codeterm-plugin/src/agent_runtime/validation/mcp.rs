@@ -17,14 +17,14 @@ fn valid_server_name(value: &str) -> bool {
 fn valid_display_scope(scope: &str) -> bool {
     matches!(
         scope,
-        "project" | "user" | "local" | "dynamic" | "plugin" | "claudeai" | "managed"
+        "project" | "user" | "local" | "dynamic" | "plugin" | "provider" | "managed"
     )
 }
 
 fn reconnectable_scope(scope: Option<&str>) -> bool {
     matches!(
         scope,
-        Some("project" | "user" | "local" | "dynamic" | "plugin" | "claudeai")
+        Some("project" | "user" | "local" | "dynamic" | "plugin" | "provider")
     )
 }
 
@@ -39,7 +39,7 @@ fn actionable_transport(transport: Option<RuntimeMcpTransport>) -> bool {
             RuntimeMcpTransport::Stdio
                 | RuntimeMcpTransport::Sse
                 | RuntimeMcpTransport::Http
-                | RuntimeMcpTransport::ClaudeaiProxy
+                | RuntimeMcpTransport::ProviderProxy
         )
     )
 }

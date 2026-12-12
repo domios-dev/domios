@@ -18,7 +18,7 @@ pub enum RuntimeMcpTransport {
     Sse,
     Http,
     Sdk,
-    ClaudeaiProxy,
+    ProviderProxy,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

@@ -245,7 +245,7 @@ fn nonrepository_shared_placement_resolves_as_nonrepository_and_invalid_placemen
     }));
     let repo_facts = super::preflight_facts(&repo_task);
     let git_shared_recovery = placement_refusal_recovery(
-        Some(&json!({"placement": "shared", "agent": "codex"})),
+        Some(&json!({"placement": "shared", "agent": "fixture-agent"})),
         "pl_1",
         "task_repo",
         &mutating,
