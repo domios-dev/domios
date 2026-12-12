@@ -4,6 +4,7 @@ use serde_json::Value;
 
 mod context;
 mod login;
+mod mcp;
 mod restricted_cli;
 
 pub fn validate_runtime_size(value: &impl Serialize, limit: usize) -> Result<(), RuntimeFailure> {
@@ -625,24 +626,16 @@ fn validate_runtime_result(
                 && identifier(turn_id)
                 && thread_id != source
         }
+        (RuntimeOperation::Control { thread_id: Some(target), action, .. }, RuntimeResult::Goal { thread_id, .. }) => {
+            action == "goal" && target == thread_id
+        }
         (
-            RuntimeOperation::Control {
-                thread_id: Some(target),
-                action,
-                ..
-            },
-            RuntimeResult::Goal { thread_id, .. },
-        ) => action == "goal" && target == thread_id,
+            RuntimeOperation::Control { thread_id: Some(target), action, .. },
+            RuntimeResult::McpServers { thread_id, available, reason, servers, .. },
+        ) => mcp::validate_result(action, target, thread_id, *available, reason.as_deref(), servers)?,
         (
-            RuntimeOperation::BackgroundProcesses {
-                thread_id: target,
-                action: RuntimeBackgroundProcessAction::List { cursor },
-            },
-            RuntimeResult::BackgroundProcesses {
-                thread_id,
-                processes,
-                next_cursor,
-            },
+            RuntimeOperation::BackgroundProcesses { thread_id: target, action: RuntimeBackgroundProcessAction::List { cursor } },
+            RuntimeResult::BackgroundProcesses { thread_id, processes, next_cursor },
         ) => {
             validate_background_processes(processes)?;
             target == thread_id
@@ -651,26 +644,10 @@ fn validate_runtime_result(
                     .is_none_or(|next| identifier(next) && Some(next) != cursor.as_ref())
         }
         (
-            RuntimeOperation::BackgroundProcesses {
-                thread_id: target,
-                action:
-                    RuntimeBackgroundProcessAction::Terminate {
-                        process_id: target_process,
-                    },
-            },
-            RuntimeResult::BackgroundProcessTermination {
-                thread_id,
-                process_id,
-                ..
-            },
+            RuntimeOperation::BackgroundProcesses { thread_id: target, action: RuntimeBackgroundProcessAction::Terminate { process_id: target_process } },
+            RuntimeResult::BackgroundProcessTermination { thread_id, process_id, .. },
         ) => target == thread_id && target_process == process_id,
-        (
-            RuntimeOperation::BackgroundProcesses {
-                action: RuntimeBackgroundProcessAction::Clean,
-                ..
-            },
-            RuntimeResult::Done,
-        ) => true,
+        (RuntimeOperation::BackgroundProcesses { action: RuntimeBackgroundProcessAction::Clean, .. }, RuntimeResult::Done) => true,
         (RuntimeOperation::Initialize, RuntimeResult::Initialized { .. }) => true,
         (RuntimeOperation::OpenThread { .. }, RuntimeResult::ThreadLoaded { thread_id, .. }) => {
             ctx.thread_id.is_none() && identifier(thread_id)

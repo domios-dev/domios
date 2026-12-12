@@ -473,7 +473,8 @@
         "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
         "requiredCliBinary": "claude",
         "nativeLocalOwnerSubscription": true,
-        "nativePromptSuggestions": true
+        "nativePromptSuggestions": true,
+        "liveMcpControls": true
       },
       "inheritedEnvironmentExclusions": [
         "CLAUDECODE",
@@ -522,6 +523,9 @@
           "commands/list",
           "session/setModel",
           "session/setSettings",
+          "session/mcpStatus",
+          "session/mcpReconnect",
+          "session/mcpToggle",
           "session/compact",
           "session/close"
         ]

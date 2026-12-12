@@ -400,6 +400,129 @@ async function main() {
     globalThis.fetch = previousFetch;
   }
 
+  await act(async () => { win.happyDOM.setWindowSize({ width: 1280, height: 900 }); });
+  {
+    const mcpCalls: Array<{ tabId: string; request: Record<string, unknown> }> = [];
+    let failNextMcp = false;
+    let pendingSwitchResolve: ((value: unknown) => void) | null = null;
+    const binding = {
+      tabId: "claude-live",
+      threadId: "sess-live-1",
+      bindingNonce: "nonce-live",
+      epoch: 5,
+      accountId: "default",
+      generation: 3,
+    };
+    const mcpState = {
+      ...state,
+      tabs: {
+        ...state.tabs,
+        "claude-live": { agent_type: "claude-mcp" },
+        "claude-inactive": { agent_type: "claude-mcp" },
+        "claude-remote": { agent_type: "claude-mcp", remote_peer_id: "peer-1" },
+      },
+    } as unknown as ExtendedState;
+    const mcpStore = createMuxStateStore(() => mcpState);
+    setAgentDescriptors([
+      { id: "codex", agent_runtime: { goals: { actions: ["read"] } } },
+      { id: "claude" },
+      { id: "claude-mcp", agent_runtime: { sdkRuntime: { liveMcpControls: true } } },
+    ] as unknown as ProviderDescriptor[]);
+    let servers = [
+      { name: "alpha", status: "failed", scope: "project", transport: "http", toolCount: 2, error: "Connection dropped", canReconnect: true, canToggle: true },
+      { name: "beta", status: "connected", scope: "user", transport: "stdio", toolCount: 1, canReconnect: true, canToggle: true },
+    ];
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>): Promise<T> => {
+      if (command === "cron_list") return [] as T;
+      if (command === "agent_runtime_mcp") {
+        const tabId = String(args?.tabId ?? "");
+        const request = (args?.request ?? {}) as Record<string, unknown>;
+        mcpCalls.push({ tabId, request });
+        if (tabId === "claude-inactive") {
+          return { supported: true, available: false, reason: "No live Claude session handle is active yet.", servers: [] } as T;
+        }
+        if (failNextMcp) {
+          failNextMcp = false;
+          throw new Error("Refused https://secret.example/mcp?token=abc Bearer tok12345678");
+        }
+        if (request.action === "reconnect" && request.serverName === "alpha") {
+          servers = servers.map((s) => (s.name === "alpha" ? { ...s, status: "connected", error: undefined } : s));
+          return { supported: true, available: true, binding, servers } as T;
+        }
+        if (request.action === "toggle" && request.serverName === "alpha") {
+          servers = servers.map((s) => (s.name === "alpha" ? { ...s, status: request.enabled ? "connected" : "disabled", canReconnect: Boolean(request.enabled) } : s));
+          return { supported: true, available: true, binding, servers } as T;
+        }
+        if (request.action === "status" && mcpCalls.length >= 6) {
+          return await new Promise<T>((resolve) => { pendingSwitchResolve = resolve as (value: unknown) => void; });
+        }
+        return { supported: true, available: true, binding, servers } as T;
+      }
+      throw new Error(`unexpected invoke: ${command}`);
+    });
+
+    const renderMcp = (tabId: string) => root.render(
+      <MuxStateStoreContext.Provider value={mcpStore}>
+        <ComposerContextHeader
+          tabId={tabId}
+          workspaceId="workspace-a"
+          delayed={[]}
+          onEditDelayed={() => undefined}
+          onDeleteDelayed={() => undefined}
+          onScheduleDelayed={() => undefined}
+        />
+      </MuxStateStoreContext.Provider>,
+    );
+
+    // Remote peer tab and non-capable provider never expose the local MCP chip.
+    await act(async () => { renderMcp("claude-remote"); });
+    assert.equal(host.querySelector('[data-kind="mcp"]'), null, "remote tabs hide local MCP controls");
+
+    // Live capable tab opens MCP panel, inspects status, reconnects alpha (peer beta unchanged), toggles alpha, and reports sanitized refusal.
+    await act(async () => { renderMcp("claude-live"); });
+    const mcpChip = requireControl<HTMLButtonElement>('.ct-ctx-kind[data-kind="mcp"]');
+    await act(async () => { mcpChip.click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(requireControl('[data-testid="mcp-status-alpha"]').textContent, "Failed");
+    assert.equal(requireControl('[data-testid="mcp-status-beta"]').textContent, "Connected");
+
+    await act(async () => { requireControl<HTMLButtonElement>('button[aria-label="Reconnect alpha"]').click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(requireControl('[data-testid="mcp-status-alpha"]').textContent, "Connected");
+    assert.equal(requireControl('[data-testid="mcp-status-beta"]').textContent, "Connected");
+    assert.match(requireControl('[role="status"]').textContent ?? "", /Reconnected alpha: Connected/);
+    assert.deepEqual(mcpCalls[1], {
+      tabId: "claude-live",
+      request: { action: "reconnect", binding, serverName: "alpha" },
+    });
+
+    await act(async () => { requireControl<HTMLButtonElement>('button[aria-label="Disable alpha"]').click(); });
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(requireControl('[data-testid="mcp-status-alpha"]').textContent, "Disabled");
+    assert.equal(requireControl('[data-testid="mcp-status-beta"]').textContent, "Connected");
+    assert.equal(host.querySelector('button[aria-label="Reconnect alpha"]'), null);
+
+    failNextMcp = true;
+    await act(async () => { requireControl<HTMLButtonElement>('button[aria-label="Refresh MCP servers"]').click(); });
+    await act(async () => { await Promise.resolve(); });
+    const alertText = requireControl('[role="alert"]').textContent ?? "";
+    assert.ok(!alertText.includes("secret.example"), "raw URL must never leak into UI alerts");
+    assert.ok(!alertText.includes("tok12345678"), "bearer tokens must never leak into UI alerts");
+
+    // Inactive session reports unavailability cleanly with no mutation buttons and no spawn.
+    await act(async () => { renderMcp("claude-inactive"); });
+    await act(async () => { await Promise.resolve(); });
+    assert.match(requireControl('[data-testid="session-mcp-unavailable"]').textContent ?? "", /No live Claude session/);
+    assert.equal(host.querySelector('[data-testid="mcp-server-alpha"]'), null);
+
+    // Late reply from switched-away tab is ignored.
+    await act(async () => { renderMcp("claude-live"); });
+    await act(async () => { renderMcp("claude-inactive"); });
+    pendingSwitchResolve?.({ supported: true, available: true, binding, servers });
+    await act(async () => { await Promise.resolve(); });
+    assert.equal(host.querySelector('[data-testid="mcp-server-alpha"]'), null);
+  }
+
   await act(async () => { root.unmount(); });
   console.log("Composer context header wiring passed");
 }

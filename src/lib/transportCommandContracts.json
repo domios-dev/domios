@@ -1292,6 +1292,12 @@
         "/api/tabs/tab/agent/runtime/goal"
       ]
     ],
+    "agent_runtime_mcp": [
+      [
+        "POST",
+        "/api/tabs/tab/agent/runtime/mcp"
+      ]
+    ],
     "agent_runtime_thread_history": [
       [
         "POST",

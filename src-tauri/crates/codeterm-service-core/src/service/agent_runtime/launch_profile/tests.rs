@@ -380,6 +380,7 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         required_cli_binary: Some("fixture-cli".into()),
         native_local_owner_subscription: false,
         native_prompt_suggestions: false,
+        live_mcp_controls: false,
     };
 
     let verified = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(

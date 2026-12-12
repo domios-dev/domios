@@ -2,6 +2,7 @@ import type {
   ChatMsg,
   JsonValue,
   Operation,
+  OperationResult,
   RpcReply,
   RuntimeCommand,
   RuntimeContext,
@@ -83,6 +84,143 @@ export function normalizeCommands(raw: unknown): RuntimeCommand[] | undefined {
     out.push({ name, description, ...(argumentHint ? { argumentHint } : {}) });
   }
   return out;
+}
+
+const MCP_FORBIDDEN_KEYS = new Set([
+  "mcpServers",
+  "servers",
+  "config",
+  "command",
+  "args",
+  "env",
+  "url",
+  "headers",
+  "executable",
+  "executablePath",
+  "pathToClaudeCodeExecutable",
+  "transport",
+  "type",
+]);
+
+const MCP_ALLOWED_STATUSES = new Set([
+  "connected",
+  "failed",
+  "needs-auth",
+  "pending",
+  "disabled",
+  "unknown",
+]);
+
+const MCP_ALLOWED_TRANSPORTS = new Set([
+  "stdio",
+  "sse",
+  "http",
+  "sdk",
+  "claudeai-proxy",
+]);
+
+const MCP_SCOPE_RE = /^[A-Za-z0-9._-]{1,32}$/;
+const MCP_CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+
+function sanitizeMcpServerList(raw: unknown): JsonValue[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: JsonValue[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (out.length >= 64) break;
+    const obj = asObject(entry);
+    const name = asText(obj.name);
+    if (!name || name.length > 128 || MCP_CONTROL_CHARS_RE.test(name) || seen.has(name)) continue;
+    seen.add(name);
+    const rawStatus = asText(obj.status)?.toLowerCase() ?? "";
+    const status = MCP_ALLOWED_STATUSES.has(rawStatus) ? rawStatus : "unknown";
+    const rawTransport = asText(obj.transport)?.toLowerCase() ?? "";
+    const transport = MCP_ALLOWED_TRANSPORTS.has(rawTransport) ? rawTransport : undefined;
+    const rawScope = asText(obj.scope) ?? "";
+    const scope = MCP_SCOPE_RE.test(rawScope) ? rawScope : undefined;
+    const infoObj = asObject(obj.serverInfo);
+    const infoName = asText(infoObj.name)?.replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 128);
+    const infoVersion = asText(infoObj.version)?.replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 64);
+    const serverInfo = infoName ? { name: infoName, ...(infoVersion ? { version: infoVersion } : {}) } : undefined;
+    const toolCount = typeof obj.toolCount === "number" && Number.isSafeInteger(obj.toolCount) && obj.toolCount >= 0
+      ? Math.min(1024, obj.toolCount)
+      : undefined;
+    const rawError = asText(obj.error)?.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);
+    out.push({
+      name,
+      status,
+      ...(transport ? { transport } : {}),
+      ...(scope ? { scope } : {}),
+      ...(serverInfo ? { serverInfo } : {}),
+      ...(toolCount !== undefined ? { toolCount } : {}),
+      ...(rawError ? { error: rawError } : {}),
+      canReconnect: obj.canReconnect === true,
+      canToggle: obj.canToggle === true,
+    });
+  }
+  return out;
+}
+
+function planMcpControl(ctx: RuntimeContext, op: Extract<Operation, { kind: "control" }>): RuntimePlan {
+  const threadId = op.threadId ?? ctx.threadId;
+  if (!threadId) {
+    fail("binding_mismatch", "MCP control requires a bound Claude SDK session");
+  }
+  if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
+    fail("invalid_schema", "MCP control requires an object payload");
+  }
+  const next = asObject(op.value);
+  for (const key of Object.keys(next)) {
+    if (MCP_FORBIDDEN_KEYS.has(key)) {
+      fail("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+    }
+    if (!["action", "serverName", "enabled", "expectedGeneration"].includes(key)) {
+      fail("invalid_schema", `Unexpected MCP control field '${key}'`);
+    }
+  }
+  const action = asText(next.action);
+  const expectedGeneration = next.expectedGeneration;
+  if (expectedGeneration !== undefined && expectedGeneration !== null) {
+    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+      fail("invalid_schema", "MCP expectedGeneration must be a non-negative integer");
+    }
+  }
+  const genParam = typeof expectedGeneration === "number" ? { expectedGeneration } : {};
+  if (action === "status") {
+    if (next.serverName !== undefined || next.enabled !== undefined) {
+      fail("invalid_schema", "MCP status does not accept mutation fields");
+    }
+    return rpcRequest("session/mcpStatus", { threadId, ...genParam }, { stage: "session/mcp", action, threadId });
+  }
+  if (action === "reconnect" || action === "toggle") {
+    const rawName = next.serverName;
+    if (typeof rawName !== "string") {
+      fail("invalid_schema", "MCP control requires a serverName string");
+    }
+    const serverName = rawName.trim();
+    if (!serverName || serverName !== rawName || serverName.length > 128 || MCP_CONTROL_CHARS_RE.test(serverName)) {
+      fail("invalid_schema", "MCP serverName is malformed");
+    }
+    if (action === "reconnect") {
+      if (next.enabled !== undefined) {
+        fail("invalid_schema", "MCP reconnect does not accept enabled");
+      }
+      return rpcRequest(
+        "session/mcpReconnect",
+        { threadId, serverName, ...genParam },
+        { stage: "session/mcp", action, threadId, serverName },
+      );
+    }
+    if (typeof next.enabled !== "boolean") {
+      fail("invalid_schema", "MCP toggle requires a boolean enabled flag");
+    }
+    return rpcRequest(
+      "session/mcpToggle",
+      { threadId, serverName, enabled: next.enabled, ...genParam },
+      { stage: "session/mcp", action, threadId, serverName, enabled: next.enabled },
+    );
+  }
+  fail("invalid_schema", "Unsupported MCP control action");
 }
 
 function ownsOrDescends(ctx: RuntimeContext, threadId: string): boolean {
@@ -233,8 +371,16 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
           { stage: "session/setModel", model: op.value.trim() },
         );
       }
+      if (op.action === "mcp") {
+        return planMcpControl(ctx, op);
+      }
       if (op.action === "settings") {
         const next = asObject(op.value);
+        for (const key of Object.keys(next)) {
+          if (MCP_FORBIDDEN_KEYS.has(key)) {
+            fail("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+          }
+        }
         const payload: Record<string, unknown> = { threadId: op.threadId ?? ctx.threadId };
         if (next.model !== undefined) {
           if (typeof next.model !== "string" || !next.model.trim()) {
@@ -419,6 +565,35 @@ export function runtimeResponse(
           ...(threadId && Object.keys(confirmed).length > 0
             ? { events: [{ kind: "controlsConfirmed", threadId, settings: confirmed }] }
             : {}),
+        };
+      }
+      if (state.stage === "session/mcp") {
+        const expectedThreadId = asText(state.threadId) ?? op.threadId ?? ctx.threadId;
+        const responseThreadId = asText(value.threadId);
+        if (!expectedThreadId || responseThreadId !== expectedThreadId) {
+          return refused("Claude SDK MCP status thread mismatch", "binding_mismatch");
+        }
+        if (typeof value.available !== "boolean") {
+          return refused("Claude SDK MCP status availability unverified", "invalid_schema");
+        }
+        if (typeof value.generation !== "number" || !Number.isSafeInteger(value.generation) || value.generation < 0) {
+          return refused("Claude SDK MCP status generation unverified", "invalid_schema");
+        }
+        const servers = sanitizeMcpServerList(value.servers);
+        if (!servers || (!value.available && servers.length > 0)) {
+          return refused("Claude SDK MCP server inventory payload unverified", "invalid_schema");
+        }
+        const reason = asText(value.reason)?.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 256);
+        return {
+          kind: "complete",
+          result: {
+            kind: "mcpServers",
+            threadId: expectedThreadId,
+            available: value.available,
+            ...(reason ? { reason } : {}),
+            servers,
+            generation: value.generation,
+          } as unknown as OperationResult,
         };
       }
       if (state.stage === "commands") {
