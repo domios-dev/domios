@@ -15,6 +15,7 @@ fn create_params(
         requester_tab_id: requester_tab_id.map(str::to_owned),
         ttl_secs: Some(120),
         plugin_input: None,
+        browser_action: None,
     }
 }
 
@@ -95,6 +96,7 @@ fn parses_closed_consumers_and_refuses_unknown_reserved_or_malformed_ids() {
     let incomplete_remote = SecureInputConsumer::ProviderLogin {
         tab_id: "tab-1".into(),
         provider_id: None,
+        account: None,
         login_id: Some("login-1".into()),
         session_id: None,
         nonce: Some("nonce-1".into()),
@@ -743,4 +745,88 @@ async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend
             .expect("read rotated host slot"),
         Some("555555555:rotated-token".to_string())
     );
+}
+
+#[test]
+fn official_provider_login_url_validation_rejects_spoofed_http_userinfo_and_smuggling() {
+    let pattern = r"(https://(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)/oauth/authorize\?[^\s\x1b\x07]+)[\s\x1b\x07]";
+    let (url, host) = validate_official_provider_login_url(
+        "https://claude.ai/oauth/authorize?client_id=abc&state=xyz",
+        pattern,
+    )
+    .expect("official claude.ai oauth url");
+    assert_eq!(host, "claude.ai");
+    assert!(url.starts_with("https://claude.ai/oauth/authorize?"));
+
+    for bad in [
+        "http://claude.ai/oauth/authorize?state=xyz",
+        "https://evil.example/oauth/authorize?next=https://claude.ai/oauth/authorize?a=1",
+        "https://claude.ai.evil.example/oauth/authorize?state=xyz",
+        "https://user:pass@claude.ai/oauth/authorize?state=xyz",
+        "https://claude.ai/oauth/authorize?state=xyz extra",
+        "javascript:alert(1)",
+        "",
+    ] {
+        assert!(
+            validate_official_provider_login_url(bad, pattern).is_err(),
+            "expected spoofed/invalid URL '{bad}' to be rejected"
+        );
+    }
+}
+
+#[test]
+fn requester_redaction_strips_owner_browser_action_and_scrubs_urls_and_settle_clears_link() {
+    let registry = SecureInputRegistry::new();
+    let mut params = create_params(
+        "inst-local",
+        SecureInputConsumer::ProviderLogin {
+            tab_id: "tab-1".into(),
+            provider_id: Some("claude".into()),
+            account: Some("work".into()),
+            login_id: Some("login-1".into()),
+            session_id: Some("sess-1".into()),
+            nonce: Some("nonce-1".into()),
+            epoch: Some(7),
+            method_id: None,
+        },
+        Some("tab-agent"),
+    );
+    params.is_remote = false;
+    params.kind = SecureInputKind::Code;
+    params.browser_action = Some(SecureInputBrowserAction {
+        url: "https://claude.ai/oauth/authorize?state=secret-state".into(),
+        destination_host: "claude.ai".into(),
+        account_label: Some("owner@example.test".into()),
+        billing_mode: Some("subscription".into()),
+        cli_auth_state: Some("signed_out".into()),
+        sdk_auth_state: Some("missing".into()),
+        entitlement_state: Some("blocked_unverified".into()),
+        next_action: Some("Open official sign-in page".into()),
+        recovery_action: None,
+        callback_supported: Some(true),
+    });
+
+    let created = registry.create(params, 1_000).expect("created");
+    assert!(created.browser_action.is_some());
+    let agent_view = created.redacted_for_requester();
+    assert!(agent_view.browser_action.is_none());
+    assert!(!serde_json::to_string(&agent_view)
+        .unwrap()
+        .contains("secret-state"));
+
+    let settled = registry
+        .settle_submission_with_code(
+            &created.request_id,
+            SecureInputStatus::Delivered,
+            Some("Callback https://claude.ai/oauth/callback?code=leak-me finished".into()),
+            None,
+        )
+        .expect("settled");
+    assert!(settled.browser_action.is_none());
+    let settled_agent = settled.redacted_for_requester();
+    assert!(!settled_agent
+        .reason_detail
+        .as_deref()
+        .unwrap_or("")
+        .contains("leak-me"));
 }

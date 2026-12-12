@@ -168,6 +168,7 @@ fn acp_like_entries() -> Vec<RuntimeStoreEnvironmentEntry> {
 
 fn capability_with(entries: Vec<RuntimeStoreEnvironmentEntry>) -> AgentRuntimeCapability {
     AgentRuntimeCapability {
+        sdk_runtime: None,
         http_sse: None,
         local_image_paths: false,
         host_mcp: None,

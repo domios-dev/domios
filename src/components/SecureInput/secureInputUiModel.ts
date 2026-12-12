@@ -101,3 +101,23 @@ export function shouldShowPlainChatCodeHint(
 ): boolean {
   return pending !== null && pending.status === "pending" && pending.kind === "code";
 }
+
+export function isVerifiedOfficialHttpsUrl(
+  rawUrl: string | null | undefined,
+  expectedHost?: string | null,
+): boolean {
+  if (!rawUrl || rawUrl.length > 4096) return false;
+  if (/[\s\x00-\x1f\x7f]/.test(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (!parsed.hostname) return false;
+    if (expectedHost && parsed.hostname.toLowerCase() !== expectedHost.toLowerCase()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

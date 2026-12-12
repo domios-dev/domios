@@ -137,6 +137,8 @@ pub struct LoginBinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     pub nonce: String,
     pub epoch: u64,
@@ -183,6 +185,7 @@ pub(crate) fn build_login_binding(
     svc: &ServiceContext,
     tab_id: &str,
     provider_id: &str,
+    account: Option<&str>,
     session_id: Option<&str>,
     nonce: &str,
     epoch: u64,
@@ -191,6 +194,7 @@ pub(crate) fn build_login_binding(
         installation_id: local_installation_id(svc),
         tab_id: Some(tab_id.to_owned()),
         provider_id: Some(provider_id.to_owned()),
+        account: account.filter(|s| !s.is_empty()).map(str::to_owned),
         session_id: session_id.filter(|s| !s.is_empty()).map(str::to_owned),
         nonce: nonce.to_owned(),
         epoch,
@@ -203,6 +207,7 @@ pub(crate) fn session_login_binding(
     session: &Session,
 ) -> LoginBinding {
     let context = session.context.lock();
+    let account = session.account.lock().clone();
     let tab_session_id = svc
         .mux
         .read()
@@ -213,10 +218,39 @@ pub(crate) fn session_login_binding(
         svc,
         tab_id,
         &session.provider,
+        Some(account.as_str()),
         session_id,
         &context.binding_nonce,
         context.epoch,
     )
+}
+
+pub use cli::PendingCliBrowserAction;
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_browser_action(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<PendingCliBrowserAction> {
+    cli::pending_browser_action(svc, tab_id, provider_id, account, login_id, nonce, epoch)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_official_url(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<String> {
+    cli::pending_official_url(svc, tab_id, provider_id, account, login_id, nonce, epoch)
 }
 
 pub(super) fn validate_binding_fields(
@@ -242,6 +276,11 @@ pub(super) fn validate_binding_fields(
     if let Some(provided_provider) = provided.provider_id.as_deref() {
         if expected.provider_id.as_deref() != Some(provided_provider) {
             return Err("Sign-in belongs to a different provider".into());
+        }
+    }
+    if let Some(provided_account) = provided.account.as_deref() {
+        if expected.account.as_deref() != Some(provided_account) {
+            return Err("Sign-in belongs to a different account".into());
         }
     }
     if require_exact_context {
@@ -848,6 +887,88 @@ pub(super) fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[derive(Default)]
+struct ProviderLoginChangeHook(parking_lot::Mutex<Option<Weak<dyn Fn() + Send + Sync>>>);
+
+/// Registers a non-owning (`Weak`) metadata-free notification callback fired whenever local CLI
+/// login state changes (URL observed, cancelled, finished, or expired) so paired Full-access owner
+/// peers can refresh or clear pending remote sign-in browser actions without retaining `ServiceContext`.
+pub fn register_provider_login_change_hook(
+    svc: &ServiceContext,
+    hook: Weak<dyn Fn() + Send + Sync>,
+) {
+    let slot = svc.ext_or_init::<ProviderLoginChangeHook>(ProviderLoginChangeHook::default);
+    *slot.0.lock() = Some(hook);
+}
+
+pub(super) fn notify_provider_login_browser_action_changed(svc: &ServiceContext, tab: &str) {
+    let now = crate::service::secure_input::now_ms();
+    let pending = svc
+        .secure_input()
+        .pending_provider_login_requests(None, Some(tab), now);
+    let mut any_changed = false;
+    for req in pending {
+        let crate::service::secure_input::SecureInputConsumer::ProviderLogin {
+            tab_id,
+            provider_id,
+            account,
+            login_id,
+            nonce,
+            epoch,
+            ..
+        } = &req.consumer
+        else {
+            continue;
+        };
+        let next_action = pending_cli_browser_action(
+            svc,
+            tab_id,
+            provider_id.as_deref(),
+            account.as_deref(),
+            login_id.as_deref(),
+            nonce.as_deref(),
+            *epoch,
+        )
+        .and_then(|local| {
+            let provider = svc.agent_registry.provider_arc(&local.provider_id)?;
+            let cli_login = provider.cli_login()?;
+            let (url, destination_host) =
+                crate::service::secure_input::validate_official_provider_login_url(
+                    &local.url,
+                    &cli_login.url_pattern,
+                )
+                .ok()?;
+            Some(crate::service::secure_input::SecureInputBrowserAction {
+                url,
+                destination_host,
+                account_label: local.account_label,
+                billing_mode: local.billing_mode,
+                cli_auth_state: local.cli_auth_state,
+                sdk_auth_state: local.sdk_auth_state,
+                entitlement_state: local.entitlement_state,
+                next_action: None,
+                recovery_action: None,
+                callback_supported: local.callback_supported.or(Some(cli_login.code_input)),
+            })
+        });
+        if let Some((_, changed)) =
+            svc.secure_input()
+                .update_browser_action(&req.request_id, next_action, now)
+        {
+            any_changed |= changed;
+        }
+    }
+    if any_changed {
+        crate::service::secure_input::emit_requests_changed(svc);
+    }
+    if let Some(slot) = svc.try_ext::<ProviderLoginChangeHook>() {
+        let upgraded = slot.0.lock().as_ref().and_then(Weak::upgrade);
+        if let Some(hook) = upgraded {
+            hook();
+        }
+    }
 }
 
 pub(super) fn project(login: Option<&RuntimeLoginState>, now: u64) -> Option<RuntimeLoginState> {

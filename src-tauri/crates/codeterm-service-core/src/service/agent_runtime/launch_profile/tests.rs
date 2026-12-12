@@ -205,3 +205,29 @@ fn missing_runtime_binary_reports_provider_not_installed_with_install_hint() {
         "{reason}"
     );
 }
+
+#[test]
+fn verify_min_runtime_version_accepts_supported_and_rejects_old_or_malformed() {
+    assert_eq!(
+        verify_min_runtime_version("v22.14.0\n", "18.14.0").unwrap(),
+        "22.14.0"
+    );
+    assert_eq!(
+        verify_min_runtime_version("v18.14.0", "18.14.0").unwrap(),
+        "18.14.0"
+    );
+    assert!(verify_min_runtime_version("v18.13.9", "18.14.0").is_err());
+    assert!(verify_min_runtime_version("unrecognized", "18.14.0").is_err());
+    assert!(verify_min_runtime_version("v22.0.0", "invalid").is_err());
+}
+
+#[test]
+fn billing_method_normalization_maps_approved_modes_and_rejects_unknown() {
+    use crate::service::provider_accounts::normalize_billing_method;
+    assert_eq!(normalize_billing_method("claudeai"), Some("subscription"));
+    assert_eq!(normalize_billing_method("subscription"), Some("subscription"));
+    assert_eq!(normalize_billing_method("console"), Some("api"));
+    assert_eq!(normalize_billing_method("api_key"), Some("api"));
+    assert_eq!(normalize_billing_method("sso"), Some("sso"));
+    assert_eq!(normalize_billing_method("unknown"), None);
+}

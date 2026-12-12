@@ -783,3 +783,369 @@ async fn plugin_input_routes_enforce_eligibility_deliver_once_and_never_leak_sec
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(!reveal_body.contains(opaque_key));
 }
+
+#[tokio::test]
+async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_action_from_agent_views()
+{
+    let (mut mux, tab) = MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = test_app(state.clone());
+
+    // 1. Agent tab cannot inject any browserUrl redirect.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        &agent_token,
+        Some(serde_json::json!({
+            "target": format!("provider-login:{tab}"),
+            "providerId": "claude",
+            "account": "default",
+            "loginId": "login-1",
+            "nonce": "nonce-1",
+            "epoch": 1,
+            "kind": "code",
+            "reason": "Complete Claude sign-in",
+            "browserUrl": "https://claude.ai/oauth/authorize?client_id=x&state=agent-injected",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "agent url should fail: {body}");
+
+    // 2. Even local owner cannot attach a spoofed/non-official HTTPS destination.
+    let (status, body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        "owner-token",
+        Some(serde_json::json!({
+            "target": format!("provider-login:{tab}"),
+            "providerId": "claude",
+            "account": "default",
+            "loginId": "login-1",
+            "nonce": "nonce-1",
+            "epoch": 1,
+            "kind": "code",
+            "reason": "Complete Claude sign-in",
+            "browserUrl": "https://evil.example/oauth/authorize?client_id=x&state=spoof",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "spoofed url should fail: {body}");
+
+    // 3. Verified official HTTPS destination succeeds for local owner.
+    let official_url = "https://claude.ai/oauth/authorize?client_id=x&state=owner-only-secret-state";
+    let (status, created_body) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/requests",
+        "owner-token",
+        Some(serde_json::json!({
+            "target": format!("provider-login:{tab}"),
+            "providerId": "claude",
+            "account": "work",
+            "loginId": "login-1",
+            "nonce": "nonce-1",
+            "epoch": 1,
+            "kind": "code",
+            "reason": "Complete Claude sign-in",
+            "browserUrl": official_url,
+            "accountLabel": "owner@example.test",
+            "billingMode": "subscription",
+            "cliAuthState": "signed_out",
+            "sdkAuthState": "missing",
+            "entitlementState": "blocked_unverified",
+            "nextAction": "Open official Claude sign-in page",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "owner official url failed: {created_body}");
+    let created: serde_json::Value = serde_json::from_str(&created_body).unwrap();
+    assert_eq!(created["browserAction"]["destinationHost"], "claude.ai");
+    assert_eq!(created["browserAction"]["url"], official_url);
+    assert_eq!(created["browserAction"]["accountLabel"], "owner@example.test");
+    assert_eq!(created["browserAction"]["billingMode"], "subscription");
+    assert_eq!(created["consumer"]["account"], "work");
+
+    // 4. Request created by an agent tab with host-owned browser action stays redacted on GET.
+    let agent_view = state
+        .svc
+        .secure_input()
+        .create(
+            SecureInputCreateParams {
+                target_installation_id: state.mesh.lock().status().instance_id,
+                target_machine_name: "local".into(),
+                is_remote: false,
+                consumer: SecureInputConsumer::ProviderLogin {
+                    tab_id: tab.clone(),
+                    provider_id: Some("claude".into()),
+                    account: Some("work".into()),
+                    login_id: Some("login-2".into()),
+                    session_id: None,
+                    nonce: Some("nonce-2".into()),
+                    epoch: Some(2),
+                    method_id: None,
+                },
+                kind: SecureInputKind::Code,
+                reason: "Agent-triggered sign-in".into(),
+                requester_tab_id: Some(tab.clone()),
+                ttl_secs: Some(120),
+                plugin_input: None,
+                browser_action: Some(SecureInputBrowserAction {
+                    url: official_url.into(),
+                    destination_host: "claude.ai".into(),
+                    account_label: Some("owner@example.test".into()),
+                    billing_mode: Some("subscription".into()),
+                    cli_auth_state: Some("signed_out".into()),
+                    sdk_auth_state: Some("missing".into()),
+                    entitlement_state: Some("blocked_unverified".into()),
+                    next_action: Some("Open sign-in".into()),
+                    recovery_action: None,
+                    callback_supported: Some(true),
+                }),
+            },
+            secure_input::now_ms(),
+        )
+        .unwrap();
+
+    let (status, agent_get) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{}", agent_view.request_id),
+        &agent_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        !agent_get.contains("owner-only-secret-state") && !agent_get.contains("browserAction"),
+        "agent GET must be status-only without browser link: {agent_get}"
+    );
+
+    let (status, owner_get) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{}", agent_view.request_id),
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(owner_get.contains("owner-only-secret-state"));
+}
+
+#[tokio::test]
+async fn remote_browser_action_endpoint_enforces_owner_authority_installation_id_and_exact_scope() {
+    let (mut mux, tab) = MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let own_id = state.mesh.lock().status().instance_id;
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = test_app(state.clone());
+
+    let scope = serde_json::json!({
+        "targetInstallationId": own_id,
+        "tabId": tab,
+        "providerId": "claude",
+        "account": "work",
+        "loginId": "login-9",
+        "nonce": "nonce-9",
+        "epoch": 4,
+    });
+
+    // 1. Agent tab caller is forbidden from fetching owner browser actions.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/browser-action",
+        &agent_token,
+        Some(scope.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 2. Wrong installation id is rejected with 409 CONFLICT.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/browser-action",
+        "owner-token",
+        Some(serde_json::json!({
+            "targetInstallationId": "inst-foreign-peer",
+            "tabId": tab,
+            "providerId": "claude",
+            "account": "work",
+            "loginId": "login-9",
+            "nonce": "nonce-9",
+            "epoch": 4,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // 3. Exact installation id with no matching pending CLI login returns 404 NOT_FOUND.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/browser-action",
+        "owner-token",
+        Some(scope),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 4. Downgraded ReadOnly peer is rejected before any remote browser-action lookup.
+    state.mesh.lock().paired_peers.insert(
+        "peer-ro-browser".into(),
+        paired_peer("peer-ro-browser", "readonly-remote", AccessLevel::ReadOnly),
+    );
+    let err = crate::mesh_routes::relay::fetch_owner_remote_browser_action(
+        &state,
+        "peer-ro-browser",
+        serde_json::json!({}),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enforce_owner_authority() {
+    let (mut mux, tab) = MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    state.mesh.lock().paired_peers.insert(
+        "peer-full-late".into(),
+        paired_peer("peer-full-late", "remote-work", AccessLevel::Full),
+    );
+    let app = test_app(state.clone());
+
+    // 1. Remote request created before URL appears starts with browserAction=None.
+    let pending = state
+        .svc
+        .secure_input()
+        .create(
+            SecureInputCreateParams {
+                target_installation_id: "peer-full-late".into(),
+                target_machine_name: "remote-work".into(),
+                is_remote: true,
+                consumer: SecureInputConsumer::ProviderLogin {
+                    tab_id: "remote-tab-1".into(),
+                    provider_id: Some("claude".into()),
+                    account: Some("default".into()),
+                    login_id: Some("login-late-1".into()),
+                    session_id: None,
+                    nonce: Some("nonce-late-1".into()),
+                    epoch: Some(1),
+                    method_id: None,
+                },
+                kind: SecureInputKind::Code,
+                reason: "Late URL remote sign-in".into(),
+                requester_tab_id: Some(tab.clone()),
+                ttl_secs: Some(120),
+                plugin_input: None,
+                browser_action: None,
+            },
+            secure_input::now_ms(),
+        )
+        .unwrap();
+    let req_id = pending.request_id.clone();
+
+    // 2. Agent tab is forbidden from invoking owner browser-action refresh or peer notify-changed.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/requests/{req_id}/browser-action/refresh"),
+        &agent_token,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/notify-changed",
+        &agent_token,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 3. Updating browserAction in place preserves requestId and exposes action only while Pending.
+    let official_action = SecureInputBrowserAction {
+        url: "https://claude.ai/oauth/authorize?state=late-arrived".into(),
+        destination_host: "claude.ai".into(),
+        account_label: Some("owner@example.test".into()),
+        billing_mode: Some("subscription".into()),
+        cli_auth_state: Some("signed_out".into()),
+        sdk_auth_state: Some("missing".into()),
+        entitlement_state: Some("blocked_unverified".into()),
+        next_action: None,
+        recovery_action: None,
+        callback_supported: Some(true),
+    };
+    let (updated, changed) = state
+        .svc
+        .secure_input()
+        .update_browser_action(&req_id, Some(official_action), secure_input::now_ms())
+        .unwrap();
+    assert!(changed);
+    assert_eq!(updated.request_id, req_id);
+    assert_eq!(
+        updated.browser_action.as_ref().map(|a| a.destination_host.as_str()),
+        Some("claude.ai")
+    );
+
+    // 4. Downgrading the paired peer to ReadOnly immediately clears stale browserAction on owner list.
+    state
+        .mesh
+        .lock()
+        .paired_peers
+        .get_mut("peer-full-late")
+        .unwrap()
+        .access_level = AccessLevel::ReadOnly;
+    let (status, list_body) = json_request(
+        &app,
+        "GET",
+        "/api/secure-input/requests",
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let listed: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    let card = listed["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["requestId"] == req_id)
+        .unwrap();
+    assert!(
+        card.get("browserAction").is_none() || card["browserAction"].is_null(),
+        "stale browserAction must clear when peer loses Full access: {card}"
+    );
+}

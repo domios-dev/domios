@@ -4,7 +4,7 @@ import { SecureInputRequestCard } from "./SecureInputRequestCard";
 import { selectGlobalFloatingSecureInputRequests } from "./secureInputUiModel";
 
 export function SecureInputRequestHost() {
-  const { requests, dismissedIds, submit, refuse, dismiss } =
+  const { requests, dismissedIds, submit, refuse, refreshBrowserAction, dismiss } =
     useSecureInputContext();
   const dockedTabIds = useSecureInputDockedTabIds();
 
@@ -31,6 +31,7 @@ export function SecureInputRequestHost() {
           request={req}
           onSubmit={submit}
           onRefuse={refuse}
+          onRefreshBrowserAction={refreshBrowserAction}
           onDismiss={dismiss}
         />
       ))}

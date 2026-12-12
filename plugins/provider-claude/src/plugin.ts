@@ -26,6 +26,7 @@ import { manifest } from "./shared";
 
 import { parseContextUsage, statuslineLaunchArgs } from "./context";
 import { accountIdentity, authStatusProbe, parseAuthStatus, parseSessionObservations } from "./signals";
+import { runtimePlan, runtimeReduce, runtimeResponse, runtimeStoredHistoryAvailable } from "./runtime";
 import { parseBackgroundToolCalls, parseBackgroundWork } from "./backgroundWork";
 import { detectClaudeLaunchSession } from "./launchSession";
 import { fetchClaudeUsage, parseFetchedClaudeUsage, usageBlockIsComplete, usageNormalize, usageParseBlock } from "./usage";
@@ -787,6 +788,10 @@ const plugin = {
   *detectLaunchSession(evidence: LaunchSessionEvidence): HostIoSteps<LaunchSessionDetection | null> {
     return (yield* detectClaudeLaunchSession(evidence));
   },
+  runtimePlan,
+  runtimeResponse,
+  runtimeReduce,
+  runtimeStoredHistoryAvailable,
 } satisfies IoExports<PluginModule>;
 
 function exactSourceIdentity(value: unknown): string | undefined {

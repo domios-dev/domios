@@ -66,10 +66,23 @@ impl ClaudeProvider {
 }
 
 impl AgentProvider for ClaudeProvider {
+    fn agent_runtime(&self) -> Option<crate::agent_runtime::AgentRuntimeCapability> {
+        serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
+            .ok()?
+            .capabilities
+            .agent_runtime
+    }
+
     fn account_capability(&self) -> Option<crate::provider_account::storage::AccountCapability> {
         serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
             .ok()?
             .accounts
+    }
+
+    fn first_run_onboarding(&self) -> Option<crate::provider::FirstRunOnboardingCapability> {
+        serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
+            .ok()?
+            .first_run_onboarding
     }
 
     fn general_agent_offer_when_absent(&self) -> bool {

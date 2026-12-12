@@ -415,8 +415,10 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             ...(a.cancel === true ? { cancel: true } : {}),
             ...(a.restartResume === true ? { restart_resume: true } : {}),
         }),
+        prepare_general_agent_first_run: (a: Args) => clientFor(a).json("GET", `/api/agents/general/first-run-context/${enc(s(a, "providerId", "provider_id"))}`),
         complete_general_agent_first_run: (a: Args) => clientFor(a).json("POST", "/api/agents/general/complete-first-run", {
             provider_id: s(a, "providerId", "provider_id"),
+            ...(a.consent ? { consent: a.consent } : {}),
         }),
         mux_link_pty: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/link-pty`, {
             pty_id: a.ptyId,

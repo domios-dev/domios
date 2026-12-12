@@ -28,6 +28,8 @@ pub(crate) mod spawn_ownership;
 pub(crate) mod spawn_rejection;
 mod spawn_request;
 mod worker_transfer;
+#[cfg(test)]
+mod first_run_guard_tests;
 
 pub(super) use pair_headers::create_orchestration_pair;
 use spawn_ownership::ownership_for_spawning_peer;
@@ -1005,19 +1007,60 @@ pub async fn restart_general_agent_tab(
 #[derive(serde::Deserialize)]
 pub struct CompleteFirstRunBody {
     pub provider_id: String,
+    #[serde(default)]
+    pub consent: Option<codeterm_service_core::service::general_agent::FirstRunConsentDecision>,
+}
+
+fn require_local_owner_first_run(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, String)> {
+    match crate::auth::authenticated_request(state, headers)? {
+        (crate::auth::CallerIdentity::Local, crate::auth::AuthenticatedOrigin::Owner) => Ok(()),
+        _ => Err((
+            StatusCode::FORBIDDEN,
+            "Only the local human owner may prepare or complete General agent first-run setup"
+                .to_owned(),
+        )),
+    }
+}
+
+pub async fn prepare_general_agent_first_run(
+    AxumState(state): AxumState<AppState>,
+    headers: HeaderMap,
+    Path(provider_id): Path<String>,
+) -> Result<
+    Json<codeterm_service_core::service::general_agent::FirstRunConsentContext>,
+    (StatusCode, String),
+> {
+    require_local_owner_first_run(&state, &headers)?;
+    let context = tokio::task::spawn_blocking(move || {
+        codeterm_service_core::service::general_agent::prepare_first_run_consent(
+            &state.svc,
+            &state.config,
+            &provider_id,
+        )
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    Ok(Json(context))
 }
 
 /// Web-mirror twin of `complete_general_agent_first_run`.
 pub async fn complete_general_agent_first_run(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Json(body): Json<CompleteFirstRunBody>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    require_local_owner_first_run(&state, &headers)?;
     tokio::task::spawn_blocking(move || {
-        codeterm_service_core::service::general_agent::complete_first_run_core(
+        codeterm_service_core::service::general_agent::complete_first_run_with_consent(
             &state.svc,
             &state.config,
             &body.provider_id,
+            Some(state.api_port),
+            body.consent.as_ref(),
         )
     })
     .await

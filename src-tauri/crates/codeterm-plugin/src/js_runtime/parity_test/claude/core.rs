@@ -995,3 +995,24 @@ fn skill_mirror_dir_native_js_parity() {
     assert!(expected.is_some());
     assert_eq!(js.skill_mirror_dir(), expected);
 }
+
+#[test]
+fn agent_runtime_and_cli_login_capability_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let native_runtime = native.agent_runtime().expect("native agent_runtime");
+    let js_runtime = js.agent_runtime().expect("js agent_runtime");
+    assert_eq!(native_runtime, js_runtime);
+    let sdk = native_runtime.sdk_runtime.expect("pinned sdk_runtime");
+    assert_eq!(sdk.sdk_package, "@anthropic-ai/claude-agent-sdk");
+    assert_eq!(sdk.sdk_version, "0.3.321");
+    assert_eq!(sdk.min_host_runtime_version, "18.14.0");
+    assert_eq!(sdk.bundle_script, "sdk-host/index.mjs");
+    assert_eq!(native.cli_login(), js.cli_login());
+    assert_eq!(
+        native.cli_login().and_then(|c| c.logout_args),
+        Some(vec!["auth".into(), "logout".into()])
+    );
+}

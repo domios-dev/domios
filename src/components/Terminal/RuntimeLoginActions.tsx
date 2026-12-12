@@ -15,6 +15,17 @@ function runtimeSignedIn(state: AgentRuntimeState): boolean {
   return state.auth === "signedIn" || (state.auth !== "signedOut" && state.authentication?.state === "authenticated");
 }
 
+function runtimeAuthBlockedAfterSignIn(state: AgentRuntimeState): boolean {
+  const authority = state.authAuthority;
+  return Boolean(
+    authority
+    && authority.skipLogin
+    && (authority.billingConfirmationRequired
+      || authority.sdkAuth === "missing"
+      || authority.entitlement === "blocked_unverified"),
+  );
+}
+
 /**
  * Whether a tab must sign in before it can start: the agent said so (needs_auth), a sign-in is under way, the harness
  * reports it is signed out with a way to sign in, or credentials are missing. An agent that has not reported its state
@@ -47,6 +58,9 @@ interface RuntimeLoginActionsProps {
 }
 
 export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
+  if (runtimeAuthBlockedAfterSignIn(props.state)) {
+    return <RuntimeAuthenticatedAuthorityCard {...props} />;
+  }
   if (runtimeSignedIn(props.state)) return null;
   const remote = props.tabId.startsWith("mesh:");
   // Detached remote cards merge live loginBinding/epoch replies in place; keep those out of the key so codeState survives.
@@ -54,6 +68,72 @@ export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
     ? JSON.stringify([props.tabId, props.providerId])
     : JSON.stringify([props.tabId, props.providerId, props.state.loginBinding?.nonce, props.state.epoch]);
   return <RuntimeLoginContext key={contextKey} {...props} />;
+}
+
+function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, onLoginReply }: RuntimeLoginActionsProps) {
+  const authority = state.authAuthority!;
+  const provider = state.loginProviderName ?? state.agentName ?? "Provider";
+  const { busy, error, operate } = useRuntimeLogin(tabId, providerId, state, onLoginReply);
+  const confirmChoices = authority.billingConfirmationRequired
+    ? (state.loginChoices?.length
+        ? state.loginChoices
+        : [
+            { id: "subscription", label: "Subscription" },
+            { id: "console", label: "Console / API" },
+            { id: "sso", label: "SSO" },
+          ])
+    : [];
+  return (
+    <section
+      role="status"
+      aria-label={`${provider} authorization status`}
+      className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3 text-[12px] text-[var(--ct-muted-fg)]"
+    >
+      <div className="font-semibold text-[var(--ct-fg)]">
+        {provider} CLI is already signed in — redundant sign-in skipped
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        {authority.targetInstallationId && <span>Target: {authority.targetInstallationId}</span>}
+        {authority.accountLabel && <span>Account: {authority.accountLabel}</span>}
+        {authority.billingMode && <span>Billing: {authority.billingMode}</span>}
+        {authority.confirmedBillingMethod && (
+          <span>Confirmed: {authority.confirmedBillingMethod}</span>
+        )}
+        <span>CLI: {authority.cliAuth}</span>
+        <span>SDK: {authority.sdkAuth}</span>
+        <span>Entitlement: {authority.entitlement}</span>
+      </div>
+      {authority.recoveryAction && (
+        <p className="m-0 text-[var(--ct-fg)]">{authority.recoveryAction}</p>
+      )}
+      {confirmChoices.length > 0 && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          {confirmChoices.map((choice) => (
+            <button
+              key={choice.id}
+              type="button"
+              className={primary}
+              disabled={busy}
+              onClick={() => {
+                void operate({
+                  action: "confirm_billing",
+                  account: choice.id,
+                  ownerConfirmed: true,
+                });
+              }}
+            >
+              Confirm {choice.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <div className="w-full text-left">
+          <InlineErrorNotice error={error} operation="confirming billing method" blocking />
+        </div>
+      )}
+    </section>
+  );
 }
 
 function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply }: RuntimeLoginActionsProps) {

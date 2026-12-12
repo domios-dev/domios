@@ -32,6 +32,12 @@ macro_rules! js_provider_metadata {
             self.manifest.accounts.clone()
         }
 
+        fn first_run_onboarding(
+            &self,
+        ) -> Option<crate::provider::FirstRunOnboardingCapability> {
+            self.manifest.first_run_onboarding.clone()
+        }
+
         fn named_account_session_hook(
             &self,
             home: &std::path::Path,
@@ -59,6 +65,14 @@ macro_rules! js_provider_metadata {
 
         fn general_agent_offer_when_absent(&self) -> bool {
             self.manifest.general_agent_offer_when_absent
+        }
+
+        fn bundle_dir(&self) -> Option<PathBuf> {
+            self.manifest
+                .source_path
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
         }
 
         fn supports_subagent_visibility(&self) -> bool {

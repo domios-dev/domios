@@ -108,6 +108,7 @@ pub(super) fn create_router_with_preview_admission(
             ),
         )
         .merge(super::tab_media_routes::router())
+        .merge(super::secure_input_routes::router_for(&state))
         .route(
             "/api/automation/blueprints/solutions/list",
             post(super::blueprint_solution_routes::list),
@@ -935,6 +936,10 @@ pub(super) fn create_router_with_preview_admission(
             post(agent_routes::restart_general_agent_tab),
         )
         .route(
+            "/api/agents/general/first-run-context/{provider_id}",
+            get(agent_routes::prepare_general_agent_first_run),
+        )
+        .route(
             "/api/agents/general/complete-first-run",
             post(agent_routes::complete_general_agent_first_run),
         )
@@ -1160,7 +1165,6 @@ fn domain_transport_routes(router: Router<AppState>) -> Router<AppState> {
         .merge(super::transport_orchestration::router())
         .merge(super::team_template_routes::router())
         .merge(super::frontend_shell_routes::router())
-        .merge(super::secure_input_routes::router())
 }
 
 #[cfg(test)]

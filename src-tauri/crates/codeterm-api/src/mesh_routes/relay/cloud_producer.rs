@@ -668,6 +668,89 @@ pub(crate) async fn send_owner_secure_delivery(
     outcome
 }
 
+/// Sends an authenticated Owner-origin POST to a Full-access paired peer with active traffic.
+pub(super) async fn send_owner_peer_post(
+    state: &AppState,
+    target_installation_id: &str,
+    path: &str,
+    body: serde_json::Value,
+    error_fallback: &str,
+) -> Result<RelayResponse, (StatusCode, String)> {
+    let cloud_machines = state.svc.cloud_machines();
+    let (route, peer_id, peer_name) = {
+        let mesh = state.mesh.lock();
+        let authorized = mesh
+            .paired_peers
+            .get(target_installation_id)
+            .is_some_and(|peer| {
+                peer.access_level == codeterm_service_core::mesh::types::AccessLevel::Full
+                    && mesh.traffic_open(&peer.instance_id)
+            });
+        if !authorized {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Target machine does not have active Full access for owner browser sign-in retrieval"
+                    .to_owned(),
+            ));
+        }
+        let (route, peer_id, peer_name, _) =
+            resolve_exact_relay_target_route(&mesh, &cloud_machines, false, target_installation_id)?;
+        (route, peer_id, peer_name)
+    };
+    let transport = match route {
+        RelayTargetRoute::Http {
+            primary,
+            alternatives,
+        } => OutboundRelayTransport::Http(HttpRelay {
+            primary,
+            alternatives,
+            origin: AuthenticatedOrigin::Owner,
+            agent: None,
+        }),
+        RelayTargetRoute::CloudIngress {
+            installation_id,
+            endpoint,
+        } => OutboundRelayTransport::CloudIngress {
+            installation_id,
+            endpoint,
+            origin: AuthenticatedOrigin::Owner,
+            agent: None,
+        },
+    };
+    let ready = ReadyOutboundTransport::prepare(state, &peer_id, &peer_name, transport)?;
+    let cmd = RelayCommand {
+        method: "POST".to_owned(),
+        path: path.to_owned(),
+        body,
+        delivery_id: None,
+    };
+    ready.send_relay(state, &cmd).await.map_err(|resp| {
+        let status = StatusCode::from_u16(resp.status).unwrap_or(StatusCode::BAD_GATEWAY);
+        let message = resp
+            .error
+            .unwrap_or_else(|| error_fallback.to_owned());
+        (status, message)
+    })
+}
+
+/// Retrieves an owner-only pending provider sign-in browser action directly from an
+/// authorized Full-access paired peer using the local owner daemon's signed Owner origin.
+/// Re-verifies Full access and live traffic before dialing; never uses agent authority.
+pub(crate) async fn fetch_owner_remote_browser_action(
+    state: &AppState,
+    target_installation_id: &str,
+    scope_body: serde_json::Value,
+) -> Result<RelayResponse, (StatusCode, String)> {
+    send_owner_peer_post(
+        state,
+        target_installation_id,
+        "/api/secure-input/provider-login/browser-action",
+        scope_body,
+        "Remote peer did not return a verified sign-in action",
+    )
+    .await
+}
+
 /// Resolves a paired peer for secure input requests using the shared relay/cloud-machine
 /// resolution fallback while strictly requiring `AccessLevel::Full` and active traffic.
 pub(crate) fn resolve_secure_input_peer(

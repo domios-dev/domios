@@ -2,15 +2,26 @@ import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { ProviderPrerequisitesNotice } from "../shared/ProviderPrerequisitesNotice";
 import { CodeBlock } from "@codeterm/chat-ui/CodeBlock";
 import { ChartColumn } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { invoke } from "../../lib/bridge";
+import type { FirstRunConsentContext, FirstRunConsentDecision } from "../../lib/claudeOnboardingFlow";
 import type { ProviderDescriptor } from "../../lib/types";
 import { installerShellLanguage } from "../../lib/providerCli";
 import { AgentProviderPicker } from "./AgentProviderPicker";
-import { generalAgentProviders } from "./preselectProvider";
+import { ClaudeFirstRunConsent } from "./ClaudeFirstRunConsent";
+import { generalAgentProviders, providerAvailability } from "./preselectProvider";
 import { usePickerNavigation, type TabRef } from "./pickerNavigation";
 import { useFirstRunStart } from "./useFirstRunStart";
 import { FirstRunSetupProgress } from "./FirstRunSetupProgress";
 import { useAnalyticsConsent } from "../Settings/useAnalyticsConsent";
+
+interface PendingOnboardingPrompt {
+  providerId: string;
+  providerName: string;
+  present: boolean;
+  install: boolean;
+  context: FirstRunConsentContext;
+}
 
 export function FirstRunGeneralPicker({ providers, providersLoading = false, providersError, home }: {
   providers: ProviderDescriptor[];
@@ -22,10 +33,62 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
   const navigation = usePickerNavigation();
   const { enabled: analyticsOn } = useAnalyticsConsent();
 
-  const { busy, phase, error, failedInstallProviderId, failedInstallPrerequisites, progress, onConfirm, onInstall } = useFirstRunStart(navigation.show);
+  const { busy, phase, error, failedInstallProviderId, failedInstallPrerequisites, progress, onConfirm } = useFirstRunStart(navigation.show);
+  const [onboardingPrompt, setOnboardingPrompt] = useState<PendingOnboardingPrompt | null>(null);
+  const [preparingConsent, setPreparingConsent] = useState(false);
+  const [consentPrepError, setConsentPrepError] = useState<string | null>(null);
   const failedProvider = failedInstallProviderId
     ? eligibleProviders.find((provider) => provider.id === failedInstallProviderId) ?? null
     : null;
+
+  const handleConfirm = async (providerId: string, install = false) => {
+    const descriptor = eligibleProviders.find((p) => p.id === providerId);
+    setConsentPrepError(null);
+    // Core drives onboarding strictly from provider-declared capability, never provider IDs.
+    if (!descriptor?.first_run_onboarding) {
+      setOnboardingPrompt(null);
+      void onConfirm(providerId, install);
+      return;
+    }
+    setPreparingConsent(true);
+    try {
+      const context = await invoke<FirstRunConsentContext>("prepare_general_agent_first_run", {
+        providerId,
+      });
+      if (!context.requiredSteps || context.requiredSteps.length === 0) {
+        setOnboardingPrompt(null);
+        void onConfirm(providerId, install);
+        return;
+      }
+      setOnboardingPrompt({
+        providerId,
+        providerName: descriptor.display_name,
+        present: providerAvailability(descriptor) === "available",
+        install,
+        context,
+      });
+    } catch (failure) {
+      setOnboardingPrompt(null);
+      setConsentPrepError(
+        failure instanceof Error
+          ? failure.message
+          : typeof failure === "string"
+            ? failure
+            : "Failed to prepare provider setup requirements",
+      );
+    } finally {
+      setPreparingConsent(false);
+    }
+  };
+
+  const handleOnboardingComplete = (decision: FirstRunConsentDecision) => {
+    if (!onboardingPrompt) return;
+    const { providerId: targetProvider, install } = onboardingPrompt;
+    setOnboardingPrompt(null);
+    void onConfirm(targetProvider, install, decision);
+  };
+
+  const combinedError = error ?? consentPrepError;
 
   return (
     <div className="h-full w-full bg-[var(--ct-bg)]" data-testid="first-run-general-picker">
@@ -35,18 +98,37 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
         providers={eligibleProviders}
         providersLoading={providersLoading}
         confirmLabel="Start General agent"
-        busy={busy}
-        retry={Boolean(error)}
-        onConfirm={onConfirm}
-        onInstall={onInstall}
+        busy={busy || preparingConsent}
+        retry={Boolean(combinedError)}
+        onConfirm={(providerId) => { void handleConfirm(providerId, false); }}
+        onInstall={(providerId) => { void handleConfirm(providerId, true); }}
         progress={progress}
         navigation={navigation}
         home={home}
         belowConfirm={analyticsOn && <AnalyticsNote />}
       >
         {providersError && !providersLoading && <InlineErrorNotice error={providersError} operation="loading agent providers" blocking />}
+        {onboardingPrompt && (
+          <ClaudeFirstRunConsent
+            key={`${onboardingPrompt.context.binding.nonce}:${onboardingPrompt.context.binding.epoch}`}
+            providerName={onboardingPrompt.providerName}
+            binding={onboardingPrompt.context.binding}
+            requiredSteps={onboardingPrompt.context.requiredSteps}
+            providerPresent={onboardingPrompt.present}
+            busy={busy}
+            onCancel={() => setOnboardingPrompt(null)}
+            onComplete={handleOnboardingComplete}
+          />
+        )}
         <FirstRunSetupProgress phase={phase} />
-        {error && <FirstRunErrorBlock error={error} failedProvider={failedProvider} installFailed={Boolean(failedInstallProviderId)} prerequisites={failedInstallPrerequisites} />}
+        {combinedError && (
+          <FirstRunErrorBlock
+            error={combinedError}
+            failedProvider={failedProvider}
+            installFailed={Boolean(failedInstallProviderId)}
+            prerequisites={failedInstallPrerequisites}
+          />
+        )}
       </AgentProviderPicker>
     </div>
   );

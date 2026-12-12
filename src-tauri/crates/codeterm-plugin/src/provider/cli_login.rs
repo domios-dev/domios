@@ -8,6 +8,9 @@ pub struct CliLoginCapability {
     pub timeout_ms: u64,
     #[serde(default)]
     pub code_input: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub logout_args: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

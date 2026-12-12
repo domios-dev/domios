@@ -1,0 +1,311 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export const PINNED_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
+export const PINNED_SDK_VERSION = "0.3.321";
+export const MIN_NODE_VERSION = "18.14.0";
+
+const DISALLOWED_SHELLS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "fish",
+  "dash",
+  "cmd",
+  "powershell",
+  "pwsh",
+]);
+
+const API_KEY_BILLING_ENVS = [
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+];
+
+const CONFLICTING_SECRET_ENVS = [
+  ...API_KEY_BILLING_ENVS,
+  "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+const EXCLUDED_RUNTIME_ENVS = [
+  "CLAUDECODE",
+  "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  "CODETERM_CLAUDE_PROCESS_REGISTRY_DIR",
+];
+
+export function normalizeBillingMethod(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) return null;
+  if (["subscription", "claudeai", "claude.ai", "oauth", "pro", "max", "team"].includes(value)) {
+    return "subscription";
+  }
+  if (["console", "api", "api_key", "apikey"].includes(value)) {
+    return "api";
+  }
+  if (["sso", "enterprise_sso"].includes(value)) {
+    return "sso";
+  }
+  return null;
+}
+
+export function parseSemver(raw) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(String(raw ?? "").trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+export function meetsMinVersion(actualRaw, minRaw) {
+  const actual = parseSemver(actualRaw);
+  const min = parseSemver(minRaw);
+  if (!actual || !min) return false;
+  for (let i = 0; i < 3; i++) {
+    if (actual[i] > min[i]) return true;
+    if (actual[i] < min[i]) return false;
+  }
+  return true;
+}
+
+export function validateExecutablePath(execPath, fsPort = fs) {
+  if (typeof execPath !== "string" || !execPath.trim()) {
+    return { ok: false, reason: "Claude executable path is missing" };
+  }
+  const normalized = execPath.trim();
+  if (!path.isAbsolute(normalized)) {
+    return { ok: false, reason: "Claude executable path must be absolute" };
+  }
+  const base = path.basename(normalized).toLowerCase().replace(/\.exe$/, "");
+  if (DISALLOWED_SHELLS.has(base)) {
+    return { ok: false, reason: "Claude executable cannot be a shell wrapper" };
+  }
+  try {
+    const stat = fsPort.statSync(normalized);
+    if (!stat.isFile()) {
+      return { ok: false, reason: "Claude executable path is not a regular file" };
+    }
+  } catch {
+    return { ok: false, reason: "Claude executable path does not exist or is unreadable" };
+  }
+  return { ok: true, path: normalized };
+}
+
+export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
+  const out = {};
+  const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
+  for (const [key, value] of Object.entries(hostEnv || {})) {
+    if (typeof value !== "string") continue;
+    const upper = key.toUpperCase();
+    if (upper.startsWith("CODETERM_") || upper.startsWith("DOMIOS_RUNTIME_") || upper.startsWith("DOMIOS_SDK_")) {
+      continue;
+    }
+    if (EXCLUDED_RUNTIME_ENVS.some((name) => name.toUpperCase() === upper)) continue;
+    // Subscription selection must never leak ambient API keys into the SDK child process.
+    if (selectedMethod === "subscription" && API_KEY_BILLING_ENVS.some((name) => name.toUpperCase() === upper)) {
+      continue;
+    }
+    if (scope.isolatedAccount && !scope.allowInheritedApiKey && CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper)) {
+      continue;
+    }
+    out[key] = value;
+  }
+  // Keep HOME intact per docs/user/providers-claude.md and scope CLAUDE_CONFIG_DIR per launch.
+  if (typeof scope.configDir === "string" && scope.configDir.trim()) {
+    out.CLAUDE_CONFIG_DIR = scope.configDir.trim();
+  }
+  if (typeof scope.endpoint === "string" && scope.endpoint.trim()) {
+    out.ANTHROPIC_BASE_URL = scope.endpoint.trim();
+  }
+  out.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
+  out.CLAUDE_CODE_AUTO_CONNECT_IDE = "0";
+  out.CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL = "1";
+  return out;
+}
+
+/**
+ * Classifies billing strictly from verified SDK `Query.accountInfo()` fields
+ * (`apiKeySource`, `tokenSource`, `subscriptionType`, `authMethod`).
+ * Never infers paid API billing from ambient environment variables alone.
+ */
+export function classifyBillingMode(accountInfo = null) {
+  if (!accountInfo || typeof accountInfo !== "object") {
+    return "unknown";
+  }
+  const apiKeySource = String(accountInfo.apiKeySource ?? "").trim().toLowerCase();
+  const tokenSource = String(accountInfo.tokenSource ?? "").trim().toLowerCase();
+  const authMethod = String(accountInfo.authMethod ?? "").trim().toLowerCase();
+  const subscriptionType = String(accountInfo.subscriptionType ?? "").trim();
+
+  if (
+    (apiKeySource && apiKeySource !== "none")
+    || tokenSource === "api_key"
+    || tokenSource === "console"
+    || tokenSource === "anthropic_api_key"
+    || authMethod === "api_key"
+    || authMethod === "console"
+  ) {
+    return "api";
+  }
+  if (
+    tokenSource === "sso"
+    || tokenSource === "enterprise_sso"
+    || authMethod === "sso"
+    || authMethod === "enterprise_sso"
+  ) {
+    return "sso";
+  }
+  if (
+    subscriptionType
+    || tokenSource === "oauth"
+    || tokenSource === "claudeai"
+    || tokenSource === "claude.ai"
+    || authMethod === "oauth"
+    || authMethod === "claudeai"
+    || authMethod === "subscription"
+  ) {
+    return "subscription";
+  }
+  return "unknown";
+}
+
+export function evaluateAuthAndEntitlement({
+  cliAuth = { status: "unknown" },
+  sdkAuth = { status: "unknown" },
+  billingMode = "unknown",
+  selectedBillingMethod = null,
+  subscriberApproval = "unverified",
+  targetInstallationId = null,
+  targetAccountId = "default",
+  accountLabel = null,
+} = {}) {
+  const cliAuthenticated = cliAuth.status === "authenticated";
+  const skipLogin = cliAuthenticated;
+  const normalizedSelection = normalizeBillingMethod(selectedBillingMethod);
+
+  // Never silently switch a subscriber selection onto paid API billing.
+  if (normalizedSelection === "subscription" && billingMode === "api") {
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: "blocked_unverified",
+      allowedForInference: false,
+      skipLogin,
+      recoveryAction:
+        "Account selected Subscription mode, but an API key is active; refusing silent paid API billing. Switch explicitly to Console or remove conflicting API key.",
+    };
+  }
+
+  // Fail closed whenever the observed billing mode disagrees with the host-selected billing method.
+  if (normalizedSelection && billingMode !== "unknown" && normalizedSelection !== billingMode) {
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: "blocked_unverified",
+      allowedForInference: false,
+      skipLogin,
+      recoveryAction: `Selected billing method '${normalizedSelection}' does not match observed '${billingMode}' account authority; refusing inference.`,
+    };
+  }
+
+  if (billingMode === "subscription") {
+    if (subscriberApproval !== "approved_verified") {
+      return {
+        targetInstallationId,
+        targetAccountId,
+        accountLabel,
+        billingMode,
+        cliAuth: cliAuth.status,
+        sdkAuth: sdkAuth.status,
+        entitlement: "blocked_unverified",
+        allowedForInference: false,
+        skipLogin,
+        recoveryAction: cliAuthenticated
+          ? "CLI is already signed in; subscriber SDK use is blocked pending affirmative Anthropic authorization. Existing subscriber account is preserved without switching to paid API billing."
+          : "Sign in with an approved method; subscriber SDK turns remain blocked until affirmative Anthropic authorization is verified.",
+      };
+    }
+    const sdkReady = sdkAuth.status === "authorized";
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: sdkReady ? "verified" : "unknown",
+      allowedForInference: sdkReady,
+      skipLogin,
+      recoveryAction: sdkReady
+        ? null
+        : "CLI is authenticated, but Claude SDK runtime access is absent. Verify the pinned Claude Agent SDK installation without re-running sign-in.",
+    };
+  }
+
+  if (billingMode === "api" || billingMode === "sso") {
+    if (!normalizedSelection) {
+      return {
+        targetInstallationId,
+        targetAccountId,
+        accountLabel,
+        billingMode,
+        cliAuth: cliAuth.status,
+        sdkAuth: sdkAuth.status,
+        entitlement: "blocked_unverified",
+        allowedForInference: false,
+        skipLogin,
+        recoveryAction: cliAuthenticated
+          ? "CLI is already authenticated for this installation and profile; explicitly confirm the billing method (Console/API, SSO, or Subscription) without repeating sign-in."
+          : "No explicit billing method is selected for this account; choose Console/API, SSO, or Subscription before starting inference.",
+      };
+    }
+    if (sdkAuth.status === "authorized") {
+      return {
+        targetInstallationId,
+        targetAccountId,
+        accountLabel,
+        billingMode,
+        cliAuth: cliAuth.status,
+        sdkAuth: sdkAuth.status,
+        entitlement: billingMode === "api" ? "api_key_authorized" : "verified",
+        allowedForInference: true,
+        skipLogin,
+        recoveryAction: null,
+      };
+    }
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: "unknown",
+      allowedForInference: false,
+      skipLogin,
+      recoveryAction: cliAuthenticated
+        ? "CLI is already authenticated, but SDK authorization could not be verified via Query.accountInfo(). Check SDK runtime prerequisites without starting another sign-in loop."
+        : "Complete approved provider sign-in for this target installation and profile.",
+    };
+  }
+
+  return {
+    targetInstallationId,
+    targetAccountId,
+    accountLabel,
+    billingMode: "unknown",
+    cliAuth: cliAuth.status,
+    sdkAuth: sdkAuth.status,
+    entitlement: "unknown",
+    allowedForInference: false,
+    skipLogin,
+    recoveryAction: cliAuthenticated
+      ? "Account authentication is present, but verified SDK billing authority could not be confirmed. Confirm account billing mode before starting a turn."
+      : "Sign in through an approved provider flow on this target installation.",
+  };
+}

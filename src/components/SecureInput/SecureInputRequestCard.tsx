@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Check, Loader2, Lock, X } from "lucide-react";
+import { Check, ExternalLink, Loader2, Lock, X } from "lucide-react";
 import { BlockButton } from "@codeterm/chat-ui";
+import { nativeBridge } from "../../lib/nativeBridge";
+import { isVerifiedOfficialHttpsUrl } from "./secureInputUiModel";
 import {
   SECURE_INPUT_EXPIRED,
   SECURE_INPUT_REFUSED,
@@ -34,11 +36,25 @@ export interface SecureInputPluginMeta {
   vaultName?: string | null;
 }
 
+export interface SecureInputBrowserAction {
+  url: string;
+  destinationHost: string;
+  accountLabel?: string | null;
+  billingMode?: string | null;
+  cliAuthState?: string | null;
+  sdkAuthState?: string | null;
+  entitlementState?: string | null;
+  nextAction?: string | null;
+  recoveryAction?: string | null;
+  callbackSupported?: boolean | null;
+}
+
 export type SecureInputConsumer =
   | {
       type: "provider_login";
       tab_id: string;
       provider_id?: string | null;
+      account?: string | null;
       login_id?: string | null;
       session_id?: string | null;
       nonce?: string | null;
@@ -75,6 +91,7 @@ export interface SecureInputRequestView {
   reasonDetail?: string | null;
   refusalCode?: string | null;
   pluginInput?: SecureInputPluginMeta | null;
+  browserAction?: SecureInputBrowserAction | null;
   requesterTabId?: string | null;
   createdAtMs: number;
   expiresAtMs: number;
@@ -88,6 +105,7 @@ interface Props {
     expectedInstallationId: string,
   ) => Promise<SecureInputRequestView>;
   onRefuse: (requestId: string) => Promise<void>;
+  onRefreshBrowserAction?: (requestId: string) => Promise<SecureInputRequestView | null>;
   onDismiss?: (requestId: string) => void;
   /** Called when the card settles while focus was inside it, so the composer takes focus back. */
   onReturnFocus?: () => void;
@@ -135,11 +153,13 @@ export function SecureInputRequestCard({
   request,
   onSubmit,
   onRefuse,
+  onRefreshBrowserAction,
   onDismiss,
   onReturnFocus,
 }: Props) {
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [refreshingAction, setRefreshingAction] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -218,6 +238,22 @@ export function SecureInputRequestCard({
     }
   };
 
+  const handleRefreshBrowserAction = async () => {
+    if (!onRefreshBrowserAction || locked || refreshingAction) return;
+    setRefreshingAction(true);
+    setLocalError(null);
+    try {
+      const updated = await onRefreshBrowserAction(settled.requestId);
+      if (updated) {
+        setSettled(updated);
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefreshingAction(false);
+    }
+  };
+
   const handleFieldKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
@@ -270,6 +306,16 @@ export function SecureInputRequestCard({
   }
 
   const meta = secureInputMeta(settled);
+  const browserAction =
+    status === "pending" &&
+    settled.browserAction &&
+    isVerifiedOfficialHttpsUrl(
+      settled.browserAction.url,
+      settled.browserAction.destinationHost,
+    )
+      ? settled.browserAction
+      : null;
+  const acceptsCodeInput = browserAction?.callbackSupported !== false;
   return (
     <section {...sectionProps} className="ct-card" style={CARD_STYLE}>
       <div className="ct-card__head">
@@ -290,33 +336,98 @@ export function SecureInputRequestCard({
         <p className="text-xs" style={{ color: "var(--ct-fg)" }}>
           {settled.reason}
         </p>
+        {browserAction && (
+          <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" style={MUTED}>
+              <span>Destination: {browserAction.destinationHost}</span>
+              <span>Target: {settled.targetMachineName}</span>
+              {browserAction.accountLabel && <span>Account: {browserAction.accountLabel}</span>}
+              {browserAction.billingMode && <span>Billing: {browserAction.billingMode}</span>}
+              {browserAction.cliAuthState && <span>CLI: {browserAction.cliAuthState}</span>}
+              {browserAction.sdkAuthState && <span>SDK: {browserAction.sdkAuthState}</span>}
+              {browserAction.entitlementState && (
+                <span>Entitlement: {browserAction.entitlementState}</span>
+              )}
+            </div>
+            {browserAction.nextAction && (
+              <p className="m-0 text-xs" style={{ color: "var(--ct-fg)" }}>
+                {browserAction.nextAction}
+              </p>
+            )}
+            {browserAction.recoveryAction && (
+              <p className="m-0 text-xs" style={{ color: "var(--ct-warn)" }}>
+                {browserAction.recoveryAction}
+              </p>
+            )}
+            <div className="flex items-center gap-1.5">
+              <BlockButton
+                primary
+                type="button"
+                disabled={locked}
+                onClick={() => {
+                  void nativeBridge.openUrl(browserAction.url);
+                }}
+              >
+                <ExternalLink size={12} aria-hidden="true" />
+                Open sign-in page
+              </BlockButton>
+            </div>
+          </div>
+        )}
+        {status === "pending" &&
+          settled.consumer.type === "provider_login" &&
+          !browserAction &&
+          onRefreshBrowserAction && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--ct-border)] px-2.5 py-1.5 text-[11px]">
+              <span style={MUTED}>
+                Waiting for verified sign-in link from {settled.targetMachineName}…
+              </span>
+              <BlockButton
+                type="button"
+                disabled={locked || refreshingAction}
+                onClick={() => {
+                  void handleRefreshBrowserAction();
+                }}
+              >
+                {refreshingAction ? "Checking…" : "Check sign-in link"}
+              </BlockButton>
+            </div>
+          )}
         {status === "pending" ? (
-          <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
-            <input
-              ref={inputRef}
-              type="password"
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-              onKeyDown={handleFieldKeyDown}
-              placeholder={secureInputPlaceholder(settled)}
-              aria-label={title}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={locked}
-              className="ct-field min-w-0 flex-1"
-            />
-            <BlockButton onClick={handleRefuse} disabled={locked} className="shrink-0">
-              Refuse
-            </BlockButton>
-            <BlockButton
-              primary
-              type="submit"
-              disabled={locked || !value.trim()}
-              className="shrink-0"
-            >
-              {secureInputActionLabel(settled)}
-            </BlockButton>
-          </form>
+          acceptsCodeInput ? (
+            <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
+              <input
+                ref={inputRef}
+                type="password"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                onKeyDown={handleFieldKeyDown}
+                placeholder={secureInputPlaceholder(settled)}
+                aria-label={title}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={locked}
+                className="ct-field min-w-0 flex-1"
+              />
+              <BlockButton onClick={handleRefuse} disabled={locked} className="shrink-0">
+                Refuse
+              </BlockButton>
+              <BlockButton
+                primary
+                type="submit"
+                disabled={locked || !value.trim()}
+                className="shrink-0"
+              >
+                {secureInputActionLabel(settled)}
+              </BlockButton>
+            </form>
+          ) : (
+            <div className="mt-2 flex items-center justify-end gap-1.5">
+              <BlockButton onClick={handleRefuse} disabled={locked} className="shrink-0">
+                Refuse
+              </BlockButton>
+            </div>
+          )
         ) : (
           <p role="status" className="mt-2 flex h-7 items-center gap-1.5 text-xs" style={MUTED}>
             <Loader2 size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />

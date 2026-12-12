@@ -7,9 +7,11 @@ use axum::{
 use std::sync::LazyLock;
 
 mod analytics;
+mod browser_action_notify;
 mod caller;
 mod capability;
 mod cloud_producer;
+pub(crate) use browser_action_notify::broadcast_provider_login_changed;
 mod cloud_wake;
 #[cfg(test)]
 mod cloud_wake_tests;
@@ -21,8 +23,8 @@ mod peer_rail;
 mod peer_stream;
 mod peer_stream_backoff;
 pub(crate) use cloud_producer::{
-    cloud_outbox_announce, resolve_cloud_ingress_endpoint, resolve_secure_input_peer,
-    send_owner_secure_delivery, send_via_cloud_ingress,
+    cloud_outbox_announce, fetch_owner_remote_browser_action, resolve_cloud_ingress_endpoint,
+    resolve_secure_input_peer, send_owner_secure_delivery, send_via_cloud_ingress,
 };
 pub use cloud_producer::{
     CloudIngressConnector, CloudIngressSendError, CLOUD_NOTIFICATION_RELAY_REFUSED,
