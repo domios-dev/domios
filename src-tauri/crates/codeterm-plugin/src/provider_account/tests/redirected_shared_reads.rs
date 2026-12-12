@@ -151,3 +151,116 @@ fn assert_retired_credential_identity_stays_excluded() {
         .with_shared_reads(vec![SharedReadGrant::File { path: retired }])
         .is_err());
 }
+
+fn create_dangling_directory_link(target: &Path, path: &Path) {
+    std::fs::create_dir_all(target).unwrap();
+    codeterm_util::fs_links::directory_link(target, path).unwrap();
+    std::fs::remove_dir(target).unwrap();
+}
+
+#[test]
+fn shared_directory_skips_safe_dangling_links_and_rejects_isolated_or_ambiguous_links() {
+    let root = tempfile::tempdir().unwrap();
+    let usual = root.path().join("usual");
+    let projects = usual.join("projects");
+    let history = usual.join("history.jsonl");
+    let accounts_root = root.path().join("provider-accounts");
+    let unrelated_parent = root.path().join("deleted-workspace");
+    let unrelated_missing = unrelated_parent.join("subdir");
+    std::fs::create_dir_all(&usual).unwrap();
+    std::fs::create_dir_all(&accounts_root).unwrap();
+    let isolated_cred = usual.join(".credentials.json");
+    let exclusions = vec![isolated_cred.clone(), accounts_root.clone()];
+
+    SharedReadGrant::Directory {
+        path: projects.clone(),
+    }
+    .pin(&exclusions)
+    .unwrap();
+    SharedReadGrant::File { path: history }
+        .pin(&exclusions)
+        .unwrap();
+
+    create_dangling_directory_link(&unrelated_missing, &projects);
+    let _ = std::fs::remove_dir(&unrelated_parent);
+    assert!(SharedReadGrant::Directory {
+        path: projects.clone(),
+    }
+    .pin(&exclusions)
+    .is_err());
+    unlink(&projects, true);
+
+    std::fs::create_dir_all(&projects).unwrap();
+    let safe_dangling = projects.join("deleted-project");
+    create_dangling_directory_link(&unrelated_missing, &safe_dangling);
+    let _ = std::fs::remove_dir(&unrelated_parent);
+    SharedReadGrant::Directory {
+        path: projects.clone(),
+    }
+    .pin(&exclusions)
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&safe_dangling).is_ok());
+
+    let future_account = accounts_root.join("claude/future-account");
+    let escaped_account = projects.join("future-account-link");
+    create_dangling_directory_link(&future_account, &escaped_account);
+    assert!(SharedReadGrant::Directory {
+        path: projects.clone(),
+    }
+    .pin(&exclusions)
+    .is_err());
+    unlink(&escaped_account, true);
+
+    let missing_cred_target = if cfg!(windows) {
+        usual.join(".CREDENTIALS.JSON")
+    } else {
+        isolated_cred
+    };
+    let escaped_cred = projects.join("cred-link");
+    create_dangling_directory_link(&missing_cred_target, &escaped_cred);
+    assert!(SharedReadGrant::Directory {
+        path: projects.clone(),
+    }
+    .pin(&exclusions)
+    .is_err());
+    unlink(&escaped_cred, true);
+
+    let ancestor_alias = projects.join("usual-alias");
+    link(&usual, &ancestor_alias, true);
+    assert!(SharedReadGrant::Directory {
+        path: projects.clone(),
+    }
+    .pin(&exclusions)
+    .is_err());
+    unlink(&ancestor_alias, true);
+
+    #[cfg(unix)]
+    {
+        let ambiguous = projects.join("ambiguous-traversal");
+        std::os::unix::fs::symlink(root.path().join("missing-dir/../unrelated"), &ambiguous)
+            .unwrap();
+        assert!(SharedReadGrant::Directory {
+            path: projects.clone(),
+        }
+        .pin(&exclusions)
+        .is_err());
+        unlink(&ambiguous, false);
+
+        let loop_a = projects.join("loop-a");
+        let loop_b = projects.join("loop-b");
+        std::os::unix::fs::symlink(&loop_b, &loop_a).unwrap();
+        std::os::unix::fs::symlink(&loop_a, &loop_b).unwrap();
+        assert!(SharedReadGrant::Directory {
+            path: projects.clone(),
+        }
+        .pin(&exclusions)
+        .is_err());
+        unlink(&loop_a, false);
+        unlink(&loop_b, false);
+    }
+
+    SharedReadGrant::Directory { path: projects }
+        .pin(&exclusions)
+        .unwrap();
+    assert!(std::fs::symlink_metadata(&safe_dangling).is_ok());
+}
