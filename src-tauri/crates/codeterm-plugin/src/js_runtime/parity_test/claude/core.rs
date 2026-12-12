@@ -1010,9 +1010,7 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
         .capabilities
         .agent_runtime
         .expect("manifest agentRuntime");
-    let expected_sdk = expected_runtime
-        .sdk_runtime
-        .expect("manifest sdkRuntime");
+    let expected_sdk = expected_runtime.sdk_runtime.expect("manifest sdkRuntime");
     let native_runtime = native.agent_runtime().expect("native agent_runtime");
     let js_runtime = js.agent_runtime().expect("js agent_runtime");
     assert_eq!(native_runtime, js_runtime);

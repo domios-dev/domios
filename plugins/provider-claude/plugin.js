@@ -1617,12 +1617,28 @@ function asText3(value) {
 function toJson2(value) {
   return JSON.parse(JSON.stringify(value ?? {}));
 }
+function isSidechainRecord(raw) {
+  return raw.isSidechain === true || raw.is_sidechain === true;
+}
+function isMetaRecord(raw) {
+  return raw.isMeta === true || raw.is_meta === true;
+}
+function isTranscriptOnlyRecord(raw) {
+  return raw.isVisibleInTranscriptOnly === true || raw.is_visible_in_transcript_only === true;
+}
+function isCompactSummaryRecord(raw) {
+  return raw.isCompactSummary === true || raw.is_compact_summary === true;
+}
+function isApiErrorRecord(raw) {
+  return raw.isApiErrorMessage === true || raw.is_api_error_message === true;
+}
 function toClaudeEntry(raw, messageContent) {
   const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : void 0;
   const content = messageContent !== void 0 ? messageContent : typeof rawMessage?.content === "string" ? rawMessage.content : typeof raw.content === "string" ? raw.content : void 0;
+  const metaFlag = isMetaRecord(raw) ? true : typeof raw.isMeta === "boolean" ? raw.isMeta : typeof raw.is_meta === "boolean" ? raw.is_meta : void 0;
   return {
     ...typeof raw.type === "string" ? { type: raw.type } : {},
-    ...typeof raw.isMeta === "boolean" ? { isMeta: raw.isMeta } : {},
+    ...metaFlag !== void 0 ? { isMeta: metaFlag } : {},
     ...content !== void 0 ? { message: { content } } : {}
   };
 }
@@ -1710,7 +1726,7 @@ function runtimeStoredRecords(sessionId, records) {
   return projectClaudeRecords(sessionId, normalized);
 }
 function isToolResultOnlyUserRecord(raw) {
-  if (raw.type !== "user" || raw.isCompactSummary === true) return false;
+  if (raw.type !== "user" || isCompactSummaryRecord(raw)) return false;
   const msg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : raw;
   if (!Array.isArray(msg.content) || msg.content.length === 0) return false;
   let sawToolResult = false;
@@ -1732,7 +1748,7 @@ function assistantContentStats(raw) {
   const msg = rawMsg ?? raw;
   const msgId = rawMsg ? asText3(rawMsg.id) : void 0;
   const syntheticModel = rawMsg?.model === "<synthetic>";
-  const toolUseStopReason = rawMsg?.stop_reason === "tool_use";
+  const toolUseStopReason = rawMsg?.stop_reason === "tool_use" || rawMsg?.stop_reason === "pause_turn" || rawMsg?.stop_reason === "refusal";
   if (typeof msg.content === "string") {
     return {
       hasText: msg.content.length > 0,
@@ -1776,7 +1792,7 @@ function computeEligibleAssistantCursors(records, sessionId) {
   let activeLeafUuid;
   for (let idx = 0; idx < records.length; idx++) {
     const raw = asObject3(records[idx].value);
-    if (raw.isSidechain === true) continue;
+    if (isSidechainRecord(raw)) continue;
     const uuid = asText3(raw.uuid);
     if (uuid) {
       uuidCounts.set(uuid, (uuidCounts.get(uuid) ?? 0) + 1);
@@ -1790,7 +1806,7 @@ function computeEligibleAssistantCursors(records, sessionId) {
         }
       }
     }
-    if (raw.type === "assistant" && raw.isMeta !== true && raw.parent_tool_use_id == null) {
+    if (raw.type === "assistant" && !isMetaRecord(raw) && !isTranscriptOnlyRecord(raw) && !isCompactSummaryRecord(raw) && !isApiErrorRecord(raw) && raw.parent_tool_use_id == null && !raw.parent_agent_id) {
       const stats = assistantContentStats(raw);
       if (stats.msgId) {
         if (stats.hasToolUse || stats.toolUseStopReason) msgIdsWithToolUse.add(stats.msgId);
@@ -1812,11 +1828,11 @@ function computeEligibleAssistantCursors(records, sessionId) {
   const eligible = /* @__PURE__ */ new Map();
   for (let idx = 0; idx < records.length; idx++) {
     const raw = asObject3(records[idx].value);
-    if (raw.type !== "assistant" || raw.isSidechain === true || raw.isMeta === true || raw.isCompactSummary === true || raw.isVisibleInTranscriptOnly === true || raw.isApiErrorMessage === true || raw.parent_tool_use_id != null) {
+    if (raw.type !== "assistant" || isSidechainRecord(raw) || isMetaRecord(raw) || isCompactSummaryRecord(raw) || isTranscriptOnlyRecord(raw) || isApiErrorRecord(raw) || raw.parent_tool_use_id != null || Boolean(raw.parent_agent_id)) {
       continue;
     }
     const recordSid = asText3(raw.sessionId) ?? asText3(raw.session_id);
-    if (recordSid && recordSid !== sessionId) continue;
+    if (!recordSid || recordSid !== sessionId) continue;
     const rawUuid = asText3(raw.uuid);
     if (!isNativeClaudeAssistantUuid(rawUuid)) continue;
     if (uuidCounts.get(rawUuid) !== 1) continue;
@@ -1827,7 +1843,7 @@ function computeEligibleAssistantCursors(records, sessionId) {
     let followedByToolResult = false;
     for (let next = idx + 1; next < records.length; next++) {
       const candidate = asObject3(records[next].value);
-      if (candidate.isSidechain === true || candidate.isMeta === true || candidate.type === "progress" || candidate.type === "system") {
+      if (isSidechainRecord(candidate) || isMetaRecord(candidate) || isTranscriptOnlyRecord(candidate) || isCompactSummaryRecord(candidate) || candidate.type === "progress" || candidate.type === "system") {
         continue;
       }
       if (isToolResultOnlyUserRecord(candidate)) followedByToolResult = true;
@@ -1856,7 +1872,7 @@ function projectClaudeRecords(sessionId, records) {
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
     const raw = asObject3(value);
-    if (raw.isSidechain === true || isImageDisplayMetadata(toClaudeEntry(raw)) || raw.isMeta === true) continue;
+    if (isSidechainRecord(raw) || isImageDisplayMetadata(toClaudeEntry(raw)) || isMetaRecord(raw) && !isCompactSummaryRecord(raw)) continue;
     const baseId = asText3(raw.uuid) ?? `hist-${row}`;
     const timestamp2 = asText3(raw.timestamp);
     if (raw.type === "oversized_record") {
@@ -1892,7 +1908,7 @@ function projectClaudeRecords(sessionId, records) {
     }
     if (raw.type === "user") {
       const msg = raw.message && typeof raw.message === "object" ? asObject3(raw.message) : raw;
-      if (raw.isCompactSummary === true) {
+      if (isCompactSummaryRecord(raw)) {
         const text2 = typeof msg.content === "string" ? msg.content : "";
         if (text2.trim()) {
           rows.push({
