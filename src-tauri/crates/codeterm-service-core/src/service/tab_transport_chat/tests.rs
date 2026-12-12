@@ -205,7 +205,7 @@ fn concurrent_chat_reconnect_has_one_open_commit_and_after_effect() {
                     &tab_id,
                     |_, _, _, _| {
                         opens.fetch_add(1, Ordering::SeqCst);
-                        Ok(("new".into(), json!({})))
+                        Ok(("new".into(), json!({}), None))
                     },
                     |_, _| {
                         closes.fetch_add(1, Ordering::SeqCst);
@@ -556,6 +556,38 @@ fn closed_chat_recovery_gate_excludes_same_tab_and_remote_execution() {
     assert!(super::needs_closed_chat_context_proof(tab));
     tab.restorable_launch.execution_mode = Some("cloud".into());
     assert!(!super::needs_closed_chat_context_proof(tab));
+}
+
+#[test]
+fn closed_chat_copy_refuses_aliases_and_limits_without_touching_existing_files() {
+    use crate::service::workspace::{read_closed_chat_file, ClosedChatCopy};
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let source = root.join("source");
+    let destination = root.join("destination");
+    fs::write(&source, b"opaque-source").unwrap();
+    assert!(read_closed_chat_file(&source, 4).is_err());
+    assert!(read_closed_chat_file(&root, 32).is_err());
+    let alias = root.join("alias");
+    fs::hard_link(&source, &alias).unwrap();
+    assert!(read_closed_chat_file(&source, 32).is_err());
+    assert!(read_closed_chat_file(&alias, 32).is_err());
+    fs::remove_file(alias).unwrap();
+    let (_, bytes) = read_closed_chat_file(&source, 32).unwrap();
+    fs::write(&destination, b"foreign").unwrap();
+    assert!(ClosedChatCopy::publish(destination.clone(), &bytes).is_err());
+    assert_eq!(fs::read(&destination).unwrap(), b"foreign");
+    fs::remove_file(&destination).unwrap();
+    let copy = ClosedChatCopy::publish(destination.clone(), &bytes).unwrap();
+    let displaced = root.join("displaced");
+    fs::rename(&destination, &displaced).unwrap();
+    fs::write(&destination, b"replacement").unwrap();
+    drop(copy);
+    assert_eq!(fs::read(destination).unwrap(), b"replacement");
+    assert_eq!(fs::read(displaced).unwrap(), b"opaque-source");
+    assert_eq!(fs::read(source).unwrap(), b"opaque-source");
 }
 
 #[test]

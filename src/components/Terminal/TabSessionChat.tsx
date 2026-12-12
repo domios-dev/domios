@@ -18,7 +18,7 @@ import { ChatColumn } from "./ChatColumn";
 import { heldMessagesForLaunch } from "./chatSetupModel";
 import { transientChatRows, TransientTabChatContext, useTransientChatSend } from "./transientTabChat";
 import { useSessionIntent } from "./useComposerPresentation";
-import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
+import { ChatTranscriptNotices, isClosedChatReadOnly } from "./ChatTranscriptNotices";
 import { useRemoteChatNotice } from "./useRemoteChatNotice";
 import { RuntimeLoginActions, runtimeSignInRequired } from "./RuntimeLoginActions";
 import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
@@ -201,7 +201,6 @@ function TabSessionChatBody({
   const floatingBottomInset = useChatLayoutInsets(chatRootRef, isVisible);
   const chatFollowTailRef = useRef(true);
   const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
-
   const { selectTabByTab, upsertToast, dismissToast, answerNotification, createTab } = useMultiplexer();
   const openPlanTarget = usePlanTargetNavigation();
   const tabSelector = useLatestCallback((s: Parameters<typeof selectTab>[0]) => selectTab(s, tabId), [tabId]);
@@ -213,9 +212,11 @@ function TabSessionChatBody({
   const queuedSendCount = useMemo(() => deliverySends.filter((send) => !send.dismissed && deliveryPresentation(send) === "queued").length, [deliverySends]);
   const ptyComposerPlaceholder = usePtyChatComposerPlaceholder(tabId);
   const tabLock = useTabLock(tab);
-  const readOnly = isInputBlockedTab(tab, tabLock);
+  const closedChatReadOnly = isClosedChatReadOnly(tab);
+  const readOnly = closedChatReadOnly || isInputBlockedTab(tab, tabLock);
+  const recoveryBlocksSend = useLatestCallback(() => closedChatReadOnly, []);
   const conciergeHint = isConciergeTab(tab) && tab?.neighbor_authority;
-  const showChatComposer = !conciergeHint && !managedTabPresentation(tab?.managed).locked;
+  const showChatComposer = !closedChatReadOnly && !conciergeHint && !managedTabPresentation(tab?.managed).locked;
   const { workspaceId, cwd } = useChatWorkspace(tabId);
   const tabTitleMap = useMuxSelector(selectTabTitleMap, tabTitleMapEqual);
   const tabCommunicationNames = useMuxSelector(selectTabCommunicationNameMap, tabTitleMapEqual);
@@ -322,6 +323,7 @@ function TabSessionChatBody({
     if (attachmentState === "attached" && !recovering && !error) composerErrorNotice.recover();
   }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId]);
   const retryChatDelivery = useLatestCallback(async (id: string) => {
+    if (recoveryBlocksSend()) return;
     const send = beginChatSendRetry(tabId, id);
     if (!send) return;
     const token = send.correlationId ?? send.id;
@@ -340,7 +342,8 @@ function TabSessionChatBody({
       return;
     }
     try {
-      observeChatSendStatus(await sendTrackedChatMessage(tabId, token, content, send.target));
+      if (!recoveryBlocksSend()) observeChatSendStatus(await sendTrackedChatMessage(tabId, token, content, send.target));
+      else failChatSendRequest(tabId, id, new Error("Recovered chat is read-only"));
     } catch {
       void invoke<import("./chatSendStatus").ChatSendStatus[]>("chat_send_status", { tabId })
         .then((statuses) => statuses.forEach(observeChatSendStatus)).catch(() => {});
@@ -484,11 +487,10 @@ function TabSessionChatBody({
   }, [tabId]);
   const { choiceHost, awaitingFirstRunChoice } = useTabChoiceHost(tabId, { messages: allMessages, addOptimistic, followSentMessage, observeChatSendStatus });
   const appEmbedHost = useTabAppEmbedHost({ tabId, teamId: tab?.team_id ?? null, workspaceId, isActive, userScrolling: gestureOwned, readOnly, scrollRef, addOptimistic, followSentMessage, observeChatSendStatus });
-  const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: choiceHost, appEmbed: appEmbedHost }), [tabBlockHost, choiceHost, appEmbedHost]);
+  const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: closedChatReadOnly ? undefined : choiceHost, appEmbed: appEmbedHost }), [tabBlockHost, choiceHost, closedChatReadOnly, appEmbedHost]);
 
   const willSendMessage = useLatestCallback(() => { followSentMessage(); }, []);
-  const resendRecovery = useLatestCallback((text: string) => submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError), [tabId]);
-
+  const resendRecovery = useLatestCallback((text: string) => { if (!closedChatReadOnly) submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError); }, [tabId]);
   const [answeredInteractiveIds, setAnsweredInteractiveIds] = useState<Set<string>>(new Set());
   const [pendingThreadRevertTurn, setPendingThreadRevertTurn] = useState<string | null>(null);
   const [contextSlot, setContextSlot] = useState<HTMLDivElement | null>(null);
@@ -496,6 +498,7 @@ function TabSessionChatBody({
   const forkInFlightRef = useRef(false);
   const runThreadHistory = useLatestCallback(async (action: "fork" | "revert", turnId: string, confirmed = false) => {
     const threadId = tab?.agent_session_id, bindingNonce = tab?.session_binding_nonce, epoch = runtime.state?.epoch;
+    if (closedChatReadOnly) return;
     if (!threadId || !bindingNonce || !epoch) { showComposerError("Runtime thread binding is unavailable"); return; }
     if (action === "fork") {
       if (forkInFlightRef.current) return;
@@ -521,7 +524,7 @@ function TabSessionChatBody({
   const promptResponseInFlight = useRef(false);
   const handleRespondPrompt = useLatestCallback(
     async (value: string) => {
-      if (promptResponseInFlight.current) return;
+      if (closedChatReadOnly || promptResponseInFlight.current) return;
       promptResponseInFlight.current = true;
       if (pendingPrompt && !structuredPrompts) setAnsweredPromptQuestion(pendingPrompt.question);
       try {
@@ -552,17 +555,16 @@ function TabSessionChatBody({
   const handleJumpToShellCommand = useLatestCallback(() => {
     onOpenTerminalFallback?.();
   }, [tabId]);
-
   const focusComposer = useLatestCallback(() => {
     chatRootRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
   }, []);
 
   const interruptTarget = useMemo(() => ({ id: tabId, pty_id: currentPtyId, managed: tab?.managed, backing: tab?.backing }),
     [tabId, currentPtyId, tab?.managed, tab?.backing]);
-  const canInterrupt = interruptAgentArgs(interruptTarget) !== null;
+  const canInterrupt = !closedChatReadOnly && interruptAgentArgs(interruptTarget) !== null;
   const handleStopAgent = useLatestCallback(() => {
     const args = interruptAgentArgs(interruptTarget);
-    if (!args) {
+    if (!canInterrupt || !args) {
       showComposerError("Tab has no interrupt route");
       return;
     }
@@ -855,6 +857,7 @@ function TabSessionChatBody({
   }, [chatBacking, effectiveChatBackend]);
 
   const deleteSend = useLatestCallback((sendId: string) => {
+    if (closedChatReadOnly) return;
     void deleteTrackedChatMessage(tabId, sendId).catch((error: unknown) => showComposerError(error instanceof Error ? error.message : String(error)));
   }, [tabId]);
   const forkFrom = useLatestCallback((turnId: string) => { void runThreadHistory("fork", turnId); }, [tabId]);
@@ -865,7 +868,7 @@ function TabSessionChatBody({
   const canRevertTurns = descriptor?.agent_runtime?.threadHistory?.actions.includes("revert") === true;
   // A provider error's fix runs in a new terminal of this workspace that the person sees, never silently.
   const runCommand = useLatestCallback((command: string) => {
-    if (!workspaceId) return;
+    if (closedChatReadOnly || !workspaceId) return;
     void createTab(workspaceId, cwd ?? undefined).then((created) => { if (created) setPendingCommand(created.id, command); });
   }, [tabId]);
   const rowContext = useMemo<ChatTranscriptRowContext>(() => ({
@@ -975,7 +978,7 @@ function TabSessionChatBody({
   const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
   const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;
   const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? null;
-  const composerDock = useMemo(() => (
+  const composerDock = useMemo(() => closedChatReadOnly ? null : (
       <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress}
         above={(isWatcherTab && watcherSpec) || showChatComposer ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
         {remoteChatReconnecting && !remoteChat.state && <span className="sr-only" role="status" aria-live="polite">Reconnecting</span>}
@@ -1007,7 +1010,7 @@ function TabSessionChatBody({
           </>
         )}
       </ChatComposerSurface>
-  ), [tabId, tab, tabLock, setupView, tabProvider, turnInProgress, isWatcherTab, watcherSpec, showChatComposer, composerStatus,
+  ), [tabId, tab, tabLock, setupView, tabProvider, turnInProgress, isWatcherTab, watcherSpec, showChatComposer, closedChatReadOnly, composerStatus,
     remoteChatReconnecting, remoteChat.state, watcherModelBubble, sendFeedback.items, queueEditable, deliveryPlansSink, agentActivity,
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, queuedSendCount,
     ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, handleRespondPrompt, attachments, addAttachments,
@@ -1126,8 +1129,8 @@ function TabSessionChatBody({
         />
         </div>
         <div aria-hidden="true" style={{ height: mountedWindow.range.bottom }} />
-        {runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
-        {promptPart && <ChatMessageRow
+        {!closedChatReadOnly && runtime.questions.map((item) => <RuntimeQuestionCard key={JSON.stringify([tab?.session_binding_nonce, item.threadId, item.itemId])} tabId={tabId} item={item} onReceipt={observeChatSendStatus} />)}
+        {!closedChatReadOnly && promptPart && <ChatMessageRow
           msg={{ id: promptPart.id, type: "assistant", content: promptPart.prompt.question }}
           selected={false}
           joinNext={false}
@@ -1153,7 +1156,7 @@ function TabSessionChatBody({
       </CompactToolRowsProvider>
         {!setupInLog && setupState}
       <MessageSelectionBar
-        count={messageSelection.count}
+        count={closedChatReadOnly ? 0 : messageSelection.count}
         partial={messageSelection.partial}
         onCopy={messageSelection.copySelection}
         onQuote={messageSelection.quoteSelection}

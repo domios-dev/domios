@@ -279,6 +279,12 @@ fn chatbackend_reopen_still_valid(
         )
 }
 
+pub(super) type ReopenedChat = (
+    String,
+    serde_json::Value,
+    Option<[super::workspace::ClosedChatCopy; 2]>,
+);
+
 fn chatbackend_reopen_transition<Open, Close, After>(
     mux: &MuxState,
     guards: &TabReopenGuards,
@@ -288,12 +294,7 @@ fn chatbackend_reopen_transition<Open, Close, After>(
     after_commit: After,
 ) -> Result<Option<String>, String>
 where
-    Open: Fn(
-        &str,
-        &str,
-        &str,
-        Option<&ClosedTranscriptOwner>,
-    ) -> Result<(String, serde_json::Value), String>,
+    Open: Fn(&str, &str, &str, Option<&ClosedTranscriptOwner>) -> Result<ReopenedChat, String>,
     Close: Fn(&str, &str),
     After: Fn(&str, &str, &str, &str, serde_json::Value) -> Result<(), String>,
 {
@@ -344,15 +345,21 @@ where
                 _ => return Ok(None),
             }
         };
-        let (new_session, config) =
+        let (new_session, config, files) =
             open(&plugin_id, &resolved, &old_session, closed_owner.as_ref())?;
+        let files_current = files.as_ref().is_some_and(|files| {
+            files
+                .iter()
+                .all(super::workspace::ClosedChatCopy::is_current)
+        });
         let committed = {
             let mut mux = mux.write();
             let exclusive = closed_owner.as_ref().map(|owner| {
                 let sessions = guards.sessions.lock();
                 let current = mux.reopened_transcript_owner(&resolved).ok().flatten();
                 let new_binding = sessions.get(&(plugin_id.clone(), new_session.clone()));
-                let valid = current.as_ref() == Some(owner)
+                let valid = files_current
+                    && current.as_ref() == Some(owner)
                     && closed_chat_has_no_other_owner(
                         &mux,
                         &resolved,
@@ -401,16 +408,18 @@ where
             }
         };
         if !committed {
-            if closed_owner.is_some() {
-                use super::tab_chat::chatbackend_history as history;
-                let _ = std::fs::remove_file(history::session_path(&plugin_id, &new_session));
-                let _ =
-                    std::fs::remove_file(history::context_sidecar_path(&plugin_id, &new_session));
-                close(&plugin_id, &new_session);
-                return Err(closed_chat_context_refusal());
-            }
+            drop(files);
             close(&plugin_id, &new_session);
-            return Ok(None);
+            return if closed_owner.is_some() {
+                Err(closed_chat_context_refusal())
+            } else {
+                Ok(None)
+            };
+        }
+        if let Some(files) = files {
+            for file in files {
+                file.retain();
+            }
         }
         after_commit(&resolved, &plugin_id, &old_session, &new_session, config)?;
         Ok(Some(new_session))
@@ -787,19 +796,13 @@ impl ServiceContext {
             self.ext::<Arc<crate::service::tab_transport_chat::TabReopenGuards>>(),
             tab_id,
             |plugin_id, tab_id, old_session, closed_owner| {
+                if let Some(owner) = closed_owner {
+                    return self.reopen_closed_host_chat(plugin_id, tab_id, old_session, owner);
+                }
                 let path = crate::service::tab_chat::chatbackend_history::session_path(
                     plugin_id,
                     old_session,
                 );
-                if let Some(owner) = closed_owner {
-                    return self.reopen_closed_host_chat(
-                        plugin_id,
-                        tab_id,
-                        old_session,
-                        owner,
-                        &path,
-                    );
-                }
                 let mut config = crate::service::tab_chat::chatbackend_history::read_meta(&path)
                     .unwrap_or_else(|| serde_json::json!({}));
                 let mode = self
@@ -809,7 +812,7 @@ impl ServiceContext {
                     .and_then(|tab| tab.restorable_launch.execution_mode.clone());
                 super::remote_execution::restore_config(&mut config, mode.as_deref())?;
                 self.chatbackend_open_session(plugin_id, tab_id, config.clone())
-                    .map(|session| (session, config))
+                    .map(|session| (session, config, None))
             },
             |plugin_id, session_id| {
                 let _ = self.chatbackend_close(plugin_id, session_id);

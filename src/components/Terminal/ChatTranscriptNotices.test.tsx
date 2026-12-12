@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Tab } from "../../lib/types";
-import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
+import { ChatTranscriptNotices, isClosedChatReadOnly } from "./ChatTranscriptNotices";
 
 const tab: Tab = {
   id: "recovered",
@@ -47,6 +47,8 @@ function renderNotice(boot_failure_reason: string, boot_stage = tab.boot_stage) 
 test("a typed closed-chat refusal displays a read-only status without a retry action", () => {
   const reason = JSON.stringify({ code: "chat_backend_closed_context_unavailable", message: "opaque-copy" });
   const notice = renderNotice(reason);
+  assert.equal(isClosedChatReadOnly({ ...tab, boot_failure_reason: reason }), true);
+  assert.equal(isClosedChatReadOnly({ ...tab, boot_failure_reason: reason, boot_stage: "agent_ready" }), false);
   assert.match(notice, /role="alert"/);
   assert.match(notice, /Recovered chat is read-only/);
   assert.doesNotMatch(notice, /<button/);
