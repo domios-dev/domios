@@ -61,7 +61,7 @@ type SdkRuntimeMcpView = {
 
 export function liveMcpVisible(
   runtime: ProviderDescriptor["agent_runtime"] | undefined,
-  tab: Pick<Tab, "remote_peer_id"> | null | undefined,
+  tab: Pick<Tab, "remote_peer_id"> | { remote_peer_id?: string | null } | null | undefined,
 ): boolean {
   if (tab?.remote_peer_id) return false;
   const sdk = runtime?.sdkRuntime as SdkRuntimeMcpView | undefined;
@@ -90,6 +90,34 @@ export function mcpToolCountLabel(count: number | undefined): string | null {
   return `${count} ${count === 1 ? "tool" : "tools"}`;
 }
 
+export function mcpServerMeta(
+  server: Pick<McpServerEntry, "scope" | "transport" | "toolCount">,
+): string | null {
+  const parts = [server.scope, server.transport, mcpToolCountLabel(server.toolCount)].filter(
+    (part): part is string => Boolean(part),
+  );
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+export function mcpUnavailableMessage(snapshot: McpServersSnapshot): string {
+  if (!snapshot.supported) {
+    return "MCP server controls are unavailable for this session.";
+  }
+  const reason = snapshot.reason?.toLowerCase() ?? "";
+  if (reason.includes("unavailable on this runtime") || reason.includes("unsupported")) {
+    return "MCP server inspection is unavailable for this runtime.";
+  }
+  if (
+    reason.includes("not active")
+    || reason.includes("inactive")
+    || reason.includes("not bound")
+    || reason.includes("no live session")
+  ) {
+    return "No active connection. Send a message to establish a session.";
+  }
+  return "MCP server controls are currently unavailable.";
+}
+
 export function buildMcpMutationRequest(
   snapshot: McpServersSnapshot | null,
   action: "reconnect" | "toggle",
@@ -111,11 +139,11 @@ export function staticMcpUiError(kind: "load" | "refresh" | "reconnect" | "toggl
   switch (kind) {
     case "load":
     case "refresh":
-      return "Could not load live MCP server status. Refresh to check again.";
+      return "Could not load MCP server status. Refresh to check again.";
     case "reconnect":
-      return "Could not reconnect MCP server. Refresh status to inspect current state.";
+      return "Could not reconnect MCP server. Refresh to check current status.";
     case "toggle":
-      return "Could not update MCP server state. Refresh status to inspect current state.";
+      return "Could not update MCP server. Refresh to check current status.";
   }
 }
 
@@ -124,10 +152,10 @@ export function evaluateMcpOutcome(
   snapshot: McpServersSnapshot,
   serverName?: string,
   enabled?: boolean,
-): { kind: McpOutcomeStatus; text: string } {
+): { kind: McpOutcomeStatus; text: string } | null {
   if (action === "refresh") {
     if (!snapshot.supported || !snapshot.available) {
-      return { kind: "failed", text: "MCP servers are unavailable for this session." };
+      return null;
     }
     const count = snapshot.servers.length;
     return {
@@ -139,7 +167,7 @@ export function evaluateMcpOutcome(
   }
 
   if (!snapshot.supported || !snapshot.available || !serverName) {
-    return { kind: "failed", text: "Live MCP session handle is unavailable." };
+    return { kind: "failed", text: "No active connection. Refresh to check session status." };
   }
   const matches = snapshot.servers.filter((server) => server.name === serverName);
   if (matches.length !== 1) {

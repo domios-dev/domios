@@ -1,4 +1,11 @@
-import { mcpStatusLabel, mcpToolCountLabel } from "./mcpModel";
+import type { ReactNode } from "react";
+import { Button } from "../shared/Button";
+import {
+  mcpServerMeta,
+  mcpStatusLabel,
+  mcpUnavailableMessage,
+  type McpServerStatus,
+} from "./mcpModel";
 import { useSessionMcp } from "./useSessionMcp";
 
 function pendingAnnouncement(pending: ReturnType<typeof useSessionMcp>["pending"]): string | null {
@@ -9,7 +16,21 @@ function pendingAnnouncement(pending: ReturnType<typeof useSessionMcp>["pending"
   return `${pending.enabled ? "Enabling" : "Disabling"} ${pending.serverName}...`;
 }
 
-export function SessionMcpDetails({ tabId }: { tabId: string }) {
+function statusToneClass(status: McpServerStatus): string {
+  if (status === "failed") return "text-[var(--ct-err)] font-medium";
+  if (status === "needs-auth") return "text-[var(--ct-warn)] font-medium";
+  return "text-[var(--ct-muted-fg)]";
+}
+
+export function SessionMcpDetails({
+  tabId,
+  titleId,
+  headerActions,
+}: {
+  tabId: string;
+  titleId?: string;
+  headerActions?: ReactNode;
+}) {
   const mcp = useSessionMcp(tabId, true);
   const statusText = pendingAnnouncement(mcp.pending) ?? mcp.notice;
   const unavailable = mcp.snapshot !== null && (!mcp.snapshot.supported || !mcp.snapshot.available);
@@ -18,38 +39,41 @@ export function SessionMcpDetails({ tabId }: { tabId: string }) {
   return (
     <div className="min-w-0 w-full space-y-2 text-xs text-[var(--ct-fg)]" data-testid="session-mcp-panel">
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">MCP servers</span>
-        <button
-          type="button"
-          className="rounded border border-[var(--ct-border)] px-2 py-0.5 text-[11px] disabled:opacity-50"
-          disabled={mcp.busy}
-          aria-label="Refresh MCP servers"
-          onClick={mcp.refresh}
-        >
-          {mcp.pending?.kind === "refresh" ? "Refreshing..." : "Refresh"}
-        </button>
+        <span id={titleId} className="font-medium">MCP servers</span>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="compact"
+            disabled={mcp.busy}
+            aria-label="Refresh MCP servers"
+            onClick={mcp.refresh}
+          >
+            {mcp.pending?.kind === "refresh" ? "Refreshing..." : "Refresh"}
+          </Button>
+          {headerActions}
+        </div>
       </div>
 
       {statusText && (
-        <p role="status" aria-live="polite" className="text-[11px] text-[var(--ct-muted-fg)]">
+        <p role="status" aria-live="polite" className="text-[11px] text-[var(--ct-muted-fg)] break-words">
           {statusText}
         </p>
       )}
 
       {mcp.error && (
-        <p role="alert" className="text-[11px] text-[var(--ct-err)]">
+        <p role="alert" className="text-[11px] text-[var(--ct-err)] break-words">
           {mcp.error}
         </p>
       )}
 
-      {unavailable && (
-        <p data-testid="session-mcp-unavailable" className="text-[11px] text-[var(--ct-muted-fg)]">
-          {mcp.snapshot?.reason ?? "MCP server controls are unavailable for this session."}
+      {unavailable && !mcp.error && mcp.snapshot && (
+        <p data-testid="session-mcp-unavailable" className="text-[11px] text-[var(--ct-muted-fg)] break-words">
+          {mcpUnavailableMessage(mcp.snapshot)}
         </p>
       )}
 
       {mcp.snapshot?.supported && mcp.snapshot.available && mcp.snapshot.servers.length === 0 && (
-        <p data-testid="session-mcp-empty" className="text-[11px] text-[var(--ct-muted-fg)]">
+        <p data-testid="session-mcp-empty" className="text-[11px] text-[var(--ct-muted-fg)] break-words">
           No MCP servers configured for this session.
         </p>
       )}
@@ -58,61 +82,71 @@ export function SessionMcpDetails({ tabId }: { tabId: string }) {
         <ul role="list" aria-label="MCP servers" className="space-y-1.5">
           {mcp.snapshot.servers.map((server) => {
             const isDisabled = server.status === "disabled";
-            const tools = mcpToolCountLabel(server.toolCount);
+            const meta = mcpServerMeta(server);
             const isReconnecting = mcp.pending?.kind === "reconnect" && mcp.pending.serverName === server.name;
             const isToggling = mcp.pending?.kind === "toggle" && mcp.pending.serverName === server.name;
+            const hasControls = server.canReconnect || server.canToggle;
             return (
               <li
                 key={server.name}
                 data-testid={`mcp-server-${server.name}`}
-                className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--ct-border)] px-2 py-1.5"
+                className="flex flex-wrap items-start justify-between gap-2 rounded border border-[var(--ct-border)] px-2 py-1.5"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-medium break-all">{server.name}</span>
-                    <span data-testid={`mcp-status-${server.name}`} className="text-[11px] text-[var(--ct-muted-fg)]">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="font-medium break-words [overflow-wrap:anywhere]">{server.name}</span>
+                    <span
+                      data-testid={`mcp-status-${server.name}`}
+                      className={`text-[11px] ${statusToneClass(server.status)}`}
+                    >
                       {mcpStatusLabel(server.status)}
                     </span>
-                    {server.scope && <span className="text-[10px] text-[var(--ct-muted-fg)]">· {server.scope}</span>}
-                    {server.transport && <span className="text-[10px] text-[var(--ct-muted-fg)]">· {server.transport}</span>}
-                    {tools && <span className="text-[10px] text-[var(--ct-muted-fg)]">· {tools}</span>}
                   </div>
+                  {meta && (
+                    <p
+                      data-testid={`mcp-meta-${server.name}`}
+                      className="text-[10px] text-[var(--ct-muted-fg)] break-words"
+                    >
+                      {meta}
+                    </p>
+                  )}
                   {server.serverInfo && (
-                    <p className="text-[10px] text-[var(--ct-muted-fg)]">
+                    <p className="text-[10px] text-[var(--ct-muted-fg)] break-words [overflow-wrap:anywhere]">
                       {server.serverInfo.name}{server.serverInfo.version ? ` ${server.serverInfo.version}` : ""}
                     </p>
                   )}
                   {server.error && (
-                    <p className="text-[11px] text-[var(--ct-err)] break-words">
+                    <p className="text-[11px] text-[var(--ct-err)] break-words [overflow-wrap:anywhere]">
                       {server.error}
                     </p>
                   )}
                 </div>
-                <div role="group" aria-label={`Controls for ${server.name}`} className="flex items-center gap-1.5">
-                  {server.canReconnect && (
-                    <button
-                      type="button"
-                      className="rounded border border-[var(--ct-border)] px-2 py-0.5 text-[11px] disabled:opacity-50"
-                      disabled={!canMutate}
-                      aria-label={`Reconnect ${server.name}`}
-                      onClick={() => mcp.reconnect(server.name)}
-                    >
-                      {isReconnecting ? "Reconnecting..." : "Reconnect"}
-                    </button>
-                  )}
-                  {server.canToggle && (
-                    <button
-                      type="button"
-                      className="rounded border border-[var(--ct-border)] px-2 py-0.5 text-[11px] disabled:opacity-50"
-                      disabled={!canMutate}
-                      aria-pressed={!isDisabled}
-                      aria-label={`${isDisabled ? "Enable" : "Disable"} ${server.name}`}
-                      onClick={() => mcp.toggle(server.name, isDisabled)}
-                    >
-                      {isToggling ? "Updating..." : isDisabled ? "Enable" : "Disable"}
-                    </button>
-                  )}
-                </div>
+                {hasControls && (
+                  <div role="group" aria-label={`Controls for ${server.name}`} className="flex shrink-0 items-center gap-1">
+                    {server.canReconnect && (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        disabled={!canMutate}
+                        aria-label={`Reconnect ${server.name}`}
+                        onClick={() => mcp.reconnect(server.name)}
+                      >
+                        {isReconnecting ? "Reconnecting..." : "Reconnect"}
+                      </Button>
+                    )}
+                    {server.canToggle && (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        disabled={!canMutate}
+                        aria-label={`${isDisabled ? "Enable" : "Disable"} ${server.name}`}
+                        onClick={() => mcp.toggle(server.name, isDisabled)}
+                      >
+                        {isToggling ? "Updating..." : isDisabled ? "Enable" : "Disable"}
+                      </Button>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}

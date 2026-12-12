@@ -514,4 +514,57 @@ it("omits Sleep for working, waiting, frozen, protected, general, utility, booti
   }
 });
 
+it("exposes MCP servers only for eligible local interactive tabs and honors locked and read-only protection", () => {
+  const mcpDescriptor: ProviderDescriptor = {
+    ...CURRENT,
+    agent_runtime: {
+      sdkRuntime: {
+        bundleScript: "sdk-host/index.mjs",
+        sdkPackage: "@anthropic-ai/claude-agent-sdk",
+        sdkVersion: "0.2.98",
+        minHostRuntimeVersion: "20.0.0",
+        executableEnv: "CODETERM_NODE_BIN",
+        liveMcpControls: true,
+      },
+    },
+  };
+
+  const eligible = buildTabMenu(input("header", { descriptor: mcpDescriptor, canOpenMcpServers: true }));
+  const mcpItem = eligible.find((entry) => entry.kind === "item" && entry.id === "mcp-servers");
+  expect(mcpItem).toEqual({
+    kind: "item",
+    id: "mcp-servers",
+    testId: "tab-menu-mcp-servers",
+    label: "MCP servers",
+    icon: "mcpServers",
+    action: { type: "openMcpServers" },
+  });
+
+  const hiddenCases: Array<[string, Partial<TabMenuInput>]> = [
+    ["without surface opt-in", { descriptor: mcpDescriptor }],
+    ["unsupported descriptor", { descriptor: CURRENT, canOpenMcpServers: true }],
+    ["remote tab", { descriptor: mcpDescriptor, canOpenMcpServers: true, tab: tab({ remote_peer_id: "peer-1" }) }],
+    ["read-only curator tab", { descriptor: mcpDescriptor, canOpenMcpServers: true, tab: tab({ role_profile: "curator" }) }],
+    ["locked tab", { descriptor: mcpDescriptor, canOpenMcpServers: true, tab: tab({ locked: true }) }],
+    ["owned tab", { descriptor: mcpDescriptor, canOpenMcpServers: true, tab: tab({ ownership: { controller_title: "Elgar", peer_id: "peer-a", peer_name: "Peer A" } }) }],
+    ["neighbor authority tab", { descriptor: mcpDescriptor, canOpenMcpServers: true, tab: tab({ neighbor_authority: { uid: "uid-1", friendship_id: "friend-1", root_tab_id: null } }) }],
+  ];
+  for (const [label, overrides] of hiddenCases) {
+    const entries = buildTabMenu(input("header", overrides));
+    if (entries.some((entry) => entry.id === "mcp-servers")) {
+      throw new Error(`mcp-servers should be hidden for ${label}`);
+    }
+  }
+
+  const billingLocked = buildTabMenu(input("header", {
+    descriptor: mcpDescriptor,
+    canOpenMcpServers: true,
+    lock: { locked: true, limit: "agent.tabs", label: "Upgrade required" },
+  }));
+  const lockedEntry = billingLocked.find((entry) => entry.kind === "item" && entry.id === "mcp-servers");
+  if (lockedEntry?.kind !== "item" || lockedEntry.disabled !== true || lockedEntry.title !== "Upgrade required") {
+    throw new Error("mcp-servers should be disabled with lock label when tab is billing-locked");
+  }
+});
+
 finish();
