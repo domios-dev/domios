@@ -5,8 +5,9 @@ import { type CommandRow } from "../codeterm/commandShape";
 import { describeAction } from "../codeterm/templates";
 import { usePluginNameResolver } from "../codeterm/PluginNames";
 import type { PluginNameResolver } from "../codeterm/pluginAction";
-import { actionVisual } from "./toolVisualModel";
+import { actionVisual, toolOutcomeVisual } from "./toolVisualModel";
 import { toolKindVisual, type ToolKindVisual } from "./toolKindVisual";
+import { effectiveToolStatus } from "./ToolOutcomeFacts";
 
 export const COMMAND_TREE_CAP = 3;
 
@@ -23,6 +24,8 @@ export interface Branch {
   role?: CommandRow["role"];
   dim?: boolean;
   marker?: string;
+  status?: ToolEvent["status"];
+  rowStatus?: ToolEvent["status"];
 }
 
 export function commandCallKey(event: ToolEvent): string {
@@ -42,18 +45,28 @@ function lineLabel(count: number): string {
   return `${count} ${count === 1 ? "line" : "lines"}`;
 }
 
-function segmentBranch(row: CommandRow, resolvePlugin?: PluginNameResolver): Branch {
+function segmentBranch(row: CommandRow, resolvePlugin: PluginNameResolver | undefined, firstOfMember: boolean): Branch {
+  const rowStatus = row.event ? effectiveToolStatus(row.event) : undefined;
+  const status = firstOfMember ? rowStatus : undefined;
+  const marker = firstOfMember && rowStatus === "error" && row.event?.exitCode !== undefined
+    ? `exit ${row.event.exitCode}`
+    : undefined;
+  const meta = {
+    ...(status ? { status } : {}),
+    ...(rowStatus ? { rowStatus } : {}),
+    ...(marker ? { marker } : {}),
+  };
   if (row.role === "codeterm") {
     const { lead, object } = describeAction(row.invocation, undefined, undefined, undefined, resolvePlugin);
     const visual = actionVisual(row.invocation);
-    return { kind: "segment", role: row.role, glyph: visual.glyph, color: visual.color, iconColor: visual.color, lead, object };
+    return { kind: "segment", role: row.role, glyph: visual.glyph, color: visual.color, iconColor: visual.color, lead, object, ...meta };
   }
   if (row.role === "script") {
     const { language, lineCount } = row.script;
-    return { kind: "segment", role: row.role, glyph: FileCode, color: "var(--ct-cyan)", lead: language, object: lineLabel(lineCount) };
+    return { kind: "segment", role: row.role, glyph: FileCode, color: "var(--ct-cyan)", lead: language, object: lineLabel(lineCount), ...meta };
   }
   return {
-    kind: "segment", role: row.role, glyph: Terminal, color: toolKindVisual.command.color, lead: row.segment.text,
+    kind: "segment", role: row.role, glyph: Terminal, color: toolKindVisual.command.color, lead: row.segment.text, ...meta,
   };
 }
 
@@ -83,8 +96,10 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
         const open = renderDetail != null && openIndex === index;
         const Glyph = branch.glyph;
         const name = branch.object ? `${branch.lead.replace(/\s+/g, " ").trim()} ${branch.object}` : branch.lead;
+        const statusOutcome = branch.status ? toolOutcomeVisual[branch.status] : undefined;
+        const StatusIcon = statusOutcome?.glyph;
         return (
-          <li key={index} data-testid="chat-command-tree-line" data-branch-kind={branch.kind} data-row-role={branch.role} className="min-w-0">
+          <li key={index} data-testid="chat-command-tree-line" data-branch-kind={branch.kind} data-row-role={branch.role} data-row-status={branch.rowStatus} className="min-w-0">
             <button
               type="button"
               aria-expanded={renderDetail ? open : undefined}
@@ -106,6 +121,21 @@ export function BranchList({ branches, cap, openIndex, onBranch, renderDetail, l
               )}
               {branch.marker && (
                 <span data-testid="chat-command-tree-marker" className="shrink-0 text-[10px]" style={{ color: "var(--ct-red)", opacity: 0.75 }}>{branch.marker}</span>
+              )}
+              {statusOutcome && StatusIcon && (
+                <span
+                  data-testid="chat-command-tree-status"
+                  aria-label={statusOutcome.label}
+                  className="ml-auto flex shrink-0 items-center"
+                >
+                  <StatusIcon
+                    aria-hidden="true"
+                    size={11}
+                    className={branch.status === "pending" ? "shrink-0 motion-safe:animate-spin motion-reduce:hidden" : "shrink-0"}
+                    style={{ color: branch.status === "pending" ? "var(--ct-muted-fg)" : statusOutcome.color }}
+                  />
+                  {branch.status === "pending" && <span aria-hidden="true" className="hidden motion-reduce:inline">…</span>}
+                </span>
               )}
             </button>
             {open && <div data-testid="chat-command-tree-detail" className="mb-1 ml-[5ch] mt-0.5 min-w-0">{renderDetail?.(index)}</div>}
@@ -143,6 +173,13 @@ export function CommandTree({ rows, cap, openIndex, onLine, renderDetail, label 
   onExpand?: () => void;
 }) {
   const resolvePlugin = usePluginNameResolver();
-  const branches = useMemo(() => rows.map((row) => segmentBranch(row, resolvePlugin)), [rows, resolvePlugin]);
+  const branches = useMemo(() => {
+    const seenMembers = new Set<ToolEvent>();
+    return rows.map((row) => {
+      const firstOfMember = row.event != null && !seenMembers.has(row.event);
+      if (row.event) seenMembers.add(row.event);
+      return segmentBranch(row, resolvePlugin, firstOfMember);
+    });
+  }, [rows, resolvePlugin]);
   return <BranchList branches={branches} cap={cap} openIndex={openIndex} onBranch={onLine} renderDetail={renderDetail} label={label} quiet={quiet} onExpand={onExpand} />;
 }

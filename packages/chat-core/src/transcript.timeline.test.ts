@@ -1,7 +1,16 @@
 import { expect, test } from "vitest";
 import { parseDsBlocks } from "./dsBlocks";
 import { envelopeRows, type MessageSegment } from "./envelope";
-import { createTranscriptState, projectTranscript, reduceTranscript, transcriptRows } from "./transcript";
+import { reconcileRow } from "./merge";
+import {
+  createTranscriptState,
+  projectTranscript,
+  reduceTranscript,
+  transcriptBackfillCursor,
+  transcriptCommittedEnd,
+  transcriptOffsetKind,
+  transcriptRows,
+} from "./transcript";
 import { reduceToolEvents } from "./toolEvents";
 import type { NormalizedChatMessage } from "./types";
 
@@ -148,4 +157,365 @@ test("a cold wrapped echo with exact host correlation projects the completed car
   ], "source");
   expect(result.rows).toHaveLength(1);
   expect(result.rows[0].segments).toEqual([{ ...frame, correlationId: "trusted" }]);
+});
+
+test("terminal command and video tools resist late running updates while active controls and changed nonces stay accurate", () => {
+  const cmdDone: NormalizedChatMessage = {
+    id: "cmd-1", type: "tool_call", content: "", toolId: "cmd-1", toolKind: "command",
+    toolName: "commandExecution", toolInput: { command: "echo ok" },
+    toolStatus: "completed", toolExitCode: 0, toolError: false, toolResult: "ok",
+    toolStartedAtMs: 1_000, toolCompletedAtMs: 2_000, seq: 10, timestamp: at(10),
+  };
+  const videoFailed: NormalizedChatMessage = {
+    id: "vid-1", type: "tool_call", content: "", toolId: "vid-1", toolKind: "generic",
+    toolName: "video · render", toolInput: { shot: "s1" },
+    toolStatus: "failed", toolError: true, toolResult: "codec error",
+    toolStartedAtMs: 1_500, toolCompletedAtMs: 2_500, seq: 11, timestamp: at(11),
+  };
+  const activeControl: NormalizedChatMessage = {
+    id: "cmd-active", type: "tool_call", content: "", toolId: "cmd-active", toolKind: "command",
+    toolName: "commandExecution", toolInput: { command: "sleep 30" },
+    toolStatus: "running", toolStartedAtMs: 3_000, toolResult: "still running", seq: 12, timestamp: at(12),
+  };
+
+  let state = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 120, unit: "bytes" },
+    rows: [cmdDone, videoFailed, activeControl],
+  }).state;
+
+  // Late running updates for settled IDs never downgrade them; active control keeps running and grows output.
+  state = reduceTranscript(state, {
+    kind: "delta", authority, range: null,
+    rows: [
+      { ...cmdDone, toolStatus: "running", toolExitCode: undefined, toolError: undefined, toolCompletedAtMs: undefined, toolResult: "partial", seq: 13 },
+      { ...videoFailed, toolStatus: "running", toolError: undefined, toolCompletedAtMs: undefined, toolResult: "rendering", seq: 14 },
+      { ...activeControl, toolResult: "still running\nline 2", seq: 15 },
+    ],
+  }).state;
+
+  const events = reduceToolEvents(projectTranscript(state, [], "source").rows);
+  expect(events).toHaveLength(3);
+  expect(events.map(item => item.kind === "tool" ? [item.event.id, item.event.status] : [])).toEqual([
+    ["cmd-1", "success"],
+    ["vid-1", "error"],
+    ["cmd-active", "pending"],
+  ]);
+  const activeEvent = events[2].kind === "tool" ? events[2].event : null;
+  expect(activeEvent?.result).toBe("still running\nline 2");
+  expect(activeEvent?.message.toolStatus).toBe("running");
+
+  // Changed sessionBindingNonce rotates state cleanly and does not carry over prior terminal state.
+  const rotated = reduceTranscript(state, {
+    kind: "snapshot",
+    authority: { ...authority, sessionBindingNonce: "binding-2" },
+    range: { start: 0, end: 80, unit: "bytes" },
+    rows: [{ ...cmdDone, toolStatus: "running", toolExitCode: undefined, toolError: undefined, toolCompletedAtMs: undefined }],
+  });
+  expect(rotated.outcome).toBe("rotated");
+  const rotatedEvents = reduceToolEvents(projectTranscript(rotated.state, [], "source").rows);
+  expect(rotatedEvents[0]?.kind === "tool" && rotatedEvents[0].event.status).toBe("pending");
+});
+
+test("ranged gap catch-up supersedes stale unranged running tools and partial assistant text once without regression", () => {
+  const askUser: NormalizedChatMessage = { id: "ask-turn", type: "user", content: "Proceed?", seq: 1, timestamp: at(1) };
+  const cmdRunning: NormalizedChatMessage = {
+    id: "cmd-gap", type: "tool_call", content: "", toolId: "cmd-gap", toolKind: "command",
+    toolName: "commandExecution", toolInput: { command: "Get-Content rim37a.log" },
+    toolStatus: "running", toolStartedAtMs: 10_000, toolResult: "partial log", seq: 2, timestamp: at(2),
+  };
+  const videoRunning: NormalizedChatMessage = {
+    id: "vid-gap", type: "tool_call", content: "", toolId: "vid-gap", toolKind: "generic",
+    toolName: "video · probe", toolInput: { path: "shot.mp4" },
+    toolStatus: "running", toolStartedAtMs: 11_000, seq: 3, timestamp: at(3),
+  };
+  const partialReply: NormalizedChatMessage = {
+    id: "reply-ver", type: "assistant", content: "**Версия", seq: 4, timestamp: at(4),
+  };
+
+  let state = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 100, unit: "bytes" }, rows: [askUser],
+  }).state;
+  // Unranged live deltas arrive before disconnect.
+  state = reduceTranscript(state, {
+    kind: "delta", authority, range: null, rows: [cmdRunning, videoRunning, partialReply],
+  }).state;
+
+  // Gap catch-up ranged snapshot returns authoritative terminal tool statuses and full later text.
+  const completeReply: NormalizedChatMessage = {
+    ...partialReply, content: "**Версия 1.24.3** — complete authoritative answer.", seq: 4,
+  };
+  const laterReply: NormalizedChatMessage = {
+    id: "reply-later", type: "assistant", content: "Follow-up summary", seq: 5, timestamp: at(30),
+  };
+  const catchUpBatch = {
+    kind: "snapshot" as const,
+    authority,
+    range: { start: 0, end: 240, unit: "bytes" as const },
+    rows: [
+      askUser,
+      { ...cmdRunning, toolStatus: "completed" as const, toolExitCode: 0, toolError: false, toolResult: "full log", toolCompletedAtMs: 12_000 },
+      { ...videoRunning, toolStatus: "completed" as const, toolError: false, toolResult: "ok", toolCompletedAtMs: 13_000 },
+      completeReply,
+      laterReply,
+    ],
+  };
+
+  // Refresh twice and replay a late stale partial delta.
+  state = reduceTranscript(state, catchUpBatch).state;
+  state = reduceTranscript(state, catchUpBatch).state;
+  state = reduceTranscript(state, { kind: "delta", authority, range: null, rows: [partialReply, cmdRunning] }).state;
+
+  const rows = projectTranscript(state, [], "source").rows;
+  expect(rows.map(row => row.id)).toEqual(["ask-turn", "cmd-gap", "vid-gap", "reply-ver", "reply-later"]);
+  expect(rows.find(row => row.id === "reply-ver")?.content).toBe(completeReply.content);
+  const reduced = reduceToolEvents(rows);
+  expect(reduced[1]?.kind === "tool" && reduced[1].event.status).toBe("success");
+  expect(reduced[2]?.kind === "tool" && reduced[2].event.status).toBe("success");
+
+  // Switching from an items fallback snapshot to a bytes snapshot adopts cleanly without unit collision.
+  const itemsState = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 200, unit: "items" }, rows: [askUser, cmdRunning],
+  }).state;
+  const upgraded = reduceTranscript(itemsState, {
+    kind: "snapshot", authority, range: { start: 0, end: 150, unit: "bytes" }, rows: catchUpBatch.rows,
+  });
+  expect(upgraded.outcome).toBe("adopted");
+  expect(projectTranscript(upgraded.state, [], "source").rows.find(row => row.id === "cmd-gap")?.toolStatus).toBe("completed");
+});
+
+test("tool_result settles a running tool_call and command batches isolate unrelated utility jobs", () => {
+  const callRunning: NormalizedChatMessage = {
+    id: "async-call", type: "tool_call", content: "", toolId: "async-call", toolKind: "command",
+    toolName: "exec_command", toolInput: { command: "Get-Content rim37a.log" },
+    toolStatus: "running", toolStartedAtMs: 5_000, toolResult: "chunk 1",
+  };
+  const settledResult: NormalizedChatMessage = {
+    id: "async-call:result", type: "tool_result", content: "chunk 2", toolId: "async-call",
+    toolExitCode: 0, toolCompletedAtMs: 9_000,
+  };
+  const stillRunningOnly = reduceToolEvents([callRunning]);
+  expect(stillRunningOnly[0]?.kind === "tool" && stillRunningOnly[0].event.status).toBe("pending");
+  const settled = reduceToolEvents([callRunning, settledResult]);
+  expect(settled).toHaveLength(1);
+  expect(settled[0]?.kind === "tool" && settled[0].event.status).toBe("success");
+  expect(settled[0]?.kind === "tool" && settled[0].event.message.toolStatus).toBe("completed");
+
+  const closeDone: NormalizedChatMessage = {
+    id: "close-52438", type: "tool_call", content: "", toolId: "close-52438", toolKind: "command",
+    toolFlowId: "turn-m", sourceSessionId: "s-mobile",
+    toolInput: { command: "Close-Session 52438", commandBatchId: "mix" },
+    toolStatus: "completed", toolError: false, toolExitCode: 0, toolStartedAtMs: 1_000, toolCompletedAtMs: 1_500, toolResult: "closed",
+  };
+  const failRead: NormalizedChatMessage = {
+    id: "read-fail", type: "tool_call", content: "", toolId: "read-fail", toolKind: "command",
+    toolFlowId: "turn-m", sourceSessionId: "s-mobile",
+    toolInput: { command: "Get-Content missing.json", commandBatchId: "mix" },
+    toolStatus: "failed", toolError: true, toolExitCode: 2, toolStartedAtMs: 2_000, toolCompletedAtMs: 2_300, toolResult: "not found",
+  };
+  const liveRead: NormalizedChatMessage = {
+    id: "read-live", type: "tool_call", content: "", toolId: "read-live", toolKind: "command",
+    toolFlowId: "turn-m", sourceSessionId: "s-mobile",
+    toolInput: { command: "Get-Content look37.py", commandBatchId: "mix" },
+    toolStatus: "running", toolStartedAtMs: 4_000, toolResult: "partial yield",
+  };
+  const utilityJob: NormalizedChatMessage = {
+    id: "util-job", type: "tool_call", content: "", toolId: "util-job", toolKind: "command",
+    toolFlowId: "turn-m", sourceSessionId: "s-mobile",
+    toolInput: { command: "build.sh dev", commandBatchId: "mix" },
+    toolBackgroundTaskId: "utility-99", toolStatus: "running", toolStartedAtMs: 500,
+  };
+
+  const midRun = reduceToolEvents([closeDone, failRead, liveRead, utilityJob]);
+  expect(midRun).toHaveLength(2);
+  const groupBefore = midRun[0]?.kind === "tool" ? midRun[0].event : null;
+  const utilityBefore = midRun[1]?.kind === "tool" ? midRun[1].event : null;
+  expect(groupBefore?.commandBatch?.map(m => [m.id, m.status])).toEqual([
+    ["close-52438", "success"],
+    ["read-fail", "error"],
+    ["read-live", "pending"],
+  ]);
+  expect(groupBefore?.status).toBe("pending");
+  expect(groupBefore?.message.toolStatus).toBe("running");
+  expect(groupBefore?.message.toolStartedAtMs).toBe(4_000);
+  expect(utilityBefore?.id).toBe("util-job");
+  expect(utilityBefore?.status).toBe("pending");
+
+  const finished = reduceToolEvents([
+    closeDone,
+    failRead,
+    { ...liveRead, toolStatus: "completed", toolError: false, toolExitCode: 0, toolCompletedAtMs: 5_000, toolResult: "done" },
+    utilityJob,
+  ]);
+  expect(finished).toHaveLength(2);
+  const groupAfter = finished[0]?.kind === "tool" ? finished[0].event : null;
+  expect(groupAfter?.status).toBe("error");
+  expect(groupAfter?.exitCode).toBe(2);
+  expect(groupAfter?.message.toolStatus).toBe("failed");
+  expect(groupAfter?.message.toolCompletedAtMs).toBe(5_000);
+  expect(finished[1]?.kind === "tool" && finished[1].event.status).toBe("pending");
+});
+
+test("delayed ranged snapshot supersedes matching running rows while preserving unseen live rows, bounds, gap rebases and mixed-unit controls", () => {
+  const runningA: NormalizedChatMessage = {
+    id: "tool-A", type: "tool_call", content: "", toolId: "tool-A", toolKind: "command",
+    toolName: "commandExecution", toolInput: { command: "echo A" },
+    toolStatus: "running", toolStartedAtMs: 1_000, toolResult: "partial", seq: 1, timestamp: at(1),
+  };
+  const terminalA: NormalizedChatMessage = {
+    ...runningA, toolStatus: "completed", toolExitCode: 0, toolError: false,
+    toolCompletedAtMs: 2_000, toolResult: "done A",
+  };
+  const uniqueLiveToolB: NormalizedChatMessage = {
+    id: "tool-B", type: "tool_call", content: "", toolId: "tool-B", toolKind: "command",
+    toolName: "commandExecution", toolInput: { command: "echo B" },
+    toolStatus: "running", toolStartedAtMs: 3_000, seq: 2, timestamp: at(3),
+  };
+  const uniqueLiveResultB: NormalizedChatMessage = {
+    id: "tool-B:result", type: "tool_result", content: "done B", toolId: "tool-B",
+    toolExitCode: 0, toolCompletedAtMs: 3_500, seq: 3, timestamp: at(4),
+  };
+  const uniqueLiveUser: NormalizedChatMessage = {
+    id: "user-live", type: "user", content: "follow up", seq: 4, timestamp: at(5),
+  };
+
+  // Mixed live [old running A, later unique B + result + user] before delayed ranged snapshot [terminal A only].
+  const state = reduceTranscript(createTranscriptState(), {
+    kind: "delta", authority, range: null,
+    rows: [runningA, uniqueLiveToolB, uniqueLiveResultB, uniqueLiveUser],
+  }).state;
+  const caughtUp = reduceTranscript(state, {
+    kind: "snapshot", authority, range: { start: 0, end: 200, unit: "bytes" },
+    rows: [terminalA],
+  });
+  expect(caughtUp.outcome).toBe("adopted");
+  const rows = projectTranscript(caughtUp.state, [], "source").rows;
+  expect(rows.map(row => row.id)).toEqual(["tool-A", "tool-B", "tool-B:result", "user-live"]);
+  expect(rows.filter(row => row.id === "tool-A")).toHaveLength(1);
+  expect(rows[0]?.toolStatus).toBe("completed");
+  const reduced = reduceToolEvents(rows);
+  expect(reduced[0]?.kind === "tool" && reduced[0].event.status).toBe("success");
+  expect(reduced[1]?.kind === "tool" && reduced[1].event.status).toBe("success");
+
+  // Changed sessionBindingNonce control: neither terminal A nor unseen live B leaks into the new nonce.
+  const rotated = reduceTranscript(caughtUp.state, {
+    kind: "snapshot",
+    authority: { ...authority, sessionBindingNonce: "binding-next" },
+    range: { start: 0, end: 120, unit: "bytes" },
+    rows: [{ id: "fresh-only", type: "assistant", content: "new binding", seq: 1, timestamp: at(10) }],
+  });
+  expect(rotated.outcome).toBe("rotated");
+  expect(projectTranscript(rotated.state, [], "source").rows.map(row => row.id)).toEqual(["fresh-only"]);
+
+  // Mixed-unit control (items -> bytes): never compares offsets numerically, rebases pre-window rows, keeps later unique B.
+  const preWindow: NormalizedChatMessage = { id: "pre-window", type: "assistant", content: "old", seq: 0, timestamp: at(0) };
+  const itemsMixed = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 200, unit: "items" },
+    rows: [preWindow, runningA, uniqueLiveToolB],
+  }).state;
+  const itemsToBytes = reduceTranscript(itemsMixed, {
+    kind: "snapshot", authority, range: { start: 500, end: 1_000, unit: "bytes" },
+    rows: [terminalA],
+  });
+  expect(itemsToBytes.outcome).toBe("adopted");
+  expect(transcriptOffsetKind(itemsToBytes.state)).toBe("bytes");
+  expect(transcriptBackfillCursor(itemsToBytes.state)).toBe(500);
+  expect(transcriptCommittedEnd(itemsToBytes.state)).toBe(1_000);
+  expect(projectTranscript(itemsToBytes.state, [], "source").rows.map(row => [row.id, row.toolStatus])).toEqual([
+    ["tool-A", "completed"],
+    ["tool-B", "running"],
+  ]);
+
+  // Mixed-unit control (bytes -> items): adopts cleanly and preserves later unique B without comparing units.
+  const bytesMixed = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 400, unit: "bytes" },
+    rows: [preWindow, runningA, uniqueLiveToolB],
+  }).state;
+  const bytesToItems = reduceTranscript(bytesMixed, {
+    kind: "snapshot", authority, range: { start: 50, end: 51, unit: "items" },
+    rows: [terminalA],
+  });
+  expect(bytesToItems.outcome).toBe("adopted");
+  expect(transcriptOffsetKind(bytesToItems.state)).toBe("items");
+  expect(transcriptBackfillCursor(bytesToItems.state)).toBe(50);
+  expect(transcriptCommittedEnd(bytesToItems.state)).toBe(null);
+  expect(projectTranscript(bytesToItems.state, [], "source").rows.map(row => [row.id, row.toolStatus])).toEqual([
+    ["tool-A", "completed"],
+    ["tool-B", "running"],
+  ]);
+
+  // Legitimate disjoint forward bytes jump evicts stale pre-gap ranged and pre-gap unranged rows.
+  const preGap = reduceTranscript(
+    reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority, range: { start: 0, end: 100, unit: "bytes" }, rows: [preWindow],
+    }).state,
+    { kind: "delta", authority, range: null, rows: [runningA, uniqueLiveToolB] },
+  ).state;
+  const tailRow: NormalizedChatMessage = { id: "post-gap", type: "assistant", content: "tail", seq: 20, timestamp: at(40) };
+  const jumped = reduceTranscript(preGap, {
+    kind: "snapshot", authority, range: { start: 5_000, end: 6_000, unit: "bytes" }, rows: [tailRow],
+  });
+  expect(jumped.outcome).toBe("adopted");
+  expect(transcriptBackfillCursor(jumped.state)).toBe(5_000);
+  expect(projectTranscript(jumped.state, [], "source").rows.map(row => row.id)).toEqual(["post-gap"]);
+
+  // Retention bound trims excess unseen live tail rows kept across a ranged snapshot.
+  const manyLive = reduceTranscript(createTranscriptState(), {
+    kind: "delta", authority, range: null,
+    rows: [
+      { id: "live-1", type: "assistant", content: "1", seq: 1, timestamp: at(1) },
+      { id: "live-2", type: "assistant", content: "2", seq: 2, timestamp: at(2) },
+      { id: "live-3", type: "assistant", content: "3", seq: 3, timestamp: at(3) },
+    ],
+  }, 10).state;
+  const bounded = reduceTranscript(manyLive, {
+    kind: "snapshot", authority, range: { start: 0, end: 100, unit: "bytes" }, rows: [terminalA],
+  }, 2);
+  expect(bounded.state.evictedOlder).toBe(1);
+  expect(projectTranscript(bounded.state, [], "source").rows.map(row => row.id)).toEqual(["tool-A", "live-2", "live-3"]);
+});
+
+test("merge requires explicit terminal proof and allows explicit authoritative edits/reverts while blocking provably stale replays", () => {
+  // Bare toolError: false alone is NOT terminal outcome proof; a subsequent running update is accepted.
+  const bareNoError: NormalizedChatMessage = {
+    id: "cmd-bare", type: "tool_call", content: "", toolId: "cmd-bare", toolKind: "command",
+    sourceSessionId: "thread", toolFlowId: "flow-1", toolError: false,
+  };
+  const runningUpdate: NormalizedChatMessage = {
+    ...bareNoError, toolStatus: "running", toolError: undefined, toolStartedAtMs: 1_000,
+  };
+  expect(reconcileRow(bareNoError, runningUpdate, "delta").toolStatus).toBe("running");
+
+  // Explicit terminal proof (e.g. toolExitCode or toolInput.status) resists late running updates within exact authority.
+  const explicitExit: NormalizedChatMessage = { ...bareNoError, toolExitCode: 0 };
+  expect(reconcileRow(explicitExit, runningUpdate, "delta").toolExitCode).toBe(0);
+  expect(reconcileRow(explicitExit, runningUpdate, "delta").toolStatus).toBeUndefined();
+
+  // Different turn/flow authority never blocks an incoming running call.
+  const otherFlowRunning: NormalizedChatMessage = { ...runningUpdate, toolFlowId: "flow-2" };
+  expect(reconcileRow(explicitExit, otherFlowRunning, "delta").toolStatus).toBe("running");
+
+  // Explicit authoritative edit/revert in a snapshot wins even when the new text is a strict prefix of old text.
+  const fullReply: NormalizedChatMessage = {
+    id: "edit-1", type: "assistant", content: "Hello world", seq: 4, timestamp: at(4), sourceSessionId: "thread",
+  };
+  const revertedPrefix: NormalizedChatMessage = {
+    ...fullReply, content: "Hello",
+  };
+  let state = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 100, unit: "bytes" }, rows: [fullReply],
+  }).state;
+  state = reduceTranscript(state, {
+    kind: "snapshot", authority, range: { start: 0, end: 120, unit: "bytes" }, rows: [revertedPrefix],
+  }).state;
+  expect(projectTranscript(state, [], "source").rows[0]?.content).toBe("Hello");
+
+  // Explicit newer delta edit/revert (newer timestamp or newer seq) also wins without reviving old content.
+  const newerSeqRevert = reconcileRow(fullReply, { ...revertedPrefix, seq: 5 }, "delta");
+  expect(newerSeqRevert.content).toBe("Hello");
+  const newerTimeRevert = reconcileRow(fullReply, { ...revertedPrefix, seq: 0, timestamp: at(9) }, "delta");
+  expect(newerTimeRevert.content).toBe("Hello");
+
+  // Provably stale delta replay (older timestamp or equal timestamp with <= seq) does not truncate complete text.
+  expect(reconcileRow(fullReply, { ...revertedPrefix, timestamp: at(3), seq: 9 }, "delta").content).toBe("Hello world");
+  expect(reconcileRow(fullReply, { ...revertedPrefix, timestamp: at(4), seq: 4 }, "delta").content).toBe("Hello world");
 });

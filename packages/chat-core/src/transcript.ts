@@ -1,11 +1,10 @@
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
-import { mergeBatchesById, mergeById } from "./merge";
+import { mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
 import { reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
-import { canRetainRoutedPresentation, retainRoutedPresentation } from "./routedPresentation";
 import type { NormalizedChatMessage } from "./types";
 
 /** Half-open source window; byte boundaries align to complete records. */
@@ -143,7 +142,10 @@ export function transcriptSourceRows(state: TranscriptState): NormalizedChatMess
   const batches = expanded
     ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
     : segments.map((segment) => segment.rows);
-  const rows = mergeBatchesById(batches);
+  const rows = mergeBatchesById(
+    batches,
+    (index) => (segments[index].kind === "snapshot" ? "snapshot" : "delta"),
+  );
   sourceRowsCache.set(state, rows);
   return rows;
 }
@@ -225,33 +227,180 @@ function withUnrangedRows(
   ];
 }
 
-function reduceItems(state: TranscriptState, batch: TranscriptBatch): TranscriptResult {
+function rangeUnit(range: TranscriptRange): "bytes" | "items" {
+  return range.unit === "items" ? "items" : "bytes";
+}
+
+function segmentRowIds(segments: readonly TranscriptSegment[]): Set<string> {
+  const ids = new Set<string>();
+  for (const segment of segments) {
+    for (const row of segment.rows) ids.add(row.id);
+  }
+  return ids;
+}
+
+function trailingAfterCovered(
+  rows: readonly NormalizedChatMessage[],
+  coveredIds: ReadonlySet<string>,
+): NormalizedChatMessage[] {
+  let lastCovered = -1;
+  for (let index = 0; index < rows.length; index += 1) {
+    if (coveredIds.has(rows[index].id)) lastCovered = index;
+  }
+  if (lastCovered < 0) return [];
+  return rows.slice(lastCovered + 1).filter((row) => !coveredIds.has(row.id));
+}
+
+function stripUnrangedCovered(
+  segments: TranscriptSegment[],
+  coveredIds: ReadonlySet<string>,
+): TranscriptSegment[] {
+  const out: TranscriptSegment[] = [];
+  for (const segment of segments) {
+    if (segment.range != null || segment.placement === "oldest") {
+      out.push(segment);
+      continue;
+    }
+    const rows = segment.rows.filter((row) => !coveredIds.has(row.id));
+    if (rows.length > 0) out.push({ ...segment, rows });
+  }
+  return out;
+}
+
+/** Retain unseen concurrent live rows across snapshot/unit transitions while bounding growth and respecting gap rebases. */
+function collectUnsupersededLiveTail(
+  state: TranscriptState,
+  unit: "bytes" | "items",
+  range: TranscriptRange,
+  coveredIds: ReadonlySet<string>,
+  disjointJump: boolean,
+  limit: number,
+): { segment: TranscriptSegment | null; evicted: number } {
+  const mismatchedRanged = state.segments.filter(
+    (segment) => segment.range != null && rangeUnit(segment.range) !== unit,
+  );
+  const mismatchedRows = mismatchedRanged.length > 0
+    ? mergeBatchesById(mismatchedRanged.map((segment) => segment.rows))
+    : [];
+  const unsupersededMismatched = trailingAfterCovered(mismatchedRows, coveredIds);
+
+  const unrangedLive = state.segments.filter(
+    (segment) => segment.range == null && segment.placement !== "oldest",
+  );
+  const liveRows = unrangedLive.length > 0
+    ? mergeBatchesById(unrangedLive.map((segment) => segment.rows))
+    : [];
+  const hasPinned = unrangedLive.some((segment) => segment.pinned === true);
+  const keepsGap = unrangedLive.some(holdsHistoryGap);
+  const snapshotOnlyRebase = unrangedLive.length > 0
+    && unrangedLive.every((segment) => segment.kind === "snapshot")
+    && range.start > 0
+    && liveRows.some((row) => coveredIds.has(row.id));
+  const unsupersededUnranged = disjointJump || snapshotOnlyRebase
+    ? trailingAfterCovered(liveRows, coveredIds)
+    : liveRows.filter((row) => !coveredIds.has(row.id));
+
+  const combined = mergeBatchesById([unsupersededMismatched, unsupersededUnranged]);
+  if (combined.length === 0) return { segment: null, evicted: 0 };
+  const liveHoldsGap = keepsGap || combined.some((row) => row.timelineMarker?.kind === "history_gap");
+  let rows = combined;
+  let evicted = 0;
+  if (!liveHoldsGap && Number.isFinite(limit) && rows.length > limit) {
+    evicted = rows.length - limit;
+    rows = rows.slice(evicted);
+  }
+  return {
+    segment: { kind: "delta", range: null, rows, ...(hasPinned ? { pinned: true } : {}) },
+    evicted,
+  };
+}
+
+function reduceItems(
+  state: TranscriptState,
+  batch: TranscriptBatch,
+  limit: number,
+): TranscriptResult {
+  if (!isRange(batch.range)) return { state, outcome: "rejected_range" };
+  const rangeInput = batch.range;
   const oldest = state.segments.filter((segment) => segment.placement === "oldest");
-  const currentSegments = state.segments.filter((segment) => segment.placement !== "oldest");
-  const existingRanges = currentSegments.flatMap((segment) => segment.range?.unit === "items" ? [segment.range] : []);
-  const incoming = ownedRows(batch.authority, batch.rows);
-  if (
-    batch.kind === "snapshot"
-    && batch.range != null
-    && existingRanges.length > 0
-    && Math.max(...existingRanges.map((entry) => entry.end)) < batch.range.start
-  ) {
-    // Disjoint forward jump: drop stale pre-gap items so backfill pages the missed middle.
+  const sameUnitSegments = state.segments.filter(
+    (segment) => segment.range != null && rangeUnit(segment.range) === "items",
+  );
+  const existingRanges = sameUnitSegments.map((segment) => segment.range as TranscriptRange);
+  const sameUnitEnd = existingRanges.length > 0
+    ? Math.max(...existingRanges.map((entry) => entry.end))
+    : null;
+  const disjointJump = batch.kind === "snapshot" && sameUnitEnd != null && sameUnitEnd < rangeInput.start;
+  const mode: ReconcileMode = batch.kind === "snapshot" ? "snapshot" : "delta";
+
+  if (batch.kind === "backfill") {
+    if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== "items")) {
+      return { state, outcome: "rejected_range" };
+    }
+    const ranges = [...existingRanges, rangeInput];
+    const range: TranscriptRange = {
+      unit: "items",
+      start: Math.min(...ranges.map((entry) => entry.start)),
+      end: Math.max(...ranges.map((entry) => entry.end)),
+    };
+    const previousSameUnit = sameUnitSegments.length > 0
+      ? mergeBatchesById(sameUnitSegments.map((segment) => segment.rows))
+      : [];
+    const rows = mergeById(ownedRows(batch.authority, batch.rows), previousSameUnit);
+    const unrangedLive = state.segments.filter(
+      (segment) => segment.range == null && segment.placement !== "oldest",
+    );
     return {
-      state: { ...state, segments: [...oldest, { kind: "snapshot", range: batch.range, rows: incoming }] },
+      state: { ...state, segments: [...oldest, { kind: "backfill", range, rows }, ...unrangedLive] },
       outcome: "adopted",
     };
   }
-  const ranges = batch.range != null ? [...existingRanges, batch.range] : existingRanges;
+
+  const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), mode);
+  if (disjointJump) {
+    // Disjoint forward jump: drop stale pre-gap items so backfill pages the missed middle.
+    const coveredIds = new Set([
+      ...segmentRowIds(oldest),
+      ...segmentRowIds(sameUnitSegments),
+      ...incoming.map((row) => row.id),
+    ]);
+    const liveTail = collectUnsupersededLiveTail(state, "items", rangeInput, coveredIds, true, limit);
+    return {
+      state: {
+        ...state,
+        segments: [
+          ...oldest,
+          { kind: "snapshot", range: rangeInput, rows: incoming },
+          ...(liveTail.segment ? [liveTail.segment] : []),
+        ],
+        evictedOlder: state.evictedOlder + liveTail.evicted,
+      },
+      outcome: "adopted",
+    };
+  }
+
+  const ranges = [...existingRanges, rangeInput];
   const range: TranscriptRange = {
     unit: "items",
     start: Math.min(...ranges.map((entry) => entry.start)),
     end: Math.max(...ranges.map((entry) => entry.end)),
   };
-  const previous = transcriptSourceRows({ ...state, segments: currentSegments });
-  const rows = batch.kind === "backfill" ? mergeById(incoming, previous) : mergeById(previous, incoming);
+  const previousSameUnit = sameUnitSegments.length > 0
+    ? mergeBatchesById(sameUnitSegments.map((segment) => segment.rows))
+    : [];
+  const rows = mergeById(previousSameUnit, incoming, mode);
+  const coveredIds = new Set([...segmentRowIds(oldest), ...rows.map((row) => row.id)]);
+  const liveTail = collectUnsupersededLiveTail(state, "items", range, coveredIds, false, limit);
   return {
-    state: { ...state, segments: [...oldest, { kind: batch.kind, range, rows }] },
+    state: {
+      ...state,
+      segments: [
+        ...oldest,
+        { kind: batch.kind, range, rows },
+        ...(liveTail.segment ? [liveTail.segment] : []),
+      ],
+      evictedOlder: state.evictedOlder + liveTail.evicted,
+    },
     outcome: "adopted",
   };
 }
@@ -262,9 +411,11 @@ function reduceSnapshot(
   limit: number,
 ): TranscriptResult {
   if (!isRange(batch.range)) {
+    const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "snapshot");
     const rows = mergeById(
       unrangedRows(state, batch.placement),
-      ownedRows(batch.authority, batch.rows),
+      incoming,
+      "snapshot",
     );
     return committed(
       state,
@@ -274,21 +425,30 @@ function reduceSnapshot(
     );
   }
   const range = batch.range;
+  const unit = rangeUnit(range);
+  const sameUnit = (segment: TranscriptSegment) =>
+    segment.range != null && rangeUnit(segment.range) === unit;
   // Nothing proves which rows of a segment straddling the window end were
   // re-parsed, so a window landing there (a stale late parse) is refused.
   const straddlesEnd = state.segments.some(
-    (segment) => segment.range != null
-      && segment.range.start < range.end
-      && range.end < segment.range.end,
+    (segment) => sameUnit(segment)
+      && segment.range!.start < range.end
+      && range.end < segment.range!.end,
   );
   if (straddlesEnd) return { state, outcome: "rejected_range" };
-  // Keep unranged/archived segments, newer racing live tails, and only older ranged
-  // segments contiguous with `range.start` so a forward jump drops stale pre-gap windows.
-  const unrangedOrNewer = state.segments.filter(
-    (segment) => segment.range == null || segment.range.start >= range.end,
+  const sameUnitSegments = state.segments.filter(sameUnit);
+  const sameUnitEnd = sameUnitSegments.length > 0
+    ? Math.max(...sameUnitSegments.map((segment) => segment.range!.end))
+    : null;
+  const disjointJump = sameUnitEnd != null && sameUnitEnd < range.start;
+  // Keep archived (`oldest`) segments, newer racing ranged tails of the same unit,
+  // and older ranged segments contiguous with `range.start`.
+  const archivedOrNewer = state.segments.filter(
+    (segment) => (segment.range == null && segment.placement === "oldest")
+      || (sameUnit(segment) && segment.range!.start >= range.end),
   );
-  const olderCandidates = state.segments
-    .filter((segment) => segment.range != null && segment.range.end <= range.start)
+  const olderCandidates = sameUnitSegments
+    .filter((segment) => segment.range!.end <= range.start)
     .sort((left, right) => right.range!.end - left.range!.end);
   let contiguousStart = range.start;
   const contiguousOlder: TranscriptSegment[] = [];
@@ -297,24 +457,38 @@ function reduceSnapshot(
     contiguousOlder.push(segment);
     contiguousStart = Math.min(contiguousStart, segment.range!.start);
   }
+  const snapshotRows = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "snapshot");
+  const keptBase: TranscriptSegment[] = [
+    ...archivedOrNewer,
+    ...contiguousOlder,
+    { kind: "snapshot", range, rows: snapshotRows },
+  ];
+  const coveredIds = new Set([
+    ...segmentRowIds(keptBase),
+    ...segmentRowIds(sameUnitSegments),
+  ]);
+  const liveTail = collectUnsupersededLiveTail(state, unit, range, coveredIds, disjointJump, limit);
+  const nextState = liveTail.evicted > 0
+    ? { ...state, evictedOlder: state.evictedOlder + liveTail.evicted }
+    : state;
   return committed(
-    state,
-    [
-      ...unrangedOrNewer,
-      ...contiguousOlder,
-      { kind: "snapshot", range, rows: retainRoutedRows(state, ownedRows(batch.authority, batch.rows)) },
-    ],
+    nextState,
+    liveTail.segment ? [...keptBase, liveTail.segment] : keptBase,
     "adopted",
     Number.POSITIVE_INFINITY,
   );
 }
 
-function retainRoutedRows(state: TranscriptState, rows: NormalizedChatMessage[]): NormalizedChatMessage[] {
-  if (state.segments.length === 0 || !rows.some(canRetainRoutedPresentation)) return rows;
+function reconcileSnapshotRows(
+  state: TranscriptState,
+  rows: NormalizedChatMessage[],
+  mode: ReconcileMode = "delta",
+): NormalizedChatMessage[] {
+  if (state.segments.length === 0) return rows;
   const previousById = new Map(transcriptSourceRows(state).map(row => [row.id, row]));
   return rows.map(row => {
     const previous = previousById.get(row.id);
-    return previous ? retainRoutedPresentation(previous, row) : row;
+    return previous ? reconcileRow(previous, row, mode) : row;
   });
 }
 
@@ -350,18 +524,24 @@ function reduceDelta(
   limit: number,
 ): TranscriptResult {
   if (!isRange(batch.range)) {
-    const rows = mergeById(unrangedRows(state), ownedRows(batch.authority, batch.rows));
+    const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
+    const rows = mergeById(unrangedRows(state), incoming, "delta");
     return committed(state, withUnrangedRows(state, "delta", rows), "adopted", limit);
   }
   const range = batch.range;
+  if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== "bytes")) {
+    return { state, outcome: "recover_gap" };
+  }
   const end = transcriptCommittedEnd(state);
   if (end != null) {
     if (range.end <= end) return { state, outcome: "ignored_stale" };
     if (range.start > end) return { state, outcome: "recover_gap" };
   }
   const overlaps = end != null && range.start < end;
-  const incoming = retainRoutedRows(state, ownedRows(batch.authority, batch.rows));
-  const preserved = overlaps ? supersedeRows(state.segments, incoming) : state.segments;
+  const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
+  const incomingIds = new Set(incoming.map((row) => row.id));
+  const baseSegments = stripUnrangedCovered(state.segments, incomingIds);
+  const preserved = overlaps ? supersedeRows(baseSegments, incoming) : baseSegments;
   return committed(
     state,
     [...preserved, { kind: "delta", range, rows: incoming }],
@@ -373,6 +553,10 @@ function reduceDelta(
 function reduceBackfill(state: TranscriptState, batch: TranscriptBatch): TranscriptResult {
   if (!isRange(batch.range)) return { state, outcome: "rejected_range" };
   const range = batch.range;
+  const unit = rangeUnit(range);
+  if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== unit)) {
+    return { state, outcome: "rejected_range" };
+  }
   const oldest = transcriptBackfillCursor(state);
   if (oldest != null && range.end > oldest) return { state, outcome: "rejected_range" };
   // Paging older never evicts: the bound applies to tail growth only.
@@ -451,8 +635,8 @@ export function reduceTranscript(
   if (batch.placement === "oldest" && batch.range == null) {
     return reduceSnapshot(based, batch, limit);
   }
-  if (batch.range?.unit === "items" || (batch.range == null && based.segments.some((segment) => segment.range?.unit === "items"))) {
-    return reduceItems(based, batch);
+  if (batch.range?.unit === "items") {
+    return reduceItems(based, batch, limit);
   }
   if (batch.kind === "snapshot") return reduceSnapshot(based, batch, limit);
   if (batch.kind === "delta") return reduceDelta(based, batch, limit);
