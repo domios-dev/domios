@@ -2,6 +2,7 @@ import { act, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppConfig, ProviderDescriptor } from "../../lib/types";
+import { defaultConfig } from "../../hooks/useConfig";
 
 const fixture = vi.hoisted(() => ({
   providers: [] as ProviderDescriptor[],
@@ -27,9 +28,12 @@ import { AgentProviderScreen, AgentsOverview } from "./AgentsTab";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let cleanup: (() => Promise<void>) | undefined;
-afterEach(async () => {
+async function unmount() {
   await cleanup?.();
   cleanup = undefined;
+}
+afterEach(async () => {
+  await unmount();
   fixture.providers = [];
 });
 
@@ -43,15 +47,13 @@ function makeProvider(id: string, displayName: string, nativePromptSuggestions: 
   } as unknown as ProviderDescriptor;
 }
 
-function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
+function makeConfig(overrides: { prompt_suggestions_enabled?: boolean; agent?: Partial<AppConfig["agent"]> } = {}): AppConfig {
+  const defaults = defaultConfig();
   return {
-    api: { port: 7686, auth_token: "" },
-    agent: {},
-    agents: {},
-    orchestration: { plan_reminders: true, nudge_interval_secs: 1800 },
-    prompt_suggestions_enabled: true,
+    ...defaults,
     ...overrides,
-  } as unknown as AppConfig;
+    agent: { ...defaults.agent, ...overrides.agent },
+  };
 }
 
 async function mount(node: ReactElement) {
@@ -107,8 +109,7 @@ describe("NativePromptSuggestionsCard on AgentsOverview and AgentProviderScreen"
     expect(onUpdateFullConfig).not.toHaveBeenCalled();
 
     // Multiple supporting providers use plural grammar ("draft").
-    await cleanup?.();
-    cleanup = undefined;
+    await unmount();
     fixture.providers = [
       makeProvider("acme-sdk", "Acme SDK", true),
       makeProvider("beta-sdk", "Beta SDK", true),
@@ -182,8 +183,7 @@ describe("NativePromptSuggestionsCard on AgentsOverview and AgentProviderScreen"
       />,
     );
     expect(nonSupportingHost.querySelector('[data-testid="settings-native-prompt-suggestions"]')).toBeNull();
-    await cleanup?.();
-    cleanup = undefined;
+    await unmount();
 
     const onUpdateFullConfig = vi.fn();
     const enabledConfig = makeConfig();
@@ -205,8 +205,7 @@ describe("NativePromptSuggestionsCard on AgentsOverview and AgentProviderScreen"
       ...enabledConfig,
       agent: { ...enabledConfig.agent, native_prompt_suggestions: false },
     });
-    await cleanup?.();
-    cleanup = undefined;
+    await unmount();
 
     const onGlobalEnable = vi.fn();
     const globalOffConfig = makeConfig({
