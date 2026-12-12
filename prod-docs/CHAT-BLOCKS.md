@@ -147,12 +147,14 @@ card shows the choice. A reply the user types instead closes the question. The
 card is tied to its message, so it is never pinned, and it sends nothing in any
 other view. Act on the reply you receive, not on the card.
 
-For General's first-run area question only, add `variant="first-run"` with exactly
-four localized labels in this order: 3D/animation, development, video/audio,
-other. This presents compact tiles with fixed icons, four across when space
+For General's introduction only, add `variant="first-run"` with exactly two or
+four localized labels. Four labels cover 3D and animation, development, video
+and audio, then other. This presents compact tiles with fixed icons, four across when space
 allows and two across on narrow screens. It preserves the same one-reply and
-typed-answer behavior. Do not supply icon attributes or markup. Follow-up
-questions use ordinary choices without this variant.
+typed-answer behavior. Two labels present calm action pills, each full width on
+narrow screens, with no header, hint or technical disclosure. Ask one brief
+question before the actions. Do not supply icon attributes or markup, or promise
+unverified tools. Choices outside the introduction omit this variant.
 
 ## `ds-agent`
 
@@ -471,4 +473,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 30 -->
+<!-- revision: 31 -->

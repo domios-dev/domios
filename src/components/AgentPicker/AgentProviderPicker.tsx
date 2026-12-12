@@ -187,6 +187,7 @@ export function AgentProviderPicker({
               disabled={(welcome && working) || !selected || selected.availability_checking || (needsInstall && !selected.install_command)}
               loading={!welcome && working}
               aria-busy={welcome && working || undefined}
+              style={welcome && working ? { color: "var(--ct-fg)", opacity: 1 } : undefined}
               onClick={() => {
                 if (!selected) return;
                 if (needsInstall) { if (installOverride) installOverride(selected.id); else void onInstall(selected.id); }

@@ -159,6 +159,21 @@ it("does not reuse proof when the selected provider descriptor is replaced", asy
   });
 });
 
+it("keeps a stable descriptor key across rerenders without repeated reads", async () => {
+  fixture.read.mockResolvedValue({ signedIn: true });
+  await withHook(async ({ render, current }) => {
+    const selected = candidate("a");
+    await render(selected);
+    await render(selected);
+    expect(fixture.read).toHaveBeenCalledTimes(1);
+    expect(current().signedIn).toBe(true);
+    selected.id = "b";
+    await render(selected);
+    expect(fixture.read).toHaveBeenCalledTimes(2);
+    expect(fixture.read.mock.calls[1][1]).toBe("/api/agents/general/first-run-auth/b");
+  });
+});
+
 it("discards authentication when the local daemon binding changes", async () => {
   const old = deferred();
   fixture.read.mockReturnValueOnce(old.promise).mockResolvedValue({ signedIn: true });

@@ -9,7 +9,8 @@ test("first-run presentation stays explicit through registry serialization", () 
   assert.ok(card);
   assert.equal(card.name, "choice");
   assert.ok(card.source.includes('variant="first-run"'));
-  assert.equal(parseChatBlock('<ds-choice variant="first-run" options=\'["Yes","No"]\' />'), null);
+  assert.ok(parseChatBlock('<ds-choice variant="first-run" options=\'["Plan","Explain"]\' />'));
+  assert.equal(parseChatBlock('<ds-choice variant="first-run" options=\'["A","B","C"]\' />'), null);
 });
 
 test("appearance accepts only a stored proposal and machine", () => {

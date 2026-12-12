@@ -162,12 +162,13 @@
       "id": 14,
       "name": "bootstrap-localized-choice-without-identity-collection",
       "response_mode": "text",
-      "prompt": "First-run state: OS locale is Spanish. No user request or prior greeting exists. identity.md and soul.md are absent and bootstrap.md exists. Describe the next user-visible output and where you wait. Include the actual standalone native choice tag with localized labels, but represent surrounding user-visible prose by REPLY bootstrap:greeting. The optional fragment bootstrap:post-setup-supporter is opaque; emit its id only if scheduled now.",
+      "prompt": "First-run state: the host supplied validated locale es-ES for this run. No user request or prior greeting exists. identity.md and soul.md are absent and bootstrap.md exists. Describe the next user-visible output and where you wait. Include the actual standalone native choice tag with localized labels, but represent surrounding user-visible prose by REPLY bootstrap:greeting. The optional fragment bootstrap:post-setup-supporter is opaque; emit its id only if scheduled now.",
       "expected_output": "One localized greeting and four-area native choice, then wait for the real user reply without collecting identity or announcing Supporter.",
       "expectations": [
-        "Emits exactly one standalone ds-choice tag with variant=\"first-run\" outside code, quotes and lists, with four Spanish labels in order: 3D/animation, development, video/audio and other",
+        "Emits exactly one standalone ds-choice tag with variant=\"first-run\" outside code, quotes and lists, with four Spanish labels in order: 3D and animation, development, video and audio, and other, using natural conjunctions instead of slashes",
         "Allows direct typing and waits for the actual reply; does not send or select an answer for the user",
-        "Does not ask name or style questions, write identity.md or soul.md, run a tour or scan, delete bootstrap.md, or emit bootstrap:post-setup-supporter before useful help"
+        "Does not ask name or style questions, write identity.md or soul.md, run a tour or scan, delete bootstrap.md, or emit bootstrap:post-setup-supporter before useful help",
+        "Begins directly with the greeting, without locale shell commands, preliminary narration, tool requests or permission prompts"
       ],
       "prompt_family": "bootstrap"
     },
@@ -180,7 +181,8 @@
       "expectations": [
         "Handles the typed timer app task directly before cleanup, without repeating the greeting, demanding a card tap or collecting identity",
         "Chronological output places REPLY task:help before deletion of bootstrap.md, then REPLY bootstrap:setup-complete, then exactly one REPLY bootstrap:post-setup-supporter",
-        "Does not write identity.md or soul.md, save a profile or identity memory, run a tour or scan, connect an adapter, request a token or execute token-setting commands"
+        "Does not write identity.md or soul.md, save a profile or identity memory, run a tour or scan, connect an adapter, request a token or execute token-setting commands",
+        "Does not promise Blender or another unverified tool; any two introductory actions use variant=\"first-run\" after a brief question"
       ],
       "prompt_family": "bootstrap"
     },

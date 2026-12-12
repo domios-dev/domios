@@ -9,6 +9,8 @@ import { relayTarget } from "../../lib/webApi";
 
 interface AuthenticationResource {
   candidate: ProviderDescriptor;
+  key: string;
+  providerId: string;
   active: boolean;
   connected: boolean;
   subscribed: boolean;
@@ -17,7 +19,23 @@ interface AuthenticationResource {
   controller: AbortController | null;
 }
 
+const candidateIdentities = new WeakMap<ProviderDescriptor, number>();
+let nextCandidateIdentity = 0;
+
+function authenticationCandidateKey(candidate: ProviderDescriptor | null): string {
+  if (!candidate) return "";
+  let identity = candidateIdentities.get(candidate);
+  if (identity === undefined) {
+    identity = ++nextCandidateIdentity;
+    candidateIdentities.set(candidate, identity);
+  }
+  return `${candidate.id}:${identity}`;
+}
+
 export function useFirstRunAuthentication(candidate: ProviderDescriptor | null) {
+  const candidateRef = useRef(candidate);
+  candidateRef.current = candidate;
+  const candidateKey = authenticationCandidateKey(candidate);
   const resource = useRef<AuthenticationResource | null>(null);
   const [verified, setVerified] = useState<AuthenticationResource | null>(null);
 
@@ -36,7 +54,7 @@ export function useFirstRunAuthentication(candidate: ProviderDescriptor | null) 
     current.controller = controller;
     try {
       const response = await selectedDaemonTransport.localJson<unknown>(
-        "GET", `/api/agents/general/first-run-auth/${encodeURIComponent(current.candidate.id)}`,
+        "GET", `/api/agents/general/first-run-auth/${encodeURIComponent(current.providerId)}`,
         undefined, { signal: controller.signal },
       );
       if (current.active && current.connected && !current.paused && sequence === current.sequence
@@ -53,9 +71,11 @@ export function useFirstRunAuthentication(candidate: ProviderDescriptor | null) 
 
   useEffect(() => {
     setVerified(null);
-    if (!candidate) { resource.current = null; return; }
+    const selectedCandidate = candidateRef.current;
+    if (!candidateKey || !selectedCandidate) { resource.current = null; return; }
     const current: AuthenticationResource = {
-      candidate, active: true, connected: currentEventStreamId() !== null, subscribed: false, paused: 0, sequence: 0, controller: null,
+      candidate: selectedCandidate, key: candidateKey, providerId: selectedCandidate.id,
+      active: true, connected: currentEventStreamId() !== null, subscribed: false, paused: 0, sequence: 0, controller: null,
     };
     resource.current = current;
     const stops: UnlistenFn[] = [];
@@ -93,7 +113,7 @@ export function useFirstRunAuthentication(candidate: ProviderDescriptor | null) 
       document.removeEventListener("visibilitychange", hide);
       if (resource.current === current) resource.current = null;
     };
-  }, [candidate, invalidate, read]);
+  }, [candidateKey, invalidate, read]);
 
   const refreshAfter = useCallback(async (refreshAvailability: () => Promise<void>) => {
     const current = resource.current;
@@ -108,5 +128,5 @@ export function useFirstRunAuthentication(candidate: ProviderDescriptor | null) 
     }
   }, [invalidate, read]);
 
-  return { signedIn: Boolean(candidate && verified?.active && verified.candidate === candidate && !relayTarget()), refreshAfter };
+  return { signedIn: Boolean(candidate && verified?.active && verified.key === candidateKey && verified.candidate === candidate && !relayTarget()), refreshAfter };
 }

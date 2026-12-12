@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DsBlockScanner, parseDsBlocks, serializeDsBlock, type DsBlock } from "./dsBlocks";
 
-test("first-run choices round-trip only the fixed four-area presentation", () => {
-  const block: DsBlock = { kind: "choice", options: ["3D", "Development", "Video", "Other"], variant: "first-run" };
-  assert.deepEqual(blocks(parseDsBlocks(serializeDsBlock(block))).map(segment => segment.block), [block]);
+test("first-run choices round-trip only two actions or four areas", () => {
+  for (const options of [["Plan", "Explain"], ["3D", "Development", "Video", "Other"]]) {
+    const block: DsBlock = { kind: "choice", options, variant: "first-run" };
+    assert.deepEqual(blocks(parseDsBlocks(serializeDsBlock(block))).map(segment => segment.block), [block]);
+  }
   for (const tag of [
-    '<ds-choice variant="first-run" options=\'["A","B"]\' />',
+    '<ds-choice variant="first-run" options=\'["A","B","C"]\' />',
     '<ds-choice variant="tiles" options=\'["A","B","C","D"]\' />',
     '<ds-choice variant="first-run" icon="box" options=\'["A","B","C","D"]\' />',
   ]) assert.equal(blocks(parseDsBlocks(tag)).length, 0);
