@@ -51,3 +51,9 @@ pub struct Session {
     pub(in crate::service::agent_runtime) pending_store_binding:
         Mutex<Option<crate::multiplexer::types::SessionStoreBinding>>,
 }
+
+impl Session {
+    pub(in crate::service) fn has_completed_turn(&self, thread_id: &str, turn_id: &str) -> bool {
+        self.completions.lock().contains(thread_id, turn_id)
+    }
+}

@@ -324,7 +324,7 @@ pub(crate) fn on_native_runtime_suggestion(
     if session.context.lock().active_turn_id.is_some() {
         return;
     }
-    if !session.completions.lock().contains(thread_id, turn_id) {
+    if !session.has_completed_turn(thread_id, turn_id) {
         return;
     }
     let Some(filtered) = filter::accept_suggestion(raw_suggestion) else {
