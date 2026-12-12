@@ -639,6 +639,42 @@ fn native_suggestion_provider(
         .expect("built-in provider with native suggestions")
 }
 
+fn register_sampling_provider(fixture: &ServiceFixture) -> String {
+    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins");
+    let channel: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("channel.json")).unwrap()).unwrap();
+    for plugin in channel["plugins"].as_array().unwrap() {
+        let dir = root.join(plugin["path"].as_str().unwrap());
+        let source = std::fs::read_to_string(dir.join("plugin.json")).unwrap();
+        if !source.contains("thread/sample") {
+            continue;
+        }
+        let manifest = PluginManifest::from_json_str(&source).unwrap();
+        let supports_sampling = manifest
+            .capabilities
+            .agent_runtime
+            .as_ref()
+            .is_some_and(|cap| {
+                cap.request_methods
+                    .get("control")
+                    .is_some_and(|methods| methods.iter().any(|method| method == "thread/sample"))
+            });
+        if supports_sampling {
+            let id = manifest.id.clone();
+            let bundle = std::fs::read_to_string(dir.join("plugin.js")).unwrap();
+            let vm = PluginVm::from_source_with(&id, bundle, Some(source)).unwrap();
+            fixture
+                .service
+                .agent_registry
+                .register_provider(Box::new(JsProvider::new(manifest, std::sync::Arc::new(vm))));
+            return id;
+        }
+    }
+    panic!("missing bundled runtime supporting thread sampling");
+}
+
 #[test]
 fn native_opt_in_defaults_off_and_selective_clear_preserves_sampled_provider() {
     let (mut mux, native_tab) = MultiplexerState::new();
@@ -646,23 +682,11 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_sampled_provider() {
     let sampled_tab = mux.create_tab(&ws_id).unwrap();
     let fixture = ServiceFixture::new(mux);
     let native = native_suggestion_provider(&fixture);
-    let sampled = fixture
-        .service
-        .agent_registry
-        .all_provider_arcs()
-        .into_iter()
-        .find(|provider| {
-            provider.agent_runtime().is_some_and(|cap| {
-                cap.request_methods
-                    .get("control")
-                    .is_some_and(|methods| methods.iter().any(|method| method == "thread/sample"))
-            })
-        })
-        .expect("built-in provider supporting thread sampling");
+    let sampled_id = register_sampling_provider(&fixture);
     {
         let mut mux = fixture.service.mux.write();
         mux.get_tab_mut(&native_tab).unwrap().agent_type = Some(native.id().to_owned());
-        mux.get_tab_mut(&sampled_tab).unwrap().agent_type = Some(sampled.id().to_owned());
+        mux.get_tab_mut(&sampled_tab).unwrap().agent_type = Some(sampled_id);
     }
 
     assert!(
