@@ -350,3 +350,43 @@ fn observe_background_records_preserves_distinct_ended_states_and_tool_links() {
         Some("tu-stop")
     );
 }
+
+#[test]
+fn chat_backend_background_actions_refuse_missing_or_zero_run_binding() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::multiplexer::types::TabBacking;
+    use crate::service::test_fixture::ServiceFixture;
+
+    let (mut mux, tab_id) = MultiplexerState::new();
+    {
+        let tab = mux.get_tab_mut(&tab_id).expect("tab");
+        tab.agent_type = Some("claude".into());
+        tab.agent_session_id = Some("sess-1".into());
+        tab.session_binding_nonce = Some("nonce-1".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: "claude".into(),
+            session_id: "sess-1".into(),
+        };
+    }
+    let fixture = ServiceFixture::new(mux);
+
+    let id_only: BackgroundWorkTarget = serde_json::from_value(serde_json::json!({
+        "sessionId": "sess-1",
+        "bindingNonce": "nonce-1",
+        "taskId": "task-1"
+    }))
+    .expect("id-only payload parses for PTY compatibility");
+    assert!(read_output(&fixture.svc, &tab_id, &[], &id_only).is_err());
+    assert!(ask_stop(&fixture.svc, &tab_id, id_only).is_err());
+
+    let zero_gen: BackgroundWorkTarget = serde_json::from_value(serde_json::json!({
+        "sessionId": "sess-1",
+        "bindingNonce": "nonce-1",
+        "taskId": "task-1",
+        "runToken": "bg_host1_1_1",
+        "handleGeneration": 0
+    }))
+    .expect("zero-generation payload parses");
+    assert!(read_output(&fixture.svc, &tab_id, &[], &zero_gen).is_err());
+    assert!(ask_stop(&fixture.svc, &tab_id, zero_gen).is_err());
+}

@@ -310,26 +310,94 @@ fn valid_native_task_id(task_id: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
 }
 
+fn valid_native_run_token(run_token: &str) -> bool {
+    (8..=160).contains(&run_token.len())
+        && run_token
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
+}
+
+const MAX_PENDING_NATIVE_RESULTS: usize = 64;
+
+fn native_output_store(
+) -> &'static parking_lot::Mutex<std::collections::HashMap<(String, String), String>> {
+    static STORE: std::sync::OnceLock<
+        parking_lot::Mutex<std::collections::HashMap<(String, String), String>>,
+    > = std::sync::OnceLock::new();
+    STORE.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn native_stop_status_store(
+) -> &'static parking_lot::Mutex<std::collections::HashMap<(String, String), String>> {
+    static STORE: std::sync::OnceLock<
+        parking_lot::Mutex<std::collections::HashMap<(String, String), String>>,
+    > = std::sync::OnceLock::new();
+    STORE.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()))
+}
+
+pub(super) fn record_native_task_output(tab: &str, run_token: &str, output: String) {
+    let mut store = native_output_store().lock();
+    if store.len() >= MAX_PENDING_NATIVE_RESULTS {
+        store.clear();
+    }
+    store.insert((tab.to_owned(), run_token.to_owned()), output);
+}
+
+fn take_native_task_output(tab: &str, run_token: &str) -> Option<String> {
+    native_output_store()
+        .lock()
+        .remove(&(tab.to_owned(), run_token.to_owned()))
+}
+
+pub(super) fn record_native_task_stop_status(tab: &str, run_token: &str, status: String) {
+    let mut store = native_stop_status_store().lock();
+    if store.len() >= MAX_PENDING_NATIVE_RESULTS {
+        store.clear();
+    }
+    store.insert((tab.to_owned(), run_token.to_owned()), status);
+}
+
+fn take_native_task_stop_status(tab: &str, run_token: &str) -> Option<String> {
+    native_stop_status_store()
+        .lock()
+        .remove(&(tab.to_owned(), run_token.to_owned()))
+}
+
+pub(crate) struct NativeTaskControlRequest {
+    pub session_id: String,
+    pub binding_nonce: String,
+    pub task_id: String,
+    pub run_token: String,
+    pub handle_generation: u64,
+    pub direct_local_owner: bool,
+}
+
 async fn run_native_task_control(
     svc: &ServiceContext,
     tab: &str,
-    session_id: &str,
-    binding_nonce: &str,
-    task_id: &str,
+    request: &NativeTaskControlRequest,
     action: &str,
     rpc_method: &str,
 ) -> Result<(), String> {
-    if !valid_native_task_id(task_id) {
+    if !valid_native_task_id(&request.task_id) {
         return Err("Invalid background task id".into());
     }
-    let session = engine::for_tab(tab).ok_or_else(|| "Live runtime session is unavailable".to_string())?;
+    if !valid_native_run_token(&request.run_token) || request.handle_generation == 0 {
+        return Err(
+            "Native background task action requires an exact live run token and handle generation"
+                .into(),
+        );
+    }
+    let session =
+        engine::for_tab(tab).ok_or_else(|| "Live runtime session is unavailable".to_string())?;
     engine::validate_binding(svc, &session).map_err(|reason| reason.to_string())?;
     let context = session.context.lock().clone();
-    if context.thread_id.as_deref() != Some(session_id)
-        || context.binding_nonce != binding_nonce
+    if context.thread_id.as_deref() != Some(request.session_id.as_str())
+        || context.binding_nonce != request.binding_nonce
     {
         return Err("Background task targets a stale or foreign session binding".into());
     }
+    let initial_epoch = context.epoch;
     let allowed = session
         .adapter
         .lock()
@@ -347,21 +415,47 @@ async fn run_native_task_control(
         .process
         .lock()
         .clone()
+        .filter(|proc_handle| {
+            proc_handle.ended.borrow().is_none() && proc_handle.client.ended().borrow().is_none()
+        })
         .ok_or_else(|| "Live runtime process is unavailable".to_string())?;
-    let result = engine::run(
+    // Verify active account/session authority before submitting the control request.
+    super::login::verify_send_auth_authority_sync(svc, &session, request.direct_local_owner)
+        .map_err(|reason| reason.to_string())?;
+    let (result, _) = engine::run_submit_with_origin(
         svc,
-        &session.provider,
         &session,
         &process,
         RuntimeOperation::Control {
-            thread_id: Some(session_id.to_owned()),
+            thread_id: Some(request.session_id.clone()),
             action: action.to_owned(),
-            value: serde_json::json!({ "taskId": task_id }),
+            value: serde_json::json!({
+                "taskId": request.task_id,
+                "runToken": request.run_token,
+                "expectedGeneration": request.handle_generation,
+            }),
         },
+        request.direct_local_owner,
     )
-    .await
-    .map_err(|reason| reason.to_string())?;
+    .await;
+    let result = result.map_err(|reason| reason.to_string())?;
+    if !engine::for_tab(tab).is_some_and(|current| Arc::ptr_eq(&current, &session))
+        || !session
+            .process
+            .lock()
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &process))
+    {
+        return Err("Live runtime session or process changed during background task control".into());
+    }
     engine::validate_binding(svc, &session).map_err(|reason| reason.to_string())?;
+    let after_context = session.context.lock().clone();
+    if after_context.epoch != initial_epoch
+        || after_context.thread_id.as_deref() != Some(request.session_id.as_str())
+        || after_context.binding_nonce != request.binding_nonce
+    {
+        return Err("Session binding changed during background task control".into());
+    }
     if !matches!(result, RuntimeResult::Done) {
         return Err("Background task control returned an unexpected result".into());
     }
@@ -371,40 +465,26 @@ async fn run_native_task_control(
 pub(crate) async fn stop_native_task(
     svc: &ServiceContext,
     tab: &str,
-    session_id: String,
-    binding_nonce: String,
-    task_id: String,
+    request: NativeTaskControlRequest,
 ) -> Result<&'static str, String> {
-    run_native_task_control(
-        svc,
-        tab,
-        &session_id,
-        &binding_nonce,
-        &task_id,
-        "stopTask",
-        "session/stopTask",
-    )
-    .await?;
-    Ok("pending")
+    let _ = take_native_task_stop_status(tab, &request.run_token);
+    run_native_task_control(svc, tab, &request, "stopTask", "session/stopTask").await?;
+    match take_native_task_stop_status(tab, &request.run_token).as_deref() {
+        Some("pending") => Ok("pending"),
+        Some("stopped" | "completed" | "failed") => Ok("written"),
+        _ => Err("Background stop status was not confirmed by the live runtime".into()),
+    }
 }
 
 pub(crate) async fn request_native_task_output(
     svc: &ServiceContext,
     tab: &str,
-    session_id: String,
-    binding_nonce: String,
-    task_id: String,
-) -> Result<(), String> {
-    run_native_task_control(
-        svc,
-        tab,
-        &session_id,
-        &binding_nonce,
-        &task_id,
-        "taskOutput",
-        "session/taskOutput",
-    )
-    .await
+    request: NativeTaskControlRequest,
+) -> Result<String, String> {
+    let _ = take_native_task_output(tab, &request.run_token);
+    run_native_task_control(svc, tab, &request, "taskOutput", "session/taskOutput").await?;
+    take_native_task_output(tab, &request.run_token)
+        .ok_or_else(|| "Background task output was not returned by the live runtime".into())
 }
 
 async fn stop_for_tab_inner(

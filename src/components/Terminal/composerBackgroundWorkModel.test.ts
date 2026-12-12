@@ -464,6 +464,8 @@ test("reconciles live Claude background_task rows, synthetic os entries 1-to-1, 
     customTask("bg:task:sh-1", {
       background_task_id: "sh-1",
       background_native_task_id: "sh-1",
+      background_run_token: "bg_host1_2_1",
+      background_handle_generation: 2,
       background_tool_use_id: "toolu_1",
       background_kind: "shell",
       background_status: "running",
@@ -476,6 +478,8 @@ test("reconciles live Claude background_task rows, synthetic os entries 1-to-1, 
     customTask("bg:task:sh-2", {
       background_task_id: "sh-2",
       background_native_task_id: "sh-2",
+      background_run_token: "bg_host1_2_2",
+      background_handle_generation: 2,
       background_tool_use_id: "toolu_2",
       background_kind: "shell",
       background_status: "running",
@@ -488,6 +492,8 @@ test("reconciles live Claude background_task rows, synthetic os entries 1-to-1, 
     customTask("bg:task:ag-task", {
       background_task_id: "ag-task",
       background_native_task_id: "ag-task",
+      background_run_token: "bg_host1_2_3",
+      background_handle_generation: 2,
       background_agent_id: "agent-xyz",
       background_tool_use_id: "toolu_ag",
       background_kind: "subagent",
@@ -629,4 +635,41 @@ test("reconcileEligibleBackgroundWork enforces 5s per-run delay, resists churn/r
   assert.equal(beforeSleep.visibleItems.length, 0);
   const afterReturn = reconcileEligibleBackgroundWork([mkRun("untimed")], observedReturn, 206_000, BACKGROUND_WORK_SHOW_DELAY_MS, revealedReturn);
   assert.deepEqual(afterReturn.visibleItems.map((i) => i.id), ["untimed"]);
+});
+
+test("native Claude rows require runToken and handleGeneration for stop and separate replaced runs with same task_id", () => {
+  const authority = { rootThreadId: "root", bindingNonce: "nonce-1", epoch: 1 };
+  const row = (input: Record<string, unknown>): NormalizedChatMessage => ({
+    id: "bg:task:same-id",
+    type: "custom",
+    content: "",
+    timestamp: new Date(now - 9_000).toISOString(),
+    sourceSessionId: "root",
+    toolName: "background_task",
+    toolInput: {
+      background_task_id: "same-id",
+      background_native_task_id: "same-id",
+      background_kind: "shell",
+      background_status: "running",
+      background_is_backgrounded: true,
+      background_can_stop: true,
+      background_binding_nonce: authority.bindingNonce,
+      background_runtime_epoch: authority.epoch,
+      ...input,
+    },
+  });
+
+  // Missing runToken or handleGeneration disables stop (no ID-only authority).
+  const [unverified] = composerBackgroundWorkItems([row({})], [], now, { rootThreadId: "root", authority });
+  assert.equal(unverified.canStop, false);
+  assert.equal(unverified.nativeStopTaskId, undefined);
+
+  // Run A vs Run B sharing the exact same task_id produce distinct id, runKey, and nativeRunToken.
+  const [runA] = composerBackgroundWorkItems([row({ background_run_token: "bg_host1_1_1", background_handle_generation: 1 })], [], now, { rootThreadId: "root", authority });
+  const [runB] = composerBackgroundWorkItems([row({ background_run_token: "bg_host1_1_2", background_handle_generation: 1 })], [], now, { rootThreadId: "root", authority });
+  assert.equal(runA.canStop, true);
+  assert.equal(runB.canStop, true);
+  assert.notEqual(runA.id, runB.id);
+  assert.notEqual(runA.runKey, runB.runKey);
+  assert.notEqual(runA.nativeRunToken, runB.nativeRunToken);
 });

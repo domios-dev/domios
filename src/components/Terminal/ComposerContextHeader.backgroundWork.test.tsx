@@ -625,6 +625,8 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
       toolInput: {
         background_task_id: "task-sh-1",
         background_native_task_id: "task-sh-1",
+        background_run_token: "bg_host1_2_1",
+        background_handle_generation: 2,
         background_tool_use_id: "toolu_sh1",
         background_kind: "shell",
         background_status: "running",
@@ -647,6 +649,8 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
       toolInput: {
         background_task_id: "task-ag-1",
         background_native_task_id: "task-ag-1",
+        background_run_token: "bg_host1_2_2",
+        background_handle_generation: 2,
         background_agent_id: "agent-abc",
         background_tool_use_id: "toolu_ag1",
         background_kind: "subagent",
@@ -727,11 +731,20 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
     await act(async () => showInChat!.click());
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "auto" });
 
-    // Stop only the shell task by its exact native task_id; sibling subagent stays untouched.
+    // Stop only the shell task by its exact native task_id + runToken + handleGeneration; sibling stays untouched.
     const stopShell = panel.querySelector<HTMLButtonElement>('button[aria-label="Stop npm run"]')!;
     await act(async () => stopShell.click());
     expect(stopCalls).toEqual([
-      { tabId: "tab-a", request: { sessionId: "root", bindingNonce: "nonce", taskId: "task-sh-1" } },
+      {
+        tabId: "tab-a",
+        request: {
+          sessionId: "root",
+          bindingNonce: "nonce",
+          taskId: "task-sh-1",
+          runToken: "bg_host1_2_1",
+          handleGeneration: 2,
+        },
+      },
     ]);
 
     // Refusal surfaces error + stop not confirmed on target row while sibling remains running.
@@ -746,6 +759,95 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
     if (!prevCss?.escape) {
       (globalThis as { CSS?: unknown }).CSS = prevCss;
     }
+    __setInvokeForTest(null);
+  }
+});
+
+it("isolates ExpandedOutputPreview across same-id replacement and replaces longer fetched output with a shorter newer tail", async () => {
+  configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
+  setAgentDescriptors([{ id: "claude", display_name: "Claude", supports_subagent_visibility: true }] as ProviderDescriptor[]);
+  const nowMs = Date.now();
+  const makeShellMsg = (runToken: string, outputTail?: string, outputSeq?: number): NormalizedChatMessage => ({
+    id: "bg:task:task-same",
+    type: "custom",
+    content: "",
+    timestamp: new Date(nowMs - 10_000).toISOString(),
+    sourceSessionId: "root",
+    toolName: "background_task",
+    toolInput: {
+      background_task_id: "task-same",
+      background_native_task_id: "task-same",
+      background_run_token: runToken,
+      background_handle_generation: 2,
+      background_kind: "shell",
+      background_status: "running",
+      background_is_backgrounded: true,
+      background_command: "node watch.mjs",
+      background_can_stop: true,
+      background_started_at_ms: nowMs - 10_000,
+      background_binding_nonce: authority.bindingNonce,
+      background_runtime_epoch: authority.epoch,
+      ...(outputTail !== undefined ? { background_output_tail: outputTail } : {}),
+      ...(outputSeq !== undefined ? { background_output_seq: outputSeq } : {}),
+    },
+  });
+
+  let resolveRunAOutput!: (v: { data: string; media_type: string }) => void;
+  const outputCalls: Array<{ runToken?: string }> = [];
+  const { __setInvokeForTest } = await import("../../lib/bridge");
+  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+    if (command === "agent_provider_background_output") {
+      const req = args?.request as { runToken?: string };
+      outputCalls.push({ runToken: req?.runToken });
+      if (req?.runToken === "bg_host1_2_A") {
+        return await new Promise((resolve) => { resolveRunAOutput = resolve; }) as T;
+      }
+      return { data: "very long initial output for run B exceeding short tail", media_type: "text/plain" } as T;
+    }
+    throw new Error(`unexpected invoke: ${command}`);
+  });
+
+  const state = {
+    workspaces: [],
+    tabs: { "tab-a": { title: "ClaudeTab", agent_type: "claude", agent_session_id: authority.rootThreadId, session_binding_nonce: authority.bindingNonce, agent_runtime_state: { state: "loaded", epoch: authority.epoch } } },
+    teams: [], active_workspace_id: null, focused_tab_id: null, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 0, pendingCloses: [],
+  } as unknown as ExtendedState;
+  const store = createMuxStateStore(() => state);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const renderWith = (msgs: NormalizedChatMessage[]) => root.render(
+    <MuxStateStoreContext.Provider value={store}>
+      <AgentInspectionProvider onInspect={vi.fn()}>
+        <ComposerBackgroundWorkProvider tabId="tab-a" messages={msgs}>
+          <ComposerContextHeader
+            tabId="tab-a" workspaceId={null} delayed={[]} adapter={adapter}
+            onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined}
+          />
+        </ComposerBackgroundWorkProvider>
+      </AgentInspectionProvider>
+    </MuxStateStoreContext.Provider>,
+  );
+
+  try {
+    await act(async () => renderWith([makeShellMsg("bg_host1_2_A")]));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Background process · watch.mjs"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Details for watch.mjs"]')!.click());
+    expect(outputCalls).toEqual([{ runToken: "bg_host1_2_A" }]);
+
+    // Replace Run A with Run B (same task_id, new runToken) while Run A's output fetch is still pending.
+    await act(async () => renderWith([makeShellMsg("bg_host1_2_B")]));
+    // Run A's detail region collapses automatically on replacement; late Run A output cannot leak.
+    expect(host.querySelector('[role="region"]')).toBeNull();
+    await act(async () => { resolveRunAOutput({ data: "stale-A-output", media_type: "text/plain" }); });
+    expect(host.textContent).not.toContain("stale-A-output");
+
+    // Expand Run B -> fetches Run B's long output, then a shorter newer live tail (higher outputSeq) replaces it.
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Details for watch.mjs"]')!.click());
+    expect(host.querySelector("pre")?.textContent).toBe("very long initial output for run B exceeding short tail");
+    await act(async () => renderWith([makeShellMsg("bg_host1_2_B", "short tail", 2)]));
+    expect(host.querySelector("pre")?.textContent).toBe("short tail");
+  } finally {
+    await act(async () => root.unmount());
     __setInvokeForTest(null);
   }
 });

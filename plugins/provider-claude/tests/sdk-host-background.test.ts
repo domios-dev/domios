@@ -52,10 +52,12 @@ async function run() {
   fs.chmodSync(fakeCli, 0o755);
 
   const notifications: Array<{ method: string; params: Record<string, any> }> = [];
-  const stopCalls: string[] = [];
+  const stopCalls: Array<{ queryIndex: number; taskId: string }> = [];
   const interruptCalls: number[] = [];
   let liveStream: any = null;
   let queryIndex = 0;
+  let deferredOutput: { resolve: (val: unknown) => void } | null = null;
+  let deferNextOutput = false;
 
   const mgr = new ClaudeSdkSessionManager({
     env: {
@@ -86,38 +88,47 @@ async function run() {
           stream.initializationResult = async () => ({ commands: [] });
           stream.interrupt = async () => { interruptCalls.push(myIndex); };
           stream.stopTask = async (taskId: string) => {
-            stopCalls.push(taskId);
+            stopCalls.push({ queryIndex: myIndex, taskId });
             if (taskId === "task-refuse") throw new Error("refused by runner");
           };
-          stream.getTaskOutput = async (taskId: string) => ({
-            output: `line 1 for ${taskId} token=top-secret-xyz\nline 2`,
-          });
+          stream.getTaskOutput = async (taskId: string) => {
+            if (deferNextOutput) {
+              deferNextOutput = false;
+              return new Promise((resolve) => { deferredOutput = { resolve }; });
+            }
+            return { output: `handle-${myIndex} line 1 for ${taskId} token=top-secret-xyz\nline 2` };
+          };
 
           void (async () => {
             for await (const userMsg of prompt) {
               const sid = userMsg.session_id;
               stream.push({ type: "system", subtype: "init", session_id: sid, model: "haiku", permissionMode: "default" });
               stream.push({ type: "user", session_id: sid, uuid: userMsg.uuid, parent_tool_use_id: null, message: { role: "user", content: "go" } });
-              stream.push({
-                type: "assistant",
-                session_id: sid,
-                message: {
-                  id: `msg-${myIndex}`,
-                  content: [
-                    { type: "tool_use", id: "tu-fg", name: "Bash", input: { command: "echo fg" } },
-                    { type: "tool_use", id: "tu-bg-1", name: "Bash", input: { command: "sleep 30", description: "Wait thirty", run_in_background: true } },
-                    { type: "tool_use", id: "tu-bg-2", name: "Bash", input: { command: "sleep 45", description: "Sibling wait", run_in_background: true } },
-                    { type: "tool_use", id: "tu-sub", name: "Agent", input: { description: "Audit callers", prompt: "inspect", run_in_background: true } },
-                  ],
-                },
-              });
-              // Foreground task_started must NOT count or enable stop.
-              stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-fg", tool_use_id: "tu-fg", task_type: "local_bash", is_backgrounded: false });
-              // Background shell 1 + shell 2 + background subagent (distinct task_id vs agent_id vs tool_use_id).
-              stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-shell-1", tool_use_id: "tu-bg-1", task_type: "local_bash", is_backgrounded: true });
-              stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-shell-2", tool_use_id: "tu-bg-2", task_type: "local_bash", is_backgrounded: true });
-              stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-sub-1", agent_id: "agent-sub-1", tool_use_id: "tu-sub", task_type: "local_agent", description: "Audit callers", is_backgrounded: true });
-              stream.push({ type: "system", subtype: "task_progress", session_id: sid, task_id: "task-shell-1", summary: "10 of 20 done" });
+              if (myIndex === 1) {
+                stream.push({
+                  type: "assistant",
+                  session_id: sid,
+                  message: {
+                    id: `msg-${myIndex}`,
+                    content: [
+                      { type: "tool_use", id: "tu-fg", name: "Bash", input: { command: "echo fg" } },
+                      { type: "tool_use", id: "tu-bg-1", name: "Bash", input: { command: "sleep 30", description: "Wait thirty", run_in_background: true } },
+                      { type: "tool_use", id: "tu-bg-2", name: "Bash", input: { command: "sleep 45", description: "Sibling wait", run_in_background: true } },
+                      { type: "tool_use", id: "tu-refuse", name: "Bash", input: { command: "sleep 60", description: "Refuse stop", run_in_background: true } },
+                      { type: "tool_use", id: "tu-sub", name: "Agent", input: { description: "Audit callers", prompt: "inspect", run_in_background: true } },
+                    ],
+                  },
+                });
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-fg", tool_use_id: "tu-fg", task_type: "local_bash", is_backgrounded: false });
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-shell-1", tool_use_id: "tu-bg-1", task_type: "local_bash", is_backgrounded: true });
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-shell-2", tool_use_id: "tu-bg-2", task_type: "local_bash", is_backgrounded: true });
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-refuse", tool_use_id: "tu-refuse", task_type: "local_bash", is_backgrounded: true });
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-sub-1", agent_id: "agent-sub-1", tool_use_id: "tu-sub", task_type: "local_agent", description: "Audit callers", is_backgrounded: true });
+                stream.push({ type: "system", subtype: "task_progress", session_id: sid, task_id: "task-shell-1", summary: "10 of 20 done" });
+              } else {
+                // Replacement handle reuses task_id "task-shell-1" with a fresh launch.
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-shell-1", tool_use_id: "tu-bg-1-h2", task_type: "local_bash", command: "sleep 99", is_backgrounded: true });
+              }
               stream.push({ type: "result", session_id: sid, subtype: "success", is_error: false, usage: { input_tokens: 10, output_tokens: 5 } });
               break;
             }
@@ -127,6 +138,9 @@ async function run() {
       },
     }),
   });
+
+  const latestTask = (taskId: string) =>
+    [...notifications].reverse().find((n) => n.method === "background/taskUpdated" && n.params.task?.taskId === taskId)?.params.task;
 
   try {
     await mgr.handle("initialize", { cwd: tmpDir });
@@ -141,53 +155,165 @@ async function run() {
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
 
+    const shell1RunA = latestTask("task-shell-1");
+    assert.ok(shell1RunA?.runToken && shell1RunA?.handleGeneration > 0);
+    const refuseTask = latestTask("task-refuse");
+    assert.ok(refuseTask?.runToken && refuseTask?.handleGeneration > 0);
+
     // Shell tasks never collapse into subagent/updated.
     const subagentUpdates = notifications.filter((n) => n.method === "subagent/updated");
     assert.ok(subagentUpdates.every((n) => n.params.agentId === "agent-sub-1"));
     assert.equal(subagentUpdates[0].params.taskId, "task-sub-1");
+    assert.ok(subagentUpdates[0].params.runToken);
+
+    // ID-only stopTask and taskOutput (missing runToken or expectedGeneration) are strictly refused.
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", { threadId, taskId: "task-shell-1" }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+    await assert.rejects(
+      () => mgr.handle("session/taskOutput", { threadId, taskId: "task-shell-1", runToken: shell1RunA.runToken }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
 
     // Foreground task_fg is NOT emitted as live background work and stopTask refuses it.
     assert.ok(!notifications.some((n) => n.method === "background/taskUpdated" && n.params.task?.taskId === "task-fg"));
     await assert.rejects(
-      () => mgr.handle("session/stopTask", { threadId, taskId: "task-fg" }),
+      () => mgr.handle("session/stopTask", { threadId, taskId: "task-fg", runToken: shell1RunA.runToken, expectedGeneration: shell1RunA.handleGeneration }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
 
-    // Stopping by agent_id or tool_use_id is refused; only native task_id is accepted.
+    // Stopping by agent_id or tool_use_id is refused; only exact native task_id + runToken is accepted.
     await assert.rejects(
-      () => mgr.handle("session/stopTask", { threadId, taskId: "agent-sub-1" }),
+      () => mgr.handle("session/stopTask", { threadId, taskId: "agent-sub-1", runToken: shell1RunA.runToken, expectedGeneration: shell1RunA.handleGeneration }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
     await assert.rejects(
-      () => mgr.handle("session/stopTask", { threadId, taskId: "tu-bg-1" }),
+      () => mgr.handle("session/stopTask", { threadId, taskId: "tu-bg-1", runToken: shell1RunA.runToken, expectedGeneration: shell1RunA.handleGeneration }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
 
-    // On-demand bounded redacted preview redacts SECRET_TOKEN.
-    const outRes = await mgr.handle("session/taskOutput", { threadId, taskId: "task-shell-1" });
-    assert.equal(outRes.available, true);
-    const outEvent = [...notifications].reverse().find((n) => n.method === "background/taskUpdated" && n.params.task?.taskId === "task-shell-1");
-    assert.ok(outEvent?.params.task.outputTail.includes("line 1 for task-shell-1"));
-    assert.ok(!outEvent?.params.task.outputTail.includes("top-secret-xyz"));
+    // On-demand bounded redacted preview redacts SECRET_TOKEN and returns output directly with outputSeq.
+    const outRes = await mgr.handle("session/taskOutput", {
+      threadId,
+      taskId: "task-shell-1",
+      runToken: shell1RunA.runToken,
+      expectedGeneration: shell1RunA.handleGeneration,
+      hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.ok(outRes.output.includes("handle-1 line 1 for task-shell-1"));
+    assert.ok(!outRes.output.includes("top-secret-xyz"));
+    assert.equal(outRes.runToken, shell1RunA.runToken);
+    assert.equal(outRes.outputSeq, 1);
 
-    // Explicit stopTask uses prior live reusable handle, never calls interrupt(), preserves sibling.
-    const stopRes = await mgr.handle("session/stopTask", { threadId, taskId: "task-shell-1" });
+    // Explicit stopTask succeeds on exact run A, never calls interrupt(), preserves sibling, and refuses duplicate stop while pending.
+    const stopRes = await mgr.handle("session/stopTask", {
+      threadId,
+      taskId: "task-shell-1",
+      runToken: shell1RunA.runToken,
+      expectedGeneration: shell1RunA.handleGeneration,
+      hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
     assert.equal(stopRes.status, "pending");
-    assert.deepEqual(stopCalls, ["task-shell-1"]);
+    assert.equal(stopRes.runToken, shell1RunA.runToken);
+    assert.deepEqual(stopCalls, [{ queryIndex: 1, taskId: "task-shell-1" }]);
     assert.deepEqual(interruptCalls, []);
 
-    // Idle stream delivers task_notification(stopped) and late task_progress cannot revive it.
+    // Double stop while stopping is explicitly refused.
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-shell-1",
+        runToken: shell1RunA.runToken,
+        expectedGeneration: shell1RunA.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+
+    // Explicit refusal sets stopUnconfirmed and blocks uncertain duplicate stop without touching siblings.
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-refuse",
+        runToken: refuseTask.runToken,
+        expectedGeneration: refuseTask.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR,
+    );
+    assert.equal(latestTask("task-refuse")?.stopUnconfirmed, true);
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-refuse",
+        runToken: refuseTask.runToken,
+        expectedGeneration: refuseTask.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+
+    // Idle stream delivers task_notification(stopped); terminal stop is refused and late progress cannot revive.
     liveStream.push({ type: "system", subtype: "task_notification", session_id: threadId, task_id: "task-shell-1", task_type: "local_bash", status: "stopped" });
     await new Promise((r) => setTimeout(r, 15));
-    const stoppedNote = [...notifications].reverse().find((n) => n.method === "background/taskUpdated" && n.params.task?.taskId === "task-shell-1");
-    assert.equal(stoppedNote?.params.task.status, "stopped");
+    assert.equal(latestTask("task-shell-1")?.status, "stopped");
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-shell-1",
+        runToken: shell1RunA.runToken,
+        expectedGeneration: shell1RunA.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
 
     const countBeforeLateProgress = notifications.length;
     liveStream.push({ type: "system", subtype: "task_progress", session_id: threadId, task_id: "task-shell-1", summary: "late progress" });
     await new Promise((r) => setTimeout(r, 15));
     assert.equal(notifications.length, countBeforeLateProgress, "late progress cannot revive stopped task");
 
-    // background_tasks_changed full membership replaces; empty membership alone marks unknown (never completed).
+    // Same-handle same-ID replacement (run B replaces run A with same task_id "task-shell-1"):
+    // mints a distinct runToken, rejects stale A actions without hitting SDK, and drops late A output after B starts.
+    liveStream.push({ type: "system", subtype: "task_started", session_id: threadId, task_id: "task-shell-1", tool_use_id: "tu-bg-1-b", task_type: "local_bash", command: "sleep 77", is_backgrounded: true });
+    await new Promise((r) => setTimeout(r, 15));
+    const shell1RunB = latestTask("task-shell-1");
+    assert.ok(shell1RunB?.runToken && shell1RunB.runToken !== shell1RunA.runToken);
+    assert.equal(shell1RunB.handleGeneration, shell1RunA.handleGeneration);
+
+    const stopCountBeforeStale = stopCalls.length;
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-shell-1",
+        runToken: shell1RunA.runToken,
+        expectedGeneration: shell1RunA.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+    assert.equal(stopCalls.length, stopCountBeforeStale, "stale run A stop must never target run B");
+
+    // Start output read for run B, then replace B with run C on the SAME handle before B's output resolves.
+    deferNextOutput = true;
+    const inflightB = mgr.handle("session/taskOutput", {
+      threadId,
+      taskId: "task-shell-1",
+      runToken: shell1RunB.runToken,
+      expectedGeneration: shell1RunB.handleGeneration,
+      hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    liveStream.push({ type: "system", subtype: "task_started", session_id: threadId, task_id: "task-shell-1", tool_use_id: "tu-bg-1-c", task_type: "local_bash", command: "sleep 88", is_backgrounded: true });
+    await new Promise((r) => setTimeout(r, 15));
+    const shell1RunC = latestTask("task-shell-1");
+    assert.ok(shell1RunC?.runToken && shell1RunC.runToken !== shell1RunB.runToken);
+    deferredOutput!.resolve({ output: "stale-B-output-must-not-leak" });
+    await assert.rejects(() => inflightB, (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH);
+    assert.equal(latestTask("task-shell-1")?.outputTail, undefined, "late output from replaced run B must never publish into run C");
+
+    // background_tasks_changed empty membership alone marks unknown (never completed), then out-of-order failed reconciles.
     liveStream.push({ type: "system", subtype: "background_tasks_changed", session_id: threadId, tasks: [] });
     await new Promise((r) => setTimeout(r, 15));
     const snapshotNote = [...notifications].reverse().find((n) => n.method === "background/tasksChanged");
@@ -195,20 +321,67 @@ async function run() {
     assert.equal(siblingAfterEmpty?.status, "unknown");
     assert.equal(siblingAfterEmpty?.canStop, false);
 
-    // Out-of-order terminal notification after membership removal reconciles unknown -> failed.
     liveStream.push({ type: "system", subtype: "task_notification", session_id: threadId, task_id: "task-shell-2", task_type: "local_bash", status: "failed", exit_code: 101 });
     await new Promise((r) => setTimeout(r, 15));
-    const failedNote = [...notifications].reverse().find((n) => n.method === "background/taskUpdated" && n.params.task?.taskId === "task-shell-2");
-    assert.equal(failedNote?.params.task.status, "failed");
-    assert.equal(failedNote?.params.task.exitCode, 101);
+    const failedNote = latestTask("task-shell-2");
+    assert.equal(failedNote?.status, "failed");
+    assert.equal(failedNote?.exitCode, 101);
 
     // Foreground task promoted via task_updated.patch.is_backgrounded becomes live background work.
     liveStream.push({ type: "system", subtype: "task_updated", session_id: threadId, task_id: "task-fg", patch: { is_backgrounded: true } });
     await new Promise((r) => setTimeout(r, 15));
-    const promotedNote = [...notifications].reverse().find((n) => n.method === "background/taskUpdated" && n.params.task?.taskId === "task-fg");
-    assert.equal(promotedNote?.params.task.status, "running");
-    assert.equal(promotedNote?.params.task.isBackgrounded, true);
-    assert.equal(promotedNote?.params.task.command, "echo fg");
+    const promotedNote = latestTask("task-fg");
+    assert.equal(promotedNote?.status, "running");
+    assert.equal(promotedNote?.isBackgrounded, true);
+    assert.equal(promotedNote?.command, "echo fg");
+
+    // Replacing handle (handle 1 exits, handle 2 starts with same task_id "task-shell-1"):
+    // old handle 1 run C token/generation is rejected; new handle 2 run D stop succeeds on handle 2.
+    liveStream.end();
+    await new Promise((r) => setTimeout(r, 20));
+    await mgr.handle("turn/start", {
+      threadId,
+      turnId: `${threadId}:turn:2`,
+      sendId: "s2",
+      prompt: "second handle",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    const shell1RunD = latestTask("task-shell-1");
+    assert.ok(shell1RunD?.handleGeneration > shell1RunC.handleGeneration);
+    assert.notEqual(shell1RunD.runToken, shell1RunC.runToken);
+
+    const stopCountBeforeOldHandle = stopCalls.length;
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-shell-1",
+        runToken: shell1RunC.runToken,
+        expectedGeneration: shell1RunC.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
+    );
+    await assert.rejects(
+      () => mgr.handle("session/taskOutput", {
+        threadId,
+        taskId: "task-shell-1",
+        runToken: shell1RunC.runToken,
+        expectedGeneration: shell1RunC.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
+    );
+    assert.equal(stopCalls.length, stopCountBeforeOldHandle, "stale handle generation must never target replacement handle");
+
+    const stopRunD = await mgr.handle("session/stopTask", {
+      threadId,
+      taskId: "task-shell-1",
+      runToken: shell1RunD.runToken,
+      expectedGeneration: shell1RunD.handleGeneration,
+      hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(stopRunD.status, "pending");
+    assert.deepEqual(stopCalls.at(-1), { queryIndex: 2, taskId: "task-shell-1" });
 
     await mgr.close();
     console.log("Claude SDK host background tests passed");

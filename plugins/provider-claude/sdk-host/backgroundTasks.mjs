@@ -1,6 +1,11 @@
+import { randomBytes } from "node:crypto";
 import { RPC_ERROR, makeRpcNotification, redactText } from "./protocol.mjs";
 
 const TASK_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
+const RUN_TOKEN_RE = /^[A-Za-z0-9_-]{8,160}$/;
+const HOST_INSTANCE_NONCE = randomBytes(8).toString("hex");
+let globalRunSeq = 0;
+
 const MAX_TASKS = 64;
 const MAX_REMEMBERED_TOOLS = 128;
 const MAX_RECENT_STEPS = 12;
@@ -11,6 +16,15 @@ const MAX_OUTPUT_PREVIEW_BYTES = 32 * 1024;
 
 function validId(value) {
   return typeof value === "string" && TASK_ID_RE.test(value.trim()) ? value.trim() : null;
+}
+
+function validRunToken(value) {
+  return typeof value === "string" && RUN_TOKEN_RE.test(value.trim()) ? value.trim() : null;
+}
+
+function mintRunToken(generation) {
+  globalRunSeq += 1;
+  return `bg_${HOST_INSTANCE_NONCE}_${generation}_${globalRunSeq}`;
 }
 
 function boundedText(value, secrets, limit) {
@@ -155,16 +169,18 @@ function projectTask(task, currentGeneration) {
     && task.isBackgrounded === true
     && task.handleGeneration === currentGeneration
     && currentGeneration > 0
-    && Boolean(task.nativeTaskId);
+    && Boolean(task.nativeTaskId)
+    && Boolean(task.runToken);
   return {
     taskId: task.taskId,
     ...(task.nativeTaskId ? { nativeTaskId: task.nativeTaskId } : {}),
+    ...(task.runToken ? { runToken: task.runToken } : {}),
     ...(task.agentId ? { agentId: task.agentId } : {}),
     ...(task.toolUseId ? { toolUseId: task.toolUseId } : {}),
     kind: task.kind,
     status: task.status,
     isBackgrounded: task.isBackgrounded === true,
-    canStop: isLiveOnCurrentHandle && !task.stopping,
+    canStop: isLiveOnCurrentHandle && !task.stopping && !task.stopUnconfirmed,
     stopping: task.stopping === true,
     ...(task.stopUnconfirmed ? { stopUnconfirmed: true } : {}),
     ...(task.label ? { label: task.label } : {}),
@@ -178,6 +194,7 @@ function projectTask(task, currentGeneration) {
     ...(typeof task.completedAtMs === "number" ? { completedAtMs: task.completedAtMs } : {}),
     ...(task.outputPath ? { outputPath: task.outputPath } : {}),
     ...(task.outputTail !== undefined ? { outputTail: task.outputTail } : {}),
+    ...(typeof task.outputSeq === "number" && task.outputSeq > 0 ? { outputSeq: task.outputSeq } : {}),
     ...(task.recentSteps?.length ? { recentSteps: [...task.recentSteps] } : {}),
     handleGeneration: task.handleGeneration,
   };
@@ -211,6 +228,13 @@ function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
     if (task.description && !child.description) child.description = task.description;
     if (task.model && !child.model) child.model = task.model;
   }
+  const currentGen = session.backgroundTasks?.handleGeneration ?? 0;
+  const isLiveOnCurrentHandle = task.status === "running"
+    && task.isBackgrounded === true
+    && task.handleGeneration === currentGen
+    && currentGen > 0
+    && Boolean(task.nativeTaskId)
+    && Boolean(task.runToken);
   emit(makeRpcNotification("subagent/updated", {
     threadId,
     ...(turnId ? { turnId } : {}),
@@ -219,9 +243,10 @@ function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
     ordinal: child.ordinal,
     state: task.status,
     ...(task.nativeTaskId ? { taskId: task.nativeTaskId } : {}),
+    ...(task.runToken ? { runToken: task.runToken } : {}),
     ...(task.toolUseId ? { toolUseId: task.toolUseId } : {}),
     isBackgrounded: task.isBackgrounded === true,
-    canStop: task.status === "running" && task.isBackgrounded === true && !task.stopping && Boolean(task.nativeTaskId),
+    canStop: isLiveOnCurrentHandle && !task.stopping && !task.stopUnconfirmed,
     stopping: task.stopping === true,
     ...(task.stopUnconfirmed ? { stopUnconfirmed: true } : {}),
     ...(child.description ? { description: child.description } : {}),
@@ -318,43 +343,11 @@ function isTerminal(status) {
   return status === "completed" || status === "failed" || status === "stopped";
 }
 
-function resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation }) {
-  let existing = ledger.tasks.get(taskId);
-  if (!existing && agentId) {
-    for (const candidate of ledger.tasks.values()) {
-      if (candidate.agentId === agentId) {
-        existing = candidate;
-        break;
-      }
-    }
-  }
-  if (!existing && toolUseId) {
-    for (const candidate of ledger.tasks.values()) {
-      if (candidate.toolUseId === toolUseId && !isTerminal(candidate.status)) {
-        existing = candidate;
-        break;
-      }
-    }
-  }
-  if (existing) {
-    if (nativeTaskId && !existing.nativeTaskId) existing.nativeTaskId = nativeTaskId;
-    if (agentId && !existing.agentId) existing.agentId = agentId;
-    if (toolUseId && !existing.toolUseId) existing.toolUseId = toolUseId;
-    if (kind !== "unknown" && existing.kind === "unknown") existing.kind = kind;
-    return existing;
-  }
-  if (ledger.tasks.size >= MAX_TASKS) {
-    for (const [key, candidate] of ledger.tasks.entries()) {
-      if (isTerminal(candidate.status) || candidate.status === "unknown") {
-        ledger.tasks.delete(key);
-        break;
-      }
-    }
-    if (ledger.tasks.size >= MAX_TASKS) return null;
-  }
-  const created = {
+function createTaskRecord({ taskId, nativeTaskId, agentId, toolUseId, kind, generation }) {
+  return {
     taskId,
     nativeTaskId: nativeTaskId || null,
+    runToken: mintRunToken(generation),
     agentId: agentId || null,
     toolUseId: toolUseId || null,
     runId: null,
@@ -374,11 +367,56 @@ function resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId,
     completedAtMs: undefined,
     outputPath: undefined,
     outputTail: undefined,
+    outputSeq: 0,
     recentSteps: [],
     handleGeneration: generation,
   };
-  ledger.tasks.set(taskId, created);
-  return created;
+}
+
+function replaceTaskRecord(ledger, params) {
+  const fresh = createTaskRecord(params);
+  ledger.tasks.set(params.taskId, fresh);
+  return fresh;
+}
+
+function resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation, replaceOnNewGeneration = false }) {
+  let existing = ledger.tasks.get(taskId);
+  if (!existing && agentId) {
+    for (const candidate of ledger.tasks.values()) {
+      if (candidate.agentId === agentId) {
+        existing = candidate;
+        break;
+      }
+    }
+  }
+  if (!existing && toolUseId) {
+    for (const candidate of ledger.tasks.values()) {
+      if (candidate.toolUseId === toolUseId && !isTerminal(candidate.status)) {
+        existing = candidate;
+        break;
+      }
+    }
+  }
+  if (existing) {
+    if (replaceOnNewGeneration && generation > 0 && existing.handleGeneration !== generation) {
+      return replaceTaskRecord(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation });
+    }
+    if (nativeTaskId && !existing.nativeTaskId) existing.nativeTaskId = nativeTaskId;
+    if (agentId && !existing.agentId) existing.agentId = agentId;
+    if (toolUseId && !existing.toolUseId) existing.toolUseId = toolUseId;
+    if (kind !== "unknown" && existing.kind === "unknown") existing.kind = kind;
+    return existing;
+  }
+  if (ledger.tasks.size >= MAX_TASKS) {
+    for (const [key, candidate] of ledger.tasks.entries()) {
+      if (isTerminal(candidate.status) || candidate.status === "unknown") {
+        ledger.tasks.delete(key);
+        break;
+      }
+    }
+    if (ledger.tasks.size >= MAX_TASKS) return null;
+  }
+  return replaceTaskRecord(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation });
 }
 
 export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneration = 0) {
@@ -416,7 +454,10 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
         toolKind: knownTool?.kind ?? null,
       });
       const terminalInSnapshot = normalizeTerminalTaskStatus(obj.status);
-      const task = resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen });
+      const task = resolveOrCreateTask(ledger, {
+        taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen,
+        replaceOnNewGeneration: !terminalInSnapshot,
+      });
       if (!task) continue;
       if (toolUseId) ledger.toolUseByTaskId.set(taskId, toolUseId);
       const command = boundedText(obj.command, secrets, 1024) ?? knownTool?.command;
@@ -494,22 +535,27 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
 
     const existing = ledger.tasks.get(taskId);
     const nextRunId = validId(msg.run_id) ?? toolUseId;
-    if (existing && isTerminal(existing.status)) {
-      const sameRun = nextRunId !== null && (existing.runId === nextRunId || existing.toolUseId === nextRunId);
-      if (sameRun && msg.reopen !== true) {
-        return true;
+    let task;
+    if (existing) {
+      if (isTerminal(existing.status)) {
+        const sameRun = nextRunId !== null && (existing.runId === nextRunId || existing.toolUseId === nextRunId);
+        if (sameRun && msg.reopen !== true) {
+          return true;
+        }
+        // Always replace with a fresh object and runToken so stale closures cannot target the new run.
+        task = replaceTaskRecord(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen });
+      } else {
+        const distinctRun = existing.status === "unknown"
+          || (activeGen > 0 && existing.handleGeneration !== activeGen)
+          || (nextRunId !== null && existing.runId !== null && nextRunId !== existing.runId)
+          || (toolUseId !== null && existing.toolUseId !== null && toolUseId !== existing.toolUseId);
+        task = distinctRun
+          ? replaceTaskRecord(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen })
+          : resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen });
       }
-      existing.status = "running";
-      existing.stopping = false;
-      existing.stopUnconfirmed = false;
-      existing.progress = undefined;
-      existing.summary = undefined;
-      existing.outputTail = undefined;
-      existing.recentSteps = [];
-      existing.completedAtMs = undefined;
-      existing.startedAtMs = parseTimestampMs(msg.started_at ?? msg.timestamp) ?? Date.now();
+    } else {
+      task = resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen });
     }
-    const task = resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen });
     if (!task) return true;
     task.handleGeneration = activeGen;
     task.runId = nextRunId ?? task.runId;
@@ -688,14 +734,27 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
 
   const shellId = validId(toolUseResult.backgroundTaskId);
   if (shellId && shellId !== threadId) {
-    const task = resolveOrCreateTask(ledger, {
-      taskId: shellId,
-      nativeTaskId: shellId,
-      agentId: null,
-      toolUseId,
-      kind: "shell",
-      generation: activeGen,
-    });
+    const existingShell = ledger.tasks.get(shellId);
+    const replaceShell = existingShell
+      && ((activeGen > 0 && existingShell.handleGeneration !== activeGen)
+        || (toolUseId && existingShell.toolUseId && existingShell.toolUseId !== toolUseId));
+    const task = replaceShell
+      ? replaceTaskRecord(ledger, {
+        taskId: shellId,
+        nativeTaskId: shellId,
+        agentId: null,
+        toolUseId,
+        kind: "shell",
+        generation: activeGen,
+      })
+      : resolveOrCreateTask(ledger, {
+        taskId: shellId,
+        nativeTaskId: shellId,
+        agentId: null,
+        toolUseId,
+        kind: "shell",
+        generation: activeGen,
+      });
     if (task && !isTerminal(task.status)) {
       task.isBackgrounded = true;
       task.status = "running";
@@ -767,9 +826,45 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
   return null;
 }
 
+function assertBoundLiveAnchor(getState, anchor, taskId, task, runToken, stage, fail) {
+  const now = getState();
+  if (
+    now.closed
+    || !now.initialized
+    || now.session !== anchor.sessionRef
+    || now.session?.sessionId !== anchor.sessionId
+  ) {
+    fail(RPC_ERROR.ACCOUNT_MISMATCH, `Claude session superseded while ${stage}`);
+  }
+  if (
+    !now.liveHandle
+    || now.liveHandle.queryHandle !== anchor.queryHandle
+    || now.liveHandle.generation !== anchor.generation
+  ) {
+    fail(RPC_ERROR.ACCOUNT_MISMATCH, `Claude live handle superseded while ${stage}`);
+  }
+  if (now.reusableQuery?.queryHandle === anchor.queryHandle && now.reusableQuery.isDead()) {
+    fail(RPC_ERROR.RUNTIME_UNAVAILABLE, `Claude live handle closed while ${stage}`);
+  }
+  const current = now.session.backgroundTasks?.tasks.get(taskId);
+  if (
+    !current
+    || current !== task
+    || current.nativeTaskId !== taskId
+    || current.runToken !== runToken
+    || current.handleGeneration !== anchor.generation
+  ) {
+    fail(RPC_ERROR.ACCOUNT_MISMATCH, `Background task run changed while ${stage}`);
+  }
+  return now;
+}
+
 export async function executeLiveStopTask({
   params = {},
   getState,
+  assertAuthority,
+  onAuthorityLoss,
+  onDeadReusable,
   emit,
   withTimeout,
   timeoutMs,
@@ -780,13 +875,13 @@ export async function executeLiveStopTask({
   }
   const threadId = typeof params.threadId === "string" ? params.threadId.trim() : "";
   const taskId = validId(params.taskId);
+  const runToken = validRunToken(params.runToken);
+  const expectedGeneration = params.expectedGeneration;
   if (!threadId) fail(RPC_ERROR.INVALID_PARAMS, "Stop task requires threadId");
   if (!taskId) fail(RPC_ERROR.INVALID_PARAMS, "Stop task requires a valid native taskId");
-  const expectedGeneration = params.expectedGeneration !== undefined && params.expectedGeneration !== null
-    ? params.expectedGeneration
-    : null;
-  if (expectedGeneration !== null && (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0)) {
-    fail(RPC_ERROR.INVALID_PARAMS, "Stop task expectedGeneration must be a positive integer");
+  if (!runToken) fail(RPC_ERROR.INVALID_PARAMS, "Stop task requires an exact runToken");
+  if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Stop task requires a positive expectedGeneration");
   }
 
   const initial = getState();
@@ -799,7 +894,7 @@ export async function executeLiveStopTask({
   if (!liveHandle || !liveHandle.queryHandle) {
     fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "No live Claude session handle is active");
   }
-  if (expectedGeneration !== null && liveHandle.generation !== expectedGeneration) {
+  if (liveHandle.generation !== expectedGeneration) {
     fail(RPC_ERROR.ACCOUNT_MISMATCH, "Stop task targets a stale live handle generation");
   }
   if (typeof liveHandle.queryHandle.stopTask !== "function") {
@@ -808,40 +903,86 @@ export async function executeLiveStopTask({
 
   const ledger = initial.session.backgroundTasks;
   const task = ledger?.tasks.get(taskId);
-  if (!task || task.nativeTaskId !== taskId) {
-    fail(RPC_ERROR.INVALID_PARAMS, "Background task does not match a current native task_id");
+  if (!task || task.nativeTaskId !== taskId || task.runToken !== runToken) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Background task does not match an active native run");
   }
   if (!task.isBackgrounded) {
     fail(RPC_ERROR.INVALID_PARAMS, "Foreground tasks cannot be stopped via background task control");
   }
   if (isTerminal(task.status)) {
-    return { threadId, taskId, status: task.status, generation: liveHandle.generation };
+    fail(RPC_ERROR.INVALID_PARAMS, "Background task has already finished");
+  }
+  if (task.stopping || task.stopUnconfirmed) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Stop request for this background task is already pending or unconfirmed");
   }
   if (task.status !== "running" || task.handleGeneration !== liveHandle.generation) {
     fail(RPC_ERROR.INVALID_PARAMS, "Background task is stale or no longer active on the live handle");
   }
 
+  const anchor = {
+    sessionRef: initial.session,
+    sessionId: threadId,
+    queryHandle: liveHandle.queryHandle,
+    generation: liveHandle.generation,
+  };
+
+  if (typeof assertAuthority === "function") {
+    try {
+      await assertAuthority({
+        ...params,
+        hostTurnOrigin: params.hostControlOrigin ?? params.hostTurnOrigin,
+      });
+    } catch (error) {
+      if (typeof onAuthorityLoss === "function") await onAuthorityLoss(anchor);
+      throw error;
+    }
+  }
+
+  // Final synchronous identity and state verification immediately before side effect.
+  assertBoundLiveAnchor(getState, anchor, taskId, task, runToken, "preparing stopTask", fail);
+  if (!task.isBackgrounded) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Foreground tasks cannot be stopped via background task control");
+  }
+  if (isTerminal(task.status)) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Background task has already finished");
+  }
+  if (task.stopping || task.stopUnconfirmed) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Stop request for this background task is already pending or unconfirmed");
+  }
+  if (task.status !== "running") {
+    fail(RPC_ERROR.INVALID_PARAMS, "Background task is no longer running");
+  }
+
   task.stopping = true;
   task.stopUnconfirmed = false;
-  emitTaskUpdated(emit, threadId, null, task, liveHandle.generation);
+  emitTaskUpdated(emit, threadId, null, task, anchor.generation);
   if (task.kind === "subagent") {
-    emitSubagentIfApplicable(emit, initial.session, threadId, null, task);
+    emitSubagentIfApplicable(emit, anchor.sessionRef, threadId, null, task);
   }
 
   try {
     await withTimeout(
-      Promise.resolve().then(() => liveHandle.queryHandle.stopTask(taskId)),
+      Promise.resolve(anchor.queryHandle.stopTask(taskId)),
       timeoutMs,
       "Query.stopTask",
     );
   } catch (error) {
     const now = getState();
-    if (now.session === initial.session && !isTerminal(task.status)) {
+    if (now.reusableQuery?.queryHandle === anchor.queryHandle && now.reusableQuery.isDead()) {
+      onDeadReusable?.(anchor.queryHandle);
+    }
+    const stillBound = !now.closed
+      && now.session === anchor.sessionRef
+      && now.liveHandle?.queryHandle === anchor.queryHandle
+      && now.liveHandle.generation === anchor.generation
+      && now.session.backgroundTasks?.tasks.get(taskId) === task
+      && task.runToken === runToken;
+    if (stillBound && !isTerminal(task.status)) {
       task.stopping = false;
       task.stopUnconfirmed = true;
-      emitTaskUpdated(emit, threadId, null, task, liveHandle.generation);
+      emitTaskUpdated(emit, threadId, null, task, anchor.generation);
       if (task.kind === "subagent") {
-        emitSubagentIfApplicable(emit, initial.session, threadId, null, task);
+        emitSubagentIfApplicable(emit, anchor.sessionRef, threadId, null, task);
       }
     }
     const detail = error instanceof Error && /timed out/i.test(error.message)
@@ -850,17 +991,17 @@ export async function executeLiveStopTask({
     fail(RPC_ERROR.INTERNAL_ERROR, detail);
   }
 
-  const after = getState();
-  if (after.closed || after.session !== initial.session) {
-    fail(RPC_ERROR.ACCOUNT_MISMATCH, "Claude session superseded while stopping background task");
-  }
+  assertBoundLiveAnchor(getState, anchor, taskId, task, runToken, "confirming stopTask", fail);
   const outcome = isTerminal(task.status) ? task.status : "pending";
-  return { threadId, taskId, status: outcome, generation: liveHandle.generation };
+  return { threadId, taskId, runToken, status: outcome, generation: anchor.generation };
 }
 
 export async function executeLiveTaskOutput({
   params = {},
   getState,
+  assertAuthority,
+  onAuthorityLoss,
+  onDeadReusable,
   emit,
   withTimeout,
   timeoutMs,
@@ -871,35 +1012,77 @@ export async function executeLiveTaskOutput({
   }
   const threadId = typeof params.threadId === "string" ? params.threadId.trim() : "";
   const taskId = validId(params.taskId);
+  const runToken = validRunToken(params.runToken);
+  const expectedGeneration = params.expectedGeneration;
   if (!threadId || !taskId) {
     fail(RPC_ERROR.INVALID_PARAMS, "Task output requires threadId and valid taskId");
+  }
+  if (!runToken) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Task output requires an exact runToken");
+  }
+  if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Task output requires a positive expectedGeneration");
   }
   const initial = getState();
   if (initial.closed || !initial.initialized || !initial.session || initial.session.sessionId !== threadId) {
     fail(RPC_ERROR.ACCOUNT_MISMATCH, "Task output requires the exact bound Claude session");
   }
+  const liveHandle = initial.liveHandle;
+  if (!liveHandle?.queryHandle) {
+    fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "No live Claude session handle is active");
+  }
+  if (liveHandle.generation !== expectedGeneration) {
+    fail(RPC_ERROR.ACCOUNT_MISMATCH, "Task output targets a stale live handle generation");
+  }
+  if (typeof liveHandle.queryHandle.getTaskOutput !== "function") {
+    fail(RPC_ERROR.METHOD_NOT_FOUND, "Task output preview is not supported by this Claude SDK runtime");
+  }
   const ledger = initial.session.backgroundTasks;
   const task = ledger?.tasks.get(taskId);
-  if (!task || task.nativeTaskId !== taskId || !task.isBackgrounded) {
-    fail(RPC_ERROR.INVALID_PARAMS, "Task output is only available for a known background task");
+  if (!task || task.nativeTaskId !== taskId || task.runToken !== runToken || !task.isBackgrounded) {
+    fail(RPC_ERROR.INVALID_PARAMS, "Task output is only available for an exact known background run");
   }
-  const liveHandle = initial.liveHandle;
-  if (!liveHandle?.queryHandle || typeof liveHandle.queryHandle.getTaskOutput !== "function") {
-    return { threadId, taskId, available: false };
-  }
-  if (task.handleGeneration !== liveHandle.generation && task.status === "running") {
+  if (task.handleGeneration !== liveHandle.generation) {
     fail(RPC_ERROR.ACCOUNT_MISMATCH, "Task output targets a stale live handle");
   }
+
+  const anchor = {
+    sessionRef: initial.session,
+    sessionId: threadId,
+    queryHandle: liveHandle.queryHandle,
+    generation: liveHandle.generation,
+  };
+
+  if (typeof assertAuthority === "function") {
+    try {
+      await assertAuthority({
+        ...params,
+        hostTurnOrigin: params.hostControlOrigin ?? params.hostTurnOrigin,
+      });
+    } catch (error) {
+      if (typeof onAuthorityLoss === "function") await onAuthorityLoss(anchor);
+      throw error;
+    }
+  }
+
+  assertBoundLiveAnchor(getState, anchor, taskId, task, runToken, "preparing taskOutput", fail);
   let raw;
   try {
     raw = await withTimeout(
-      Promise.resolve().then(() => liveHandle.queryHandle.getTaskOutput(taskId)),
+      Promise.resolve(anchor.queryHandle.getTaskOutput(taskId)),
       timeoutMs,
       "Query.getTaskOutput",
     );
   } catch {
+    const now = getState();
+    if (now.reusableQuery?.queryHandle === anchor.queryHandle && now.reusableQuery.isDead()) {
+      onDeadReusable?.(anchor.queryHandle);
+    }
     fail(RPC_ERROR.INTERNAL_ERROR, "Task output preview is unavailable");
   }
+
+  // Re-verify exact run and handle after await so stale output can never mutate or publish into a replacement run.
+  const after = assertBoundLiveAnchor(getState, anchor, taskId, task, runToken, "reading taskOutput", fail);
   const text = typeof raw === "string"
     ? raw
     : typeof raw?.output === "string"
@@ -909,8 +1092,16 @@ export async function executeLiveTaskOutput({
         : typeof raw?.text === "string"
           ? raw.text
           : "";
-  const redacted = boundedTailUtf8(text, initial.secrets);
+  const redacted = boundedTailUtf8(text, after.secrets);
   task.outputTail = redacted;
-  emitTaskUpdated(emit, threadId, null, task, liveHandle.generation);
-  return { threadId, taskId, available: true };
+  task.outputSeq = (task.outputSeq ?? 0) + 1;
+  emitTaskUpdated(emit, threadId, null, task, anchor.generation);
+  return {
+    threadId,
+    taskId,
+    runToken,
+    generation: anchor.generation,
+    output: redacted,
+    outputSeq: task.outputSeq,
+  };
 }

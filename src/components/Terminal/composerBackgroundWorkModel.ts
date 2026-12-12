@@ -25,6 +25,9 @@ export interface ComposerBackgroundWorkItem {
   exitCode?: number;
   canStop?: boolean;
   nativeStopTaskId?: string;
+  nativeRunToken?: string;
+  nativeHandleGeneration?: number;
+  outputSeq?: number;
   stopping?: boolean;
   stopUnconfirmed?: boolean;
   command?: string;
@@ -308,6 +311,17 @@ function nativeBackgroundTasks(
     const taskId = string(source.background_task_id);
     if (!taskId || taskId === rootThreadId) return;
     const nativeTaskId = string(source.background_native_task_id);
+    const runToken = string(source.background_run_token);
+    const handleGeneration = typeof source.background_handle_generation === "number"
+      && Number.isSafeInteger(source.background_handle_generation)
+      && source.background_handle_generation > 0
+      ? source.background_handle_generation
+      : undefined;
+    const outputSeq = typeof source.background_output_seq === "number"
+      && Number.isSafeInteger(source.background_output_seq)
+      && source.background_output_seq >= 0
+      ? source.background_output_seq
+      : undefined;
     const agentId = string(source.background_agent_id);
     const toolUseId = string(source.background_tool_use_id);
     const rawKind = string(source.background_kind);
@@ -339,10 +353,18 @@ function nativeBackgroundTasks(
     const exitCode = typeof source.background_exit_code === "number" && Number.isSafeInteger(source.background_exit_code)
       ? source.background_exit_code
       : undefined;
-    const canStop = effectiveStatus === "running" && current && source.background_can_stop === true && Boolean(nativeTaskId);
-    const runKey = `${rootThreadId}:native:${taskId}:${toolUseId ?? ""}:${startedAtMs ?? ""}`;
+    const hasExactHandleBinding = Boolean(nativeTaskId && runToken && handleGeneration);
+    const canStop = effectiveStatus === "running"
+      && current
+      && source.background_can_stop === true
+      && source.background_stopping !== true
+      && source.background_stop_unconfirmed !== true
+      && hasExactHandleBinding;
+    const runKey = runToken
+      ? `${rootThreadId}:native:${runToken}`
+      : `${rootThreadId}:native:${taskId}:${handleGeneration ?? 0}:${toolUseId ?? ""}:${startedAtMs ?? ""}`;
     const item: ComposerBackgroundWorkItem = {
-      id: `native:${rootThreadId}:${taskId}`,
+      id: runToken ? `native:${rootThreadId}:${taskId}:${runToken}` : `native:${rootThreadId}:${taskId}`,
       runKey,
       kind,
       name,
@@ -360,6 +382,9 @@ function nativeBackgroundTasks(
       ...(exitCode !== undefined ? { exitCode } : {}),
       canStop,
       ...(canStop && nativeTaskId ? { nativeStopTaskId: nativeTaskId } : {}),
+      ...(runToken ? { nativeRunToken: runToken } : {}),
+      ...(handleGeneration !== undefined ? { nativeHandleGeneration: handleGeneration } : {}),
+      ...(outputSeq !== undefined ? { outputSeq } : {}),
       ...(source.background_stopping === true && effectiveStatus === "running" ? { stopping: true } : {}),
       ...(source.background_stop_unconfirmed === true ? { stopUnconfirmed: true } : {}),
       ...(command ? { command } : {}),
@@ -411,6 +436,12 @@ function agentWork(
     const callId = string(source.agent_call_id);
     const transcriptThreadId = string(source.agent_id);
     const nativeTaskId = string(source.background_task_id);
+    const runToken = string(source.background_run_token);
+    const handleGeneration = typeof source.background_handle_generation === "number"
+      && Number.isSafeInteger(source.background_handle_generation)
+      && source.background_handle_generation > 0
+      ? source.background_handle_generation
+      : undefined;
     const threadId = transcriptThreadId ?? callId ?? nativeTaskId;
     const parentThreadId = string(source.agent_parent_thread_id) ?? string(message.sourceSessionId);
     const ordinal = source.agent_ordinal;
@@ -433,15 +464,20 @@ function agentWork(
     const effectiveStatus = status === "started" || status === "running" ? (current ? status : "unknown") : status;
     const recentSteps = extractRecentSteps(source.agent_actions, source.background_recent_steps) ?? previous?.item.recentSteps;
     const progress = string(source.background_progress) ?? recentSteps?.at(-1) ?? previous?.item.progress;
-    const canStop = (effectiveStatus === "running" || effectiveStatus === "started") && current && source.background_can_stop === true && Boolean(nativeTaskId);
+    const canStop = (effectiveStatus === "running" || effectiveStatus === "started")
+      && current
+      && source.background_can_stop === true
+      && source.background_stopping !== true
+      && source.background_stop_unconfirmed !== true
+      && Boolean(nativeTaskId && runToken && handleGeneration);
     const completedAtMs = typeof source.background_completed_at_ms === "number" && Number.isFinite(source.background_completed_at_ms)
       ? source.background_completed_at_ms
       : undefined;
     latest.set(key, {
       order,
       item: {
-        id: `agent:${threadId}`,
-        runKey: `${rootThreadId}:agent:${threadId}:${earliest}`,
+        id: runToken ? `agent:${threadId}:${runToken}` : `agent:${threadId}`,
+        runKey: runToken ? `${rootThreadId}:agent:${runToken}` : `${rootThreadId}:agent:${threadId}:${earliest}`,
         kind: "agent",
         name: readable ? shortName(undefined, readable) : SUBAGENT_NAME,
         rawId: nativeTaskId ?? threadId,
@@ -458,6 +494,8 @@ function agentWork(
         ...(recentSteps ? { recentSteps } : {}),
         canStop,
         ...(canStop && nativeTaskId ? { nativeStopTaskId: nativeTaskId } : {}),
+        ...(runToken ? { nativeRunToken: runToken } : {}),
+        ...(handleGeneration !== undefined ? { nativeHandleGeneration: handleGeneration } : {}),
         ...(source.background_stopping === true && (effectiveStatus === "running" || effectiveStatus === "started") ? { stopping: true } : {}),
         ...(source.background_stop_unconfirmed === true ? { stopUnconfirmed: true } : {}),
         sourceItemId: string(source.background_tool_use_id) ?? message.id,

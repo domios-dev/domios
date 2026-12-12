@@ -368,6 +368,22 @@ async fn run_inner(
         if session.context.lock().epoch != context.epoch {
             return Err(RuntimeFailure::Superseded);
         }
+        if matches!(
+            operation,
+            RuntimeOperation::Control { action, .. }
+                if matches!(action.as_str(), "stopTask" | "taskOutput")
+        ) {
+            if !for_tab(&context.tab_id).is_some_and(|current| Arc::ptr_eq(&current, session))
+                || !session
+                    .process
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, process))
+            {
+                return Err(RuntimeFailure::Superseded);
+            }
+            super::super::login::verify_send_auth_authority_sync(svc, session, direct_local_owner)?;
+        }
         if matches!(operation, RuntimeOperation::Answer { .. })
             && !matches!(&next.action, RuntimeAction::Reply { .. })
         {
@@ -414,6 +430,27 @@ async fn run_inner(
                             "hostControlOrigin".into(),
                             Value::String(super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into()),
                         );
+                        if let Some(scope) = expected_scope {
+                            obj.insert("expectedScope".into(), scope);
+                        }
+                    } else if matches!(
+                        operation,
+                        RuntimeOperation::Control { action, .. }
+                            if matches!(action.as_str(), "stopTask" | "taskOutput")
+                    ) {
+                        let expected_scope = super::super::login::verify_send_auth_authority_sync(
+                            svc,
+                            session,
+                            direct_local_owner,
+                        )?;
+                        if direct_local_owner {
+                            obj.insert(
+                                "hostControlOrigin".into(),
+                                Value::String(
+                                    super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
+                                ),
+                            );
+                        }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
                         }
@@ -532,6 +569,18 @@ async fn run_inner(
                     operation,
                     RuntimeOperation::Control { action, .. } if action == "mcp"
                 );
+                let captured_bg_control = matches!(
+                    operation,
+                    RuntimeOperation::Control { action, .. }
+                        if matches!(action.as_str(), "stopTask" | "taskOutput")
+                )
+                .then(|| {
+                    (
+                        context.binding_nonce.clone(),
+                        context.thread_id.clone(),
+                        process.clone(),
+                    )
+                });
                 let captured_login = super::super::login::declared_operation_witness(operation);
                 let captured_switch = switch_guard.clone();
                 let captured_claim = switch_authority.clone();
@@ -566,6 +615,26 @@ async fn run_inner(
                                 direct_local_owner,
                             )
                             .map(|_| ())?;
+                        }
+                        if let Some((nonce, thread, expected_process)) = &captured_bg_control {
+                            super::super::login::verify_send_auth_authority_sync(
+                                &owner,
+                                &runtime,
+                                direct_local_owner,
+                            )
+                            .map(|_| ())?;
+                            if cli_context.binding_nonce != *nonce
+                                || cli_context.thread_id != *thread
+                                || !for_tab(&cli_context.tab_id)
+                                    .is_some_and(|current| Arc::ptr_eq(&current, &runtime))
+                                || !runtime
+                                    .process
+                                    .lock()
+                                    .as_ref()
+                                    .is_some_and(|current| Arc::ptr_eq(current, expected_process))
+                            {
+                                return Err(RuntimeFailure::Superseded);
+                            }
                         }
                         if let Some(send) = &captured_send {
                             if runtime.compaction.lock().held(epoch) {
@@ -754,6 +823,22 @@ async fn run_inner(
         validate_binding(svc, session)?;
         if session.context.lock().epoch != context.epoch {
             return Err(RuntimeFailure::Superseded);
+        }
+        if matches!(
+            operation,
+            RuntimeOperation::Control { action, .. }
+                if matches!(action.as_str(), "stopTask" | "taskOutput")
+        ) {
+            if !for_tab(&context.tab_id).is_some_and(|current| Arc::ptr_eq(&current, session))
+                || !session
+                    .process
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, process))
+            {
+                return Err(RuntimeFailure::Superseded);
+            }
+            super::super::login::verify_send_auth_authority_sync(svc, session, direct_local_owner)?;
         }
         match step {
             RuntimeStep::Continue {
@@ -957,6 +1042,38 @@ async fn run_inner(
                     return Ok(result);
                 }
                 owned_context::record(svc, session, &context, operation, &result)?;
+                if let (
+                    RuntimeOperation::Control {
+                        action,
+                        value: request_value,
+                        ..
+                    },
+                    RuntimeResult::Done,
+                    RpcReply::Success { value: reply_value },
+                ) = (&*operation, &result, &reply)
+                {
+                    if let Some(run_token) = request_value.get("runToken").and_then(Value::as_str) {
+                        if action == "taskOutput" {
+                            if let Some(output) = reply_value.get("output").and_then(Value::as_str)
+                            {
+                                super::super::background::record_native_task_output(
+                                    &context.tab_id,
+                                    run_token,
+                                    output.to_owned(),
+                                );
+                            }
+                        } else if action == "stopTask" {
+                            if let Some(status) = reply_value.get("status").and_then(Value::as_str)
+                            {
+                                super::super::background::record_native_task_stop_status(
+                                    &context.tab_id,
+                                    run_token,
+                                    status.to_owned(),
+                                );
+                            }
+                        }
+                    }
+                }
                 if let (RuntimeResult::TurnAccepted { .. }, Some(settings)) =
                     (&result, fallback_settings.as_ref())
                 {

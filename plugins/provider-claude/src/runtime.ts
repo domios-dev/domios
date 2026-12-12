@@ -290,6 +290,8 @@ function planMcpControl(ctx: RuntimeContext, op: Extract<Operation, { kind: "con
 }
 
 const TASK_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
+const RUN_TOKEN_RE = /^[A-Za-z0-9_-]{8,160}$/;
+const VALID_STOP_TASK_STATUSES = new Set(["pending", "stopped", "completed", "failed"]);
 
 function planBackgroundTaskControl(
   ctx: RuntimeContext,
@@ -305,7 +307,7 @@ function planBackgroundTaskControl(
   }
   const next = asObject(op.value);
   for (const key of Object.keys(next)) {
-    if (!["taskId", "expectedGeneration"].includes(key)) {
+    if (!["taskId", "runToken", "expectedGeneration"].includes(key)) {
       fail("invalid_schema", "Unexpected background task control field");
     }
   }
@@ -313,20 +315,18 @@ function planBackgroundTaskControl(
   if (!taskId || !TASK_ID_RE.test(taskId)) {
     fail("invalid_schema", "Background task control requires a valid native taskId");
   }
+  const runToken = asText(next.runToken);
+  if (!runToken || !RUN_TOKEN_RE.test(runToken)) {
+    fail("invalid_schema", "Background task control requires an exact runToken");
+  }
   const expectedGeneration = next.expectedGeneration;
-  if (expectedGeneration !== undefined && expectedGeneration !== null) {
-    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
-      fail("invalid_schema", "Background task expectedGeneration must be a positive integer");
-    }
+  if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+    fail("invalid_schema", "Background task control requires a positive expectedGeneration");
   }
   return rpcRequest(
     method,
-    {
-      threadId,
-      taskId,
-      ...(typeof expectedGeneration === "number" ? { expectedGeneration } : {}),
-    },
-    { stage: method, threadId, taskId },
+    { threadId, taskId, runToken, expectedGeneration },
+    { stage: method, threadId, taskId, runToken, expectedGeneration },
   );
 }
 
@@ -554,8 +554,15 @@ export function runtimeResponse(
       return refused("MCP control failed", "provider_refused", false);
     }
     if (op.kind === "control" && (op.action === "stopTask" || op.action === "taskOutput")) {
+      if (reply.error.code === -32011) {
+        const errorData = asObject(reply.error.data);
+        const code: RuntimeFailure["code"] = errorData.cliAuth === "signed_out"
+          ? "authentication_required"
+          : "provider_refused";
+        return refused("Account access is blocked pending verified billing or entitlement authority", code, false);
+      }
       if (reply.error.code === -32012) {
-        return refused("Live session handle changed or mismatched", "binding_mismatch", false);
+        return refused("Live session handle or task run changed or mismatched", "binding_mismatch", false);
       }
       if (reply.error.code === -32010) {
         return refused("Live session handle is unavailable", "provider_refused", false);
@@ -757,8 +764,32 @@ export function runtimeResponse(
         const responseThreadId = asText(value.threadId);
         const expectedTaskId = asText(state.taskId);
         const responseTaskId = asText(value.taskId);
-        if (!expectedThreadId || responseThreadId !== expectedThreadId || !expectedTaskId || responseTaskId !== expectedTaskId) {
+        const expectedRunToken = asText(state.runToken);
+        const responseRunToken = asText(value.runToken);
+        const expectedGeneration = typeof state.expectedGeneration === "number" ? state.expectedGeneration : 0;
+        const responseGeneration = typeof value.generation === "number" && Number.isSafeInteger(value.generation)
+          ? value.generation
+          : 0;
+        if (
+          !expectedThreadId || responseThreadId !== expectedThreadId
+          || !expectedTaskId || responseTaskId !== expectedTaskId
+          || !expectedRunToken || responseRunToken !== expectedRunToken
+          || expectedGeneration <= 0 || responseGeneration !== expectedGeneration
+        ) {
           return refused("Claude SDK background task reply identity mismatch", "binding_mismatch");
+        }
+        if (state.stage === "session/stopTask") {
+          const status = asText(value.status);
+          if (!status || !VALID_STOP_TASK_STATUSES.has(status)) {
+            return refused("Claude SDK stopTask reply status unverified", "invalid_schema");
+          }
+        } else {
+          if (typeof value.output !== "string") {
+            return refused("Claude SDK taskOutput reply lacked output payload", "invalid_schema");
+          }
+          if (typeof value.outputSeq !== "number" || !Number.isSafeInteger(value.outputSeq) || value.outputSeq <= 0) {
+            return refused("Claude SDK taskOutput reply lacked valid outputSeq", "invalid_schema");
+          }
         }
         return { kind: "complete", result: { kind: "done" } };
       }

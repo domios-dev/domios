@@ -67,7 +67,15 @@ function ExpandedOutputPreview({
   item: ComposerBackgroundWorkItem;
   onViewOutput?: (item: ComposerBackgroundWorkItem) => Promise<string | undefined>;
 }) {
-  const [fetched, setFetched] = useState<string | undefined>(item.outputTail);
+  const runIdentity = item.nativeRunToken ?? item.runKey ?? item.id;
+  const runIdentityRef = useRef(runIdentity);
+  runIdentityRef.current = runIdentity;
+  const [fetched, setFetched] = useState<{
+    identity: string;
+    data: string | undefined;
+    fetchedAtSeq: number;
+    initialTail: string | undefined;
+  } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLPreElement>(null);
@@ -75,20 +83,24 @@ function ExpandedOutputPreview({
 
   useEffect(() => {
     let active = true;
+    const expectedIdentity = runIdentity;
+    const startSeq = item.outputSeq ?? 0;
+    const initialTail = item.outputTail;
+    setFetched(null);
+    setError(null);
     if (!onViewOutput || item.kind !== "shell") {
-      setFetched(item.outputTail);
+      setLoading(false);
       return;
     }
     if (!item.outputTail) setLoading(true);
-    setError(null);
     void onViewOutput(item).then(
       (data) => {
-        if (!active) return;
-        setFetched(data ?? item.outputTail);
+        if (!active || runIdentityRef.current !== expectedIdentity) return;
+        setFetched({ identity: expectedIdentity, data, fetchedAtSeq: startSeq, initialTail });
         setLoading(false);
       },
       (reason) => {
-        if (!active) return;
+        if (!active || runIdentityRef.current !== expectedIdentity) return;
         setError(reason instanceof Error ? reason.message : String(reason));
         setLoading(false);
       },
@@ -96,11 +108,18 @@ function ExpandedOutputPreview({
     return () => {
       active = false;
     };
-  }, [item.id, item.rawId, onViewOutput]);
+  }, [runIdentity, item.kind, onViewOutput]);
 
-  const text = item.outputTail && (!fetched || item.outputTail.length >= fetched.length)
+  const validFetched = fetched && fetched.identity === runIdentity ? fetched : null;
+  const liveUpdated = validFetched !== null && (
+    (item.outputSeq !== undefined && item.outputSeq > validFetched.fetchedAtSeq)
+    || (item.outputSeq === undefined && item.outputTail !== undefined && item.outputTail !== validFetched.initialTail)
+  );
+  const text = item.kind !== "shell"
     ? item.outputTail
-    : fetched;
+    : validFetched
+      ? (liveUpdated && item.outputTail !== undefined ? item.outputTail : validFetched.data)
+      : item.outputTail;
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -167,7 +186,7 @@ function BackgroundWorkRow({
   const live = isRunningWork(item);
   const unknownStatus = item.status === "unknown" || !item.status;
   const isStopping = busy === "stop" || item.stopping === true;
-  const canNativeStop = live && (item.kind === "terminal" || item.canStop === true);
+  const canNativeStop = live && (item.kind === "terminal" || item.canStop === true || (busy === "stop" && Boolean(item.nativeStopTaskId)));
   const processes = item.processes ?? [];
   const helperCount = item.helperCount ?? Math.max(0, processes.length - 1);
   const totalProcessCount = Math.max(1, processes.length || helperCount + 1);
@@ -261,7 +280,11 @@ function BackgroundWorkRow({
           ) : (
             <>
               {item.kind !== "unknown" && (
-                <ExpandedOutputPreview item={item} onViewOutput={onViewOutput} />
+                <ExpandedOutputPreview
+                  key={item.nativeRunToken ?? item.runKey ?? item.id}
+                  item={item}
+                  onViewOutput={onViewOutput}
+                />
               )}
               {showProcessList && (
                 <ul className="ct-background-command__processes" aria-label={`Processes for ${titleText}`}>

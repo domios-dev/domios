@@ -1122,11 +1122,36 @@ export class ClaudeSdkSessionManager {
     return { queryHandle, generation: meta.generation, directLocalOwner: meta.directLocalOwner === true, sessionRef: meta.sessionRef };
   }
 
+  #onControlAuthorityLoss(anchor) {
+    if (this.closed || this.session !== anchor?.sessionRef) return;
+    const cur = this.reusableQuery;
+    if (cur && (!anchor.queryHandle || cur.queryHandle === anchor.queryHandle)) {
+      return this.#cancelSuggestionTail("authority_lost");
+    }
+  }
+
+  #onControlDeadReusable(deadHandle) {
+    if (this.reusableQuery?.queryHandle === deadHandle) {
+      this.reusableQuery = null;
+      this.sessionGeneration += 1;
+    }
+  }
+
   #handleBackgroundControl(kind, params = {}) {
     const fn = kind === "stop" ? executeLiveStopTask : executeLiveTaskOutput;
     return fn({
       params,
-      getState: () => ({ closed: this.closed, initialized: this.initialized, session: this.session, liveHandle: this.#getOwnedLiveHandle(false), secrets: this.secrets }),
+      getState: () => ({
+        closed: this.closed, initialized: this.initialized, session: this.session,
+        liveHandle: this.#getOwnedLiveHandle(false), reusableQuery: this.reusableQuery,
+        generation: this.sessionGeneration, secrets: this.secrets,
+      }),
+      assertAuthority: async (authParams) => {
+        const auth = this.authState || (await this.readAccount());
+        this.#assertTurnScopeAndAuthority(authParams, auth, "Background task controls require verified session authority");
+      },
+      onAuthorityLoss: (anchor) => this.#onControlAuthorityLoss(anchor),
+      onDeadReusable: (deadHandle) => this.#onControlDeadReusable(deadHandle),
       emit: this.emit, withTimeout, timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       fail: (code, message, data) => this.#fail(code, message, data),
     });
@@ -1144,21 +1169,8 @@ export class ClaudeSdkSessionManager {
         const auth = this.authState || (await this.readAccount());
         this.#assertTurnScopeAndAuthority(authParams, auth, "MCP controls require verified session authority");
       },
-      onAuthorityLoss: async (anchor) => {
-        if (this.closed || this.session !== anchor?.sessionRef) return;
-        const currentReusable = this.reusableQuery;
-        if (!currentReusable) return;
-        const sameHandle = anchor.queryHandle
-          ? currentReusable.queryHandle === anchor.queryHandle
-          : this.liveHandleMeta.get(currentReusable.queryHandle)?.sessionRef === anchor.sessionRef;
-        if (sameHandle) await this.#cancelSuggestionTail("authority_lost");
-      },
-      onDeadReusable: (deadHandle) => {
-        if (this.reusableQuery?.queryHandle === deadHandle) {
-          this.reusableQuery = null;
-          this.sessionGeneration += 1;
-        }
-      },
+      onAuthorityLoss: (anchor) => this.#onControlAuthorityLoss(anchor),
+      onDeadReusable: (deadHandle) => this.#onControlDeadReusable(deadHandle),
       withTimeout, timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       fail: (code, message, data) => this.#fail(code, message, data),
     });

@@ -96,10 +96,16 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
       }
       return;
     }
-    if (item.nativeStopTaskId && rootThreadId && bindingNonce) {
+    if (item.nativeStopTaskId && item.nativeRunToken && item.nativeHandleGeneration && rootThreadId && bindingNonce) {
       await invoke<BackgroundStopRequestStatus>("agent_provider_ask_stop_background_work", {
         tabId,
-        request: { sessionId: rootThreadId, bindingNonce, taskId: item.nativeStopTaskId },
+        request: {
+          sessionId: rootThreadId,
+          bindingNonce,
+          taskId: item.nativeStopTaskId,
+          runToken: item.nativeRunToken,
+          handleGeneration: item.nativeHandleGeneration,
+        },
       });
       return;
     }
@@ -111,9 +117,24 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
     if (item.kind !== "shell" || !taskId || !rootThreadId || !bindingNonce) {
       return Promise.reject(new Error("Background process is unavailable in this session"));
     }
-    if (!item.nativeStopTaskId
-      && item.id !== `provider:${rootThreadId}:${taskId}`
-      && item.id !== `native:${rootThreadId}:${taskId}`) {
+    const isNativeLive = item.id.startsWith(`native:${rootThreadId}:`)
+      || Boolean(item.nativeRunToken || item.nativeStopTaskId || item.nativeHandleGeneration);
+    if (isNativeLive) {
+      if (!item.nativeRunToken || !item.nativeHandleGeneration || item.nativeHandleGeneration <= 0) {
+        return Promise.reject(new Error("Background process lacks a verified live run identity"));
+      }
+      return invoke<T>(command, {
+        tabId,
+        request: {
+          sessionId: rootThreadId,
+          bindingNonce,
+          taskId,
+          runToken: item.nativeRunToken,
+          handleGeneration: item.nativeHandleGeneration,
+        },
+      });
+    }
+    if (item.id !== `provider:${rootThreadId}:${taskId}`) {
       return Promise.reject(new Error("Background process is unavailable in this session"));
     }
     return invoke<T>(command, {
@@ -125,7 +146,7 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
   const viewOutput = useCallback(async (item: ComposerBackgroundWorkItem) => {
     if (item.kind !== "shell") return item.outputTail;
     const result = await providerAction<LocalPreviewFile>("agent_provider_background_output", item);
-    return result.data || item.outputTail;
+    return result.data;
   }, [providerAction]);
 
   const askStop = useCallback((item: ComposerBackgroundWorkItem) =>
