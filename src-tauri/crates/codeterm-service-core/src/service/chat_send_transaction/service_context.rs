@@ -230,11 +230,13 @@ impl crate::service::ServiceContext {
         input: crate::service::messenger::HumanInput,
         run_stages: bool,
     ) -> Result<super::super::agent_pad::ChatSendResult, String> {
+        let direct_local_owner = input.is_direct_local_owner();
         self.prepare_and_admit_user_send_with_capture(
             reservation,
             input.into_string(),
             run_stages,
             None,
+            direct_local_owner,
         )
     }
 
@@ -244,7 +246,13 @@ impl crate::service::ServiceContext {
         original: String,
         capture: super::super::local_recording::leases::Capture,
     ) -> Result<super::super::agent_pad::ChatSendResult, String> {
-        self.prepare_and_admit_user_send_with_capture(reservation, original, true, Some(capture))
+        self.prepare_and_admit_user_send_with_capture(
+            reservation,
+            original,
+            true,
+            Some(capture),
+            false,
+        )
     }
 
     fn prepare_and_admit_user_send_with_capture(
@@ -253,6 +261,7 @@ impl crate::service::ServiceContext {
         original: String,
         run_stages: bool,
         capture: Option<super::super::local_recording::leases::Capture>,
+        direct_local_owner: bool,
     ) -> Result<super::super::agent_pad::ChatSendResult, String> {
         if reservation.wait_existing()? {
             let status = self
@@ -306,6 +315,7 @@ impl crate::service::ServiceContext {
             &prepared,
             body,
             deferred_image_prep,
+            direct_local_owner,
         );
         if result
             .as_ref()
@@ -388,6 +398,7 @@ impl crate::service::ServiceContext {
             prepared,
             body,
             false,
+            false,
         )
     }
 
@@ -398,6 +409,7 @@ impl crate::service::ServiceContext {
         prepared: &str,
         body: Option<PreparedUserBody>,
         deferred_image_prep: bool,
+        direct_local_owner: bool,
     ) -> Result<(ChatSendStatus, Option<std::path::PathBuf>), String> {
         if reservation.wait_existing()? {
             let status = self
@@ -418,7 +430,7 @@ impl crate::service::ServiceContext {
             body.is_some() || follow_up.is_some() || deferred_image_prep,
         )?;
         let held_before_readiness = !self.user_authority_is_ready(&reservation.authority);
-        let record = store.admit_with_follow_up_deferred(
+        let record = store.admit_with_follow_up_deferred_with_origin(
             &reservation,
             original,
             prepared,
@@ -426,6 +438,7 @@ impl crate::service::ServiceContext {
             follow_up,
             held_before_readiness,
             deferred_image_prep,
+            direct_local_owner,
         )?;
         let status = self.chat_send_ledger.admit_user(&record);
         self.record_product_event(codeterm_analytics::Event::ChatMessageSubmitted {});

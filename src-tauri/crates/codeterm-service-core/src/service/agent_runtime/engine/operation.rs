@@ -114,7 +114,7 @@ pub async fn run(
     process: &Arc<Process>,
     operation: RuntimeOperation,
 ) -> Result<RuntimeResult, RuntimeFailure> {
-    run_tracked(svc, session, process, operation, &AtomicBool::new(false)).await
+    run_tracked(svc, session, process, operation, &AtomicBool::new(false), false).await
 }
 
 /// Also reports whether any frame reached the runtime writer, so a failure before it is a proven zero-write.
@@ -124,8 +124,26 @@ pub(crate) async fn run_submit(
     process: &Arc<Process>,
     operation: RuntimeOperation,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
+    run_submit_with_origin(svc, session, process, operation, false).await
+}
+
+pub(crate) async fn run_submit_with_origin(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    operation: RuntimeOperation,
+    direct_local_owner: bool,
+) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
     let handed_off = AtomicBool::new(false);
-    let result = run_tracked(svc, session, process, operation, &handed_off).await;
+    let result = run_tracked(
+        svc,
+        session,
+        process,
+        operation,
+        &handed_off,
+        direct_local_owner,
+    )
+    .await;
     (result, handed_off.load(Ordering::Acquire))
 }
 
@@ -145,13 +163,21 @@ async fn run_tracked(
     process: &Arc<Process>,
     operation: RuntimeOperation,
     handed_off: &AtomicBool,
+    direct_local_owner: bool,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            run_inner(svc, session, process, &mut guard.0, handed_off),
+            run_inner(
+                svc,
+                session,
+                process,
+                &mut guard.0,
+                handed_off,
+                direct_local_owner,
+            ),
         )
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
@@ -167,6 +193,7 @@ async fn run_inner(
     process: &Arc<Process>,
     operation: &mut RuntimeOperation,
     handed_off: &AtomicBool,
+    direct_local_owner: bool,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let tab_id = session.context.lock().tab_id.clone();
     let transcript_handoff = match &*operation {
@@ -341,6 +368,33 @@ async fn run_inner(
         }
         validate_runtime_plan(&capability, &context, operation, &next)
             .map_err(|reason| RuntimeFailure::Refused(reason.to_string()))?;
+        if capability.sdk_runtime.is_some() {
+            if let RuntimeAction::Request { call } = &mut next.action {
+                if let Some(obj) = call.params.as_object_mut() {
+                    // Strip any plugin-authored origin/scope fields before host stamping.
+                    obj.remove("hostTurnOrigin");
+                    obj.remove("expectedScope");
+                    if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
+                        let expected_scope = super::super::login::verify_send_auth_authority_sync(
+                            svc,
+                            session,
+                            direct_local_owner,
+                        )?;
+                        if direct_local_owner {
+                            obj.insert(
+                                "hostTurnOrigin".into(),
+                                Value::String(
+                                    super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
+                                ),
+                            );
+                        }
+                        if let Some(scope) = expected_scope {
+                            obj.insert("expectedScope".into(), scope);
+                        }
+                    }
+                }
+            }
+        }
         let reply = match &next.action {
             RuntimeAction::Local => Ok(Value::Null),
             RuntimeAction::Refused { reason } => {
@@ -422,6 +476,12 @@ async fn run_inner(
                             }
                             let tab = runtime.context.lock().tab_id.clone();
                             capture::validate_if_present(&owner, &tab, send)?;
+                            super::super::login::verify_send_auth_authority_sync(
+                                &owner,
+                                &runtime,
+                                direct_local_owner,
+                            )
+                            .map(|_| ())?;
                         }
                         if let Some((nonce, thread, process, send_owner)) = &submit_binding {
                             if cli_context.binding_nonce != *nonce

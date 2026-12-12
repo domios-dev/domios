@@ -198,23 +198,43 @@ impl Messenger {
 }
 
 #[derive(Debug, Clone)]
-pub struct HumanInput(String);
+pub struct HumanInput {
+    text: String,
+    direct_local_owner: bool,
+}
 
 impl HumanInput {
     pub(crate) fn into_string(self) -> String {
-        self.0
+        self.text
     }
 
     pub(crate) fn text(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    pub fn is_direct_local_owner(&self) -> bool {
+        self.direct_local_owner
     }
 
     pub fn composer(text: impl Into<String>) -> Self {
-        Self(text.into())
+        Self {
+            text: text.into(),
+            direct_local_owner: false,
+        }
+    }
+
+    pub fn local_owner_composer(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            direct_local_owner: true,
+        }
     }
 
     pub fn keystrokes(text: impl Into<String>) -> Self {
-        Self(text.into())
+        Self {
+            text: text.into(),
+            direct_local_owner: false,
+        }
     }
 }
 
@@ -247,10 +267,14 @@ impl AgentInput {
     pub fn text(&self) -> std::borrow::Cow<'_, str> {
         match self {
             Self::Framed(frame) => frame.to_message().into(),
-            Self::Human(input) => input.0.as_str().into(),
+            Self::Human(input) => input.text.as_str().into(),
             Self::Launch(input) => input.0.as_str().into(),
             Self::Shell(input) => input.0.as_str().into(),
         }
+    }
+
+    pub fn is_direct_local_owner(&self) -> bool {
+        matches!(self, Self::Human(input) if input.direct_local_owner)
     }
 }
 

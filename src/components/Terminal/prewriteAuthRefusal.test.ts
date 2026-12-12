@@ -1,0 +1,126 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { runtimeAuthBlockedAfterSignIn, type AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { shouldRestoreRefusedDraft } from "./useComposerPrewriteRefusal";
+import { isProvenAdmissionRefusal } from "./chatSendStatus";
+import {
+  addChatSend,
+  forgetChatSendsInMemory,
+  observeDeliveryStatus,
+  readChatSends,
+  reconcileDeliveryStatuses,
+  subscribePrewriteAuthRefusal,
+} from "./chatSendStore";
+
+describe("prewrite auth refusal and local-owner subscription readiness", () => {
+  beforeEach(() => {
+    forgetChatSendsInMemory();
+  });
+
+  it("classifies proven zero-write auth refusals without treating admission_unknown as prewrite", () => {
+    expect(isProvenPrewriteAuthRefusal("runtime_auth_refused: Confirm Subscription billing")).toBe(true);
+    expect(isProvenPrewriteAuthRefusal(new Error("auth_authority_blocked"))).toBe(true);
+    expect(isProvenPrewriteAuthRefusal("admission_unknown: runtime_auth_refused: ambiguous")).toBe(false);
+    expect(isProvenAdmissionRefusal("runtime_auth_refused: scope changed")).toBe(true);
+    expect(formatPrewriteAuthRefusal("runtime_auth_refused: Scope changed")).toBe("Scope changed");
+    expect(formatPrewriteAuthRefusal("auth_authority_blocked")).toContain("account access is currently blocked");
+  });
+
+  it("removes optimistic bubble and notifies composer on late prewrite refusal without leaving a retry bubble", () => {
+    const tabId = "general-tab";
+    addChatSend(tabId, {
+      id: "corr-1",
+      correlationId: "corr-1",
+      content: "hello claude",
+      sentAtMs: 1000,
+    });
+    const onRefusal = vi.fn();
+    const unsub = subscribePrewriteAuthRefusal(tabId, onRefusal);
+
+    observeDeliveryStatus({
+      send_id: "srv-1",
+      tab_id: tabId,
+      state: "failed",
+      error: "runtime_auth_refused: Subscription billing confirmation is missing or stale",
+      ledger_id: "ledger-1",
+      sequence: 1,
+      retained_from: 0,
+      correlationId: "corr-1",
+    });
+
+    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(onRefusal).toHaveBeenCalledTimes(1);
+    expect(onRefusal.mock.calls[0][0].error).toContain("Subscription billing confirmation");
+    unsub();
+  });
+
+  it("also prunes optimistic bubbles on reconciled prewrite auth refusals without duplicate replay", () => {
+    const tabId = "general-tab-reconcile";
+    addChatSend(tabId, {
+      id: "corr-2",
+      correlationId: "corr-2",
+      content: "draft text",
+      sentAtMs: 1000,
+    });
+    const onRefusal = vi.fn();
+    const unsub = subscribePrewriteAuthRefusal(tabId, onRefusal);
+
+    reconcileDeliveryStatuses(tabId, [
+      {
+        send_id: "srv-2",
+        tab_id: tabId,
+        state: "failed",
+        error: "auth_authority_blocked",
+        ledger_id: "ledger-1",
+        sequence: 2,
+        retained_from: 0,
+        correlationId: "corr-2",
+      },
+    ]);
+
+    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(onRefusal).toHaveBeenCalledTimes(1);
+    unsub();
+  });
+
+  it("restores refused draft only when the composer stayed empty and unedited, preserving newer edits", () => {
+    expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "", 3)).toBe(true);
+    expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "newer text", 4)).toBe(false);
+    expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "", 4)).toBe(false);
+    expect(shouldRestoreRefusedDraft(undefined, "", 0)).toBe(false);
+  });
+
+  it("unblocks local-owner General subscription with entitlement=not_required while keeping blocked states blocked", () => {
+    const ready: AgentRuntimeState = {
+      state: "loaded",
+      auth: "signedIn",
+      authAuthority: {
+        billingMode: "subscription",
+        confirmedBillingMethod: "subscription",
+        billingConfirmationRequired: false,
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "not_required",
+        skipLogin: true,
+        allowedForInference: true,
+      },
+    };
+    expect(runtimeAuthBlockedAfterSignIn(ready)).toBe(false);
+
+    const blocked: AgentRuntimeState = {
+      state: "loaded",
+      auth: "signedIn",
+      authAuthority: {
+        billingMode: "subscription",
+        confirmedBillingMethod: null,
+        billingConfirmationRequired: true,
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "blocked_unverified",
+        skipLogin: true,
+        allowedForInference: false,
+      },
+    };
+    expect(runtimeAuthBlockedAfterSignIn(blocked)).toBe(true);
+  });
+});

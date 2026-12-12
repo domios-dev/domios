@@ -121,6 +121,55 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
   return { ok: true, path: normalized };
 }
 
+export const LOCAL_OWNER_GENERAL_SCOPE = "local_owner_general";
+export const DIRECT_LOCAL_OWNER_ORIGIN = "direct_local_owner";
+
+export function normalizeSubscriptionScope(raw) {
+  return typeof raw === "string" && raw.trim() === LOCAL_OWNER_GENERAL_SCOPE
+    ? LOCAL_OWNER_GENERAL_SCOPE
+    : "none";
+}
+
+export function validateScopedConfigDir(configDir, isolatedAccount = false) {
+  const trimmed = typeof configDir === "string" ? configDir.trim() : "";
+  if (!trimmed) {
+    if (isolatedAccount) {
+      return {
+        ok: false,
+        configDir: null,
+        reason: "Isolated account requires an absolute CLAUDE_CONFIG_DIR scope.",
+      };
+    }
+    return { ok: true, configDir: null };
+  }
+  if (!path.isAbsolute(trimmed)) {
+    return {
+      ok: false,
+      configDir: null,
+      reason: "CLAUDE_CONFIG_DIR must be an absolute path.",
+    };
+  }
+  return { ok: true, configDir: trimmed };
+}
+
+export function validateSubscriptionEndpoint(endpoint) {
+  const trimmed = typeof endpoint === "string" ? endpoint.trim() : "";
+  if (!trimmed) return { ok: true };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" && parsed.hostname.toLowerCase() === "api.anthropic.com") {
+      return { ok: true };
+    }
+  } catch {
+    // Invalid URL fails closed below.
+  }
+  return {
+    ok: false,
+    reason:
+      "Subscription mode cannot run against a custom ANTHROPIC_BASE_URL; remove the override or switch explicitly to Console.",
+  };
+}
+
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
   const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
@@ -136,8 +185,12 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
       }
     }
     if (EXCLUDED_RUNTIME_ENVS.some((name) => name.toUpperCase() === upper)) continue;
-    // Subscription selection must never leak ambient API keys into the SDK child process.
-    if (selectedMethod === "subscription" && API_KEY_BILLING_ENVS.some((name) => name.toUpperCase() === upper)) {
+    // Subscription selection must rely strictly on the installed CLI's own sign-in, never ambient keys or token env overrides.
+    if (
+      selectedMethod === "subscription"
+      && (API_KEY_BILLING_ENVS.some((name) => name.toUpperCase() === upper)
+        || CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper))
+    ) {
       continue;
     }
     if (scope.isolatedAccount && !scope.allowInheritedApiKey && CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper)) {
@@ -210,6 +263,9 @@ export function evaluateAuthAndEntitlement({
   billingMode = "unknown",
   selectedBillingMethod = null,
   subscriberApproval = "unverified",
+  subscriptionScope = "none",
+  configDirConflict = null,
+  endpointConflict = null,
   targetInstallationId = null,
   targetAccountId = "default",
   accountLabel = null,
@@ -217,6 +273,24 @@ export function evaluateAuthAndEntitlement({
   const cliAuthenticated = cliAuth.status === "authenticated";
   const skipLogin = cliAuthenticated;
   const normalizedSelection = normalizeBillingMethod(selectedBillingMethod);
+  const normalizedScope = normalizeSubscriptionScope(subscriptionScope);
+
+  if (configDirConflict) {
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      confirmedBillingMethod: normalizedSelection,
+      billingConfirmationRequired: false,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: "blocked_unverified",
+      allowedForInference: false,
+      skipLogin,
+      recoveryAction: configDirConflict,
+    };
+  }
 
   // Never silently switch a subscriber selection onto paid API billing.
   if (normalizedSelection === "subscription" && billingMode === "api") {
@@ -256,7 +330,7 @@ export function evaluateAuthAndEntitlement({
   }
 
   if (billingMode === "subscription") {
-    if (subscriberApproval !== "approved_verified") {
+    if (endpointConflict) {
       return {
         targetInstallationId,
         targetAccountId,
@@ -269,12 +343,65 @@ export function evaluateAuthAndEntitlement({
         entitlement: "blocked_unverified",
         allowedForInference: false,
         skipLogin,
-        recoveryAction: cliAuthenticated
-          ? "CLI is already signed in; subscriber SDK use is blocked pending affirmative Anthropic authorization. Existing subscriber account is preserved without switching to paid API billing."
-          : "Sign in with an approved method; subscriber SDK turns remain blocked until affirmative Anthropic authorization is verified.",
+        recoveryAction: endpointConflict,
       };
     }
-    const sdkReady = sdkAuth.status === "authorized";
+    if (subscriberApproval === "approved_verified") {
+      const sdkReady = sdkAuth.status === "authorized";
+      return {
+        targetInstallationId,
+        targetAccountId,
+        accountLabel,
+        billingMode,
+        confirmedBillingMethod: normalizedSelection,
+        billingConfirmationRequired: false,
+        cliAuth: cliAuth.status,
+        sdkAuth: sdkAuth.status,
+        entitlement: sdkReady ? "verified" : "unknown",
+        allowedForInference: sdkReady,
+        skipLogin,
+        recoveryAction: sdkReady
+          ? null
+          : "CLI is authenticated, but Claude SDK runtime access is absent. Verify the pinned Claude Agent SDK installation without re-running sign-in.",
+      };
+    }
+    if (normalizedScope === LOCAL_OWNER_GENERAL_SCOPE) {
+      if (!normalizedSelection) {
+        return {
+          targetInstallationId,
+          targetAccountId,
+          accountLabel,
+          billingMode,
+          confirmedBillingMethod: null,
+          billingConfirmationRequired: cliAuthenticated,
+          cliAuth: cliAuth.status,
+          sdkAuth: sdkAuth.status,
+          entitlement: "blocked_unverified",
+          allowedForInference: false,
+          skipLogin,
+          recoveryAction: cliAuthenticated
+            ? "CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in."
+            : "Sign in with Claude through the approved provider flow.",
+        };
+      }
+      const sdkReady = cliAuthenticated && sdkAuth.status === "authorized";
+      return {
+        targetInstallationId,
+        targetAccountId,
+        accountLabel,
+        billingMode,
+        confirmedBillingMethod: normalizedSelection,
+        billingConfirmationRequired: false,
+        cliAuth: cliAuth.status,
+        sdkAuth: sdkAuth.status,
+        entitlement: sdkReady ? "not_required" : "unknown",
+        allowedForInference: sdkReady,
+        skipLogin,
+        recoveryAction: sdkReady
+          ? null
+          : "CLI is authenticated, but Claude SDK runtime access is absent. Verify the pinned Claude Agent SDK installation without re-running sign-in.",
+      };
+    }
     return {
       targetInstallationId,
       targetAccountId,
@@ -284,12 +411,12 @@ export function evaluateAuthAndEntitlement({
       billingConfirmationRequired: false,
       cliAuth: cliAuth.status,
       sdkAuth: sdkAuth.status,
-      entitlement: sdkReady ? "verified" : "unknown",
-      allowedForInference: sdkReady,
+      entitlement: "blocked_unverified",
+      allowedForInference: false,
       skipLogin,
-      recoveryAction: sdkReady
-        ? null
-        : "CLI is authenticated, but Claude SDK runtime access is absent. Verify the pinned Claude Agent SDK installation without re-running sign-in.",
+      recoveryAction: cliAuthenticated
+        ? "CLI is already signed in; subscriber SDK use is blocked outside direct local owner General scope pending affirmative Anthropic authorization. Existing subscriber account is preserved without switching to paid API billing."
+        : "Sign in with an approved method; subscriber SDK turns remain blocked outside direct local owner General scope until affirmative Anthropic authorization is verified.",
     };
   }
 

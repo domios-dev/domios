@@ -71,8 +71,9 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
   const sdkAuth = normalizeSdkAuth(src.sdkAuth);
   let entitlement = normalizeEntitlement(src.entitlement);
 
-  // Never translate subscriber login into verified SDK entitlement without explicit approval.
-  if (billingMode === "subscription" && entitlement !== "verified") {
+  // Never translate subscriber login into verified SDK entitlement without explicit approval,
+  // while preserving host-scoped native local-owner subscription readiness (`not_required`).
+  if (billingMode === "subscription" && entitlement !== "verified" && entitlement !== "not_required") {
     entitlement = "blocked_unverified";
   }
 
@@ -85,7 +86,14 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
     && (
       (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized")
       || (billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified")
-      || (billingMode === "subscription" && sdkAuth === "authorized" && entitlement === "verified")
+      || (
+        billingMode === "subscription"
+        && sdkAuth === "authorized"
+        && (
+          entitlement === "verified"
+          || (entitlement === "not_required" && confirmedBillingMethod === "subscription")
+        )
+      )
     );
 
   const recoveryAction = asText(src.recoveryAction) ?? (

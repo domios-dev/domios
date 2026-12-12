@@ -474,6 +474,42 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(unrelated.kind, "refused");
   assert.equal(unrelated.beforeAcceptance, true);
   assert.equal(unrelated.reason.code, "provider_refused");
+
+  // Local-owner General subscription readiness (`not_required` + confirmed subscription) is preserved
+  // without forging `verified`, while unconfirmed `not_required` still blocks inference.
+  const localGeneralReady = runtimeAuthEventFromAccount({
+    account: {
+      targetInstallationId: "inst-local",
+      targetAccountId: "default",
+      accountLabel: "owner@example.test",
+      billingMode: "subscription",
+      confirmedBillingMethod: "subscription",
+      cliAuth: "authenticated",
+      sdkAuth: "authorized",
+      entitlement: "not_required",
+      allowedForInference: true,
+    },
+  });
+  const readyDetail = JSON.parse(localGeneralReady.detail ?? "{}");
+  assert.equal(readyDetail.entitlement, "not_required");
+  assert.equal(readyDetail.confirmedBillingMethod, "subscription");
+  assert.equal(readyDetail.allowedForInference, true);
+
+  const unconfirmedNotRequired = runtimeAuthEventFromAccount({
+    account: {
+      targetInstallationId: "inst-local",
+      targetAccountId: "default",
+      accountLabel: "owner@example.test",
+      billingMode: "subscription",
+      confirmedBillingMethod: null,
+      cliAuth: "authenticated",
+      sdkAuth: "authorized",
+      entitlement: "not_required",
+      allowedForInference: true,
+    },
+  });
+  const unconfirmedDetail = JSON.parse(unconfirmedNotRequired.detail ?? "{}");
+  assert.equal(unconfirmedDetail.allowedForInference, false);
 }
 
 console.log("runtime-bridge.test.ts: all assertions passed");

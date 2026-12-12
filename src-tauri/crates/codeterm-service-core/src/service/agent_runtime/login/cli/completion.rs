@@ -86,6 +86,7 @@ pub(super) async fn finish(
         &account,
         profile.as_deref(),
     );
+    let local_owner_eligible = send_scope::tab_id_supports_local_owner_subscription(svc, tab);
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(tab).filter(|job| {
         job.state["login"]["loginId"] == id
@@ -101,7 +102,7 @@ pub(super) async fn finish(
         return;
     };
     if let Some(obs) = obs.as_ref() {
-        job.state["authAuthority"] = classify_auth_authority(
+        job.state["authAuthority"] = classify_auth_authority_for_scope(
             obs,
             job.installation_id.as_deref(),
             &job.account,
@@ -110,6 +111,7 @@ pub(super) async fn finish(
                 .or(current_confirmed.as_deref()),
             false,
             false,
+            local_owner_eligible,
         );
     }
     if let Some(submission) = job.code_submission.as_mut() {

@@ -197,7 +197,7 @@ async fn reserved_runtime_envelope_tokens_are_refused_before_admission_and_write
         let chat = chat_send_text(
             AxumState(state.clone()),
             HeaderMap::new(),
-            None,
+            Default::default(),
             Path(tab.clone()),
             Json(body()),
         )
@@ -264,7 +264,7 @@ module.exports = {
     let chat_rejection = chat_send_text(
         AxumState(state.clone()),
         headers.clone(),
-        None,
+        Default::default(),
         Path(tab.clone()),
         Json(chat_body),
     )

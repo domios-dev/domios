@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  DIRECT_LOCAL_OWNER_ORIGIN,
+  LOCAL_OWNER_GENERAL_SCOPE,
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
@@ -10,7 +12,10 @@ import {
   evaluateAuthAndEntitlement,
   meetsMinVersion,
   normalizeBillingMethod,
+  normalizeSubscriptionScope,
   validateExecutablePath,
+  validateScopedConfigDir,
+  validateSubscriptionEndpoint,
 } from "./environment.mjs";
 import { createPackagedSdkLoader } from "./runtimeResolution.mjs";
 import {
@@ -298,9 +303,12 @@ export class ClaudeSdkSessionManager {
     const accountId = this.env.DOMIOS_RUNTIME_ACCOUNT_ID || "default";
     const installationId = this.env.DOMIOS_RUNTIME_INSTALLATION_ID || null;
     const launchProfile = this.env.DOMIOS_RUNTIME_LAUNCH_PROFILE || null;
-    const configDir = this.env.CLAUDE_CONFIG_DIR || null;
+    const isolatedAccount = accountId !== "default";
+    const configDirCheck = validateScopedConfigDir(this.env.CLAUDE_CONFIG_DIR || null, isolatedAccount);
     const endpoint = this.env.ANTHROPIC_BASE_URL || null;
+    const endpointCheck = validateSubscriptionEndpoint(endpoint);
     const selectedBillingMethod = normalizeBillingMethod(this.env.DOMIOS_RUNTIME_BILLING_METHOD);
+    const subscriptionScope = normalizeSubscriptionScope(this.env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
     const subscriberApproval =
       this.env.DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL === "approved_verified"
         ? "approved_verified"
@@ -313,12 +321,15 @@ export class ClaudeSdkSessionManager {
       installationId,
       accountId,
       launchProfile,
-      configDir,
+      configDir: configDirCheck.ok ? configDirCheck.configDir : null,
+      configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
       endpoint,
+      endpointConflict: endpointCheck.ok ? null : endpointCheck.reason,
       cwd: typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd(),
-      isolatedAccount: accountId !== "default",
+      isolatedAccount,
       allowInheritedApiKey: false,
       selectedBillingMethod,
+      subscriptionScope,
       subscriberApproval,
     };
     this.initialized = true;
@@ -450,6 +461,9 @@ export class ClaudeSdkSessionManager {
       billingMode,
       selectedBillingMethod: this.launchScope.selectedBillingMethod,
       subscriberApproval: this.launchScope.subscriberApproval,
+      subscriptionScope: this.launchScope.subscriptionScope,
+      configDirConflict: this.launchScope.configDirConflict,
+      endpointConflict: this.launchScope.endpointConflict,
       targetInstallationId: this.launchScope.installationId,
       targetAccountId: this.launchScope.accountId,
       accountLabel,
@@ -811,6 +825,101 @@ export class ClaudeSdkSessionManager {
     };
   }
 
+  #authErrorData(auth, blockedOverride = false) {
+    return {
+      kind: "auth_authority",
+      version: 1,
+      targetInstallationId: auth.targetInstallationId ?? null,
+      targetAccount: auth.targetAccountId ?? null,
+      accountLabel: auth.accountLabel ?? null,
+      billingMode: auth.billingMode,
+      confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
+      billingConfirmationRequired: Boolean(auth.billingConfirmationRequired),
+      cliAuth: auth.cliAuth,
+      sdkAuth: auth.sdkAuth,
+      entitlement: blockedOverride ? "blocked_unverified" : auth.entitlement,
+      skipLogin: Boolean(auth.skipLogin),
+      allowedForInference: false,
+    };
+  }
+
+  #assertTurnScopeAndAuthority(params, auth, fallbackReason) {
+    const execCheck = validateExecutablePath(this.executablePath, this.fsPort);
+    if (!execCheck.ok) {
+      this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, execCheck.reason);
+    }
+    const scope = this.launchScope;
+    const sessionScope = this.session?.scope;
+    const scopeKeys = [
+      "installationId",
+      "accountId",
+      "launchProfile",
+      "configDir",
+      "endpoint",
+      "selectedBillingMethod",
+      "subscriptionScope",
+      "subscriberApproval",
+    ];
+    if (!sessionScope || scopeKeys.some((key) => sessionScope[key] !== scope[key])) {
+      this.#fail(
+        RPC_ERROR.ENTITLEMENT_BLOCKED,
+        "Session scope no longer matches the launch authority; refusing inference.",
+        this.#authErrorData(auth, true),
+      );
+    }
+    if (params.expectedScope !== undefined && params.expectedScope !== null) {
+      if (typeof params.expectedScope !== "object" || Array.isArray(params.expectedScope)) {
+        this.#fail(
+          RPC_ERROR.ENTITLEMENT_BLOCKED,
+          "Invalid turn scope verification payload; refusing inference.",
+          this.#authErrorData(auth, true),
+        );
+      }
+      const expected = params.expectedScope;
+      const expectedKeys = [
+        "installationId",
+        "accountId",
+        "launchProfile",
+        "selectedBillingMethod",
+        "subscriptionScope",
+      ];
+      for (const key of expectedKeys) {
+        if (Object.prototype.hasOwnProperty.call(expected, key) && (expected[key] ?? null) !== (scope[key] ?? null)) {
+          this.#fail(
+            RPC_ERROR.ENTITLEMENT_BLOCKED,
+            `Turn scope mismatch on ${key}; refusing inference.`,
+            this.#authErrorData(auth, true),
+          );
+        }
+      }
+    }
+    if (!auth.allowedForInference) {
+      if (!this.closed) {
+        this.emit(makeRpcNotification("account/updated", { account: auth }));
+      }
+      this.#fail(
+        RPC_ERROR.ENTITLEMENT_BLOCKED,
+        auth.recoveryAction || fallbackReason,
+        this.#authErrorData(auth, false),
+      );
+    }
+    if (auth.billingMode === "subscription" && scope.subscriberApproval !== "approved_verified") {
+      if (
+        scope.subscriptionScope !== LOCAL_OWNER_GENERAL_SCOPE
+        || scope.selectedBillingMethod !== "subscription"
+        || scope.configDirConflict
+        || scope.endpointConflict
+        || params.hostTurnOrigin !== DIRECT_LOCAL_OWNER_ORIGIN
+      ) {
+        this.#fail(
+          RPC_ERROR.ENTITLEMENT_BLOCKED,
+          "Native Claude subscription turns require direct local owner General scope.",
+          this.#authErrorData(auth, true),
+        );
+      }
+    }
+  }
+
   async startTurn(params = {}) {
     this.#requireInitialized();
     if (!this.session) {
@@ -820,30 +929,11 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
     }
     const auth = this.authState || (await this.readAccount());
-    if (!auth.allowedForInference) {
-      if (!this.closed) {
-        this.emit(makeRpcNotification("account/updated", { account: auth }));
-      }
-      this.#fail(
-        RPC_ERROR.ENTITLEMENT_BLOCKED,
-        auth.recoveryAction || "Inference blocked until billing and entitlement authority are verified",
-        {
-          kind: "auth_authority",
-          version: 1,
-          targetInstallationId: auth.targetInstallationId ?? null,
-          targetAccount: auth.targetAccountId ?? null,
-          accountLabel: auth.accountLabel ?? null,
-          billingMode: auth.billingMode,
-          confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
-          billingConfirmationRequired: Boolean(auth.billingConfirmationRequired),
-          cliAuth: auth.cliAuth,
-          sdkAuth: auth.sdkAuth,
-          entitlement: auth.entitlement,
-          skipLogin: Boolean(auth.skipLogin),
-          allowedForInference: false,
-        },
-      );
-    }
+    this.#assertTurnScopeAndAuthority(
+      params,
+      auth,
+      "Inference blocked until billing and entitlement authority are verified",
+    );
 
     const promptText = typeof params.prompt === "string" ? params.prompt : "";
     const attachments = Array.isArray(params.attachments) ? params.attachments : [];
@@ -1180,7 +1270,7 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  async compactSession() {
+  async compactSession(params = {}) {
     this.#requireInitialized();
     if (!this.session) {
       this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
@@ -1192,12 +1282,11 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn");
     }
     const auth = this.authState || (await this.readAccount());
-    if (!auth.allowedForInference) {
-      if (!this.closed) {
-        this.emit(makeRpcNotification("account/updated", { account: auth }));
-      }
-      this.#fail(RPC_ERROR.ENTITLEMENT_BLOCKED, auth.recoveryAction || "Compaction requires verified account authority");
-    }
+    this.#assertTurnScopeAndAuthority(
+      params,
+      auth,
+      "Compaction requires verified account authority",
+    );
 
     const controller = new AbortController();
     const scopedEnv = buildScopedSdkEnv(this.env, {

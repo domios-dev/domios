@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import {
+  DIRECT_LOCAL_OWNER_ORIGIN,
+  LOCAL_OWNER_GENERAL_SCOPE,
+  PINNED_SDK_VERSION,
+  buildScopedSdkEnv,
+  evaluateAuthAndEntitlement,
+} from "../sdk-host/environment.mjs";
+import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
+import { runIsolatedRerank } from "../sdk-host/rerank.mjs";
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-sdk-sub-scope-"));
+const fakeClaudeBin = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
+fs.writeFileSync(fakeClaudeBin, "#!/bin/sh\nexit 0\n");
+if (process.platform !== "win32") fs.chmodSync(fakeClaudeBin, 0o755);
+
+function makeProbeQuery(accountInfo: Record<string, unknown>) {
+  const q: any = (async function* () {})();
+  q.initializationResult = async () => ({ commands: [] });
+  q.supportedCommands = async () => [];
+  q.accountInfo = async () => accountInfo;
+  q.close = async () => {};
+  return q;
+}
+
+const subAccount = {
+  email: "owner@example.test",
+  subscriptionType: "max",
+  tokenSource: "oauth",
+  authMethod: "oauth",
+};
+
+try {
+  // 1. Direct local owner General turn runs through official SDK with unverified distribution approval,
+  //    keeps HOME intact, and strips ambient API key + OAuth token env overrides.
+  {
+    const scopedEnv = buildScopedSdkEnv(
+      {
+        HOME: "/home/owner",
+        PATH: "/usr/bin",
+        ANTHROPIC_API_KEY: "sk-ant-should-strip",
+        CLAUDE_CODE_OAUTH_TOKEN: "oauth-should-strip",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+      },
+      { selectedBillingMethod: "subscription", isolatedAccount: false },
+    );
+    assert.equal(scopedEnv.HOME, "/home/owner");
+    assert.equal(scopedEnv.ANTHROPIC_API_KEY, undefined);
+    assert.equal(scopedEnv.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+    assert.equal(scopedEnv.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE, undefined);
+
+    let turnQueries = 0;
+    let capturedEnv: Record<string, string> | null = null;
+    const manager = new ClaudeSdkSessionManager({
+      nodeVersion: "v22.14.0",
+      env: {
+        HOME: tmpDir,
+        PATH: process.env.PATH || "",
+        ANTHROPIC_API_KEY: "sk-ant-ambient-leak",
+        CLAUDE_CODE_OAUTH_TOKEN: "oauth-ambient-leak",
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+        DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+        DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+      },
+      emit: () => {},
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt, options }: any) => {
+            if (typeof prompt === "object" && prompt && Symbol.asyncIterator in prompt) {
+              // Probe query has empty stream; real turn yields user message + assistant reply.
+              const isProbe = options?.persistSession === false;
+              if (isProbe) return makeProbeQuery(subAccount);
+              turnQueries += 1;
+              capturedEnv = options.env;
+              const q: any = (async function* () {
+                const iter = prompt[Symbol.asyncIterator]();
+                const first = await iter.next();
+                const userUuid = first.value?.uuid || "u-1";
+                yield { type: "system", subtype: "init", session_id: "sess-gen-1" };
+                yield { type: "user", session_id: "sess-gen-1", uuid: userUuid, message: { role: "user", content: "hello" } };
+                yield {
+                  type: "assistant",
+                  session_id: "sess-gen-1",
+                  uuid: "a-1",
+                  message: { role: "assistant", content: [{ type: "text", text: "Hello from Claude." }] },
+                };
+                yield { type: "result", subtype: "success", session_id: "sess-gen-1", result: "Hello from Claude." };
+              })();
+              q.close = async () => {};
+              q.accountInfo = async () => subAccount;
+              return q;
+            }
+            return makeProbeQuery(subAccount);
+          },
+        },
+      }),
+    });
+
+    const init = await manager.initialize({ cwd: tmpDir });
+    assert.equal(init.account.billingMode, "subscription");
+    assert.equal(init.account.entitlement, "not_required");
+    assert.equal(init.account.allowedForInference, true);
+
+    await manager.startSession({ cwd: tmpDir });
+
+    // Reused General session MUST reject a turn without trusted direct_local_owner origin.
+    await assert.rejects(
+      () => manager.startTurn({
+        prompt: "forged non-owner prompt",
+        sendId: "send-non-owner",
+        expectedScope: {
+          installationId: "inst-local",
+          accountId: "default",
+          launchProfile: null,
+          selectedBillingMethod: "subscription",
+          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+        },
+      }),
+      /direct local owner General scope/i,
+    );
+    assert.equal(turnQueries, 0);
+
+    // Mismatched expectedScope MUST fail closed before sdk.query().
+    await assert.rejects(
+      () => manager.startTurn({
+        prompt: "mismatched account",
+        sendId: "send-mismatch",
+        hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+        expectedScope: {
+          installationId: "inst-local",
+          accountId: "other-account",
+          launchProfile: null,
+          selectedBillingMethod: "subscription",
+          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+        },
+      }),
+      /Turn scope mismatch/i,
+    );
+    assert.equal(turnQueries, 0);
+
+    // Trusted direct local owner turn succeeds once with scoped env.
+    const turn = await manager.startTurn({
+      prompt: "hello",
+      sendId: "send-owner-1",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      expectedScope: {
+        installationId: "inst-local",
+        accountId: "default",
+        launchProfile: null,
+        selectedBillingMethod: "subscription",
+        subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+      },
+    });
+    assert.equal(turn.status, "completed");
+    assert.equal(turnQueries, 1);
+    assert.equal(capturedEnv?.HOME, tmpDir);
+    assert.equal(capturedEnv?.ANTHROPIC_API_KEY, undefined);
+    assert.equal(capturedEnv?.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+
+    await manager.close();
+  }
+
+  // 2. Conflicting custom ANTHROPIC_BASE_URL or invalid isolated CLAUDE_CONFIG_DIR fails closed.
+  {
+    const badEndpointManager = new ClaudeSdkSessionManager({
+      nodeVersion: "v22.14.0",
+      env: {
+        HOME: tmpDir,
+        ANTHROPIC_BASE_URL: "https://proxy.untrusted.invalid",
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+        DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+        DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+      },
+      emit: () => {},
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: { query: () => makeProbeQuery(subAccount) },
+      }),
+    });
+    const init = await badEndpointManager.initialize({ cwd: tmpDir });
+    assert.equal(init.account.allowedForInference, false);
+    assert.equal(init.account.entitlement, "blocked_unverified");
+    assert.match(String(init.account.recoveryAction), /ANTHROPIC_BASE_URL/i);
+    await badEndpointManager.close();
+
+    const missingIsolatedDir = new ClaudeSdkSessionManager({
+      nodeVersion: "v22.14.0",
+      env: {
+        HOME: tmpDir,
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+        DOMIOS_RUNTIME_ACCOUNT_ID: "work",
+        DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+      },
+      emit: () => {},
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: { query: () => makeProbeQuery(subAccount) },
+      }),
+    });
+    const isolatedInit = await missingIsolatedDir.initialize({ cwd: tmpDir });
+    assert.equal(isolatedInit.account.allowedForInference, false);
+    assert.match(String(isolatedInit.account.recoveryAction), /CLAUDE_CONFIG_DIR/i);
+    await missingIsolatedDir.close();
+  }
+
+  // 3. Unconfirmed local General asks for billing confirmation; non-General and rerank remain blocked.
+  {
+    const unconfirmed = evaluateAuthAndEntitlement({
+      cliAuth: { status: "authenticated" },
+      sdkAuth: { status: "authorized" },
+      billingMode: "subscription",
+      selectedBillingMethod: null,
+      subscriberApproval: "unverified",
+      subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+    });
+    assert.equal(unconfirmed.billingConfirmationRequired, true);
+    assert.equal(unconfirmed.allowedForInference, false);
+
+    const nonGeneral = evaluateAuthAndEntitlement({
+      cliAuth: { status: "authenticated" },
+      sdkAuth: { status: "authorized" },
+      billingMode: "subscription",
+      selectedBillingMethod: "subscription",
+      subscriberApproval: "unverified",
+      subscriptionScope: "none",
+    });
+    assert.equal(nonGeneral.entitlement, "blocked_unverified");
+    assert.equal(nonGeneral.allowedForInference, false);
+
+    let rerankQueries = 0;
+    const rerank = await runIsolatedRerank({
+      prompt: "Rank items",
+      model: "haiku",
+      timeoutMs: 5000,
+      nodeVersion: "v22.14.0",
+      env: {
+        HOME: tmpDir,
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt }: any) => {
+            rerankQueries += 1;
+            if (typeof prompt === "string") {
+              throw new Error("Rerank must never run subscription inference");
+            }
+            return makeProbeQuery(subAccount);
+          },
+        },
+      }),
+    });
+    assert.equal(rerank.ok, false);
+    assert.equal(rerankQueries, 1);
+  }
+} finally {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+}
+
+console.log("sdk-host-subscription-scope.test.ts: all assertions passed");

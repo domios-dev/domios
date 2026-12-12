@@ -378,6 +378,7 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         min_host_runtime_version: "18.14.0".into(),
         executable_env: "DOMIOS_FIXTURE_EXECUTABLE".into(),
         required_cli_binary: Some("fixture-cli".into()),
+        native_local_owner_subscription: false,
     };
 
     let verified = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
@@ -712,4 +713,52 @@ fn sdk_runtime_executable_header_and_shell_checks_enforce_target_architecture() 
         let err = verify_executable_binary(&p, "SDK Runtime Fixture").unwrap_err();
         assert!(err.contains("cannot be a shell wrapper"), "{err}");
     }
+}
+
+#[test]
+fn subscription_scope_is_local_owner_general_only_and_keeps_distribution_approval_unverified() {
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+
+    let (mux, tab) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let mut manager = codeterm_plugin::PluginManager::new();
+    manager.set_registrar(fixture.service.agent_registry.clone());
+    manager
+        .activate_builtin_native_plugins()
+        .expect("activate built-in native plugins");
+    let provider = fixture
+        .service
+        .agent_registry
+        .all_provider_arcs()
+        .into_iter()
+        .find(|p| {
+            p.agent_runtime()
+                .and_then(|c| c.sdk_runtime)
+                .is_some_and(|sdk| sdk.native_local_owner_subscription)
+        })
+        .expect("native sdk provider with local-owner subscription capability");
+    let provider_id = provider.id().to_owned();
+
+    // Local General tab receives local_owner_general scope.
+    let mut guard = fixture.service.mux.write();
+    let target = guard.get_tab_mut(&tab).unwrap();
+    target.agent_type = Some(provider_id);
+    crate::service::general_agent::apply_general_agent_kind(target);
+    assert_eq!(
+        super::super::login::subscription_scope_for_tab(&fixture.service, target),
+        "local_owner_general"
+    );
+    // Team/worker membership immediately revokes local_owner_general scope.
+    target.team_id = Some("team-worker".into());
+    assert_eq!(
+        super::super::login::subscription_scope_for_tab(&fixture.service, target),
+        "none"
+    );
+    target.team_id = None;
+    target.parent_tab_id = Some("parent-tab".into());
+    assert_eq!(
+        super::super::login::subscription_scope_for_tab(&fixture.service, target),
+        "none"
+    );
 }

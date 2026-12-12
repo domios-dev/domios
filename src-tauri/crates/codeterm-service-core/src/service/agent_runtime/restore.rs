@@ -119,6 +119,17 @@ fn materialize(tab: &mut Tab, runtime_declared: bool) -> bool {
         && tab.session_binding_nonce.is_some()
         && tab.reported_session_binding_nonce == tab.session_binding_nonce;
     tab.agent_booting = !ready;
+    if !ready {
+        // Stale pre-restart authAuthority (for example a prior unverified block) must never
+        // block a restored General tab before its live runtime re-verifies account readiness.
+        if let Some(state) = tab
+            .agent_runtime_state
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            state.remove("authAuthority");
+        }
+    }
     if tab.agent_runtime_state.as_ref().is_some_and(|state| {
         state["state"] == "degraded" && state["failure_code"] == "provider_refused"
     }) {

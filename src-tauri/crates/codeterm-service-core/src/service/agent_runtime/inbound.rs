@@ -259,11 +259,13 @@ impl ServiceContext {
             binding_nonce: Some(context.binding_nonce.clone()),
         };
         let room = MAX_RUNTIME_BATCH.saturating_sub(context.claimed_sends.len());
+        let requires_direct_owner = super::login::session_requires_direct_local_owner(self, &session);
         let mut entries = Vec::new();
         let mut bytes = 0;
         for record in store.queued(tab)?.into_iter().take(room) {
             self.chat_send_ledger.restore_user_record(&record);
-            if !user_delivery::is_ready(self, &record.authority)
+            if (requires_direct_owner && !(record.direct_local_owner && store.is_current_epoch(&record)))
+                || !user_delivery::is_ready(self, &record.authority)
                 || !store.eligible(&record)
                 || self
                     .require_admitted_input_allowed(tab, Some(&record.send_id))
@@ -593,7 +595,11 @@ pub(super) fn begin_digest(
     context: &RuntimeContext,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
-    if !turn_requests::submit_owns_turn(session) || !foldable(head, head_text) {
+    if head.direct_local_owner
+        || super::login::session_requires_direct_local_owner(svc, session)
+        || !turn_requests::submit_owns_turn(session)
+        || !foldable(head, head_text)
+    {
         return None;
     }
     let store = &svc.pending_delivery_payloads.user_sends;

@@ -206,6 +206,10 @@ pub struct RuntimeSdkHost {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub required_cli_binary: Option<String>,
+    /// Native local owner General turns may run via the installed CLI's own
+    /// existing subscription sign-in without a separate distribution approval.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub native_local_owner_subscription: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

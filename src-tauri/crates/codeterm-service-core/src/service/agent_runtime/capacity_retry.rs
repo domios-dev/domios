@@ -13,11 +13,13 @@ const DELAY_MS: u64 = 10_000;
 pub(crate) const AUTH_AUTHORITY_BLOCKED_STOP_REASON: &str = "auth_authority_blocked";
 
 pub(super) fn turn_reply_failure_message(reason: &RuntimeFailure) -> String {
-    if matches!(
-        reason,
-        RuntimeFailure::PrewriteRefused(code) if code == AUTH_AUTHORITY_BLOCKED_STOP_REASON
-    ) {
-        return "Message was not sent because account access is currently blocked.".into();
+    if let RuntimeFailure::PrewriteRefused(code) = reason {
+        if code == AUTH_AUTHORITY_BLOCKED_STOP_REASON {
+            return "Message was not sent because account access is currently blocked.".into();
+        }
+        if let Some(detail) = code.strip_prefix(super::login::AUTH_REFUSED_BEFORE_WRITE) {
+            return detail.to_owned();
+        }
     }
     format!("Turn completion reply failed: {reason}")
 }

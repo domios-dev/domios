@@ -608,3 +608,26 @@ fn initialize_refusal_keeps_named_redacted_bounded_rpc_cause() {
         RuntimeFailure::SignInRequired
     );
 }
+
+#[test]
+fn materialize_strips_stale_auth_authority_from_restored_tab_without_live_session() {
+    let (mut mux, tab_id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&tab_id).unwrap();
+    tab.agent_type = Some("claude".into());
+    tab.restored_from_snapshot = true;
+    tab.agent_runtime_state = Some(serde_json::json!({
+        "state": "loaded",
+        "authAuthority": {
+            "billingMode": "subscription",
+            "entitlement": "blocked_unverified",
+            "allowedForInference": false,
+            "skipLogin": true
+        }
+    }));
+    assert!(super::materialize(tab, true));
+    assert!(tab
+        .agent_runtime_state
+        .as_ref()
+        .and_then(|state| state.get("authAuthority"))
+        .is_none());
+}

@@ -11,6 +11,7 @@ pub(super) struct RuntimeAdmission {
     pub(super) capture_required: bool,
     pub(super) observer: Option<DeliveryWriteObserver>,
     pub(super) deferred_image_prep: bool,
+    pub(super) direct_local_owner: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
