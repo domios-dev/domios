@@ -1,0 +1,141 @@
+use super::*;
+
+pub(super) async fn finish(
+    svc: &ServiceContext,
+    tab: &str,
+    id: &str,
+    result: Result<CliAuthObservation, String>,
+) {
+    let (provisional_choice, inst_id, provider_id, account, profile, attempt_gen, expired) = {
+        let mut jobs = JOBS.lock();
+        let Some(job) = jobs.get_mut(tab).filter(|job| {
+            job.state["login"]["loginId"] == id
+                && job.stop.is_some()
+                && svc
+                    .mux
+                    .read()
+                    .get_tab(tab)
+                    .is_some_and(|target| matches_tab(job, target))
+        }) else {
+            return;
+        };
+        job.stop = None;
+        job.input = None;
+        if job.state["login"]["status"] == "canceled" {
+            drop(jobs);
+            super::super::notify_provider_login_browser_action_changed(svc, tab);
+            return;
+        }
+        (
+            job.state["login"]["choice"].as_str().map(str::to_owned),
+            job.installation_id.clone(),
+            job.provider.clone(),
+            job.account.clone(),
+            job.profile.clone(),
+            job.attempt_generation,
+            job.expires_at_ms.is_some_and(|exp| exp <= now_ms()),
+        )
+    };
+    let (mut success, mut failure_error, obs) = if expired {
+        (
+            false,
+            Some("Sign-in expired before confirmation. Try again.".into()),
+            None,
+        )
+    } else {
+        match result {
+            Ok(obs) if obs.logged_in => (true, None, Some(obs)),
+            Ok(obs) => (
+                false,
+                Some("The provider is still signed out. Try again.".into()),
+                Some(obs),
+            ),
+            Err(error) => (false, Some(error), None),
+        }
+    };
+    // Single generation-guarded confirmation operation off the async runtime; denies mismatched or
+    // superseded attempts before writing without any unconditional rollback.
+    let mut confirmed_billing: Option<String> = None;
+    if success {
+        if let (Some(choice), Some(obs_ref)) = (provisional_choice, obs.as_ref()) {
+            let observed_mode = classify_billing_mode(obs_ref);
+            match confirm_billing_async(
+                svc,
+                inst_id.clone(),
+                provider_id.clone(),
+                account.clone(),
+                profile.clone(),
+                choice,
+                observed_mode,
+                attempt_gen,
+            )
+            .await
+            {
+                Ok(committed) => confirmed_billing = Some(committed),
+                Err(err) => {
+                    success = false;
+                    failure_error = Some(err);
+                }
+            }
+        }
+    }
+    let current_confirmed = crate::service::provider_accounts::confirmed_billing_method(
+        svc,
+        inst_id.as_deref(),
+        &provider_id,
+        &account,
+        profile.as_deref(),
+    );
+    let mut jobs = JOBS.lock();
+    let Some(job) = jobs.get_mut(tab).filter(|job| {
+        job.state["login"]["loginId"] == id
+            && job.state["login"]["status"] != "canceled"
+            && svc
+                .mux
+                .read()
+                .get_tab(tab)
+                .is_some_and(|t| matches_tab(job, t))
+    }) else {
+        drop(jobs);
+        super::super::notify_provider_login_browser_action_changed(svc, tab);
+        return;
+    };
+    if let Some(obs) = obs.as_ref() {
+        job.state["authAuthority"] = classify_auth_authority(
+            obs,
+            job.installation_id.as_deref(),
+            &job.account,
+            confirmed_billing
+                .as_deref()
+                .or(current_confirmed.as_deref()),
+            false,
+            false,
+        );
+    }
+    if let Some(submission) = job.code_submission.as_mut() {
+        if success {
+            submission.status = CodeSubmissionStatus::Completed;
+            submission.reason = None;
+        } else if submission.status != CodeSubmissionStatus::Uncertain {
+            submission.status = CodeSubmissionStatus::Failed;
+            submission.reason = failure_error.clone();
+        }
+        job.state["codeSubmission"] = serde_json::to_value(submission).unwrap_or(Value::Null);
+    }
+    job.state["state"] = json!(if success { "loaded" } else { "loginPending" });
+    job.state["auth"] = json!(if success { "signedIn" } else { "signedOut" });
+    job.state["login"] = if success {
+        let mut obj = serde_json::Map::from_iter([
+            ("status".into(), json!("completed")),
+            ("loginId".into(), json!(id)),
+        ]);
+        if let Some(method) = confirmed_billing {
+            obj.insert("confirmedBillingMethod".into(), json!(method));
+        }
+        Value::Object(obj)
+    } else {
+        json!({"status":"failed","loginId":id,"error":failure_error.unwrap_or_else(|| "The provider is still signed out. Try again.".into())})
+    };
+    drop(jobs);
+    publish(svc, tab);
+}
