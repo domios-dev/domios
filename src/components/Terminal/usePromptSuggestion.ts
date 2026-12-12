@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { listen } from "../../lib/bridge";
 import { onResync } from "../../lib/resync";
 import type { AppConfig, ProviderDescriptor } from "../../lib/types";
@@ -86,7 +86,20 @@ export function usePromptSuggestion(
     (id) => createPromptSuggestionState(id, readConsumedTurnKeys(id)),
   );
 
-  const offered = enabled ? resolveOfferedPromptSuggestion(state, tabId, blockers) : null;
+  const awaitingFirstRunChoice = blockers.awaitingFirstRunChoice === true;
+  const scopeRef = useRef({ tabId, sessionKey, awaitingFirstRunChoice, identity: {} });
+  const previousScope = scopeRef.current;
+  const identityChanged = previousScope.tabId !== tabId || previousScope.sessionKey !== sessionKey;
+  if (identityChanged || previousScope.awaitingFirstRunChoice !== awaitingFirstRunChoice) {
+    scopeRef.current = { tabId, sessionKey, awaitingFirstRunChoice, identity: identityChanged ? {} : previousScope.identity };
+  }
+  const scope = scopeRef.current;
+  const blockedScopesRef = useRef(new WeakSet<object>());
+  const previousScopeRef = useRef(scope);
+  const receivedScopeRef = useRef<typeof scope | null>(null);
+  const dismissalRef = useRef<Promise<void>>(Promise.resolve());
+  const offered = enabled && receivedScopeRef.current === scope
+    ? resolveOfferedPromptSuggestion(state, tabId, blockers) : null;
   const firstLine = offered ? formatPromptSuggestionFirstLine(offered.text) : "";
   const hasDraftBlocker = !blockers.draftEmpty
     || blockers.hasAttachments
@@ -100,6 +113,7 @@ export function usePromptSuggestion(
     enabled,
     isActive: blockers.isActive,
     invalidateOnInactive,
+    scope,
   });
   latestRef.current = {
     tabId,
@@ -108,6 +122,7 @@ export function usePromptSuggestion(
     enabled,
     isActive: blockers.isActive,
     invalidateOnInactive,
+    scope,
   };
   const pendingInputDismissedRef = useRef(false);
   const cycleInvalidatedRef = useRef(
@@ -127,6 +142,21 @@ export function usePromptSuggestion(
     recordConsumedTurnKey(latestRef.current.tabId, turnKey);
     dispatch({ type: "consume", turnKey });
   }, []);
+
+  useLayoutEffect(() => {
+    const scope = latestRef.current.scope;
+    const previous = previousScopeRef.current;
+    previousScopeRef.current = scope;
+    if (previous.identity !== scope.identity) dismissalRef.current = Promise.resolve();
+    if (!awaitingFirstRunChoice) return;
+    blockedScopesRef.current.add(scope);
+    if (previous.identity === scope.identity) blockedScopesRef.current.add(previous);
+    const current = latestRef.current.state.suggestion;
+    if (current && receivedScopeRef.current?.identity === scope.identity) consumeTurn(current.turnKey);
+    if (enabled && tabId) {
+      dismissalRef.current = (clientForTest ?? defaultClient).dismiss(tabId).catch(() => {});
+    }
+  }, [tabId, sessionKey, awaitingFirstRunChoice, enabled, consumeTurn]);
 
   useEffect(() => {
     const prev = prevBusyRef.current;
@@ -180,6 +210,7 @@ export function usePromptSuggestion(
   }, [tabId, sessionKey, blockers.isActive, enabled, invalidateOnInactive, consumeTurn]);
 
   useEffect(() => {
+    const scope = latestRef.current.scope;
     const prevId = prevIdentityRef.current;
     const identityChanged = prevId.tabId !== tabId || prevId.sessionKey !== sessionKey;
     prevIdentityRef.current = { tabId, sessionKey };
@@ -205,7 +236,19 @@ export function usePromptSuggestion(
     let requestGeneration = 0;
 
     const handleIncoming = (payload: PromptSuggestionPayload | null | undefined) => {
+      const currentScope = latestRef.current.scope;
+      if (currentScope.identity !== scope.identity || !latestRef.current.enabled) return;
+      if (payload?.tab_id !== undefined && payload.tab_id !== tabId) return;
       const parsed = normalizePromptSuggestion(payload);
+      if (blockedScopesRef.current.has(scope)) {
+        if (parsed) {
+          recordConsumedTurnKey(tabId, parsed.turnKey);
+          dispatch({ type: "consume", turnKey: parsed.turnKey });
+          void client.dismiss(tabId, parsed.turnKey).catch(() => {});
+        }
+        return;
+      }
+      if (disposed || latestRef.current.scope !== scope) return;
       if (latestRef.current.invalidateOnInactive) {
         if (parsed && (cycleInvalidatedRef.current || !latestRef.current.isActive)) {
           cycleInvalidatedRef.current = true;
@@ -216,6 +259,7 @@ export function usePromptSuggestion(
       } else if (parsed) {
         pendingInputDismissedRef.current = false;
       }
+      receivedScopeRef.current = scope;
       dispatch({ type: "receive", payload });
     };
 
@@ -224,8 +268,11 @@ export function usePromptSuggestion(
       const controller = new AbortController();
       requestController = controller;
       const generation = ++requestGeneration;
-      void client.fetch(tabId, controller.signal).then((payload) => {
-        if (disposed || generation !== requestGeneration) return;
+      void dismissalRef.current.then(() => {
+        if (disposed || controller.signal.aborted) return null;
+        return client.fetch(tabId, controller.signal);
+      }).then((payload) => {
+        if (!blockedScopesRef.current.has(scope) && generation !== requestGeneration) return;
         handleIncoming(payload);
       }).catch(() => {});
     };
@@ -250,7 +297,7 @@ export function usePromptSuggestion(
       requestController?.abort();
       unlisten?.();
     };
-  }, [tabId, enabled, sessionKey, consumeTurn]);
+  }, [tabId, enabled, sessionKey, consumeTurn, awaitingFirstRunChoice]);
 
   const accept = useCallback((): string | null => {
     const current = latestRef.current.offered;
