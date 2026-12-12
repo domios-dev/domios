@@ -393,8 +393,14 @@ test("delayed ranged snapshot supersedes matching running rows while preserving 
   expect(rows.filter(row => row.id === "tool-A")).toHaveLength(1);
   expect(rows[0]?.toolStatus).toBe("completed");
   const reduced = reduceToolEvents(rows);
-  expect(reduced[0]?.kind === "tool" && reduced[0].event.status).toBe("success");
-  expect(reduced[1]?.kind === "tool" && reduced[1].event.status).toBe("success");
+  expect(reduced).toHaveLength(2);
+  const run = reduced[0]?.kind === "tool" ? reduced[0].event : undefined;
+  expect(run?.status).toBe("success");
+  expect(run?.toolRun?.members.map(member => [member.message.id, member.status])).toEqual([
+    ["tool-A", "success"],
+    ["tool-B", "success"],
+  ]);
+  expect(reduced[1]?.kind === "message" && reduced[1].message.id).toBe("user-live");
 
   // Changed sessionBindingNonce control: neither terminal A nor unseen live B leaks into the new nonce.
   const rotated = reduceTranscript(caughtUp.state, {

@@ -272,15 +272,15 @@ describe("answered ask sequence across live tool timestamps and eviction", () =>
     const t0919 = Date.parse("2026-12-12T09:19:00.000Z");
     const t1022 = Date.parse("2026-12-12T10:22:00.000Z");
     const untimed = [
-      { msg: { id: "ask-origin" } },
-      { msg: { id: "later-work" } },
+      { msg: { id: "ask-origin", timestamp: undefined } },
+      { msg: { id: "later-work", timestamp: undefined } },
     ];
     const anchored = placeChatRails({
       visible: true,
       hiddenBefore: false,
       hiddenAfter: false,
       messages: untimed,
-      messageTimeMs: chatEntryTimeMs,
+      messageTimeMs: (entry) => chatEntryTimeMs(entry),
       reportTimes: [],
       askTimes: [t0919],
       askPositions: {
