@@ -515,7 +515,13 @@ pub async fn operate_for_exact_scope(
     expected_profile: Option<&str>,
     request: LoginRequest,
 ) -> Result<Value, String> {
-    operate_with_expected_scope(svc, tab, request, Some((expected_account, expected_profile))).await
+    operate_with_expected_scope(
+        svc,
+        tab,
+        request,
+        Some((expected_account, expected_profile)),
+    )
+    .await
 }
 
 async fn operate_with_expected_scope(
@@ -568,8 +574,8 @@ async fn operate_with_expected_scope(
     let owner = svc.clone();
     let target = tab.to_owned();
     let requested = request.provider_id.clone();
-    let owned_expected = expected_scope
-        .map(|(acc, prof)| (acc.to_owned(), prof.map(str::to_owned)));
+    let owned_expected =
+        expected_scope.map(|(acc, prof)| (acc.to_owned(), prof.map(str::to_owned)));
     let invocation = codeterm_plugin::js_runtime::spawn_blocking(move || {
         if let Some((exp_account, exp_profile)) = owned_expected {
             let (actual_account, actual_profile) = cli::tab_scope(&owner, &target)?;

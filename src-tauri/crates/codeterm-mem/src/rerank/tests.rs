@@ -174,7 +174,10 @@ fn claude_sdk_reranker_enforces_zero_top_k_candidate_cap_and_single_invocation()
     let candidates: Vec<SearchHit> = (0..25).map(|i| hit(&format!("id-{i:02}"))).collect();
     let ranked = reranker.rerank("q", candidates, 5);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(ids(&ranked), vec!["id-05", "id-01", "id-00", "id-02", "id-03"]);
+    assert_eq!(
+        ids(&ranked),
+        vec!["id-05", "id-01", "id-00", "id-02", "id-03"]
+    );
 }
 
 #[test]
@@ -192,7 +195,11 @@ fn claude_sdk_reranker_malformed_timeout_and_auth_failures_fallback_once_without
             outcome.clone()
         });
         let out = reranker.rerank("q", vec![hit("a"), hit("b"), hit("c")], 2);
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "must never retry on failure");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "must never retry on failure"
+        );
         assert_eq!(ids(&out), vec!["a", "b"]);
     }
 }

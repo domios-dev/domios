@@ -450,14 +450,24 @@ fn team_close_matches_workspace_close_authority() {
 fn assisted_login_and_browser_action_routes_enforce_full_peer_or_local_only_boundary() {
     for (method, path) in [
         (Method::POST, "/api/secure-input/deliver"),
-        (Method::POST, "/api/secure-input/provider-login/browser-action"),
-        (Method::POST, "/api/secure-input/provider-login/notify-changed"),
+        (
+            Method::POST,
+            "/api/secure-input/provider-login/browser-action",
+        ),
+        (
+            Method::POST,
+            "/api/secure-input/provider-login/notify-changed",
+        ),
         (Method::POST, "/api/secure-input/provider-login/start"),
         (Method::POST, "/api/secure-input/provider-login/assist"),
         (Method::GET, "/api/secure-input/provider-login/assist/req-1"),
-        (Method::POST, "/api/secure-input/provider-login/assist/req-1/cancel"),
+        (
+            Method::POST,
+            "/api/secure-input/provider-login/assist/req-1/cancel",
+        ),
     ] {
-        let scope = request_scope(&method, path).unwrap_or_else(|| panic!("expected scope for {method} {path}"));
+        let scope = request_scope(&method, path)
+            .unwrap_or_else(|| panic!("expected scope for {method} {path}"));
         assert_eq!(
             scope,
             PeerScope::new(PeerOperation::FullAccess, PeerResource::Host),
@@ -465,7 +475,10 @@ fn assisted_login_and_browser_action_routes_enforce_full_peer_or_local_only_boun
         );
         assert!(scope.allowed(&AccessLevel::Full), "{method} {path}");
         assert!(!scope.allowed(&AccessLevel::ReadOnly), "{method} {path}");
-        assert!(!scope.allowed(&AccessLevel::AgentIsolated), "{method} {path}");
+        assert!(
+            !scope.allowed(&AccessLevel::AgentIsolated),
+            "{method} {path}"
+        );
         assert!(
             !scope.allowed(&AccessLevel::Custom(vec![Permission::Admin])),
             "{method} {path}"
@@ -482,7 +495,13 @@ fn assisted_login_and_browser_action_routes_enforce_full_peer_or_local_only_boun
         "/api/secure-input/provider-login/assist/cancel/peer-a/req-1",
     ] {
         assert!(is_local_only_path(local_only), "{local_only}");
-        assert!(request_scope(&Method::POST, local_only).is_none(), "{local_only}");
-        assert!(request_scope(&Method::GET, local_only).is_none(), "{local_only}");
+        assert!(
+            request_scope(&Method::POST, local_only).is_none(),
+            "{local_only}"
+        );
+        assert!(
+            request_scope(&Method::GET, local_only).is_none(),
+            "{local_only}"
+        );
     }
 }

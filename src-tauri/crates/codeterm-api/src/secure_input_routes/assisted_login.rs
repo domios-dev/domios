@@ -20,9 +20,7 @@ use codeterm_plugin::provider::CliLoginMethod;
 use codeterm_service_core::{
     mesh::types::AccessLevel,
     service::{
-        agent_runtime::login::{
-            LoginRequest, PendingCliBrowserAction, PendingCliLoginBinding,
-        },
+        agent_runtime::login::{LoginRequest, PendingCliBrowserAction, PendingCliLoginBinding},
         secure_input::{
             self, SecureInputConsumer, SecureInputCreateParams, SecureInputKind,
             SecureInputLoginMethodOption, SecureInputRequestView,
@@ -258,7 +256,12 @@ fn require_active_full_peer(
             "Requesting peer does not have active Full access".to_owned(),
         ));
     }
-    Ok((peer_id, peer.instance_name.clone(), origin, signed_agent_tab))
+    Ok((
+        peer_id,
+        peer.instance_name.clone(),
+        origin,
+        signed_agent_tab,
+    ))
 }
 
 fn peer_requester_tab(headers: &HeaderMap) -> Option<String> {
@@ -322,11 +325,8 @@ fn validate_assisted_target_tab(
         ));
     }
     drop(mux);
-    codeterm_service_core::service::agent_runtime::login::tab_login_scope(
-        &state.svc,
-        target_tab_id,
-    )
-    .map_err(|reason| (StatusCode::CONFLICT, reason))
+    codeterm_service_core::service::agent_runtime::login::tab_login_scope(&state.svc, target_tab_id)
+        .map_err(|reason| (StatusCode::CONFLICT, reason))
 }
 
 /// Optional discovery filter for local helper initiation on B: if the helper passes an
@@ -761,9 +761,7 @@ pub(super) async fn authorize_provider_login_start(
     }
 
     let validated_action = match started.browser_action {
-        Some(action)
-            if action.provider_id == provider_id && action.account == binding.account =>
-        {
+        Some(action) if action.provider_id == provider_id && action.account == binding.account => {
             match super::validate_verified_browser_action(
                 &state,
                 Some(action.provider_id.as_str()),

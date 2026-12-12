@@ -12,11 +12,10 @@ use codeterm_service_core::service::secure_input::{
 };
 
 use super::{
-    build_owner_browser_start_login_request, provider_cli_login_methods,
-    require_active_full_peer, trim_optional, validate_assisted_target_tab,
-    verify_exact_owner_start_scope, verify_optional_helper_scope, AssistedLoginCancelBody,
-    AssistedLoginInitiateBody, PeerStartProviderLoginBody, PeerStartProviderLoginReply,
-    ALREADY_AUTHENTICATED_DETAIL,
+    build_owner_browser_start_login_request, provider_cli_login_methods, require_active_full_peer,
+    trim_optional, validate_assisted_target_tab, verify_exact_owner_start_scope,
+    verify_optional_helper_scope, AssistedLoginCancelBody, AssistedLoginInitiateBody,
+    PeerStartProviderLoginBody, PeerStartProviderLoginReply, ALREADY_AUTHENTICATED_DETAIL,
 };
 use crate::{
     auth::{authenticated_request, AuthenticatedOrigin, CallerIdentity},

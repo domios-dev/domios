@@ -182,7 +182,10 @@ fn runtime_binary_failure(
 }
 
 #[cfg(test)]
-fn verify_min_runtime_version(raw_output: &str, min_version: &str) -> Result<String, RuntimeFailure> {
+fn verify_min_runtime_version(
+    raw_output: &str,
+    min_version: &str,
+) -> Result<String, RuntimeFailure> {
     super::sdk_runtime_preflight::verify_min_runtime_version(raw_output, min_version)
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })
 }
@@ -199,23 +202,29 @@ fn resolve_sdk_runtime(
     };
     super::sdk_runtime_preflight::verify_plugin_trust(adapter)
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
-    let bundle_dir = adapter.bundle_dir().ok_or_else(|| RuntimeFailure::SpawnFailed {
-        reason: format!(
-            "{} SDK runtime bundle directory is unavailable",
-            adapter.display_name()
-        ),
-    })?;
+    let bundle_dir = adapter
+        .bundle_dir()
+        .ok_or_else(|| RuntimeFailure::SpawnFailed {
+            reason: format!(
+                "{} SDK runtime bundle directory is unavailable",
+                adapter.display_name()
+            ),
+        })?;
     let script = selected
         .capability
         .resolve_bundle_script(&bundle_dir)
         .map_err(|error| RuntimeFailure::SpawnFailed {
-            reason: format!("{} SDK runtime host script invalid: {error}", adapter.display_name()),
+            reason: format!(
+                "{} SDK runtime host script invalid: {error}",
+                adapter.display_name()
+            ),
         })?
         .ok_or_else(|| RuntimeFailure::SpawnFailed {
             reason: format!("{} SDK runtime host script missing", adapter.display_name()),
         })?;
-    let vendor = super::sdk_runtime_preflight::verify_packaged_sdk_vendor(&script, &bundle_dir, &sdk)
-        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    let vendor =
+        super::sdk_runtime_preflight::verify_packaged_sdk_vendor(&script, &bundle_dir, &sdk)
+            .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     super::sdk_runtime_preflight::verify_executable_binary(binary, "Host runtime")
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let host_version = super::sdk_runtime_preflight::probe_host_runtime_version(
@@ -231,13 +240,14 @@ fn resolve_sdk_runtime(
             codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
             codeterm_plugin::js_runtime::BinResolution::Missing => {
                 let platform = crate::agent::provider::current_platform_tag();
-                let preflight = crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable {
-                    provider_id: adapter.id().to_string(),
-                    display_name: adapter.display_name().to_string(),
-                    binary: cli_bin.to_string(),
-                    searched: probe.searched,
-                    install_hint: adapter.install_command(platform),
-                };
+                let preflight =
+                    crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable {
+                        provider_id: adapter.id().to_string(),
+                        display_name: adapter.display_name().to_string(),
+                        binary: cli_bin.to_string(),
+                        searched: probe.searched,
+                        install_hint: adapter.install_command(platform),
+                    };
                 return Err(RuntimeFailure::SpawnFailed {
                     reason: preflight.to_string(),
                 });
@@ -279,15 +289,17 @@ fn resolve_sdk_runtime(
             .insert("DOMIOS_RUNTIME_INSTALLATION_ID".into(), installation_id);
     }
     if let Some(profile_name) = selected.profile.as_deref() {
-        selected
-            .env
-            .insert("DOMIOS_RUNTIME_LAUNCH_PROFILE".into(), profile_name.to_owned());
+        selected.env.insert(
+            "DOMIOS_RUNTIME_LAUNCH_PROFILE".into(),
+            profile_name.to_owned(),
+        );
     }
     let (account_id, billing_method) = {
         let mux = svc.mux.read();
         mux.get_tab(tab)
             .map(|target| {
-                let account = crate::service::provider_accounts::selected_account(target).to_owned();
+                let account =
+                    crate::service::provider_accounts::selected_account(target).to_owned();
                 let billing = crate::service::provider_accounts::selected_billing_method(
                     svc,
                     target,
@@ -310,9 +322,10 @@ fn resolve_sdk_runtime(
             .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
     }
     // Subscriber SDK authorization is strictly host-owned and fails closed until verified.
-    selected
-        .env
-        .insert("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(), "unverified".into());
+    selected.env.insert(
+        "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(),
+        "unverified".into(),
+    );
     Ok(())
 }
 

@@ -212,10 +212,11 @@ pub(super) async fn notify_provider_login_changed_route(
         }
     };
     let now = secure_input::now_ms();
-    let pending = state
-        .svc
-        .secure_input()
-        .pending_provider_login_requests(Some(&peer_id), None, now);
+    let pending =
+        state
+            .svc
+            .secure_input()
+            .pending_provider_login_requests(Some(&peer_id), None, now);
     let mut refreshed = 0usize;
     for req in pending {
         if refresh_request_browser_action(&state, &req.request_id)

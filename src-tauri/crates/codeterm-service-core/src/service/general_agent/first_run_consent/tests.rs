@@ -1,11 +1,11 @@
 use super::*;
-use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
-    Arc,
-};
 use codeterm_plugin::provider::{
     AgentLaunchParams, AgentProvider, FirstRunOnboardingCapability, IntegrationInstallOptions,
     IntegrationKind, PreTrustOutcome, ReadinessStrategy, TaskDelivery,
+};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    Arc,
 };
 
 struct OnboardingFixtureProvider {

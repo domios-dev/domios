@@ -785,8 +785,8 @@ async fn plugin_input_routes_enforce_eligibility_deliver_once_and_never_leak_sec
 }
 
 #[tokio::test]
-async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_action_from_agent_views()
-{
+async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_action_from_agent_views(
+) {
     let (mut mux, tab) = MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
     let fixture = ServiceFixture::new(mux);
@@ -819,7 +819,11 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "agent url should fail: {body}");
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "agent url should fail: {body}"
+    );
 
     // 2. Even local owner cannot attach a spoofed/non-official HTTPS destination.
     let (status, body) = json_request(
@@ -840,10 +844,15 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "spoofed url should fail: {body}");
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "spoofed url should fail: {body}"
+    );
 
     // 3. Verified official HTTPS destination succeeds for local owner.
-    let official_url = "https://claude.ai/oauth/authorize?client_id=x&state=owner-only-secret-state";
+    let official_url =
+        "https://claude.ai/oauth/authorize?client_id=x&state=owner-only-secret-state";
     let (status, created_body) = json_request(
         &app,
         "POST",
@@ -868,11 +877,18 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "owner official url failed: {created_body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "owner official url failed: {created_body}"
+    );
     let created: serde_json::Value = serde_json::from_str(&created_body).unwrap();
     assert_eq!(created["browserAction"]["destinationHost"], "claude.ai");
     assert_eq!(created["browserAction"]["url"], official_url);
-    assert_eq!(created["browserAction"]["accountLabel"], "owner@example.test");
+    assert_eq!(
+        created["browserAction"]["accountLabel"],
+        "owner@example.test"
+    );
     assert_eq!(created["browserAction"]["billingMode"], "subscription");
     assert_eq!(created["consumer"]["account"], "work");
 
@@ -1030,7 +1046,8 @@ async fn remote_browser_action_endpoint_enforces_owner_authority_installation_id
 }
 
 #[tokio::test]
-async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enforce_owner_authority() {
+async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enforce_owner_authority(
+) {
     let (mut mux, tab) = MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
     let fixture = ServiceFixture::new(mux);
@@ -1124,7 +1141,10 @@ async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enf
     assert!(changed);
     assert_eq!(updated.request_id, req_id);
     assert_eq!(
-        updated.browser_action.as_ref().map(|a| a.destination_host.as_str()),
+        updated
+            .browser_action
+            .as_ref()
+            .map(|a| a.destination_host.as_str()),
         Some("claude.ai")
     );
 

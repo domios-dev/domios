@@ -1711,14 +1711,28 @@ function extractLegacyDeltaText(message) {
   }
   return "";
 }
+function toClaudeEntry(raw, messageContent) {
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : void 0;
+  const content = messageContent !== void 0 ? messageContent : typeof rawMessage?.content === "string" ? rawMessage.content : typeof raw.content === "string" ? raw.content : void 0;
+  return {
+    ...typeof raw.type === "string" ? { type: raw.type } : {},
+    ...typeof raw.isMeta === "boolean" ? { isMeta: raw.isMeta } : {},
+    ...content !== void 0 ? { message: { content } } : {}
+  };
+}
 function normalizeIncomingItem(raw, state) {
-  const id = asText3(raw.id);
+  const id = asText3(raw.id) ?? asText3(raw.uuid);
   const type = asText3(raw.type);
   if (!id || !type) return null;
-  const content = typeof raw.content === "string" ? raw.content : "";
-  if (type === "user" && isImageDisplayMetadata(content)) return null;
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : void 0;
+  const content = typeof raw.content === "string" ? raw.content : typeof rawMessage?.content === "string" ? rawMessage.content : "";
+  if (type === "user" && isImageDisplayMetadata(toClaudeEntry(raw, content || void 0))) return null;
+  const cleaned = { ...raw };
+  delete cleaned.isMeta;
+  delete cleaned.message;
+  delete cleaned.uuid;
   const row = {
-    ...raw,
+    ...cleaned,
     id,
     type,
     content,
@@ -1841,14 +1855,14 @@ function runtimeReduce(ctx, raw, frames) {
         const deltaText = typeof params.delta === "string" ? params.delta : void 0;
         if (structuredItemId && deltaText) {
           const prev2 = state.items[structuredItemId];
-          const itemType = asText3(params.itemType) ?? prev2?.type ?? "assistant";
+          const itemType2 = asText3(params.itemType) ?? prev2?.type ?? "assistant";
           if (!prev2) {
             const row2 = stamp(state, {
               id: structuredItemId,
               seq: state.seq + 1,
-              type: itemType,
+              type: itemType2,
               content: deltaText,
-              ...itemType === "thinking" ? { collapsed: true } : {}
+              ...itemType2 === "thinking" ? { collapsed: true } : {}
             }, turnId);
             events.push({ kind: "chatItem", threadId, item: row2 });
           } else {
@@ -1869,11 +1883,14 @@ function runtimeReduce(ctx, raw, frames) {
         }
         const msg = asObject3(params.message);
         const text2 = extractLegacyDeltaText(msg);
-        if (!text2 || isImageDisplayMetadata(text2)) break;
-        const itemId = asText3(msg.id) ?? `${turnId ?? "turn"}:assistant`;
+        if (!text2 || isImageDisplayMetadata(toClaudeEntry(msg, text2))) break;
+        const nested = asObject3(msg.message);
+        const itemId = asText3(msg.id) ?? asText3(msg.uuid) ?? asText3(nested.id) ?? `${turnId ?? "turn"}:assistant`;
         const prev = state.items[itemId];
+        const msgType = asText3(msg.type);
+        const itemType = prev?.type ?? (msgType === "user" ? "user" : msgType === "thinking" ? "thinking" : "assistant");
         const row = stamp(state, {
-          ...prev ?? { id: itemId, seq: state.seq + 1, type: "assistant", content: "" },
+          ...prev ?? { id: itemId, seq: state.seq + 1, type: itemType, content: "" },
           content: (prev?.content ?? "") + text2
         }, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
@@ -2011,6 +2028,15 @@ function asText4(value) {
 function toJson3(value) {
   return JSON.parse(JSON.stringify(value ?? {}));
 }
+function toClaudeEntry2(raw, messageContent) {
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject4(raw.message) : void 0;
+  const content = messageContent !== void 0 ? messageContent : typeof rawMessage?.content === "string" ? rawMessage.content : typeof raw.content === "string" ? raw.content : void 0;
+  return {
+    ...typeof raw.type === "string" ? { type: raw.type } : {},
+    ...typeof raw.isMeta === "boolean" ? { isMeta: raw.isMeta } : {},
+    ...content !== void 0 ? { message: { content } } : {}
+  };
+}
 function summarizeTool(toolName, input) {
   const lower = toolName.toLowerCase();
   let toolKind = "other";
@@ -2066,11 +2092,12 @@ function claudeStoredHistoryAvailable(sessionId, head) {
 }
 function runtimeStoredHistory(sessionId, records) {
   const parsed = [];
-  for (const line of String(records || "").split("\n")) {
-    const trimmed = line.trim();
+  const lines = String(records || "").split("\n");
+  for (let row = 0; row < lines.length; row++) {
+    const trimmed = lines[row].trim();
     if (!trimmed) continue;
     try {
-      parsed.push(JSON.parse(trimmed));
+      parsed.push({ row, value: JSON.parse(trimmed) });
     } catch {
     }
   }
@@ -2081,11 +2108,14 @@ function runtimeStoredRecords(sessionId, records) {
   for (const record3 of records) {
     if (record3.oversized) {
       normalized.push({
-        type: "oversized_record",
-        uuid: `oversized-${record3.row}`
+        row: record3.row,
+        value: {
+          type: "oversized_record",
+          uuid: `oversized-${record3.row}`
+        }
       });
     } else {
-      normalized.push(record3.value);
+      normalized.push({ row: record3.row, value: record3.value });
     }
   }
   return projectClaudeRecords(sessionId, normalized);
@@ -2095,14 +2125,14 @@ function projectClaudeRecords(sessionId, records) {
   const toolRowsById = /* @__PURE__ */ new Map();
   let seq = 0;
   let childOrdinal = 0;
-  for (let i = 0; i < records.length; i++) {
-    const raw = asObject4(records[i]);
+  for (const { row, value } of records) {
+    const raw = asObject4(value);
     const recordSid = asText4(raw.sessionId) ?? asText4(raw.session_id);
     if (recordSid && recordSid !== sessionId) {
       throw new Error("Stored Claude session identity differs");
     }
-    if (raw.isSidechain === true || raw.isMeta === true) continue;
-    const baseId = asText4(raw.uuid) ?? `hist-${i}`;
+    if (raw.isSidechain === true || isImageDisplayMetadata(toClaudeEntry2(raw)) || raw.isMeta === true) continue;
+    const baseId = asText4(raw.uuid) ?? `hist-${row}`;
     const timestamp2 = asText4(raw.timestamp);
     if (raw.type === "oversized_record") {
       rows.push({
@@ -2153,7 +2183,7 @@ function projectClaudeRecords(sessionId, records) {
         continue;
       }
       if (typeof msg.content === "string") {
-        if (!msg.content || isImageDisplayMetadata(msg.content)) continue;
+        if (!msg.content || isImageDisplayMetadata(toClaudeEntry2(raw, msg.content))) continue;
         rows.push({
           id: baseId,
           seq: ++seq,
@@ -2180,7 +2210,7 @@ function projectClaudeRecords(sessionId, records) {
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
-          if (!isImageDisplayMetadata(block.text)) textParts.push(block.text);
+          if (!isImageDisplayMetadata(toClaudeEntry2(raw, block.text))) textParts.push(block.text);
         } else if (block.type === "image") {
           imageIndex++;
           const source = asObject4(block.source);
@@ -2248,7 +2278,7 @@ function projectClaudeRecords(sessionId, records) {
         } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
           const { toolKind, toolArgs } = summarizeTool(block.name, block.input);
           const inputObj = asObject4(block.input);
-          const row = toolKind === "agent" ? {
+          const row2 = toolKind === "agent" ? {
             id: block.id,
             seq: ++seq,
             type: "tool_call",
@@ -2281,8 +2311,8 @@ function projectClaudeRecords(sessionId, records) {
             collapsed: true,
             ...timestamp2 ? { timestamp: timestamp2 } : {}
           };
-          toolRowsById.set(block.id, row);
-          rows.push(row);
+          toolRowsById.set(block.id, row2);
+          rows.push(row2);
         }
       }
     }

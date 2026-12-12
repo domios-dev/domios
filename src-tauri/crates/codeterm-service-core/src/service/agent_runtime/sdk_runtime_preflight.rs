@@ -318,7 +318,11 @@ pub(crate) fn validate_executable_header(
         let found = match cputype {
             0x0100_0007 => "macos/x64",
             0x0100_000c => "macos/arm64",
-            other => return Err(format!("{label} has unsupported Mach-O cputype 0x{other:08x}")),
+            other => {
+                return Err(format!(
+                    "{label} has unsupported Mach-O cputype 0x{other:08x}"
+                ))
+            }
         };
         let expected_ok = matches!(
             (host, cputype),
@@ -401,9 +405,12 @@ pub(crate) fn verify_packaged_sdk_vendor(
             script_path.display()
         ));
     }
-    let script_dir = script_path
-        .parent()
-        .ok_or_else(|| format!("SDK runtime script {} has no parent directory", script_path.display()))?;
+    let script_dir = script_path.parent().ok_or_else(|| {
+        format!(
+            "SDK runtime script {} has no parent directory",
+            script_path.display()
+        )
+    })?;
     let vendor_dir = script_dir.join(VENDOR_DIR_NAME);
     let vendor_meta = fs::symlink_metadata(&vendor_dir).map_err(|_| {
         format!(

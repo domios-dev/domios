@@ -32,9 +32,7 @@ macro_rules! js_provider_metadata {
             self.manifest.accounts.clone()
         }
 
-        fn first_run_onboarding(
-            &self,
-        ) -> Option<crate::provider::FirstRunOnboardingCapability> {
+        fn first_run_onboarding(&self) -> Option<crate::provider::FirstRunOnboardingCapability> {
             self.manifest.first_run_onboarding.clone()
         }
 

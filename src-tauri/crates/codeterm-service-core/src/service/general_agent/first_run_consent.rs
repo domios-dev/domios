@@ -54,7 +54,8 @@ struct ActiveChallenge {
 }
 
 static EPOCH_COUNTER: AtomicU64 = AtomicU64::new(1);
-static ACTIVE_CHALLENGE: LazyLock<Mutex<Option<ActiveChallenge>>> = LazyLock::new(|| Mutex::new(None));
+static ACTIVE_CHALLENGE: LazyLock<Mutex<Option<ActiveChallenge>>> =
+    LazyLock::new(|| Mutex::new(None));
 
 fn resolve_first_run_tab_id(svc: &crate::ServiceState) -> Result<String, String> {
     let mux = svc.mux.read();
@@ -134,7 +135,11 @@ fn compute_required_steps(
     if cap.security_acknowledgement && !onboarding_done {
         steps.push("security_acknowledgement".to_owned());
     }
-    if cap.directory_trust && !provider.is_directory_trusted(workspace_cwd).unwrap_or(false) {
+    if cap.directory_trust
+        && !provider
+            .is_directory_trusted(workspace_cwd)
+            .unwrap_or(false)
+    {
         steps.push("directory_trust".to_owned());
     }
     if cap.environment_setup && !integration_already_configured(provider) {

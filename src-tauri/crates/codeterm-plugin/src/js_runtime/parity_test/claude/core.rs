@@ -1043,8 +1043,6 @@ fn runtime_stored_history_native_js_parity() {
         serde_json::to_value(&js_rows).unwrap()
     );
     assert_eq!(native_rows.len(), 5);
-    assert!(native
-        .runtime_stored_history("sess-other", jsonl)
-        .is_err());
+    assert!(native.runtime_stored_history("sess-other", jsonl).is_err());
     assert!(js.runtime_stored_history("sess-other", jsonl).is_err());
 }

@@ -1133,7 +1133,16 @@ pub async fn deliver_to_consumer(
             provider_id,
             tab_id,
             method_id,
-        } => provider_delivery::deliver_provider_key(svc, &provider_id, tab_id, method_id, payload.value).await,
+        } => {
+            provider_delivery::deliver_provider_key(
+                svc,
+                &provider_id,
+                tab_id,
+                method_id,
+                payload.value,
+            )
+            .await
+        }
         SecureInputConsumer::PluginInput { plugin_id, slot } => {
             plugin_input::deliver_plugin_input(
                 svc,

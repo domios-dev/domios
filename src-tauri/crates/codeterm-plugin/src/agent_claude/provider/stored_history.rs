@@ -130,8 +130,8 @@ pub(super) fn runtime_stored_history(
         let Some(obj) = raw.as_object() else {
             continue;
         };
-        let record_sid = non_empty_str(obj.get("sessionId"))
-            .or_else(|| non_empty_str(obj.get("session_id")));
+        let record_sid =
+            non_empty_str(obj.get("sessionId")).or_else(|| non_empty_str(obj.get("session_id")));
         if let Some(found) = record_sid {
             if found != session_id {
                 return Err("Stored Claude session identity differs".into());
@@ -180,10 +180,7 @@ pub(super) fn runtime_stored_history(
         }
 
         if kind == "user" {
-            let msg = obj
-                .get("message")
-                .and_then(Value::as_object)
-                .unwrap_or(obj);
+            let msg = obj.get("message").and_then(Value::as_object).unwrap_or(obj);
             if obj.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
                 let text = msg.get("content").and_then(Value::as_str).unwrap_or("");
                 if !text.trim().is_empty() {
@@ -232,8 +229,8 @@ pub(super) fn runtime_stored_history(
                             block_obj.get("tool_use_id").and_then(Value::as_str)
                         {
                             if let Some(&row_idx) = tool_index_by_id.get(tool_use_id) {
-                                let is_err =
-                                    block_obj.get("is_error").and_then(Value::as_bool) == Some(true);
+                                let is_err = block_obj.get("is_error").and_then(Value::as_bool)
+                                    == Some(true);
                                 let target = &mut rows[row_idx];
                                 target.tool_result =
                                     Some(extract_tool_result_text(block_obj.get("content")));
@@ -297,10 +294,7 @@ pub(super) fn runtime_stored_history(
         }
 
         if kind == "assistant" {
-            let msg = obj
-                .get("message")
-                .and_then(Value::as_object)
-                .unwrap_or(obj);
+            let msg = obj.get("message").and_then(Value::as_object).unwrap_or(obj);
             if let Some(content) = msg.get("content").and_then(Value::as_str) {
                 if !content.is_empty() {
                     seq += 1;
@@ -371,10 +365,7 @@ pub(super) fn runtime_stored_history(
                         ) else {
                             continue;
                         };
-                        let input = block_obj
-                            .get("input")
-                            .cloned()
-                            .unwrap_or_else(|| json!({}));
+                        let input = block_obj.get("input").cloned().unwrap_or_else(|| json!({}));
                         let (tool_kind, tool_args) = summarize_tool(tool_name, &input);
                         seq += 1;
                         let row = if tool_kind == "agent" {

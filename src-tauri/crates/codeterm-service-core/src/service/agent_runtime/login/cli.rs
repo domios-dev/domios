@@ -23,13 +23,13 @@ type CodeSubmission = (
 
 mod authority;
 mod process;
-pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
 pub(super) use authority::probe_authenticated;
 use authority::{
     base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
     clear_billing_async, confirm_billing_async, extract_browser_action, probe_auth_observation,
     project_job_state, validate_confirm_billing_choice, CliAuthObservation,
 };
+pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 
@@ -254,7 +254,10 @@ pub(super) fn supported(svc: &ServiceContext, tab: &str, provider: Option<&str>)
     provider_for(svc, tab, provider).is_ok_and(|provider| provider.cli_login().is_some())
 }
 
-pub(super) fn tab_scope(svc: &ServiceContext, tab: &str) -> Result<(String, Option<String>), String> {
+pub(super) fn tab_scope(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<(String, Option<String>), String> {
     let (account, _, _) = tab_identity(svc, tab)?;
     Ok((account, tab_profile(svc, tab)))
 }
@@ -338,7 +341,12 @@ fn matching_pending_job<'a>(
     epoch: Option<u64>,
 ) -> Option<&'a Job> {
     let job = jobs.get(tab)?;
-    if svc.mux.read().get_tab(tab).is_none_or(|t| !matches_tab(job, t)) {
+    if svc
+        .mux
+        .read()
+        .get_tab(tab)
+        .is_none_or(|t| !matches_tab(job, t))
+    {
         return None;
     }
     if provider_id.is_some_and(|p| p != job.provider)
@@ -365,9 +373,23 @@ pub(super) fn pending_browser_action(
     epoch: Option<u64>,
 ) -> Option<PendingCliBrowserAction> {
     let jobs = JOBS.lock();
-    let job = matching_pending_job(&jobs, svc, tab, provider_id, account, login_id, nonce, epoch)?;
+    let job = matching_pending_job(
+        &jobs,
+        svc,
+        tab,
+        provider_id,
+        account,
+        login_id,
+        nonce,
+        epoch,
+    )?;
     let url = job.state["login"]["url"].as_str()?.to_owned();
-    Some(extract_browser_action(&job.provider, &job.account, &job.state, url))
+    Some(extract_browser_action(
+        &job.provider,
+        &job.account,
+        &job.state,
+        url,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -381,8 +403,23 @@ pub(super) fn pending_login_binding(
     epoch: Option<u64>,
 ) -> Option<PendingCliLoginBinding> {
     let jobs = JOBS.lock();
-    let job = matching_pending_job(&jobs, svc, tab, provider_id, account, login_id, nonce, epoch)?;
-    authority::extract_login_binding(&job.provider, &job.account, job.nonce.as_deref(), job.epoch, &job.state)
+    let job = matching_pending_job(
+        &jobs,
+        svc,
+        tab,
+        provider_id,
+        account,
+        login_id,
+        nonce,
+        epoch,
+    )?;
+    authority::extract_login_binding(
+        &job.provider,
+        &job.account,
+        job.nonce.as_deref(),
+        job.epoch,
+        &job.state,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -484,11 +521,7 @@ fn require_challenge(
 }
 
 #[cfg(test)]
-async fn operate(
-    svc: &ServiceContext,
-    tab: &str,
-    request: LoginRequest,
-) -> Result<Value, String> {
+async fn operate(svc: &ServiceContext, tab: &str, request: LoginRequest) -> Result<Value, String> {
     operate_scoped(svc, tab, request, None).await
 }
 
@@ -503,7 +536,9 @@ pub(super) async fn operate_scoped(
     let (account, nonce, session_id) = tab_identity(svc, tab)?;
     if let Some((exp_account, exp_profile)) = expected_scope {
         if account != exp_account || tab_profile(svc, tab).as_deref() != exp_profile {
-            return Err("Target tab account or profile does not match owner-authorized scope".into());
+            return Err(
+                "Target tab account or profile does not match owner-authorized scope".into(),
+            );
         }
     }
     if request.action.as_deref() != Some("code") {
@@ -888,7 +923,9 @@ pub(super) async fn operate_scoped(
     let profile = tab_profile(svc, tab);
     if let Some((exp_account, exp_profile)) = expected_scope {
         if tab_identity(svc, tab)?.0 != exp_account || profile.as_deref() != exp_profile {
-            return Err("Target tab account or profile does not match owner-authorized scope".into());
+            return Err(
+                "Target tab account or profile does not match owner-authorized scope".into(),
+            );
         }
     }
     let obs = probe_auth_observation(provider.clone()).await?;
@@ -1026,7 +1063,12 @@ pub(super) async fn operate_scoped(
     Ok(response)
 }
 
-async fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObservation, String>) {
+async fn finish(
+    svc: &ServiceContext,
+    tab: &str,
+    id: &str,
+    result: Result<CliAuthObservation, String>,
+) {
     let (provisional_choice, inst_id, provider_id, account, profile, attempt_gen, expired) = {
         let mut jobs = JOBS.lock();
         let Some(job) = jobs.get_mut(tab).filter(|job| {
@@ -1058,7 +1100,11 @@ async fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAut
         )
     };
     let (mut success, mut failure_error, obs) = if expired {
-        (false, Some("Sign-in expired before confirmation. Try again.".into()), None)
+        (
+            false,
+            Some("Sign-in expired before confirmation. Try again.".into()),
+            None,
+        )
     } else {
         match result {
             Ok(obs) if obs.logged_in => (true, None, Some(obs)),
@@ -1107,7 +1153,11 @@ async fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAut
     let Some(job) = jobs.get_mut(tab).filter(|job| {
         job.state["login"]["loginId"] == id
             && job.state["login"]["status"] != "canceled"
-            && svc.mux.read().get_tab(tab).is_some_and(|t| matches_tab(job, t))
+            && svc
+                .mux
+                .read()
+                .get_tab(tab)
+                .is_some_and(|t| matches_tab(job, t))
     }) else {
         drop(jobs);
         super::notify_provider_login_browser_action_changed(svc, tab);
@@ -1118,7 +1168,9 @@ async fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAut
             obs,
             job.installation_id.as_deref(),
             &job.account,
-            confirmed_billing.as_deref().or(current_confirmed.as_deref()),
+            confirmed_billing
+                .as_deref()
+                .or(current_confirmed.as_deref()),
             false,
             false,
         );

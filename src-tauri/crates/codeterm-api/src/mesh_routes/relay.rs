@@ -26,16 +26,16 @@ mod secure_peer;
 pub(crate) use cloud_producer::{
     cloud_outbox_announce, resolve_cloud_ingress_endpoint, send_via_cloud_ingress,
 };
-pub(crate) use secure_peer::{
-    fetch_owner_remote_browser_action, resolve_secure_input_peer, send_full_peer_request,
-    send_owner_peer_post, send_owner_secure_delivery,
-};
 pub use cloud_producer::{
     CloudIngressConnector, CloudIngressSendError, CLOUD_NOTIFICATION_RELAY_REFUSED,
     CLOUD_OUTBOUND_OPERATION_UNSUPPORTED,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use cloud_producer::{CloudIngressConnectorOverride, CloudOutboxOverride};
+pub(crate) use secure_peer::{
+    fetch_owner_remote_browser_action, resolve_secure_input_peer, send_full_peer_request,
+    send_owner_peer_post, send_owner_secure_delivery,
+};
 
 pub(crate) fn register_extensions(builder: &mut codeterm_service_core::service::ExtensionsBuilder) {
     builder.insert_late::<codeterm_mesh::cloud_ingress::CloudIngressHandle>();

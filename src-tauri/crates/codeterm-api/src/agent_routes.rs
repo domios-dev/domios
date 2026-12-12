@@ -22,14 +22,14 @@ mod role_mutations;
 pub use role_mutations::{
     clear_tab_role, make_orchestrator, make_planner, set_can_spawn, set_tab_role,
 };
+#[cfg(test)]
+mod first_run_guard_tests;
 mod pair_headers;
 mod remote_authority;
 pub(crate) mod spawn_ownership;
 pub(crate) mod spawn_rejection;
 mod spawn_request;
 mod worker_transfer;
-#[cfg(test)]
-mod first_run_guard_tests;
 
 pub(super) use pair_headers::create_orchestration_pair;
 use spawn_ownership::ownership_for_spawning_peer;

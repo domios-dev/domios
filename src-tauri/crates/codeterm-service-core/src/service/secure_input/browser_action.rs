@@ -47,10 +47,7 @@ pub fn validate_official_provider_login_url(
     if trimmed.is_empty() || trimmed.len() > MAX_OFFICIAL_URL_LEN {
         return Err("Sign-in URL must be non-empty and within 4096 bytes".into());
     }
-    if trimmed
-        .chars()
-        .any(|c| c.is_control() || c.is_whitespace())
-    {
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("Sign-in URL must not contain whitespace or control characters".into());
     }
     let parsed = url::Url::parse(trimmed).map_err(|_| "Sign-in URL is malformed".to_owned())?;
@@ -102,9 +99,6 @@ pub fn redact_view_for_requester(view: &SecureInputRequestView) -> SecureInputRe
     let mut redacted = view.clone();
     redacted.browser_action = None;
     redacted.owner_start_methods = None;
-    redacted.reason_detail = redacted
-        .reason_detail
-        .as_deref()
-        .map(scrub_urls_from_text);
+    redacted.reason_detail = redacted.reason_detail.as_deref().map(scrub_urls_from_text);
     redacted
 }

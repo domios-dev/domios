@@ -227,7 +227,10 @@ fn verify_min_runtime_version_accepts_supported_and_rejects_old_or_malformed() {
 fn billing_method_normalization_maps_approved_modes_and_rejects_unknown() {
     use crate::service::provider_accounts::normalize_billing_method;
     assert_eq!(normalize_billing_method("claudeai"), Some("subscription"));
-    assert_eq!(normalize_billing_method("subscription"), Some("subscription"));
+    assert_eq!(
+        normalize_billing_method("subscription"),
+        Some("subscription")
+    );
     assert_eq!(normalize_billing_method("console"), Some("api"));
     assert_eq!(normalize_billing_method("api_key"), Some("api"));
     assert_eq!(normalize_billing_method("sso"), Some("sso"));
@@ -373,7 +376,10 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         &sdk,
     )
     .unwrap_err();
-    assert!(tampered_err.contains("integrity check failed"), "{tampered_err}");
+    assert!(
+        tampered_err.contains("integrity check failed"),
+        "{tampered_err}"
+    );
     std::fs::write(&bundle_path, bundle_bytes).unwrap();
 
     // Version mismatch fails closed.
@@ -396,7 +402,10 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         &sdk,
     )
     .unwrap_err();
-    assert!(forbidden_err.contains("Forbidden optional Claude SDK platform binary"), "{forbidden_err}");
+    assert!(
+        forbidden_err.contains("Forbidden optional Claude SDK platform binary"),
+        "{forbidden_err}"
+    );
     std::fs::remove_dir_all(&forbidden_dir).unwrap();
 
     // Missing vendor directory fails with recovery hint.
@@ -407,7 +416,10 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         &sdk,
     )
     .unwrap_err();
-    assert!(missing_err.contains("update-system claude"), "{missing_err}");
+    assert!(
+        missing_err.contains("update-system claude"),
+        "{missing_err}"
+    );
 }
 
 #[test]
@@ -458,21 +470,26 @@ fn sdk_runtime_executable_header_and_shell_checks_enforce_target_architecture() 
     validate_executable_header(&elf(183), HostPlatform::LinuxArm64, "claude").unwrap();
     assert!(validate_executable_header(&elf(183), HostPlatform::LinuxX64, "claude").is_err());
 
-    validate_executable_header(&macho_thin(0x0100_000c), HostPlatform::MacosArm64, "claude").unwrap();
+    validate_executable_header(&macho_thin(0x0100_000c), HostPlatform::MacosArm64, "claude")
+        .unwrap();
     validate_executable_header(&macho_thin(0x0100_0007), HostPlatform::MacosX64, "claude").unwrap();
-    assert!(
-        validate_executable_header(&macho_thin(0x0100_0007), HostPlatform::MacosArm64, "claude")
-            .is_err()
-    );
+    assert!(validate_executable_header(
+        &macho_thin(0x0100_0007),
+        HostPlatform::MacosArm64,
+        "claude"
+    )
+    .is_err());
 
     let universal = macho_fat(&[0x0100_0007, 0x0100_000c]);
     validate_executable_header(&universal, HostPlatform::MacosArm64, "claude").unwrap();
     validate_executable_header(&universal, HostPlatform::MacosX64, "claude").unwrap();
     assert!(validate_executable_header(&universal, HostPlatform::LinuxX64, "claude").is_err());
-    assert!(
-        validate_executable_header(&macho_fat(&[0x0100_0007]), HostPlatform::MacosArm64, "claude")
-            .is_err()
-    );
+    assert!(validate_executable_header(
+        &macho_fat(&[0x0100_0007]),
+        HostPlatform::MacosArm64,
+        "claude"
+    )
+    .is_err());
 
     // Shebang script passes header check on all targets.
     validate_executable_header(b"#!/usr/bin/env node\n", HostPlatform::LinuxX64, "claude").unwrap();

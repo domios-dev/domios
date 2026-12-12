@@ -58,10 +58,7 @@ fn set_scoped_env(map: &mut BTreeMap<String, Option<String>>, key: &str, value: 
     map.insert(key.to_owned(), value);
 }
 
-fn get_scoped_env<'a>(
-    map: &'a BTreeMap<String, Option<String>>,
-    key: &str,
-) -> Option<&'a str> {
+fn get_scoped_env<'a>(map: &'a BTreeMap<String, Option<String>>, key: &str) -> Option<&'a str> {
     map.iter()
         .find(|(existing, _)| env_key_matches(existing, key))
         .and_then(|(_, val)| val.as_deref())
@@ -257,12 +254,10 @@ pub(super) fn resolve_sdk_rerank(
             return SdkRerankResolution::Unavailable;
         }
     };
-    if let Err(err) =
-        crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
-            &node_binary,
-            "Host runtime",
-        )
-    {
+    if let Err(err) = crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
+        &node_binary,
+        "Host runtime",
+    ) {
         log::warn!("[mem.rerank] {err} — preserving local order");
         return SdkRerankResolution::Unavailable;
     }
@@ -294,12 +289,10 @@ pub(super) fn resolve_sdk_rerank(
             return SdkRerankResolution::Unavailable;
         }
     };
-    if let Err(err) =
-        crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
-            &claude_executable,
-            provider.display_name(),
-        )
-    {
+    if let Err(err) = crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
+        &claude_executable,
+        provider.display_name(),
+    ) {
         log::warn!("[mem.rerank] {err} — preserving local order");
         return SdkRerankResolution::Unavailable;
     }

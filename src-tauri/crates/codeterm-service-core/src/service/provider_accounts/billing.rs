@@ -59,7 +59,10 @@ fn generation_map_key(
     account: &str,
     profile: Option<&str>,
 ) -> String {
-    format!("{provider}::{}", billing_scope_key(installation_id, account, profile))
+    format!(
+        "{provider}::{}",
+        billing_scope_key(installation_id, account, profile)
+    )
 }
 
 /// Returns the current monotonic generation for `(installation, provider, account, profile)`.

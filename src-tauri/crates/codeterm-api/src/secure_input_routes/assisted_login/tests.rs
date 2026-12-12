@@ -196,12 +196,8 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     let peer_b_key = register_signed_peer(&state, "peer-b", "worker-b", AccessLevel::Full);
     let peer_c_key = register_signed_peer(&state, "peer-c", "worker-c", AccessLevel::Full);
     let peer_ro_key = register_signed_peer(&state, "peer-ro", "readonly-b", AccessLevel::ReadOnly);
-    let peer_iso_key = register_signed_peer(
-        &state,
-        "peer-iso",
-        "isolated-b",
-        AccessLevel::AgentIsolated,
-    );
+    let peer_iso_key =
+        register_signed_peer(&state, "peer-iso", "isolated-b", AccessLevel::AgentIsolated);
     let app = test_app(state.clone());
 
     let valid_payload = serde_json::json!({
@@ -226,7 +222,11 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
             Some(valid_payload.clone()),
         )
         .await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "non-full peer {id} must fail");
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "non-full peer {id} must fail"
+        );
     }
 
     // 2. Caller-supplied browserUrl / unknown fields are rejected before touching state.
@@ -259,7 +259,11 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         Some(valid_payload),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "peer B assist failed: {created_body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "peer B assist failed: {created_body}"
+    );
     let created: serde_json::Value = serde_json::from_str(&created_body).unwrap();
     let req_id = created["requestId"].as_str().unwrap().to_owned();
     assert_eq!(created["status"], "pending");
@@ -409,7 +413,8 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
 }
 
 #[tokio::test]
-async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_clicks_and_rejects_stale_scope() {
+async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_clicks_and_rejects_stale_scope(
+) {
     let (mut mux, helper_tab) = MultiplexerState::new();
     let ws = mux.snapshot().workspaces[0].id.clone();
     let claude_tab = mux.create_tab(&ws).unwrap();
@@ -484,7 +489,11 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "unstarted assist create failed: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "unstarted assist create failed: {body}"
+    );
     let created: serde_json::Value = serde_json::from_str(&body).unwrap();
     let req_id = created["requestId"].as_str().unwrap().to_owned();
     assert_eq!(created["awaitingOwnerStart"], true);

@@ -258,7 +258,10 @@ async fn cli_login_verified_completion_clears_link_and_code() {
         ready["state"]["authAuthority"]["accountLabel"],
         "owner@example.test"
     );
-    assert_eq!(ready["state"]["authAuthority"]["billingMode"], "subscription");
+    assert_eq!(
+        ready["state"]["authAuthority"]["billingMode"],
+        "subscription"
+    );
     close(&tab);
 }
 
@@ -663,8 +666,14 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
         subscription_type: Some("pro".into()),
         config_directory: Some("/home/owner/.claude".into()),
     };
-    let authority =
-        classify_auth_authority(&obs, Some("inst-a"), "work", Some("subscription"), false, false);
+    let authority = classify_auth_authority(
+        &obs,
+        Some("inst-a"),
+        "work",
+        Some("subscription"),
+        false,
+        false,
+    );
     assert_eq!(authority["targetInstallationId"], "inst-a");
     assert_eq!(authority["targetAccount"], "work");
     assert_eq!(authority["accountLabel"], "owner@example.test");
@@ -687,7 +696,8 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
         config_directory: None,
     };
     // Authenticated reopen missing confirmation skips login and requests explicit owner confirmation.
-    let unconfirmed_api = classify_auth_authority(&api_obs, Some("inst-a"), "default", None, false, false);
+    let unconfirmed_api =
+        classify_auth_authority(&api_obs, Some("inst-a"), "default", None, false, false);
     assert_eq!(unconfirmed_api["skipLogin"], true);
     assert_eq!(unconfirmed_api["billingConfirmationRequired"], true);
     assert_eq!(unconfirmed_api["entitlement"], "blocked_unverified");
@@ -696,8 +706,14 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
         .is_some_and(|s| s.contains("without repeating sign-in")));
 
     // Confirmed Console/API selection authorizes paid API usage cleanly.
-    let api_auth =
-        classify_auth_authority(&api_obs, Some("inst-a"), "default", Some("api"), false, false);
+    let api_auth = classify_auth_authority(
+        &api_obs,
+        Some("inst-a"),
+        "default",
+        Some("api"),
+        false,
+        false,
+    );
     assert_eq!(api_auth["billingMode"], "api");
     assert_eq!(api_auth["confirmedBillingMethod"], "api");
     assert_eq!(api_auth["billingConfirmationRequired"], false);

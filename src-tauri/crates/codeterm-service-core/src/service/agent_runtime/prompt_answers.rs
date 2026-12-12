@@ -118,7 +118,13 @@ pub fn publish_with_detail(
             && !has_elicitation
             && prompt.multi_select != Some(true)
             && !prompt.options.is_empty())
-        .then(|| (tab_title, prompt.clone(), PromptIdentity::new(kind, &prompt)));
+        .then(|| {
+            (
+                tab_title,
+                prompt.clone(),
+                PromptIdentity::new(kind, &prompt),
+            )
+        });
         let head_detail = queue.front().and_then(|entry| entry.detail.clone());
         (set_visible(tab, queue.front()), head_detail, notify)
     };

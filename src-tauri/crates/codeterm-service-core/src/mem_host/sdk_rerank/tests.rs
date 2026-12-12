@@ -3,7 +3,9 @@ use crate::{
     config::ConfigState,
     multiplexer::state::MultiplexerState,
     service::{
-        provider_accounts::{confirm_billing_selection, current_scope_generation, BillingConfirmationRequest},
+        provider_accounts::{
+            confirm_billing_selection, current_scope_generation, BillingConfirmationRequest,
+        },
         test_fixture::ServiceFixture,
     },
 };
@@ -12,7 +14,14 @@ use crate::{
 fn non_sdk_provider_returns_not_sdk_provider_without_hardcoded_branch() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    for provider in ["auto", "", "anthropic", "openai", "haiku", "unknown-provider"] {
+    for provider in [
+        "auto",
+        "",
+        "anthropic",
+        "openai",
+        "haiku",
+        "unknown-provider",
+    ] {
         assert!(
             matches!(
                 resolve_sdk_rerank(&fixture.service, provider),
@@ -173,18 +182,24 @@ fn sdk_rerank_fails_closed_on_unverified_plugin_or_tampered_vendor_bundle() {
     .expect("confirm billing");
 
     // 1. Unverified trust must fail closed and preserve local order.
-    svc.agent_registry.register_provider(Box::new(
-        JsProvider::new_with_trust(manifest.clone(), vm.clone(), ProviderTrust::Unverified),
-    ));
+    svc.agent_registry
+        .register_provider(Box::new(JsProvider::new_with_trust(
+            manifest.clone(),
+            vm.clone(),
+            ProviderTrust::Unverified,
+        )));
     assert!(matches!(
         resolve_sdk_rerank(svc, "sdk-rerank-fixture"),
         SdkRerankResolution::Unavailable
     ));
 
     // 2. System trust with mismatched vendor SHA-256 must also fail closed.
-    svc.agent_registry.register_provider(Box::new(
-        JsProvider::new_with_trust(manifest, vm, ProviderTrust::System),
-    ));
+    svc.agent_registry
+        .register_provider(Box::new(JsProvider::new_with_trust(
+            manifest,
+            vm,
+            ProviderTrust::System,
+        )));
     assert!(matches!(
         resolve_sdk_rerank(svc, "sdk-rerank-fixture"),
         SdkRerankResolution::Unavailable

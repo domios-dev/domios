@@ -68,7 +68,13 @@ fn guarded_confirmation_isolates_accounts_profiles_and_denies_missing_or_mismatc
     );
     // Conflicting launch profile and foreign installation remain unconfirmed.
     assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", Some("enterprise")),
+        confirmed_billing_method(
+            svc,
+            Some("inst-1"),
+            "claude",
+            "account-a",
+            Some("enterprise")
+        ),
         None
     );
     assert_eq!(
@@ -90,13 +96,24 @@ fn guarded_confirmation_isolates_accounts_profiles_and_denies_missing_or_mismatc
         Some("subscription")
     );
     assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", Some("enterprise")),
+        confirmed_billing_method(
+            svc,
+            Some("inst-1"),
+            "claude",
+            "account-a",
+            Some("enterprise")
+        ),
         None
     );
 
     // Confirming a distinct profile updates only that profile.
-    let gen_ent =
-        current_scope_generation(svc, Some("inst-1"), "claude", "account-a", Some("enterprise"));
+    let gen_ent = current_scope_generation(
+        svc,
+        Some("inst-1"),
+        "claude",
+        "account-a",
+        Some("enterprise"),
+    );
     assert_eq!(
         confirm_billing_selection(
             svc,
@@ -118,8 +135,14 @@ fn guarded_confirmation_isolates_accounts_profiles_and_denies_missing_or_mismatc
         Some("subscription")
     );
     assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", Some("enterprise"))
-            .as_deref(),
+        confirmed_billing_method(
+            svc,
+            Some("inst-1"),
+            "claude",
+            "account-a",
+            Some("enterprise")
+        )
+        .as_deref(),
         Some("api")
     );
 }
@@ -187,7 +210,8 @@ fn confirm_propagates_write_failure_without_advancing_generation() {
     let dir_path = fixture.temp.path().join("unwritable-dir");
     std::fs::create_dir_all(&dir_path).unwrap();
     super::super::test_support::configure(&fixture.service, root, dir_path).expect("configure");
-    let gen0 = current_scope_generation(&fixture.service, Some("inst-1"), "claude", "default", None);
+    let gen0 =
+        current_scope_generation(&fixture.service, Some("inst-1"), "claude", "default", None);
     assert!(confirm_billing_selection(
         &fixture.service,
         BillingConfirmationRequest {

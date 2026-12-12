@@ -219,15 +219,9 @@ pub(super) fn classify_auth_authority(
     let billing_confirmation_required = obs.logged_in && confirmed_billing_method.is_none();
     let entitlement = if billing_confirmation_required {
         "blocked_unverified"
-    } else if billing_mode == "api"
-        && obs.logged_in
-        && confirmed_billing_method == Some("api")
-    {
+    } else if billing_mode == "api" && obs.logged_in && confirmed_billing_method == Some("api") {
         "api_key_authorized"
-    } else if billing_mode == "sso"
-        && obs.logged_in
-        && confirmed_billing_method == Some("sso")
-    {
+    } else if billing_mode == "sso" && obs.logged_in && confirmed_billing_method == Some("sso") {
         "verified"
     } else if billing_mode == "subscription" {
         if subscriber_approved && confirmed_billing_method == Some("subscription") {

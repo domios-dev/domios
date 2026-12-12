@@ -105,7 +105,9 @@ pub fn build_with_claude_sdk(
     }
     match config.provider.as_str() {
         "claude-sdk" | "claude-cli" | "claude" => {
-            log::warn!("[mem.rerank] claude SDK rerank target unavailable, falling back to local order");
+            log::warn!(
+                "[mem.rerank] claude SDK rerank target unavailable, falling back to local order"
+            );
             Box::new(NoopReranker)
         }
         "codex-cli" => build_codex_cli(config).unwrap_or_else(|| {
@@ -359,7 +361,9 @@ impl ClaudeSdkReranker {
     pub fn new(target: ClaudeSdkRerankTarget, model: String) -> Self {
         Self {
             model,
-            runner: Box::new(move |prompt, model| invoke_claude_sdk_one_shot(&target, model, prompt)),
+            runner: Box::new(move |prompt, model| {
+                invoke_claude_sdk_one_shot(&target, model, prompt)
+            }),
         }
     }
 

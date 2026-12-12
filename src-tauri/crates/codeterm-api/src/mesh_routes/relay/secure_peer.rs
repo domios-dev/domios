@@ -121,8 +121,12 @@ pub(crate) async fn send_full_peer_request(
                 "Target machine does not have active Full access".to_owned(),
             ));
         }
-        let (route, peer_id, peer_name, _) =
-            resolve_exact_relay_target_route(&mesh, &cloud_machines, false, target_installation_id)?;
+        let (route, peer_id, peer_name, _) = resolve_exact_relay_target_route(
+            &mesh,
+            &cloud_machines,
+            false,
+            target_installation_id,
+        )?;
         (route, peer_id, peer_name)
     };
     let transport = match route {
@@ -165,9 +169,7 @@ pub(crate) async fn send_full_peer_request(
     };
     ready.send_relay(state, &cmd).await.map_err(|resp| {
         let status = StatusCode::from_u16(resp.status).unwrap_or(StatusCode::BAD_GATEWAY);
-        let message = resp
-            .error
-            .unwrap_or_else(|| error_fallback.to_owned());
+        let message = resp.error.unwrap_or_else(|| error_fallback.to_owned());
         (status, message)
     })
 }
@@ -218,21 +220,22 @@ pub(crate) fn resolve_secure_input_peer(
 ) -> Result<(String, String), (StatusCode, String)> {
     let cloud_machines = state.svc.cloud_machines();
     let mesh = state.mesh.lock();
-    let (_, peer_id, peer_name, _) =
-        resolve_relay_target_route(&mesh, &cloud_machines, false, selector).map_err(
-            |(status, message)| {
-                if status == StatusCode::CONFLICT {
-                    (status, message)
-                } else {
-                    (
-                        StatusCode::FORBIDDEN,
-                        format!(
-                            "Target machine '{selector}' is not an authorized online peer: {message}"
-                        ),
-                    )
-                }
-            },
-        )?;
+    let (_, peer_id, peer_name, _) = resolve_relay_target_route(
+        &mesh,
+        &cloud_machines,
+        false,
+        selector,
+    )
+    .map_err(|(status, message)| {
+        if status == StatusCode::CONFLICT {
+            (status, message)
+        } else {
+            (
+                StatusCode::FORBIDDEN,
+                format!("Target machine '{selector}' is not an authorized online peer: {message}"),
+            )
+        }
+    })?;
     let Some(peer) = mesh.paired_peers.get(&peer_id) else {
         return Err((
             StatusCode::FORBIDDEN,

@@ -194,7 +194,10 @@ pub(super) fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
     (status, err.message().to_owned())
 }
 
-pub(super) fn require_local_owner(state: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+pub(super) fn require_local_owner(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, String)> {
     match authenticated_request(state, headers)? {
         (CallerIdentity::Local, AuthenticatedOrigin::Owner) => Ok(()),
         _ => Err((
@@ -475,15 +478,17 @@ pub(super) async fn resolve_browser_action(
     }
 
     if !is_remote {
-        let Some(local) = codeterm_service_core::service::agent_runtime::login::pending_cli_browser_action(
-            &state.svc,
-            tab_id,
-            provider_id.as_deref(),
-            account.as_deref(),
-            login_id.as_deref(),
-            nonce.as_deref(),
-            *epoch,
-        ) else {
+        let Some(local) =
+            codeterm_service_core::service::agent_runtime::login::pending_cli_browser_action(
+                &state.svc,
+                tab_id,
+                provider_id.as_deref(),
+                account.as_deref(),
+                login_id.as_deref(),
+                nonce.as_deref(),
+                *epoch,
+            )
+        else {
             return Ok(None);
         };
         return validate_verified_browser_action(
@@ -778,22 +783,15 @@ async fn get_request(
 ) -> Result<(HeaderMap, Json<SecureInputRequestView>), (StatusCode, String)> {
     let caller = authenticated_request(&state, &headers)?;
     let now = secure_input::now_ms();
-    if matches!(
-        caller,
-        (CallerIdentity::Local, AuthenticatedOrigin::Owner)
-    ) {
+    if matches!(caller, (CallerIdentity::Local, AuthenticatedOrigin::Owner)) {
         browser_refresh::reconcile_stale_browser_actions(&state, now);
     }
-    let view = state
-        .svc
-        .secure_input()
-        .get(&id, now)
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                format!("Secure input request '{id}' not found"),
-            )
-        })?;
+    let view = state.svc.secure_input().get(&id, now).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("Secure input request '{id}' not found"),
+        )
+    })?;
     match caller {
         (CallerIdentity::Local, AuthenticatedOrigin::Owner) => Ok(no_store_json(view)),
         (CallerIdentity::Tab(caller), _)
