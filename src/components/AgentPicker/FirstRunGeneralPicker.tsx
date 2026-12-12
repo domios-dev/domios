@@ -93,6 +93,7 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
   return (
     <div className="h-full w-full bg-[var(--ct-bg)]" data-testid="first-run-general-picker">
       <AgentProviderPicker
+        presentation="welcome"
         headline="Welcome to Domios"
         subhead="Pick the agent that runs your General tab. You can change it later in Settings."
         providers={eligibleProviders}

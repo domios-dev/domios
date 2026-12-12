@@ -14,8 +14,11 @@ import { listen } from "../../lib/bridge";
 import { PROVIDER_AVAILABILITY_CHANGED, type ProviderAvailabilityChange } from "../../lib/providerAvailability";
 import { Button } from "../shared/Button";
 import { shouldReturnToPicker, type PickerNavigation, type TabRef } from "./pickerNavigation";
+import { useFirstRunAuthentication } from "./useFirstRunAuthentication";
+import { classifyTabTarget } from "../../lib/remoteTabTransport";
 
 interface AgentProviderPickerProps {
+  presentation?: "standard" | "welcome";
   headline: string;
   subhead: string;
   providers: ProviderDescriptor[];
@@ -34,6 +37,7 @@ interface AgentProviderPickerProps {
 }
 
 export function AgentProviderPicker({
+  presentation = "standard",
   headline,
   subhead,
   providers,
@@ -49,6 +53,7 @@ export function AgentProviderPicker({
   navigation,
   home,
 }: AgentProviderPickerProps) {
+  const welcome = presentation === "welcome";
   const headlineId = useId();
   const { observed, state, refresh, silentRefresh } = useProviderAvailability(providers);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -67,17 +72,24 @@ export function AgentProviderPicker({
   const needsInstall = selected ? providerAvailability(selected) === "unavailable" : false;
   const reducedMotion = usePrefersReducedMotion();
   const working = Boolean(busy || installBusy);
+  const authentication = useFirstRunAuthentication(
+    welcome && !working && !providersLoading && state === "ready" && selected
+      && !selected.availability_checking && providerAvailability(selected) === "available"
+      && (!home || classifyTabTarget(home.tabId).kind === "local") ? selected : null,
+  );
   const { matrix, emitWave } = useBusyWaves(working, Boolean(retry));
 
   const silentRef = useRef(silentRefresh);
   silentRef.current = silentRefresh;
+  const authRefreshRef = useRef(authentication.refreshAfter);
+  authRefreshRef.current = authentication.refreshAfter;
   const installerTab = useRef<string | null>(null);
   const route = useRef({ navigation, home });
   route.current = { navigation, home };
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
-    const refresh = () => { if (active) void silentRef.current(); };
+    const refresh = () => { if (active) void authRefreshRef.current(silentRef.current); };
     const returnHome = ({ payload }: { payload: ProviderAvailabilityChange }) => {
       const { navigation: nav, home: target } = route.current;
       if (!active || !nav || !target || !shouldReturnToPicker(payload, installerTab.current, nav.activeTabId())) return;
@@ -111,15 +123,14 @@ export function AgentProviderPicker({
       role="region"
       aria-labelledby={headlineId}
       data-testid="agent-provider-picker"
-      className="brand-dot-stage flex h-full w-full flex-col items-center overflow-auto px-6 pb-4 pt-6"
+      className={`${welcome ? "" : "brand-dot-stage "}flex h-full w-full flex-col items-center overflow-auto px-6 pb-4 pt-6`}
     >
-      {/* The boot cover's dot field carries on here: the mark opens, then each beat sends a ring of dots out; starting the agent turns them up. */}
-      <DotMatrixCanvas ref={matrix} mode="loading" reducedMotion={reducedMotion} intensity={working ? 3.5 : 2.5} restIntensity={5} />
+      {!welcome && <DotMatrixCanvas ref={matrix} mode="loading" reducedMotion={reducedMotion} intensity={working ? 3.5 : 2.5} restIntensity={5} />}
       {/* One centred column: the header, the cards and the confirm share an axis however many providers are shown. */}
       <div className="my-auto flex w-full max-w-[75rem] flex-col items-center gap-7" data-testid="agent-picker-group">
         {installError && <InlineErrorNotice error={installError} operation="installing this provider" blocking />}
         <div className="flex max-w-full flex-col items-center gap-4 text-center">
-          <BrandMark motion="load" size={72} onRelease={emitWave} beatEvery={2} />
+          <BrandMark motion={welcome ? "static" : "load"} size={72} onRelease={welcome ? undefined : emitWave} beatEvery={2} />
           <div className="min-w-0">
             <h1
               id={headlineId}
@@ -150,6 +161,8 @@ export function AgentProviderPicker({
             <ProviderCard
               key={provider.id}
               provider={provider}
+              quiet={welcome}
+              signedIn={welcome && selectedId === provider.id && authentication.signedIn}
               selected={selectedId === provider.id}
               onSelect={() => { if (!busy && !installBusy) setSelectedId(provider.id); }}
             />
@@ -188,7 +201,7 @@ export function AgentProviderPicker({
                 className="ml-3 whitespace-nowrap"
                 tabIndex={needsInstall ? undefined : -1}
                 aria-hidden={!needsInstall}
-                onClick={() => void refresh()}
+                onClick={() => void authentication.refreshAfter(refresh)}
                 disabled={!needsInstall || state === "checking"}
               >
                 {state === "checking" ? "Checking…" : "Re-check"}

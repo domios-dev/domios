@@ -134,7 +134,7 @@ fn render_role_contract_with_mem_at(
     } else if let Some(nickname) = mem.and_then(owner_nickname_from_mem) {
         nickname
     } else {
-        "No identity configured yet. Ask the user who they are during bootstrap.".to_string()
+        "No identity configured yet.".to_string()
     };
 
     let soul_section = if soul.trim().is_empty() {

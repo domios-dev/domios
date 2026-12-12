@@ -147,6 +147,13 @@ card shows the choice. A reply the user types instead closes the question. The
 card is tied to its message, so it is never pinned, and it sends nothing in any
 other view. Act on the reply you receive, not on the card.
 
+For General's first-run area question only, add `variant="first-run"` with exactly
+four localized labels in this order: 3D/animation, development, video/audio,
+other. This presents compact tiles with fixed icons, four across when space
+allows and two across on narrow screens. It preserves the same one-reply and
+typed-answer behavior. Do not supply icon attributes or markup. Follow-up
+questions use ordinary choices without this variant.
+
 ## `ds-agent`
 
 The argument is a tab id or its 8-character prefix, as `domios tab list` and
@@ -464,4 +471,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 29 -->
+<!-- revision: 30 -->

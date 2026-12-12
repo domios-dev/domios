@@ -86,6 +86,35 @@ function fakeChoiceHost() {
   const status = (element: HTMLElement) => element.querySelector('[data-testid="chat-block-status"]')?.textContent;
   const TEXT = 'Deploy to production now?\n<ds-choice options="[&quot;Ship it&quot;,&quot;Hold&quot;,&quot;Ask me later&quot;]" />';
 
+  test("first_run_tiles_keep_the_same_single_reply_authority", async () => {
+    const { host, sent, finish, reply } = fakeChoiceHost();
+    const text = '<ds-choice variant="first-run" options=\'["3D","Development","Media","Other"]\' />';
+    await withRender(text, { choice: host }, "intro", async element => {
+      assert(sent.length === 0, "render sent an answer");
+      assert(element.querySelector('[role="group"][aria-label="Answers"]'), "accessible answer group missing");
+      assert(element.querySelector("details summary"), "disclosure missing");
+      await act(async () => { option(element, "3D").click(); option(element, "Other").click(); });
+      assert(sent.length === 1 && sent[0] === "3D", "tiles sent more than one reply");
+      await act(async () => finish());
+      assert(option(element, "3D").getAttribute("aria-pressed") === "true", "chosen tile unmarked");
+      assert(option(element, "Other").disabled, "other tile still open");
+    });
+    await withRender(text, { choice: host }, "typed", async element => {
+      await act(async () => reply("typed", "Plan my app"));
+      assert(["3D", "Development", "Media", "Other"].every(label => option(element, label).disabled), "typed reply did not close all tiles");
+      await act(async () => option(element, "3D").click());
+      assert(sent.length === 1, "typed reply allowed another send");
+    });
+    await withRender(text, { choice: host }, "intro", async element => {
+      assert(option(element, "3D").getAttribute("aria-pressed") === "true", "remount lost the answer");
+      assert(option(element, "Other").disabled, "remount reopened the card");
+    });
+    await withRender(text, { choice: host }, null, async element => {
+      await act(async () => option(element, "3D").click());
+      assert(sent.length === 1 && option(element, "3D").disabled, "unbound card sent");
+    });
+  });
+
   test("renders_options_under_a_lead_sentence_without_sending", async () => {
     const { host, sent } = fakeChoiceHost();
     await withRender(TEXT, { choice: host }, "m1", async (element) => {

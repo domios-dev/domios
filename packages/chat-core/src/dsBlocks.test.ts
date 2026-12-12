@@ -3,6 +3,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DsBlockScanner, parseDsBlocks, serializeDsBlock, type DsBlock } from "./dsBlocks";
 
+test("first-run choices round-trip only the fixed four-area presentation", () => {
+  const block: DsBlock = { kind: "choice", options: ["3D", "Development", "Video", "Other"], variant: "first-run" };
+  assert.deepEqual(blocks(parseDsBlocks(serializeDsBlock(block))).map(segment => segment.block), [block]);
+  for (const tag of [
+    '<ds-choice variant="first-run" options=\'["A","B"]\' />',
+    '<ds-choice variant="tiles" options=\'["A","B","C","D"]\' />',
+    '<ds-choice variant="first-run" icon="box" options=\'["A","B","C","D"]\' />',
+  ]) assert.equal(blocks(parseDsBlocks(tag)).length, 0);
+});
+
 test("dsBlocks committed object identity survives twenty chunks and reset invalidates authority", () => {
   const scanner = new DsBlockScanner({ id: "one", trusted: true });
   scanner.append('<ds-html><input/><svg><path/></svg></ds-html>');
