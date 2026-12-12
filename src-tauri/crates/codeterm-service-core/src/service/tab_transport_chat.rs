@@ -42,6 +42,21 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
     .to_string()
 }
 
+const CLOSED_CHAT_CONTEXT_UNAVAILABLE: &str =
+    "This recovered chat is read-only. Domios could not verify that the plugin can resume the conversation. Open a new chat to send messages.";
+
+fn closed_chat_context_refusal() -> String {
+    format!("tab_busy_refused: {CLOSED_CHAT_CONTEXT_UNAVAILABLE}")
+}
+
+fn needs_closed_chat_context_proof(tab: &crate::multiplexer::types::Tab) -> bool {
+    tab.restored_from_snapshot
+        && matches!(tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { .. })
+        && tab.restorable_launch.execution_mode.is_none()
+        // Structural restores keep their tab id and carry the structure's record id.
+        && tab.close_restore.as_ref().is_some_and(|restore| restore.record_id.is_none())
+}
+
 /// The plugin refused a call before entering it (an install or the admission bound); the session lives on.
 pub(crate) fn is_admission_busy(reason: &str) -> bool {
     crate::chatbackend::ChatBackendError::is_busy_reason(reason)
@@ -253,15 +268,18 @@ where
     After: Fn(&str, &str, &str, &str, serde_json::Value) -> Result<(), String>,
 {
     use crate::multiplexer::types::TabBacking;
-    guards.serialized(tab_id, || {
-        let (resolved, plugin_id, old_session) = {
+    let Some(resolved) = mux.read().resolve_tab_id(tab_id) else {
+        return Ok(None);
+    };
+    guards.serialized(&resolved, || {
+        let (plugin_id, old_session) = {
             let mux = mux.read();
-            let Some(resolved) = mux.resolve_tab_id(tab_id) else {
-                return Ok(None);
-            };
             let Some(tab) = mux.get_tab(&resolved) else {
                 return Ok(None);
             };
+            if needs_closed_chat_context_proof(tab) {
+                return Err(closed_chat_context_refusal());
+            }
             match (&tab.backing, tab.restored_from_snapshot) {
                 (
                     TabBacking::ChatBackend {
@@ -269,7 +287,7 @@ where
                         session_id,
                     },
                     true,
-                ) => (resolved, plugin_id.clone(), session_id.clone()),
+                ) => (plugin_id.clone(), session_id.clone()),
                 (TabBacking::ChatBackend { session_id, .. }, false) => {
                     return Ok(Some(session_id.clone()));
                 }
@@ -424,7 +442,7 @@ impl TabTransport for ChatBackendTransport<'_> {
         let session_id = self
             .svc
             .chatbackend_reopen_if_restored(&self.tab_id)?
-            .unwrap_or_else(|| self.session_id.clone());
+            .ok_or("tab_busy_refused: chat backend tab no longer owns a session")?;
         self.svc
             .chatbackend_send(&self.plugin_id, &session_id, input)
     }
@@ -499,6 +517,25 @@ impl ChatBackendTransport<'_> {
 }
 
 impl ServiceContext {
+    pub(super) fn mark_closed_chat_context_unavailable(&self, tab_id: &str) -> bool {
+        if super::agent_runtime::requested_for_tab(self, tab_id) {
+            return false;
+        }
+        let mut mux = self.mux.write();
+        let Some(tab) = mux
+            .get_tab_mut(tab_id)
+            .filter(|tab| needs_closed_chat_context_proof(tab))
+        else {
+            return false;
+        };
+        super::boot_stage::apply_boot_stage(
+            tab,
+            codeterm_types::pty::BootStage::SpawnFailed,
+            Some(CLOSED_CHAT_CONTEXT_UNAVAILABLE),
+        );
+        true
+    }
+
     pub(crate) fn bind_in_process_chatbackend_session(
         &self,
         tab_id: &str,

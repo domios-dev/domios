@@ -802,7 +802,7 @@ impl ServiceContext {
     /// Reopen a recently-closed tab (browser-style). `index` picks the ring
     /// entry (newest = 0, default). Re-materializes the tab with its original
     /// backing in a fresh, activated tab; the restore path then resumes a PTY
-    /// agent or lazily reloads a chatBackend transcript.
+    /// agent or restores a chatBackend transcript for viewing.
     pub fn reopen_closed_tab(
         &self,
         workspace_id: &str,
@@ -868,6 +868,17 @@ impl ServiceContext {
 
     fn settle_reopened_transcript(&self, live_tab_id: &str) {
         let lineage = self.mux.read().reopened_transcript_owner(live_tab_id);
+        if lineage.as_ref().map_or(true, |owner| {
+            owner
+                .as_ref()
+                .is_some_and(|owner| owner.tab_id != live_tab_id)
+        }) && self.mark_closed_chat_context_unavailable(live_tab_id)
+        {
+            let _ = session_persist::persist_session_after_mutation(
+                self,
+                SessionPersistUrgency::Debounced,
+            );
+        }
         match lineage.and_then(|closed| {
             if let Some(closed) = closed {
                 self.restore_transcript_owner(&closed, live_tab_id)?;

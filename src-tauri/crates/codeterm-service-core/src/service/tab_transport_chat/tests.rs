@@ -29,7 +29,7 @@ impl crate::chatbackend::ChatBackendProvider for InstructionRecordingBackend {
     }
 
     fn send_message(&self, _: &str, _: &str) -> Result<(), crate::chatbackend::ChatBackendError> {
-        Ok(())
+        panic!("this fixture must not send a model turn");
     }
 
     fn poll(
@@ -239,6 +239,156 @@ fn restored_missing_plugin_keeps_identity_and_session_without_cleanup() {
     assert_eq!(after.parent_tab_id, before.parent_tab_id);
     assert_eq!(after.team_id, before.team_id);
     assert!(after.restored_from_snapshot);
+}
+
+#[test]
+fn closed_chat_lineage_blocks_a_reopen_before_workspace_settlement() {
+    use crate::multiplexer::commands::MuxState;
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::multiplexer::types::TabBacking;
+    use codeterm_util::lock_hold::TimedRwLock;
+
+    let (mut mux, _) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let original = mux.create_tab(&workspace).unwrap();
+    mux.get_tab_mut(&original).unwrap().backing = TabBacking::ChatBackend {
+        plugin_id: "fixture-backend".into(),
+        session_id: "opaque-original".into(),
+    };
+    mux.close_tab(&original).unwrap();
+    let recovered = mux
+        .reopen_closed_tab_with_lineage(&workspace, None)
+        .unwrap();
+    mux.register_alias("recover-fixture", &recovered.live_tab_id);
+    let mux: MuxState = Arc::new(TimedRwLock::new("closed-chat", mux));
+    let result = super::chatbackend_reopen_transition(
+        &mux,
+        &super::TabReopenGuards::default(),
+        "recover-fixture",
+        |_, _, _| panic!("unsettled closed lineage must never open a backend"),
+        |_, _| panic!("unsettled closed lineage has no backend to close"),
+        |_, _, _, _, _| panic!("unsettled closed lineage must never commit a binding"),
+    );
+    assert_eq!(result, Err(super::closed_chat_context_refusal()));
+}
+
+#[test]
+fn closed_chat_is_viewable_but_refuses_delivery_even_with_a_competing_binding() {
+    use crate::agent::chat_types::ChatMsg;
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::multiplexer::types::TabBacking;
+    use crate::service::messenger::{AgentInput, HumanInput};
+    use crate::service::tab_chat::{chatbackend_history::ChatBackendHistory, tab_chat_snapshot};
+    use crate::service::test_fixture::ServiceFixture;
+
+    let (mut mux, competitor) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let original = mux.create_tab(&workspace).unwrap();
+    let plugin = "fixture-backend";
+    let session = format!("closed-chat-{}", uuid::Uuid::new_v4());
+    let backing = TabBacking::ChatBackend {
+        plugin_id: plugin.into(),
+        session_id: session.clone(),
+    };
+    let tab = mux.get_tab_mut(&original).unwrap();
+    tab.agent_type = Some(plugin.into());
+    tab.agent_session_id = Some(session.clone());
+    tab.backing = backing.clone();
+    tab.session_binding_nonce = Some("old-nonce".into());
+    tab.reported_session_binding_nonce = Some("old-nonce".into());
+    mux.close_tab(&original).unwrap();
+
+    let fixture = ServiceFixture::new(mux);
+    let service = &fixture.service;
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(InstructionRecordingBackend {
+        session_config: true,
+        open_contexts: opens.clone(),
+    });
+    service
+        .chatbackend_registry
+        .register(plugin, provider.clone());
+    assert!(ChatBackendHistory::open(plugin, &session).upsert(&[
+        ChatMsg {
+            id: "opaque-1".into(),
+            kind: "user".into(),
+            content: "q-f76a".into(),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "opaque-2".into(),
+            seq: 1,
+            kind: "assistant".into(),
+            content: "r-c426".into(),
+            ..Default::default()
+        },
+    ]));
+
+    let recovered = service.reopen_closed_tab(&workspace, None).unwrap();
+    assert_ne!(recovered, original);
+    {
+        let mux = service.mux.read();
+        let tab = mux.get_tab(&recovered).unwrap();
+        assert!(mux.get_tab(&original).is_none());
+        assert_eq!(tab.backing, backing);
+        assert_eq!(tab.agent_session_id.as_deref(), Some(session.as_str()));
+        assert!(tab.session_binding_nonce.is_none());
+        assert!(tab.reported_session_binding_nonce.is_none());
+        assert_eq!(
+            tab.boot_failure_reason.as_deref(),
+            Some(super::CLOSED_CHAT_CONTEXT_UNAVAILABLE)
+        );
+    }
+    let (rows, count) = tab_chat_snapshot(service, &recovered, 0).unwrap();
+    assert_eq!(count, 2);
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>(),
+        ["q-f76a", "r-c426"]
+    );
+
+    {
+        let mut mux = service.mux.write();
+        mux.forget_reopened_transcript_owner(&recovered).unwrap();
+        let tab = mux.get_tab_mut(&recovered).unwrap();
+        tab.boot_stage = None;
+        tab.boot_failure_reason = None;
+        let other = mux.get_tab_mut(&competitor).unwrap();
+        other.backing = backing;
+        other.session_binding_nonce = Some("other-nonce".into());
+    }
+    let guards = service.ext::<Arc<super::TabReopenGuards>>();
+    let bound = Arc::new(super::liveness::BoundSession::new(
+        competitor,
+        provider,
+        "other-nonce".into(),
+    ));
+    guards
+        .sessions
+        .lock()
+        .insert((plugin.into(), session.clone()), bound.clone());
+
+    let input = AgentInput::Human(HumanInput::composer("b-817e"));
+    assert_eq!(
+        service.chatbackend_tab_send(&recovered, &input),
+        Err(super::closed_chat_context_refusal())
+    );
+    let stale = super::ChatBackendTransport {
+        svc: service,
+        tab_id: original,
+        plugin_id: plugin.into(),
+        session_id: session.clone(),
+    };
+    assert_eq!(
+        super::TabTransport::send(&stale, &input, true),
+        Err("tab_busy_refused: chat backend tab no longer owns a session".into())
+    );
+    assert!(opens.lock().is_empty());
+    assert!(Arc::ptr_eq(
+        &bound,
+        &service.chatbackend_bound_session(plugin, &session).unwrap()
+    ));
 }
 
 #[test]
