@@ -212,3 +212,122 @@ it("prefers structured command actions and avoids duplicate summaries in the liv
   expect(tail.textContent).toContain("10s");
   expect(tail.textContent).not.toContain("WindowsApps");
 });
+
+it("keeps the same retained command row across running -> failed, avoids duplicate Running, and opens on the error tail", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(6_000);
+  const mixedOutput = `${Array.from({ length: 125 }, (_, index) => `LINE-${String(index + 1).padStart(3, "0")} Сборка проверка 🌍 👩🏽‍💻 ${"diagnostic ".repeat(8).trim()}`).join("\n")}\nFATAL-SOL-MIXED: ошибка завершения 🚨`;
+  const runningMessage: NormalizedChatMessage = {
+    ...operation("running"),
+    id: "retained-fail-mixed",
+    toolId: "retained-fail-mixed",
+    toolSummary: "fixture-command --redacted",
+    toolDetail: "fixture-command --redacted",
+    toolInput: { command: "fixture-command --redacted" },
+    toolBackgroundTaskId: "term-ret-mixed",
+    toolResult: "working one\nworking two",
+  };
+  const running = await renderOperation(runningMessage);
+  const row = running.querySelector<HTMLElement>('[data-chat-window-row="retained-fail-mixed"]');
+  const card = running.querySelector('[data-testid="chat-tool-call"]');
+  const expand = running.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]');
+  expect(expand).not.toBeNull();
+  await act(async () => expand?.click());
+  expect(expand?.getAttribute("aria-expanded")).toBe("true");
+  expect(running.querySelector('[role="timer"]')?.textContent).toBe("Running · 5s");
+  expect(running.querySelector('[data-testid="toolcard-spinner"]')).toBeNull();
+  expect(running.querySelector('[data-testid="toolcard-background"]')).not.toBeNull();
+  expect(running.querySelector('[data-testid="toolcard-result"]')?.textContent).toContain("working two");
+  expect(running.querySelector('[data-testid="tool-output-earlier-toggle"]')).toBeNull();
+
+  const failedMessage: NormalizedChatMessage = {
+    ...runningMessage,
+    toolStatus: "failed",
+    toolError: true,
+    toolExitCode: 23,
+    toolCompletedAtMs: 6_000,
+    toolResult: mixedOutput,
+  };
+  const failed = await renderOperation(failedMessage);
+  expect(failed.querySelector('[data-chat-window-row="retained-fail-mixed"]')).toBe(row);
+  expect(failed.querySelector('[data-testid="chat-tool-call"]')).toBe(card);
+  expect(failed.querySelector('button[aria-expanded="true"]')).toBe(expand);
+  expect(failed.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toBe("failed · exit 23");
+  expect(failed.querySelector('[role="timer"]')).toBeNull();
+  expect(failed.querySelector('[data-testid="toolcard-spinner"]')).toBeNull();
+  expect(failed.querySelector('[data-testid="toolcard-background"]')).toBeNull();
+
+  const tailPre = failed.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
+  const earlierToggle = failed.querySelector<HTMLButtonElement>('[data-testid="tool-output-earlier-toggle"]');
+  expect(tailPre?.getAttribute("data-output-view")).toBe("tail");
+  expect(tailPre?.textContent).toContain("FATAL-SOL-MIXED: ошибка завершения 🚨");
+  expect(tailPre?.textContent).not.toContain("LINE-001");
+  expect(earlierToggle?.getAttribute("aria-expanded")).toBe("false");
+
+  await act(async () => earlierToggle?.click());
+  expect(failed.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre')?.getAttribute("data-output-view")).toBe("full");
+  expect(failed.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre')?.textContent).toBe(mixedOutput);
+
+  await act(async () => expand?.click());
+  expect(expand?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => expand?.click());
+  expect(expand?.getAttribute("aria-expanded")).toBe("true");
+  const reopenedPre = failed.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
+  expect(reopenedPre?.getAttribute("data-output-view")).toBe("tail");
+  expect(reopenedPre?.textContent).toContain("FATAL-SOL-MIXED: ошибка завершения 🚨");
+  expect(failed.querySelector('[data-testid="tool-output-earlier-toggle"]')?.getAttribute("aria-expanded")).toBe("false");
+  clock.mockRestore();
+});
+
+it("surfaces a retained long ASCII failure tail and keeps retained successful commands unchanged", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(6_000);
+  const asciiOutput = `HEAD-${"ASCII_DIAGNOSTIC_".repeat(700)}FATAL-SOL-ASCII`;
+  const runningAscii: NormalizedChatMessage = {
+    ...operation("running"),
+    id: "retained-fail-ascii",
+    toolId: "retained-fail-ascii",
+    toolSummary: "fixture-command --ascii",
+    toolDetail: "fixture-command --ascii",
+    toolInput: { command: "fixture-command --ascii" },
+  };
+  await renderOperation(runningAscii);
+  const failedAscii = await renderOperation({
+    ...runningAscii,
+    toolStatus: "failed",
+    toolError: true,
+    toolExitCode: 91,
+    toolResult: asciiOutput,
+  });
+  const expandAscii = failedAscii.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]');
+  await act(async () => expandAscii?.click());
+  const asciiPre = failedAscii.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
+  const asciiToggle = failedAscii.querySelector<HTMLButtonElement>('[data-testid="tool-output-earlier-toggle"]');
+  expect(asciiPre?.getAttribute("data-output-view")).toBe("tail");
+  expect(asciiPre?.textContent).toContain("FATAL-SOL-ASCII");
+  expect(asciiPre?.textContent).not.toContain("HEAD-");
+  expect(asciiToggle).not.toBeNull();
+  await act(async () => asciiToggle?.click());
+  expect(failedAscii.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre')?.textContent).toBe(asciiOutput);
+
+  await act(async () => root?.unmount());
+  root = createRoot(host!);
+  const runningOk: NormalizedChatMessage = {
+    ...operation("running"),
+    id: "retained-ok-long",
+    toolId: "retained-ok-long",
+    toolBackgroundTaskId: "term-ret-ok",
+  };
+  await renderOperation(runningOk);
+  const completedOk = await renderOperation({
+    ...runningOk,
+    toolStatus: "completed",
+    toolExitCode: 0,
+    toolCompletedAtMs: 6_000,
+    toolResult: asciiOutput,
+  });
+  const expandOk = completedOk.querySelector<HTMLButtonElement>('button[aria-label="Show full command"]');
+  await act(async () => expandOk?.click());
+  expect(completedOk.querySelector('[data-testid="tool-output-earlier-toggle"]')).toBeNull();
+  expect(completedOk.querySelector('[data-testid="toolcard-background"]')).toBeNull();
+  expect(completedOk.querySelector('[data-testid="toolcard-result"] pre')?.textContent).toBe(asciiOutput);
+  clock.mockRestore();
+});
