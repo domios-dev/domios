@@ -130,7 +130,7 @@ async fn prompt_suggestion_routes_get_dismiss_and_auth() {
             .unwrap();
         assert_eq!(
             hdr,
-            "req=1;owner=1;global=1;native=1;sdk_opt=none;resumed=none;reused=none;q_sends=0;mismatch=0;sdk_stage=none;sdk=pending;host=pending"
+            "req=1;owner=1;global=1;native=1;sdk_opt=none;resumed=none;reused=none;reuse_reject=none;init_ack=none;q_sends=0;mismatch=0;pre_sugg=0;idle_state=0;idle_other=0;idle_kind=none;sdk_stage=none;sdk=pending;host=pending"
         );
     }
 

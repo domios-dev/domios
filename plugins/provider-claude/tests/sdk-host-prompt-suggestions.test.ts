@@ -32,9 +32,13 @@ interface FakeQueryHandle {
 
 function createInteractiveQueryHarness({
   sid,
+  initModel = "claude-haiku-4-5-20251001",
+  initPermissionMode = "default",
   onTurn,
 }: {
   sid: string;
+  initModel?: string;
+  initPermissionMode?: string;
   onTurn: (turnIndex: number, userMsg: any, ctx: { emit: (m: any) => void; options: any; queryIndex: number }) => Promise<void>;
 }) {
   const queries: FakeQueryHandle[] = [];
@@ -69,7 +73,15 @@ function createInteractiveQueryHarness({
             for await (const userMsg of prompt) {
               handle.receivedUsers.push(userMsg);
               turnIdx += 1;
-              if (turnIdx === 1) emitOut({ type: "system", subtype: "init", session_id: sid });
+              if (turnIdx === 1) {
+                emitOut({
+                  type: "system",
+                  subtype: "init",
+                  session_id: sid,
+                  model: initModel,
+                  permissionMode: initPermissionMode,
+                });
+              }
               emitOut({
                 type: "user",
                 isReplay: true,
@@ -99,6 +111,7 @@ function createInteractiveQueryHarness({
             });
           }
         })();
+        gen.initializationResult = async () => ({ commands: [] });
         gen.close = async () => { handle.closed = true; endStream(); handle.onClose.resolve(); };
         gen.interrupt = async () => { handle.interrupted += 1; };
         gen.setModel = async () => {};
@@ -142,7 +155,7 @@ try {
       emit: (msg: any) => {
         evs.push(msg);
         if (msg.method === "permission/request") {
-          mgr.resolveControlResponse(msg.id, { behavior: "allow", updatedInput: msg.params.input }, null);
+          mgr.handleClientResponse(msg.id, { decision: "allow_once" }, null);
         }
         if (msg.method === "prompt/suggestion") waitHint.resolve();
         if (msg.method === "prompt/suggestionDiagnostic" && msg.params?.outcome === "timeout") waitTimeoutDiag.resolve();
@@ -153,10 +166,12 @@ try {
     await mgr.handle("initialize", { cwd: tmpDir });
     await mgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
 
-    // Turn 1 (fresh query, no hint emitted -> times out; idle canUseTool denies).
+    // Turn 1 (fresh query with alias "haiku", CLI system/init resolves "claude-haiku-4-5-20251001";
+    // post-result session_state_changed frame arrives, no prompt_suggestion -> times out; idle canUseTool denies).
     const t1 = await mgr.handle("turn/start", {
       prompt: "first message",
       sendId: "s-1",
+      model: "haiku",
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
       hostSuggestionDiagnostics: true,
@@ -165,6 +180,7 @@ try {
     assert.equal(harness.queries[0].receivedUsers.length, 1);
     const idleDeny = await harness.queries[0].options.canUseTool("Bash", { command: "idle" }, {});
     assert.equal(idleDeny.behavior, "deny");
+    harness.queries[0].pushIdle({ type: "system", subtype: "session_state_changed", state: "idle", session_id: sid });
     await waitTimeoutDiag.promise;
 
     // Late frame arriving after timeout is dropped and recorded as rejected_late / idle_late.
@@ -172,10 +188,16 @@ try {
     await waitDiagLate.promise;
     assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
 
-    // Turn 2 (compatible interactive turn -> reuses SAME sdk.query(), sendCount=2, fresh tool handler turnId).
+    // No-op control calls (original alias OR CLI-resolved model ID) must NOT close the reusable query.
+    await mgr.handle("session/setSettings", { model: "haiku" });
+    await mgr.handle("session/setModel", { model: "claude-haiku-4-5-20251001" });
+    assert.equal(harness.queries[0].closed, false);
+
+    // Turn 2 (resolved concrete model after system/init mutation -> reuses SAME sdk.query(), sendCount=2).
     const t2 = await mgr.handle("turn/start", {
       prompt: "second message",
       sendId: "s-2",
+      model: "claude-haiku-4-5-20251001",
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
       hostSuggestionDiagnostics: true,
@@ -187,7 +209,8 @@ try {
     const permTurnIds = evs.filter((e) => e.method === "permission/request").map((e) => e.params.turnId);
     assert.deepEqual(permTurnIds, [t1.turnId, t2.turnId]);
 
-    // Foreign frame increments mismatchCount without emitting; own frame emits once; duplicate is ignored.
+    // Unrecognized idle frame + foreign prompt_suggestion increment counters; own frame emits once; duplicate ignored.
+    harness.queries[0].pushIdle({ type: "unrecognized_probe_frame", session_id: sid });
     harness.queries[0].pushIdle({ type: "prompt_suggestion", session_id: "99999999-9999-4999-8999-999999999999", suggestion: "Foreign" });
     harness.queries[0].pushIdle({ type: "prompt_suggestion", session_id: sid, suggestion: "Run focused suite" });
     harness.queries[0].pushIdle({ type: "prompt_suggestion", session_id: sid, suggestion: "Duplicate dropped" });
@@ -198,14 +221,14 @@ try {
 
     const queryDiags = evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_query").map((e) => e.params);
     assert.deepEqual(queryDiags, [
-      { stage: "sdk_query", requested: true, optionPassed: true, resumedHistory: false, queryReused: false, querySends: 1 },
-      { stage: "sdk_query", requested: true, optionPassed: true, resumedHistory: true, queryReused: true, querySends: 2 },
+      { stage: "sdk_query", requested: true, optionPassed: true, resumedHistory: false, queryReused: false, reuseReject: "no_query", querySends: 1, initAck: "pending" },
+      { stage: "sdk_query", requested: true, optionPassed: true, resumedHistory: true, queryReused: true, reuseReject: "none", querySends: 2, initAck: "ok" },
     ]);
     const tailDiags = evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_tail").map((e) => e.params);
     assert.deepEqual(tailDiags.slice(0, 3), [
-      { stage: "sdk_tail", outcome: "timeout", mismatchCount: 0, stageAtEnd: "post_result_tail" },
-      { stage: "sdk_tail", outcome: "rejected_late", mismatchCount: 0, stageAtEnd: "idle_late" },
-      { stage: "sdk_tail", outcome: "received", mismatchCount: 1, stageAtEnd: "post_result_tail" },
+      { stage: "sdk_tail", outcome: "timeout", mismatchCount: 0, stageAtEnd: "post_result_tail", idleSysState: 1, idleOther: 0, lastIdleKind: "sys_state", preResultSuggestions: 0, initAck: "ok" },
+      { stage: "sdk_tail", outcome: "rejected_late", mismatchCount: 0, stageAtEnd: "idle_late", idleSysState: 1, idleOther: 0, lastIdleKind: "sys_state", preResultSuggestions: 0, initAck: "ok" },
+      { stage: "sdk_tail", outcome: "received", mismatchCount: 1, stageAtEnd: "post_result_tail", idleSysState: 0, idleOther: 1, lastIdleKind: "other", preResultSuggestions: 0, initAck: "ok" },
     ]);
 
     // 2. Settings change closes idle reusable query; next turn creates fresh sdk.query() with new model.
@@ -218,9 +241,25 @@ try {
       sendId: "s-3",
       promptSuggestions: true,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      hostSuggestionDiagnostics: true,
     });
     assert.equal(harness.queries.length, 2);
     assert.equal(harness.queries[1].options.model, "sonnet");
+
+    // Inline model change on turn/start rejects reuse with exact reuseReject="model" and spawns fresh query.
+    await mgr.handle("turn/start", {
+      prompt: "inline model switch",
+      sendId: "s-3b",
+      model: "opus",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      hostSuggestionDiagnostics: true,
+    });
+    await harness.queries[1].onClose.promise;
+    assert.equal(harness.queries.length, 3);
+    assert.equal(harness.queries[2].options.model, "opus");
+    const lastQueryDiag = evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_query").pop();
+    assert.equal(lastQueryDiag.params.reuseReject, "model");
 
     // 3. Disabling promptSuggestions closes reusable query and starts fresh query without options.promptSuggestions.
     await mgr.handle("turn/start", {
@@ -229,10 +268,49 @@ try {
       promptSuggestions: false,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[1].onClose.promise;
-    assert.equal(harness.queries.length, 3);
-    assert.equal(harness.queries[2].options.promptSuggestions, undefined);
+    await harness.queries[2].onClose.promise;
+    assert.equal(harness.queries.length, 4);
+    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
     await mgr.close();
+  }
+
+  // 3b. Pre-result prompt_suggestion is never emitted pre-result and is counted in DEV diagnostics.
+  {
+    const evs: any[] = [];
+    const waitPreDiag = defer();
+    const harness = createInteractiveQueryHarness({
+      sid,
+      onTurn: async (turnIdx, _user, { emit }) => {
+        emit({ id: `pre-${turnIdx}`, text: "ok", session_id: sid });
+        emit({ type: "prompt_suggestion", session_id: sid, suggestion: "Too early" });
+        emit({ type: "result", subtype: "success", is_error: false, session_id: sid });
+      },
+    });
+    const preMgr = new ClaudeSdkSessionManager({
+      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+      nodeVersion: "v22.14.0",
+      suggestionTailTimeoutMs: 25,
+      emit: (msg: any) => {
+        evs.push(msg);
+        if (msg.method === "prompt/suggestionDiagnostic" && msg.params?.stage === "sdk_tail") waitPreDiag.resolve();
+      },
+      sdkLoader: harness.sdkLoader,
+    });
+    await preMgr.handle("initialize", { cwd: tmpDir });
+    await preMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
+    await preMgr.handle("turn/start", {
+      prompt: "pre-result test",
+      sendId: "s-pre",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      hostSuggestionDiagnostics: true,
+    });
+    await waitPreDiag.promise;
+    assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
+    const tail = evs.find((e) => e.method === "prompt/suggestionDiagnostic" && e.params?.stage === "sdk_tail");
+    assert.equal(tail.params.preResultSuggestions, 1);
+    assert.equal(tail.params.outcome, "timeout");
+    await preMgr.close();
   }
 
   // 4. Idle TTL expiry closes idle reusable query cleanly with zero retained handles.

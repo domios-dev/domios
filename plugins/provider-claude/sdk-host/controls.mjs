@@ -473,18 +473,22 @@ export function buildQueryCompatibilityFingerprint({
   const sortedEnv = Object.entries(scopedEnv || {})
     .filter(([, v]) => v !== undefined)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const key = JSON.stringify({
+  return {
+    sessionRef: session,
+    sessionId: session?.sessionId || "",
     cwd: session?.cwd || "",
     model: session?.model || "",
     effort: session?.effort || "",
     permissionMode: session?.permissionMode || "default",
     allowDangerouslySkipPermissions: Boolean(session?.allowDangerouslySkipPermissions),
     systemPrompt: session?.systemPrompt || "",
-    disallowedTools: Array.isArray(session?.disallowedTools) ? session.disallowedTools : [],
-    allowedTools: Array.isArray(session?.allowedTools) ? session.allowedTools : [],
+    toolsKey: JSON.stringify({
+      disallowedTools: Array.isArray(session?.disallowedTools) ? session.disallowedTools : [],
+      allowedTools: Array.isArray(session?.allowedTools) ? session.allowedTools : [],
+    }),
     promptSuggestionsEnabled: Boolean(promptSuggestionsEnabled),
     executablePath: executablePath || "",
-    auth: {
+    authKey: JSON.stringify({
       billingMode: auth?.billingMode || "",
       entitlement: auth?.entitlement || "",
       cliAuth: auth?.cliAuth || "",
@@ -493,17 +497,86 @@ export function buildQueryCompatibilityFingerprint({
       targetInstallationId: auth?.targetInstallationId || "",
       targetAccountId: auth?.targetAccountId || "",
       confirmedBillingMethod: auth?.confirmedBillingMethod ?? null,
-    },
-    launchScope: {
+    }),
+    launchScopeKey: JSON.stringify({
       subscriptionScope: launchScope?.subscriptionScope || "",
       configDir: launchScope?.configDir || "",
       selectedBillingMethod: launchScope?.selectedBillingMethod ?? null,
       isolatedAccount: Boolean(launchScope?.isolatedAccount),
       allowInheritedApiKey: Boolean(launchScope?.allowInheritedApiKey),
-    },
-    env: sortedEnv,
-  });
-  return { sessionRef: session, sessionId: session?.sessionId || "", key };
+    }),
+    envKey: JSON.stringify(sortedEnv),
+  };
+}
+
+export function matchesReusableModel(liveModel, observedModel, candidateModel) {
+  const next = candidateModel || "";
+  if (next === (liveModel || "")) return true;
+  if (observedModel && next === observedModel) return true;
+  return false;
+}
+
+export function matchesReusablePermissionMode(
+  liveMode,
+  liveAllowBypass,
+  observedMode,
+  candidateMode,
+  candidateAllowBypass,
+) {
+  if (Boolean(candidateAllowBypass) !== Boolean(liveAllowBypass)) return false;
+  const next = candidateMode || "default";
+  if (next === (liveMode || "default")) return true;
+  if (observedMode && next === observedMode) return true;
+  return false;
+}
+
+export function compareQueryFingerprints(liveFp, nextFp, observed = null) {
+  if (!liveFp || !nextFp) return { ok: false, reason: "no_query" };
+  if (liveFp.sessionRef !== nextFp.sessionRef) return { ok: false, reason: "session_ref" };
+  if (liveFp.sessionId !== nextFp.sessionId) return { ok: false, reason: "session_id" };
+  if (liveFp.cwd !== nextFp.cwd) return { ok: false, reason: "cwd" };
+  if (!matchesReusableModel(liveFp.model, observed?.model, nextFp.model)) {
+    return { ok: false, reason: "model" };
+  }
+  if (liveFp.effort !== nextFp.effort) return { ok: false, reason: "effort" };
+  if (
+    !matchesReusablePermissionMode(
+      liveFp.permissionMode,
+      liveFp.allowDangerouslySkipPermissions,
+      observed?.permissionMode,
+      nextFp.permissionMode,
+      nextFp.allowDangerouslySkipPermissions,
+    )
+  ) {
+    return { ok: false, reason: "mode" };
+  }
+  if (liveFp.systemPrompt !== nextFp.systemPrompt) return { ok: false, reason: "system_prompt" };
+  if (liveFp.toolsKey !== nextFp.toolsKey) return { ok: false, reason: "tools" };
+  if (liveFp.promptSuggestionsEnabled !== nextFp.promptSuggestionsEnabled) {
+    return { ok: false, reason: "prompt_suggestions" };
+  }
+  if (liveFp.executablePath !== nextFp.executablePath) return { ok: false, reason: "executable" };
+  if (liveFp.authKey !== nextFp.authKey) return { ok: false, reason: "auth" };
+  if (liveFp.launchScopeKey !== nextFp.launchScopeKey) return { ok: false, reason: "scope" };
+  if (liveFp.envKey !== nextFp.envKey) return { ok: false, reason: "env" };
+  return { ok: true, reason: "none" };
+}
+
+export function isQuerySettingChange(session, reusable, { nextModel, nextEffort, nextSdkMode }) {
+  if (!session) return true;
+  const nextAllowBypass = nextSdkMode === "bypassPermissions";
+  if (reusable && typeof reusable.matchesSettings === "function") {
+    return !reusable.matchesSettings({
+      model: nextModel,
+      effort: nextEffort,
+      permissionMode: nextSdkMode,
+      allowDangerouslySkipPermissions: nextAllowBypass,
+    });
+  }
+  return nextModel !== session.model
+    || nextEffort !== session.effort
+    || nextSdkMode !== session.permissionMode
+    || nextAllowBypass !== Boolean(session.allowDangerouslySkipPermissions);
 }
 
 export function buildTurnQueryOptions({
