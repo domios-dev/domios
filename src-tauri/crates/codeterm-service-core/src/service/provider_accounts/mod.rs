@@ -7,9 +7,11 @@ pub mod policy;
 mod removal;
 pub(crate) use billing::{
     advance_scope_generation, clear_confirmed_billing_method, confirm_billing_selection,
-    confirmed_billing_method, current_scope_generation, normalize_billing_method,
-    selected_billing_method, BillingConfirmationRequest,
+    confirmed_billing_method, current_scope_generation, selected_billing_method,
+    BillingConfirmationRequest,
 };
+#[cfg(test)]
+pub(crate) use billing::normalize_billing_method;
 pub(crate) use closing::{closed as tab_closed, prepare as prepare_tab_close};
 mod credentials;
 mod receipt;
