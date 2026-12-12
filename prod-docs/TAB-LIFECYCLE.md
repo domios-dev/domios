@@ -13,9 +13,9 @@ domios tab new --purpose qa --timeout 30s --cmd "sleep 600"
 domios tab timeout --tab <ID> --timeout 20m  # measured from command start; none disables
 ```
 
-Each shell command-start mark starts a fresh deadline; command-finish marks cancel it. Idle shells never expire by this clock. Updating the bound applies to the current command from its original start and to future commands; `none` disables both. Expiry stops the owned process tree by restarting the shell, keeps the tab identity, title, purpose and cwd, and sends one owner `timed out` status with command, command elapsed and deadline. Existing owner/Team cleanup still removes orphan utility shells. `tab restart` retains the bound; `--timeout` overrides it. Daemon restart retains the bound, clears lost running-command evidence and reports it to the owner. `tab inspect`: `utility_deadline` includes `duration_ms` and nullable `started_ms`, `deadline_ms` (epoch ms); idle bounds have no deadline.
+Each shell command-start mark starts a fresh deadline; command-finish marks cancel it. Idle shells never expire by this clock. Updating the bound applies to the current command from its original start and to future commands; `none` disables both. Expiry stops the owned process tree by restarting the shell, keeps the tab identity, title, purpose and cwd, and sends one owner `timed out` status with command, command elapsed and deadline. Existing owner/Team cleanup still removes orphan utility shells. `tab restart` retains the bound; `--timeout` overrides it. Daemon restart retains the bound, clears lost running-command evidence and reports it to the owner. Passing `--resume-lost-command` with `domios tab new --cmd ...` opts that exact confirmed-running command into one-shot re-issue on daemon restore through fresh-shell bootstrap, preserving the timeout bound and recording the attempt outcome in the lost-command report; non-opt-in, uncertain, and completed commands never replay. `tab inspect`: `utility_deadline` includes `duration_ms` and nullable `started_ms`, `deadline_ms` (epoch ms); idle bounds have no deadline.
 
-REST: `POST /api/tabs` and `POST /api/tabs/{id}/restart` accept optional `timeout`; `POST /api/tabs/{id}/timeout` takes `{timeout}`.
+REST: `POST /api/tabs` and `POST /api/tabs/{id}/restart` accept optional `timeout`; `POST /api/tabs` also accepts optional `resume_lost_command` (requires `cmd` and PTY shell backing); `POST /api/tabs/{id}/timeout` takes `{timeout}`.
 
 `tab new --cmd` and `tab restart --cmd` return the created or replacement shell id and submission receipt, without waiting for command completion. `command_delivered: true` includes `command_submission` with the exact `pty_id`, `status: submitted`, `bytes_queued` and `evidence: shell_command_start`. Post-write or lost-response uncertainty returns `status: submit_unconfirmed`; never replay that command. Proven non-submission is refused as `shell_command_not_submitted`. Use `tab exec` for final exit status. `tab new/restart --cmd` and `tab exec` reject C0 except tab/CR/LF. JSON paths need forward slashes or doubled backslashes.
 
@@ -173,4 +173,4 @@ Working tabs continue. Success: idle tabs (General included) `agent restart` as 
 
 Summary counts restarted/pending/failed restarts and updates in place as pending tabs finish. Supporter journals update runs, safe prompt answers and individual restart outcomes.
 
-<!-- revision: 70 -->
+<!-- revision: 71 -->
