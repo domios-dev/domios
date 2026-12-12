@@ -302,6 +302,111 @@ pub async fn stop_for_tab(
         .map_err(|reason| reason.to_string())
 }
 
+fn valid_native_task_id(task_id: &str) -> bool {
+    !task_id.is_empty()
+        && task_id.len() <= 256
+        && task_id
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
+}
+
+async fn run_native_task_control(
+    svc: &ServiceContext,
+    tab: &str,
+    session_id: &str,
+    binding_nonce: &str,
+    task_id: &str,
+    action: &str,
+    rpc_method: &str,
+) -> Result<(), String> {
+    if !valid_native_task_id(task_id) {
+        return Err("Invalid background task id".into());
+    }
+    let session = engine::for_tab(tab).ok_or_else(|| "Live runtime session is unavailable".to_string())?;
+    engine::validate_binding(svc, &session).map_err(|reason| reason.to_string())?;
+    let context = session.context.lock().clone();
+    if context.thread_id.as_deref() != Some(session_id)
+        || context.binding_nonce != binding_nonce
+    {
+        return Err("Background task targets a stale or foreign session binding".into());
+    }
+    let allowed = session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|adapter| adapter.agent_runtime())
+        .is_some_and(|cap| {
+            cap.request_methods
+                .get("control")
+                .is_some_and(|methods| methods.iter().any(|method| method == rpc_method))
+        });
+    if !allowed {
+        return Err("Native background task control is unsupported on this runtime".into());
+    }
+    let process = session
+        .process
+        .lock()
+        .clone()
+        .ok_or_else(|| "Live runtime process is unavailable".to_string())?;
+    let result = engine::run(
+        svc,
+        &session.provider,
+        &session,
+        &process,
+        RuntimeOperation::Control {
+            thread_id: Some(session_id.to_owned()),
+            action: action.to_owned(),
+            value: serde_json::json!({ "taskId": task_id }),
+        },
+    )
+    .await
+    .map_err(|reason| reason.to_string())?;
+    engine::validate_binding(svc, &session).map_err(|reason| reason.to_string())?;
+    if !matches!(result, RuntimeResult::Done) {
+        return Err("Background task control returned an unexpected result".into());
+    }
+    Ok(())
+}
+
+pub(crate) async fn stop_native_task(
+    svc: &ServiceContext,
+    tab: &str,
+    session_id: String,
+    binding_nonce: String,
+    task_id: String,
+) -> Result<&'static str, String> {
+    run_native_task_control(
+        svc,
+        tab,
+        &session_id,
+        &binding_nonce,
+        &task_id,
+        "stopTask",
+        "session/stopTask",
+    )
+    .await?;
+    Ok("pending")
+}
+
+pub(crate) async fn request_native_task_output(
+    svc: &ServiceContext,
+    tab: &str,
+    session_id: String,
+    binding_nonce: String,
+    task_id: String,
+) -> Result<(), String> {
+    run_native_task_control(
+        svc,
+        tab,
+        &session_id,
+        &binding_nonce,
+        &task_id,
+        "taskOutput",
+        "session/taskOutput",
+    )
+    .await
+}
+
 async fn stop_for_tab_inner(
     svc: &ServiceContext,
     tab: &str,

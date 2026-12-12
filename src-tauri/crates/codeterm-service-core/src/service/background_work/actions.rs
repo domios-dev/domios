@@ -46,7 +46,41 @@ pub fn read_output(
                 .map(str::to_owned)
         })
     };
-    let raw = output_path()?;
+    let raw = match output_path() {
+        Ok(raw) => raw,
+        Err(err) => {
+            let is_bound_chat_backend = {
+                let mux = svc.mux.read();
+                mux.get_tab(tab_id).is_some_and(|tab| {
+                    matches!(tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { .. })
+                        && tab.agent_session_id.as_deref() == Some(&target.session_id)
+                        && tab.session_binding_nonce.as_deref() == Some(&target.binding_nonce)
+                })
+            };
+            if is_bound_chat_backend {
+                let svc_owned = svc.clone();
+                let tab_owned = tab_id.to_owned();
+                let session_id = target.session_id.clone();
+                let binding_nonce = target.binding_nonce.clone();
+                let task_id = target.task_id.clone();
+                crate::service::agent_runtime::blocking::task(async move {
+                    crate::service::agent_runtime::background::request_native_task_output(
+                        &svc_owned,
+                        &tab_owned,
+                        session_id,
+                        binding_nonce,
+                        task_id,
+                    )
+                    .await
+                })??;
+                return Ok(html_preview::LocalPreviewFile {
+                    data: String::new(),
+                    media_type: "text/plain".into(),
+                });
+            }
+            return Err(err);
+        }
+    };
     let path = html_preview::checked_path(&raw)?;
     let temp = html_preview::checked_path(&std::env::temp_dir().to_string_lossy())?;
     let canonical_temp = temp
@@ -90,6 +124,37 @@ pub fn ask_stop(
             .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
     {
         return Err("Invalid background process id".into());
+    }
+    let is_chat_backend = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab_id)
+            .filter(|tab| {
+                tab.agent_session_id.as_deref() == Some(&target.session_id)
+                    && tab.session_binding_nonce.as_deref() == Some(&target.binding_nonce)
+            })
+            .is_some_and(|tab| {
+                matches!(
+                    tab.backing,
+                    crate::multiplexer::types::TabBacking::ChatBackend { .. }
+                )
+            })
+    };
+    if is_chat_backend {
+        let svc_owned = svc.clone();
+        let tab_owned = tab_id.to_owned();
+        let session_id = target.session_id;
+        let binding_nonce = target.binding_nonce;
+        let task_id = target.task_id;
+        return crate::service::agent_runtime::blocking::task(async move {
+            crate::service::agent_runtime::background::stop_native_task(
+                &svc_owned,
+                &tab_owned,
+                session_id,
+                binding_nonce,
+                task_id,
+            )
+            .await
+        })?;
     }
     let context = "background-process-stop";
     svc.require_system_notice_send_allowed(tab_id, None, context)?;

@@ -289,6 +289,47 @@ function planMcpControl(ctx: RuntimeContext, op: Extract<Operation, { kind: "con
   fail("invalid_schema", "Unsupported MCP control action");
 }
 
+const TASK_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
+
+function planBackgroundTaskControl(
+  ctx: RuntimeContext,
+  op: Extract<Operation, { kind: "control" }>,
+  method: "session/stopTask" | "session/taskOutput",
+): RuntimePlan {
+  const threadId = op.threadId ?? ctx.threadId;
+  if (!threadId) {
+    fail("binding_mismatch", "Background task control requires a bound Claude SDK session");
+  }
+  if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
+    fail("invalid_schema", "Background task control requires an object payload");
+  }
+  const next = asObject(op.value);
+  for (const key of Object.keys(next)) {
+    if (!["taskId", "expectedGeneration"].includes(key)) {
+      fail("invalid_schema", "Unexpected background task control field");
+    }
+  }
+  const taskId = asText(next.taskId);
+  if (!taskId || !TASK_ID_RE.test(taskId)) {
+    fail("invalid_schema", "Background task control requires a valid native taskId");
+  }
+  const expectedGeneration = next.expectedGeneration;
+  if (expectedGeneration !== undefined && expectedGeneration !== null) {
+    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+      fail("invalid_schema", "Background task expectedGeneration must be a positive integer");
+    }
+  }
+  return rpcRequest(
+    method,
+    {
+      threadId,
+      taskId,
+      ...(typeof expectedGeneration === "number" ? { expectedGeneration } : {}),
+    },
+    { stage: method, threadId, taskId },
+  );
+}
+
 function ownsOrDescends(ctx: RuntimeContext, threadId: string): boolean {
   if (ctx.threadId === threadId) return true;
   return ctx.threadParents.some((parent) => parent.threadId === threadId);
@@ -440,6 +481,12 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       if (op.action === "mcp") {
         return planMcpControl(ctx, op);
       }
+      if (op.action === "stopTask") {
+        return planBackgroundTaskControl(ctx, op, "session/stopTask");
+      }
+      if (op.action === "taskOutput") {
+        return planBackgroundTaskControl(ctx, op, "session/taskOutput");
+      }
       if (op.action === "settings") {
         const next = asObject(op.value);
         for (const key of Object.keys(next)) {
@@ -505,6 +552,21 @@ export function runtimeResponse(
         return refused("MCP control request was refused by session policy", "provider_refused", false);
       }
       return refused("MCP control failed", "provider_refused", false);
+    }
+    if (op.kind === "control" && (op.action === "stopTask" || op.action === "taskOutput")) {
+      if (reply.error.code === -32012) {
+        return refused("Live session handle changed or mismatched", "binding_mismatch", false);
+      }
+      if (reply.error.code === -32010) {
+        return refused("Live session handle is unavailable", "provider_refused", false);
+      }
+      if (reply.error.code === -32601) {
+        return refused("Background task action is unsupported by this runtime", "provider_refused", false);
+      }
+      if (reply.error.code === -32602) {
+        return refused(reply.error.message || "Background task request was refused", "provider_refused", false);
+      }
+      return refused(reply.error.message || "Background task request failed", "provider_refused", false);
     }
     const errorData = asObject(reply.error.data);
     const isEntitlementBlocked = reply.error.code === -32011;
@@ -689,6 +751,16 @@ export function runtimeResponse(
             generation: value.generation,
           } as unknown as OperationResult,
         };
+      }
+      if (state.stage === "session/stopTask" || state.stage === "session/taskOutput") {
+        const expectedThreadId = asText(state.threadId) ?? op.threadId ?? ctx.threadId;
+        const responseThreadId = asText(value.threadId);
+        const expectedTaskId = asText(state.taskId);
+        const responseTaskId = asText(value.taskId);
+        if (!expectedThreadId || responseThreadId !== expectedThreadId || !expectedTaskId || responseTaskId !== expectedTaskId) {
+          return refused("Claude SDK background task reply identity mismatch", "binding_mismatch");
+        }
+        return { kind: "complete", result: { kind: "done" } };
       }
       if (state.stage === "commands") {
         const threadId = op.threadId ?? ctx.threadId;

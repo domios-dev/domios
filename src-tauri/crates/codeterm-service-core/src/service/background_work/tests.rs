@@ -303,3 +303,50 @@ fn own_session_tool_call_side_table_labels_background_shell_without_touching_ros
     );
     clear_tab_labels(tab);
 }
+
+#[test]
+fn observe_background_records_preserves_distinct_ended_states_and_tool_links() {
+    use crate::agent::chat_types::RichMessage;
+    use codeterm_types::agent::background_work::{BackgroundRoster, BackgroundWorkKind};
+    let records = [
+        RichMessage {
+            provider_session_id: Some("own".into()),
+            background_work: vec![BackgroundWorkObservation {
+                id: "shell-stop".into(),
+                state: BackgroundWorkState::Running,
+                kind: Some(BackgroundWorkKind::Shell),
+                label: Some("sleep 30".into()),
+                tool_use_id: Some("tu-stop".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        RichMessage {
+            provider_session_id: Some("own".into()),
+            background_work: vec![BackgroundWorkObservation {
+                id: "shell-stop".into(),
+                state: BackgroundWorkState::Killed,
+                kind: Some(BackgroundWorkKind::Shell),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    ];
+    let roster = observe_background_records(
+        &BackgroundRoster::default(),
+        false,
+        "own",
+        &records,
+        true,
+        &HashMap::new(),
+    );
+    assert!(roster.running.is_empty());
+    assert_eq!(
+        roster.ended_states.get("shell-stop"),
+        Some(&BackgroundWorkState::Killed)
+    );
+    assert_eq!(
+        roster.tool_use_ids.get("shell-stop").map(String::as_str),
+        Some("tu-stop")
+    );
+}
