@@ -111,6 +111,7 @@ fn opt_in_shutdown_preserves_exact_command_and_running_attempt_across_snapshot()
             lost_command_resume: Some(LostCommandResume {
                 attempt_id: "util_resume_exact".into(),
                 status: LostCommandResumeStatus::Running,
+                timeout_bound: false,
             }),
             command: Some("bash build.sh release-train".into()),
             ..Default::default()

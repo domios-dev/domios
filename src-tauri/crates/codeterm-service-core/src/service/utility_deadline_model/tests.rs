@@ -86,16 +86,43 @@ fn eligible_restore_input() -> LostCommandRestoreInput<'static> {
         command_valid: true,
         opt_in_attempt_id: Some("util_resume_attempt1"),
         opt_in_status: Some(LostCommandResumeStatus::Running),
-        deadline_command_lost: true,
-        deadline_opt_in_attempt_id: Some("util_resume_attempt1"),
+        opt_in_timeout_bound: true,
+        deadline_evidence: DeadlineEvidence::Running {
+            attempt_id: Some("util_resume_attempt1"),
+            has_timeout_bound: true,
+        },
+        durable_resume: DurableResumeEvidenceState::Present {
+            attempt_id: "util_resume_attempt1",
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: true,
+        },
+    }
+}
+
+fn eligible_untimed_restore_input() -> LostCommandRestoreInput<'static> {
+    LostCommandRestoreInput {
+        opt_in_timeout_bound: false,
+        deadline_evidence: DeadlineEvidence::Missing,
+        durable_resume: DurableResumeEvidenceState::Present {
+            attempt_id: "util_resume_attempt1",
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: false,
+        },
+        ..eligible_restore_input()
     }
 }
 
 #[test]
 fn opt_in_running_lost_command_reissues_once_and_non_opt_in_skips() {
-    let input = eligible_restore_input();
     assert_eq!(
-        decide_lost_command_restore(&input),
+        decide_lost_command_restore(&eligible_restore_input()),
+        LostCommandRestoreDecision::Reissue {
+            command: "bash build.sh release-train".into(),
+            attempt_id: "util_resume_attempt1".into(),
+        }
+    );
+    assert_eq!(
+        decide_lost_command_restore(&eligible_untimed_restore_input()),
         LostCommandRestoreDecision::Reissue {
             command: "bash build.sh release-train".into(),
             attempt_id: "util_resume_attempt1".into(),
@@ -105,7 +132,8 @@ fn opt_in_running_lost_command_reissues_once_and_non_opt_in_skips() {
     let non_opt_in = LostCommandRestoreInput {
         opt_in_attempt_id: None,
         opt_in_status: None,
-        deadline_opt_in_attempt_id: None,
+        opt_in_timeout_bound: false,
+        durable_resume: DurableResumeEvidenceState::Missing,
         ..eligible_restore_input()
     };
     assert_eq!(
@@ -133,11 +161,149 @@ fn opt_in_running_lost_command_reissues_once_and_non_opt_in_skips() {
 }
 
 #[test]
-fn uncertain_pending_start_never_replays_without_exact_deadline_start_proof() {
+fn stale_running_snapshot_never_replays_when_durable_or_deadline_evidence_contradicts() {
+    let cases = [
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Idle,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::AlreadyCompleted,
+        ),
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Running {
+                    attempt_id: None,
+                    has_timeout_bound: true,
+                },
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::DeadlineAttemptMismatch,
+        ),
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Running {
+                    attempt_id: Some("util_resume_other"),
+                    has_timeout_bound: true,
+                },
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::DeadlineAttemptMismatch,
+        ),
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Corrupt,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::DeadlineStateCorrupt,
+        ),
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Unreadable,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::DeadlineStateUnreadable,
+        ),
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Missing,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::DeadlineMissing,
+        ),
+        (
+            LostCommandRestoreInput {
+                opt_in_timeout_bound: false,
+                deadline_evidence: DeadlineEvidence::Missing,
+                durable_resume: DurableResumeEvidenceState::Present {
+                    attempt_id: "util_resume_attempt1",
+                    status: LostCommandResumeStatus::Running,
+                    timeout_bound: true,
+                },
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::DeadlineMissing,
+        ),
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Running {
+                    attempt_id: Some("util_resume_attempt1"),
+                    has_timeout_bound: false,
+                },
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::DeadlineMissing,
+        ),
+        (
+            LostCommandRestoreInput {
+                durable_resume: DurableResumeEvidenceState::Present {
+                    attempt_id: "util_resume_attempt1",
+                    status: LostCommandResumeStatus::Completed,
+                    timeout_bound: false,
+                },
+                ..eligible_untimed_restore_input()
+            },
+            LostCommandSkipReason::AlreadyCompleted,
+        ),
+        (
+            LostCommandRestoreInput {
+                durable_resume: DurableResumeEvidenceState::Present {
+                    attempt_id: "util_resume_attempt1",
+                    status: LostCommandResumeStatus::Reissued,
+                    timeout_bound: false,
+                },
+                ..eligible_untimed_restore_input()
+            },
+            LostCommandSkipReason::AlreadyReissued,
+        ),
+        (
+            LostCommandRestoreInput {
+                durable_resume: DurableResumeEvidenceState::Missing,
+                ..eligible_untimed_restore_input()
+            },
+            LostCommandSkipReason::CommandNotConfirmedRunning,
+        ),
+        (
+            LostCommandRestoreInput {
+                durable_resume: DurableResumeEvidenceState::Unreadable,
+                ..eligible_untimed_restore_input()
+            },
+            LostCommandSkipReason::ResumeEvidenceUnreadable,
+        ),
+        (
+            LostCommandRestoreInput {
+                durable_resume: DurableResumeEvidenceState::Present {
+                    attempt_id: "util_resume_other",
+                    status: LostCommandResumeStatus::Running,
+                    timeout_bound: false,
+                },
+                ..eligible_untimed_restore_input()
+            },
+            LostCommandSkipReason::ResumeAttemptMismatch,
+        ),
+        (
+            LostCommandRestoreInput {
+                deadline_evidence: DeadlineEvidence::Unreadable,
+                ..eligible_untimed_restore_input()
+            },
+            LostCommandSkipReason::DeadlineStateUnreadable,
+        ),
+    ];
+
+    for (input, expected) in cases {
+        assert_eq!(
+            decide_lost_command_restore(&input),
+            LostCommandRestoreDecision::Skip(expected)
+        );
+    }
+}
+
+#[test]
+fn uncertain_pending_start_never_replays_without_exact_durable_running_proof() {
     let uncertain = LostCommandRestoreInput {
         opt_in_status: Some(LostCommandResumeStatus::PendingStart),
-        deadline_command_lost: false,
-        deadline_opt_in_attempt_id: None,
+        deadline_evidence: DeadlineEvidence::Missing,
+        durable_resume: DurableResumeEvidenceState::Missing,
         ..eligible_restore_input()
     };
     assert_eq!(
@@ -145,25 +311,24 @@ fn uncertain_pending_start_never_replays_without_exact_deadline_start_proof() {
         LostCommandRestoreDecision::Skip(LostCommandSkipReason::CommandNotConfirmedRunning)
     );
 
-    let foreign_attempt = LostCommandRestoreInput {
+    let proven_timed_crash = LostCommandRestoreInput {
         opt_in_status: Some(LostCommandResumeStatus::PendingStart),
-        deadline_command_lost: true,
-        deadline_opt_in_attempt_id: Some("util_resume_other"),
         ..eligible_restore_input()
     };
     assert_eq!(
-        decide_lost_command_restore(&foreign_attempt),
-        LostCommandRestoreDecision::Skip(LostCommandSkipReason::CommandNotConfirmedRunning)
+        decide_lost_command_restore(&proven_timed_crash),
+        LostCommandRestoreDecision::Reissue {
+            command: "bash build.sh release-train".into(),
+            attempt_id: "util_resume_attempt1".into(),
+        }
     );
 
-    let proven_crash = LostCommandRestoreInput {
+    let proven_untimed_crash = LostCommandRestoreInput {
         opt_in_status: Some(LostCommandResumeStatus::PendingStart),
-        deadline_command_lost: true,
-        deadline_opt_in_attempt_id: Some("util_resume_attempt1"),
-        ..eligible_restore_input()
+        ..eligible_untimed_restore_input()
     };
     assert_eq!(
-        decide_lost_command_restore(&proven_crash),
+        decide_lost_command_restore(&proven_untimed_crash),
         LostCommandRestoreDecision::Reissue {
             command: "bash build.sh release-train".into(),
             attempt_id: "util_resume_attempt1".into(),

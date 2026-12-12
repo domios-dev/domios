@@ -15,13 +15,17 @@ pub enum LostCommandResumeStatus {
 pub struct LostCommandResume {
     pub attempt_id: String,
     pub status: LostCommandResumeStatus,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional)]
+    pub timeout_bound: bool,
 }
 
 impl LostCommandResume {
-    pub fn pending_start() -> Self {
+    pub fn pending_start(timeout_bound: bool) -> Self {
         Self {
             attempt_id: format!("util_resume_{}", uuid::Uuid::new_v4().simple()),
             status: LostCommandResumeStatus::PendingStart,
+            timeout_bound,
         }
     }
 }
@@ -141,6 +145,7 @@ mod tests {
             lost_command_resume: Some(LostCommandResume {
                 attempt_id: "util_resume_attempt".into(),
                 status: LostCommandResumeStatus::Running,
+                timeout_bound: true,
             }),
             command: Some("build".into()),
             stopped: true,
@@ -152,6 +157,7 @@ mod tests {
         let resume = restored.lost_command_resume.as_ref().unwrap();
         assert_eq!(resume.attempt_id, "util_resume_attempt");
         assert_eq!(resume.status, LostCommandResumeStatus::Reissued);
+        assert!(resume.timeout_bound);
         assert!(restored.claim_rerun().is_err());
     }
 }

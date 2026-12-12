@@ -1,4 +1,4 @@
-use crate::multiplexer::types::{LostCommandResumeStatus, ShellActivity};
+use crate::multiplexer::types::{LostCommandResumeStatus, ShellActivity, Tab};
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct DeadlineModel {
@@ -66,6 +66,108 @@ pub(crate) fn elapsed_seconds(started_ms: u64, now_ms: u64) -> f64 {
     now_ms.saturating_sub(started_ms) as f64 / 1000.0
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DurableResumeEvidence {
+    pub(crate) tab_id: String,
+    pub(crate) attempt_id: String,
+    pub(crate) status: LostCommandResumeStatus,
+    pub(crate) timeout_bound: bool,
+}
+
+pub(crate) enum LoadedResumeEvidence {
+    Missing,
+    Unreadable,
+    Present(DurableResumeEvidence),
+}
+
+impl LoadedResumeEvidence {
+    pub(crate) fn as_state(&self) -> DurableResumeEvidenceState<'_> {
+        match self {
+            Self::Missing => DurableResumeEvidenceState::Missing,
+            Self::Unreadable => DurableResumeEvidenceState::Unreadable,
+            Self::Present(record) => DurableResumeEvidenceState::Present {
+                attempt_id: &record.attempt_id,
+                status: record.status,
+                timeout_bound: record.timeout_bound,
+            },
+        }
+    }
+
+    pub(crate) fn requires_timeout(&self) -> bool {
+        matches!(
+            self,
+            Self::Present(DurableResumeEvidence {
+                timeout_bound: true,
+                ..
+            })
+        )
+    }
+
+    pub(crate) fn is_running_attempt(&self, attempt_id: &str) -> bool {
+        matches!(
+            self,
+            Self::Present(DurableResumeEvidence {
+                attempt_id: durable_attempt,
+                status: LostCommandResumeStatus::Running,
+                ..
+            }) if durable_attempt == attempt_id
+        )
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum OwnedDeadlineEvidence {
+    Missing,
+    Unreadable,
+    Corrupt,
+    Idle,
+    Running {
+        attempt_id: Option<String>,
+        has_timeout_bound: bool,
+    },
+}
+
+impl OwnedDeadlineEvidence {
+    pub(crate) fn as_ref(&self) -> DeadlineEvidence<'_> {
+        match self {
+            Self::Missing => DeadlineEvidence::Missing,
+            Self::Unreadable => DeadlineEvidence::Unreadable,
+            Self::Corrupt => DeadlineEvidence::Corrupt,
+            Self::Idle => DeadlineEvidence::Idle,
+            Self::Running {
+                attempt_id,
+                has_timeout_bound,
+            } => DeadlineEvidence::Running {
+                attempt_id: attempt_id.as_deref(),
+                has_timeout_bound: *has_timeout_bound,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DeadlineEvidence<'a> {
+    Missing,
+    Unreadable,
+    Corrupt,
+    Idle,
+    Running {
+        attempt_id: Option<&'a str>,
+        has_timeout_bound: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DurableResumeEvidenceState<'a> {
+    Missing,
+    Unreadable,
+    Present {
+        attempt_id: &'a str,
+        status: LostCommandResumeStatus,
+        timeout_bound: bool,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LostCommandRestoreInput<'a> {
     pub(crate) is_utility_shell: bool,
@@ -84,8 +186,9 @@ pub(crate) struct LostCommandRestoreInput<'a> {
     pub(crate) command_valid: bool,
     pub(crate) opt_in_attempt_id: Option<&'a str>,
     pub(crate) opt_in_status: Option<LostCommandResumeStatus>,
-    pub(crate) deadline_command_lost: bool,
-    pub(crate) deadline_opt_in_attempt_id: Option<&'a str>,
+    pub(crate) opt_in_timeout_bound: bool,
+    pub(crate) deadline_evidence: DeadlineEvidence<'a>,
+    pub(crate) durable_resume: DurableResumeEvidenceState<'a>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,6 +203,12 @@ pub(crate) enum LostCommandSkipReason {
     AlreadyReissued,
     AlreadyCompleted,
     CommandNotConfirmedRunning,
+    ResumeEvidenceUnreadable,
+    ResumeAttemptMismatch,
+    DeadlineStateUnreadable,
+    DeadlineStateCorrupt,
+    DeadlineMissing,
+    DeadlineAttemptMismatch,
     MissingOrInvalidCommand,
 }
 
@@ -116,6 +225,12 @@ impl LostCommandSkipReason {
             Self::AlreadyReissued => "already_reissued",
             Self::AlreadyCompleted => "already_completed",
             Self::CommandNotConfirmedRunning => "command_not_confirmed_running",
+            Self::ResumeEvidenceUnreadable => "resume_evidence_unreadable",
+            Self::ResumeAttemptMismatch => "resume_attempt_mismatch",
+            Self::DeadlineStateUnreadable => "deadline_state_unreadable",
+            Self::DeadlineStateCorrupt => "deadline_state_corrupt",
+            Self::DeadlineMissing => "deadline_missing",
+            Self::DeadlineAttemptMismatch => "deadline_attempt_mismatch",
             Self::MissingOrInvalidCommand => "missing_or_invalid_command",
         }
     }
@@ -128,6 +243,41 @@ pub(crate) enum LostCommandRestoreDecision {
         attempt_id: String,
     },
     Skip(LostCommandSkipReason),
+}
+
+pub(crate) fn restore_input_for_tab<'a>(
+    tab: &'a Tab,
+    write_locked: bool,
+    cwd_valid: bool,
+    deadline_evidence: DeadlineEvidence<'a>,
+    durable_resume: DurableResumeEvidenceState<'a>,
+) -> LostCommandRestoreInput<'a> {
+    let restore = tab.close_restore.as_ref();
+    let saved_command = restore.and_then(|state| state.command.as_deref());
+    let command_valid = saved_command
+        .is_some_and(|command| codeterm_wire::shell_command::validate(command).is_ok());
+    let opt_in = restore.and_then(|state| state.lost_command_resume.as_ref());
+    LostCommandRestoreInput {
+        is_utility_shell: tab.is_utility_shell(),
+        hidden: tab.hidden,
+        protected: tab.protected,
+        frozen: tab.frozen,
+        agent_booting: tab.agent_booting,
+        restored_from_snapshot: tab.restored_from_snapshot,
+        write_locked,
+        cwd_valid,
+        from_close_history: restore.and_then(|state| state.record_id.as_ref()).is_some(),
+        utility_command_pending: tab.utility_command_pending,
+        shell_activity: tab.shell_command_state.activity,
+        shell_has_exit_code: tab.shell_command_state.last_exit_code.is_some(),
+        saved_command,
+        command_valid,
+        opt_in_attempt_id: opt_in.map(|resume| resume.attempt_id.as_str()),
+        opt_in_status: opt_in.map(|resume| resume.status),
+        opt_in_timeout_bound: opt_in.is_some_and(|resume| resume.timeout_bound),
+        deadline_evidence,
+        durable_resume,
+    }
 }
 
 pub(crate) fn decide_lost_command_restore(
@@ -146,18 +296,81 @@ pub(crate) fn decide_lost_command_restore(
         LostCommandResumeStatus::Completed => {
             return LostCommandRestoreDecision::Skip(LostCommandSkipReason::AlreadyCompleted);
         }
-        LostCommandResumeStatus::PendingStart => {
-            // Allow crash recovery only when the synchronously persisted deadline proved
-            // this exact opt-in attempt had started running before the desk snapshot flushed.
-            let proven_by_deadline = input.deadline_command_lost
-                && input.deadline_opt_in_attempt_id == Some(attempt_id);
-            if !proven_by_deadline {
+        LostCommandResumeStatus::PendingStart | LostCommandResumeStatus::Running => {}
+    }
+    let durable_timeout_bound = match input.durable_resume {
+        DurableResumeEvidenceState::Unreadable => {
+            return LostCommandRestoreDecision::Skip(
+                LostCommandSkipReason::ResumeEvidenceUnreadable,
+            );
+        }
+        DurableResumeEvidenceState::Missing => {
+            return LostCommandRestoreDecision::Skip(
+                LostCommandSkipReason::CommandNotConfirmedRunning,
+            );
+        }
+        DurableResumeEvidenceState::Present {
+            attempt_id: durable_attempt,
+            status: durable_status,
+            timeout_bound,
+        } => {
+            if durable_attempt != attempt_id {
                 return LostCommandRestoreDecision::Skip(
-                    LostCommandSkipReason::CommandNotConfirmedRunning,
+                    LostCommandSkipReason::ResumeAttemptMismatch,
                 );
             }
+            match durable_status {
+                LostCommandResumeStatus::Reissued => {
+                    return LostCommandRestoreDecision::Skip(
+                        LostCommandSkipReason::AlreadyReissued,
+                    );
+                }
+                LostCommandResumeStatus::Completed => {
+                    return LostCommandRestoreDecision::Skip(
+                        LostCommandSkipReason::AlreadyCompleted,
+                    );
+                }
+                LostCommandResumeStatus::PendingStart => {
+                    return LostCommandRestoreDecision::Skip(
+                        LostCommandSkipReason::CommandNotConfirmedRunning,
+                    );
+                }
+                LostCommandResumeStatus::Running => timeout_bound,
+            }
         }
-        LostCommandResumeStatus::Running => {}
+    };
+    let requires_timeout = input.opt_in_timeout_bound || durable_timeout_bound;
+    match input.deadline_evidence {
+        DeadlineEvidence::Unreadable => {
+            return LostCommandRestoreDecision::Skip(
+                LostCommandSkipReason::DeadlineStateUnreadable,
+            );
+        }
+        DeadlineEvidence::Corrupt => {
+            return LostCommandRestoreDecision::Skip(LostCommandSkipReason::DeadlineStateCorrupt);
+        }
+        DeadlineEvidence::Idle => {
+            // A cleared deadline overrides any stale Running desk snapshot.
+            return LostCommandRestoreDecision::Skip(LostCommandSkipReason::AlreadyCompleted);
+        }
+        DeadlineEvidence::Missing => {
+            if requires_timeout {
+                return LostCommandRestoreDecision::Skip(LostCommandSkipReason::DeadlineMissing);
+            }
+        }
+        DeadlineEvidence::Running {
+            attempt_id: deadline_attempt,
+            has_timeout_bound,
+        } => {
+            if deadline_attempt != Some(attempt_id) {
+                return LostCommandRestoreDecision::Skip(
+                    LostCommandSkipReason::DeadlineAttemptMismatch,
+                );
+            }
+            if requires_timeout && !has_timeout_bound {
+                return LostCommandRestoreDecision::Skip(LostCommandSkipReason::DeadlineMissing);
+            }
+        }
     }
     if !input.is_utility_shell
         || input.hidden

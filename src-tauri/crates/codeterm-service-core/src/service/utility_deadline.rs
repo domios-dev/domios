@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::utility_deadline_model::{
     decide_lost_command_restore, elapsed_seconds, format_lost_command_report, parse_timeout,
-    DeadlineModel, LostCommandReissueReport, LostCommandRestoreDecision, LostCommandRestoreInput,
-    LostCommandSkipReason,
+    restore_input_for_tab, DeadlineModel, DurableResumeEvidence, LoadedResumeEvidence,
+    LostCommandReissueReport, LostCommandRestoreDecision, LostCommandSkipReason,
+    OwnedDeadlineEvidence,
 };
 use super::ServiceContext;
 use crate::multiplexer::types::{LostCommandResumeStatus, ShellActivity, ShellPurpose, Tab};
@@ -76,6 +77,56 @@ fn path(service: &ServiceContext, tab_id: &str) -> std::path::PathBuf {
         .join(format!("{tab_id}.json"))
 }
 
+fn resume_evidence_path(service: &ServiceContext, tab_id: &str) -> std::path::PathBuf {
+    service
+        .agent_pad_data_dir
+        .join("utility-resume")
+        .join(format!("{tab_id}.json"))
+}
+
+fn persist_resume_status(
+    service: &ServiceContext,
+    tab_id: &str,
+    attempt_id: &str,
+    status: LostCommandResumeStatus,
+    timeout_bound: bool,
+) -> Result<(), String> {
+    let evidence = DurableResumeEvidence {
+        tab_id: tab_id.to_string(),
+        attempt_id: attempt_id.to_string(),
+        status,
+        timeout_bound,
+    };
+    let path = resume_evidence_path(service, &evidence.tab_id);
+    std::fs::create_dir_all(path.parent().ok_or("resume evidence directory missing")?)
+        .map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&evidence).map_err(|e| e.to_string())?;
+    codeterm_util::atomic_write::write_atomic(&path, &bytes).map_err(|e| e.to_string())
+}
+
+fn remove_resume_evidence_file(service: &ServiceContext, tab_id: &str) {
+    match std::fs::remove_file(resume_evidence_path(service, tab_id)) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log::warn!("[utility-restore] failed to remove resume evidence: {error}"),
+    }
+}
+
+fn load_resume_evidence(service: &ServiceContext, tab_id: &str) -> LoadedResumeEvidence {
+    let path = resume_evidence_path(service, tab_id);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return LoadedResumeEvidence::Missing;
+        }
+        Err(_) => return LoadedResumeEvidence::Unreadable,
+    };
+    match serde_json::from_slice::<DurableResumeEvidence>(&bytes) {
+        Ok(record) if record.tab_id == tab_id => LoadedResumeEvidence::Present(record),
+        _ => LoadedResumeEvidence::Unreadable,
+    }
+}
+
 impl ServiceContext {
     pub(crate) fn running_utility_command(&self, tab_id: &str) -> Option<String> {
         COMMANDS
@@ -113,8 +164,12 @@ impl ServiceContext {
         }
     }
 
+    pub(super) fn remove_opt_in_resume_evidence(&self, tab_id: &str) {
+        remove_resume_evidence_file(self, tab_id);
+    }
+
     pub(super) fn confirm_opt_in_utility_launch_started(&self, tab_id: &str, pty_id: &str) {
-        let (confirmed_attempt_id, opt_in_command) = {
+        let (confirmed_resume, opt_in_command) = {
             let mut mux = self.mux.write();
             let Some(tab) = mux.get_tab_mut(tab_id) else {
                 return;
@@ -136,9 +191,21 @@ impl ServiceContext {
                 return;
             };
             resume.status = LostCommandResumeStatus::Running;
-            (Some(resume.attempt_id.clone()), restore.command.clone())
+            (
+                Some((resume.attempt_id.clone(), resume.timeout_bound)),
+                restore.command.clone(),
+            )
         };
-        if let Some(attempt_id) = confirmed_attempt_id {
+        if let Some((attempt_id, timeout_bound)) = confirmed_resume {
+            if let Err(error) = persist_resume_status(
+                self,
+                tab_id,
+                &attempt_id,
+                LostCommandResumeStatus::Running,
+                timeout_bound,
+            ) {
+                log::error!("[utility-restore] opt-in running evidence persist failed: {error}");
+            }
             self.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
             let mut armed = ARMED.lock();
             if let Some(entry) = armed.get_mut(tab_id) {
@@ -158,7 +225,7 @@ impl ServiceContext {
     }
 
     pub(super) fn disarm_pending_opt_in_utility_launch(&self, tab_id: &str) {
-        let changed = {
+        let disarmed = {
             let mut mux = self.mux.write();
             mux.get_tab_mut(tab_id)
                 .and_then(|tab| tab.close_restore.as_mut())
@@ -166,10 +233,19 @@ impl ServiceContext {
                 .filter(|resume| resume.status == LostCommandResumeStatus::PendingStart)
                 .map(|resume| {
                     resume.status = LostCommandResumeStatus::Completed;
+                    (resume.attempt_id.clone(), resume.timeout_bound)
                 })
-                .is_some()
         };
-        if changed {
+        if let Some((attempt_id, timeout_bound)) = disarmed {
+            if let Err(error) = persist_resume_status(
+                self,
+                tab_id,
+                &attempt_id,
+                LostCommandResumeStatus::Completed,
+                timeout_bound,
+            ) {
+                log::error!("[utility-restore] opt-in disarm evidence persist failed: {error}");
+            }
             self.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
         }
     }
@@ -221,7 +297,10 @@ impl ServiceContext {
             return Err("dev servers do not support command timeouts".into());
         }
         if duration.is_none() {
-            return remove_deadline(self, tab_id, &mut armed);
+            remove_deadline(self, tab_id, &mut armed)?;
+            drop(armed);
+            self.sync_opt_in_timeout_bound(tab_id, false);
+            return Ok(());
         }
         let mut model = DeadlineModel::default();
         model.set_timeout(duration)?;
@@ -249,11 +328,43 @@ impl ServiceContext {
         };
         persist(self, &deadline)?;
         arm(self, deadline, &mut armed)?;
+        drop(armed);
+        self.sync_opt_in_timeout_bound(tab_id, true);
         Ok(())
+    }
+
+    fn sync_opt_in_timeout_bound(&self, tab_id: &str, timeout_bound: bool) {
+        let updated = {
+            let mut mux = self.mux.write();
+            mux.get_tab_mut(tab_id)
+                .and_then(|tab| tab.close_restore.as_mut())
+                .and_then(|restore| restore.lost_command_resume.as_mut())
+                .filter(|resume| {
+                    matches!(
+                        resume.status,
+                        LostCommandResumeStatus::PendingStart | LostCommandResumeStatus::Running
+                    )
+                })
+                .map(|resume| {
+                    resume.timeout_bound = timeout_bound;
+                    (resume.attempt_id.clone(), resume.status)
+                })
+        };
+        if let Some((attempt_id, status)) = updated {
+            if status == LostCommandResumeStatus::Running {
+                if let Err(error) =
+                    persist_resume_status(self, tab_id, &attempt_id, status, timeout_bound)
+                {
+                    log::error!("[utility-restore] timeout-bound sync persist failed: {error}");
+                }
+            }
+            self.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
+        }
     }
 
     pub(crate) fn cancel_utility_timeout(&self, tab_id: &str) -> Result<(), String> {
         let mut armed = ARMED.lock();
+        remove_resume_evidence_file(self, tab_id);
         remove_deadline(self, tab_id, &mut armed)
     }
 
@@ -263,7 +374,7 @@ impl ServiceContext {
         pty_id: &str,
         command: Option<&str>,
     ) {
-        let (confirmed_attempt_id, opt_in_command) = {
+        let (confirmed_resume, opt_in_command) = {
             let mut mux = self.mux.write();
             let Some(tab) = mux.get_tab_mut(tab_id) else {
                 return;
@@ -280,18 +391,19 @@ impl ServiceContext {
                     false
                 }
             };
-            if opt_in_match {
-                if let Some(restore) = tab.close_restore.as_mut() {
-                    if let Some(resume) = restore
-                        .lost_command_resume
-                        .as_mut()
-                        .filter(|resume| resume.status == LostCommandResumeStatus::PendingStart)
-                    {
-                        resume.status = LostCommandResumeStatus::Running;
-                        (Some(resume.attempt_id.clone()), restore.command.clone())
-                    } else {
-                        (None, None)
-                    }
+            if !opt_in_match {
+                (None, None)
+            } else if let Some(restore) = tab.close_restore.as_mut() {
+                if let Some(resume) = restore
+                    .lost_command_resume
+                    .as_mut()
+                    .filter(|resume| resume.status == LostCommandResumeStatus::PendingStart)
+                {
+                    resume.status = LostCommandResumeStatus::Running;
+                    (
+                        Some((resume.attempt_id.clone(), resume.timeout_bound)),
+                        restore.command.clone(),
+                    )
                 } else {
                     (None, None)
                 }
@@ -299,9 +411,21 @@ impl ServiceContext {
                 (None, None)
             }
         };
-        if confirmed_attempt_id.is_some() {
+        let confirmed_attempt_id = if let Some((attempt_id, timeout_bound)) = confirmed_resume {
+            if let Err(error) = persist_resume_status(
+                self,
+                tab_id,
+                &attempt_id,
+                LostCommandResumeStatus::Running,
+                timeout_bound,
+            ) {
+                log::error!("[utility-restore] opt-in running evidence persist failed: {error}");
+            }
             self.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
-        }
+            Some(attempt_id)
+        } else {
+            None
+        };
         let mut armed = ARMED.lock();
         if EXPIRING.lock().contains(tab_id) {
             return;
@@ -346,23 +470,35 @@ impl ServiceContext {
                 })
                 .map(|resume| {
                     resume.status = LostCommandResumeStatus::Completed;
+                    (resume.attempt_id.clone(), resume.timeout_bound)
                 })
-                .is_some()
         };
-        if disarmed {
+        let resume_result = if let Some((attempt_id, timeout_bound)) = disarmed {
+            let result = persist_resume_status(
+                self,
+                tab_id,
+                &attempt_id,
+                LostCommandResumeStatus::Completed,
+                timeout_bound,
+            );
             self.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
-        }
+            result
+        } else {
+            Ok(())
+        };
         let mut armed = ARMED.lock();
         COMMANDS.lock().remove(tab_id);
-        let Some(entry) = armed.get(tab_id) else {
-            return Ok(());
+        let deadline_result = match armed.get(tab_id) {
+            Some(entry) => {
+                let mut deadline = entry.deadline.clone();
+                deadline.model.command_finished();
+                deadline.command = None;
+                deadline.opt_in_attempt_id = None;
+                arm(self, deadline.clone(), &mut armed).and_then(|()| persist(self, &deadline))
+            }
+            None => Ok(()),
         };
-        let mut deadline = entry.deadline.clone();
-        deadline.model.command_finished();
-        deadline.command = None;
-        deadline.opt_in_attempt_id = None;
-        arm(self, deadline.clone(), &mut armed)?;
-        persist(self, &deadline)
+        resume_result.and(deadline_result)
     }
 
     pub(crate) fn forget_utility_command(&self, tab_id: &str) {
@@ -490,49 +626,14 @@ struct PendingLostCommandReissue {
     owner: Option<String>,
     command: String,
     attempt_id: String,
-    deadline_command_lost: bool,
-    deadline_opt_in_attempt_id: Option<String>,
-}
-
-fn restore_input_for_tab<'a>(
-    tab: &'a Tab,
-    write_locked: bool,
-    cwd_valid: bool,
-    deadline_command_lost: bool,
-    deadline_opt_in_attempt_id: Option<&'a str>,
-) -> LostCommandRestoreInput<'a> {
-    let restore = tab.close_restore.as_ref();
-    let saved_command = restore.and_then(|state| state.command.as_deref());
-    let command_valid = saved_command
-        .is_some_and(|command| codeterm_wire::shell_command::validate(command).is_ok());
-    let opt_in = restore.and_then(|state| state.lost_command_resume.as_ref());
-    LostCommandRestoreInput {
-        is_utility_shell: tab.is_utility_shell(),
-        hidden: tab.hidden,
-        protected: tab.protected,
-        frozen: tab.frozen,
-        agent_booting: tab.agent_booting,
-        restored_from_snapshot: tab.restored_from_snapshot,
-        write_locked,
-        cwd_valid,
-        from_close_history: restore.and_then(|state| state.record_id.as_ref()).is_some(),
-        utility_command_pending: tab.utility_command_pending,
-        shell_activity: tab.shell_command_state.activity,
-        shell_has_exit_code: tab.shell_command_state.last_exit_code.is_some(),
-        saved_command,
-        command_valid,
-        opt_in_attempt_id: opt_in.map(|resume| resume.attempt_id.as_str()),
-        opt_in_status: opt_in.map(|resume| resume.status),
-        deadline_command_lost,
-        deadline_opt_in_attempt_id,
-    }
+    deadline_evidence: OwnedDeadlineEvidence,
 }
 
 fn decide_for_tab(
     service: &ServiceContext,
     tab: &Tab,
-    deadline_command_lost: bool,
-    deadline_opt_in_attempt_id: Option<&str>,
+    deadline_evidence: &OwnedDeadlineEvidence,
+    durable_resume: &LoadedResumeEvidence,
 ) -> LostCommandRestoreDecision {
     let write_locked = service.tab_write_lock(&tab.id).is_some();
     let cwd_valid = service
@@ -542,10 +643,39 @@ fn decide_for_tab(
         tab,
         write_locked,
         cwd_valid,
-        deadline_command_lost,
-        deadline_opt_in_attempt_id,
+        deadline_evidence.as_ref(),
+        durable_resume.as_state(),
     );
     decide_lost_command_restore(&input)
+}
+
+fn reconcile_stale_completed_status(service: &ServiceContext, tab_id: &str) {
+    let reconciled = {
+        let mut mux = service.mux.write();
+        mux.get_tab_mut(tab_id)
+            .and_then(|tab| tab.close_restore.as_mut())
+            .and_then(|restore| restore.lost_command_resume.as_mut())
+            .filter(|resume| {
+                matches!(
+                    resume.status,
+                    LostCommandResumeStatus::PendingStart | LostCommandResumeStatus::Running
+                )
+            })
+            .map(|resume| {
+                resume.status = LostCommandResumeStatus::Completed;
+                (resume.attempt_id.clone(), resume.timeout_bound)
+            })
+    };
+    if let Some((attempt_id, timeout_bound)) = reconciled {
+        let _ = persist_resume_status(
+            service,
+            tab_id,
+            &attempt_id,
+            LostCommandResumeStatus::Completed,
+            timeout_bound,
+        );
+        service.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
+    }
 }
 
 fn report_lost_command(
@@ -594,22 +724,32 @@ fn bootstrap_and_submit_lost_command(
 
 fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReissue> {
     let mut handled_tabs = HashSet::new();
+    let mut corrupt_deadline_tabs = HashSet::new();
+    let mut deadlines_dir_unreadable = false;
     let mut pending = Vec::new();
     let directory = service.agent_pad_data_dir.join("utility-deadlines");
     match std::fs::read_dir(directory) {
         Ok(entries) => {
             for entry in entries {
+                let mut stem_tab_id: Option<String> = None;
                 let result = entry.map_err(|e| e.to_string()).and_then(|entry| {
-                    if entry
-                        .path()
+                    let entry_path = entry.path();
+                    if entry_path
                         .extension()
                         .is_none_or(|extension| extension != "json")
                     {
                         return Ok(());
                     }
-                    let bytes = std::fs::read(entry.path()).map_err(|e| e.to_string())?;
+                    stem_tab_id = entry_path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .map(str::to_string);
+                    let bytes = std::fs::read(&entry_path).map_err(|e| e.to_string())?;
                     let mut deadline: Deadline =
                         serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                    if stem_tab_id.as_deref() != Some(deadline.tab_id.as_str()) {
+                        return Err("deadline filename does not match tab_id".into());
+                    }
                     let tab = service.mux.read().get_tab(&deadline.tab_id).cloned();
                     let Some(tab) = tab else {
                         service.utility_timeout_notice(
@@ -620,17 +760,25 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                                 deadline.command.as_deref().unwrap_or("unknown")
                             ),
                         );
+                        remove_resume_evidence_file(service, &deadline.tab_id);
                         return remove_deadline(service, &deadline.tab_id, &mut ARMED.lock());
                     };
                     if !tab.is_utility_shell() || tab.purpose == ShellPurpose::Dev {
                         return remove_deadline(service, &deadline.tab_id, &mut ARMED.lock());
                     }
-                    handled_tabs.insert(deadline.tab_id.clone());
                     let lost_by_deadline = deadline.model.started_ms.is_some();
                     let lost_command = deadline.command.clone();
                     let deadline_opt_in_attempt_id = deadline.opt_in_attempt_id.clone();
                     let owner = deadline.owner.clone();
                     let tab_id = deadline.tab_id.clone();
+                    let deadline_evidence = if lost_by_deadline {
+                        OwnedDeadlineEvidence::Running {
+                            attempt_id: deadline_opt_in_attempt_id.clone(),
+                            has_timeout_bound: deadline.model.duration_ms.is_some(),
+                        }
+                    } else {
+                        OwnedDeadlineEvidence::Idle
+                    };
 
                     // Re-arm the timeout bound before any opt-in bootstrap starts the replacement command.
                     deadline.command = None;
@@ -638,6 +786,7 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                     deadline.model.command_finished();
                     persist(service, &deadline)?;
                     arm(service, deadline, &mut ARMED.lock())?;
+                    handled_tabs.insert(tab_id.clone());
 
                     let opt_in = tab
                         .close_restore
@@ -647,13 +796,8 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                         .close_restore
                         .as_ref()
                         .and_then(|state| state.command.as_deref());
-                    let decision = decide_for_tab(
-                        service,
-                        &tab,
-                        lost_by_deadline,
-                        deadline_opt_in_attempt_id.as_deref(),
-                    );
-                    match decision {
+                    let durable_resume = load_resume_evidence(service, &tab_id);
+                    match decide_for_tab(service, &tab, &deadline_evidence, &durable_resume) {
                         LostCommandRestoreDecision::Reissue {
                             command,
                             attempt_id,
@@ -663,8 +807,7 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                                 owner: Some(owner),
                                 command,
                                 attempt_id,
-                                deadline_command_lost: lost_by_deadline,
-                                deadline_opt_in_attempt_id,
+                                deadline_evidence,
                             });
                         }
                         LostCommandRestoreDecision::Skip(LostCommandSkipReason::NotOptedIn) => {
@@ -679,9 +822,17 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                             }
                         }
                         LostCommandRestoreDecision::Skip(reason) => {
-                            let opt_in_was_running = opt_in
-                                .is_some_and(|resume| resume.status == LostCommandResumeStatus::Running);
-                            if lost_by_deadline || opt_in_was_running {
+                            if reason == LostCommandSkipReason::AlreadyCompleted {
+                                reconcile_stale_completed_status(service, &tab_id);
+                            }
+                            let opt_in_was_running = opt_in.is_some_and(|resume| {
+                                resume.status == LostCommandResumeStatus::Running
+                                    || durable_resume.is_running_attempt(&resume.attempt_id)
+                            });
+                            if lost_by_deadline
+                                || (opt_in_was_running
+                                    && reason != LostCommandSkipReason::AlreadyCompleted)
+                            {
                                 let attempt_id = opt_in
                                     .map(|resume| resume.attempt_id.as_str())
                                     .or(deadline_opt_in_attempt_id.as_deref());
@@ -707,6 +858,9 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                     Ok(())
                 });
                 if let Err(error) = result {
+                    if let Some(tab_id) = stem_tab_id {
+                        corrupt_deadline_tabs.insert(tab_id);
+                    }
                     service.log_system_notice(
                         "Utility deadline restore failed".into(),
                         Some(error),
@@ -717,6 +871,7 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => {
+            deadlines_dir_unreadable = true;
             service.log_system_notice(
                 "Utility deadlines lost".into(),
                 Some(error.to_string()),
@@ -744,7 +899,15 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
             .close_restore
             .as_ref()
             .and_then(|state| state.utility_owner_tab_id.clone());
-        match decide_for_tab(service, &tab, false, None) {
+        let deadline_evidence = if deadlines_dir_unreadable {
+            OwnedDeadlineEvidence::Unreadable
+        } else if corrupt_deadline_tabs.contains(&tab.id) {
+            OwnedDeadlineEvidence::Corrupt
+        } else {
+            OwnedDeadlineEvidence::Missing
+        };
+        let durable_resume = load_resume_evidence(service, &tab.id);
+        match decide_for_tab(service, &tab, &deadline_evidence, &durable_resume) {
             LostCommandRestoreDecision::Reissue {
                 command,
                 attempt_id,
@@ -754,11 +917,14 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                     owner,
                     command,
                     attempt_id,
-                    deadline_command_lost: false,
-                    deadline_opt_in_attempt_id: None,
+                    deadline_evidence,
                 });
             }
             LostCommandRestoreDecision::Skip(reason) => {
+                if reason == LostCommandSkipReason::AlreadyCompleted {
+                    reconcile_stale_completed_status(service, &tab.id);
+                    continue;
+                }
                 let saved_command = tab
                     .close_restore
                     .as_ref()
@@ -767,9 +933,10 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                     .close_restore
                     .as_ref()
                     .and_then(|state| state.lost_command_resume.as_ref());
-                if let Some(resume) =
-                    opt_in.filter(|resume| resume.status == LostCommandResumeStatus::Running)
-                {
+                if let Some(resume) = opt_in.filter(|resume| {
+                    resume.status == LostCommandResumeStatus::Running
+                        || durable_resume.is_running_attempt(&resume.attempt_id)
+                }) {
                     report_lost_command(
                         service,
                         owner.as_deref(),
@@ -787,6 +954,23 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
     pending
 }
 
+fn report_reissue_failed(
+    service: &ServiceContext,
+    owner: Option<&str>,
+    tab_id: &str,
+    command: &str,
+    attempt_id: &str,
+    reason: &str,
+) {
+    report_lost_command(
+        service,
+        owner,
+        tab_id,
+        Some(command),
+        LostCommandReissueReport::Failed { attempt_id, reason },
+    );
+}
+
 fn reissue_lost_command(
     service: &ServiceContext,
     item: PendingLostCommandReissue,
@@ -801,67 +985,72 @@ fn reissue_lost_command(
     let pty_claim = match service.pty_ownership.acquire(&item.tab_id) {
         Ok(claim) => claim,
         Err(error) => {
-            report_lost_command(
+            report_reissue_failed(
                 service,
                 item.owner.as_deref(),
                 &item.tab_id,
-                Some(&item.command),
-                LostCommandReissueReport::Failed {
-                    attempt_id: &item.attempt_id,
-                    reason: &error,
-                },
+                &item.command,
+                &item.attempt_id,
+                &error,
             );
             return;
         }
     };
-    let cwd = service
-        .mux
-        .read()
-        .get_tab(&item.tab_id)
-        .and_then(|tab| tab.cwd.clone());
+    let cwd = service.mux.read().get_tab(&item.tab_id).and_then(|tab| tab.cwd.clone());
     let write_locked = service.tab_write_lock(&item.tab_id).is_some();
-    let cwd_valid = service
-        .validate_request_cwd(None, Some(&item.tab_id), cwd.as_deref())
-        .is_ok();
+    let cwd_valid = service.validate_request_cwd(None, Some(&item.tab_id), cwd.as_deref()).is_ok();
+    let live_timeout_armed = ARMED
+        .lock()
+        .get(&item.tab_id)
+        .is_some_and(|entry| entry.deadline.model.duration_ms.is_some());
+    let durable_resume = load_resume_evidence(service, &item.tab_id);
+    let durable_timeout_bound = durable_resume.requires_timeout();
     let claimed = {
         let mut mux = service.mux.write();
         match mux.get_tab_mut(&item.tab_id) {
             None => Err("tab closed before restore".to_string()),
+            Some(tab) if tab.cwd != cwd => Err("tab cwd changed during restore".to_string()),
             Some(tab) => {
-                if tab.cwd != cwd {
-                    Err("tab cwd changed during restore".to_string())
-                } else {
-                    let input = restore_input_for_tab(
-                        tab,
-                        write_locked,
-                        cwd_valid,
-                        item.deadline_command_lost,
-                        item.deadline_opt_in_attempt_id.as_deref(),
-                    );
-                    match decide_lost_command_restore(&input) {
-                        LostCommandRestoreDecision::Reissue {
-                            command,
-                            attempt_id,
-                        } if attempt_id == item.attempt_id => {
-                            if let Some(restore) = tab.close_restore.as_mut() {
-                                if let Some(resume) = restore.lost_command_resume.as_mut() {
-                                    resume.status = LostCommandResumeStatus::Reissued;
-                                }
-                                restore.stopped = false;
-                            }
-                            tab.restored_from_snapshot = false;
-                            Ok(Ok((command, attempt_id)))
-                        }
-                        LostCommandRestoreDecision::Reissue { .. } => {
-                            Err("opt-in attempt identity changed during restore".to_string())
-                        }
-                        LostCommandRestoreDecision::Skip(reason) => Ok(Err(reason)),
+                let requires_timeout = durable_timeout_bound
+                    || tab
+                        .close_restore
+                        .as_ref()
+                        .and_then(|state| state.lost_command_resume.as_ref())
+                        .is_some_and(|resume| resume.timeout_bound);
+                let input = restore_input_for_tab(
+                    tab,
+                    write_locked,
+                    cwd_valid,
+                    item.deadline_evidence.as_ref(),
+                    durable_resume.as_state(),
+                );
+                match decide_lost_command_restore(&input) {
+                    LostCommandRestoreDecision::Reissue { .. }
+                        if requires_timeout && !live_timeout_armed =>
+                    {
+                        Ok(Err(LostCommandSkipReason::DeadlineMissing))
                     }
+                    LostCommandRestoreDecision::Reissue { command, attempt_id }
+                        if attempt_id == item.attempt_id =>
+                    {
+                        if let Some(restore) = tab.close_restore.as_mut() {
+                            if let Some(resume) = restore.lost_command_resume.as_mut() {
+                                resume.status = LostCommandResumeStatus::Reissued;
+                            }
+                            restore.stopped = false;
+                        }
+                        tab.restored_from_snapshot = false;
+                        Ok(Ok((command, attempt_id, requires_timeout)))
+                    }
+                    LostCommandRestoreDecision::Reissue { .. } => {
+                        Err("opt-in attempt identity changed during restore".to_string())
+                    }
+                    LostCommandRestoreDecision::Skip(reason) => Ok(Err(reason)),
                 }
             }
         }
     };
-    let (command, attempt_id) = match claimed {
+    let (command, attempt_id, requires_timeout) = match claimed {
         Ok(Ok(claimed)) => claimed,
         Ok(Err(reason)) => {
             drop(pty_claim);
@@ -870,42 +1059,43 @@ fn reissue_lost_command(
                 item.owner.as_deref(),
                 &item.tab_id,
                 Some(&item.command),
-                LostCommandReissueReport::Skipped {
-                    attempt_id: &item.attempt_id,
-                    reason,
-                },
+                LostCommandReissueReport::Skipped { attempt_id: &item.attempt_id, reason },
             );
             return;
         }
         Err(reason) => {
             drop(pty_claim);
-            report_lost_command(
+            report_reissue_failed(
                 service,
                 item.owner.as_deref(),
                 &item.tab_id,
-                Some(&item.command),
-                LostCommandReissueReport::Failed {
-                    attempt_id: &item.attempt_id,
-                    reason: &reason,
-                },
+                &item.command,
+                &item.attempt_id,
+                &reason,
             );
             return;
         }
     };
 
-    // Persist the consumed one-shot claim before writing any bytes so a crash cannot replay.
-    if let Err(error) = persist_claim(service) {
+    // Persist the consumed one-shot claim in both durable evidence and desk snapshot before writing.
+    if let Err(error) = persist_resume_status(
+        service,
+        &item.tab_id,
+        &attempt_id,
+        LostCommandResumeStatus::Reissued,
+        requires_timeout,
+    )
+    .and_then(|()| persist_claim(service))
+    {
         drop(pty_claim);
         service.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
-        report_lost_command(
+        report_reissue_failed(
             service,
             item.owner.as_deref(),
             &item.tab_id,
-            Some(&command),
-            LostCommandReissueReport::Failed {
-                attempt_id: &attempt_id,
-                reason: &error,
-            },
+            &command,
+            &attempt_id,
+            &error,
         );
         return;
     }
@@ -943,15 +1133,13 @@ fn reissue_lost_command(
                 tab.utility_command_pending = false;
             }
             service.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
-            report_lost_command(
+            report_reissue_failed(
                 service,
                 item.owner.as_deref(),
                 &item.tab_id,
-                Some(&command),
-                LostCommandReissueReport::Failed {
-                    attempt_id: &attempt_id,
-                    reason: &error,
-                },
+                &command,
+                &attempt_id,
+                &error,
             );
         }
     }

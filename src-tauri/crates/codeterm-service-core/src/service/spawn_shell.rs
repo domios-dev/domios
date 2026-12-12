@@ -271,9 +271,11 @@ impl ServiceContext {
                 tab.purpose = spec.purpose;
                 tab.close_restore = Some(crate::multiplexer::types::CloseRestoreTabState {
                     utility_owner_tab_id: spec.creator_tab_id.clone(),
-                    lost_command_resume: spec
-                        .resume_lost_command
-                        .then(crate::multiplexer::types::LostCommandResume::pending_start),
+                    lost_command_resume: spec.resume_lost_command.then(|| {
+                        crate::multiplexer::types::LostCommandResume::pending_start(
+                            spec.timeout.is_some(),
+                        )
+                    }),
                     command: spec.cmd.clone(),
                     ..Default::default()
                 });
@@ -319,6 +321,9 @@ impl ServiceContext {
             }
             result
         };
+        if reused.is_some() {
+            self.remove_opt_in_resume_evidence(&tab_id);
+        }
         if let Some(timeout) = spec.timeout.as_deref() {
             if let Err(error) = self.set_utility_timeout(
                 &tab_id,
