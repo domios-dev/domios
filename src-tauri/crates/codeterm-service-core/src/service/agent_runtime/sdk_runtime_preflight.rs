@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -381,6 +382,27 @@ pub(crate) fn validate_executable_header(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlatformScanMode {
+    MandatoryVendor,
+    OptionalDependencyTree,
+}
+
+fn is_link_or_reparse_point(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 fn valid_package_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment.len() <= 128
@@ -449,7 +471,7 @@ pub(crate) fn verify_packaged_sdk_vendor(
             script_path.display()
         )
     })?;
-    if script_meta.file_type().is_symlink() || !script_meta.is_file() {
+    if is_link_or_reparse_point(&script_meta) || !script_meta.is_file() {
         return Err(format!(
             "SDK runtime script {} must be a regular non-symlink file",
             script_path.display()
@@ -468,7 +490,7 @@ pub(crate) fn verify_packaged_sdk_vendor(
             vendor_dir.display()
         )
     })?;
-    if vendor_meta.file_type().is_symlink() || !vendor_meta.is_dir() {
+    if is_link_or_reparse_point(&vendor_meta) || !vendor_meta.is_dir() {
         return Err(format!(
             "Packaged {provider_name} SDK runtime directory {} must be a regular directory",
             vendor_dir.display()
@@ -486,12 +508,15 @@ pub(crate) fn verify_packaged_sdk_vendor(
             vendor_dir.display()
         ));
     }
+    let mut visited_vendor = HashSet::from([canonical_vendor.clone()]);
     reject_forbidden_platform_packages(
         &canonical_vendor,
         &canonical_root,
         &forbidden_prefix,
         provider_name,
         required_cli,
+        PlatformScanMode::MandatoryVendor,
+        &mut visited_vendor,
     )?;
     inspect_optional_node_modules(
         &canonical_root,
@@ -507,7 +532,7 @@ pub(crate) fn verify_packaged_sdk_vendor(
             manifest_path.display()
         )
     })?;
-    if manifest_meta.file_type().is_symlink() || !manifest_meta.is_file() {
+    if is_link_or_reparse_point(&manifest_meta) || !manifest_meta.is_file() {
         return Err(format!(
             "Packaged {provider_name} SDK manifest {} must be a regular non-symlink file",
             manifest_path.display()
@@ -585,7 +610,7 @@ pub(crate) fn verify_packaged_sdk_vendor(
             entry_path.display()
         )
     })?;
-    if entry_meta.file_type().is_symlink() || !entry_meta.is_file() {
+    if is_link_or_reparse_point(&entry_meta) || !entry_meta.is_file() {
         return Err(format!(
             "Packaged {provider_name} SDK module {} must be a regular non-symlink file",
             entry_path.display()
@@ -640,9 +665,9 @@ fn inspect_optional_node_modules(
             ));
         }
     };
-    if meta.file_type().is_symlink() {
+    if is_link_or_reparse_point(&meta) {
         return Err(format!(
-            "Packaged {provider_name} SDK directory {} cannot be a symlink",
+            "Packaged {provider_name} SDK directory {} cannot be a symlink or junction",
             node_modules_dir.display()
         ));
     }
@@ -664,12 +689,15 @@ fn inspect_optional_node_modules(
             node_modules_dir.display()
         ));
     }
+    let mut visited = HashSet::from([canonical_node_modules.clone()]);
     reject_forbidden_platform_packages(
         &canonical_node_modules,
         canonical_root,
         forbidden_prefix,
         provider_name,
         required_cli,
+        PlatformScanMode::OptionalDependencyTree,
+        &mut visited,
     )
 }
 
@@ -679,6 +707,8 @@ fn reject_forbidden_platform_packages(
     forbidden_prefix: &str,
     provider_name: &str,
     required_cli: Option<&str>,
+    mode: PlatformScanMode,
+    visited: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|error| {
         format!(
@@ -712,11 +742,18 @@ fn reject_forbidden_platform_packages(
                 path.display()
             )
         })?;
-        if meta.file_type().is_symlink() {
-            return Err(format!(
-                "Packaged {provider_name} SDK entry {} cannot be a symlink",
-                path.display()
-            ));
+        if is_link_or_reparse_point(&meta) {
+            match mode {
+                PlatformScanMode::MandatoryVendor => {
+                    return Err(format!(
+                        "Packaged {provider_name} SDK entry {} cannot be a symlink or junction",
+                        path.display()
+                    ));
+                }
+                // Treat ordinary linked optional dependencies (e.g. pnpm symlinks/junctions)
+                // as opaque leaves without following or traversing outside targets.
+                PlatformScanMode::OptionalDependencyTree => continue,
+            }
         }
         if meta.is_dir() {
             let canonical_child = fs::canonicalize(&path).map_err(|error| {
@@ -731,12 +768,17 @@ fn reject_forbidden_platform_packages(
                     path.display()
                 ));
             }
+            if !visited.insert(canonical_child.clone()) {
+                continue;
+            }
             reject_forbidden_platform_packages(
                 &canonical_child,
                 canonical_root,
                 forbidden_prefix,
                 provider_name,
                 required_cli,
+                mode,
+                visited,
             )?;
         }
     }

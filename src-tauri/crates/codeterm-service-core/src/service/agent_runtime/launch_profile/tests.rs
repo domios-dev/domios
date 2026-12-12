@@ -451,6 +451,49 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
     )
     .unwrap();
 
+    // Ordinary pnpm-style linked dependency leaves (Unix symlinks / Windows NTFS junctions)
+    // pointing outside the plugin are treated as opaque without descending into external targets,
+    // while forbidden-named links, root node_modules links, and mandatory vendor links fail closed.
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(outside.path().join("runtime-sdk-trap-x64")).unwrap();
+    let remove_dir_link = |link: &std::path::Path| {
+        #[cfg(unix)]
+        std::fs::remove_file(link).unwrap();
+        #[cfg(windows)]
+        std::fs::remove_dir(link).unwrap();
+    };
+
+    let benign_dep_link = node_modules_dir.join("benign-linked-dep");
+    let scoped_pkg_link = node_modules_dir.join("@fixture").join("runtime-sdk");
+    codeterm_util::fs_links::directory_link(outside.path(), &benign_dep_link).unwrap();
+    codeterm_util::fs_links::directory_link(outside.path(), &scoped_pkg_link).unwrap();
+    super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap();
+
+    let forbidden_link = node_modules_dir
+        .join("@fixture")
+        .join("runtime-sdk-win32-x64");
+    codeterm_util::fs_links::directory_link(outside.path(), &forbidden_link).unwrap();
+    let forbidden_link_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(
+        forbidden_link_err.contains("Forbidden optional SDK Vendor Fixture SDK platform binary"),
+        "{forbidden_link_err}"
+    );
+    remove_dir_link(&forbidden_link);
+    remove_dir_link(&scoped_pkg_link);
+    remove_dir_link(&benign_dep_link);
+
     for (root_dir, forbidden_dir) in [
         (&vendor_dir, vendor_dir.join("runtime-sdk-win32-x64")),
         (
@@ -501,37 +544,40 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
     );
     std::fs::remove_file(&node_modules_dir).unwrap();
 
-    // Unsafe directory links and unreadable mandatory vendor subdirectories fail closed on Unix.
+    // Unsafe root node_modules link and mandatory vendor directory link fail closed cross-platform.
+    codeterm_util::fs_links::directory_link(outside.path(), &node_modules_dir).unwrap();
+    let nm_link_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(
+        nm_link_err.contains("cannot be a symlink or junction"),
+        "{nm_link_err}"
+    );
+    remove_dir_link(&node_modules_dir);
+
+    let vendor_link = vendor_dir.join("linked-dir");
+    codeterm_util::fs_links::directory_link(outside.path(), &vendor_link).unwrap();
+    let vendor_link_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(
+        vendor_link_err.contains("cannot be a symlink or junction"),
+        "{vendor_link_err}"
+    );
+    remove_dir_link(&vendor_link);
+
+    // Unreadable mandatory vendor subdirectories fail closed on Unix.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{symlink, PermissionsExt};
-
-        let outside = tempfile::tempdir().unwrap();
-        symlink(outside.path(), &node_modules_dir).unwrap();
-        let nm_link_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
-            &adapter,
-            &script_path,
-            &bundle_dir,
-            &sdk,
-        )
-        .unwrap_err();
-        assert!(nm_link_err.contains("cannot be a symlink"), "{nm_link_err}");
-        std::fs::remove_file(&node_modules_dir).unwrap();
-
-        let vendor_link = vendor_dir.join("linked-dir");
-        symlink(outside.path(), &vendor_link).unwrap();
-        let vendor_link_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
-            &adapter,
-            &script_path,
-            &bundle_dir,
-            &sdk,
-        )
-        .unwrap_err();
-        assert!(
-            vendor_link_err.contains("cannot be a symlink"),
-            "{vendor_link_err}"
-        );
-        std::fs::remove_file(&vendor_link).unwrap();
+        use std::os::unix::fs::PermissionsExt;
 
         let unreadable = vendor_dir.join("unreadable");
         std::fs::create_dir_all(&unreadable).unwrap();
