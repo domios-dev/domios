@@ -31,25 +31,25 @@ export function SessionMcpDetails({ tabId }: { tabId: string }) {
       </div>
 
       {statusText && (
-        <p role="status" aria-live="polite" className="text-[11px] text-[var(--ct-fg-muted)]">
+        <p role="status" aria-live="polite" className="text-[11px] text-[var(--ct-muted-fg)]">
           {statusText}
         </p>
       )}
 
       {mcp.error && (
-        <p role="alert" className="text-[11px] text-[var(--ct-danger,currentColor)]">
+        <p role="alert" className="text-[11px] text-[var(--ct-err)]">
           {mcp.error}
         </p>
       )}
 
       {unavailable && (
-        <p data-testid="session-mcp-unavailable" className="text-[11px] text-[var(--ct-fg-muted)]">
+        <p data-testid="session-mcp-unavailable" className="text-[11px] text-[var(--ct-muted-fg)]">
           {mcp.snapshot?.reason ?? "MCP server controls are unavailable for this session."}
         </p>
       )}
 
       {mcp.snapshot?.supported && mcp.snapshot.available && mcp.snapshot.servers.length === 0 && (
-        <p data-testid="session-mcp-empty" className="text-[11px] text-[var(--ct-fg-muted)]">
+        <p data-testid="session-mcp-empty" className="text-[11px] text-[var(--ct-muted-fg)]">
           No MCP servers configured for this session.
         </p>
       )}
@@ -70,20 +70,20 @@ export function SessionMcpDetails({ tabId }: { tabId: string }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium break-all">{server.name}</span>
-                    <span data-testid={`mcp-status-${server.name}`} className="text-[11px] text-[var(--ct-fg-muted)]">
+                    <span data-testid={`mcp-status-${server.name}`} className="text-[11px] text-[var(--ct-muted-fg)]">
                       {mcpStatusLabel(server.status)}
                     </span>
-                    {server.scope && <span className="text-[10px] text-[var(--ct-fg-muted)]">· {server.scope}</span>}
-                    {server.transport && <span className="text-[10px] text-[var(--ct-fg-muted)]">· {server.transport}</span>}
-                    {tools && <span className="text-[10px] text-[var(--ct-fg-muted)]">· {tools}</span>}
+                    {server.scope && <span className="text-[10px] text-[var(--ct-muted-fg)]">· {server.scope}</span>}
+                    {server.transport && <span className="text-[10px] text-[var(--ct-muted-fg)]">· {server.transport}</span>}
+                    {tools && <span className="text-[10px] text-[var(--ct-muted-fg)]">· {tools}</span>}
                   </div>
                   {server.serverInfo && (
-                    <p className="text-[10px] text-[var(--ct-fg-muted)]">
+                    <p className="text-[10px] text-[var(--ct-muted-fg)]">
                       {server.serverInfo.name}{server.serverInfo.version ? ` ${server.serverInfo.version}` : ""}
                     </p>
                   )}
                   {server.error && (
-                    <p className="text-[11px] text-[var(--ct-danger,currentColor)] break-words">
+                    <p className="text-[11px] text-[var(--ct-err)] break-words">
                       {server.error}
                     </p>
                   )}
