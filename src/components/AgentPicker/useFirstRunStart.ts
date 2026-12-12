@@ -6,6 +6,7 @@ import { firstRunGeneralTarget } from "./firstRunNavigation";
 import { installAndWait, ProviderInstallError } from "../../lib/firstRunInstall";
 import { missingInstallerPrerequisites } from "../../lib/providerCli";
 import { firstRunTransition } from "../../lib/firstRunFlow";
+import type { FirstRunConsentDecision } from "../../lib/claudeOnboardingFlow";
 import type { TabRef } from "./pickerNavigation";
 
 interface PendingStart {
@@ -24,7 +25,11 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
   const attempt = useRef<PendingStart | null>(null);
   useEffect(() => () => { attempt.current?.controller.abort(); attempt.current?.stop?.(); clearTimeout(attempt.current?.deadline); attempt.current = null; }, []);
 
-  const onConfirm = async (providerId: string, install = false) => {
+  const onConfirm = async (
+    providerId: string,
+    install = false,
+    consent?: FirstRunConsentDecision | null,
+  ) => {
     if (attempt.current) return;
     const current: PendingStart = { controller: new AbortController() };
     attempt.current = current;
@@ -73,7 +78,10 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
         setProgress("Starting General agent…");
       }
       current.deadline = setTimeout(() => fail("Timed out waiting for the General agent to become ready."), 300_000);
-      await invoke("complete_general_agent_first_run", { providerId });
+      await invoke("complete_general_agent_first_run", {
+        providerId,
+        ...(consent ? { consent } : {}),
+      });
       const state = await invoke<MultiplexerState>("mux_get_state");
       if (attempt.current !== current) return;
       target = firstRunGeneralTarget(state);

@@ -15,6 +15,7 @@ pub mod binding_wait;
 pub mod blocker;
 pub(crate) mod capability_hints;
 mod first_run;
+pub mod first_run_consent;
 mod fresh_session;
 pub mod identity;
 pub mod instructions;
@@ -56,8 +57,13 @@ pub fn persist_switched_tab_session(mux: &crate::MuxState, tab_id: &str, session
 }
 
 pub use first_run::{
-    complete_first_run_core, ensure_first_run_tab, needs_first_run_picker, purge_snapshot_ghosts,
-    purge_snapshot_ghosts_with_evictions, snapshot_has_protected_main, FIRST_RUN_TAB_MARKER,
+    complete_first_run_core, complete_first_run_with_consent, ensure_first_run_tab,
+    needs_first_run_picker, purge_snapshot_ghosts, purge_snapshot_ghosts_with_evictions,
+    snapshot_has_protected_main, FIRST_RUN_TAB_MARKER,
+};
+pub use first_run_consent::{
+    prepare_first_run_consent, FirstRunConsentBinding, FirstRunConsentContext,
+    FirstRunConsentDecision,
 };
 pub use fresh_session::{
     second_general_refusal, FreshGeneralSessionRequest, SECOND_GENERAL_REFUSED,

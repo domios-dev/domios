@@ -1024,3 +1024,128 @@ async fn remote_browser_action_endpoint_enforces_owner_authority_installation_id
     .unwrap_err();
     assert_eq!(err.0, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enforce_owner_authority() {
+    let (mut mux, tab) = MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    state.mesh.lock().paired_peers.insert(
+        "peer-full-late".into(),
+        paired_peer("peer-full-late", "remote-work", AccessLevel::Full),
+    );
+    let app = test_app(state.clone());
+
+    // 1. Remote request created before URL appears starts with browserAction=None.
+    let pending = state
+        .svc
+        .secure_input()
+        .create(
+            SecureInputCreateParams {
+                target_installation_id: "peer-full-late".into(),
+                target_machine_name: "remote-work".into(),
+                is_remote: true,
+                consumer: SecureInputConsumer::ProviderLogin {
+                    tab_id: "remote-tab-1".into(),
+                    provider_id: Some("claude".into()),
+                    account: Some("default".into()),
+                    login_id: Some("login-late-1".into()),
+                    session_id: None,
+                    nonce: Some("nonce-late-1".into()),
+                    epoch: Some(1),
+                    method_id: None,
+                },
+                kind: SecureInputKind::Code,
+                reason: "Late URL remote sign-in".into(),
+                requester_tab_id: Some(tab.clone()),
+                ttl_secs: Some(120),
+                plugin_input: None,
+                browser_action: None,
+            },
+            secure_input::now_ms(),
+        )
+        .unwrap();
+    let req_id = pending.request_id.clone();
+
+    // 2. Agent tab is forbidden from invoking owner browser-action refresh or peer notify-changed.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/requests/{req_id}/browser-action/refresh"),
+        &agent_token,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/notify-changed",
+        &agent_token,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 3. Updating browserAction in place preserves requestId and exposes action only while Pending.
+    let official_action = SecureInputBrowserAction {
+        url: "https://claude.ai/oauth/authorize?state=late-arrived".into(),
+        destination_host: "claude.ai".into(),
+        account_label: Some("owner@example.test".into()),
+        billing_mode: Some("subscription".into()),
+        cli_auth_state: Some("signed_out".into()),
+        sdk_auth_state: Some("missing".into()),
+        entitlement_state: Some("blocked_unverified".into()),
+        next_action: None,
+        recovery_action: None,
+        callback_supported: Some(true),
+    };
+    let (updated, changed) = state
+        .svc
+        .secure_input()
+        .update_browser_action(&req_id, Some(official_action), secure_input::now_ms())
+        .unwrap();
+    assert!(changed);
+    assert_eq!(updated.request_id, req_id);
+    assert_eq!(
+        updated.browser_action.as_ref().map(|a| a.destination_host.as_str()),
+        Some("claude.ai")
+    );
+
+    // 4. Downgrading the paired peer to ReadOnly immediately clears stale browserAction on owner list.
+    state
+        .mesh
+        .lock()
+        .paired_peers
+        .get_mut("peer-full-late")
+        .unwrap()
+        .access_level = AccessLevel::ReadOnly;
+    let (status, list_body) = json_request(
+        &app,
+        "GET",
+        "/api/secure-input/requests",
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let listed: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    let card = listed["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["requestId"] == req_id)
+        .unwrap();
+    assert!(
+        card.get("browserAction").is_none() || card["browserAction"].is_null(),
+        "stale browserAction must clear when peer loses Full access: {card}"
+    );
+}

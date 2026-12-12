@@ -8,7 +8,23 @@ export type ClaudeOnboardingStep =
 export interface OnboardingBinding {
   tabId: string;
   nonce: string;
+  workspaceCwd: string;
   epoch: number;
+}
+
+export interface FirstRunConsentContext {
+  providerId: string;
+  binding: OnboardingBinding;
+  requiredSteps: ClaudeOnboardingStep[];
+}
+
+export interface FirstRunConsentDecision {
+  binding: OnboardingBinding;
+  theme?: "dark" | "light" | "system" | null;
+  securityAcknowledged: boolean;
+  directoryTrusted: boolean;
+  environmentChoice?: "configure" | "not_now" | null;
+  bypassAcknowledged: boolean;
 }
 
 export interface OnboardingOption {
@@ -20,8 +36,9 @@ export interface ClaudeOnboardingState {
   binding: OnboardingBinding;
   providerPresent: boolean;
   offerWhenAbsent: boolean;
+  requiredSteps: readonly ClaudeOnboardingStep[];
   requiresBypassWarning: boolean;
-  theme: string | null;
+  theme: "dark" | "light" | "system" | null;
   securityAcknowledged: boolean;
   directoryTrusted: boolean | null;
   environmentChoice: "configure" | "not_now" | null;
@@ -37,34 +54,75 @@ export interface OnboardingStepResult {
   persistedConsent: boolean;
 }
 
+const VALID_STEPS: ReadonlySet<string> = new Set([
+  "theme",
+  "security_acknowledgement",
+  "directory_trust",
+  "environment_setup",
+  "bypass_warning",
+]);
+
+function bindingsEqual(a: OnboardingBinding, b: OnboardingBinding): boolean {
+  return (
+    a.tabId === b.tabId
+    && a.nonce === b.nonce
+    && a.workspaceCwd === b.workspaceCwd
+    && a.epoch === b.epoch
+  );
+}
+
 export function createClaudeOnboardingState(params: {
   binding: OnboardingBinding;
   providerPresent: boolean;
-  requiresBypassWarning: boolean;
+  requiredSteps?: readonly ClaudeOnboardingStep[];
+  requiresBypassWarning?: boolean;
 }): ClaudeOnboardingState {
+  const requiredSteps: ClaudeOnboardingStep[] = params.requiredSteps
+    ? params.requiredSteps.filter((step): step is ClaudeOnboardingStep => VALID_STEPS.has(step))
+    : [
+        "theme",
+        "security_acknowledgement",
+        "directory_trust",
+        "environment_setup",
+        ...(params.requiresBypassWarning ? (["bypass_warning"] as const) : []),
+      ];
   return {
     binding: { ...params.binding },
     providerPresent: params.providerPresent,
     offerWhenAbsent: true,
-    requiresBypassWarning: params.requiresBypassWarning,
+    requiredSteps,
+    requiresBypassWarning: requiredSteps.includes("bypass_warning"),
     theme: null,
     securityAcknowledged: false,
     directoryTrusted: null,
     environmentChoice: null,
     bypassAcknowledged: false,
     declined: false,
-    unsafeActionsDeferred: true,
+    unsafeActionsDeferred: requiredSteps.length > 0,
   };
+}
+
+function isStepSatisfied(state: ClaudeOnboardingState, step: ClaudeOnboardingStep): boolean {
+  switch (step) {
+    case "theme":
+      return state.theme !== null;
+    case "security_acknowledgement":
+      return state.securityAcknowledged;
+    case "directory_trust":
+      return state.directoryTrusted === true;
+    case "environment_setup":
+      return state.environmentChoice !== null;
+    case "bypass_warning":
+      return state.bypassAcknowledged;
+  }
 }
 
 export function nextRequiredOnboardingStep(
   state: ClaudeOnboardingState,
 ): ClaudeOnboardingStep | null {
-  if (!state.theme) return "theme";
-  if (!state.securityAcknowledged) return "security_acknowledgement";
-  if (state.directoryTrusted !== true) return "directory_trust";
-  if (!state.environmentChoice) return "environment_setup";
-  if (state.requiresBypassWarning && !state.bypassAcknowledged) return "bypass_warning";
+  for (const step of state.requiredSteps) {
+    if (!isStepSatisfied(state, step)) return step;
+  }
   return null;
 }
 
@@ -76,6 +134,19 @@ export function onboardingReadyForInference(state: ClaudeOnboardingState): boole
   );
 }
 
+export function toFirstRunConsentDecision(
+  state: ClaudeOnboardingState,
+): FirstRunConsentDecision {
+  return {
+    binding: { ...state.binding },
+    theme: state.theme,
+    securityAcknowledged: state.securityAcknowledged,
+    directoryTrusted: state.directoryTrusted === true,
+    environmentChoice: state.environmentChoice,
+    bypassAcknowledged: state.bypassAcknowledged,
+  };
+}
+
 export function applyOnboardingDecision(
   current: ClaudeOnboardingState,
   decision: {
@@ -85,11 +156,7 @@ export function applyOnboardingDecision(
     presentedOptions: readonly OnboardingOption[];
   },
 ): OnboardingStepResult {
-  if (
-    decision.binding.tabId !== current.binding.tabId
-    || decision.binding.nonce !== current.binding.nonce
-    || decision.binding.epoch !== current.binding.epoch
-  ) {
+  if (!bindingsEqual(decision.binding, current.binding)) {
     return {
       ok: false,
       state: current,
@@ -120,13 +187,18 @@ export function applyOnboardingDecision(
   }
 
   const next: ClaudeOnboardingState = { ...current, declined: false };
+  let persistedConsent = false;
   switch (expectedStep) {
     case "theme": {
-      if (!["dark", "light", "system"].includes(decision.selectedOptionId)) {
+      if (
+        decision.selectedOptionId !== "dark"
+        && decision.selectedOptionId !== "light"
+        && decision.selectedOptionId !== "system"
+      ) {
         return { ok: false, state: current, error: "Unsupported theme choice", persistedConsent: false };
       }
       next.theme = decision.selectedOptionId;
-      return { ok: true, state: next, persistedConsent: false };
+      break;
     }
     case "security_acknowledgement": {
       if (decision.selectedOptionId === "decline") {
@@ -139,7 +211,7 @@ export function applyOnboardingDecision(
         return { ok: false, state: current, error: "Unknown security acknowledgement choice", persistedConsent: false };
       }
       next.securityAcknowledged = true;
-      return { ok: true, state: next, persistedConsent: false };
+      break;
     }
     case "directory_trust": {
       if (decision.selectedOptionId === "decline") {
@@ -152,17 +224,15 @@ export function applyOnboardingDecision(
         return { ok: false, state: current, error: "Unknown directory trust choice", persistedConsent: false };
       }
       next.directoryTrusted = true;
-      return { ok: true, state: next, persistedConsent: true };
+      persistedConsent = true;
+      break;
     }
     case "environment_setup": {
       if (decision.selectedOptionId !== "not_now" && decision.selectedOptionId !== "configure") {
         return { ok: false, state: current, error: "Unknown environment setup choice", persistedConsent: false };
       }
       next.environmentChoice = decision.selectedOptionId;
-      if (!next.requiresBypassWarning) {
-        next.unsafeActionsDeferred = false;
-      }
-      return { ok: true, state: next, persistedConsent: false };
+      break;
     }
     case "bypass_warning": {
       if (decision.selectedOptionId === "decline") {
@@ -175,21 +245,22 @@ export function applyOnboardingDecision(
         return { ok: false, state: current, error: "Unknown bypass warning choice", persistedConsent: false };
       }
       next.bypassAcknowledged = true;
-      next.unsafeActionsDeferred = false;
-      return { ok: true, state: next, persistedConsent: true };
+      persistedConsent = true;
+      break;
     }
   }
+
+  if (nextRequiredOnboardingStep(next) === null) {
+    next.unsafeActionsDeferred = false;
+  }
+  return { ok: true, state: next, persistedConsent };
 }
 
 export function retryDeclinedOnboarding(
   current: ClaudeOnboardingState,
   binding: OnboardingBinding,
 ): OnboardingStepResult {
-  if (
-    binding.tabId !== current.binding.tabId
-    || binding.nonce !== current.binding.nonce
-    || binding.epoch !== current.binding.epoch
-  ) {
+  if (!bindingsEqual(binding, current.binding)) {
     return {
       ok: false,
       state: current,

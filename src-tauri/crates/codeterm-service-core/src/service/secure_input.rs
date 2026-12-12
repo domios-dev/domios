@@ -693,6 +693,60 @@ impl SecureInputRegistry {
             .map(|entry| entry.view.clone())
     }
 
+    /// Updates or clears `browser_action` in place on an existing `Pending` request without
+    /// recreating it. Non-pending or in-flight requests always clear `browser_action` to `None`.
+    pub fn update_browser_action(
+        &self,
+        request_id: &str,
+        browser_action: Option<SecureInputBrowserAction>,
+        now: u64,
+    ) -> Option<(SecureInputRequestView, bool)> {
+        let mut inner = self.inner.lock();
+        expire_stale_locked(&mut inner, now);
+        let entry = inner.requests.get_mut(request_id)?;
+        let next = if entry.view.status == SecureInputStatus::Pending && !entry.in_flight {
+            browser_action
+        } else {
+            None
+        };
+        let changed = entry.view.browser_action != next;
+        entry.view.browser_action = next;
+        Some((entry.view.clone(), changed))
+    }
+
+    /// Lists active `Pending` `ProviderLogin` requests matching an optional remote peer
+    /// installation id or optional local tab id.
+    pub fn pending_provider_login_requests(
+        &self,
+        remote_peer_id: Option<&str>,
+        local_tab_id: Option<&str>,
+        now: u64,
+    ) -> Vec<SecureInputRequestView> {
+        let mut inner = self.inner.lock();
+        expire_stale_locked(&mut inner, now);
+        inner
+            .order
+            .iter()
+            .filter_map(|id| inner.requests.get(id))
+            .filter(|entry| {
+                if entry.in_flight || entry.view.status != SecureInputStatus::Pending {
+                    return false;
+                }
+                let SecureInputConsumer::ProviderLogin { tab_id, .. } = &entry.view.consumer else {
+                    return false;
+                };
+                if let Some(peer_id) = remote_peer_id {
+                    return entry.view.is_remote && entry.view.target_installation_id == peer_id;
+                }
+                if let Some(local_tab) = local_tab_id {
+                    return !entry.view.is_remote && tab_id == local_tab;
+                }
+                true
+            })
+            .map(|entry| entry.view.clone())
+            .collect()
+    }
+
     pub fn cancel(
         &self,
         request_id: &str,

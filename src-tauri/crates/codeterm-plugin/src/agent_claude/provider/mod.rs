@@ -79,6 +79,12 @@ impl AgentProvider for ClaudeProvider {
             .accounts
     }
 
+    fn first_run_onboarding(&self) -> Option<crate::provider::FirstRunOnboardingCapability> {
+        serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
+            .ok()?
+            .first_run_onboarding
+    }
+
     fn general_agent_offer_when_absent(&self) -> bool {
         true
     }

@@ -10,6 +10,7 @@ import {
   classifyBillingMode,
   evaluateAuthAndEntitlement,
   meetsMinVersion,
+  normalizeBillingMethod,
   validateExecutablePath,
 } from "./environment.mjs";
 import { MAX_PENDING_REQUESTS, RPC_ERROR, makeRpcNotification } from "./protocol.mjs";
@@ -178,7 +179,9 @@ export class ClaudeSdkSessionManager {
 
     const expectedSdkVersion = this.env.DOMIOS_SDK_PINNED_VERSION || PINNED_SDK_VERSION;
     const expectedPackage = this.env.DOMIOS_SDK_PACKAGE || PINNED_SDK_PACKAGE;
-    const execPath = params.executablePath || this.env.DOMIOS_CLAUDE_EXECUTABLE || "";
+    // Executable, installation, account, profile, billing choice and subscriber approval
+    // are strictly host-bound via trusted process environment, never untrusted RPC params.
+    const execPath = this.env.DOMIOS_CLAUDE_EXECUTABLE || "";
     const execCheck = validateExecutablePath(execPath, this.fsPort);
     if (!execCheck.ok) {
       this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, execCheck.reason);
@@ -208,10 +211,16 @@ export class ClaudeSdkSessionManager {
       );
     }
 
-    const accountId = params.accountId || this.env.DOMIOS_RUNTIME_ACCOUNT_ID || "default";
-    const installationId = params.installationId || this.env.DOMIOS_RUNTIME_INSTALLATION_ID || null;
-    const configDir = params.configDir || this.env.CLAUDE_CONFIG_DIR || null;
-    const endpoint = params.endpoint || this.env.ANTHROPIC_BASE_URL || null;
+    const accountId = this.env.DOMIOS_RUNTIME_ACCOUNT_ID || "default";
+    const installationId = this.env.DOMIOS_RUNTIME_INSTALLATION_ID || null;
+    const launchProfile = this.env.DOMIOS_RUNTIME_LAUNCH_PROFILE || null;
+    const configDir = this.env.CLAUDE_CONFIG_DIR || null;
+    const endpoint = this.env.ANTHROPIC_BASE_URL || null;
+    const selectedBillingMethod = normalizeBillingMethod(this.env.DOMIOS_RUNTIME_BILLING_METHOD);
+    const subscriberApproval =
+      this.env.DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL === "approved_verified"
+        ? "approved_verified"
+        : "unverified";
 
     this.sdk = sdkMod;
     this.sdkVersion = sdkVer || expectedSdkVersion;
@@ -219,13 +228,14 @@ export class ClaudeSdkSessionManager {
     this.launchScope = {
       installationId,
       accountId,
+      launchProfile,
       configDir,
       endpoint,
       cwd: typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd(),
       isolatedAccount: accountId !== "default",
-      allowInheritedApiKey: Boolean(params.allowInheritedApiKey),
-      selectedBillingMethod: params.selectedBillingMethod || null,
-      subscriberApproval: params.subscriberApproval || "unverified",
+      allowInheritedApiKey: false,
+      selectedBillingMethod,
+      subscriberApproval,
     };
     this.initialized = true;
 

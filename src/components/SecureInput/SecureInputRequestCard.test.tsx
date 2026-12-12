@@ -470,4 +470,81 @@ describe("SecureInputRequestCard", () => {
       host.remove();
     }
   });
+
+  it("updates a pending remote ProviderLogin card in place when the sign-in link arrives late and clears it on cancel", async () => {
+    const baseReq = sampleRequest({
+      requestId: "sir_late_remote_1",
+      isRemote: true,
+      targetMachineName: "peer-work",
+      consumer: {
+        type: "provider_login",
+        tab_id: "tab-remote-7",
+        provider_id: "claude",
+        account: "default",
+        login_id: "login-late-1",
+        nonce: "nonce-late-1",
+        epoch: 2,
+      },
+      targetLabel: "provider-login:tab-remote-7",
+      kind: "code",
+      reason: "Sign in on peer-work",
+      browserAction: null,
+    });
+    const refreshedReq: SecureInputRequestView = {
+      ...baseReq,
+      browserAction: {
+        url: "https://claude.ai/oauth/authorize?state=late-verified",
+        destinationHost: "claude.ai",
+        accountLabel: "owner@example.test",
+        billingMode: "subscription",
+        callbackSupported: true,
+      },
+    };
+    const onRefresh = vi.fn(async () => refreshedReq);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={baseReq}
+            onSubmit={vi.fn(async () => ({ ...baseReq, status: "delivered" }))}
+            onRefuse={vi.fn(async () => {})}
+            onRefreshBrowserAction={onRefresh}
+          />,
+        );
+      });
+      // Initially waiting: no stale or premature sign-in link button.
+      expect(host.textContent).toContain("Waiting for verified sign-in link from peer-work");
+      expect(host.textContent).not.toContain("Open sign-in page");
+
+      // Owner-triggered refresh updates the SAME request card in place once URL appears.
+      const checkBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Check sign-in link"),
+      )!;
+      await act(async () => {
+        checkBtn.click();
+      });
+      expect(onRefresh).toHaveBeenCalledWith("sir_late_remote_1");
+      expect(host.textContent).toContain("Open sign-in page");
+      expect(host.textContent).toContain("Destination: claude.ai");
+
+      // Target cancellation or cleared browserAction removes stale action immediately.
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={{ ...baseReq, browserAction: null }}
+            onSubmit={vi.fn(async () => ({ ...baseReq, status: "delivered" }))}
+            onRefuse={vi.fn(async () => {})}
+            onRefreshBrowserAction={onRefresh}
+          />,
+        );
+      });
+      expect(host.textContent).not.toContain("Open sign-in page");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
 });

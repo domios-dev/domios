@@ -45,6 +45,13 @@
     "continuation": "unverified"
   },
   "generalAgentOfferWhenAbsent": true,
+  "firstRunOnboarding": {
+    "theme": true,
+    "securityAcknowledgement": true,
+    "directoryTrust": true,
+    "environmentSetup": true,
+    "bypassWarning": true
+  },
   "displayName": "Claude Code",
   "binaryName": "claude",
   "cliBinary": "claude",

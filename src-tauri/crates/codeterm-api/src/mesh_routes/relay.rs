@@ -7,9 +7,11 @@ use axum::{
 use std::sync::LazyLock;
 
 mod analytics;
+mod browser_action_notify;
 mod caller;
 mod capability;
 mod cloud_producer;
+pub(crate) use browser_action_notify::broadcast_provider_login_changed;
 mod cloud_wake;
 #[cfg(test)]
 mod cloud_wake_tests;

@@ -32,6 +32,9 @@ use crate::{
     routes::AppState,
 };
 
+mod browser_refresh;
+pub(crate) use browser_refresh::install_provider_login_change_hook;
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -39,6 +42,10 @@ pub(crate) fn router() -> Router<AppState> {
             get(list_requests).post(create_request),
         )
         .route("/api/secure-input/requests/{id}", get(get_request))
+        .route(
+            "/api/secure-input/requests/{id}/browser-action/refresh",
+            post(browser_refresh::refresh_browser_action_route),
+        )
         .route(
             "/api/secure-input/requests/{id}/submit",
             post(submit_request),
@@ -51,6 +58,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/secure-input/provider-login/browser-action",
             post(fetch_pending_browser_action),
+        )
+        .route(
+            "/api/secure-input/provider-login/notify-changed",
+            post(browser_refresh::notify_provider_login_changed_route),
         )
 }
 
@@ -130,7 +141,7 @@ struct CancelRequestBody {
     reason: Option<String>,
 }
 
-fn no_store_json<T: serde::Serialize>(value: T) -> (HeaderMap, Json<T>) {
+pub(super) fn no_store_json<T: serde::Serialize>(value: T) -> (HeaderMap, Json<T>) {
     let mut headers = HeaderMap::new();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     (headers, Json(value))
@@ -146,7 +157,7 @@ fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
     (status, err.message().to_owned())
 }
 
-fn require_local_owner(state: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+pub(super) fn require_local_owner(state: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
     match authenticated_request(state, headers)? {
         (CallerIdentity::Local, AuthenticatedOrigin::Owner) => Ok(()),
         _ => Err((
@@ -313,15 +324,16 @@ fn map_plugin_input_refusal(
     (status, body)
 }
 
-struct BrowserActionMeta {
-    account_label: Option<String>,
-    billing_mode: Option<String>,
-    cli_auth_state: Option<String>,
-    sdk_auth_state: Option<String>,
-    entitlement_state: Option<String>,
-    next_action: Option<String>,
-    recovery_action: Option<String>,
-    callback_supported: Option<bool>,
+#[derive(Default)]
+pub(super) struct BrowserActionMeta {
+    pub(super) account_label: Option<String>,
+    pub(super) billing_mode: Option<String>,
+    pub(super) cli_auth_state: Option<String>,
+    pub(super) sdk_auth_state: Option<String>,
+    pub(super) entitlement_state: Option<String>,
+    pub(super) next_action: Option<String>,
+    pub(super) recovery_action: Option<String>,
+    pub(super) callback_supported: Option<bool>,
 }
 
 fn sanitize_optional_meta(value: Option<String>, max_chars: usize) -> Option<String> {
@@ -369,7 +381,7 @@ fn validate_verified_browser_action(
     })
 }
 
-async fn resolve_browser_action(
+pub(super) async fn resolve_browser_action(
     state: &AppState,
     is_tab_requester: bool,
     target_installation_id: &str,
@@ -712,7 +724,9 @@ async fn list_requests(
     headers: HeaderMap,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
     require_local_owner(&state, &headers)?;
-    let requests = state.svc.secure_input().list(secure_input::now_ms());
+    let now = secure_input::now_ms();
+    browser_refresh::reconcile_stale_browser_actions(&state, now);
+    let requests = state.svc.secure_input().list(now);
     Ok(no_store_json(serde_json::json!({ "requests": requests })))
 }
 

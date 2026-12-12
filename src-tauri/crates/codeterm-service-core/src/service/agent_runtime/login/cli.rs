@@ -513,6 +513,7 @@ fn publish(svc: &ServiceContext, tab: &str) {
     drop(jobs);
     svc.ui.emit("agent-runtime-state", event);
     crate::service::provider_accounts::login_changed(svc, tab);
+    super::notify_provider_login_browser_action_changed(svc, tab);
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);
 }
 

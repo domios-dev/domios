@@ -3,6 +3,9 @@ macro_rules! agent_provider_runtime_defaults {
         fn cli_login(&self) -> Option<CliLoginCapability> {
             None
         }
+        fn first_run_onboarding(&self) -> Option<crate::provider::FirstRunOnboardingCapability> {
+            None
+        }
         fn capability_probe(&self) -> Option<CapabilityProbe> {
             None
         }

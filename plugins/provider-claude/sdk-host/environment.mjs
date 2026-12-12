@@ -16,10 +16,14 @@ const DISALLOWED_SHELLS = new Set([
   "pwsh",
 ]);
 
-const CONFLICTING_SECRET_ENVS = [
+const API_KEY_BILLING_ENVS = [
   "ANTHROPIC_API_KEY",
   "CLAUDE_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
+];
+
+const CONFLICTING_SECRET_ENVS = [
+  ...API_KEY_BILLING_ENVS,
   "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
@@ -28,6 +32,21 @@ const EXCLUDED_RUNTIME_ENVS = [
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
   "CODETERM_CLAUDE_PROCESS_REGISTRY_DIR",
 ];
+
+export function normalizeBillingMethod(raw) {
+  const value = String(raw ?? "").trim().toLowerCase();
+  if (!value) return null;
+  if (["subscription", "claudeai", "claude.ai", "oauth", "pro", "max", "team"].includes(value)) {
+    return "subscription";
+  }
+  if (["console", "api", "api_key", "apikey"].includes(value)) {
+    return "api";
+  }
+  if (["sso", "enterprise_sso"].includes(value)) {
+    return "sso";
+  }
+  return null;
+}
 
 export function parseSemver(raw) {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(String(raw ?? "").trim());
@@ -71,11 +90,18 @@ export function validateExecutablePath(execPath, fsPort = fs) {
 
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
+  const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
   for (const [key, value] of Object.entries(hostEnv || {})) {
     if (typeof value !== "string") continue;
     const upper = key.toUpperCase();
-    if (upper.startsWith("CODETERM_")) continue;
+    if (upper.startsWith("CODETERM_") || upper.startsWith("DOMIOS_RUNTIME_") || upper.startsWith("DOMIOS_SDK_")) {
+      continue;
+    }
     if (EXCLUDED_RUNTIME_ENVS.some((name) => name.toUpperCase() === upper)) continue;
+    // Subscription selection must never leak ambient API keys into the SDK child process.
+    if (selectedMethod === "subscription" && API_KEY_BILLING_ENVS.some((name) => name.toUpperCase() === upper)) {
+      continue;
+    }
     if (scope.isolatedAccount && !scope.allowInheritedApiKey && CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper)) {
       continue;
     }
@@ -152,9 +178,10 @@ export function evaluateAuthAndEntitlement({
 } = {}) {
   const cliAuthenticated = cliAuth.status === "authenticated";
   const skipLogin = cliAuthenticated;
+  const normalizedSelection = normalizeBillingMethod(selectedBillingMethod);
 
   // Never silently switch a subscriber selection onto paid API billing.
-  if (selectedBillingMethod === "subscription" && billingMode === "api") {
+  if (normalizedSelection === "subscription" && billingMode === "api") {
     return {
       targetInstallationId,
       targetAccountId,
@@ -167,6 +194,22 @@ export function evaluateAuthAndEntitlement({
       skipLogin,
       recoveryAction:
         "Account selected Subscription mode, but an API key is active; refusing silent paid API billing. Switch explicitly to Console or remove conflicting API key.",
+    };
+  }
+
+  // Fail closed whenever the observed billing mode disagrees with the host-selected billing method.
+  if (normalizedSelection && billingMode !== "unknown" && normalizedSelection !== billingMode) {
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: "blocked_unverified",
+      allowedForInference: false,
+      skipLogin,
+      recoveryAction: `Selected billing method '${normalizedSelection}' does not match observed '${billingMode}' account authority; refusing inference.`,
     };
   }
 

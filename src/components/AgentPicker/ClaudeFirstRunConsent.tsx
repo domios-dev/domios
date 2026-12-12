@@ -6,8 +6,10 @@ import {
   nextRequiredOnboardingStep,
   onboardingReadyForInference,
   retryDeclinedOnboarding,
+  toFirstRunConsentDecision,
   type ClaudeOnboardingState,
   type ClaudeOnboardingStep,
+  type FirstRunConsentDecision,
   type OnboardingBinding,
   type OnboardingOption,
 } from "../../lib/claudeOnboardingFlow";
@@ -17,8 +19,8 @@ const STEP_COPY: Record<
   { title: string; body: string; options: readonly OnboardingOption[] }
 > = {
   theme: {
-    title: "Choose Claude Code appearance",
-    body: "Select the theme preference for Claude Code before initializing your workspace.",
+    title: "Choose appearance",
+    body: "Select your theme preference before initializing your workspace.",
     options: [
       { id: "dark", label: "Dark" },
       { id: "light", label: "Light" },
@@ -26,8 +28,8 @@ const STEP_COPY: Record<
     ],
   },
   security_acknowledgement: {
-    title: "Review Claude Code security notice",
-    body: "Claude Code can inspect files and propose edits or commands in your workspace. Review tool actions before approving them.",
+    title: "Review security notice",
+    body: "This agent can inspect files and propose edits or commands in your workspace. Review tool actions before approving them.",
     options: [
       { id: "accept", label: "I understand" },
       { id: "decline", label: "Decline" },
@@ -35,7 +37,7 @@ const STEP_COPY: Record<
   },
   directory_trust: {
     title: "Trust this workspace directory?",
-    body: "Claude Code requires explicit directory trust before accessing files or project settings. Declining keeps unsafe actions blocked.",
+    body: "Explicit directory trust is required before accessing files or project settings. Declining keeps unsafe actions blocked.",
     options: [
       { id: "trust", label: "Yes, trust this directory" },
       { id: "decline", label: "No, do not trust" },
@@ -43,7 +45,7 @@ const STEP_COPY: Record<
   },
   environment_setup: {
     title: "Configure environment helpers?",
-    body: "You can configure shell and terminal integration now or choose Not now to continue without modifying your shell.",
+    body: "Configure shell and hook integration now, or choose Not now to continue without modifying your provider settings.",
     options: [
       { id: "not_now", label: "Not now" },
       { id: "configure", label: "Configure environment" },
@@ -60,18 +62,20 @@ const STEP_COPY: Record<
 };
 
 export interface ClaudeFirstRunConsentProps {
+  providerName?: string;
   binding: OnboardingBinding;
+  requiredSteps: readonly ClaudeOnboardingStep[];
   providerPresent: boolean;
-  requiresBypassWarning?: boolean;
   busy?: boolean;
-  onComplete: (state: ClaudeOnboardingState) => void;
+  onComplete: (decision: FirstRunConsentDecision) => void;
   onCancel: () => void;
 }
 
 export function ClaudeFirstRunConsent({
+  providerName = "Agent",
   binding,
+  requiredSteps,
   providerPresent,
-  requiresBypassWarning = true,
   busy = false,
   onComplete,
   onCancel,
@@ -80,7 +84,7 @@ export function ClaudeFirstRunConsent({
     createClaudeOnboardingState({
       binding,
       providerPresent,
-      requiresBypassWarning,
+      requiredSteps,
     }),
   );
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +106,7 @@ export function ClaudeFirstRunConsent({
     setError(null);
     setFlowState(result.state);
     if (onboardingReadyForInference(result.state)) {
-      onComplete(result.state);
+      onComplete(toFirstRunConsentDecision(result.state));
     }
   };
 
@@ -120,12 +124,12 @@ export function ClaudeFirstRunConsent({
     return (
       <section
         role="region"
-        aria-label="Claude setup declined"
+        aria-label={`${providerName} setup declined`}
         data-testid="claude-first-run-consent"
         className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-left"
       >
         <h2 className="m-0 text-sm font-semibold text-[var(--ct-fg)]">
-          Consent declined — Claude setup paused
+          Consent declined — {providerName} setup paused
         </h2>
         <p className="m-0 text-xs text-[var(--ct-muted-fg)]">
           No directory trust or permission consent was saved, and unsafe actions remain deferred.
@@ -149,13 +153,18 @@ export function ClaudeFirstRunConsent({
   return (
     <section
       role="region"
-      aria-label="Claude first-run setup"
+      aria-label={`${providerName} first-run setup`}
       data-testid="claude-first-run-consent"
       data-onboarding-step={step}
       className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-[var(--ct-border)] bg-[var(--ct-surface)] p-4 text-left"
     >
       <h2 className="m-0 text-sm font-semibold text-[var(--ct-fg)]">{copy.title}</h2>
       <p className="m-0 text-xs text-[var(--ct-muted-fg)]">{copy.body}</p>
+      {step === "directory_trust" && (
+        <p className="m-0 break-all font-mono text-[11px] text-[var(--ct-muted-fg)]">
+          Workspace: {binding.workspaceCwd}
+        </p>
+      )}
       {error && <p role="alert" className="m-0 text-xs text-[var(--ct-red)]">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {copy.options.map((opt, idx) => (

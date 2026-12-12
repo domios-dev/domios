@@ -318,16 +318,40 @@ fn resolve_sdk_runtime(
             .env
             .insert("DOMIOS_RUNTIME_INSTALLATION_ID".into(), installation_id);
     }
-    if let Some(account_id) = svc
-        .mux
-        .read()
-        .get_tab(tab)
-        .map(|target| crate::service::provider_accounts::selected_account(target).to_owned())
-    {
+    if let Some(profile_name) = selected.profile.as_deref() {
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_LAUNCH_PROFILE".into(), profile_name.to_owned());
+    }
+    let (account_id, billing_method) = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab)
+            .map(|target| {
+                let account = crate::service::provider_accounts::selected_account(target).to_owned();
+                let billing = crate::service::provider_accounts::selected_billing_method(
+                    svc,
+                    target,
+                    adapter.id(),
+                    &account,
+                );
+                (Some(account), billing)
+            })
+            .unwrap_or((None, None))
+    };
+    if let Some(account_id) = account_id {
         selected
             .env
             .insert("DOMIOS_RUNTIME_ACCOUNT_ID".into(), account_id);
     }
+    if let Some(method) = billing_method {
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
+    }
+    // Subscriber SDK authorization is strictly host-owned and fails closed until verified.
+    selected
+        .env
+        .insert("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(), "unverified".into());
     Ok(())
 }
 

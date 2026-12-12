@@ -105,6 +105,7 @@ interface Props {
     expectedInstallationId: string,
   ) => Promise<SecureInputRequestView>;
   onRefuse: (requestId: string) => Promise<void>;
+  onRefreshBrowserAction?: (requestId: string) => Promise<SecureInputRequestView | null>;
   onDismiss?: (requestId: string) => void;
   /** Called when the card settles while focus was inside it, so the composer takes focus back. */
   onReturnFocus?: () => void;
@@ -152,11 +153,13 @@ export function SecureInputRequestCard({
   request,
   onSubmit,
   onRefuse,
+  onRefreshBrowserAction,
   onDismiss,
   onReturnFocus,
 }: Props) {
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [refreshingAction, setRefreshingAction] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -232,6 +235,22 @@ export function SecureInputRequestCard({
       setLocalError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRefreshBrowserAction = async () => {
+    if (!onRefreshBrowserAction || locked || refreshingAction) return;
+    setRefreshingAction(true);
+    setLocalError(null);
+    try {
+      const updated = await onRefreshBrowserAction(settled.requestId);
+      if (updated) {
+        setSettled(updated);
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRefreshingAction(false);
     }
   };
 
@@ -355,6 +374,25 @@ export function SecureInputRequestCard({
             </div>
           </div>
         )}
+        {status === "pending" &&
+          settled.consumer.type === "provider_login" &&
+          !browserAction &&
+          onRefreshBrowserAction && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--ct-border)] px-2.5 py-1.5 text-[11px]">
+              <span style={MUTED}>
+                Waiting for verified sign-in link from {settled.targetMachineName}…
+              </span>
+              <BlockButton
+                type="button"
+                disabled={locked || refreshingAction}
+                onClick={() => {
+                  void handleRefreshBrowserAction();
+                }}
+              >
+                {refreshingAction ? "Checking…" : "Check sign-in link"}
+              </BlockButton>
+            </div>
+          )}
         {status === "pending" ? (
           acceptsCodeInput ? (
             <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">

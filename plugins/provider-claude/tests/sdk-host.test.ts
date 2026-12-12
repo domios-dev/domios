@@ -269,7 +269,70 @@ try {
   assert.equal(deferredTurnOpts[1].forkSession, undefined);
   await deferredForkMgr.handle("session/close");
 
-  // 10. Secret redaction & bounded transport framing.
+  // 10. Host-bound authority ignores untrusted RPC approval/billing params and strips ambient API keys under Subscription mode.
+  const observedSubEnv: Record<string, string | undefined>[] = [];
+  const hostBoundMgr = new ClaudeSdkSessionManager({
+    env: {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      HOME: "/home/owner",
+      ANTHROPIC_API_KEY: "sk-ant-ambient-must-not-bill",
+      DOMIOS_RUNTIME_INSTALLATION_ID: "inst-host-1",
+      DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+      DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
+      DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+    },
+    nodeVersion: "v22.14.0",
+    sdkLoader: async () => ({
+      version: PINNED_SDK_VERSION,
+      module: {
+        query: ({ options }: any) => {
+          observedSubEnv.push(options.env);
+          return makeProbeQuery({
+            accountInfo: { email: "sub@example.test", subscriptionType: "pro", tokenSource: "oauth" },
+          });
+        },
+      },
+    }),
+  });
+  const hostBoundInit = await hostBoundMgr.handle("initialize", {
+    cwd: tmpDir,
+    // Untrusted RPC params attempting to spoof approval, billing method, and API key inheritance must be ignored.
+    subscriberApproval: "approved_verified",
+    selectedBillingMethod: "api",
+    allowInheritedApiKey: true,
+    accountId: "spoofed",
+    installationId: "spoofed-inst",
+  });
+  assert.equal(observedSubEnv.length, 1);
+  assert.equal(observedSubEnv[0].ANTHROPIC_API_KEY, undefined);
+  assert.equal(observedSubEnv[0].DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL, undefined);
+  assert.equal(hostBoundInit.account.targetInstallationId, "inst-host-1");
+  assert.equal(hostBoundInit.account.targetAccountId, "default");
+  assert.equal(hostBoundInit.account.entitlement, "blocked_unverified");
+  assert.equal(hostBoundInit.account.allowedForInference, false);
+  await hostBoundMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
+  await assert.rejects(
+    () => hostBoundMgr.handle("turn/start", { prompt: "must not bill API" }),
+    (err: any) => err.rpcCode === RPC_ERROR.ENTITLEMENT_BLOCKED,
+  );
+  // Mismatched billing authority (host selected api vs observed subscription, or sso vs api) fails closed.
+  const mismatchApi = evaluateAuthAndEntitlement({
+    cliAuth: { status: "authenticated" },
+    sdkAuth: { status: "authorized" },
+    billingMode: "subscription",
+    selectedBillingMethod: "api",
+    subscriberApproval: "approved_verified",
+  });
+  assert.equal(mismatchApi.allowedForInference, false);
+  const mismatchSso = evaluateAuthAndEntitlement({
+    cliAuth: { status: "authenticated" },
+    sdkAuth: { status: "authorized" },
+    billingMode: "api",
+    selectedBillingMethod: "sso",
+  });
+  assert.equal(mismatchSso.allowedForInference, false);
+
+  // 11. Secret redaction & bounded transport framing.
   const secrets = collectSecrets({ ANTHROPIC_API_KEY: "sk-ant-secret-99999" });
   assert.equal(redactText("Error with sk-ant-secret-99999 inside", secrets), "Error with <redacted> inside");
   const input = new PassThrough();

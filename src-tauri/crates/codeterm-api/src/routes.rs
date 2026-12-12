@@ -85,6 +85,7 @@ pub(super) fn create_router_with_preview_admission(
     preview_check_admission: std::sync::Arc<super::local_preview_routes::Admission>,
 ) -> Router {
     state.svc.install_live_transcript_capture();
+    super::secure_input_routes::install_provider_login_change_hook(&state);
     let router = Router::new()
         .route(
             "/api/tabs/{id}/preview/prepare",
@@ -933,6 +934,10 @@ pub(super) fn create_router_with_preview_admission(
         .route(
             "/api/agents/general/{tab_id}/restart",
             post(agent_routes::restart_general_agent_tab),
+        )
+        .route(
+            "/api/agents/general/first-run-context/{provider_id}",
+            get(agent_routes::prepare_general_agent_first_run),
         )
         .route(
             "/api/agents/general/complete-first-run",
