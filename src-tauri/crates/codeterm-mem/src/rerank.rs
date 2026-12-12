@@ -2,11 +2,10 @@
 //! Default is Noop (return input order); failed or blocked calls fall back
 //! strictly to local input order without retrying under alternate credentials.
 
-use std::collections::HashMap;
-use std::io::Write;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use codeterm_util::headless_cli;
 use serde::{Deserialize, Serialize};
@@ -17,6 +16,10 @@ pub const MAX_RERANK_CANDIDATES: usize = 20;
 const DEFAULT_SDK_RERANK_TIMEOUT_MS: u64 = 20_000;
 const MAX_SDK_RERANK_TIMEOUT_MS: u64 = 30_000;
 const SDK_PROCESS_GRACE_MS: u64 = 2_000;
+const MAX_SDK_STDIN_BYTES: usize = 256 * 1024;
+const MAX_SDK_STDOUT_BYTES: u64 = 256 * 1024;
+const MAX_SDK_STDERR_BYTES: u64 = 16 * 1024;
+const CLEANUP_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub trait Reranker: Send + Sync {
     fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit>;
@@ -51,15 +54,16 @@ impl Default for RerankConfig {
     }
 }
 
-/// Host-resolved configuration for an isolated one-shot Claude SDK rerank call.
+/// Host-resolved configuration for an isolated one-shot provider SDK rerank call.
 #[derive(Debug, Clone)]
 pub struct ClaudeSdkRerankTarget {
     pub node_binary: PathBuf,
     pub rerank_script: PathBuf,
     pub claude_executable: PathBuf,
+    pub executable_env: Option<String>,
     pub sdk_package: String,
     pub sdk_version: String,
-    pub config_dir: Option<PathBuf>,
+    pub scoped_env: BTreeMap<String, Option<String>>,
     pub account_id: Option<String>,
     pub installation_id: Option<String>,
     pub billing_method: Option<String>,
@@ -83,7 +87,7 @@ pub fn build(config: &RerankConfig) -> Box<dyn Reranker> {
     build_with_claude_sdk(config, None)
 }
 
-/// Build a reranker with an optional host-resolved isolated Claude SDK target.
+/// Build a reranker with an optional host-resolved isolated provider SDK target.
 pub fn build_with_claude_sdk(
     config: &RerankConfig,
     claude_sdk: Option<ClaudeSdkRerankTarget>,
@@ -91,12 +95,19 @@ pub fn build_with_claude_sdk(
     if !config.enabled {
         return Box::new(NoopReranker);
     }
+    if let Some(target) = claude_sdk {
+        return build_claude_sdk(config, Some(target)).unwrap_or_else(|| {
+            log::warn!(
+                "[mem.rerank] isolated SDK rerank target invalid or unconfirmed, falling back to local order"
+            );
+            Box::new(NoopReranker)
+        });
+    }
     match config.provider.as_str() {
-        "claude-sdk" | "claude-cli" | "claude" => build_claude_sdk(config, claude_sdk)
-            .unwrap_or_else(|| {
-                log::warn!("[mem.rerank] claude SDK rerank target unavailable, falling back to local order");
-                Box::new(NoopReranker)
-            }),
+        "claude-sdk" | "claude-cli" | "claude" => {
+            log::warn!("[mem.rerank] claude SDK rerank target unavailable, falling back to local order");
+            Box::new(NoopReranker)
+        }
         "codex-cli" => build_codex_cli(config).unwrap_or_else(|| {
             log::warn!("[mem.rerank] codex CLI not on PATH, falling back to Noop");
             Box::new(NoopReranker)
@@ -147,6 +158,14 @@ fn build_claude_sdk(
     target: Option<ClaudeSdkRerankTarget>,
 ) -> Option<Box<dyn Reranker>> {
     let target = target?;
+    let confirmed_billing = target
+        .billing_method
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())?;
+    if !matches!(confirmed_billing, "api" | "subscription" | "sso") {
+        return None;
+    }
     if !target.node_binary.is_file()
         || !target.rerank_script.is_file()
         || !target.claude_executable.is_file()
@@ -378,94 +397,262 @@ impl Reranker for ClaudeSdkReranker {
     }
 }
 
+const INHERITED_AUTHORITY_ENVS: &[&str] = &[
+    "DOMIOS_CLAUDE_EXECUTABLE",
+    "DOMIOS_SDK_PACKAGE",
+    "DOMIOS_SDK_PINNED_VERSION",
+    "DOMIOS_RUNTIME_ACCOUNT_ID",
+    "DOMIOS_RUNTIME_INSTALLATION_ID",
+    "DOMIOS_RUNTIME_BILLING_METHOD",
+    "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL",
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDECODE",
+    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+    "FORCE_CODE_TERMINAL",
+];
+
 fn prepare_claude_sdk_command(target: &ClaudeSdkRerankTarget) -> Command {
     let mut cmd = Command::new(&target.node_binary);
     cmd.arg(&target.rerank_script);
     headless_cli::apply_headless_env(&mut cmd);
     codeterm_util::process_util::no_window_std(&mut cmd);
-    cmd.env_remove("CLAUDECODE")
-        .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR")
-        .env("DOMIOS_CLAUDE_EXECUTABLE", &target.claude_executable)
+    // Clear every inherited authority/store/credential env var before injecting only verified scope.
+    for key in INHERITED_AUTHORITY_ENVS {
+        cmd.env_remove(key);
+    }
+    if let Some(exec_var) = target.executable_env.as_deref().filter(|s| !s.is_empty()) {
+        cmd.env_remove(exec_var);
+    }
+    let billing = target
+        .billing_method
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if billing != Some("api") {
+        cmd.env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN");
+    }
+    for (key, value) in &target.scoped_env {
+        match value {
+            Some(val) => {
+                cmd.env(key, val);
+            }
+            None => {
+                cmd.env_remove(key);
+            }
+        }
+    }
+    let exec_env = target
+        .executable_env
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("DOMIOS_CLAUDE_EXECUTABLE");
+    cmd.env(exec_env, &target.claude_executable)
         .env("DOMIOS_SDK_PACKAGE", &target.sdk_package)
         .env("DOMIOS_SDK_PINNED_VERSION", &target.sdk_version);
-    if let Some(config_dir) = &target.config_dir {
-        cmd.env("CLAUDE_CONFIG_DIR", config_dir);
-    }
-    if let Some(account_id) = &target.account_id {
+    if let Some(account_id) = target
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         cmd.env("DOMIOS_RUNTIME_ACCOUNT_ID", account_id);
     }
-    if let Some(installation_id) = &target.installation_id {
+    if let Some(installation_id) = target
+        .installation_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         cmd.env("DOMIOS_RUNTIME_INSTALLATION_ID", installation_id);
     }
-    if let Some(billing_method) = &target.billing_method {
+    if let Some(billing_method) = billing {
         cmd.env("DOMIOS_RUNTIME_BILLING_METHOD", billing_method);
     }
-    if let Some(approval) = &target.subscriber_approval {
-        cmd.env("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", approval);
-    } else {
-        cmd.env("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", "unverified");
-    }
+    let approval = target
+        .subscriber_approval
+        .as_deref()
+        .filter(|v| *v == "approved_verified")
+        .unwrap_or("unverified");
+    cmd.env("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", approval);
     cmd
 }
 
-fn output_with_stdin_bounded(
-    cmd: &mut Command,
+async fn read_pipe_bounded(
+    reader: &mut (impl tokio::io::AsyncRead + Unpin),
+    out: &mut Vec<u8>,
+    limit: u64,
+    label: &str,
+) -> Result<(), String> {
+    use tokio::io::AsyncReadExt;
+    reader
+        .take(limit + 1)
+        .read_to_end(out)
+        .await
+        .map_err(|e| format!("read {label}: {e}"))?;
+    if out.len() as u64 > limit {
+        return Err(format!("{label} exceeded {limit} byte limit"));
+    }
+    Ok(())
+}
+
+async fn write_stdin_bounded(
+    mut stdin: tokio::process::ChildStdin,
+    payload: &[u8],
+) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    if let Err(err) = stdin.write_all(payload).await {
+        if err.kind() != std::io::ErrorKind::BrokenPipe {
+            return Err(format!("write stdin: {err}"));
+        }
+    }
+    let _ = stdin.shutdown().await;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn terminate_unix_process_group(pgid: libc::pid_t) -> Result<(), String> {
+    // SAFETY: `child` has not been reaped yet, so its process group `pgid` cannot be recycled.
+    let rc = unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    if rc == 0 {
+        return Ok(());
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(libc::ESRCH) {
+        Ok(())
+    } else {
+        Err(format!("killpg(-{pgid}) failed: {err}"))
+    }
+}
+
+fn run_scoped_process_with_stdin(
+    cmd: Command,
     input: &str,
     timeout: Duration,
 ) -> Result<Output, String> {
-    cmd.stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = cmd.spawn().map_err(|e| format!("spawn claude sdk: {e}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "claude sdk stdin unavailable".to_string())?;
-    let payload = input.as_bytes().to_vec();
-    let writer = std::thread::spawn(move || stdin.write_all(&payload));
-
-    let pid = child.id();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let waiter = std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-
-    let result = match rx.recv_timeout(timeout) {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(err)) => Err(format!("wait claude sdk: {err}")),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            terminate_timed_out_pid(pid);
-            Err(format!("claude sdk rerank timed out after {}ms", timeout.as_millis()))
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err("claude sdk waiter thread exited unexpectedly".into())
-        }
-    };
-
-    let _ = writer.join();
-    if result.is_ok() {
-        let _ = waiter.join();
+    if input.len() > MAX_SDK_STDIN_BYTES {
+        return Err(format!(
+            "sdk rerank stdin payload exceeded {MAX_SDK_STDIN_BYTES} bytes"
+        ));
     }
-    result
+    let payload = input.as_bytes().to_vec();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("rerank runtime init: {e}"))?;
+        runtime.block_on(run_scoped_process_async(cmd, payload, timeout))
+    })
+    .join()
+    .map_err(|_| "rerank process worker panicked".to_owned())?
 }
 
-fn terminate_timed_out_pid(pid: u32) {
+async fn run_scoped_process_async(
+    cmd: Command,
+    payload: Vec<u8>,
+    timeout: Duration,
+) -> Result<Output, String> {
+    let mut tcmd = tokio::process::Command::from(cmd);
+    tcmd.kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
     #[cfg(windows)]
-    {
-        let mut kill = Command::new("taskkill");
-        kill.args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        codeterm_util::process_util::no_window_std(&mut kill);
-        let _ = kill.status();
-    }
+    codeterm_util::process_util::no_window_tokio_suspended(&mut tcmd);
     #[cfg(unix)]
-    {
-        // SAFETY: `pid` is a child process spawned by this process and not yet reaped.
-        unsafe {
-            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+    tcmd.process_group(0);
+
+    let mut child = tcmd.spawn().map_err(|e| format!("spawn sdk rerank: {e}"))?;
+
+    #[cfg(windows)]
+    let job = match codeterm_util::windows_job::Job::attach(&child) {
+        Ok(job) => job,
+        Err(err) => {
+            let _ = child.kill().await;
+            let _ = tokio::time::timeout(CLEANUP_WAIT_TIMEOUT, child.wait()).await;
+            return Err(format!("attach rerank job object: {err}"));
         }
+    };
+    #[cfg(unix)]
+    let pgid = child
+        .id()
+        .ok_or_else(|| "spawned sdk rerank process missing pid".to_owned())?
+        as libc::pid_t;
+
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "sdk rerank stdin unavailable".to_owned())?;
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "sdk rerank stdout unavailable".to_owned())?;
+    let mut stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "sdk rerank stderr unavailable".to_owned())?;
+
+    let started = Instant::now();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    // Complete all bounded I/O before reaping `child` so Unix `-pgid` kill never races reap/PID reuse.
+    let io_outcome = tokio::time::timeout(timeout, async {
+        tokio::try_join!(
+            write_stdin_bounded(stdin, &payload),
+            read_pipe_bounded(&mut stdout, &mut out, MAX_SDK_STDOUT_BYTES, "stdout"),
+            read_pipe_bounded(&mut stderr, &mut err, MAX_SDK_STDERR_BYTES, "stderr"),
+        )
+    })
+    .await;
+    drop(stdout);
+    drop(stderr);
+
+    let failure = match io_outcome {
+        Ok(Ok(((), (), ()))) => {
+            let remaining = timeout
+                .saturating_sub(started.elapsed())
+                .max(Duration::from_millis(500));
+            match tokio::time::timeout(remaining, child.wait()).await {
+                Ok(Ok(status)) => {
+                    #[cfg(windows)]
+                    let _ = job.terminate_and_wait(CLEANUP_WAIT_TIMEOUT);
+                    return Ok(Output {
+                        status,
+                        stdout: out,
+                        stderr: err,
+                    });
+                }
+                Ok(Err(wait_err)) => format!("wait sdk rerank: {wait_err}"),
+                Err(_) => format!(
+                    "sdk rerank process exit timed out after {}ms",
+                    timeout.as_millis()
+                ),
+            }
+        }
+        Ok(Err(io_err)) => io_err,
+        Err(_) => format!("sdk rerank timed out after {}ms", timeout.as_millis()),
+    };
+
+    #[cfg(windows)]
+    let term_res = job.terminate_and_wait(CLEANUP_WAIT_TIMEOUT);
+    #[cfg(unix)]
+    let term_res = terminate_unix_process_group(pgid);
+    #[cfg(not(any(windows, unix)))]
+    let term_res: Result<(), String> = Ok(());
+
+    let _ = child.kill().await;
+    let reaped = tokio::time::timeout(CLEANUP_WAIT_TIMEOUT, child.wait()).await;
+    let cleanup_err = match (term_res, reaped) {
+        (Ok(()), Ok(Ok(_))) => None,
+        (Err(err), _) => Some(err),
+        (Ok(()), Ok(Err(wait_err))) => Some(format!("reap child failed: {wait_err}")),
+        (Ok(()), Err(_)) => Some("child did not exit within cleanup timeout".to_owned()),
+    };
+    match cleanup_err {
+        None => Err(failure),
+        Some(err) => Err(format!("{failure} (cleanup failed: {err})")),
     }
 }
 
@@ -481,9 +668,9 @@ fn invoke_claude_sdk_one_shot(
         "timeoutMs": timeout_ms,
     })
     .to_string();
-    let mut cmd = prepare_claude_sdk_command(target);
-    let output = output_with_stdin_bounded(
-        &mut cmd,
+    let cmd = prepare_claude_sdk_command(target);
+    let output = run_scoped_process_with_stdin(
+        cmd,
         &request,
         Duration::from_millis(timeout_ms + SDK_PROCESS_GRACE_MS),
     )?;

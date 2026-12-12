@@ -28,7 +28,7 @@ pub(crate) use cloud_producer::{
 };
 pub(crate) use secure_peer::{
     fetch_owner_remote_browser_action, resolve_secure_input_peer, send_full_peer_request,
-    send_owner_secure_delivery,
+    send_owner_peer_post, send_owner_secure_delivery,
 };
 pub use cloud_producer::{
     CloudIngressConnector, CloudIngressSendError, CLOUD_NOTIFICATION_RELAY_REFUSED,

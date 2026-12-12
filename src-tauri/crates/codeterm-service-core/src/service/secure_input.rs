@@ -8,20 +8,21 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-use crate::secrets::{SaveRequest, SecretError, SecretString as VaultSecretString};
 use crate::service::agent_runtime::login::SecretString;
 use crate::service::ServiceContext;
 
+mod assisted_start;
 mod browser_action;
 mod plugin_input;
 mod protected_slots;
 mod provider_delivery;
+mod vault_delivery;
 pub use browser_action::{
     redact_view_for_requester, scrub_urls_from_text, validate_official_provider_login_url,
     SecureInputBrowserAction,
@@ -372,6 +373,8 @@ pub struct SecureInputRequestView {
     pub requester_tab_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requester_peer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_owner_start: bool,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
 }
@@ -395,6 +398,7 @@ pub struct SecureInputCreateParams {
     pub ttl_secs: Option<u64>,
     pub plugin_input: Option<SecureInputPluginMeta>,
     pub browser_action: Option<SecureInputBrowserAction>,
+    pub awaiting_owner_start: bool,
 }
 
 #[derive(Deserialize)]
@@ -588,7 +592,22 @@ impl SecureInputRegistry {
             .consumer
             .validate()
             .map_err(SecureInputError::BadRequest)?;
-        if params.is_remote {
+        if params.awaiting_owner_start {
+            if !params.is_remote
+                || !matches!(
+                    params.consumer,
+                    SecureInputConsumer::ProviderLogin {
+                        provider_id: Some(_),
+                        ..
+                    }
+                )
+            {
+                return Err(SecureInputError::BadRequest(
+                    "Owner-authorized start is only valid for remote provider-login requests with a provider id"
+                        .into(),
+                ));
+            }
+        } else if params.is_remote {
             params
                 .consumer
                 .validate_remote_requirements()
@@ -617,6 +636,7 @@ impl SecureInputRegistry {
             browser_action: params.browser_action,
             requester_tab_id: params.requester_tab_id.clone(),
             requester_peer_id: params.requester_peer_id.clone(),
+            awaiting_owner_start: params.awaiting_owner_start,
             created_at_ms: now,
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),
         };
@@ -862,6 +882,18 @@ impl SecureInputRegistry {
                 "Secure input request is already being submitted".into(),
             ));
         }
+        if entry.view.awaiting_owner_start {
+            return Err(SecureInputError::Conflict(
+                "Owner must authorize and start sign-in on the target machine first".into(),
+            ));
+        }
+        if entry.view.is_remote {
+            entry
+                .view
+                .consumer
+                .validate_remote_requirements()
+                .map_err(SecureInputError::Conflict)?;
+        }
         match entry.view.status {
             SecureInputStatus::Pending => {
                 entry.in_flight = true;
@@ -1062,7 +1094,7 @@ pub async fn deliver_to_consumer(
 
     match payload.consumer {
         SecureInputConsumer::VaultSlot { name, overwrite } => {
-            deliver_vault_slot(svc, &name, overwrite, payload.value).await
+            vault_delivery::deliver_vault_slot(svc, &name, overwrite, payload.value).await
         }
         SecureInputConsumer::ProviderLogin {
             tab_id,
@@ -1105,80 +1137,6 @@ pub async fn deliver_to_consumer(
             )
             .await
         }
-    }
-}
-
-async fn deliver_vault_slot(
-    svc: &ServiceContext,
-    name: &str,
-    overwrite: bool,
-    value: SecretString,
-) -> SecureInputDeliveryResult {
-    // Persist protection in host-owned state before saving so even an uncertain write
-    // can never be revealed, overwritten, or deleted by agents.
-    svc.secure_input().mark_protected_vault_slot(name);
-    if crate::startup::is_telegram_host_secret_slot(name) {
-        let data_dir = svc.data_dir().to_path_buf();
-        let outcome = tokio::task::spawn_blocking(move || {
-            crate::startup::save_telegram_host_token_at(&data_dir, value.as_str(), overwrite)
-        })
-        .await;
-        return match outcome {
-            Err(_) => SecureInputDeliveryResult::refused("Host secret save task failed"),
-            Ok(Ok(_)) => {
-                if svc.configuration().integrations.telegram_enabled {
-                    crate::startup::spawn_telegram_bridge(std::sync::Arc::new(svc.clone()));
-                }
-                SecureInputDeliveryResult::delivered()
-            }
-            Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
-                "Vault slot '{name}' already exists; request with --overwrite to replace it"
-            )),
-            Ok(Err(SecretError::BadRequest { message })) => {
-                SecureInputDeliveryResult::refused(message)
-            }
-            Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
-                "Host secret save failed ({})",
-                other.redacted().kind()
-            )),
-        };
-    }
-    let store = svc.secrets.read().await.clone();
-    let save_req = SaveRequest {
-        name: name.to_owned(),
-        value: VaultSecretString::from(value.as_str().to_owned()),
-        notes: None,
-        folder: None,
-        organization: None,
-        collection: None,
-        overwrite,
-    };
-    let save_outcome = tokio::time::timeout(
-        Duration::from_secs(VAULT_SAVE_TIMEOUT_SECS),
-        store.save(save_req),
-    )
-    .await;
-    match save_outcome {
-        Err(_) => SecureInputDeliveryResult::uncertain(
-            "Vault write timed out; outcome is uncertain — verify the slot before retrying",
-        ),
-        Ok(Ok(_)) => SecureInputDeliveryResult::delivered(),
-        Ok(Err(SecretError::WriteUncertain { .. })) => SecureInputDeliveryResult::uncertain(
-            "Vault write outcome was uncertain; verify the slot before retrying",
-        ),
-        Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
-            "Vault slot '{name}' already exists; request with --overwrite to replace it"
-        )),
-        Ok(Err(SecretError::Locked)) => {
-            SecureInputDeliveryResult::refused("Target secret vault is locked")
-        }
-        Ok(Err(SecretError::LoggedOut)) => {
-            SecureInputDeliveryResult::refused("Target secret vault is logged out")
-        }
-        Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
-            "Vault save failed ({})",
-            other.redacted().kind()
-        )),
     }
 }
 

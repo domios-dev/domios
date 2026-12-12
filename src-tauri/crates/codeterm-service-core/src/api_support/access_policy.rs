@@ -190,6 +190,7 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
         (&Method::POST, "/api/secure-input/deliver")
         | (&Method::POST, "/api/secure-input/provider-login/browser-action")
         | (&Method::POST, "/api/secure-input/provider-login/notify-changed")
+        | (&Method::POST, "/api/secure-input/provider-login/start")
         | (&Method::POST, "/api/secure-input/provider-login/assist") => {
             PeerScope::new(FullAccess, Host)
         }

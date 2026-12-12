@@ -93,6 +93,8 @@ export interface SecureInputRequestView {
   pluginInput?: SecureInputPluginMeta | null;
   browserAction?: SecureInputBrowserAction | null;
   requesterTabId?: string | null;
+  requesterPeerId?: string | null;
+  awaitingOwnerStart?: boolean;
   createdAtMs: number;
   expiresAtMs: number;
 }
@@ -106,6 +108,10 @@ interface Props {
   ) => Promise<SecureInputRequestView>;
   onRefuse: (requestId: string) => Promise<void>;
   onRefreshBrowserAction?: (requestId: string) => Promise<SecureInputRequestView | null>;
+  onAuthorizeProviderLoginStart?: (
+    requestId: string,
+    expectedInstallationId: string,
+  ) => Promise<SecureInputRequestView | null>;
   onDismiss?: (requestId: string) => void;
   /** Called when the card settles while focus was inside it, so the composer takes focus back. */
   onReturnFocus?: () => void;
@@ -154,12 +160,14 @@ export function SecureInputRequestCard({
   onSubmit,
   onRefuse,
   onRefreshBrowserAction,
+  onAuthorizeProviderLoginStart,
   onDismiss,
   onReturnFocus,
 }: Props) {
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [refreshingAction, setRefreshingAction] = useState(false);
+  const [startingLogin, setStartingLogin] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -254,6 +262,25 @@ export function SecureInputRequestCard({
     }
   };
 
+  const handleAuthorizeProviderLoginStart = async () => {
+    if (!onAuthorizeProviderLoginStart || locked || startingLogin) return;
+    setStartingLogin(true);
+    setLocalError(null);
+    try {
+      const updated = await onAuthorizeProviderLoginStart(
+        settled.requestId,
+        settled.targetInstallationId,
+      );
+      if (updated) {
+        setSettled(updated);
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingLogin(false);
+    }
+  };
+
   const handleFieldKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
@@ -315,7 +342,11 @@ export function SecureInputRequestCard({
     )
       ? settled.browserAction
       : null;
-  const acceptsCodeInput = browserAction?.callbackSupported !== false;
+  const awaitingOwnerStart =
+    status === "pending" &&
+    settled.consumer.type === "provider_login" &&
+    settled.awaitingOwnerStart === true;
+  const acceptsCodeInput = !awaitingOwnerStart && browserAction?.callbackSupported !== false;
   return (
     <section {...sectionProps} className="ct-card" style={CARD_STYLE}>
       <div className="ct-card__head">
@@ -374,8 +405,40 @@ export function SecureInputRequestCard({
             </div>
           </div>
         )}
+        {awaitingOwnerStart && (
+          <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
+            <p className="m-0 text-xs" style={{ color: "var(--ct-fg)" }}>
+              Nothing has started on {settled.targetMachineName} yet. Authorize to begin a scoped
+              sign-in for {settled.targetMachineName}, or refuse to leave its login state unchanged.
+            </p>
+            <div className="flex items-center justify-end gap-1.5">
+              <BlockButton
+                type="button"
+                onClick={handleRefuse}
+                disabled={locked || startingLogin}
+                className="shrink-0"
+              >
+                Refuse
+              </BlockButton>
+              {onAuthorizeProviderLoginStart && (
+                <BlockButton
+                  primary
+                  type="button"
+                  disabled={locked || startingLogin}
+                  onClick={() => {
+                    void handleAuthorizeProviderLoginStart();
+                  }}
+                  className="shrink-0"
+                >
+                  {startingLogin ? "Starting…" : "Authorize & start sign-in"}
+                </BlockButton>
+              )}
+            </div>
+          </div>
+        )}
         {status === "pending" &&
           settled.consumer.type === "provider_login" &&
+          !awaitingOwnerStart &&
           !browserAction &&
           onRefreshBrowserAction && (
             <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--ct-border)] px-2.5 py-1.5 text-[11px]">
@@ -394,7 +457,7 @@ export function SecureInputRequestCard({
             </div>
           )}
         {status === "pending" ? (
-          acceptsCodeInput ? (
+          awaitingOwnerStart ? null : acceptsCodeInput ? (
             <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
               <input
                 ref={inputRef}

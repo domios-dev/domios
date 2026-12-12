@@ -913,6 +913,7 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
                     recovery_action: None,
                     callback_supported: Some(true),
                 }),
+                awaiting_owner_start: false,
             },
             secure_input::now_ms(),
         )
@@ -1071,6 +1072,7 @@ async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enf
                 ttl_secs: Some(120),
                 plugin_input: None,
                 browser_action: None,
+                awaiting_owner_start: false,
             },
             secure_input::now_ms(),
         )

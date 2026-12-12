@@ -4,7 +4,7 @@
 mod dreaming_cron_tests;
 #[cfg(test)]
 mod run_attribution_tests;
-mod claude_rerank;
+mod sdk_rerank;
 pub(crate) mod worker_spawn_spec;
 
 use std::collections::HashMap;
@@ -676,14 +676,18 @@ impl RecallBackend for ServiceContext {
     }
 
     fn legacy_rerank(&self, q: &SearchQuery, cfg: &RerankConfig) -> Result<Vec<SearchHit>, String> {
-        let target = if cfg.enabled
-            && matches!(cfg.provider.as_str(), "claude" | "claude-cli" | "claude-sdk")
-        {
-            claude_rerank::resolve_claude_sdk_rerank_target(self)
-        } else {
-            None
-        };
-        self.mem.search_with_rerank_target(q, cfg, target)
+        if cfg.enabled {
+            match sdk_rerank::resolve_sdk_rerank(self, &cfg.provider) {
+                sdk_rerank::SdkRerankResolution::Ready(target) => {
+                    return self.mem.search_with_rerank_target(q, cfg, Some(target));
+                }
+                sdk_rerank::SdkRerankResolution::Unavailable => {
+                    return self.mem.search(q);
+                }
+                sdk_rerank::SdkRerankResolution::NotSdkProvider => {}
+            }
+        }
+        self.mem.search_with_rerank_target(q, cfg, None)
     }
 
     fn plan_hits(&self, project: &str, q: &PlanIndexQuery) -> Result<Vec<PlanSearchHit>, String> {

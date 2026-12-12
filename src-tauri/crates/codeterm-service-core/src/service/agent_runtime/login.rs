@@ -240,6 +240,14 @@ pub fn pending_cli_browser_action(
     cli::pending_browser_action(svc, tab_id, provider_id, account, login_id, nonce, epoch)
 }
 
+pub async fn probe_cli_authenticated(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+) -> Result<bool, String> {
+    cli::probe_authenticated(svc, tab_id, provider_id).await
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn pending_cli_login_binding(
     svc: &ServiceContext,

@@ -160,7 +160,7 @@ pub(crate) async fn send_full_peer_request(
     })
 }
 
-pub(super) async fn send_owner_peer_post(
+pub(crate) async fn send_owner_peer_post(
     state: &AppState,
     target_installation_id: &str,
     path: &str,

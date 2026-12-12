@@ -253,6 +253,16 @@ pub(super) fn supported(svc: &ServiceContext, tab: &str, provider: Option<&str>)
     provider_for(svc, tab, provider).is_ok_and(|provider| provider.cli_login().is_some())
 }
 
+pub(super) async fn probe_authenticated(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: Option<&str>,
+) -> Result<bool, String> {
+    let provider = provider_for(svc, tab, provider)?;
+    let obs = probe_auth_observation(provider).await?;
+    Ok(obs.logged_in)
+}
+
 fn state(
     provider: &dyn AgentProvider,
     cap: &CliLoginCapability,

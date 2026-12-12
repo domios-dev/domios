@@ -198,25 +198,32 @@ fn claude_sdk_reranker_malformed_timeout_and_auth_failures_fallback_once_without
 }
 
 #[test]
-fn prepare_claude_sdk_command_strips_codeterm_env_and_isolates_cwd() {
+fn prepare_claude_sdk_command_clears_inherited_authority_and_injects_only_verified_scope() {
     let mut env = codeterm_util::test_env::EnvGuard::lock();
     env.set("CODETERM_TAB_ID", "leaked-tab");
     env.set("CODETERM_API_TOKEN", "leaked-token");
-    let target = ClaudeSdkRerankTarget {
+    env.set("DOMIOS_RUNTIME_BILLING_METHOD", "api");
+    env.set("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", "approved_verified");
+    env.set("CLAUDE_CONFIG_DIR", "/ambient/foreign-claude");
+    env.set("ANTHROPIC_API_KEY", "sk-ant-ambient-leak");
+
+    // 1. Absent optional scope removes inherited billing/config/API key instead of leaking them.
+    let minimal = ClaudeSdkRerankTarget {
         node_binary: PathBuf::from("/usr/bin/node"),
         rerank_script: PathBuf::from("/plugins/claude/sdk-host/rerank.mjs"),
         claude_executable: PathBuf::from("/usr/bin/claude"),
+        executable_env: Some("DOMIOS_CLAUDE_EXECUTABLE".into()),
         sdk_package: "@anthropic-ai/claude-agent-sdk".into(),
         sdk_version: "0.3.321".into(),
-        config_dir: Some(PathBuf::from("/isolated/claude")),
-        account_id: Some("work".into()),
-        installation_id: Some("inst-1".into()),
-        billing_method: Some("api".into()),
+        scoped_env: BTreeMap::from([("CLAUDE_CONFIG_DIR".into(), None)]),
+        account_id: None,
+        installation_id: None,
+        billing_method: None,
         subscriber_approval: None,
         timeout_ms: 15_000,
     };
-    let cmd = prepare_claude_sdk_command(&target);
-    let env_map: HashMap<String, Option<String>> = cmd
+    let cmd_minimal = prepare_claude_sdk_command(&minimal);
+    let min_map: HashMap<String, Option<String>> = cmd_minimal
         .get_envs()
         .map(|(k, v)| {
             (
@@ -225,19 +232,105 @@ fn prepare_claude_sdk_command_strips_codeterm_env_and_isolates_cwd() {
             )
         })
         .collect();
-    assert_eq!(env_map.get("CODETERM_TAB_ID"), Some(&None));
-    assert_eq!(env_map.get("CODETERM_API_TOKEN"), Some(&None));
+    assert_eq!(min_map.get("CODETERM_TAB_ID"), Some(&None));
+    assert_eq!(min_map.get("CODETERM_API_TOKEN"), Some(&None));
+    assert_eq!(min_map.get("DOMIOS_RUNTIME_BILLING_METHOD"), Some(&None));
+    assert_eq!(min_map.get("CLAUDE_CONFIG_DIR"), Some(&None));
+    assert_eq!(min_map.get("ANTHROPIC_API_KEY"), Some(&None));
     assert_eq!(
-        env_map.get("ENABLE_CLAUDEAI_MCP_SERVERS"),
-        Some(&Some("false".into()))
-    );
-    assert_eq!(
-        env_map.get("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL"),
+        min_map.get("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL"),
         Some(&Some("unverified".into()))
     );
     assert_eq!(
-        env_map.get("DOMIOS_RUNTIME_BILLING_METHOD"),
-        Some(&Some("api".into()))
+        min_map.get("ENABLE_CLAUDEAI_MCP_SERVERS"),
+        Some(&Some("false".into()))
     );
-    assert_eq!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()));
+    assert_eq!(
+        cmd_minimal.get_current_dir(),
+        Some(std::env::temp_dir().as_path())
+    );
+
+    // 2. Absent billing_method fails closed to NoopReranker without spawning any process.
+    let cfg = RerankConfig {
+        enabled: true,
+        provider: "claude-sdk".into(),
+        api_key_env: None,
+        model: Some("haiku".into()),
+    };
+    let fallback = build_with_claude_sdk(&cfg, Some(minimal));
+    assert_eq!(
+        ids(&fallback.rerank("q", vec![hit("a"), hit("b")], 2)),
+        vec!["a", "b"]
+    );
+
+    // 3. Verified account/overlay/billing values are injected cleanly and subscription strips API key.
+    let scoped = ClaudeSdkRerankTarget {
+        node_binary: PathBuf::from("/usr/bin/node"),
+        rerank_script: PathBuf::from("/plugins/claude/sdk-host/rerank.mjs"),
+        claude_executable: PathBuf::from("/usr/bin/claude"),
+        executable_env: Some("DOMIOS_CLAUDE_EXECUTABLE".into()),
+        sdk_package: "@anthropic-ai/claude-agent-sdk".into(),
+        sdk_version: "0.3.321".into(),
+        scoped_env: BTreeMap::from([(
+            "CLAUDE_CONFIG_DIR".into(),
+            Some("/isolated/work-account".into()),
+        )]),
+        account_id: Some("work".into()),
+        installation_id: Some("inst-1".into()),
+        billing_method: Some("subscription".into()),
+        subscriber_approval: None,
+        timeout_ms: 15_000,
+    };
+    let cmd_scoped = prepare_claude_sdk_command(&scoped);
+    let scoped_map: HashMap<String, Option<String>> = cmd_scoped
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|val| val.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        scoped_map.get("CLAUDE_CONFIG_DIR"),
+        Some(&Some("/isolated/work-account".into()))
+    );
+    assert_eq!(
+        scoped_map.get("DOMIOS_RUNTIME_BILLING_METHOD"),
+        Some(&Some("subscription".into()))
+    );
+    assert_eq!(
+        scoped_map.get("DOMIOS_RUNTIME_ACCOUNT_ID"),
+        Some(&Some("work".into()))
+    );
+    assert_eq!(scoped_map.get("ANTHROPIC_API_KEY"), Some(&None));
+}
+
+#[test]
+fn run_scoped_process_with_stdin_terminates_hung_child_without_blocking_writer() {
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
+        c
+    };
+    #[cfg(unix)]
+    let mut cmd = {
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 30 & wait"]);
+        c
+    };
+    codeterm_util::process_util::no_window_std(&mut cmd);
+    let started = Instant::now();
+    let payload = "x".repeat(64 * 1024);
+    let err = run_scoped_process_with_stdin(cmd, &payload, Duration::from_millis(250))
+        .expect_err("hung child must time out");
+    assert!(
+        err.contains("timed out"),
+        "expected timeout error, got: {err}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "timeout cleanup must not hang on stuck writer or descendant"
+    );
 }

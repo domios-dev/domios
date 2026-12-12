@@ -52,6 +52,10 @@ pub(crate) fn router() -> Router<AppState> {
             post(browser_refresh::refresh_browser_action_route),
         )
         .route(
+            "/api/secure-input/requests/{id}/provider-login/start",
+            post(assisted_login::authorize_provider_login_start),
+        )
+        .route(
             "/api/secure-input/requests/{id}/submit",
             post(submit_request),
         )
@@ -67,6 +71,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/secure-input/provider-login/notify-changed",
             post(browser_refresh::notify_provider_login_changed_route),
+        )
+        .route(
+            "/api/secure-input/provider-login/start",
+            post(assisted_login::start_owner_authorized_provider_login),
         )
         .route(
             "/api/secure-input/provider-login/assist",
@@ -372,7 +380,7 @@ fn sanitize_optional_meta(value: Option<String>, max_chars: usize) -> Option<Str
         .filter(|s| !s.is_empty())
 }
 
-fn validate_verified_browser_action(
+pub(super) fn validate_verified_browser_action(
     state: &AppState,
     resolved_provider_id: Option<&str>,
     raw_url: &str,
@@ -735,6 +743,7 @@ async fn create_request(
                 ttl_secs: body.ttl_secs,
                 plugin_input,
                 browser_action,
+                awaiting_owner_start: false,
             },
             secure_input::now_ms(),
         )

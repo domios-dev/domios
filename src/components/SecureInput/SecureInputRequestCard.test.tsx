@@ -547,4 +547,79 @@ describe("SecureInputRequestCard", () => {
       host.remove();
     }
   });
+
+  it("requires explicit owner start authorization for unstarted remote assisted login without auto-starting", async () => {
+    const baseReq = sampleRequest({
+      requestId: "sir_o3a_unstarted_1",
+      targetInstallationId: "inst-peer-b",
+      targetMachineName: "peer-b",
+      isRemote: true,
+      requesterPeerId: "inst-peer-b",
+      requesterTabId: "helper-tab-b",
+      awaitingOwnerStart: true,
+      consumer: {
+        type: "provider_login",
+        tab_id: "claude-tab-b",
+        provider_id: "claude",
+        account: "default",
+      },
+      targetLabel: "provider-login:claude-tab-b",
+      kind: "code",
+      reason: "Authenticate Claude on peer-b",
+      browserAction: null,
+    });
+    const startedReq: SecureInputRequestView = {
+      ...baseReq,
+      awaitingOwnerStart: false,
+      consumer: {
+        type: "provider_login",
+        tab_id: "claude-tab-b",
+        provider_id: "claude",
+        account: "default",
+        login_id: "fresh-login-1",
+        nonce: "fresh-nonce-1",
+        epoch: 1,
+      },
+      browserAction: {
+        url: "https://claude.ai/oauth/authorize?state=owner-started",
+        destinationHost: "claude.ai",
+        callbackSupported: true,
+      },
+    };
+    const onAuthorizeStart = vi.fn(async () => startedReq);
+    const onRefuse = vi.fn(async () => {});
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={baseReq}
+            onSubmit={vi.fn(async () => ({ ...baseReq, status: "delivered" }))}
+            onRefuse={onRefuse}
+            onAuthorizeProviderLoginStart={onAuthorizeStart}
+          />,
+        );
+      });
+      // Must NOT auto-start or show a premature code input or open link.
+      expect(onAuthorizeStart).not.toHaveBeenCalled();
+      expect(host.querySelector('input[type="password"]')).toBeNull();
+      expect(host.textContent).not.toContain("Open sign-in page");
+      expect(host.textContent).toContain("Nothing has started on peer-b yet");
+
+      const startBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Authorize & start sign-in"),
+      )!;
+      await act(async () => {
+        startBtn.click();
+      });
+      expect(onAuthorizeStart).toHaveBeenCalledWith("sir_o3a_unstarted_1", "inst-peer-b");
+      expect(host.textContent).toContain("Open sign-in page");
+      expect(host.querySelector('input[type="password"]')).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
 });
