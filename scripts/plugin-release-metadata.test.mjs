@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
+import { parse as parseYaml } from "yaml";
 import { channelPlugins } from "./plugin-release-metadata.mjs";
 import { runtimeFiles, validateSdkRuntimeFiles } from "./plugin-runtime-files.mjs";
 import { checkSdkRuntimePackaging } from "./release-bundle-smoke.mjs";
@@ -241,6 +242,42 @@ test("SDK runtime packaging checks verify embedded bytes, digest integrity, and 
   );
 });
 
+const CLAUDE_SDK_PLATFORM_SUFFIXES = [
+  "darwin-arm64",
+  "darwin-x64",
+  "linux-arm64",
+  "linux-arm64-musl",
+  "linux-x64",
+  "linux-x64-musl",
+  "win32-arm64",
+  "win32-x64",
+];
+
+function assertClaudeSdkPlatformExclusions(yamlText) {
+  const parsed = parseYaml(yamlText);
+  assert.ok(
+    parsed && typeof parsed === "object" && !Array.isArray(parsed),
+    "pnpm-workspace.yaml must parse as a YAML mapping",
+  );
+  const overrides = parsed.overrides;
+  assert.ok(
+    overrides && typeof overrides === "object" && !Array.isArray(overrides),
+    "pnpm-workspace.yaml must declare an overrides mapping",
+  );
+  for (const suffix of CLAUDE_SDK_PLATFORM_SUFFIXES) {
+    const key = `@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-${suffix}`;
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(overrides, key),
+      `pnpm-workspace.yaml must exclude @anthropic-ai/claude-agent-sdk-${suffix}`,
+    );
+    assert.strictEqual(
+      overrides[key],
+      "-",
+      `pnpm-workspace.yaml override for @anthropic-ai/claude-agent-sdk-${suffix} must be "-"`,
+    );
+  }
+}
+
 test("provider-claude metadata, SDK dependency pin, and pnpm platform exclusions agree", () => {
   const claudeDir = path.join(REPO_ROOT, "plugins", "provider-claude");
   const pluginManifest = JSON.parse(fs.readFileSync(path.join(claudeDir, "plugin.json"), "utf8"));
@@ -259,19 +296,39 @@ test("provider-claude metadata, SDK dependency pin, and pnpm platform exclusions
   assert.match(sdk.sdkVersion, /^\d+\.\d+\.\d+$/);
 
   const workspaceYaml = fs.readFileSync(path.join(REPO_ROOT, "pnpm-workspace.yaml"), "utf8");
-  for (const suffix of [
-    "darwin-arm64",
-    "darwin-x64",
-    "linux-arm64",
-    "linux-arm64-musl",
-    "linux-x64",
-    "linux-x64-musl",
-    "win32-arm64",
-    "win32-x64",
-  ]) {
-    assert.ok(
-      workspaceYaml.includes(`"@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-${suffix}": "-"`),
-      `pnpm-workspace.yaml must exclude @anthropic-ai/claude-agent-sdk-${suffix}`,
-    );
-  }
+  assertClaudeSdkPlatformExclusions(workspaceYaml);
+
+  // Quote-style agnostic verification: both single- and double-quoted YAML forms pass.
+  const doubleQuoted = [
+    "overrides:",
+    ...CLAUDE_SDK_PLATFORM_SUFFIXES.map(
+      (suffix) => `  "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-${suffix}": "-"`,
+    ),
+  ].join("\n");
+  assertClaudeSdkPlatformExclusions(doubleQuoted);
+
+  // Missing or non-"-" platform overrides fail closed.
+  const missingOne = [
+    "overrides:",
+    ...CLAUDE_SDK_PLATFORM_SUFFIXES.slice(0, -1).map(
+      (suffix) => `  '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-${suffix}': '-'`,
+    ),
+  ].join("\n");
+  assert.throws(
+    () => assertClaudeSdkPlatformExclusions(missingOne),
+    /must exclude @anthropic-ai\/claude-agent-sdk-win32-x64/,
+  );
+
+  const nonMinus = [
+    "overrides:",
+    ...CLAUDE_SDK_PLATFORM_SUFFIXES.map((suffix) =>
+      suffix === "win32-x64"
+        ? `  '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-${suffix}': '0.3.321'`
+        : `  '@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-${suffix}': '-'`,
+    ),
+  ].join("\n");
+  assert.throws(
+    () => assertClaudeSdkPlatformExclusions(nonMinus),
+    /override for @anthropic-ai\/claude-agent-sdk-win32-x64 must be "-"/,
+  );
 });

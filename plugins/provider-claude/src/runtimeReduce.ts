@@ -12,6 +12,7 @@ import type {
 import { accountAuthEvent } from "./runtimeAuth";
 import { isImageDisplayMetadata } from "./imageMetadata";
 import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
+import type { ClaudeEntry } from "./session";
 
 interface ClaudeReduceState {
   epoch: number;
@@ -186,14 +187,43 @@ function extractLegacyDeltaText(message: Record<string, unknown>): string {
   return "";
 }
 
+function toClaudeEntry(raw: Record<string, unknown>, messageContent?: string): ClaudeEntry {
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+    ? asObject(raw.message)
+    : undefined;
+  const content = messageContent !== undefined
+    ? messageContent
+    : typeof rawMessage?.content === "string"
+      ? rawMessage.content
+      : typeof raw.content === "string"
+        ? raw.content
+        : undefined;
+  return {
+    ...(typeof raw.type === "string" ? { type: raw.type } : {}),
+    ...(typeof raw.isMeta === "boolean" ? { isMeta: raw.isMeta } : {}),
+    ...(content !== undefined ? { message: { content } } : {}),
+  };
+}
+
 function normalizeIncomingItem(raw: Record<string, unknown>, state: ClaudeReduceState): ChatMsg | null {
-  const id = asText(raw.id);
+  const id = asText(raw.id) ?? asText(raw.uuid);
   const type = asText(raw.type);
   if (!id || !type) return null;
-  const content = typeof raw.content === "string" ? raw.content : "";
-  if (type === "user" && isImageDisplayMetadata(content)) return null;
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+    ? asObject(raw.message)
+    : undefined;
+  const content = typeof raw.content === "string"
+    ? raw.content
+    : typeof rawMessage?.content === "string"
+      ? rawMessage.content
+      : "";
+  if (type === "user" && isImageDisplayMetadata(toClaudeEntry(raw, content || undefined))) return null;
+  const cleaned: Record<string, unknown> = { ...raw };
+  delete cleaned.isMeta;
+  delete cleaned.message;
+  delete cleaned.uuid;
   const row: ChatMsg = {
-    ...(raw as unknown as ChatMsg),
+    ...(cleaned as unknown as ChatMsg),
     id,
     type,
     content,
@@ -365,11 +395,14 @@ export function runtimeReduce(
 
         const msg = asObject(params.message);
         const text = extractLegacyDeltaText(msg);
-        if (!text || isImageDisplayMetadata(text)) break;
-        const itemId = asText(msg.id) ?? `${turnId ?? "turn"}:assistant`;
+        if (!text || isImageDisplayMetadata(toClaudeEntry(msg, text))) break;
+        const nested = asObject(msg.message);
+        const itemId = asText(msg.id) ?? asText(msg.uuid) ?? asText(nested.id) ?? `${turnId ?? "turn"}:assistant`;
         const prev = state.items[itemId];
+        const msgType = asText(msg.type);
+        const itemType = prev?.type ?? (msgType === "user" ? "user" : msgType === "thinking" ? "thinking" : "assistant");
         const row = stamp(state, {
-          ...(prev ?? { id: itemId, seq: state.seq + 1, type: "assistant", content: "" }),
+          ...(prev ?? { id: itemId, seq: state.seq + 1, type: itemType, content: "" }),
           content: (prev?.content ?? "") + text,
         }, turnId);
         events.push({ kind: "chatItem", threadId, item: row });

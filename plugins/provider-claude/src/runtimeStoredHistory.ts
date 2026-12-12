@@ -1,5 +1,11 @@
 import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@codeterm/plugin-sdk";
 import { isImageDisplayMetadata } from "./imageMetadata";
+import type { ClaudeEntry } from "./session";
+
+interface StoredRecord {
+  row: number;
+  value: unknown;
+}
 
 const MAX_TOOL_RESULT_CHARS = 32_768;
 
@@ -15,6 +21,24 @@ function asText(value: unknown): string | undefined {
 
 function toJson(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value ?? {})) as JsonValue;
+}
+
+function toClaudeEntry(raw: Record<string, unknown>, messageContent?: string): ClaudeEntry {
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+    ? asObject(raw.message)
+    : undefined;
+  const content = messageContent !== undefined
+    ? messageContent
+    : typeof rawMessage?.content === "string"
+      ? rawMessage.content
+      : typeof raw.content === "string"
+        ? raw.content
+        : undefined;
+  return {
+    ...(typeof raw.type === "string" ? { type: raw.type } : {}),
+    ...(typeof raw.isMeta === "boolean" ? { isMeta: raw.isMeta } : {}),
+    ...(content !== undefined ? { message: { content } } : {}),
+  };
 }
 
 function summarizeTool(toolName: string, input: unknown): { toolKind: string; toolArgs?: string } {
@@ -83,12 +107,13 @@ export function claudeStoredHistoryAvailable(sessionId: string, head: string | n
 }
 
 export function runtimeStoredHistory(sessionId: string, records: string): ChatMsg[] {
-  const parsed: unknown[] = [];
-  for (const line of String(records || "").split("\n")) {
-    const trimmed = line.trim();
+  const parsed: StoredRecord[] = [];
+  const lines = String(records || "").split("\n");
+  for (let row = 0; row < lines.length; row++) {
+    const trimmed = lines[row].trim();
     if (!trimmed) continue;
     try {
-      parsed.push(JSON.parse(trimmed));
+      parsed.push({ row, value: JSON.parse(trimmed) });
     } catch {
       // Ignore malformed/partial lines at chunk boundaries.
     }
@@ -100,35 +125,38 @@ export function runtimeStoredRecords(
   sessionId: string,
   records: readonly ParsedSessionRecord[],
 ): ChatMsg[] {
-  const normalized: unknown[] = [];
+  const normalized: StoredRecord[] = [];
   for (const record of records) {
     if (record.oversized) {
       normalized.push({
-        type: "oversized_record",
-        uuid: `oversized-${record.row}`,
+        row: record.row,
+        value: {
+          type: "oversized_record",
+          uuid: `oversized-${record.row}`,
+        },
       });
     } else {
-      normalized.push(record.value);
+      normalized.push({ row: record.row, value: record.value });
     }
   }
   return projectClaudeRecords(sessionId, normalized);
 }
 
-function projectClaudeRecords(sessionId: string, records: readonly unknown[]): ChatMsg[] {
+function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[]): ChatMsg[] {
   const rows: ChatMsg[] = [];
   const toolRowsById = new Map<string, ChatMsg>();
   let seq = 0;
   let childOrdinal = 0;
 
-  for (let i = 0; i < records.length; i++) {
-    const raw = asObject(records[i]);
+  for (const { row, value } of records) {
+    const raw = asObject(value);
     const recordSid = asText(raw.sessionId) ?? asText(raw.session_id);
     if (recordSid && recordSid !== sessionId) {
       throw new Error("Stored Claude session identity differs");
     }
-    if (raw.isSidechain === true || raw.isMeta === true) continue;
+    if (raw.isSidechain === true || isImageDisplayMetadata(toClaudeEntry(raw)) || raw.isMeta === true) continue;
 
-    const baseId = asText(raw.uuid) ?? `hist-${i}`;
+    const baseId = asText(raw.uuid) ?? `hist-${row}`;
     const timestamp = asText(raw.timestamp);
 
     if (raw.type === "oversized_record") {
@@ -182,7 +210,7 @@ function projectClaudeRecords(sessionId: string, records: readonly unknown[]): C
         continue;
       }
       if (typeof msg.content === "string") {
-        if (!msg.content || isImageDisplayMetadata(msg.content)) continue;
+        if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
         rows.push({
           id: baseId,
           seq: ++seq,
@@ -209,7 +237,7 @@ function projectClaudeRecords(sessionId: string, records: readonly unknown[]): C
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
-          if (!isImageDisplayMetadata(block.text)) textParts.push(block.text);
+          if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) textParts.push(block.text);
         } else if (block.type === "image") {
           imageIndex++;
           const source = asObject(block.source);

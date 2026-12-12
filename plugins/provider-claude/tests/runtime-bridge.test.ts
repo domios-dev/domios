@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { RuntimeContext } from "@codeterm/plugin-sdk";
+import type { AgentEvent, RuntimeContext } from "@codeterm/plugin-sdk";
 import { accountAuthEvent, extractAuthAuthority } from "../src/runtimeAuth";
 import {
   claudeStoredHistoryAvailable,
@@ -7,6 +7,7 @@ import {
   runtimeReduce,
   runtimeResponse,
   runtimeStoredHistory,
+  runtimeStoredRecords,
 } from "../src/runtime";
 import {
   applyOnboardingDecision,
@@ -145,6 +146,43 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(stored[0].id, "u-1");
   assert.equal(stored[1].id, "a-1");
   assert.throws(() => runtimeStoredHistory("sess-1", JSON.stringify({ sessionId: "foreign-sess", type: "user", uuid: "u-2", message: { content: "bad" } })));
+
+  // ClaudeEntry image display metadata filtering and live/stored identity parity.
+  const geometryText = "[Image: original 1206x2622, displayed at 920x2000. Multiply coordinates by 1.31 to map to original image.]";
+  const liveGeometry = runtimeReduce(boundCtx, null, [
+    { kind: "notification", method: "item/completed", params: { threadId: "sess-1", turnId: "t-2", item: { id: "m-img-1", type: "user", isMeta: true, content: geometryText } } },
+    { kind: "notification", method: "item/completed", params: { threadId: "sess-1", turnId: "t-2", item: { id: "u-lit-1", type: "user", isMeta: false, content: geometryText } } },
+    { kind: "notification", method: "item/delta", params: { threadId: "sess-1", turnId: "t-2", message: { type: "user", isMeta: true, uuid: "m-img-2", message: { content: geometryText } } } },
+    { kind: "notification", method: "item/delta", params: { threadId: "sess-1", turnId: "t-2", message: { type: "assistant", uuid: "a-lit-1", message: { id: "msg-lit-1", content: [{ type: "text", text: geometryText }] } } } },
+  ]);
+  const liveItems = liveGeometry.events
+    .filter((e): e is Extract<AgentEvent, { kind: "chatItem" }> => e.kind === "chatItem")
+    .map((e) => ({ id: e.item.id, type: e.item.type, content: e.item.content }));
+  assert.deepEqual(liveItems, [
+    { id: "u-lit-1", type: "user", content: geometryText },
+    { id: "a-lit-1", type: "assistant", content: geometryText },
+  ]);
+
+  const storedGeometryLines = [
+    JSON.stringify({ sessionId: "sess-1", type: "user", isMeta: true, uuid: "m-img-1", message: { role: "user", content: geometryText } }),
+    JSON.stringify({ sessionId: "sess-1", type: "user", isMeta: false, uuid: "u-lit-1", message: { role: "user", content: geometryText } }),
+    JSON.stringify({ sessionId: "sess-1", type: "assistant", uuid: "a-lit-1", message: { role: "assistant", id: "msg-lit-1", content: [{ type: "text", text: geometryText }] } }),
+    JSON.stringify({ sessionId: "sess-1", type: "user", uuid: "u-arr-1", message: { role: "user", content: [{ type: "text", text: geometryText }] } }),
+  ];
+  const storedGeometry = runtimeStoredHistory("sess-1", storedGeometryLines.join("\n"));
+  assert.deepEqual(
+    storedGeometry.map((r) => ({ id: r.id, type: r.type, content: r.content })),
+    [
+      ...liveItems,
+      { id: "u-arr-1", type: "user", content: geometryText },
+    ],
+  );
+  const recordRows = runtimeStoredRecords("sess-1", [
+    { offset: 0, row: 2, value: { sessionId: "sess-1", type: "user", message: { content: "row-two" } } },
+  ]);
+  const historyRows = runtimeStoredHistory("sess-1", `\n\n${JSON.stringify({ sessionId: "sess-1", type: "user", message: { content: "row-two" } })}`);
+  assert.equal(recordRows[0]?.id, "hist-2");
+  assert.equal(historyRows[0]?.id, "hist-2");
 
   // readHistory maps strictly to session/history (never commands/list) and refuses unverified payloads.
   const histPlan = runtimePlan(boundCtx, { kind: "readHistory", threadId: "sess-1" });
