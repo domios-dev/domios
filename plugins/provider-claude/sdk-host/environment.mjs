@@ -170,9 +170,56 @@ export function validateSubscriptionEndpoint(endpoint) {
   };
 }
 
+export function hasConflictingAmbientSecrets(hostEnv = {}) {
+  for (const [key, value] of Object.entries(hostEnv || {})) {
+    if (typeof value !== "string" || !value.trim()) continue;
+    const upper = key.toUpperCase();
+    if (CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function hasAmbiguousBillingSignals(accountInfo = null) {
+  if (!accountInfo || typeof accountInfo !== "object") return false;
+  const apiKeySource = String(accountInfo.apiKeySource ?? "").trim().toLowerCase();
+  const tokenSource = String(accountInfo.tokenSource ?? "").trim().toLowerCase();
+  const authMethod = String(accountInfo.authMethod ?? "").trim().toLowerCase();
+  const subscriptionType = String(accountInfo.subscriptionType ?? "").trim();
+
+  const hasApi = Boolean(
+    (apiKeySource && apiKeySource !== "none")
+    || tokenSource === "api_key"
+    || tokenSource === "console"
+    || tokenSource === "anthropic_api_key"
+    || authMethod === "api_key"
+    || authMethod === "console",
+  );
+  const hasSso = Boolean(
+    tokenSource === "sso"
+    || tokenSource === "enterprise_sso"
+    || authMethod === "sso"
+    || authMethod === "enterprise_sso",
+  );
+  const hasSub = Boolean(
+    subscriptionType
+    || tokenSource === "oauth"
+    || tokenSource === "claudeai"
+    || tokenSource === "claude.ai"
+    || authMethod === "oauth"
+    || authMethod === "claudeai"
+    || authMethod === "subscription",
+  );
+  return Number(hasApi) + Number(hasSso) + Number(hasSub) > 1;
+}
+
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
   const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
+  const effectiveMethod = normalizeBillingMethod(scope.effectiveBillingMethod) ?? selectedMethod;
+  const stripSubscriptionSecrets =
+    selectedMethod === "subscription" || effectiveMethod === "subscription";
   for (const [key, value] of Object.entries(hostEnv || {})) {
     if (typeof value !== "string") continue;
     const upper = key.toUpperCase();
@@ -185,9 +232,9 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
       }
     }
     if (EXCLUDED_RUNTIME_ENVS.some((name) => name.toUpperCase() === upper)) continue;
-    // Subscription selection must rely strictly on the installed CLI's own sign-in, never ambient keys or token env overrides.
+    // Subscription inference must rely strictly on the installed CLI's own sign-in, never ambient keys or token env overrides.
     if (
-      selectedMethod === "subscription"
+      stripSubscriptionSecrets
       && (API_KEY_BILLING_ENVS.some((name) => name.toUpperCase() === upper)
         || CONFLICTING_SECRET_ENVS.some((name) => name.toUpperCase() === upper))
     ) {
@@ -266,6 +313,8 @@ export function evaluateAuthAndEntitlement({
   subscriptionScope = "none",
   configDirConflict = null,
   endpointConflict = null,
+  ambientSecretConflict = false,
+  ambiguousBilling = false,
   targetInstallationId = null,
   targetAccountId = "default",
   accountLabel = null,
@@ -289,6 +338,24 @@ export function evaluateAuthAndEntitlement({
       allowedForInference: false,
       skipLogin,
       recoveryAction: configDirConflict,
+    };
+  }
+
+  if (ambiguousBilling) {
+    return {
+      targetInstallationId,
+      targetAccountId,
+      accountLabel,
+      billingMode,
+      confirmedBillingMethod: normalizedSelection,
+      billingConfirmationRequired: cliAuthenticated && !normalizedSelection,
+      cliAuth: cliAuth.status,
+      sdkAuth: sdkAuth.status,
+      entitlement: "blocked_unverified",
+      allowedForInference: false,
+      skipLogin,
+      recoveryAction:
+        "Account reported conflicting billing signals; remove conflicting credentials or explicitly confirm the billing method.",
     };
   }
 
@@ -366,7 +433,7 @@ export function evaluateAuthAndEntitlement({
       };
     }
     if (normalizedScope === LOCAL_OWNER_GENERAL_SCOPE) {
-      if (!normalizedSelection) {
+      if (!normalizedSelection && ambientSecretConflict) {
         return {
           targetInstallationId,
           targetAccountId,
@@ -379,9 +446,8 @@ export function evaluateAuthAndEntitlement({
           entitlement: "blocked_unverified",
           allowedForInference: false,
           skipLogin,
-          recoveryAction: cliAuthenticated
-            ? "CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in."
-            : "Sign in with Claude through the approved provider flow.",
+          recoveryAction:
+            "Conflicting API key or token environment variable is present alongside a subscription sign-in; remove the override or explicitly confirm the billing method.",
         };
       }
       const sdkReady = cliAuthenticated && sdkAuth.status === "authorized";

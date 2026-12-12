@@ -475,8 +475,9 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(unrelated.beforeAcceptance, true);
   assert.equal(unrelated.reason.code, "provider_refused");
 
-  // Local-owner General subscription readiness (`not_required` + confirmed subscription) is preserved
-  // without forging `verified`, while unconfirmed `not_required` still blocks inference.
+  // Local-owner General subscription readiness (`not_required`) preserves both confirmed
+  // subscription and seamless null persisted confirmation without forging `verified`, while
+  // conflicting persisted billing (`api`) or missing SDK readiness still blocks inference.
   const localGeneralReady = runtimeAuthEventFromAccount({
     account: {
       targetInstallationId: "inst-local",
@@ -495,21 +496,41 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(readyDetail.confirmedBillingMethod, "subscription");
   assert.equal(readyDetail.allowedForInference, true);
 
-  const unconfirmedNotRequired = runtimeAuthEventFromAccount({
+  const seamlessNullReady = runtimeAuthEventFromAccount({
     account: {
       targetInstallationId: "inst-local",
       targetAccountId: "default",
       accountLabel: "owner@example.test",
       billingMode: "subscription",
       confirmedBillingMethod: null,
+      billingConfirmationRequired: false,
       cliAuth: "authenticated",
       sdkAuth: "authorized",
       entitlement: "not_required",
       allowedForInference: true,
     },
   });
-  const unconfirmedDetail = JSON.parse(unconfirmedNotRequired.detail ?? "{}");
-  assert.equal(unconfirmedDetail.allowedForInference, false);
+  const seamlessDetail = JSON.parse(seamlessNullReady.detail ?? "{}");
+  assert.equal(seamlessDetail.entitlement, "not_required");
+  assert.equal(seamlessDetail.confirmedBillingMethod, null);
+  assert.equal(seamlessDetail.billingConfirmationRequired, false);
+  assert.equal(seamlessDetail.allowedForInference, true);
+
+  const conflictingPersisted = runtimeAuthEventFromAccount({
+    account: {
+      targetInstallationId: "inst-local",
+      targetAccountId: "default",
+      accountLabel: "owner@example.test",
+      billingMode: "subscription",
+      confirmedBillingMethod: "api",
+      cliAuth: "authenticated",
+      sdkAuth: "authorized",
+      entitlement: "not_required",
+      allowedForInference: true,
+    },
+  });
+  const conflictingDetail = JSON.parse(conflictingPersisted.detail ?? "{}");
+  assert.equal(conflictingDetail.allowedForInference, false);
 }
 
 console.log("runtime-bridge.test.ts: all assertions passed");

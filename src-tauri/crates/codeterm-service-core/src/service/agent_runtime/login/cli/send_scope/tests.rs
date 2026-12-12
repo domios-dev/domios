@@ -54,8 +54,9 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
         config_directory: None,
     };
 
-    // Unconfirmed subscription on eligible local General asks for billing confirmation without re-login.
-    let needs_confirm = classify_auth_authority_for_scope(
+    // Unambiguous signed-in personal subscription on eligible local General with null persisted
+    // confirmation is seamlessly ready without synthesizing consent or mutating config.
+    let seamless = classify_auth_authority_for_scope(
         &sub_obs,
         Some("inst-local"),
         "default",
@@ -64,11 +65,43 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
         false,
         true,
     );
-    assert_eq!(needs_confirm["billingMode"], "subscription");
-    assert_eq!(needs_confirm["billingConfirmationRequired"], true);
-    assert_eq!(needs_confirm["entitlement"], "blocked_unverified");
-    assert_eq!(needs_confirm["allowedForInference"], false);
-    assert_eq!(needs_confirm["skipLogin"], true);
+    assert_eq!(seamless["billingMode"], "subscription");
+    assert_eq!(seamless["confirmedBillingMethod"], Value::Null);
+    assert_eq!(seamless["billingConfirmationRequired"], false);
+    assert_eq!(seamless["entitlement"], "not_required");
+    assert_eq!(seamless["allowedForInference"], true);
+    assert_eq!(seamless["skipLogin"], true);
+    assert!(!auth_authority_blocks_inference(Some(&seamless)));
+
+    // Missing SDK readiness on the same local General subscription stays blocked without asking for billing confirmation.
+    let missing_sdk = classify_auth_authority_for_scope(
+        &sub_obs,
+        Some("inst-local"),
+        "default",
+        None,
+        false,
+        false,
+        true,
+    );
+    assert_eq!(missing_sdk["confirmedBillingMethod"], Value::Null);
+    assert_eq!(missing_sdk["billingConfirmationRequired"], false);
+    assert_eq!(missing_sdk["entitlement"], "unknown");
+    assert_eq!(missing_sdk["allowedForInference"], false);
+    assert!(auth_authority_blocks_inference(Some(&missing_sdk)));
+
+    // Conflicting persisted billing mode (e.g. api) always blocks even on local General.
+    let conflicting = classify_auth_authority_for_scope(
+        &sub_obs,
+        Some("inst-local"),
+        "default",
+        Some("api"),
+        true,
+        false,
+        true,
+    );
+    assert_eq!(conflicting["entitlement"], "blocked_unverified");
+    assert_eq!(conflicting["allowedForInference"], false);
+    assert!(auth_authority_blocks_inference(Some(&conflicting)));
 
     // Confirmed subscription + live SDK readiness on eligible local General yields honest not_required.
     let ready = classify_auth_authority_for_scope(
@@ -86,19 +119,21 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
     assert_eq!(ready["allowedForInference"], true);
     assert!(!auth_authority_blocks_inference(Some(&ready)));
 
-    // Same confirmed subscription on a non-General scope stays blocked_unverified.
-    let non_general = classify_auth_authority_for_scope(
-        &sub_obs,
-        Some("inst-local"),
-        "default",
-        Some("subscription"),
-        true,
-        false,
-        false,
-    );
-    assert_eq!(non_general["entitlement"], "blocked_unverified");
-    assert_eq!(non_general["allowedForInference"], false);
-    assert!(auth_authority_blocks_inference(Some(&non_general)));
+    // Same subscription on a non-General scope stays blocked_unverified whether confirmed or null.
+    for confirmed in [None, Some("subscription")] {
+        let non_general = classify_auth_authority_for_scope(
+            &sub_obs,
+            Some("inst-local"),
+            "default",
+            confirmed,
+            true,
+            false,
+            false,
+        );
+        assert_eq!(non_general["entitlement"], "blocked_unverified");
+        assert_eq!(non_general["allowedForInference"], false);
+        assert!(auth_authority_blocks_inference(Some(&non_general)));
+    }
 }
 
 #[test]
@@ -185,6 +220,69 @@ fn preflight_allows_direct_local_owner_general_and_blocks_non_owner_stale_and_re
     assert!(
         stale_billing_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
         "{stale_billing_err}"
+    );
+}
+
+#[test]
+fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_config_and_rejects_conflicts()
+{
+    let (fixture, tab, provider_id) = setup_local_general_fixture();
+    let svc = &fixture.service;
+    let inst = local_installation_id(svc);
+    assert_eq!(
+        confirmed_billing_method(svc, inst.as_deref(), &provider_id, "default", None),
+        None
+    );
+
+    {
+        let mut mux = svc.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "authAuthority": {
+                "targetInstallationId": inst,
+                "targetAccount": "default",
+                "billingMode": "subscription",
+                "confirmedBillingMethod": null,
+                "billingConfirmationRequired": false,
+                "cliAuth": "authenticated",
+                "sdkAuth": "authorized",
+                "entitlement": "not_required",
+                "skipLogin": true,
+                "allowedForInference": true
+            }
+        }));
+    }
+
+    // Direct local owner in General passes seamlessly with null persisted confirmation preserved.
+    assert!(preflight_chat_send_auth_authority(svc, &tab, true).is_ok());
+    assert_eq!(
+        confirmed_billing_method(svc, inst.as_deref(), &provider_id, "default", None),
+        None
+    );
+
+    // Non-owner / remote / automated caller reusing the seamless General tab is still refused.
+    let non_owner = preflight_chat_send_auth_authority(svc, &tab, false).unwrap_err();
+    assert!(non_owner.starts_with(AUTH_REFUSED_BEFORE_WRITE), "{non_owner}");
+
+    // Persisting a conflicting billing mode ("api") immediately blocks subscription preflight.
+    confirm_billing_selection(
+        svc,
+        BillingConfirmationRequest {
+            installation_id: inst.as_deref(),
+            provider: &provider_id,
+            account: "default",
+            profile: None,
+            selected_method: "api",
+            observed_mode: "api",
+            expected_generation: 0,
+        },
+    )
+    .expect("confirm api billing");
+    let conflict_err = preflight_chat_send_auth_authority(svc, &tab, true).unwrap_err();
+    assert!(
+        conflict_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
+        "{conflict_err}"
     );
 }
 

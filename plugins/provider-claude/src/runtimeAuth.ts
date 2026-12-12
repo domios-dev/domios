@@ -88,10 +88,14 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
       || (billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified")
       || (
         billingMode === "subscription"
+        && cliAuth === "authenticated"
         && sdkAuth === "authorized"
         && (
           entitlement === "verified"
-          || (entitlement === "not_required" && confirmedBillingMethod === "subscription")
+          || (
+            entitlement === "not_required"
+            && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription")
+          )
         )
       )
     );

@@ -10,6 +10,8 @@ import {
   buildScopedSdkEnv,
   classifyBillingMode,
   evaluateAuthAndEntitlement,
+  hasAmbiguousBillingSignals,
+  hasConflictingAmbientSecrets,
   meetsMinVersion,
   normalizeBillingMethod,
   normalizeSubscriptionScope,
@@ -309,6 +311,8 @@ export class ClaudeSdkSessionManager {
     const endpointCheck = validateSubscriptionEndpoint(endpoint);
     const selectedBillingMethod = normalizeBillingMethod(this.env.DOMIOS_RUNTIME_BILLING_METHOD);
     const subscriptionScope = normalizeSubscriptionScope(this.env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
+    const ambientSecretConflict =
+      !isolatedAccount && !selectedBillingMethod && hasConflictingAmbientSecrets(this.env);
     const subscriberApproval =
       this.env.DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL === "approved_verified"
         ? "approved_verified"
@@ -325,6 +329,7 @@ export class ClaudeSdkSessionManager {
       configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
       endpoint,
       endpointConflict: endpointCheck.ok ? null : endpointCheck.reason,
+      ambientSecretConflict,
       cwd: typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd(),
       isolatedAccount,
       allowInheritedApiKey: false,
@@ -438,12 +443,14 @@ export class ClaudeSdkSessionManager {
     }
 
     const billingMode = probeVerified ? classifyBillingMode(info) : "unknown";
+    const ambiguousBilling = probeVerified && hasAmbiguousBillingSignals(info);
     const accountLabel =
       typeof info?.email === "string" && info.email.includes("@")
         ? info.email
         : null;
     const hasAccountProof = Boolean(
       probeVerified
+      && info?.loggedIn !== false
       && (accountLabel || billingMode !== "unknown" || info?.organization || info?.apiKeySource || info?.tokenSource),
     );
     const cliStatus = hasAccountProof
@@ -451,7 +458,7 @@ export class ClaudeSdkSessionManager {
       : info?.loggedIn === false
         ? "signed_out"
         : "unknown";
-    const sdkStatus = hasAccountProof && billingMode !== "unknown"
+    const sdkStatus = hasAccountProof && billingMode !== "unknown" && !ambiguousBilling
       ? "authorized"
       : "missing";
 
@@ -464,6 +471,8 @@ export class ClaudeSdkSessionManager {
       subscriptionScope: this.launchScope.subscriptionScope,
       configDirConflict: this.launchScope.configDirConflict,
       endpointConflict: this.launchScope.endpointConflict,
+      ambientSecretConflict: this.launchScope.ambientSecretConflict,
+      ambiguousBilling,
       targetInstallationId: this.launchScope.installationId,
       targetAccountId: this.launchScope.accountId,
       accountLabel,
@@ -856,6 +865,7 @@ export class ClaudeSdkSessionManager {
       "launchProfile",
       "configDir",
       "endpoint",
+      "ambientSecretConflict",
       "selectedBillingMethod",
       "subscriptionScope",
       "subscriberApproval",
@@ -904,11 +914,17 @@ export class ClaudeSdkSessionManager {
       );
     }
     if (auth.billingMode === "subscription" && scope.subscriberApproval !== "approved_verified") {
+      const billingAllowed =
+        scope.selectedBillingMethod === null || scope.selectedBillingMethod === "subscription";
       if (
         scope.subscriptionScope !== LOCAL_OWNER_GENERAL_SCOPE
-        || scope.selectedBillingMethod !== "subscription"
+        || !billingAllowed
+        || (scope.selectedBillingMethod === null && scope.ambientSecretConflict)
         || scope.configDirConflict
         || scope.endpointConflict
+        || auth.cliAuth !== "authenticated"
+        || auth.sdkAuth !== "authorized"
+        || auth.entitlement !== "not_required"
         || params.hostTurnOrigin !== DIRECT_LOCAL_OWNER_ORIGIN
       ) {
         this.#fail(
@@ -968,6 +984,7 @@ export class ClaudeSdkSessionManager {
     });
     const scopedEnv = buildScopedSdkEnv(this.env, {
       ...this.launchScope,
+      effectiveBillingMethod: auth.billingMode,
       preserveTabIdentity: true,
     });
     const canUseTool = this.#buildCanUseTool(turnId, controller);
@@ -1291,6 +1308,7 @@ export class ClaudeSdkSessionManager {
     const controller = new AbortController();
     const scopedEnv = buildScopedSdkEnv(this.env, {
       ...this.launchScope,
+      effectiveBillingMethod: auth.billingMode,
       preserveTabIdentity: true,
     });
     const compactTurnId = `compact-${Date.now().toString(36)}`;

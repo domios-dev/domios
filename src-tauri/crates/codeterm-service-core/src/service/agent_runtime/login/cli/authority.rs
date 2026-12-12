@@ -308,8 +308,18 @@ fn build_host_auth_authority(
 ) -> Value {
     let subscription_allowed_here = subscriber_approved || local_owner_subscription_eligible;
     let subscriber_unapproved = billing_mode == "subscription" && !subscription_allowed_here;
-    let billing_confirmation_required =
-        logged_in && confirmed_billing_method.is_none() && !subscriber_unapproved;
+    let seamless_local_owner_subscription = local_owner_subscription_eligible
+        && logged_in
+        && billing_mode == "subscription"
+        && sdk_auth == "authorized"
+        && matches!(confirmed_billing_method, None | Some("subscription"))
+        && !plugin_reported_blocked;
+    let billing_confirmation_required = logged_in
+        && confirmed_billing_method.is_none()
+        && !subscriber_unapproved
+        && !(local_owner_subscription_eligible
+            && billing_mode == "subscription"
+            && !plugin_reported_blocked);
     let billing_mismatch = logged_in
         && billing_mode != "unknown"
         && confirmed_billing_method.is_some_and(|confirmed| confirmed != billing_mode);
@@ -323,11 +333,14 @@ fn build_host_auth_authority(
         } else if billing_mode == "subscription" {
             if subscriber_approved && confirmed_billing_method == Some("subscription") {
                 "verified"
+            } else if seamless_local_owner_subscription {
+                "not_required"
             } else if local_owner_subscription_eligible
                 && logged_in
-                && confirmed_billing_method == Some("subscription")
+                && matches!(confirmed_billing_method, None | Some("subscription"))
+                && sdk_auth != "authorized"
             {
-                "not_required"
+                "unknown"
             } else {
                 "blocked_unverified"
             }
@@ -343,9 +356,7 @@ fn build_host_auth_authority(
             || (billing_mode == "sso" && entitlement == "verified")
             || (billing_mode == "subscription"
                 && ((subscriber_approved && entitlement == "verified")
-                    || (local_owner_subscription_eligible
-                        && confirmed_billing_method == Some("subscription")
-                        && entitlement == "not_required"))));
+                    || (seamless_local_owner_subscription && entitlement == "not_required"))));
     // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
     let skip_login = logged_in;
     let recovery_action: Option<&'static str> = if billing_confirmation_required {
@@ -569,9 +580,16 @@ fn validate_untrusted_auth_authority(
         profile.as_deref(),
     );
     let account_label = sanitize_account_label(parsed.account_label.as_deref());
-    // Fail closed if the runtime reported a restriction; never allow a plugin to grant approval.
+    // Fail closed if the runtime reported a restriction or stale/mismatched billing confirmation;
+    // never allow a plugin to grant approval or override host-owned billing confirmation.
+    let stale_plugin_confirmation = parsed
+        .confirmed_billing_method
+        .as_deref()
+        .is_some_and(|reported| Some(reported) != confirmed_billing.as_deref());
     let plugin_reported_blocked = parsed.allowed_for_inference == Some(false)
-        || parsed.entitlement.as_deref() == Some("blocked_unverified");
+        || parsed.entitlement.as_deref() == Some("blocked_unverified")
+        || parsed.billing_confirmation_required == Some(true)
+        || stale_plugin_confirmation;
     Some(build_host_auth_authority(
         logged_in,
         account_label.as_deref(),
