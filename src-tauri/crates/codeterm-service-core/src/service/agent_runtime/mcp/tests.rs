@@ -245,7 +245,7 @@ fn parse_result_verifies_generation_and_actual_target_disposition() {
 
 #[test]
 fn safe_runtime_error_never_leaks_upstream_details() {
-    let secret = "https://user:pass@secret.internal/mcp?token=sk-ant-1234567890";
+    let secret = "https://user:pass@secret.invalid/mcp?token=sk-ant-1234567890";
     for err in [
         RuntimeFailure::Refused(secret.into()),
         RuntimeFailure::PrewriteRefused(secret.into()),
@@ -256,7 +256,7 @@ fn safe_runtime_error_never_leaks_upstream_details() {
         },
     ] {
         let msg = safe_runtime_error(&err);
-        assert!(!msg.contains("secret.internal"));
+        assert!(!msg.contains("secret.invalid"));
         assert!(!msg.contains("sk-ant"));
     }
 }
