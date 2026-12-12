@@ -50,6 +50,7 @@ pub mod profile_options;
 pub mod projections;
 pub mod report_position;
 pub mod reset_credits;
+pub(crate) mod sdk_runtime_preflight;
 pub mod session_list;
 pub mod session_store;
 pub mod thread_history;

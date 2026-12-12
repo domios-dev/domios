@@ -189,8 +189,10 @@ fn missing_runtime_binary_reports_provider_not_installed_with_install_hint() {
         PluginVm::from_source("missing-runtime-fixture", "module.exports = {};".into()).unwrap();
     let adapter = JsProvider::new(manifest, std::sync::Arc::new(vm));
 
+    let cap = adapter.agent_runtime().unwrap();
     let failure = runtime_binary_failure(
         &adapter,
+        &cap,
         "domios-missing-runtime-fixture-bin",
         codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable,
     );
@@ -230,4 +232,257 @@ fn billing_method_normalization_maps_approved_modes_and_rejects_unknown() {
     assert_eq!(normalize_billing_method("api_key"), Some("api"));
     assert_eq!(normalize_billing_method("sso"), Some("sso"));
     assert_eq!(normalize_billing_method("unknown"), None);
+}
+
+#[test]
+fn sdk_runtime_missing_host_binary_reports_node_prerequisite_without_cli_installer() {
+    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
+
+    let platform = crate::agent::provider::current_platform_tag();
+    let manifest_json = json!({
+        "id": "sdk-missing-host-fixture",
+        "version": "1.15.0",
+        "displayName": "Claude Code",
+        "binaryName": "claude",
+        "cliBinary": "claude",
+        "installer": { platform: "opaque-claude-cli-installer" },
+        "capabilities": {
+            "agentProvider": true,
+            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
+            "agentRuntime": {
+                "runtime": "stdio-jsonrpc",
+                "command": { "binary": "node", "args": [] },
+                "sdkRuntime": {
+                    "bundleScript": "sdk-host/index.mjs",
+                    "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+                    "sdkVersion": "0.3.321",
+                    "minHostRuntimeVersion": "18.14.0",
+                    "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
+                    "requiredCliBinary": "claude"
+                },
+                "requestMethods": { "initialize": ["initialize"] },
+                "notificationMethods": []
+            }
+        },
+        "permissions": { "subprocess": { "allow": ["node", "claude"] } }
+    })
+    .to_string();
+    let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
+    let vm =
+        PluginVm::from_source("sdk-missing-host-fixture", "module.exports = {};".into()).unwrap();
+    let adapter = JsProvider::new(manifest, std::sync::Arc::new(vm));
+    let cap = adapter.agent_runtime().unwrap();
+
+    let failure = runtime_binary_failure(
+        &adapter,
+        &cap,
+        "node",
+        codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable,
+    );
+    let RuntimeFailure::SpawnFailed { reason } = failure else {
+        panic!("expected SpawnFailed, got {failure:?}");
+    };
+    assert!(reason.contains("Node.js >= 18.14.0"), "{reason}");
+    assert!(!reason.contains("opaque-claude-cli-installer"), "{reason}");
+    assert!(reason.contains("does not download runtimes"), "{reason}");
+}
+
+#[test]
+fn sdk_runtime_trust_gate_rejects_unverified_bundle() {
+    use codeterm_plugin::{
+        js_runtime::{JsProvider, PluginManifest, PluginVm},
+        provider::ProviderTrust,
+    };
+
+    let manifest_json = json!({
+        "id": "sdk-trust-fixture",
+        "version": "1.15.0",
+        "displayName": "Claude Code",
+        "binaryName": "claude",
+        "capabilities": { "agentProvider": true },
+        "permissions": { "subprocess": { "allow": ["node", "claude"] } }
+    })
+    .to_string();
+    let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
+    let vm = std::sync::Arc::new(
+        PluginVm::from_source("sdk-trust-fixture", "module.exports = {};".into()).unwrap(),
+    );
+    let unverified =
+        JsProvider::new_with_trust(manifest.clone(), vm.clone(), ProviderTrust::Unverified);
+    let system = JsProvider::new_with_trust(manifest, vm, ProviderTrust::System);
+
+    let err = super::super::sdk_runtime_preflight::verify_plugin_trust(&unverified).unwrap_err();
+    assert!(err.contains("integrity verification failed"), "{err}");
+    super::super::sdk_runtime_preflight::verify_plugin_trust(&system).unwrap();
+}
+
+#[test]
+fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_packages() {
+    use codeterm_plugin::agent_runtime::RuntimeSdkHost;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let bundle_dir = tmp.path().join("Plugin Dir With Spaces");
+    let script_dir = bundle_dir.join("sdk-host");
+    let vendor_dir = script_dir.join("vendor");
+    std::fs::create_dir_all(&vendor_dir).unwrap();
+    let script_path = script_dir.join("index.mjs");
+    std::fs::write(&script_path, "export {};\n").unwrap();
+    let bundle_path = vendor_dir.join("claude-agent-sdk.mjs");
+    let bundle_bytes = b"export function query() { return null; }\r\n";
+    std::fs::write(&bundle_path, bundle_bytes).unwrap();
+    let expected_sha = super::super::sdk_runtime_preflight::sha256_normalized(bundle_bytes);
+    let manifest_path = vendor_dir.join("claude-agent-sdk.manifest.json");
+    let write_manifest = |version: &str, sha256: &str| {
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_string_pretty(&json!({
+                "schema": 1,
+                "package": "@anthropic-ai/claude-agent-sdk",
+                "version": version,
+                "entry": "claude-agent-sdk.mjs",
+                "sha256": sha256,
+                "minHostRuntimeVersion": "18.14.0"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    };
+    write_manifest("0.3.321", &expected_sha);
+    let sdk = RuntimeSdkHost {
+        bundle_script: "sdk-host/index.mjs".into(),
+        sdk_package: "@anthropic-ai/claude-agent-sdk".into(),
+        sdk_version: "0.3.321".into(),
+        min_host_runtime_version: "18.14.0".into(),
+        executable_env: "DOMIOS_CLAUDE_EXECUTABLE".into(),
+        required_cli_binary: Some("claude".into()),
+    };
+
+    let verified = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap();
+    assert_eq!(verified.sha256, expected_sha);
+
+    // Tampered bundle bytes fail digest verification.
+    std::fs::write(&bundle_path, b"export function query() { return 1; }\n").unwrap();
+    let tampered_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(tampered_err.contains("integrity check failed"), "{tampered_err}");
+    std::fs::write(&bundle_path, bundle_bytes).unwrap();
+
+    // Version mismatch fails closed.
+    write_manifest("0.2.0", &expected_sha);
+    let version_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(version_err.contains("mismatch"), "{version_err}");
+    write_manifest("0.3.321", &expected_sha);
+
+    // Forbidden optional platform binary package directory fails closed.
+    let forbidden_dir = vendor_dir.join("claude-agent-sdk-win32-x64");
+    std::fs::create_dir_all(&forbidden_dir).unwrap();
+    let forbidden_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(forbidden_err.contains("Forbidden optional Claude SDK platform binary"), "{forbidden_err}");
+    std::fs::remove_dir_all(&forbidden_dir).unwrap();
+
+    // Missing vendor directory fails with recovery hint.
+    std::fs::remove_dir_all(&vendor_dir).unwrap();
+    let missing_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(missing_err.contains("update-system claude"), "{missing_err}");
+}
+
+#[test]
+fn sdk_runtime_executable_header_and_shell_checks_enforce_target_architecture() {
+    use super::super::sdk_runtime_preflight::{
+        validate_executable_header, verify_executable_binary, HostPlatform,
+    };
+
+    let pe = |machine: u16| {
+        let mut bytes = vec![0u8; 0x80];
+        bytes[0..2].copy_from_slice(b"MZ");
+        bytes[0x3c..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        bytes[0x40..0x44].copy_from_slice(b"PE\0\0");
+        bytes[0x44..0x46].copy_from_slice(&machine.to_le_bytes());
+        bytes
+    };
+    let elf = |machine: u16| {
+        let mut bytes = vec![0u8; 64];
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+        bytes
+    };
+    let macho_thin = |cputype: u32| {
+        let mut bytes = vec![0u8; 32];
+        bytes[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&cputype.to_le_bytes());
+        bytes
+    };
+    let macho_fat = |cpus: &[u32]| {
+        let mut bytes = vec![0u8; 8 + cpus.len() * 20];
+        bytes[0..4].copy_from_slice(&0xcafe_babeu32.to_be_bytes());
+        bytes[4..8].copy_from_slice(&(cpus.len() as u32).to_be_bytes());
+        for (index, cpu) in cpus.iter().enumerate() {
+            let offset = 8 + index * 20;
+            bytes[offset..offset + 4].copy_from_slice(&cpu.to_be_bytes());
+        }
+        bytes
+    };
+
+    validate_executable_header(&pe(0x8664), HostPlatform::WindowsX64, "claude").unwrap();
+    validate_executable_header(&pe(0xaa64), HostPlatform::WindowsArm64, "claude").unwrap();
+    assert!(validate_executable_header(&pe(0xaa64), HostPlatform::WindowsX64, "claude").is_err());
+    assert!(validate_executable_header(&pe(0x8664), HostPlatform::LinuxX64, "claude").is_err());
+
+    validate_executable_header(&elf(62), HostPlatform::LinuxX64, "claude").unwrap();
+    validate_executable_header(&elf(183), HostPlatform::LinuxArm64, "claude").unwrap();
+    assert!(validate_executable_header(&elf(183), HostPlatform::LinuxX64, "claude").is_err());
+
+    validate_executable_header(&macho_thin(0x0100_000c), HostPlatform::MacosArm64, "claude").unwrap();
+    validate_executable_header(&macho_thin(0x0100_0007), HostPlatform::MacosX64, "claude").unwrap();
+    assert!(
+        validate_executable_header(&macho_thin(0x0100_0007), HostPlatform::MacosArm64, "claude")
+            .is_err()
+    );
+
+    let universal = macho_fat(&[0x0100_0007, 0x0100_000c]);
+    validate_executable_header(&universal, HostPlatform::MacosArm64, "claude").unwrap();
+    validate_executable_header(&universal, HostPlatform::MacosX64, "claude").unwrap();
+    assert!(validate_executable_header(&universal, HostPlatform::LinuxX64, "claude").is_err());
+    assert!(
+        validate_executable_header(&macho_fat(&[0x0100_0007]), HostPlatform::MacosArm64, "claude")
+            .is_err()
+    );
+
+    // Shebang script passes header check on all targets.
+    validate_executable_header(b"#!/usr/bin/env node\n", HostPlatform::LinuxX64, "claude").unwrap();
+
+    // Shell wrappers are rejected before reading.
+    let tmp = tempfile::tempdir().unwrap();
+    for shell_name in ["bash", "cmd.exe", "powershell.exe", "pwsh.exe"] {
+        let p = tmp.path().join(shell_name);
+        std::fs::write(&p, b"#!/bin/sh\n").unwrap();
+        let err = verify_executable_binary(&p, "Claude Code").unwrap_err();
+        assert!(err.contains("cannot be a shell wrapper"), "{err}");
+    }
 }

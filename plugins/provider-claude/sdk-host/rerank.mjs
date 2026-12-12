@@ -139,12 +139,19 @@ export async function runIsolatedRerank({
     return fail(checkedModel.reason);
   }
 
-  const loader = sdkLoader || defaultSdkLoader(expectedPackage);
+  const loader = sdkLoader || defaultSdkLoader(expectedPackage, {
+    expectedVersion,
+    minNodeVersion: MIN_NODE_VERSION,
+    fsPort,
+  });
   let loaded;
   try {
     loaded = await loader();
-  } catch {
-    return fail(`Pinned SDK ${expectedPackage}@${expectedVersion} is unavailable; raw CLI fallback is forbidden`);
+  } catch (error) {
+    const detail = error instanceof Error && error.message
+      ? error.message
+      : `Pinned SDK ${expectedPackage}@${expectedVersion} is unavailable`;
+    return fail(`${detail}; raw CLI fallback is forbidden`);
   }
   const sdk = loaded?.module;
   const sdkVer = loaded?.version;

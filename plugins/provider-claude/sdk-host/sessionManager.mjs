@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
 import {
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
@@ -13,6 +12,7 @@ import {
   normalizeBillingMethod,
   validateExecutablePath,
 } from "./environment.mjs";
+import { createPackagedSdkLoader } from "./runtimeResolution.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
@@ -45,23 +45,22 @@ import {
   validateAndBindRootSession,
 } from "./stream.mjs";
 
-const require = createRequire(import.meta.url);
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
 const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
 const HISTORY_PAGE_LIMIT = 200;
 
-export function defaultSdkLoader(packageName = PINNED_SDK_PACKAGE) {
-  return async () => {
-    let pkgVersion = null;
-    try {
-      const pkg = require(`${packageName}/package.json`);
-      pkgVersion = typeof pkg?.version === "string" ? pkg.version : null;
-    } catch {
-      pkgVersion = null;
-    }
-    const mod = await import(packageName);
-    return { module: mod, version: pkgVersion };
-  };
+export function defaultSdkLoader(
+  packageName = PINNED_SDK_PACKAGE,
+  options = {},
+) {
+  return createPackagedSdkLoader({
+    packageName,
+    expectedVersion: options.expectedVersion || PINNED_SDK_VERSION,
+    minNodeVersion: options.minNodeVersion || MIN_NODE_VERSION,
+    ...(options.sdkHostDir ? { sdkHostDir: options.sdkHostDir } : {}),
+    ...(options.fsPort ? { fsPort: options.fsPort } : {}),
+    ...(options.importModule ? { importModule: options.importModule } : {}),
+  });
 }
 
 function emptyPromptStream(signal) {
@@ -103,7 +102,11 @@ export class ClaudeSdkSessionManager {
     this.secrets = collectSecrets(env);
     this.nodeVersion = nodeVersion;
     this.fsPort = fsPort;
-    this.sdkLoader = sdkLoader || defaultSdkLoader(env.DOMIOS_SDK_PACKAGE || PINNED_SDK_PACKAGE);
+    this.sdkLoader = sdkLoader || defaultSdkLoader(env.DOMIOS_SDK_PACKAGE || PINNED_SDK_PACKAGE, {
+      expectedVersion: env.DOMIOS_SDK_PINNED_VERSION || PINNED_SDK_VERSION,
+      minNodeVersion: MIN_NODE_VERSION,
+      fsPort,
+    });
     this.allocateSessionId = allocateSessionId;
     this.emit = emit;
     this.controlTimeoutMs = controlTimeoutMs;
@@ -268,10 +271,13 @@ export class ClaudeSdkSessionManager {
     let loaded;
     try {
       loaded = await this.sdkLoader();
-    } catch {
+    } catch (error) {
+      const detail = error instanceof Error && error.message
+        ? error.message
+        : `Pinned SDK ${expectedPackage}@${expectedSdkVersion} is unavailable`;
       this.#fail(
         RPC_ERROR.RUNTIME_UNAVAILABLE,
-        `Pinned SDK ${expectedPackage}@${expectedSdkVersion} is unavailable; raw CLI fallback is forbidden`,
+        `${detail}; raw CLI fallback is forbidden`,
       );
     }
     const sdkMod = loaded?.module;

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { execFileSync } from "node:child_process";
 import { channelPlugins } from "./plugin-release-metadata.mjs";
+import { runtimeFiles, validateSdkRuntimeFiles } from "./plugin-runtime-files.mjs";
+import { checkSdkRuntimePackaging } from "./release-bundle-smoke.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 
@@ -136,3 +139,139 @@ for (const [field, override] of [
     );
   });
 }
+
+function makeSdkPluginFixture(t) {
+  const pluginsRoot = fs.mkdtempSync(path.join(os.tmpdir(), "domios-sdk-pack-"));
+  t.after(() => fs.rmSync(pluginsRoot, { recursive: true, force: true }));
+  const pluginDir = path.join(pluginsRoot, "provider-claude");
+  const vendorDir = path.join(pluginDir, "sdk-host", "vendor");
+  fs.mkdirSync(vendorDir, { recursive: true });
+  const scriptBytes = Buffer.from("export const host = 'claude-sdk-host';\n", "utf8");
+  const rerankBytes = Buffer.from("export const rerank = 'claude-sdk-rerank';\n", "utf8");
+  const bundleBytes = Buffer.from("export function query() { return 'sdk-0.3.321'; }\n", "utf8");
+  const bundleSha = crypto.createHash("sha256").update(bundleBytes).digest("hex");
+  const vendorManifest = {
+    schema: 1,
+    package: "@anthropic-ai/claude-agent-sdk",
+    version: "0.3.321",
+    entry: "claude-agent-sdk.mjs",
+    sha256: bundleSha,
+    minHostRuntimeVersion: "18.14.0",
+  };
+  const vendorManifestBytes = Buffer.from(`${JSON.stringify(vendorManifest, null, 2)}\n`, "utf8");
+  const pluginManifest = {
+    id: "claude",
+    version: "1.15.0",
+    minCodeterm: "1.24.5",
+    hostApi: 2,
+    displayName: "Claude Code",
+    entry: "plugin.js",
+    capabilities: {
+      agentProvider: true,
+      agentRuntime: {
+        runtime: "stdio-jsonrpc",
+        command: { binary: "node", args: [] },
+        sdkRuntime: {
+          bundleScript: "sdk-host/index.mjs",
+          sdkPackage: "@anthropic-ai/claude-agent-sdk",
+          sdkVersion: "0.3.321",
+          minHostRuntimeVersion: "18.14.0",
+          executableEnv: "DOMIOS_CLAUDE_EXECUTABLE",
+          requiredCliBinary: "claude",
+        },
+        requestMethods: { initialize: ["initialize"] },
+        notificationMethods: [],
+      },
+    },
+  };
+  fs.writeFileSync(path.join(pluginDir, "plugin.json"), `${JSON.stringify(pluginManifest, null, 2)}\n`);
+  fs.writeFileSync(path.join(pluginDir, "plugin.js"), "module.exports.default = {};\n");
+  fs.writeFileSync(path.join(pluginDir, "runtime-files.txt"), "plugin.json\nplugin.js\nruntime-files.txt\nsdk-host/\n");
+  fs.writeFileSync(path.join(pluginDir, "sdk-host", "index.mjs"), scriptBytes);
+  fs.writeFileSync(path.join(pluginDir, "sdk-host", "rerank.mjs"), rerankBytes);
+  fs.writeFileSync(path.join(vendorDir, "claude-agent-sdk.mjs"), bundleBytes);
+  fs.writeFileSync(path.join(vendorDir, "claude-agent-sdk.manifest.json"), vendorManifestBytes);
+  const serverBytes = Buffer.concat([
+    Buffer.from("HEADER"),
+    scriptBytes,
+    rerankBytes,
+    vendorManifestBytes,
+    bundleBytes,
+    Buffer.from("FOOTER"),
+  ]);
+  return { pluginsRoot, pluginDir, vendorDir, pluginManifest, serverBytes };
+}
+
+test("SDK runtime packaging checks verify embedded bytes, digest integrity, and excluded platform binaries", (t) => {
+  const { pluginsRoot, pluginDir, vendorDir, pluginManifest, serverBytes } = makeSdkPluginFixture(t);
+  const files = runtimeFiles(pluginDir);
+  const validated = validateSdkRuntimeFiles(pluginDir, pluginManifest, files);
+  assert.equal(validated.bundleRel, "sdk-host/vendor/claude-agent-sdk.mjs");
+  assert.equal(validated.rerankRel, "sdk-host/rerank.mjs");
+
+  // Clean embedded server bytes pass.
+  checkSdkRuntimePackaging(serverBytes, ["/opt/domios/domios-server/domios-server"], pluginsRoot);
+
+  // Forbidden optional platform package in extracted bundle fails.
+  assert.throws(
+    () =>
+      checkSdkRuntimePackaging(
+        serverBytes,
+        ["/opt/domios/node_modules/@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe"],
+        pluginsRoot,
+      ),
+    /Forbidden optional Claude SDK platform binary packaged/,
+  );
+
+  // Missing embedded vendor bundle bytes in server binary fails.
+  assert.throws(
+    () => checkSdkRuntimePackaging(Buffer.from("server-without-vendor"), [], pluginsRoot),
+    /Missing embedded SDK runtime bytes in server/,
+  );
+
+  // Tampered vendor bundle digest fails before packaging.
+  fs.writeFileSync(path.join(vendorDir, "claude-agent-sdk.mjs"), "export function query() { return 'tampered'; }\n");
+  assert.throws(
+    () => validateSdkRuntimeFiles(pluginDir, pluginManifest, files),
+    /sha256 mismatch/,
+  );
+  assert.throws(
+    () => checkSdkRuntimePackaging(serverBytes, [], pluginsRoot),
+    /sha256 mismatch/,
+  );
+});
+
+test("provider-claude metadata, SDK dependency pin, and pnpm platform exclusions agree", () => {
+  const claudeDir = path.join(REPO_ROOT, "plugins", "provider-claude");
+  const pluginManifest = JSON.parse(fs.readFileSync(path.join(claudeDir, "plugin.json"), "utf8"));
+  const pkg = JSON.parse(fs.readFileSync(path.join(claudeDir, "package.json"), "utf8"));
+  const channel = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "plugins", "channel.json"), "utf8"));
+  const entry = channel.plugins.find((p) => p.id === "claude");
+
+  assert.ok(entry, "plugins/channel.json must list claude");
+  assert.equal(pluginManifest.version, pkg.version);
+  assert.equal(pluginManifest.version, entry.version);
+  assert.equal(pluginManifest.minCodeterm, entry.minCodeterm);
+  assert.equal(pluginManifest.minCodeterm, "1.24.5");
+
+  const sdk = pluginManifest.capabilities.agentRuntime.sdkRuntime;
+  assert.equal(pkg.dependencies[sdk.sdkPackage], sdk.sdkVersion);
+  assert.match(sdk.sdkVersion, /^\d+\.\d+\.\d+$/);
+
+  const workspaceYaml = fs.readFileSync(path.join(REPO_ROOT, "pnpm-workspace.yaml"), "utf8");
+  for (const suffix of [
+    "darwin-arm64",
+    "darwin-x64",
+    "linux-arm64",
+    "linux-arm64-musl",
+    "linux-x64",
+    "linux-x64-musl",
+    "win32-arm64",
+    "win32-x64",
+  ]) {
+    assert.ok(
+      workspaceYaml.includes(`"@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-${suffix}": "-"`),
+      `pnpm-workspace.yaml must exclude @anthropic-ai/claude-agent-sdk-${suffix}`,
+    );
+  }
+});
