@@ -8,9 +8,8 @@ import {
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
   buildScopedSdkEnv,
-  classifyBillingMode,
+  classifyAccountProbe,
   evaluateAuthAndEntitlement,
-  hasAmbiguousBillingSignals,
   hasConflictingAmbientSecrets,
   meetsMinVersion,
   normalizeBillingMethod,
@@ -442,25 +441,13 @@ export class ClaudeSdkSessionManager {
       probeVerified = false;
     }
 
-    const billingMode = probeVerified ? classifyBillingMode(info) : "unknown";
-    const ambiguousBilling = probeVerified && hasAmbiguousBillingSignals(info);
-    const accountLabel =
-      typeof info?.email === "string" && info.email.includes("@")
-        ? info.email
-        : null;
-    const hasAccountProof = Boolean(
-      probeVerified
-      && info?.loggedIn !== false
-      && (accountLabel || billingMode !== "unknown" || info?.organization || info?.apiKeySource || info?.tokenSource),
-    );
-    const cliStatus = hasAccountProof
-      ? "authenticated"
-      : (info?.loggedIn === false || probeVerified)
-        ? "signed_out"
-        : "unknown";
-    const sdkStatus = hasAccountProof && billingMode !== "unknown" && !ambiguousBilling
-      ? "authorized"
-      : "missing";
+    const {
+      billingMode,
+      ambiguousBilling,
+      accountLabel,
+      cliStatus,
+      sdkStatus,
+    } = classifyAccountProbe(info, probeVerified);
 
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus },

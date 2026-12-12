@@ -419,10 +419,18 @@ try {
     assert.equal(rerankQueries, 1);
   }
 
-  // 4. Signed-out CLI probe (empty account object or loggedIn=false) reports cliAuth="signed_out"
-  //    so the shared AccountRuntimeLoginActions / RuntimeLoginActions flow prompts explicit choices.
+  // 4. Signed-out CLI probe (empty account object, loggedIn=false, or absence sentinels like
+  //    apiKeySource:"none"/tokenSource:"none") reports cliAuth="signed_out", while unknown/failed
+  //    probes stay cliAuth="unknown" and never grant inference.
   {
-    for (const signedOutInfo of [{}, { loggedIn: false }]) {
+    for (const signedOutInfo of [
+      {},
+      { loggedIn: false },
+      { apiKeySource: "none" },
+      { tokenSource: "none" },
+      { apiKeySource: "none", tokenSource: "none" },
+      { apiKeySource: "NONE", tokenSource: "  ", organization: "none", subscriptionType: "none" },
+    ]) {
       const signedOutMgr = new ClaudeSdkSessionManager({
         nodeVersion: "v22.14.0",
         env: {
@@ -441,10 +449,75 @@ try {
       });
       const init = await signedOutMgr.initialize({ cwd: tmpDir });
       assert.equal(init.account.cliAuth, "signed_out");
+      assert.equal(init.account.billingMode, "unknown");
       assert.equal(init.account.skipLogin, false);
       assert.equal(init.account.allowedForInference, false);
       await signedOutMgr.close();
     }
+
+    // Unknown or failed probes must NOT be treated as genuine logouts and must NOT grant inference.
+    for (const unknownInfo of [
+      null,
+      { apiKeySource: "unknown" },
+      { tokenSource: "unknown" },
+      { loggedIn: true },
+    ]) {
+      const unknownMgr = new ClaudeSdkSessionManager({
+        nodeVersion: "v22.14.0",
+        env: {
+          HOME: tmpDir,
+          DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+          DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+          DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+          DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+          DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        },
+        emit: () => {},
+        sdkLoader: async () => ({
+          version: PINNED_SDK_VERSION,
+          module: { query: () => makeProbeQuery(unknownInfo) },
+        }),
+      });
+      const init = await unknownMgr.initialize({ cwd: tmpDir });
+      assert.equal(init.account.cliAuth, "unknown");
+      assert.equal(init.account.billingMode, "unknown");
+      assert.equal(init.account.sdkAuth, "missing");
+      assert.equal(init.account.allowedForInference, false);
+      await unknownMgr.close();
+    }
+
+    // Real positive subscription proof accompanied by apiKeySource:"none" stays seamlessly ready.
+    const subWithNoneApiKeyMgr = new ClaudeSdkSessionManager({
+      nodeVersion: "v22.14.0",
+      env: {
+        HOME: tmpDir,
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+        DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+      },
+      emit: () => {},
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: () => makeProbeQuery({
+            email: "owner@example.test",
+            subscriptionType: "max",
+            tokenSource: "oauth",
+            apiKeySource: "none",
+          }),
+        },
+      }),
+    });
+    const positiveInit = await subWithNoneApiKeyMgr.initialize({ cwd: tmpDir });
+    assert.equal(positiveInit.account.cliAuth, "authenticated");
+    assert.equal(positiveInit.account.sdkAuth, "authorized");
+    assert.equal(positiveInit.account.billingMode, "subscription");
+    assert.equal(positiveInit.account.confirmedBillingMethod, null);
+    assert.equal(positiveInit.account.entitlement, "not_required");
+    assert.equal(positiveInit.account.allowedForInference, true);
+    await subWithNoneApiKeyMgr.close();
   }
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

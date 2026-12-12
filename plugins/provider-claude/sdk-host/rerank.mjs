@@ -7,7 +7,7 @@ import {
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
   buildScopedSdkEnv,
-  classifyBillingMode,
+  classifyAccountProbe,
   evaluateAuthAndEntitlement,
   meetsMinVersion,
   normalizeBillingMethod,
@@ -205,26 +205,19 @@ export async function runIsolatedRerank({
     probeVerified = false;
   }
 
-  const billingMode = probeVerified ? classifyBillingMode(info) : "unknown";
-  const accountLabel =
-    typeof info?.email === "string" && info.email.includes("@")
-      ? info.email
-      : null;
-  const hasAccountProof = Boolean(
-    probeVerified
-    && (accountLabel || billingMode !== "unknown" || info?.organization || info?.apiKeySource || info?.tokenSource),
-  );
-  const cliStatus = hasAccountProof
-    ? "authenticated"
-    : info?.loggedIn === false
-      ? "signed_out"
-      : "unknown";
-  const sdkStatus = hasAccountProof && billingMode !== "unknown" ? "authorized" : "missing";
+  const {
+    billingMode,
+    ambiguousBilling,
+    accountLabel,
+    cliStatus,
+    sdkStatus,
+  } = classifyAccountProbe(info, probeVerified);
 
   const auth = evaluateAuthAndEntitlement({
     cliAuth: { status: cliStatus },
     sdkAuth: { status: sdkStatus },
     billingMode,
+    ambiguousBilling,
     selectedBillingMethod,
     subscriberApproval,
     targetInstallationId: installationId,

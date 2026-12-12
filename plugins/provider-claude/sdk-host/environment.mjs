@@ -181,15 +181,54 @@ export function hasConflictingAmbientSecrets(hostEnv = {}) {
   return false;
 }
 
+const ACCOUNT_ABSENCE_SENTINELS = new Set([
+  "",
+  "none",
+  "null",
+  "undefined",
+  "unauthenticated",
+  "signed_out",
+]);
+
+const ACCOUNT_UNKNOWN_SENTINELS = new Set(["unknown"]);
+
+/** Normalizes SDK account metadata strings, treating absence and unknown sentinels as empty. */
+export function normalizeAccountField(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (ACCOUNT_ABSENCE_SENTINELS.has(lower) || ACCOUNT_UNKNOWN_SENTINELS.has(lower)) {
+    return "";
+  }
+  return trimmed;
+}
+
+export function hasUnknownAccountSentinel(accountInfo = null) {
+  if (!accountInfo || typeof accountInfo !== "object") return false;
+  for (const field of [
+    accountInfo.apiKeySource,
+    accountInfo.tokenSource,
+    accountInfo.authMethod,
+    accountInfo.subscriptionType,
+    accountInfo.organization,
+    accountInfo.email,
+  ]) {
+    if (typeof field === "string" && ACCOUNT_UNKNOWN_SENTINELS.has(field.trim().toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function hasAmbiguousBillingSignals(accountInfo = null) {
   if (!accountInfo || typeof accountInfo !== "object") return false;
-  const apiKeySource = String(accountInfo.apiKeySource ?? "").trim().toLowerCase();
-  const tokenSource = String(accountInfo.tokenSource ?? "").trim().toLowerCase();
-  const authMethod = String(accountInfo.authMethod ?? "").trim().toLowerCase();
-  const subscriptionType = String(accountInfo.subscriptionType ?? "").trim();
+  const apiKeySource = normalizeAccountField(accountInfo.apiKeySource).toLowerCase();
+  const tokenSource = normalizeAccountField(accountInfo.tokenSource).toLowerCase();
+  const authMethod = normalizeAccountField(accountInfo.authMethod).toLowerCase();
+  const subscriptionType = normalizeAccountField(accountInfo.subscriptionType);
 
   const hasApi = Boolean(
-    (apiKeySource && apiKeySource !== "none")
+    apiKeySource
     || tokenSource === "api_key"
     || tokenSource === "console"
     || tokenSource === "anthropic_api_key"
@@ -212,6 +251,41 @@ export function hasAmbiguousBillingSignals(accountInfo = null) {
     || authMethod === "subscription",
   );
   return Number(hasApi) + Number(hasSso) + Number(hasSub) > 1;
+}
+
+/**
+ * Classifies a `Query.accountInfo()` probe result into normalized CLI/SDK auth
+ * and billing signals. Absence sentinels (e.g. `apiKeySource: "none"`) never count
+ * as authentication proof, while unknown or failed probes remain `"unknown"`.
+ */
+export function classifyAccountProbe(info, probeVerified) {
+  const verified = Boolean(probeVerified && info && typeof info === "object");
+  const billingMode = verified ? classifyBillingMode(info) : "unknown";
+  const ambiguousBilling = verified && hasAmbiguousBillingSignals(info);
+  const unknownSentinel = verified && hasUnknownAccountSentinel(info);
+  const accountLabel =
+    verified && typeof info.email === "string" && info.email.trim().includes("@")
+      ? info.email.trim()
+      : null;
+  const normalizedOrg = verified ? normalizeAccountField(info.organization) : "";
+  const normalizedApiKeySource = verified ? normalizeAccountField(info.apiKeySource) : "";
+  const normalizedTokenSource = verified ? normalizeAccountField(info.tokenSource) : "";
+  const hasAccountProof = Boolean(
+    verified
+    && info.loggedIn !== false
+    && (accountLabel || billingMode !== "unknown" || normalizedOrg || normalizedApiKeySource || normalizedTokenSource),
+  );
+  const cliStatus = hasAccountProof
+    ? "authenticated"
+    : verified && info.loggedIn === false
+      ? "signed_out"
+      : (verified && !unknownSentinel && info.loggedIn !== true)
+        ? "signed_out"
+        : "unknown";
+  const sdkStatus = hasAccountProof && billingMode !== "unknown" && !ambiguousBilling
+    ? "authorized"
+    : "missing";
+  return { billingMode, ambiguousBilling, accountLabel, hasAccountProof, cliStatus, sdkStatus };
 }
 
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
@@ -267,13 +341,13 @@ export function classifyBillingMode(accountInfo = null) {
   if (!accountInfo || typeof accountInfo !== "object") {
     return "unknown";
   }
-  const apiKeySource = String(accountInfo.apiKeySource ?? "").trim().toLowerCase();
-  const tokenSource = String(accountInfo.tokenSource ?? "").trim().toLowerCase();
-  const authMethod = String(accountInfo.authMethod ?? "").trim().toLowerCase();
-  const subscriptionType = String(accountInfo.subscriptionType ?? "").trim();
+  const apiKeySource = normalizeAccountField(accountInfo.apiKeySource).toLowerCase();
+  const tokenSource = normalizeAccountField(accountInfo.tokenSource).toLowerCase();
+  const authMethod = normalizeAccountField(accountInfo.authMethod).toLowerCase();
+  const subscriptionType = normalizeAccountField(accountInfo.subscriptionType);
 
   if (
-    (apiKeySource && apiKeySource !== "none")
+    apiKeySource
     || tokenSource === "api_key"
     || tokenSource === "console"
     || tokenSource === "anthropic_api_key"
