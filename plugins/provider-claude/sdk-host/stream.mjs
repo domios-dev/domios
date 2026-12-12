@@ -610,13 +610,13 @@ export function createSessionRecord(launchScope, {
   sessionId, cwd, model = null, effort = null, permissionMode = "default",
   allowDangerouslySkipPermissions = false, allowedTools = [], disallowedTools = [],
   systemPrompt = "", persisted = false, identityPinned = false,
-  forkedFrom = null, forkConsumed = false, resumeSessionAt = null,
+  forkedFrom = null, forkConsumed = false,
 }) {
   return {
     sessionId, cwd, model, effort, permissionMode, allowDangerouslySkipPermissions,
     allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
-    systemPrompt, persisted, identityPinned, forkedFrom, forkConsumed, resumeSessionAt,
+    systemPrompt, persisted, identityPinned, forkedFrom, forkConsumed,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
     lastContextWindow: 0, lastAutoCompactWindow: null, scope: { ...launchScope },
   };

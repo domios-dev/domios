@@ -417,7 +417,35 @@ export function verifyForkedChildPrefix(sourceVerification, childSessionId, chil
   return { ok: true };
 }
 
-function validateForkScope(launchScope, params) {
+function checkExpectedScopeValue(params, key, actualValue, { required = false, nonNull = false, isPath = false, label }) {
+  const hasKey = Object.prototype.hasOwnProperty.call(params, key);
+  if (!hasKey) {
+    if (required) {
+      return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: `Fork requires explicit host-verified ${label}` };
+    }
+    return { ok: true };
+  }
+  const raw = params[key];
+  const expected = raw === null ? null : asTrimmedText(raw);
+  if (raw !== null && expected === null) {
+    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: `Fork ${label} expectation is malformed` };
+  }
+  if (nonNull && expected === null) {
+    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: `Fork requires non-empty ${label}` };
+  }
+  const actual = asTrimmedText(actualValue);
+  if (expected === null && actual === null) return { ok: true };
+  if (expected === null || actual === null) {
+    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: `Fork ${label} presence disagrees with launch scope` };
+  }
+  const matches = isPath ? path.resolve(expected) === path.resolve(actual) : expected === actual;
+  if (!matches) {
+    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: `Cross-${label} session fork is forbidden` };
+  }
+  return { ok: true };
+}
+
+function validateForkScope(launchScope, params, { isCursorFork }) {
   if (launchScope.configDirConflict) {
     return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: launchScope.configDirConflict };
   }
@@ -427,29 +455,31 @@ function validateForkScope(launchScope, params) {
   if (launchScope.ambientSecretConflict) {
     return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Ambient secret conflict prevents scoped session fork" };
   }
-  if (params.expectedAccountId && params.expectedAccountId !== launchScope.accountId) {
-    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Cross-account session fork is forbidden" };
+  if (launchScope.isolatedAccount && !asTrimmedText(launchScope.configDir)) {
+    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Isolated account fork requires a verified config directory" };
   }
-  if (
-    params.expectedInstallationId
-    && launchScope.installationId
-    && params.expectedInstallationId !== launchScope.installationId
-  ) {
-    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Cross-installation session fork is forbidden" };
-  }
-  if (
-    params.expectedLaunchProfile
-    && launchScope.launchProfile
-    && params.expectedLaunchProfile !== launchScope.launchProfile
-  ) {
-    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Cross-profile session fork is forbidden" };
-  }
-  if (
-    params.expectedConfigDir
-    && launchScope.configDir
-    && path.resolve(params.expectedConfigDir) !== path.resolve(launchScope.configDir)
-  ) {
-    return { ok: false, code: RPC_ERROR.ACCOUNT_MISMATCH, reason: "Cross-store session fork is forbidden" };
+  const checks = [
+    checkExpectedScopeValue(params, "expectedAccountId", launchScope.accountId, {
+      required: isCursorFork,
+      nonNull: true,
+      label: "account",
+    }),
+    checkExpectedScopeValue(params, "expectedInstallationId", launchScope.installationId, {
+      required: isCursorFork,
+      label: "installation",
+    }),
+    checkExpectedScopeValue(params, "expectedLaunchProfile", launchScope.launchProfile, {
+      required: isCursorFork,
+      label: "profile",
+    }),
+    checkExpectedScopeValue(params, "expectedConfigDir", launchScope.configDir, {
+      required: isCursorFork,
+      isPath: true,
+      label: "store",
+    }),
+  ];
+  for (const check of checks) {
+    if (!check.ok) return check;
   }
   return { ok: true };
 }
@@ -483,20 +513,27 @@ export async function executeForkSession({
   const sdkMode = normalizeRuntimeModeToSdk(rawMode);
   if (!sdkMode) fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
-  const scopeCheck = validateForkScope(launchScope, params);
-  if (!scopeCheck.ok) fail(scopeCheck.code, scopeCheck.reason);
-
   const explicitCursor = asTrimmedText(params.upToMessageId);
   const rawTurnId = asTrimmedText(params.turnId);
   if (explicitCursor && rawTurnId && rawTurnId !== "latest" && explicitCursor !== rawTurnId) {
     fail(RPC_ERROR.INVALID_PARAMS, "Conflicting upToMessageId and turnId on session/fork");
   }
   const cursorUuid = explicitCursor ?? (rawTurnId && rawTurnId !== "latest" ? rawTurnId : null);
+  const isCursorFork = cursorUuid !== null;
+
+  const scopeCheck = validateForkScope(launchScope, params, { isCursorFork });
+  if (!scopeCheck.ok) fail(scopeCheck.code, scopeCheck.reason);
 
   let sourceVerification = null;
-  if (cursorUuid !== null) {
+  if (isCursorFork) {
     if (!isNativeClaudeAssistantUuid(cursorUuid)) {
       fail(RPC_ERROR.INVALID_PARAMS, "Claude message branch requires a verified native assistant UUID cursor");
+    }
+    if (typeof sdk.forkSession !== "function") {
+      fail(
+        RPC_ERROR.RUNTIME_UNAVAILABLE,
+        "SDK forkSession() is unavailable; eager cursor fork cannot proceed safely",
+      );
     }
     if (typeof sdk.getSessionMessages !== "function") {
       fail(
@@ -563,7 +600,6 @@ export async function executeForkSession({
       identityPinned: true,
       forkedFrom: null,
       forkConsumed: true,
-      resumeSessionAt: null,
     }));
     return {
       sourceThreadId,
@@ -572,6 +608,7 @@ export async function executeForkSession({
     };
   }
 
+  // Ordinary whole-session deferred fork fallback (cursor forks fail closed above when forkSession is absent).
   const nextId = allocateSessionId();
   if (!nextId || nextId === sourceThreadId) {
     fail(RPC_ERROR.INTERNAL_ERROR, "Fork failed to allocate a distinct child session id");
@@ -585,11 +622,10 @@ export async function executeForkSession({
     identityPinned: false,
     forkedFrom: sourceThreadId,
     forkConsumed: false,
-    resumeSessionAt: cursorUuid,
   }));
   return {
     sourceThreadId,
     threadId: nextId,
-    turnId: cursorUuid || params.turnId || "",
+    turnId: params.turnId || "",
   };
 }

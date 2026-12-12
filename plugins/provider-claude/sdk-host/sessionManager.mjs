@@ -305,7 +305,7 @@ export class ClaudeSdkSessionManager {
         compactCommand: "compact",
         fork: true,
         assistantCursorFork: typeof this.sdk.getSessionMessages === "function"
-          && (typeof this.sdk.forkSession === "function" || typeof this.sdk.query === "function"),
+          && typeof this.sdk.forkSession === "function",
         list: true,
         close: true,
       },
@@ -630,7 +630,6 @@ export class ClaudeSdkSessionManager {
     });
     const isDeferredForkTurn = Boolean(this.session.forkedFrom && !this.session.forkConsumed);
     const forkSourceId = isDeferredForkTurn ? this.session.forkedFrom : null;
-    const deferredResumeAt = isDeferredForkTurn ? (this.session.resumeSessionAt || null) : null;
     const resumedHistory = Boolean(this.session.persisted);
     const isDirectLocalOwner = params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
     const promptSuggestionsEnabled = params.promptSuggestions === true && isDirectLocalOwner;
@@ -663,12 +662,8 @@ export class ClaudeSdkSessionManager {
       if (isDeferredForkTurn) {
         sessionBindingOptions.resume = forkSourceId;
         sessionBindingOptions.forkSession = true;
-        if (deferredResumeAt) {
-          sessionBindingOptions.resumeSessionAt = deferredResumeAt;
-        }
         this.session.forkConsumed = true;
         this.session.forkedFrom = null;
-        this.session.resumeSessionAt = null;
       } else if (this.session.persisted) {
         sessionBindingOptions.resume = this.session.sessionId;
       } else {

@@ -650,6 +650,9 @@ export function runtimeResponse(
       if (!threadId || threadId === op.sourceThreadId) {
         return refused("Forked Claude SDK session identity unverified");
       }
+      if (isCursorFork && !sourceThreadId) {
+        return refused("Forked Claude SDK source session missing", "binding_mismatch");
+      }
       if (sourceThreadId && sourceThreadId !== op.sourceThreadId) {
         return refused("Forked Claude SDK source session mismatch", "binding_mismatch");
       }

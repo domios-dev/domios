@@ -125,150 +125,265 @@ async function run() {
     await noHistoryMgr.close();
 
     // 3. Eager verified cursor fork: A/B/C -> branch at B -> verify remapped prefix A/B, zero inference during fork,
-    //    then explicit send D produces A/B/D on child while parent remains A/B/C.
-    const transcripts = new Map<string, any[]>([[SOURCE_SID, makeSessionMessagesABC()]]);
+    //    reload before D retains A/B only, then explicit send D produces A/B/D on child across reload while parent remains A/B/C.
+    const storeA = new Map<string, any[]>([[SOURCE_SID, makeSessionMessagesABC()]]);
+    const storeB = new Map<string, any[]>([
+      [SOURCE_SID, [
+        { type: "user", uuid: UUID_U_A, session_id: SOURCE_SID, parent_tool_use_id: null, message: { role: "user", content: "Foreign B Prompt" } },
+      ]],
+    ]);
     const forkCalls: Array<{ sourceId: string; opts: any }> = [];
     const queryCalls: Array<{ options: any }> = [];
     const liveNotifications: Array<{ method: string; params: any }> = [];
+    let getSessionMessagesCalls = 0;
     let childForkBehavior: "prefix" | "leaked_c" | "truncated" | "same_id" | "foreign_sid" | "dup_uuid" = "prefix";
 
     const configDir = path.join(tmpDir, "acct-owner-config");
+    const foreignConfigDir = path.join(tmpDir, "acct-b-config");
     fs.mkdirSync(configDir, { recursive: true });
-    const eagerMgr = new ClaudeSdkSessionManager({
-      env: {
-        DOMIOS_CLAUDE_EXECUTABLE: fakeCli,
-        DOMIOS_RUNTIME_ACCOUNT_ID: "acct-owner",
-        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-owner",
-        DOMIOS_RUNTIME_LAUNCH_PROFILE: "work",
-        CLAUDE_CONFIG_DIR: configDir,
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "approved_verified",
+    fs.mkdirSync(foreignConfigDir, { recursive: true });
+
+    const ownerScope = {
+      expectedAccountId: "acct-owner",
+      expectedInstallationId: "inst-owner",
+      expectedLaunchProfile: "work",
+      expectedConfigDir: configDir,
+    };
+
+    const makeOwnerSdkLoader = () => async () => ({
+      version: PINNED_SDK_VERSION,
+      module: {
+        getSessionMessages: async (sessionId: string) => {
+          getSessionMessagesCalls += 1;
+          const list = storeA.get(sessionId);
+          return list ? list.map((m) => ({ ...m })) : [];
+        },
+        forkSession: async (sourceId: string, opts: any) => {
+          forkCalls.push({ sourceId, opts });
+          if (childForkBehavior === "same_id") return { sessionId: sourceId };
+          const src = storeA.get(sourceId) || [];
+          let sliced = src;
+          if (opts?.upToMessageId) {
+            const idx = src.findIndex((m) => m.uuid === opts.upToMessageId);
+            assert.ok(idx >= 0);
+            if (childForkBehavior === "prefix") sliced = src.slice(0, idx + 1);
+            else if (childForkBehavior === "leaked_c") sliced = src;
+            else if (childForkBehavior === "truncated") sliced = src.slice(0, 2);
+            else sliced = src.slice(0, idx + 1);
+          }
+          const childMsgs = remapChildMessages(sliced, CHILD_SID);
+          if (childForkBehavior === "foreign_sid") childMsgs[0].session_id = FOREIGN_SID;
+          if (childForkBehavior === "dup_uuid" && childMsgs.length >= 2) childMsgs[1].uuid = childMsgs[0].uuid;
+          storeA.set(CHILD_SID, childMsgs);
+          return { sessionId: CHILD_SID };
+        },
+        query: ({ prompt, options }: any) => {
+          if (options?.persistSession === false) {
+            return makeProbeQuery({ subscriptionType: "max", email: "owner@example.com" });
+          }
+          queryCalls.push({ options });
+          return (async function* () {
+            let userMsg: any = null;
+            for await (const msg of prompt) {
+              userMsg = msg;
+              break;
+            }
+            const sid = options.resume;
+            yield { type: "system", subtype: "init", session_id: sid, model: "claude-haiku-4-5", permissionMode: "default" };
+            yield { type: "user", uuid: userMsg.uuid, session_id: sid, parent_tool_use_id: null, message: userMsg.message };
+            const answerUuid = "60000000-0000-4000-8000-000000000001";
+            yield {
+              type: "assistant",
+              uuid: answerUuid,
+              session_id: sid,
+              parent_tool_use_id: null,
+              message: {
+                id: "msg_d",
+                role: "assistant",
+                model: "claude-haiku-4-5",
+                stop_reason: "end_turn",
+                content: [{ type: "text", text: "Reply D" }],
+              },
+            };
+            const cur = storeA.get(sid) || [];
+            cur.push(
+              { type: "user", uuid: userMsg.uuid, session_id: sid, parent_tool_use_id: null, message: userMsg.message },
+              {
+                type: "assistant", uuid: answerUuid, session_id: sid, parent_tool_use_id: null,
+                message: { id: "msg_d", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "Reply D" }] },
+              },
+            );
+            storeA.set(sid, cur);
+            yield { type: "result", subtype: "success", is_error: false, session_id: sid };
+          })();
+        },
       },
+    });
+
+    const ownerEnv = {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeCli,
+      DOMIOS_RUNTIME_ACCOUNT_ID: "acct-owner",
+      DOMIOS_RUNTIME_INSTALLATION_ID: "inst-owner",
+      DOMIOS_RUNTIME_LAUNCH_PROFILE: "work",
+      CLAUDE_CONFIG_DIR: configDir,
+      DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+      DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "approved_verified",
+    };
+
+    const eagerMgr = new ClaudeSdkSessionManager({
+      env: ownerEnv,
       nodeVersion: "v22.14.0",
       emit: (frame: any) => {
         if (frame?.method) liveNotifications.push({ method: frame.method, params: frame.params });
       },
-      sdkLoader: async () => ({
-        version: PINNED_SDK_VERSION,
-        module: {
-          getSessionMessages: async (sessionId: string) => {
-            const list = transcripts.get(sessionId);
-            return list ? list.map((m) => ({ ...m })) : [];
-          },
-          forkSession: async (sourceId: string, opts: any) => {
-            forkCalls.push({ sourceId, opts });
-            if (childForkBehavior === "same_id") return { sessionId: sourceId };
-            const src = transcripts.get(sourceId) || [];
-            let sliced = src;
-            if (opts?.upToMessageId) {
-              const idx = src.findIndex((m) => m.uuid === opts.upToMessageId);
-              assert.ok(idx >= 0);
-              if (childForkBehavior === "prefix") sliced = src.slice(0, idx + 1);
-              else if (childForkBehavior === "leaked_c") sliced = src;
-              else if (childForkBehavior === "truncated") sliced = src.slice(0, 2);
-              else sliced = src.slice(0, idx + 1);
-            }
-            let childMsgs = remapChildMessages(sliced, CHILD_SID);
-            if (childForkBehavior === "foreign_sid") childMsgs[0].session_id = FOREIGN_SID;
-            if (childForkBehavior === "dup_uuid" && childMsgs.length >= 2) childMsgs[1].uuid = childMsgs[0].uuid;
-            transcripts.set(CHILD_SID, childMsgs);
-            return { sessionId: CHILD_SID };
-          },
-          query: ({ prompt, options }: any) => {
-            if (options?.persistSession === false) {
-              return makeProbeQuery({ subscriptionType: "max", email: "owner@example.com" });
-            }
-            queryCalls.push({ options });
-            return (async function* () {
-              let userMsg: any = null;
-              for await (const msg of prompt) {
-                userMsg = msg;
-                break;
-              }
-              const sid = options.resume;
-              yield { type: "system", subtype: "init", session_id: sid, model: "claude-haiku-4-5", permissionMode: "default" };
-              yield { type: "user", uuid: userMsg.uuid, session_id: sid, parent_tool_use_id: null, message: userMsg.message };
-              const answerUuid = "60000000-0000-4000-8000-000000000001";
-              yield {
-                type: "assistant",
-                uuid: answerUuid,
-                session_id: sid,
-                parent_tool_use_id: null,
-                message: {
-                  id: "msg_d",
-                  role: "assistant",
-                  model: "claude-haiku-4-5",
-                  stop_reason: "end_turn",
-                  content: [{ type: "text", text: "Reply D" }],
-                },
-              };
-              const cur = transcripts.get(sid) || [];
-              cur.push(
-                { type: "user", uuid: userMsg.uuid, session_id: sid, parent_tool_use_id: null, message: userMsg.message },
-                {
-                  type: "assistant", uuid: answerUuid, session_id: sid, parent_tool_use_id: null,
-                  message: { id: "msg_d", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "Reply D" }] },
-                },
-              );
-              transcripts.set(sid, cur);
-              yield { type: "result", subtype: "success", is_error: false, session_id: sid };
-            })();
-          },
-        },
-      }),
+      sdkLoader: makeOwnerSdkLoader(),
     });
 
     const eagerInit = await eagerMgr.handle("initialize", { cwd: tmpDir });
     assert.equal(eagerInit.sessionCapabilities.fork, true);
     assert.equal(eagerInit.sessionCapabilities.assistantCursorFork, true);
 
-    // Safe refusal BEFORE writes on scope mismatch, missing cursor, non-UUID cursor, user cursor, or foreign source.
+    // Pre-I/O refusal on missing or mismatched host-stamped scope fields (zero transcript reads or writes).
+    const badScopes = [
+      {},
+      { ...ownerScope, expectedAccountId: undefined },
+      { ...ownerScope, expectedInstallationId: undefined },
+      { ...ownerScope, expectedLaunchProfile: undefined },
+      { ...ownerScope, expectedConfigDir: undefined },
+      { ...ownerScope, expectedInstallationId: null },
+      { ...ownerScope, expectedLaunchProfile: null },
+      { ...ownerScope, expectedConfigDir: null },
+      { ...ownerScope, expectedAccountId: "acct-other" },
+      { ...ownerScope, expectedInstallationId: "inst-other" },
+      { ...ownerScope, expectedLaunchProfile: "personal" },
+      { ...ownerScope, expectedConfigDir: foreignConfigDir },
+    ];
+    for (const bad of badScopes) {
+      const payload: Record<string, unknown> = { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir };
+      for (const [k, v] of Object.entries(bad)) {
+        if (v !== undefined) payload[k] = v;
+      }
+      await assert.rejects(
+        () => eagerMgr.handle("session/fork", payload),
+        (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
+      );
+    }
+    assert.equal(getSessionMessagesCalls, 0, "scope mismatches must refuse before any transcript read");
+    assert.equal(forkCalls.length, 0, "refused forks must never call sdk.forkSession");
+    assert.equal(queryCalls.length, 0, "refused forks must never invoke inference");
+
+    // Second account (acct-b / store-b) cannot fork acct-owner's cursor or read store-a.
+    let foreignForkCalled = false;
+    const acctBMgr = new ClaudeSdkSessionManager({
+      env: {
+        DOMIOS_CLAUDE_EXECUTABLE: fakeCli,
+        DOMIOS_RUNTIME_ACCOUNT_ID: "acct-b",
+        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-owner",
+        DOMIOS_RUNTIME_LAUNCH_PROFILE: "work",
+        CLAUDE_CONFIG_DIR: foreignConfigDir,
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "approved_verified",
+      },
+      nodeVersion: "v22.14.0",
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          getSessionMessages: async (sid: string) => storeB.get(sid) || [],
+          forkSession: async () => {
+            foreignForkCalled = true;
+            return { sessionId: FOREIGN_SID };
+          },
+          query: () => makeProbeQuery({ subscriptionType: "max", email: "b@example.com" }),
+        },
+      }),
+    });
+    await acctBMgr.handle("initialize", { cwd: tmpDir });
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, expectedAccountId: "acct-other" }),
+      () => acctBMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
     );
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, expectedInstallationId: "inst-other" }),
+      () => acctBMgr.handle("session/fork", {
+        sourceThreadId: SOURCE_SID,
+        upToMessageId: UUID_A_B,
+        cwd: tmpDir,
+        expectedAccountId: "acct-b",
+        expectedInstallationId: "inst-owner",
+        expectedLaunchProfile: "work",
+        expectedConfigDir: foreignConfigDir,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+    assert.equal(foreignForkCalled, false, "second account must never write a fork");
+    await acctBMgr.close();
+
+    // Isolated account missing CLAUDE_CONFIG_DIR refuses before any I/O.
+    const noConfigDirMgr = new ClaudeSdkSessionManager({
+      env: {
+        DOMIOS_CLAUDE_EXECUTABLE: fakeCli,
+        DOMIOS_RUNTIME_ACCOUNT_ID: "acct-owner",
+        DOMIOS_RUNTIME_BILLING_METHOD: "api",
+      },
+      nodeVersion: "v22.14.0",
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          getSessionMessages: async () => {
+            throw new Error("must not read transcript without verified configDir");
+          },
+          forkSession: async () => {
+            throw new Error("must not fork without verified configDir");
+          },
+          query: () => makeProbeQuery({ email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" }),
+        },
+      }),
+    });
+    await noConfigDirMgr.handle("initialize", { cwd: tmpDir });
+    await assert.rejects(
+      () => noConfigDirMgr.handle("session/fork", {
+        sourceThreadId: SOURCE_SID,
+        upToMessageId: UUID_A_B,
+        cwd: tmpDir,
+        expectedAccountId: "acct-owner",
+        expectedInstallationId: null,
+        expectedLaunchProfile: null,
+        expectedConfigDir: null,
+      }),
       (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
     );
+    await noConfigDirMgr.close();
+
+    // Safe refusal BEFORE writes on missing cursor, non-UUID cursor, or user cursor.
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, expectedLaunchProfile: "personal" }),
-      (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
-    );
-    await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, expectedConfigDir: path.join(tmpDir, "other-store") }),
-      (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
-    );
-    await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_MISSING, cwd: tmpDir }),
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_MISSING, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: "not-a-uuid", cwd: tmpDir }),
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: "not-a-uuid", cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_U_B, cwd: tmpDir }),
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_U_B, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
     assert.equal(forkCalls.length, 0, "refused forks must never call sdk.forkSession");
     assert.equal(queryCalls.length, 0, "refused forks must never invoke inference");
 
     // Duplicate UUID, foreign session entry, compact summary, and interrupted tool loop all fail closed before forkSession.
-    transcripts.set(SOURCE_SID, [...makeSessionMessagesABC(), { ...makeSessionMessagesABC()[3] }]);
+    storeA.set(SOURCE_SID, [...makeSessionMessagesABC(), { ...makeSessionMessagesABC()[3] }]);
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir }),
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
-    transcripts.set(SOURCE_SID, [
+    storeA.set(SOURCE_SID, [
       ...makeSessionMessagesABC().slice(0, 4),
       { type: "assistant", uuid: UUID_A_C, session_id: FOREIGN_SID, parent_tool_use_id: null, message: { content: [{ type: "text", text: "foreign" }] } },
     ]);
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir }),
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
     );
-    transcripts.set(SOURCE_SID, [
+    storeA.set(SOURCE_SID, [
       ...makeSessionMessagesABC().slice(0, 2),
       {
         type: "assistant", uuid: UUID_TOOL_A, session_id: SOURCE_SID, parent_tool_use_id: null,
@@ -284,21 +399,21 @@ async function run() {
       },
     ]);
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_TOOL_A, cwd: tmpDir }),
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_TOOL_A, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
     await assert.rejects(
-      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_COMPACT, cwd: tmpDir }),
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_COMPACT, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
     assert.equal(forkCalls.length, 0);
 
     // Restore clean A/B/C source; verify misbehaving child outputs (leaked C, truncated, same ID, foreign SID, dup UUID) are rejected.
-    transcripts.set(SOURCE_SID, makeSessionMessagesABC());
+    storeA.set(SOURCE_SID, makeSessionMessagesABC());
     for (const mode of ["leaked_c", "truncated", "same_id", "foreign_sid", "dup_uuid"] as const) {
       childForkBehavior = mode;
       await assert.rejects(
-        () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir }),
+        () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, ...ownerScope }),
       );
       assert.equal(eagerMgr.session, null, `failed child verification (${mode}) must not bind session`);
     }
@@ -309,16 +424,28 @@ async function run() {
       sourceThreadId: SOURCE_SID,
       upToMessageId: UUID_A_B,
       cwd: tmpDir,
-      expectedAccountId: "acct-owner",
-      expectedInstallationId: "inst-owner",
-      expectedLaunchProfile: "work",
-      expectedConfigDir: configDir,
+      ...ownerScope,
     });
     assert.equal(forkResult.sourceThreadId, SOURCE_SID);
     assert.equal(forkResult.threadId, CHILD_SID);
     assert.equal(forkResult.turnId, UUID_A_B);
     assert.deepEqual(forkCalls.at(-1), { sourceId: SOURCE_SID, opts: { dir: tmpDir, upToMessageId: UUID_A_B } });
     assert.equal(queryCalls.length, 0, "eager cursor fork must not run extra model inference");
+
+    // Simulated reload BEFORE send D: fresh session manager resumes CHILD_SID and reads ONLY A/B (never C).
+    const reloadBeforeD = new ClaudeSdkSessionManager({
+      env: ownerEnv,
+      nodeVersion: "v22.14.0",
+      sdkLoader: makeOwnerSdkLoader(),
+    });
+    await reloadBeforeD.handle("initialize", { cwd: tmpDir });
+    await reloadBeforeD.handle("session/resume", { threadId: CHILD_SID, cwd: tmpDir });
+    const historyBeforeD = await reloadBeforeD.handle("session/history", { threadId: CHILD_SID });
+    assert.deepEqual(
+      historyBeforeD.items.filter((row: any) => row.type === "user" || row.type === "assistant").map((row: any) => row.content),
+      ["Prompt A", "Reply A", "Prompt B", "Reply B"],
+    );
+    await reloadBeforeD.close();
 
     // Explicit send D on child continues from CHILD_SID once (no forkSession/resumeSessionAt) and emits verified live forkCursor.
     const turnD = await eagerMgr.handle("turn/start", { prompt: "Prompt D", sendId: "send-d" });
@@ -330,14 +457,25 @@ async function run() {
     assert.equal(queryCalls[0].options.resumeSessionAt, undefined);
     const liveReplyD = liveNotifications.find((n) => n.method === "item/completed" && n.params?.item?.id === "msg_d:text:0");
     assert.equal(liveReplyD?.params?.item?.forkCursor, "60000000-0000-4000-8000-000000000001");
-    // Parent A/B/C remains completely unchanged; child holds A/B/D.
-    assert.equal(transcripts.get(SOURCE_SID)!.length, 6);
-    assert.equal(transcripts.get(CHILD_SID)!.length, 6);
-    assert.equal(transcripts.get(CHILD_SID)![5].message.content[0].text, "Reply D");
-    assert.equal(transcripts.get(SOURCE_SID)![5].message.content[0].text, "Reply C");
+    // Parent A/B/C remains completely unchanged; child holds A/B/D across reload.
+    const reloadAfterD = new ClaudeSdkSessionManager({
+      env: ownerEnv,
+      nodeVersion: "v22.14.0",
+      sdkLoader: makeOwnerSdkLoader(),
+    });
+    await reloadAfterD.handle("initialize", { cwd: tmpDir });
+    await reloadAfterD.handle("session/resume", { threadId: CHILD_SID, cwd: tmpDir });
+    const historyAfterD = await reloadAfterD.handle("session/history", { threadId: CHILD_SID });
+    assert.deepEqual(
+      historyAfterD.items.filter((row: any) => row.type === "user" || row.type === "assistant").map((row: any) => row.content),
+      ["Prompt A", "Reply A", "Prompt B", "Reply B", "Prompt D", "Reply D"],
+    );
+    await reloadAfterD.close();
+    assert.equal(storeA.get(SOURCE_SID)!.length, 6);
+    assert.equal(storeA.get(SOURCE_SID)![5].message.content[0].text, "Reply C");
 
     // Compaction before cursor B still allows branching at B (preserving exact prefix across compaction) while excluding C.
-    transcripts.set(SOURCE_SID, [
+    storeA.set(SOURCE_SID, [
       ...makeSessionMessagesABC().slice(0, 2),
       { type: "user", uuid: UUID_COMPACT, session_id: SOURCE_SID, parent_tool_use_id: null, isCompactSummary: true, message: { role: "user", content: "Compacted summary" } },
       ...makeSessionMessagesABC().slice(2),
@@ -346,24 +484,23 @@ async function run() {
       sourceThreadId: SOURCE_SID,
       upToMessageId: UUID_A_B,
       cwd: tmpDir,
-      expectedAccountId: "acct-owner",
-      expectedInstallationId: "inst-owner",
-      expectedLaunchProfile: "work",
-      expectedConfigDir: configDir,
+      ...ownerScope,
     });
     assert.equal(compactedFork.threadId, CHILD_SID);
-    assert.equal(transcripts.get(CHILD_SID)!.length, 5);
+    assert.equal(storeA.get(CHILD_SID)!.length, 5);
 
     // Ordinary whole-session fork (no upToMessageId, turnId: "latest") remains intact.
-    transcripts.set(SOURCE_SID, makeSessionMessagesABC());
+    storeA.set(SOURCE_SID, makeSessionMessagesABC());
     const wholeFork = await eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, turnId: "latest", cwd: tmpDir });
     assert.equal(wholeFork.threadId, CHILD_SID);
     assert.deepEqual(forkCalls.at(-1), { sourceId: SOURCE_SID, opts: { dir: tmpDir } });
     await eagerMgr.close();
 
-    // 4. Deferred cursor fork fallback (no sdk.forkSession): binds resumeSessionAt ONCE on turn 1, clears on turn 2.
+    // 4. Fail-closed eager-only cursor support when sdk.forkSession is absent:
+    //    assistantCursorFork is false, cursor fork refuses before I/O, ordinary whole-session deferred fork stays intact.
     const deferredOpts: any[] = [];
-    const deferredMgr = new ClaudeSdkSessionManager({
+    let deferredHistoryReads = 0;
+    const noForkSessionMgr = new ClaudeSdkSessionManager({
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeCli,
         DOMIOS_RUNTIME_BILLING_METHOD: "api",
@@ -372,7 +509,10 @@ async function run() {
       sdkLoader: async () => ({
         version: PINNED_SDK_VERSION,
         module: {
-          getSessionMessages: async (sid: string) => (sid === SOURCE_SID ? makeSessionMessagesABC() : []),
+          getSessionMessages: async (sid: string) => {
+            deferredHistoryReads += 1;
+            return sid === SOURCE_SID ? makeSessionMessagesABC() : [];
+          },
           query: ({ prompt, options }: any) => {
             if (options?.persistSession === false) {
               return makeProbeQuery({ email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" });
@@ -392,19 +532,49 @@ async function run() {
         },
       }),
     });
-    const defInit = await deferredMgr.handle("initialize", { cwd: tmpDir });
-    assert.equal(defInit.sessionCapabilities.assistantCursorFork, true);
-    await deferredMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir });
-    await deferredMgr.handle("turn/start", { prompt: "Deferred D", sendId: "def-1" });
-    await deferredMgr.handle("turn/start", { prompt: "Deferred E", sendId: "def-2" });
+    const defInit = await noForkSessionMgr.handle("initialize", { cwd: tmpDir });
+    assert.equal(defInit.sessionCapabilities.fork, true);
+    assert.equal(defInit.sessionCapabilities.assistantCursorFork, false);
+    // Default-scope mismatch check: non-null expectedConfigDir fails against null launch configDir.
+    await assert.rejects(
+      () => noForkSessionMgr.handle("session/fork", {
+        sourceThreadId: SOURCE_SID,
+        upToMessageId: UUID_A_B,
+        cwd: tmpDir,
+        expectedAccountId: "default",
+        expectedInstallationId: null,
+        expectedLaunchProfile: null,
+        expectedConfigDir: configDir,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
+    );
+    // Matching default scope still refuses cursor fork when sdk.forkSession is unavailable (zero transcript reads/writes).
+    await assert.rejects(
+      () => noForkSessionMgr.handle("session/fork", {
+        sourceThreadId: SOURCE_SID,
+        upToMessageId: UUID_A_B,
+        cwd: tmpDir,
+        expectedAccountId: "default",
+        expectedInstallationId: null,
+        expectedLaunchProfile: null,
+        expectedConfigDir: null,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE,
+    );
+    assert.equal(deferredHistoryReads, 0, "unavailable eager cursor fork must refuse before reading transcripts");
+    assert.equal(noForkSessionMgr.session, null);
+    // Ordinary whole-session deferred fork (turnId: "latest") still binds forkSession once on turn 1 and clears on turn 2.
+    await noForkSessionMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, turnId: "latest", cwd: tmpDir });
+    await noForkSessionMgr.handle("turn/start", { prompt: "Whole-session turn 1", sendId: "def-1" });
+    await noForkSessionMgr.handle("turn/start", { prompt: "Whole-session turn 2", sendId: "def-2" });
     assert.equal(deferredOpts.length, 2);
     assert.equal(deferredOpts[0].resume, SOURCE_SID);
     assert.equal(deferredOpts[0].forkSession, true);
-    assert.equal(deferredOpts[0].resumeSessionAt, UUID_A_B);
+    assert.equal(deferredOpts[0].resumeSessionAt, undefined);
     assert.equal(deferredOpts[1].resume, DEFERRED_CHILD_SID);
     assert.equal(deferredOpts[1].forkSession, undefined);
     assert.equal(deferredOpts[1].resumeSessionAt, undefined);
-    await deferredMgr.close();
+    await noForkSessionMgr.close();
 
     // 5. runtimePlan / runtimeResponse enforce native UUID for cursor forks and preserve whole-session "latest".
     const unboundCtx: any = { cwd: tmpDir, epoch: 1, bindingNonce: "n1", hostVersion: "1.24.3", threadParents: [], activeTurns: [], claimedSends: [] };
@@ -430,6 +600,14 @@ async function run() {
     );
     assert.equal(badTurnReply.kind, "refused");
     assert.equal((badTurnReply as any).reason.code, "binding_mismatch");
+    const missingSourceReply = runtimeResponse(
+      unboundCtx,
+      { kind: "forkThread", sourceThreadId: SOURCE_SID, turnId: UUID_A_B } as any,
+      null,
+      { kind: "success", value: { threadId: CHILD_SID, turnId: UUID_A_B } },
+    );
+    assert.equal(missingSourceReply.kind, "refused");
+    assert.equal((missingSourceReply as any).reason.code, "binding_mismatch");
 
     console.log("Claude SDK host fork cursor tests passed");
   } finally {

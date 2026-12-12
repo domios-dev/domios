@@ -107,13 +107,14 @@ fn history_source(
     session_id: &str,
     own_path: &Path,
 ) -> HistorySource {
-    let (source, store_binding) = {
+    let (source, has_fork_cursor, store_binding) = {
         let mux = svc.mux.read();
         let tab = mux
             .get_tab(tab_id)
             .filter(|tab| tab.agent_session_id.as_deref() == Some(session_id));
         (
             tab.and_then(|tab| tab.fork_source_session_id.clone()),
+            tab.is_some_and(|tab| tab_fork_cursor(tab).is_some()),
             tab.and_then(|tab| {
                 tab.restorable_launch
                     .session_store
@@ -128,6 +129,10 @@ fn history_source(
     let Some(source) = inherited_source(own_missing, source.as_deref()) else {
         return HistorySource::Own;
     };
+    if has_fork_cursor {
+        // Cursor forks must never fall back to full inherited PTY/JSONL parent history.
+        return HistorySource::Unavailable;
+    }
     let store_env =
         crate::service::agent_runtime::session_store::overlay_for_binding(store_binding.as_ref())
             .or_else(|| {
@@ -199,15 +204,37 @@ pub(super) fn stored_inherited_messages(
     }
     let cwd = tab.cwd.as_deref().unwrap_or_default();
     let fork_cursor = tab_fork_cursor(&tab);
-    let store_env = crate::service::agent_runtime::session_store::overlay_for_binding(
-        tab.restorable_launch
-            .session_store
-            .as_ref()
-            .filter(|store| store.provider == provider_id),
-    )
-    .or_else(|| {
-        crate::service::agent_runtime::session_store::default_overlay_for_provider(svc, provider_id)
-    });
+    let launch_profile = crate::service::agent_runtime::launch_profile::of_tab(&tab);
+    let store_binding = tab.restorable_launch.session_store.as_ref();
+    if let Some(store) = store_binding {
+        if store.provider != provider_id
+            || (store.profile.is_some() && store.profile != launch_profile)
+        {
+            return Err(
+                "store_mismatch: tab session store disagrees with provider or launch profile"
+                    .into(),
+            );
+        }
+    }
+    let is_isolated_account = tab
+        .restorable_launch
+        .account_id
+        .as_deref()
+        .is_some_and(|id| !id.is_empty() && id != "default");
+    if fork_cursor.is_some() && is_isolated_account && store_binding.is_none() {
+        return Err(
+            "store_unavailable: isolated-account cursor fork lacks exact session store binding"
+                .into(),
+        );
+    }
+    let store_env = match store_binding {
+        Some(store) => crate::service::agent_runtime::session_store::overlay_for_binding(Some(store)),
+        None if fork_cursor.is_some() || is_isolated_account => None,
+        None => crate::service::agent_runtime::session_store::default_overlay_for_provider(
+            svc,
+            provider_id,
+        ),
+    };
 
     let inherited = codeterm_plugin::provider_account::with_store_environment(store_env, || {
         if let Some(own_path) = provider.session_file_path_checked(cwd, own_session)? {

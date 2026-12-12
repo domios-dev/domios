@@ -393,11 +393,121 @@ async fn operate_with_policy(
                 request,
                 source,
                 capability.is_some(),
+                assistant_cursor_mode,
             )
             .await
         }
         RuntimeThreadHistoryAction::Revert => revert(svc, tab_id, &session, current, request).await,
     }
+}
+
+pub(super) fn stamp_sdk_fork_scope(
+    svc: &ServiceContext,
+    session: &engine::Session,
+    context: &codeterm_plugin::agent_runtime::RuntimeContext,
+    source_thread_id: &str,
+    turn_id: &str,
+    params: &mut serde_json::Map<String, Value>,
+) -> Result<(), super::model::RuntimeFailure> {
+    let account = {
+        let raw = session.account.lock().clone();
+        if raw.is_empty() {
+            "default".to_owned()
+        } else {
+            raw
+        }
+    };
+    let pending_store = session.pending_store_binding.lock().clone();
+    let (profile, store, fork_source, fork_cursor) = {
+        let mux = svc.mux.read();
+        let tab = mux
+            .get_tab(&context.tab_id)
+            .ok_or(super::model::RuntimeFailure::Superseded)?;
+        if tab.agent_type.as_deref() != Some(session.provider.as_str())
+            || tab.session_binding_nonce.as_deref() != Some(context.binding_nonce.as_str())
+            || tab
+                .restorable_launch
+                .account_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .is_some_and(|id| id != account)
+        {
+            return Err(super::model::RuntimeFailure::Superseded);
+        }
+        (
+            super::launch_profile::of_tab(tab),
+            pending_store.or_else(|| tab.restorable_launch.session_store.clone()),
+            tab.fork_source_session_id.clone(),
+            tab.agent_runtime_config
+                .as_ref()
+                .and_then(|cfg| cfg.get("forkCursor"))
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        )
+    };
+    if let Some(store) = store.as_ref() {
+        if store.provider != session.provider
+            || (store.profile.is_some() && store.profile != profile)
+        {
+            return Err(super::model::RuntimeFailure::Refused(
+                "Fork session store disagrees with provider or launch profile".into(),
+            ));
+        }
+    }
+    let expected_config_dir = store.as_ref().and_then(|binding| {
+        binding
+            .entries
+            .iter()
+            .find(|entry| {
+                matches!(
+                    entry.role,
+                    crate::multiplexer::types::SessionStoreRootRole::Config
+                )
+            })
+            .and_then(|entry| entry.value.clone())
+            .filter(|value| !value.trim().is_empty())
+    });
+    let is_cursor_fork = !turn_id.trim().is_empty() && turn_id != "latest";
+    if is_cursor_fork {
+        let cap_ok = session
+            .state
+            .lock()
+            .session_capabilities
+            .as_ref()
+            .is_some_and(|caps| caps.fork && caps.assistant_cursor_fork);
+        if !cap_ok {
+            return Err(super::model::RuntimeFailure::Refused(
+                "Assistant cursor fork is unsupported by this SDK session".into(),
+            ));
+        }
+        if fork_source.as_deref() != Some(source_thread_id)
+            || fork_cursor.as_deref() != Some(turn_id)
+        {
+            return Err(super::model::RuntimeFailure::Refused(
+                "Fork child lacks matching durable source and cursor authority".into(),
+            ));
+        }
+        if account != "default" && expected_config_dir.is_none() {
+            return Err(super::model::RuntimeFailure::Refused(
+                "Isolated-account cursor fork lacks verified config directory binding".into(),
+            ));
+        }
+    }
+    let installation_id = super::login::local_installation_id(svc);
+    params.insert("expectedAccountId".into(), Value::String(account));
+    params.insert(
+        "expectedInstallationId".into(),
+        installation_id.map(Value::String).unwrap_or(Value::Null),
+    );
+    params.insert(
+        "expectedLaunchProfile".into(),
+        profile.map(Value::String).unwrap_or(Value::Null),
+    );
+    params.insert(
+        "expectedConfigDir".into(),
+        expected_config_dir.map(Value::String).unwrap_or(Value::Null),
+    );
+    Ok(())
 }
 
 pub fn supports_session_fork(tab_id: &str) -> bool {
@@ -455,12 +565,27 @@ async fn fork(
     request: ThreadHistoryRequest,
     source: (crate::multiplexer::types::Tab, String),
     verify_cutoff: bool,
+    assistant_cursor_mode: bool,
 ) -> Result<Value, String> {
     let (source_tab, workspace_id) = source;
     let cwd = source_tab.cwd.clone().ok_or("Source cwd unavailable")?;
+    let source_account_id = {
+        let raw = source_session.account.lock().clone();
+        if raw.is_empty() {
+            "default".to_owned()
+        } else {
+            raw
+        }
+    };
+    let source_account_namespace = source_tab.restorable_launch.account_namespace.clone();
+    let source_launch_profile = super::launch_profile::of_tab(&source_tab);
+    let source_session_store = source_tab.restorable_launch.session_store.clone();
+    let source_installation_id = super::login::local_installation_id(svc);
     let params = SpawnAgentParams {
         agent: Some(source_session.provider.clone()),
-        launch_profile: super::launch_profile::of_tab(&source_tab),
+        account_id: Some(source_account_id.clone()),
+        account_namespace: source_account_namespace.clone(),
+        launch_profile: source_launch_profile.clone(),
         cwd: Some(cwd.clone()),
         workspace_id: Some(workspace_id.clone()),
         force_tab: Some(true),
@@ -488,10 +613,18 @@ async fn fork(
         ..Default::default()
     };
     let owner = svc.clone();
-    let source_thread_id = source_binding.thread_id.clone();
-    let turn_id = request.turn_id.clone();
+    let runtime_fork = crate::service::spawn_chatbackend::runtime_launch::RuntimeForkScope {
+        source_thread_id: source_binding.thread_id.clone(),
+        turn_id: request.turn_id.clone(),
+        assistant_cursor: assistant_cursor_mode,
+        source_account_id: source_account_id.clone(),
+        source_account_namespace: source_account_namespace.clone(),
+        source_launch_profile: source_launch_profile.clone(),
+        source_session_store: source_session_store.clone(),
+        source_installation_id: source_installation_id.clone(),
+    };
     let spawned = tokio::task::spawn_blocking(move || {
-        owner.spawn_agent_sync_for_runtime_fork(params, source_thread_id, turn_id)
+        owner.spawn_agent_sync_for_runtime_fork(params, runtime_fork)
     })
     .await
     .map_err(|error| error.to_string())??;
@@ -535,18 +668,68 @@ async fn fork(
     let target = svc.mux.read().get_tab(&spawned.tab_id).cloned();
     let source_after = binding(&source_session.context.lock())?;
     let target_cwd = target.as_ref().and_then(|tab| tab.cwd.as_deref());
-    if !fork_binding_valid(
-        &source_binding,
-        &source_after,
-        &forked_binding.thread_id,
-        &spawned.tab_id,
-        &source_tab.id,
-        &cwd,
-        target_cwd,
-        Some(forked_binding.binding_nonce.as_str()),
-    ) {
+    let child_account = {
+        let raw = fork_session.account.lock().clone();
+        if raw.is_empty() {
+            "default".to_owned()
+        } else {
+            raw
+        }
+    };
+    let child_scope_valid = target.as_ref().is_some_and(|child| {
+        let store_ok = match source_session_store.as_ref() {
+            Some(expected) => child.restorable_launch.session_store.as_ref() == Some(expected),
+            None => child
+                .restorable_launch
+                .session_store
+                .as_ref()
+                .is_none_or(|store| {
+                    store.provider == source_session.provider
+                        && store.profile == source_launch_profile
+                }),
+        };
+        let cursor_ok = !assistant_cursor_mode
+            || (fork_session
+                .state
+                .lock()
+                .session_capabilities
+                .as_ref()
+                .is_some_and(|caps| caps.fork && caps.assistant_cursor_fork)
+                && child
+                    .agent_runtime_config
+                    .as_ref()
+                    .and_then(|cfg| cfg.get("forkCursor"))
+                    .and_then(Value::as_str)
+                    == Some(request.turn_id.as_str()));
+        child.agent_type.as_deref() == Some(source_session.provider.as_str())
+            && child_account == source_account_id
+            && child
+                .restorable_launch
+                .account_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .is_none_or(|id| id == source_account_id)
+            && child.restorable_launch.account_namespace == source_account_namespace
+            && super::launch_profile::of_tab(child) == source_launch_profile
+            && super::login::local_installation_id(svc) == source_installation_id
+            && child.fork_source_session_id.as_deref() == Some(source_binding.thread_id.as_str())
+            && store_ok
+            && cursor_ok
+    });
+    if !child_scope_valid
+        || !fork_binding_valid(
+            &source_binding,
+            &source_after,
+            &forked_binding.thread_id,
+            &spawned.tab_id,
+            &source_tab.id,
+            &cwd,
+            target_cwd,
+            Some(forked_binding.binding_nonce.as_str()),
+        )
+    {
         close_fork_tab(svc, &spawned.tab_id).await;
-        return Err("Fork tab did not acquire a distinct runtime binding".into());
+        return Err("Fork tab did not acquire a verified distinct runtime binding".into());
     }
     if let Err(error) = svc
         .name_fork_tab(&spawned.tab_id, &source_tab.title)
