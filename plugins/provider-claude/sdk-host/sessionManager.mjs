@@ -333,7 +333,7 @@ export class ClaudeSdkSessionManager {
       midTurnInput: false,
       sessionCapabilities: {
         compact: true,
-        compactCommand: "/compact",
+        compactCommand: "compact",
         fork: true,
         list: true,
         close: true,

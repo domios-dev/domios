@@ -530,12 +530,7 @@ pub(super) fn changed(svc: &ServiceContext, tab: &str) {
     };
     emit(svc, &provider);
     if current["state"] == "degraded" {
-        fail(
-            svc,
-            &provider,
-            &entry,
-            "The sign-in runtime could not start. Cancel and try again.".into(),
-        );
+        fail(svc, &provider, &entry, degraded_runtime_details(&current));
         return;
     }
     if current["auth"] != "signedIn"
@@ -810,6 +805,35 @@ fn finish(svc: &ServiceContext, provider: &str, entry: &Entry, result: Result<Ve
         }
         Err(error) => fail(svc, provider, entry, error),
     }
+}
+
+fn degraded_runtime_details(state: &Value) -> String {
+    use codeterm_plugin::agent_runtime::RuntimeFailureCode as Code;
+    match serde_json::from_value::<Code>(state["failureCode"].clone()).ok() {
+        Some(Code::ProcessUnavailable) => {
+            "The sign-in runtime failed to start or exited unexpectedly. Cancel and try again."
+        }
+        Some(Code::Deadline) => {
+            "The sign-in runtime timed out before becoming ready. Cancel and try again."
+        }
+        Some(
+            Code::InvalidSchema | Code::ProtocolError | Code::SizeLimit | Code::MethodNotAllowed,
+        ) => "The sign-in runtime returned an incompatible protocol response. Cancel and try again.",
+        Some(Code::Unsupported) => {
+            "This harness does not support runtime account sign-in. Cancel and try again."
+        }
+        Some(Code::ProviderRefused | Code::RuntimeStartUnbound | Code::HookFailed) => {
+            "The sign-in runtime refused to initialize for this account. Cancel and try again."
+        }
+        Some(Code::SessionStoreUnavailable) => {
+            "The isolated account store is unavailable for sign-in. Cancel and try again."
+        }
+        Some(Code::BindingMismatch) => {
+            "The sign-in session binding changed before startup finished. Cancel and try again."
+        }
+        _ => "The sign-in runtime could not start. Cancel and try again.",
+    }
+    .into()
 }
 
 fn fail(svc: &ServiceContext, provider: &str, entry: &Entry, details: String) {
