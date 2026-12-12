@@ -47,16 +47,19 @@ function createInteractiveQueryHarness({
   initModel = "claude-haiku-4-5-20251001",
   initPermissionMode = "default",
   onTurn,
+  getSessionMessages,
 }: {
   sid: string;
   initModel?: string;
   initPermissionMode?: string;
-  onTurn: (turnIndex: number, userMsg: any, ctx: { emit: (m: any) => void; options: any; queryIndex: number }) => Promise<void>;
+  onTurn: (turnIndex: number, userMsg: any, ctx: { emit: (m: any) => void; endStream: () => void; options: any; queryIndex: number }) => Promise<void>;
+  getSessionMessages?: () => Promise<unknown[]>;
 }) {
   const queries: FakeQueryHandle[] = [];
   const sdkLoader = async () => ({
     version: PINNED_SDK_VERSION,
     module: {
+      getSessionMessages,
       query: ({ prompt, options }: any) => {
         if (options.persistSession === false) {
           return makeProbeQuery({ email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" });
@@ -94,15 +97,17 @@ function createInteractiveQueryHarness({
                   permissionMode: initPermissionMode,
                 });
               }
-              emitOut({
-                type: "user",
-                isReplay: true,
-                uuid: userMsg.uuid,
-                session_id: sid,
-                parent_tool_use_id: null,
-                message: userMsg.message,
-              });
-              await onTurn(turnIdx, userMsg, { emit: emitOut, options, queryIndex });
+              if (!getSessionMessages) {
+                emitOut({
+                  type: "user",
+                  isReplay: true,
+                  uuid: userMsg.uuid,
+                  session_id: sid,
+                  parent_tool_use_id: null,
+                  message: userMsg.message,
+                });
+              }
+              await onTurn(turnIdx, userMsg, { emit: emitOut, endStream, options, queryIndex });
               if (handle.closed) break;
             }
           } finally {
@@ -147,6 +152,11 @@ try {
   //    turn 2 receives native suggestion with mismatch tracking, and late frames after timeout are rejected.
   {
     const evs: any[] = [];
+    const env: Record<string, string> = {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      HOME: "/home/owner",
+      DOMIOS_RUNTIME_BILLING_METHOD: "api",
+    };
     let waitHint = defer();
     let waitDiagLate = defer();
     let waitTimeoutDiag = defer();
@@ -160,7 +170,7 @@ try {
       },
     });
     const mgr = new ClaudeSdkSessionManager({
-      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+      env,
       nodeVersion: "v22.14.0",
       suggestionTailTimeoutMs: 40,
       idleQueryTtlMs: 5_000,
@@ -238,9 +248,9 @@ try {
     ]);
     const tailDiags = evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_tail").map((e) => e.params);
     assert.deepEqual(tailDiags.slice(0, 3), [
-      { stage: "sdk_tail", outcome: "timeout", mismatchCount: 0, stageAtEnd: "post_result_tail", idleSysState: 1, idleOther: 0, lastIdleKind: "sys_state", preResultSuggestions: 0, initAck: "ok" },
-      { stage: "sdk_tail", outcome: "rejected_late", mismatchCount: 0, stageAtEnd: "idle_late", idleSysState: 1, idleOther: 0, lastIdleKind: "sys_state", preResultSuggestions: 0, initAck: "ok" },
-      { stage: "sdk_tail", outcome: "received", mismatchCount: 1, stageAtEnd: "post_result_tail", idleSysState: 0, idleOther: 1, lastIdleKind: "other", preResultSuggestions: 0, initAck: "ok" },
+      { stage: "sdk_tail", threadId: sid, turnId: t1.turnId, outcome: "timeout", mismatchCount: 0, stageAtEnd: "post_result_tail", idleSysState: 1, idleOther: 0, lastIdleKind: "sys_state", preResultSuggestions: 0, initAck: "ok" },
+      { stage: "sdk_tail", threadId: sid, turnId: t1.turnId, outcome: "rejected_late", mismatchCount: 0, stageAtEnd: "idle_late", idleSysState: 1, idleOther: 0, lastIdleKind: "sys_state", preResultSuggestions: 0, initAck: "ok" },
+      { stage: "sdk_tail", threadId: sid, turnId: t2.turnId, outcome: "received", mismatchCount: 1, stageAtEnd: "post_result_tail", idleSysState: 0, idleOther: 1, lastIdleKind: "other", preResultSuggestions: 0, initAck: "ok" },
     ]);
 
     // 2. Settings change closes idle reusable query; next turn creates fresh sdk.query() with new model.
@@ -273,16 +283,38 @@ try {
     const lastQueryDiag = evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_query").pop();
     assert.equal(lastQueryDiag.params.reuseReject, "model");
 
+    env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false";
+    const vetoed = await mgr.handle("turn/start", {
+      prompt: "provider opted out",
+      sendId: "s-provider-veto",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await harness.queries[2].onClose.promise;
+    assert.equal(harness.queries.length, 4);
+    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
+    assert.equal(harness.queries[3].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "false");
+    const vetoedTail = evs.find((e) => e.params?.turnId === vetoed.turnId && e.params?.stage === "sdk_tail");
+    assert.equal(vetoedTail?.params.outcome, "disabled_provider");
+
     // 3. Disabling promptSuggestions closes reusable query and starts fresh query without options.promptSuggestions.
+    env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "true";
+    await mgr.handle("turn/start", {
+      prompt: "provider opted in",
+      sendId: "s-provider-opt-in",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(harness.queries[4].options.promptSuggestions, true);
     await mgr.handle("turn/start", {
       prompt: "disabled turn",
       sendId: "s-4",
       promptSuggestions: false,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
     });
-    await harness.queries[2].onClose.promise;
-    assert.equal(harness.queries.length, 4);
-    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
+    await harness.queries[4].onClose.promise;
+    assert.equal(harness.queries.length, 6);
+    assert.equal(harness.queries[5].options.promptSuggestions, undefined);
     await mgr.close();
   }
 
@@ -388,6 +420,52 @@ try {
     await intMgr.handle("turn/start", { prompt: "fresh", sendId: "s-int-2", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
     assert.equal(harness.queries.length, 2);
     await intMgr.close();
+  }
+
+  {
+    const evs: any[] = [];
+    const historyRead = defer<unknown[]>();
+    const historyReadStarted = defer();
+    let userUuid: string;
+    const harness = createInteractiveQueryHarness({
+      sid,
+      getSessionMessages: () => {
+        historyReadStarted.resolve();
+        return historyRead.promise;
+      },
+      onTurn: async (_turn, user, { emit, endStream }) => {
+        userUuid = user.uuid;
+        emit({ type: "result", subtype: "success", is_error: false, session_id: sid });
+        emit({ type: "prompt_suggestion", session_id: sid, suggestion: "Inspect the patch" });
+        endStream();
+      },
+    });
+    const mgr = new ClaudeSdkSessionManager({
+      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+      nodeVersion: "v22.14.0",
+      emit: (msg: any) => evs.push(msg),
+      sdkLoader: harness.sdkLoader,
+    });
+    await mgr.handle("initialize", { cwd: tmpDir });
+    await mgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
+    const submit = mgr.handle("turn/start", {
+      prompt: "result before transcript verification",
+      turnId: "t-eof",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await expectEvent(historyReadStarted.promise, "SDK history check started");
+    await expectEvent(harness.queries[0].onClose.promise, "SDK EOF before history read completes");
+    assert.equal(evs.some((e) => e.method === "prompt/suggestion"), false);
+    historyRead.resolve([{ type: "user", uuid: userUuid! }]);
+    await submit;
+    const tailEvents = evs.filter((e) => e.params?.turnId === "t-eof").slice(-3);
+    assert.deepEqual(tailEvents.map((e) => e.method), [
+      "turn/completed", "prompt/suggestion", "prompt/suggestionDiagnostic",
+    ]);
+    assert.equal(tailEvents[1].params.suggestion, "Inspect the patch");
+    assert.equal(tailEvents[2].params.outcome, "received");
+    await mgr.close();
   }
 
   console.log("sdk-host-prompt-suggestions.test.ts: all assertions passed");
