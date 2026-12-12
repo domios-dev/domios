@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {worstCases} from './fixtures.mjs';
 import {leaves, validateCapture, requireBackings, verdict, failureReason, measurements, requireRestart, historyMatches,
-  synthesizeHistory, fakeBinaryVerdict} from './model.mjs';
+  synthesizeHistory, fakeBinaryVerdict, withPluginEvidence} from './model.mjs';
 import {peer} from './fake-peer.mjs';
 import {unavailableVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly, acpProfileRegistration, stageAcpProfile} from './acp.mjs';
@@ -15,7 +15,7 @@ import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {runInNewContext} from 'node:vm';
-import {HOST_CHAT_SOURCE, pluginChatBundle, pluginChatHistoryMatches, pluginChatMap} from './plugin-chat-fixture.mjs';
+import {HOST_CHAT_SOURCE, pluginChatBundle, pluginChatMap, verifyPluginChatHistory} from './plugin-chat-fixture.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const fixture = () => worstCases(root, '/isolated-fixture-project');
@@ -85,7 +85,7 @@ test('capture keeps unavailable transcripts explicit and replay refuses missing 
   assert.throws(() => requireBackings(document), /transcript unavailable \(backing=chat_backend, provider=fixture-provider\)/);
 });
 
-test('ordinary plugin chat requires exact host evidence and replays its own ordered shape in an offline backend', () => {
+test('ordinary plugin chat requires exact host evidence and replays long history in bounded own-session pages', async () => {
   const document = fixture();
   const tabs = leaves(document).slice(2, 4);
   for (const [index, tab] of tabs.entries()) {
@@ -96,7 +96,8 @@ test('ordinary plugin chat requires exact host evidence and replays its own orde
     const history = document.histories.find(row => row.tab_id === tab.tab_id);
     history.shape = index === 0 ? [{kind: 'user', group: 0, bytes: 3, image_bytes: [4, 0]},
       {kind: 'tool_call', group: 1, bytes: 5, input_bytes: 1, result_bytes: 0},
-      {kind: 'assistant', group: 1, bytes: 7, image_data_bytes: 4}] : [];
+      {kind: 'assistant', group: 1, bytes: 7, image_data_bytes: 4},
+      ...Array.from({length: 160}, (_, i) => ({kind: 'assistant', group: 1, bytes: 184 * 1024 + i}))] : [];
     history.transcript = {status: 'captured', backing_kind: 'chat_backend',
       provider: tab.agent_type, reason: null, source: HOST_CHAT_SOURCE, session_id: session};
   }
@@ -114,7 +115,8 @@ test('ordinary plugin chat requires exact host evidence and replays its own orde
   badTab.agent_identity.agent_runtime_state = {state: 'degraded'};
   bad.histories.find(row => row.tab_id === badTab.tab_id).shape = [];
   delete transcript.session_id;
-  bad.measurements = measurements(bad.snapshot, bad.histories);
+  bad.measurements = measurements(bad.snapshot, bad.histories,
+    document.measurements.map(row => row.tab_id === badTab.tab_id ? {...row, history_bytes: 2} : row));
   for (const code of ['invalid_binding', 'unreadable', 'incomplete']) {
     transcript.failure_code = code;
     assert.throws(() => requireBackings(bad), /transcript unavailable/);
@@ -125,9 +127,30 @@ test('ordinary plugin chat requires exact host evidence and replays its own orde
   const directory = mkdtempSync(join(tmpdir(), 'upgrade-restore-offline-chat-'));
   try {
     const capture = join(directory, 'capture.json');
-    writeFileSync(capture, JSON.stringify(document));
-    execFileSync(process.execPath, [fileURLToPath(new URL('./prepare.mjs', import.meta.url)), capture, directory]);
+    const old = structuredClone(document);
+    for (const history of old.histories.filter(row => tabs.some(tab => tab.tab_id === row.tab_id))) {
+      history.shape = [];
+      history.transcript = {status: 'unavailable', backing_kind: 'chat_backend', provider: history.transcript.provider};
+    }
+    old.measurements = measurements(old.snapshot, old.histories);
+    const wrongDesk = structuredClone(document);
+    wrongDesk.snapshot.active_workspace_id = 'foreign-workspace';
+    assert.throws(() => withPluginEvidence(old, wrongDesk), /desk differs/);
+    const wrongBinding = structuredClone(document);
+    wrongBinding.histories.find(row => row.tab_id === tabs[0].tab_id).transcript.session_id = 'foreign';
+    assert.throws(() => withPluginEvidence(old, wrongBinding), /exact host chat backend transcript provenance/);
+    assert.throws(() => requireBackings(old), /transcript unavailable/);
+    writeFileSync(capture, JSON.stringify(old));
+    const companion = join(directory, 'companion.json');
+    writeFileSync(companion, JSON.stringify({...document, plans: [], live_tab_metadata: []}));
+    execFileSync(process.execPath, [fileURLToPath(new URL('./prepare.mjs', import.meta.url)), capture, directory,
+      '--plugin-evidence', companion]);
+    assert.equal(readFileSync(capture, 'utf8'), JSON.stringify(old));
     const prepared = JSON.parse(readFileSync(join(directory, 'desk.json'), 'utf8'));
+    assert.deepEqual(prepared.replay_plugin_evidence.replaced_tabs, tabs.map(tab => tab.tab_id));
+    assert.equal(prepared.replay_plugin_evidence.original_sha256.length, 64);
+    assert.deepEqual(prepared.plans, old.plans);
+    assert.deepEqual(prepared.live_tab_metadata, old.live_tab_metadata);
     const preparedTabs = requireBackings(prepared);
     assert.equal(preparedTabs.length, leaves(document).length);
     const bindings = pluginChatMap(preparedTabs, prepared);
@@ -144,14 +167,39 @@ test('ordinary plugin chat requires exact host evidence and replays its own orde
     assert.throws(() => open(populated), /already activated/);
     assert.throws(() => plugin.sendMessage(), /refuses input/);
     const shape = prepared.histories.find(row => row.tab_id === populated.tab_id).shape;
-    const populatedChat = plugin.poll(populated.activated_session, null);
-    const emptyChat = plugin.poll(empty.activated_session, null);
+    const marker = (session_id, cursor) => ({timelineMarker: {kind: 'history_gap', source: 'backend_log',
+      session_id, cursor, before_offset: 0}});
+    const snapshot = ({activated_session: session}) => {
+      const {messages} = plugin.poll(session, null);
+      assert.ok(Buffer.byteLength(JSON.stringify(messages)) < 256 * 1024);
+      const rows = messages.length ? [marker(session, null), ...messages] : [];
+      return {messages: rows, count: rows.length, pending: false};
+    };
+    const older = (session, cursor) => {
+      const page = plugin.historyPage(session, cursor, 100);
+      assert.ok(Buffer.byteLength(JSON.stringify(page)) < 512 * 1024);
+      return {messages: page.cursor ? [marker(session, page.cursor), ...page.messages] : page.messages};
+    };
+    const populatedChat = snapshot(populated);
+    const emptyChat = snapshot(empty);
     assert.deepEqual(shape, document.histories.find(row => row.tab_id === populated.tab_id).shape);
-    assert.equal(pluginChatHistoryMatches(populated, shape, {...populatedChat, count: 3}), true);
-    assert.equal(pluginChatHistoryMatches(empty, [], {...emptyChat, count: 0}), true);
-    assert.equal(pluginChatHistoryMatches(empty, shape, {...populatedChat, count: 3}), false);
-    assert.equal(pluginChatHistoryMatches(populated, shape, {...populatedChat, count: 3,
-      messages: [...populatedChat.messages].reverse()}), false);
+    assert.ok(shape.reduce((bytes, row) => bytes + row.bytes, 0) > 28 * 1024 * 1024);
+    const proof = await verifyPluginChatHistory(populated, shape, populatedChat, older);
+    assert.deepEqual(proof, {history_items: 163, snapshot_items: 1, backend_pages: 80});
+    assert.deepEqual(await verifyPluginChatHistory(empty, [], emptyChat, older),
+      {history_items: 0, snapshot_items: 0, backend_pages: 1});
+    const foreignCursor = plugin.historyPage(populated.activated_session, null, 100).cursor;
+    assert.throws(() => plugin.historyPage(empty.activated_session, foreignCursor, 100), /Foreign fixture cursor/);
+    assert.equal(plugin.poll(populated.activated_session, 'complete').messages.length, 0);
+    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedChat,
+      () => ({messages: []})), /continuation/);
+    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedChat, (session, cursor) => {
+      const page = older(session, cursor);
+      const [gap, ...rows] = page.messages;
+      return {messages: [gap, ...rows.reverse()]};
+    }), /ordered own-session page/);
+    await assert.rejects(verifyPluginChatHistory(populated, shape, populatedChat,
+      (session, cursor) => older(empty.activated_session, cursor)), /continuation/);
     prepared.replay_plugin_chat[0].original_session = 'other-session';
     assert.throws(() => requireBackings(prepared), /fixture binding changed/);
   } finally {

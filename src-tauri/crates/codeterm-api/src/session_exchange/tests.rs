@@ -571,6 +571,103 @@ fn legacy_bound_plugin_history_exports_only_shape_and_refuses_unproven_sources()
 }
 
 #[test]
+fn legacy_bound_plugin_export_captures_a_complete_28_mib_log_beyond_the_display_window() {
+    use codeterm_service_core::{
+        multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture,
+    };
+    use std::{
+        collections::HashMap,
+        fs,
+        io::{BufWriter, Seek, Write},
+    };
+
+    let fixture = ServiceFixture::new(MultiplexerState::new().0);
+    let mut document = fixture_document();
+    let raw = &mut document["snapshot"];
+    raw["version"] = json!("1.24.4");
+    let leaf = raw.pointer_mut("/workspaces/0/tabs/0/split_tree").unwrap();
+    leaf["chatbackend_plugin_id"] = json!("fixture-provider");
+    leaf["chatbackend_session_id"] = json!("history-session");
+    let snapshot: SessionSnapshot = serde_json::from_value(raw.clone()).unwrap();
+    let owners = HashMap::from([(
+        ("fixture-provider".to_owned(), "history-session".to_owned()),
+        1,
+    )]);
+    let dir = fixture
+        .service
+        .data_dir()
+        .join("chatbackend-sessions/fixture-provider");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("history-session.jsonl");
+    let mut log = BufWriter::new(fs::File::create(&path).unwrap());
+    writeln!(
+        log,
+        "{}",
+        json!({"_meta":{"preset":"private synthetic source"}})
+    )
+    .unwrap();
+    writeln!(
+        log,
+        "{}",
+        json!({"id":"retired","type":"system","content":"private retired row"})
+    )
+    .unwrap();
+    let first_offset = log.stream_position().unwrap();
+    let mut expected = Vec::new();
+    let rows = 160;
+    let mut normalized_bytes = rows + 1;
+    for i in 0..rows {
+        let row = ChatMsg {
+            id: format!("synthetic-{i}"),
+            kind: "assistant".into(),
+            content: "q".repeat(184 * 1024 + i),
+            seq: i as i64 + 1,
+            ..Default::default()
+        };
+        let encoded = serde_json::to_vec(&row).unwrap();
+        log.write_all(&encoded).unwrap();
+        writeln!(log).unwrap();
+        normalized_bytes += encoded.len();
+        expected.push(json!({"kind":"assistant","group":0,"bytes":row.content.len()}));
+    }
+    writeln!(
+        log,
+        "{}",
+        json!({"_version":{"id":"synthetic-0", "base":first_offset,
+        "edits":[{"op":"splice", "path":["content"], "start":0, "end":12, "insert":"é"}]}})
+    )
+    .unwrap();
+    writeln!(log, "{}", json!({"_removed":"retired"})).unwrap();
+    log.flush().unwrap();
+    drop(log);
+    expected[0]["bytes"] = json!(184 * 1024 - 10);
+    assert!(fs::metadata(&path).unwrap().len() >= 28 * 1024 * 1024);
+    let capture = || {
+        capture_snapshot(&snapshot, |node| {
+            super::capture_leaf(&fixture.service, node, &owners)
+        })
+        .unwrap()
+    };
+    let (_, history, measured) = capture();
+    assert_eq!(history[0]["shape"], json!(expected));
+    assert_eq!(history[0]["transcript"]["session_id"], "history-session");
+    assert_eq!(measured[0]["history_items"], 160);
+    assert_eq!(measured[0]["history_pages"], 2);
+    assert_eq!(measured[0]["normalized_turn_groups"], 1);
+    assert_eq!(measured[0]["history_bytes"], normalized_bytes - 10);
+    assert!(history.to_string().len() < 16 * 1024);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"{")
+        .unwrap();
+    let (_, history, _) = capture();
+    assert_eq!(history[0]["transcript"]["failure_code"], "incomplete");
+    assert_eq!(history[0]["shape"], json!([]));
+}
+
+#[test]
 fn history_shape_keeps_restore_thresholds_at_a_size_independent_of_history_bytes() {
     use codeterm_types::agent::chat_types::ChatAttachment;
     let snapshot: SessionSnapshot = serde_json::from_value(json!({

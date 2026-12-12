@@ -1,7 +1,8 @@
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {requireBackings, measurements, capturedFailedLaunch, capturedUnavailable} from './model.mjs';
+import {createHash} from 'node:crypto';
+import {requireBackings, measurements, capturedFailedLaunch, capturedUnavailable, withPluginEvidence} from './model.mjs';
 import {claudeRecord} from './claude.mjs';
 import {restoreMaskedAccounts, restoreMaskedSourceRecords} from './masked.mjs';
 import {detachDanglingTeamPlans, truncateArchivedPlanText} from './plans.mjs';
@@ -10,10 +11,21 @@ import {utilityKind} from './utility.mjs';
 import {ACP_FIXTURE_PROFILE, acpSession} from './acp.mjs';
 import {bindPluginChat, pluginChatBindings, pluginChatBundle} from './plugin-chat-fixture.mjs';
 
-const [input, outputRoot] = process.argv.slice(2);
-if (!input || !outputRoot) throw new Error('Usage: node prepare.mjs CAPTURE OUTPUT_ROOT');
-const document = JSON.parse(readFileSync(input, 'utf8'));
-if ('replay_plugin_chat' in document) throw new Error('Prepare requires a fresh sanitized capture');
+const [input, outputRoot, flag, evidenceFile, ...extra] = process.argv.slice(2);
+if (!input || !outputRoot || (flag != null && (flag !== '--plugin-evidence' || !evidenceFile)) || extra.length) {
+  throw new Error('Usage: node prepare.mjs CAPTURE OUTPUT_ROOT [--plugin-evidence CORRECTED_CAPTURE]');
+}
+const originalBytes = readFileSync(input);
+let document = JSON.parse(originalBytes);
+if ('replay_plugin_chat' in document || 'replay_plugin_evidence' in document) throw new Error('Prepare requires a fresh sanitized capture');
+if (evidenceFile) {
+  const evidenceBytes = readFileSync(evidenceFile);
+  const evidence = JSON.parse(evidenceBytes);
+  if ('replay_plugin_chat' in evidence || 'replay_plugin_evidence' in evidence) throw new Error('Use an unmodified sanitizer export as plugin evidence');
+  document = withPluginEvidence(document, evidence);
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+  Object.assign(document.replay_plugin_evidence, {original_sha256: digest(originalBytes), companion_sha256: digest(evidenceBytes)});
+}
 restoreMaskedSourceRecords(document);
 restoreMaskedAccounts(document);
 detachDanglingTeamPlans(document);

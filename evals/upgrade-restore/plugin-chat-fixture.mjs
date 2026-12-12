@@ -3,7 +3,13 @@ import {lstatSync, readFileSync} from 'node:fs';
 import {basename, join} from 'node:path';
 
 export const HOST_CHAT_SOURCE = 'host_chatbackend_log';
-const FIXTURE = 'offline_chatbackend_v1';
+const FIXTURE = 'offline_chatbackend_v2';
+export const MAX_PLUGIN_CHAT_ROWS = 8192;
+export const MAX_PLUGIN_CHAT_PAYLOAD = 64 * 1024 * 1024;
+export const MAX_PLUGIN_CHAT_RESPONSE = 20 * 1024 * 1024;
+const POLL_BYTES = 256 * 1024;
+const PAGE_BYTES = 512 * 1024;
+const PAGE_ROWS = 100;
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fixtureId = /^upgrade-restore-chat-[a-f0-9]{32}$/;
 
@@ -68,9 +74,8 @@ export function pluginChatMap(tabs, document) {
   return keys;
 }
 
-function fixtureRows(binding, shape) {
-  return shape.map((row, index) => {
-    const id = `${binding.activated_session}-message-${index}`;
+function fixtureRow(session, row, index) {
+    const id = `${session}-message-${index}`;
     return {id, seq: index + 1, type: row.kind, content: 'x'.repeat(row.bytes), toolFlowId: `turn-${row.group}`,
       ...('result_bytes' in row ? {toolResult: 'x'.repeat(row.result_bytes)} : {}),
       ...('input_bytes' in row ? {toolInput: row.input_bytes === 1 ? 0 : 'x'.repeat(row.input_bytes - 2)} : {}),
@@ -79,7 +84,35 @@ function fixtureRows(binding, shape) {
       }))} : {}),
       ...('image_data_bytes' in row ? {imageData: 'x'.repeat(row.image_data_bytes), imageMimeType: 'image/png'} : {}),
     };
-  });
+}
+
+function rowWireBudget(row) {
+  return 2048 + row.bytes * (row.kind === 'user' ? 2 : 1)
+    + (row.result_bytes ?? 0) + (row.input_bytes ?? 0) + (row.image_data_bytes ?? 0)
+    + (row.image_bytes ?? []).reduce((total, bytes) => total + bytes + 256, 0);
+}
+
+export function pluginChatRowFits(row) {
+  return rowWireBudget(row) <= MAX_PLUGIN_CHAT_RESPONSE - 4096;
+}
+
+function pageStart(shape, end, rows, bytes, allowLargeRow) {
+  let start = end;
+  while (start > 0 && end - start < rows) {
+    const size = rowWireBudget(shape[start - 1]);
+    if (size > bytes && (!allowLargeRow || start < end)) break;
+    start--;
+    bytes -= size;
+  }
+  return start;
+}
+
+function cursorFor(session, before) {
+  return `${session}:${before}`;
+}
+
+function fixtureRows(session, shape, start, end) {
+  return shape.slice(start, end).map((row, index) => fixtureRow(session, row, start + index));
 }
 
 export function pluginChatBundle(bindings, histories) {
@@ -90,23 +123,42 @@ export function pluginChatBundle(bindings, histories) {
     return [binding.tab_id, [binding.activated_session, shape]];
   });
   const manifest = {id, version: '0.0.0', hostApi: 2, hostIoJobs: true, displayName: 'Upgrade restore fixture',
-    entry: 'plugin.js', capabilities: {chatBackend: {spawnable: true}}};
+    entry: 'plugin.js', capabilities: {chatBackend: {spawnable: true, historyPage: true}}};
   const script = `const fixtures = new Map(${JSON.stringify(entries)});
 const opened = new Map();
-${fixtureRows.toString()}
+const POLL_BYTES = ${POLL_BYTES};
+const PAGE_BYTES = ${PAGE_BYTES};
+const PAGE_ROWS = ${PAGE_ROWS};
+${[rowWireBudget, pageStart, cursorFor, fixtureRow, fixtureRows].map(fn => fn.toString()).join('\n')}
 module.exports = {
   openSession({tabId}) {
     const fixture = fixtures.get(tabId);
     if (!fixture || opened.has(fixture[0])) throw new Error("Unrecognized or already activated fixture tab");
     const [sessionId, shape] = fixture;
-    opened.set(sessionId, fixtureRows({activated_session: sessionId}, shape));
+    opened.set(sessionId, {shape, tail: pageStart(shape, shape.length, 16, POLL_BYTES, false)});
     return {sessionId};
   },
   poll(sessionId, cursor) {
-    if (!opened.has(sessionId) || ![null, "complete"].includes(cursor)) throw new Error("Unknown fixture session or cursor");
-    const messages = opened.get(sessionId);
-    if (!messages) throw new Error("Closed fixture session");
-    return {messages: cursor === null ? messages : [], cursor: "complete", done: true};
+    const session = opened.get(sessionId);
+    if (!session || ![null, "complete"].includes(cursor)) throw new Error("Unknown fixture session or cursor");
+    const {shape, tail} = session;
+    const messages = cursor === null ? fixtureRows(sessionId, shape, tail, shape.length) : [];
+    return {messages, cursor: "complete", done: true};
+  },
+  historyPage(sessionId, cursor, limit) {
+    const session = opened.get(sessionId);
+    if (!session || !Number.isSafeInteger(limit) || limit < 1) throw new Error("Unknown fixture session or limit");
+    let end = session.tail;
+    if (cursor !== null) {
+      const prefix = sessionId + ":";
+      if (typeof cursor !== "string" || !cursor.startsWith(prefix)) throw new Error("Foreign fixture cursor");
+      end = Number(cursor.slice(prefix.length));
+      if (!Number.isSafeInteger(end) || end < 1 || end >= session.tail || cursor !== cursorFor(sessionId, end)) {
+        throw new Error("Invalid fixture cursor");
+      }
+    }
+    const start = pageStart(session.shape, end, Math.min(PAGE_ROWS, limit), PAGE_BYTES, true);
+    return {messages: fixtureRows(sessionId, session.shape, start, end), cursor: start ? cursorFor(sessionId, start) : null};
   },
   sendMessage() { throw new Error("Offline restore fixture refuses input"); },
   closeSession(sessionId) {
@@ -138,11 +190,11 @@ export async function installedPluginChat(dc, bundle) {
   return true;
 }
 
-export function pluginChatHistoryMatches(binding, shape, chat) {
-  const rows = fixtureRows(binding, shape);
-  if (chat.pending || chat.count !== rows.length || chat.messages?.length !== rows.length) return false;
+function fixtureRowsMatch(session, shape, messages, start, end) {
+  const rows = fixtureRows(session, shape, start, end);
+  if (messages.length !== rows.length) return false;
   return rows.every((expected, index) => {
-    const actual = chat.messages[index];
+    const actual = messages[index];
     return ['id', 'seq', 'type', 'content', 'toolFlowId', 'toolResult', 'imageData'].every(key => actual[key] === expected[key])
       && JSON.stringify(actual.toolInput) === JSON.stringify(expected.toolInput)
       && (actual.attachments?.length ?? 0) === (expected.attachments?.length ?? 0)
@@ -151,4 +203,38 @@ export function pluginChatHistoryMatches(binding, shape, chat) {
         return image.id === observed.id && image.mimeType === observed.mimeType && image.data === observed.data;
       });
   });
+}
+
+function checkFixturePage(reply, session, shape, start, end, expectedCursor) {
+  if (!Array.isArray(reply.messages)) throw new Error('Offline chat returned no history rows');
+  const rows = reply.messages;
+  if (expectedCursor !== undefined) {
+    const marker = rows[0]?.timelineMarker;
+    if (marker?.kind !== 'history_gap' || marker.source !== 'backend_log' || marker.session_id !== session
+      || marker.before_offset !== 0 || (marker.cursor ?? null) !== expectedCursor) {
+      throw new Error('Offline chat history continuation is missing or belongs to another page');
+    }
+  }
+  if (!fixtureRowsMatch(session, shape, expectedCursor === undefined ? rows : rows.slice(1), start, end)) {
+    throw new Error('Offline chat returned a different ordered own-session page');
+  }
+}
+
+export async function verifyPluginChatHistory(binding, shape, chat, olderPage) {
+  const session = binding.activated_session;
+  const tail = pageStart(shape, shape.length, 16, POLL_BYTES, false);
+  if (chat.pending || chat.count !== chat.messages?.length) throw new Error('Offline chat snapshot is not settled');
+  checkFixturePage(chat, session, shape, tail, shape.length, tail < shape.length ? null : undefined);
+  let end = tail;
+  let cursor = null;
+  let pages = 0;
+  do {
+    const start = pageStart(shape, end, PAGE_ROWS, PAGE_BYTES, true);
+    const next = start ? cursorFor(session, start) : null;
+    checkFixturePage(await olderPage(session, cursor), session, shape, start, end, next ?? undefined);
+    end = start;
+    cursor = next;
+    pages++;
+  } while (cursor !== null);
+  return {history_items: shape.length, snapshot_items: shape.length - tail, backend_pages: pages};
 }

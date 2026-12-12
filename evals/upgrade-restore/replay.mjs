@@ -13,7 +13,8 @@ import {cliResult} from './cli-result.mjs';
 import {CONNECT_SCRIPT, devApi, isolatedConnection} from './transport.mjs';
 import {Events} from '../core-journeys/lib/env.mjs';
 import {observe, touchesTab} from '../core-journeys/lib/wait.mjs';
-import {installedPluginChat, pluginChatBundle, pluginChatHistoryMatches, pluginChatMap, requirePluginChatBundle} from './plugin-chat-fixture.mjs';
+import {installedPluginChat, MAX_PLUGIN_CHAT_RESPONSE, pluginChatBundle, pluginChatMap, requirePluginChatBundle,
+  verifyPluginChatHistory} from './plugin-chat-fixture.mjs';
 
 import {run as exec} from './process.mjs';
 const [file, expectedBuild, root, deadlineRaw = '90', mode = 'verify'] = process.argv.slice(2);
@@ -41,6 +42,28 @@ const connection = await exec(bashInterpreter(), ['-c', CONNECT_SCRIPT, 'upgrade
   {timeout: Math.max(1, Math.ceil(deadline - performance.now())), maxBuffer: 1024 * 1024});
 const dev = isolatedConnection(JSON.parse(connection.stdout.trim().split('\n').at(-1)));
 const daemon = devApi(dev, deadline);
+async function fixtureChatRead(tabId, older) {
+  const remaining = Math.ceil(deadline - performance.now());
+  if (remaining <= 0) throw new Error('bounded replay deadline elapsed');
+  const path = `/api/tabs/${encodeURIComponent(tabId)}/${older ? 'chat-raw/history' : 'chat?since=0'}`;
+  const headers = {Authorization: `Bearer ${dev.token}`};
+  if (older) headers['Content-Type'] = 'application/json';
+  const response = await fetch(new URL(path, dev.url), {headers, redirect: 'error',
+    method: older ? 'POST' : 'GET', body: older ? JSON.stringify(older) : undefined,
+    signal: AbortSignal.timeout(remaining)});
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    throw new Error(`Fixture chat read failed with HTTP ${response.status}`);
+  }
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of response.body) {
+    length += chunk.byteLength;
+    if (length > MAX_PLUGIN_CHAT_RESPONSE) throw new Error('Fixture chat reply exceeded its wire budget');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks, length).toString('utf8'));
+}
 const currentHealth = await daemon.health();
 if (currentHealth.instance?.name !== dev.instance) throw new Error('Daemon instance differs from the resolved DEV instance');
 if (currentHealth.build_sha !== expectedBuild) throw new Error('Running full build SHA differs from required replay SHA');
@@ -161,15 +184,15 @@ const results = await Promise.all(active.map(async tab => {
         return {pending: `tab=${tab.tab_id}: ${result.reason}`};
       },
     });
-    if (tab.agent_type) {
+    const history = document.histories.find(history => history.tab_id === tab.tab_id);
+    let pluginHistory;
+    if (binding) {
+      pluginHistory = await verifyPluginChatHistory(binding, history.shape, await fixtureChatRead(tab.tab_id),
+        (session, cursor) => fixtureChatRead(tab.tab_id, {source: 'backend_log', session_id: session, cursor}));
+    } else if (tab.agent_type) {
       const chat = await daemon.chat(tab.tab_id);
       const messages = chat.messages ?? [];
-      const history = document.histories.find(history => history.tab_id === tab.tab_id);
-      if (binding) {
-        if (!pluginChatHistoryMatches(binding, history.shape, chat)) {
-          return {tab_id: tab.tab_id, ready: false, reason: 'offline chat returned a different ordered own-session history'};
-        }
-      } else if (tab.agent_type === 'acp') {
+      if (tab.agent_type === 'acp') {
         const missing = acpHistoryVerdict(tab, history, messages);
         if (missing) return missing;
       } else {
@@ -193,8 +216,7 @@ const results = await Promise.all(active.map(async tab => {
     }
     return binding ? {...result, offline_chat_binding: binding,
       activation_observed: before.backing.session_id === binding.activated_session ? 'startup' : 'verify',
-      history_items: document.histories
-      .find(row => row.tab_id === tab.tab_id).shape.length} : result;
+      ...pluginHistory} : result;
   } catch (error) {
     return {tab_id: tab.tab_id, ready: false, reason: failureReason(error)};
   } finally {
@@ -288,6 +310,7 @@ for (const id of new Set((document.replay_truncated_plan_text ?? []).map(row => 
 }
 const planText = planTextVerdict(document, fullPlans);
 const record = {build: expectedBuild, boot_id: currentHealth.boot_id, fixture_sha256: fixtureDigest,
+  ...(document.replay_plugin_evidence ? {plugin_evidence: document.replay_plugin_evidence} : {}),
   deadline_seconds: deadlineSeconds, tabs: results, preserved_unavailable: preservedUnavailable,
   preserved_failed_launch: preservedFailedLaunches,
   plan_team_bindings: {checked: restoredPlans.size, detached: document.replay_detached_team_plans ?? [], failures: planTeams},

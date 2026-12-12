@@ -1,7 +1,8 @@
 import {requireUtility, utilityVerdict} from './utility.mjs';
 import {requireTextMasks} from './masked.mjs';
 import {requirePlanTeams, requirePlanText} from './plans.mjs';
-import {HOST_CHAT_SOURCE, pluginChatMap} from './plugin-chat-fixture.mjs';
+import {HOST_CHAT_SOURCE, MAX_PLUGIN_CHAT_ROWS, MAX_PLUGIN_CHAT_PAYLOAD, pluginChatRowFits, pluginChatMap} from './plugin-chat-fixture.mjs';
+import {isDeepStrictEqual} from 'node:util';
 
 export function leaves(document) {
   const result = [];
@@ -107,6 +108,39 @@ export function validateCapture(document) {
   return tabs;
 }
 
+export function withPluginEvidence(original, companion) {
+  const tabs = validateCapture(original);
+  validateCapture(companion);
+  const {timestamp: originalTimestamp, ...originalDesk} = original.snapshot;
+  const {timestamp: companionTimestamp, ...companionDesk} = companion.snapshot;
+  if (!Number.isSafeInteger(originalTimestamp) || !Number.isSafeInteger(companionTimestamp)
+    || !isDeepStrictEqual(originalDesk, companionDesk)) {
+    throw new Error('Plugin evidence desk differs from the original sanitized desk');
+  }
+  const histories = new Map(companion.histories.map(row => [row.tab_id, row]));
+  const measurements = new Map(companion.measurements.map(row => [row.tab_id, row]));
+  const leavesById = new Map(tabs.map(tab => [tab.tab_id, tab]));
+  const replaced = new Set();
+  const combinedHistories = original.histories.map(history => {
+    const tab = leavesById.get(history.tab_id);
+    if (!tab.chatbackend_plugin_id || CHAT_BACKENDS.includes(tab.agent_type) || history.transcript?.status !== 'unavailable'
+      || history.transcript.failure_code != null || capturedUnavailable(original, tab) || history.shape.length) return history;
+    const replacement = histories.get(history.tab_id);
+    if (history.transcript.provider !== tab.chatbackend_plugin_id || history.transcript.backing_kind !== 'chat_backend'
+      || replacement.transcript?.status !== 'captured' || replacement.transcript.source !== HOST_CHAT_SOURCE) {
+      throw new Error(`tab=${history.tab_id}: matching complete plugin evidence required`);
+    }
+    requireChatBacking(tab, replacement);
+    replaced.add(history.tab_id);
+    return replacement;
+  });
+  if (!replaced.size) throw new Error('No ordinary unavailable plugin transcript requires evidence');
+  return {...original, histories: combinedHistories,
+    measurements: original.measurements.map(row => replaced.has(row.tab_id) ? measurements.get(row.tab_id) : row),
+    replay_plugin_evidence: {original_snapshot_timestamp: originalTimestamp,
+      companion_snapshot_timestamp: companionTimestamp, replaced_tabs: [...replaced]}};
+}
+
 export function capturedUnavailable(document, tab) {
   const history = document.histories.find(row => row.tab_id === tab.tab_id);
   const transcript = history?.transcript;
@@ -206,8 +240,8 @@ function requireChatBacking(tab, history, binding) {
       || Object.keys(transcript).some(key => !['status', 'backing_kind', 'provider', 'reason', 'source', 'session_id'].includes(key))) {
       throw new Error(`tab=${tab.tab_id}: missing exact host chat backend transcript provenance`);
     }
-    if (history.shape.length > 150 || shapePayloadBytes(history.shape) > 4 * 1024 * 1024
-      || history.shape.some(row => row.input_bytes === 0 || row.kind === 'history_gap')) {
+    if (history.shape.length > MAX_PLUGIN_CHAT_ROWS || shapePayloadBytes(history.shape) > MAX_PLUGIN_CHAT_PAYLOAD
+      || history.shape.some(row => row.input_bytes === 0 || row.kind === 'history_gap' || !pluginChatRowFits(row))) {
       throw new Error(`tab=${tab.tab_id}: plugin history cannot be replayed as a complete bounded log`);
     }
   }

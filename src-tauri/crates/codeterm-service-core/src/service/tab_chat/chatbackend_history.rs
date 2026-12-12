@@ -50,6 +50,7 @@ const MAX_META_BYTES: u64 = 1024 * 1024;
 pub const TAIL_BYTES: u64 = 4 * 1024 * 1024;
 /// Soft byte limit for one older-history page.
 pub const PAGE_BYTES: u64 = 1024 * 1024;
+const CAPTURE_LOG_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Filesystem-safe path component: keep `[A-Za-z0-9._-]`, map anything else to
 /// `_` so a plugin-chosen id with slashes/colons can't escape the sessions dir.
@@ -168,7 +169,7 @@ fn capture_complete(
     if !metadata.is_file() || is_link(&metadata) {
         return Err(CaptureFailure::Unreadable);
     }
-    if metadata.len() > TAIL_BYTES {
+    if metadata.len() > CAPTURE_LOG_BYTES {
         return Err(CaptureFailure::Incomplete);
     }
     let corrupt_prefix = format!("{name}.corrupt-");
@@ -187,34 +188,29 @@ fn capture_complete(
     if !opened.is_file() || is_link(&opened) {
         return Err(CaptureFailure::Unreadable);
     }
-    let mut bytes = Vec::new();
-    (&file)
-        .take(TAIL_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(capture_io)?;
+    let rows = versions::fold_complete(
+        BufReader::new((&file).take(metadata.len() + 1)),
+        metadata.len(),
+    );
     let after = std::fs::symlink_metadata(&path).map_err(capture_io)?;
     if !after.is_file() || is_link(&after) {
         return Err(CaptureFailure::Unreadable);
     }
-    if bytes.len() as u64 != metadata.len()
-        || opened.len() != metadata.len()
+    if opened.len() != metadata.len()
         || after.len() != metadata.len()
         || metadata.modified().map_err(capture_io)? != opened.modified().map_err(capture_io)?
         || metadata.modified().map_err(capture_io)? != after.modified().map_err(capture_io)?
-        || bytes.last() != Some(&b'\n')
     {
         return Err(CaptureFailure::Incomplete);
     }
-    let rows = versions::fold_complete(&bytes).map_err(|_| CaptureFailure::Unreadable)?;
-    if rows.len() > super::snapshot_rows::SNAPSHOT_ROW_LIMIT
-        || rows.iter().any(|row| {
-            row.system_subtype.as_deref() == Some(super::history_gap::SUBTYPE)
-                || matches!(
-                    row.timeline_marker,
-                    Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
-                )
-        })
-    {
+    let rows = rows?;
+    if rows.iter().any(|row| {
+        row.system_subtype.as_deref() == Some(super::history_gap::SUBTYPE)
+            || matches!(
+                row.timeline_marker,
+                Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
+            )
+    }) {
         return Err(CaptureFailure::Incomplete);
     }
     Ok(rows)
