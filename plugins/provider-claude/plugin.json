@@ -476,6 +476,18 @@
         "nativePromptSuggestions": true,
         "liveMcpControls": true
       },
+      "infrastructureProcesses": [
+        {
+          "executable": "claude",
+          "argsPrefix": [
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--input-format",
+            "stream-json"
+          ]
+        }
+      ],
       "inheritedEnvironmentExclusions": [
         "CLAUDECODE",
         "CLAUDE_SECURESTORAGE_CONFIG_DIR"
