@@ -612,6 +612,7 @@ export function useChatWindowView({
     enrichedMessages,
     hiddenMessageCount,
     hasHiddenOlder,
+    evictedOlder: transcript.evictedOlder,
     olderMessageLabel,
     historyGapLabel: gaps.label,
     loadHistoryGap,

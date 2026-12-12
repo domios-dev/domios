@@ -1,11 +1,90 @@
 import type { NormalizedChatMessage } from "./types";
 import { retainRoutedPresentation } from "./routedPresentation";
 
+const TERMINAL_TOOL_STATUSES = new Set([
+  "completed",
+  "failed",
+  "interrupted",
+  "abandoned",
+  "cancelled",
+  "canceled",
+  "stopped",
+]);
+
+function sameSession(left: NormalizedChatMessage, right: NormalizedChatMessage): boolean {
+  return left.sourceSessionId === right.sourceSessionId;
+}
+
+function isRunningToolCall(row: NormalizedChatMessage): boolean {
+  if (row.type !== "tool_call") return false;
+  if (row.toolStatus === "running") return true;
+  return row.toolStatus == null
+    && row.toolError !== false
+    && row.toolError !== true
+    && row.toolExitCode == null
+    && row.toolInterrupted !== true
+    && row.toolCompletedAtMs == null
+    && row.toolInput?.status === "inProgress";
+}
+
+function isTerminalToolCall(row: NormalizedChatMessage): boolean {
+  if (row.type !== "tool_call" || isRunningToolCall(row)) return false;
+  return (typeof row.toolStatus === "string" && TERMINAL_TOOL_STATUSES.has(row.toolStatus))
+    || row.toolCompletedAtMs != null
+    || row.toolError === true
+    || row.toolError === false
+    || row.toolExitCode != null
+    || row.toolInterrupted === true;
+}
+
+/** Reconcile two revisions of the same row identity without letting late running or partial replays regress settled state. */
+export function reconcileRow<T extends NormalizedChatMessage>(previous: T, incoming: T): T {
+  if (sameSession(previous, incoming) && isTerminalToolCall(previous) && isRunningToolCall(incoming)) {
+    return previous.timestamp == null && incoming.timestamp != null
+      ? { ...previous, timestamp: incoming.timestamp }
+      : previous;
+  }
+  const updated = retainRoutedPresentation(previous, incoming);
+  const base = updated.timestamp == null && previous.timestamp != null
+    ? { ...updated, timestamp: previous.timestamp }
+    : updated;
+  if (
+    sameSession(previous, incoming)
+    && (previous.type === "assistant" || previous.type === "thinking")
+    && incoming.type === previous.type
+    && incoming.content.length > 0
+    && previous.content.length > incoming.content.length
+    && previous.content.startsWith(incoming.content)
+  ) {
+    return {
+      ...base,
+      content: previous.content,
+      ...(previous.segments !== undefined ? { segments: previous.segments } : {}),
+    };
+  }
+  if (sameSession(previous, incoming) && isRunningToolCall(previous) && isRunningToolCall(incoming)) {
+    const keepResult = typeof previous.toolResult === "string"
+      && typeof incoming.toolResult === "string"
+      && incoming.toolResult.length > 0
+      && previous.toolResult.length > incoming.toolResult.length
+      && previous.toolResult.startsWith(incoming.toolResult);
+    const keepStart = previous.toolStartedAtMs != null && base.toolStartedAtMs == null;
+    if (keepResult || keepStart) {
+      return {
+        ...base,
+        ...(keepResult ? { toolResult: previous.toolResult } : {}),
+        ...(keepStart ? { toolStartedAtMs: previous.toolStartedAtMs } : {}),
+      };
+    }
+  }
+  return base;
+}
+
 function uniqueRows<T extends NormalizedChatMessage>(rows: readonly T[]): T[] {
   const known = new Map<string, T>();
   for (const row of rows) {
     const previous = known.get(row.id);
-    known.set(row.id, previous ? retainRoutedPresentation(previous, row) : row);
+    known.set(row.id, previous ? reconcileRow(previous, row) : row);
   }
   return [...known.values()];
 }
@@ -34,10 +113,7 @@ export function mergeBatchesById<T extends NormalizedChatMessage>(batches: Itera
       const value = incoming[index];
       const existing = known.get(value.id);
       if (existing) {
-        const updated = retainRoutedPresentation(existing.value, value);
-        existing.value = updated.timestamp == null && existing.value.timestamp != null
-          ? { ...updated, timestamp: existing.value.timestamp }
-          : updated;
+        existing.value = reconcileRow(existing.value, value);
         anchor = existing;
         continue;
       }

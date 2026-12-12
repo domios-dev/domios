@@ -111,7 +111,7 @@ import { CHAT_BODY_NONE, chatBodyView, chatChannelLoadingRow, chatRailsVisible, 
 import { chatSessionId, lazyFirstTurnComposerIsLive } from "../../lib/tabActivity";
 import { firstTurnLocalSends, isLocalSendRow, sendsOfCurrentAttempt } from "./firstTurnLocalRows";
 import { dockedTabFailure, type RestoreStageView } from "../../lib/restoreStageView";
-import { messageTimeMs, normalizeEpochMs } from "./outboundReportPlacement";
+import { chatEntryTimeMs, normalizeEpochMs } from "./outboundReportPlacement";
 import { useChatMessageReveal } from "./useChatMessageReveal";
 import { useSessionBindingSurface } from "./useSessionBindingSurface";
 import { BlueprintChatCards } from "./BlueprintChatCards";
@@ -276,6 +276,7 @@ function TabSessionChatBody({
     documentAttachmentNames,
     enrichedMessages,
     hasHiddenOlder,
+    evictedOlder,
     olderMessageLabel,
     newerMessageCount,
     hasNewerMessages,
@@ -656,10 +657,10 @@ function TabSessionChatBody({
   const { reports: reportPlacement, asks: askPlacement } = useMemo(
     () => placeChatRails({
       visible: railsVisible,
-      hiddenBefore: hasHiddenOlder || canBackfillOlder,
+      hiddenBefore: hasHiddenOlder || canBackfillOlder || evictedOlder > 0,
       hiddenAfter: hasNewerMessages,
       messages: renderedEnrichedMessages,
-      messageTimeMs: ({ msg }) => messageTimeMs(msg.timestamp),
+      messageTimeMs: chatEntryTimeMs,
       reportTimes: outboundReports.map((report) => report.at),
       reportPositions: {
         sourceMessageIds: outboundReports.length ? allMessages.map(msg => msg.sourceMessageId ?? msg.id) : [],
@@ -667,8 +668,13 @@ function TabSessionChatBody({
         reportMessageIds: outboundReports.map(report => report.position?.source_session_id === agentSessionId ? report.position.message_id : null),
       },
       askTimes: asks.map((ask) => normalizeEpochMs(ask.timestamp)),
+      askPositions: asks.some((ask) => ask.chat_message_id) ? {
+        sourceMessageIds: allMessages.map(msg => msg.sourceMessageId ?? msg.id),
+        messageId: ({ msg }) => msg.sourceMessageId ?? msg.id,
+        reportMessageIds: asks.map((ask) => ask.chat_message_id ?? null),
+      } : undefined,
     }),
-    [agentSessionId, allMessages, asks, canBackfillOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
+    [agentSessionId, allMessages, asks, canBackfillOlder, evictedOlder, hasHiddenOlder, hasNewerMessages, outboundReports, railsVisible,
       renderedEnrichedMessages],
   );
   // Record the visible tail after paint so diagnostics do not overstate progress

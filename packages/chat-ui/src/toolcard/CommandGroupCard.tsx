@@ -1,6 +1,6 @@
 import { ExpandableReader } from "../ExpandableReader";
 import { BoundedMessageContent } from "../BoundedMessageContent";
-import type { ShellScript, ToolEvent } from "@codeterm/chat-core";
+import { aggregateCommandBatch, type ShellScript, type ToolEvent } from "@codeterm/chat-core";
 import { ChatCardMenu } from "../ChatCardMenu";
 import { SquareTerminal } from "lucide-react";
 import { CardChevron } from "../CompactCard";
@@ -14,7 +14,7 @@ import { ToolOutputContent } from "../ToolOutputContent";
 import { CodetermActionDetail, type CodetermNavigationProps } from "./CodetermActionCard";
 import { COMMAND_TREE_CAP, CommandTree, commandCallKey, openSegmentOf, rememberOpenSegment } from "./CommandTree";
 import { StatusGlyph, statusName } from "./ToolActivityStream";
-import { ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
 import { shellFileOperationPreview } from "./ShellFileOperations";
 import { isLiveToolEvent, LiveLine } from "./LivePreview";
 
@@ -51,19 +51,23 @@ function ScriptBody({ script }: { script: ShellScript }) {
 }
 
 function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; row: CommandRow; index: number; navigation: CodetermNavigationProps }) {
-  if (row.role === "script") return <ScriptBody script={row.script} />;
-  const text = (
-    <BoundedMessageContent collapsedHeight={"12rem"} as="pre" data-testid="chat-command-group-segment-text" className="m-0 whitespace-pre-wrap break-words font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-      {row.segment.text}
-    </BoundedMessageContent>
-  );
-  if (row.event) return <>
-    {text}
-    <span aria-label={statusName(row.event.status)}><StatusGlyph status={row.event.status} /></span>
-    <ToolOutcomeFacts event={row.event} />
-    {row.event.result && <ToolOutputContent text={row.event.result} maxHeight="12rem" />}
-  </>;
-  if (row.role === "command") return text;
+  const body = row.role === "script"
+    ? <ScriptBody script={row.script} />
+    : (
+      <BoundedMessageContent collapsedHeight={"12rem"} as="pre" data-testid="chat-command-group-segment-text" className="m-0 whitespace-pre-wrap break-words font-mono text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
+        {row.segment.text}
+      </BoundedMessageContent>
+    );
+  if (row.event) {
+    const memberStatus = effectiveToolStatus(row.event);
+    return <>
+      {body}
+      <span aria-label={statusName(memberStatus)}><StatusGlyph status={memberStatus} /></span>
+      <ToolOutcomeFacts event={row.event} />
+      {row.event.result && <ToolOutputContent text={row.event.result} maxHeight="12rem" />}
+    </>;
+  }
+  if (row.role === "script" || row.role === "command") return body;
   const segment: ToolEvent = {
     id: `${event.id}:segment:${index}`,
     phase: "call",
@@ -73,14 +77,31 @@ function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; ro
     detail: row.segment.text,
     message: event.message,
   };
-  return <CodetermActionDetail event={segment} invocation={row.invocation} fallback={text} {...navigation} />;
+  return <CodetermActionDetail event={segment} invocation={row.invocation} fallback={body} {...navigation} />;
+}
+
+function batchMembersOf(event: ToolEvent, rows: readonly CommandRow[]): ToolEvent[] | null {
+  const seen = new Set<ToolEvent>();
+  const fromRows: ToolEvent[] = [];
+  for (const row of rows) {
+    if (row.event && !seen.has(row.event)) {
+      seen.add(row.event);
+      fromRows.push(row.event);
+    }
+  }
+  if (fromRows.length > 0) return fromRows;
+  return event.commandBatch?.length ? event.commandBatch : null;
 }
 
 /** One command call made of several shell segments: a compact tree line per segment, one outcome for the whole call. */
 export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigation }: CommandGroupCardProps) {
   const regionId = useId();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("commandGroup:technical", false);
-  const title = event.description || (event.commandBatch ? event.title : undefined) || commandGroupSummary(rows);
+  const members = batchMembersOf(event, rows);
+  const summaryEvent = members ? aggregateCommandBatch(members, event) : event;
+  const status = effectiveToolStatus(summaryEvent);
+  const live = (members ?? [summaryEvent]).some(isLiveToolEvent);
+  const title = summaryEvent.description || (summaryEvent.commandBatch ? summaryEvent.title : undefined) || commandGroupSummary(rows);
   const countLabel = `${rows.length} commands`;
 
   return (
@@ -88,8 +109,8 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
     <section
 
       data-testid="chat-command-group"
-      data-tool-status={event.status}
-      data-live={(event.commandBatch ?? [event]).some(isLiveToolEvent) || undefined}
+      data-tool-status={status}
+      data-live={live || undefined}
       data-expanded={expanded || fullscreen}
       aria-label={`Command, ${countLabel}`}
       className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
@@ -108,14 +129,14 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
         <span data-testid="chat-command-group-title" title={title} className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>
           {title}
         </span>
-        <ToolOutcomeFacts event={event} />
-        {!expanded && !fullscreen && <LiveLine event={event} testId="chat-live-command-output" />}
+        <ToolOutcomeFacts event={summaryEvent} />
+        {!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}
         <span className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
       </button>
       {opener}
       <span className="ct-tool-status-slot">
-      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(event.status)} className="ct-tool-status-icon flex items-center justify-center">
-        <StatusGlyph status={event.status} />
+      <span data-testid="chat-command-group-status" role="status" aria-label={statusName(status)} className="ct-tool-status-icon flex items-center justify-center">
+        <StatusGlyph status={status} />
       </span>
       <ChatCardMenu label={`Actions for ${title}`} items={[...readerItems, {
         label: "Details", kind: "details", icon: <SquareTerminal size={14} aria-hidden />, checked: technicalOpen,
@@ -124,12 +145,12 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       </span>
       <CardChevron expanded={expanded} label={`${expanded ? "Collapse" : "Expand"} command group`} onToggle={() => onToggle(!expanded)} />
       </div>
-      {shellFileOperationPreview(event)}
+      {shellFileOperationPreview(summaryEvent)}
       <div className="pb-1 pr-2">
-        <CommandGroupDetail event={event} rows={rows} expanded={expanded || fullscreen} onExpand={() => onToggle(true)} {...navigation} />
+        <CommandGroupDetail event={summaryEvent} rows={rows} expanded={expanded || fullscreen} onExpand={() => onToggle(true)} {...navigation} />
       </div>
       <div id={regionId} role="region" aria-label="Command output" hidden={!technicalOpen} className="px-3 pb-2">
-        {technicalOpen && event.result && <><div className="mb-1 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>Output</div><ToolOutputContent text={event.result} maxHeight="12rem" /></>}
+        {technicalOpen && summaryEvent.result && <><div className="mb-1 text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>Output</div><ToolOutputContent text={summaryEvent.result} maxHeight="12rem" /></>}
       </div>
     </section>
     )}</ExpandableReader>

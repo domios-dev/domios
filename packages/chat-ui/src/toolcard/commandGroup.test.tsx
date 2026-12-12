@@ -364,3 +364,86 @@ describe("shell file operation visibility", () => {
     } finally { lexer.mockRestore(); }
   });
 });
+
+describe("mixed command batch reconciliation across mobile reconnect", () => {
+  const session = { sourceSessionId: "mobile-session", provider: "codex", toolFlowId: "turn-mobile" };
+  const member = (
+    id: string,
+    command: string,
+    patch: Partial<NormalizedChatMessage> = {},
+  ): NormalizedChatMessage => ({
+    id,
+    type: "tool_call",
+    content: "",
+    toolId: id,
+    toolKind: "command",
+    toolName: "commandExecution",
+    toolInput: { command, commandBatchId: "mobile-mix" },
+    toolSummary: command,
+    toolDetail: command,
+    ...session,
+    ...patch,
+  });
+
+  it("shows each member's authoritative status, isolates unrelated utility jobs, and stops timing on settlement", async () => {
+    const closeDone = member("close-52438", "Close-Session 52438", {
+      toolStatus: "completed", toolError: false, toolExitCode: 0,
+      toolStartedAtMs: 1_000, toolCompletedAtMs: 1_400, toolResult: "session 52438 closed",
+    });
+    const failedRead = member("rim-fail", 'Get-Content "$pad/rim37a-receipt.json"', {
+      toolStatus: "failed", toolError: true, toolExitCode: 2,
+      toolStartedAtMs: 2_000, toolCompletedAtMs: 2_500, toolResult: "missing receipt",
+    });
+    const runningRead = member("look-live", 'Get-Content "$pad/look37.py"', {
+      toolStatus: "running", toolStartedAtMs: 3_000, toolResult: "partial yield",
+    });
+    const utilityJob = member("utility-bg", "build.sh dev", {
+      toolBackgroundTaskId: "utility-job-7", toolStatus: "running", toolStartedAtMs: 500,
+    });
+
+    const beforeItems = reduceToolEvents([closeDone, failedRead, runningRead, utilityJob]);
+    expect(beforeItems).toHaveLength(2);
+    const beforeGroup = beforeItems[0].kind === "tool" ? beforeItems[0].event : null;
+    expect(beforeGroup).not.toBeNull();
+    const beforeHost = await render(<ToolCallBubble event={beforeGroup!} expanded onToggle={() => {}} />);
+    const beforeCard = beforeHost.querySelector('[data-testid="chat-command-group"]');
+    expect(beforeCard?.getAttribute("data-tool-status")).toBe("pending");
+    expect(beforeCard?.getAttribute("data-live")).toBe("true");
+    expect(beforeCard?.querySelector('[data-testid="chat-command-group-status"]')?.getAttribute("aria-label")).toBe("pending");
+    expect(beforeCard?.querySelector('[role="timer"]')).not.toBeNull();
+    expect(lines(beforeHost)).toHaveLength(3);
+    expect(lines(beforeHost).map((line) => line.dataset.rowStatus)).toEqual(["success", "error", "pending"]);
+    expect(lines(beforeHost).map((line) => line.querySelector('[data-testid="chat-command-tree-status"]')?.getAttribute("aria-label")))
+      .toEqual(["success", "error", "pending"]);
+    expect(lines(beforeHost)[1].querySelector('[data-testid="chat-command-tree-marker"]')?.textContent).toBe("exit 2");
+
+    // Reconnect after the last member settles while the unrelated utility job is still running.
+    const settledRead: NormalizedChatMessage = {
+      ...runningRead,
+      toolStatus: "completed", toolError: false, toolExitCode: 0, toolCompletedAtMs: 4_200, toolResult: "complete look37.py",
+    };
+    const afterItems = reduceToolEvents([closeDone, failedRead, settledRead, utilityJob]);
+    expect(afterItems).toHaveLength(2);
+    const afterGroup = afterItems[0].kind === "tool" ? afterItems[0].event : null;
+    const afterShape = toolCommandShape(afterGroup!);
+    expect(afterShape.kind).toBe("group");
+    if (afterShape.kind !== "group") throw new Error("expected grouped batch");
+
+    // Even if a stale outer event.status/toolStatus is passed, CommandGroupCard reconciles against row.event.status.
+    const staleOuter: ToolEvent = {
+      ...afterGroup!,
+      status: "pending",
+      message: { ...afterGroup!.message, toolStatus: "running", toolStartedAtMs: 1_000 },
+    };
+    const afterHost = await render(<CommandGroupCard event={staleOuter} rows={afterShape.rows} expanded onToggle={() => {}} />);
+    const afterCard = afterHost.querySelector('[data-testid="chat-command-group"]');
+    expect(afterCard?.getAttribute("data-tool-status")).toBe("error");
+    expect(afterCard?.hasAttribute("data-live")).toBe(false);
+    expect(afterCard?.querySelector('[role="timer"]')).toBeNull();
+    expect(afterCard?.querySelector('[data-testid="chat-command-group-status"]')?.getAttribute("aria-label")).toBe("error");
+    expect(afterCard?.querySelector('[data-testid="toolcard-exit-code"]')?.textContent).toContain("exit 2");
+    expect(lines(afterHost).map((line) => line.dataset.rowStatus)).toEqual(["success", "error", "success"]);
+    expect(lines(afterHost).map((line) => line.querySelector('[data-testid="chat-command-tree-status"]')?.getAttribute("aria-label")))
+      .toEqual(["success", "error", "success"]);
+  });
+});

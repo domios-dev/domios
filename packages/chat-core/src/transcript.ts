@@ -1,11 +1,10 @@
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
-import { mergeBatchesById, mergeById } from "./merge";
+import { mergeBatchesById, mergeById, reconcileRow } from "./merge";
 import { reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
-import { canRetainRoutedPresentation, retainRoutedPresentation } from "./routedPresentation";
 import type { NormalizedChatMessage } from "./types";
 
 /** Half-open source window; byte boundaries align to complete records. */
@@ -256,6 +255,10 @@ function reduceItems(state: TranscriptState, batch: TranscriptBatch): Transcript
   };
 }
 
+function rangeUnit(range: TranscriptRange): "bytes" | "items" {
+  return range.unit === "items" ? "items" : "bytes";
+}
+
 function reduceSnapshot(
   state: TranscriptState,
   batch: TranscriptBatch,
@@ -274,21 +277,26 @@ function reduceSnapshot(
     );
   }
   const range = batch.range;
+  const unit = rangeUnit(range);
+  const sameUnit = (segment: TranscriptSegment) =>
+    segment.range != null && rangeUnit(segment.range) === unit;
   // Nothing proves which rows of a segment straddling the window end were
   // re-parsed, so a window landing there (a stale late parse) is refused.
   const straddlesEnd = state.segments.some(
-    (segment) => segment.range != null
-      && segment.range.start < range.end
-      && range.end < segment.range.end,
+    (segment) => sameUnit(segment)
+      && segment.range!.start < range.end
+      && range.end < segment.range!.end,
   );
   if (straddlesEnd) return { state, outcome: "rejected_range" };
-  // Keep unranged/archived segments, newer racing live tails, and only older ranged
-  // segments contiguous with `range.start` so a forward jump drops stale pre-gap windows.
-  const unrangedOrNewer = state.segments.filter(
-    (segment) => segment.range == null || segment.range.start >= range.end,
+  // Keep archived (`oldest`) segments, newer racing ranged tails of the same unit,
+  // and older ranged segments contiguous with `range.start`. Pre-snapshot unranged
+  // live deltas are superseded so stale live rows cannot overwrite a fresh snapshot.
+  const archivedOrNewer = state.segments.filter(
+    (segment) => (segment.range == null && segment.placement === "oldest")
+      || (sameUnit(segment) && segment.range!.start >= range.end),
   );
   const olderCandidates = state.segments
-    .filter((segment) => segment.range != null && segment.range.end <= range.start)
+    .filter((segment) => sameUnit(segment) && segment.range!.end <= range.start)
     .sort((left, right) => right.range!.end - left.range!.end);
   let contiguousStart = range.start;
   const contiguousOlder: TranscriptSegment[] = [];
@@ -300,21 +308,21 @@ function reduceSnapshot(
   return committed(
     state,
     [
-      ...unrangedOrNewer,
+      ...archivedOrNewer,
       ...contiguousOlder,
-      { kind: "snapshot", range, rows: retainRoutedRows(state, ownedRows(batch.authority, batch.rows)) },
+      { kind: "snapshot", range, rows: reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows)) },
     ],
     "adopted",
     Number.POSITIVE_INFINITY,
   );
 }
 
-function retainRoutedRows(state: TranscriptState, rows: NormalizedChatMessage[]): NormalizedChatMessage[] {
-  if (state.segments.length === 0 || !rows.some(canRetainRoutedPresentation)) return rows;
+function reconcileSnapshotRows(state: TranscriptState, rows: NormalizedChatMessage[]): NormalizedChatMessage[] {
+  if (state.segments.length === 0) return rows;
   const previousById = new Map(transcriptSourceRows(state).map(row => [row.id, row]));
   return rows.map(row => {
     const previous = previousById.get(row.id);
-    return previous ? retainRoutedPresentation(previous, row) : row;
+    return previous ? reconcileRow(previous, row) : row;
   });
 }
 
@@ -360,7 +368,7 @@ function reduceDelta(
     if (range.start > end) return { state, outcome: "recover_gap" };
   }
   const overlaps = end != null && range.start < end;
-  const incoming = retainRoutedRows(state, ownedRows(batch.authority, batch.rows));
+  const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows));
   const preserved = overlaps ? supersedeRows(state.segments, incoming) : state.segments;
   return committed(
     state,

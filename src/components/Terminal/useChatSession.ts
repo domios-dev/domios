@@ -981,6 +981,7 @@ export function useChatSession({
     enrichedMessages: view.enrichedMessages,
     hiddenMessageCount: view.hiddenMessageCount,
     hasHiddenOlder: view.hasHiddenOlder,
+    evictedOlder: view.evictedOlder,
     olderMessageLabel: view.olderMessageLabel,
     historyGapLabel: view.historyGapLabel,
     newerMessageCount: view.newerMessageCount,
