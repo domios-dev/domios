@@ -1,7 +1,7 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { Loader } from "../shared/Loader";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useId } from "react";
 import { Boxes, ChevronRight, FolderTree, Server, Eye, Sparkles, Timer, Users, Waypoints } from "lucide-react";
 import type { AppConfig, OrchestrationConfig, ProviderConfig } from "../../lib/types";
 import type { HelpSectionId } from "../../help/types";
@@ -20,6 +20,7 @@ import { ModelDefaultsCard } from "./ModelDefaultsCard";
 import { SettingsCardAnchor } from "./SettingsCardAnchor";
 import type { SettingsCardAnchorId } from "./sections";
 import { RemoteLocalOnlyNotice, SettingsCard, SettingsPill, Toggle } from "./shared";
+import { LiquidToggle } from "../shared/LiquidToggle";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
 import { AgentIcon } from "../AgentIcon";
 import { PresetManager } from "../Extensions/PresetManager";
@@ -28,6 +29,7 @@ import { NumericInput } from "../shared/NumericInput";
 export function AgentsOverview({
   config,
   onUpdate,
+  onUpdateFullConfig,
   onOpenProvider,
   onOpenGuide,
   focusCard,
@@ -35,6 +37,7 @@ export function AgentsOverview({
 }: {
   config: AppConfig;
   onUpdate: <K extends keyof AppConfig>(section: K, patch: Partial<AppConfig[K]>) => void;
+  onUpdateFullConfig?: (next: AppConfig) => void;
   onOpenProvider: (providerId: string) => void;
   onOpenGuide: (section: HelpSectionId) => void;
   focusCard?: SettingsCardAnchorId;
@@ -91,6 +94,9 @@ export function AgentsOverview({
           checked={config.agent?.native_prompt_suggestions !== false}
           providerNames={nativeSuggestionProviders.map((p) => p.display_name)}
           onChange={(v) => onUpdate("agent", { native_prompt_suggestions: v })}
+          onEnableGlobal={onUpdateFullConfig
+            ? () => onUpdateFullConfig({ ...config, prompt_suggestions_enabled: true })
+            : undefined}
         />
       )}
 
@@ -248,6 +254,10 @@ export function AgentProviderScreen({
             ...fullConfig,
             agent: { ...fullConfig.agent, native_prompt_suggestions: v },
           })}
+          onEnableGlobal={() => onUpdateFullConfig({
+            ...fullConfig,
+            prompt_suggestions_enabled: true,
+          })}
         />
       )}
       {supportsPresets && (
@@ -309,34 +319,66 @@ function NumberRow({
   );
 }
 
+function formatSuggestionProviderLabel(providerNames: string[]): string {
+  const names = providerNames.map((n) => n.trim()).filter(Boolean);
+  if (names.length === 0) return "your agent";
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+}
+
 function NativePromptSuggestionsCard({
   globalEnabled,
   checked,
   providerNames,
   onChange,
+  onEnableGlobal,
 }: {
   globalEnabled: boolean;
   checked: boolean;
   providerNames: string[];
   onChange: (value: boolean) => void;
+  onEnableGlobal?: () => void;
 }) {
-  const scopeLabel = providerNames.length > 0 ? providerNames.join(", ") : "supporting SDK harnesses";
+  const globalOffId = useId();
+  const providerLabel = formatSuggestionProviderLabel(providerNames);
   return (
     <div data-testid="settings-native-prompt-suggestions">
       <SettingsCard
         icon={<Sparkles size={16} />}
-        title="Next-prompt suggestions"
-        description={`On by default. When enabled, eligible interactive ${scopeLabel} sessions offer one editable Tab suggestion after a completed reply without sending automatically.`}
+        title="Suggest the next message"
+        description={`After some replies, ${providerLabel} drafts your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.`}
+        headerRight={(
+          <LiquidToggle
+            aria-label="Suggest the next message"
+            aria-describedby={!globalEnabled ? globalOffId : undefined}
+            aria-disabled={!globalEnabled || undefined}
+            disabled={!globalEnabled}
+            data-testid="settings-toggle"
+            data-settings-toggle="suggest-the-next-message"
+            checked={checked}
+            onCheckedChange={onChange}
+          />
+        )}
       >
-        <Toggle
-          label="Native next-prompt suggestions"
-          checked={checked}
-          disabled={!globalEnabled}
-          description={globalEnabled
-            ? "Uses the provider SDK's native post-turn suggestion stream on eligible interactive turns only."
-            : "Global prompt suggestions (prompt_suggestions_enabled) are currently disabled."}
-          onChange={onChange}
-        />
+        {!globalEnabled && (
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2 text-xs text-[var(--ct-muted-fg)]"
+            data-testid="settings-native-prompt-suggestions-global-off"
+          >
+            <span id={globalOffId}>Suggestions are off for all agents.</span>
+            {onEnableGlobal && (
+              <button
+                type="button"
+                onClick={onEnableGlobal}
+                className="ct-bar-pill ct-settings-link shrink-0"
+                data-testid="settings-native-prompt-suggestions-turn-on"
+              >
+                Turn on
+              </button>
+            )}
+          </div>
+        )}
       </SettingsCard>
     </div>
   );
