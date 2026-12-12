@@ -25,7 +25,7 @@ mod provider_delivery;
 mod vault_delivery;
 pub use browser_action::{
     redact_view_for_requester, scrub_urls_from_text, validate_official_provider_login_url,
-    SecureInputBrowserAction,
+    SecureInputBrowserAction, SecureInputLoginMethodOption,
 };
 pub use plugin_input::{
     is_plugin_config_disabled, kind_to_plugin_input, resolve_local_plugin_input,
@@ -373,8 +373,12 @@ pub struct SecureInputRequestView {
     pub requester_tab_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requester_peer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_profile: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaiting_owner_start: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
 }
@@ -398,7 +402,9 @@ pub struct SecureInputCreateParams {
     pub ttl_secs: Option<u64>,
     pub plugin_input: Option<SecureInputPluginMeta>,
     pub browser_action: Option<SecureInputBrowserAction>,
+    pub target_profile: Option<String>,
     pub awaiting_owner_start: bool,
+    pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
 }
 
 #[derive(Deserialize)]
@@ -636,7 +642,9 @@ impl SecureInputRegistry {
             browser_action: params.browser_action,
             requester_tab_id: params.requester_tab_id.clone(),
             requester_peer_id: params.requester_peer_id.clone(),
+            target_profile: params.target_profile,
             awaiting_owner_start: params.awaiting_owner_start,
+            owner_start_methods: params.owner_start_methods,
             created_at_ms: now,
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),
         };

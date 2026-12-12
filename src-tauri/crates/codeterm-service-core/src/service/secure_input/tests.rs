@@ -17,7 +17,9 @@ fn create_params(
         ttl_secs: Some(120),
         plugin_input: None,
         browser_action: None,
+        target_profile: None,
         awaiting_owner_start: false,
+        owner_start_methods: None,
     }
 }
 

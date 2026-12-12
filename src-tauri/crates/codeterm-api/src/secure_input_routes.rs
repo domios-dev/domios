@@ -743,7 +743,9 @@ async fn create_request(
                 ttl_secs: body.ttl_secs,
                 plugin_input,
                 browser_action,
+                target_profile: None,
                 awaiting_owner_start: false,
+                owner_start_methods: None,
             },
             secure_input::now_ms(),
         )

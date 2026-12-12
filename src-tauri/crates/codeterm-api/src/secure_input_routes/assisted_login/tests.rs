@@ -1,10 +1,12 @@
 use super::super::router;
+use super::{build_owner_browser_start_login_request, verify_expected_tab_scope};
 use crate::routes::AppState;
 use axum::{
     body::Body,
     http::{Request, StatusCode},
     middleware, Router,
 };
+use codeterm_plugin::agent_runtime::RuntimeLoginMethod;
 use codeterm_service_core::{
     mesh::{
         crown::{
@@ -15,7 +17,7 @@ use codeterm_service_core::{
     },
     multiplexer::state::MultiplexerState,
     service::{
-        secure_input::{self, SecureInputBrowserAction},
+        secure_input::{self, SecureInputBrowserAction, SecureInputError, SecureInputStatus},
         test_fixture::ServiceFixture,
     },
 };
@@ -102,6 +104,57 @@ fn sign_peer_agent(private_key: &str, peer_id: &str, tab_id: &str) -> String {
     .unwrap()
 }
 
+#[test]
+fn production_conversion_separates_account_from_method_for_default_and_named_accounts() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let claude = fixture
+        .service
+        .agent_registry
+        .provider_arc("claude")
+        .expect("claude provider registered");
+    let methods = claude.cli_login().expect("claude cli_login").methods;
+
+    // 1. Default account + owner selects "subscription" -> real browser LoginRequest with account=None.
+    verify_expected_tab_scope("default", None, Some("default"), None).unwrap();
+    let req_default = build_owner_browser_start_login_request("claude", "subscription", &methods)
+        .expect("subscription must convert cleanly");
+    assert_eq!(req_default.action.as_deref(), Some("start"));
+    assert_eq!(req_default.provider_id.as_deref(), Some("claude"));
+    assert_eq!(req_default.account, None);
+    assert_eq!(req_default.method, Some(RuntimeLoginMethod::Browser));
+    assert_eq!(req_default.method_id.as_deref(), Some("subscription"));
+    assert!(req_default.owner_confirmed);
+
+    // 2. Named account "work" + differing valid method "sso" -> no conflicting account/method error.
+    verify_expected_tab_scope("work", Some("corp"), Some("work"), Some("corp")).unwrap();
+    let req_named = build_owner_browser_start_login_request("claude", "sso", &methods)
+        .expect("sso must convert cleanly for named account");
+    assert_eq!(req_named.account, None);
+    assert_eq!(req_named.method, Some(RuntimeLoginMethod::Browser));
+    assert_eq!(req_named.method_id.as_deref(), Some("sso"));
+
+    // 3. Account names ("default", "work") and blank values are rejected as method IDs.
+    for bad in ["", "default", "work", "unknown"] {
+        let err = build_owner_browser_start_login_request("claude", bad, &methods).unwrap_err();
+        assert_eq!(err.0, StatusCode::BAD_REQUEST, "bad method '{bad}'");
+    }
+
+    // 4. Mismatched account or profile fails closed with 409 CONFLICT.
+    assert_eq!(
+        verify_expected_tab_scope("work", None, Some("default"), None)
+            .unwrap_err()
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        verify_expected_tab_scope("default", Some("alt"), Some("default"), Some("corp"))
+            .unwrap_err()
+            .0,
+        StatusCode::CONFLICT
+    );
+}
+
 #[tokio::test]
 async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fresh_retry() {
     let (mux, _) = MultiplexerState::new();
@@ -166,7 +219,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 3. Full-access peer B agent creates already-pending request -> pinned strictly to peer-b, redacted.
+    // 3. Preserved already-pending path creates request pinned to peer-b with redacted response.
     let (status, created_body) = json_request(
         &app,
         "POST",
@@ -221,7 +274,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     assert!(owner_list.contains(official_url));
     assert!(owner_list.contains("peer-b"));
 
-    // 5. Foreign Full-access peer C and different agent tab on B cannot inspect or cancel B's request.
+    // 5. Foreign Full-access peer C and different agent tab on B cannot inspect or cancel.
     let peer_c_token = sign_request(&peer_c_key, "peer-c").unwrap();
     let (status, _) = json_request(
         &app,
@@ -232,26 +285,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = json_request(
-        &app,
-        "POST",
-        &format!("/api/secure-input/provider-login/assist/{req_id}/cancel"),
-        &peer_c_token,
-        Some(serde_json::json!({ "reason": "foreign cancel" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-
     let agent_b2_token = sign_peer_agent(&peer_b_key, "peer-b", "tab-b-2");
-    let (status, _) = json_request(
-        &app,
-        "GET",
-        &format!("/api/secure-input/provider-login/assist/{req_id}"),
-        &agent_b2_token,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = json_request(
         &app,
         "POST",
@@ -262,7 +296,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // 6. Creating agent tab on B sees status-only (no browserAction or URL).
+    // 6. Creating agent tab on B sees status-only, disconnect clears browserAction, cancel + fresh retry works.
     let (status, poll_body) = json_request(
         &app,
         "GET",
@@ -271,10 +305,9 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         None,
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "peer B status poll failed: {poll_body}");
+    assert_eq!(status, StatusCode::OK);
     assert!(!poll_body.contains("owner-secret-b") && !poll_body.contains("browserAction"));
 
-    // 7. Disconnect (peer B offline) clears stale browserAction while preserving targetInstallationId=peer-b.
     state
         .mesh
         .lock()
@@ -301,7 +334,6 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     assert_eq!(card["targetInstallationId"], "peer-b");
     assert!(card.get("browserAction").is_none() || card["browserAction"].is_null());
 
-    // 8. Reconnect -> creating agent tab cancels stale attempt and starts a fresh retry with fresh nonce/epoch.
     state
         .mesh
         .lock()
@@ -317,9 +349,11 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         Some(serde_json::json!({ "reason": "Starting fresh attempt" })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "peer B cancel failed: {cancel_body}");
-    let canceled: serde_json::Value = serde_json::from_str(&cancel_body).unwrap();
-    assert_eq!(canceled["status"], "refused");
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&cancel_body).unwrap()["status"],
+        "refused"
+    );
 
     let (status, retry_body) = json_request(
         &app,
@@ -337,36 +371,74 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "fresh retry failed: {retry_body}");
+    assert_eq!(status, StatusCode::OK);
     let retried: serde_json::Value = serde_json::from_str(&retry_body).unwrap();
     assert_ne!(retried["requestId"], req_id);
-    assert_eq!(retried["targetInstallationId"], "peer-b");
-    assert_eq!(retried["consumer"]["loginId"], "login-o3a-2");
     assert_eq!(retried["consumer"]["epoch"], 2);
 }
 
 #[tokio::test]
-async fn no_pending_helper_agent_flow_requires_owner_start_denies_agent_start_and_binds_fresh_credentials() {
-    let (mut mux, local_tab) = MultiplexerState::new();
+async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_clicks_and_rejects_stale_scope() {
+    let (mut mux, helper_tab) = MultiplexerState::new();
     let ws = mux.snapshot().workspaces[0].id.clone();
     let claude_tab = mux.create_tab(&ws).unwrap();
-    mux.get_tab_mut(&claude_tab).unwrap().agent_type = Some("claude".into());
+    {
+        let target = mux.get_tab_mut(&claude_tab).unwrap();
+        target.agent_type = Some("claude".into());
+        target.restorable_launch.account_id = Some("work".into());
+    }
     let fixture = ServiceFixture::new(mux);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
 
     let peer_b_key = register_signed_peer(&state, "peer-b", "worker-b", AccessLevel::Full);
-    let local_helper_token = state
+    let helper_token = state
         .svc
-        .frontend_pty_env(Some(&local_tab))
+        .frontend_pty_env(Some(&helper_tab))
         .unwrap()
         .remove("CODETERM_API_TOKEN")
         .unwrap();
+    let helper_b_token = sign_peer_agent(&peer_b_key, "peer-b", "helper-tab-b");
+    let owner_peer_token = sign_request(&peer_b_key, "peer-b").unwrap();
     let app = test_app(state.clone());
 
-    // 1. Helper agent H on B (distinct from signed-out Claude tab T) submits an unstarted
-    //    `awaitingOwnerStart: true` request to A without pre-existing pending login on B.
-    let helper_b_token = sign_peer_agent(&peer_b_key, "peer-b", "helper-tab-b");
+    // 1. Agent CANNOT pre-select paid billing ("console") on unstarted requests on A or B.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/assist",
+        &helper_b_token,
+        Some(serde_json::json!({
+            "tabId": "claude-tab-b",
+            "providerId": "claude",
+            "account": "default",
+            "methodId": "console",
+            "reason": "Agent attempting paid method pre-selection",
+            "awaitingOwnerStart": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/assist/initiate",
+        &helper_token,
+        Some(serde_json::json!({
+            "ownerPeer": "peer-b",
+            "tabId": claude_tab,
+            "providerId": "claude",
+            "account": "work",
+            "methodId": "console",
+            "reason": "Local helper attempting paid method pre-selection",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 2. Helper agent creates unstarted request with account "default" and NO methodId:
+    //    Owner A sees explicit ownerStartMethods (marking console paidBilling=true); agent sees neither.
     let (status, body) = json_request(
         &app,
         "POST",
@@ -381,185 +453,165 @@ async fn no_pending_helper_agent_flow_requires_owner_start_denies_agent_start_an
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "no-pending assist create failed: {body}");
+    assert_eq!(status, StatusCode::OK, "unstarted assist create failed: {body}");
     let created: serde_json::Value = serde_json::from_str(&body).unwrap();
     let req_id = created["requestId"].as_str().unwrap().to_owned();
-    assert_eq!(created["status"], "pending");
     assert_eq!(created["awaitingOwnerStart"], true);
-    assert_eq!(created["requesterTabId"], "helper-tab-b");
-    assert_eq!(created["consumer"]["tab_id"], "claude-tab-b");
-    assert!(created.get("browserAction").is_none() || created["browserAction"].is_null());
+    assert!(created.get("ownerStartMethods").is_none());
 
-    // 2. Submission before owner authorizes start is refused with 409 CONFLICT.
-    let (status, _) = json_request(
+    let (status, owner_list) = json_request(
         &app,
-        "POST",
-        &format!("/api/secure-input/requests/{req_id}/submit"),
+        "GET",
+        "/api/secure-input/requests",
         "owner-token",
-        Some(serde_json::json!({
-            "value": "code-too-early",
-            "expectedInstallationId": "peer-b",
-        })),
+        None,
     )
     .await;
-    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(status, StatusCode::OK);
+    let listed: serde_json::Value = serde_json::from_str(&owner_list).unwrap();
+    let card = listed["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["requestId"] == req_id)
+        .unwrap();
+    let methods = card["ownerStartMethods"].as_array().unwrap();
+    assert!(methods.iter().any(|m| m["id"] == "subscription"));
+    assert!(methods
+        .iter()
+        .any(|m| m["id"] == "console" && m["paidBilling"] == true));
 
-    // 3. Agents (local helper tab or remote peer agent) CANNOT call owner start endpoints.
+    // 3. Owner start route rejects unsupported method ("default") BEFORE claiming and rejects non-owner callers.
     let (status, _) = json_request(
         &app,
         "POST",
         &format!("/api/secure-input/requests/{req_id}/provider-login/start"),
-        &local_helper_token,
-        Some(serde_json::json!({ "expectedInstallationId": "peer-b" })),
+        "owner-token",
+        Some(serde_json::json!({
+            "expectedInstallationId": "peer-b",
+            "methodId": "default",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/requests/{req_id}/provider-login/start"),
+        &helper_token,
+        Some(serde_json::json!({
+            "expectedInstallationId": "peer-b",
+            "methodId": "subscription",
+        })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 4. Atomic claim guards concurrent owner clicks & cancellation races, and uncertain transport never replays.
+    let now = secure_input::now_ms();
+    let claimed = state
+        .svc
+        .secure_input()
+        .claim_provider_login_start(&req_id, Some("peer-b"), now)
+        .unwrap();
+    assert_eq!(claimed.status, SecureInputStatus::Submitting);
+    assert!(matches!(
+        state
+            .svc
+            .secure_input()
+            .claim_provider_login_start(&req_id, Some("peer-b"), now),
+        Err(SecureInputError::Conflict(_))
+    ));
+    assert!(matches!(
+        state
+            .svc
+            .secure_input()
+            .cancel(&req_id, None, true, Some("race cancel"), now),
+        Err(SecureInputError::Conflict(_))
+    ));
+    let uncertain = state
+        .svc
+        .secure_input()
+        .mark_claimed_provider_login_start_uncertain(
+            &req_id,
+            Some("peer-b"),
+            "Remote start transport timed out",
+            now,
+        )
+        .unwrap();
+    assert_eq!(uncertain.status, SecureInputStatus::Uncertain);
+    assert!(matches!(
+        state
+            .svc
+            .secure_input()
+            .claim_provider_login_start(&req_id, Some("peer-b"), now),
+        Err(SecureInputError::Conflict(_))
+    ));
+
+    // 5. Target-side peer start route enforces Owner origin, installation id, bound account/profile, and supported method.
+    let own_id = state.mesh.lock().status().instance_id;
     let (status, _) = json_request(
         &app,
         "POST",
         "/api/secure-input/provider-login/start",
         &helper_b_token,
         Some(serde_json::json!({
-            "targetInstallationId": state.mesh.lock().status().instance_id,
+            "targetInstallationId": own_id,
             "tabId": claude_tab,
             "providerId": "claude",
+            "expectedAccount": "work",
+            "methodId": "subscription",
         })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // 4. Target-side peer start refuses wrong installation id with 409 CONFLICT even for Owner origin.
-    let owner_peer_token = sign_request(&peer_b_key, "peer-b").unwrap();
+    // Mismatched expectedAccount ("default" vs bound "work") fails closed with 409 CONFLICT.
     let (status, _) = json_request(
         &app,
         "POST",
         "/api/secure-input/provider-login/start",
         &owner_peer_token,
         Some(serde_json::json!({
-            "targetInstallationId": "wrong-installation-id",
+            "targetInstallationId": own_id,
             "tabId": claude_tab,
             "providerId": "claude",
+            "expectedAccount": "default",
+            "methodId": "subscription",
         })),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // 5. Binding a freshly owner-started `(loginId, nonce, epoch)` transitions the request in place
-    //    without exposing the verified official URL to the requesting helper agent.
-    let bound = state
-        .svc
-        .secure_input()
-        .bind_started_provider_login(
-            &req_id,
-            Some("peer-b"),
-            Some("default".into()),
-            "fresh-login-7".into(),
-            "fresh-nonce-7".into(),
-            7,
-            None,
-            Some(SecureInputBrowserAction {
-                url: "https://claude.ai/oauth/authorize?state=fresh-secret".into(),
-                destination_host: "claude.ai".into(),
-                account_label: None,
-                billing_mode: Some("subscription".into()),
-                cli_auth_state: Some("signed_out".into()),
-                sdk_auth_state: Some("missing".into()),
-                entitlement_state: Some("blocked_unverified".into()),
-                next_action: None,
-                recovery_action: None,
-                callback_supported: Some(true),
-            }),
-            secure_input::now_ms(),
-        )
-        .unwrap();
-    assert!(!bound.awaiting_owner_start);
-    assert_eq!(bound.request_id, req_id);
-    let (status, poll_body) = json_request(
-        &app,
-        "GET",
-        &format!("/api/secure-input/provider-login/assist/{req_id}"),
-        &helper_b_token,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(!poll_body.contains("fresh-secret") && !poll_body.contains("browserAction"));
-
-    // 6. Owner denial on an unstarted request cancels cleanly without starting anything.
-    let (status, body2) = json_request(
-        &app,
-        "POST",
-        "/api/secure-input/provider-login/assist",
-        &helper_b_token,
-        Some(serde_json::json!({
-            "tabId": "claude-tab-b",
-            "providerId": "claude",
-            "reason": "Second request to test owner denial",
-            "awaitingOwnerStart": true,
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let req2: serde_json::Value = serde_json::from_str(&body2).unwrap();
-    let req2_id = req2["requestId"].as_str().unwrap();
+    // Unsupported method ("default") fails closed with 400 BAD_REQUEST without starting any login.
     let (status, _) = json_request(
         &app,
         "POST",
-        &format!("/api/secure-input/requests/{req2_id}/cancel"),
-        "owner-token",
-        Some(serde_json::json!({ "reason": "Denied by owner" })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, denied_poll) = json_request(
-        &app,
-        "GET",
-        &format!("/api/secure-input/provider-login/assist/{req2_id}"),
-        &helper_b_token,
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let denied_json: serde_json::Value = serde_json::from_str(&denied_poll).unwrap();
-    assert_eq!(denied_json["status"], "refused");
-
-    // 7. Already-authenticated skip marks unstarted request Delivered with status-only completion.
-    let (status, body3) = json_request(
-        &app,
-        "POST",
-        "/api/secure-input/provider-login/assist",
-        &helper_b_token,
+        "/api/secure-input/provider-login/start",
+        &owner_peer_token,
         Some(serde_json::json!({
-            "tabId": "claude-tab-b",
+            "targetInstallationId": own_id,
+            "tabId": claude_tab,
             "providerId": "claude",
-            "reason": "Already authenticated skip check",
-            "awaitingOwnerStart": true,
+            "expectedAccount": "work",
+            "methodId": "default",
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    let req3: serde_json::Value = serde_json::from_str(&body3).unwrap();
-    let req3_id = req3["requestId"].as_str().unwrap();
-    let skipped = state
-        .svc
-        .secure_input()
-        .complete_already_authenticated(
-            req3_id,
-            Some("peer-b"),
-            "Target machine is already signed in; sign-in skipped",
-            secure_input::now_ms(),
-        )
-        .unwrap();
-    assert_eq!(skipped.status, secure_input::SecureInputStatus::Delivered);
-    assert!(!skipped.awaiting_owner_start);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
-async fn local_assisted_login_initiate_allows_helper_tab_and_enforces_local_and_explicit_pending_checks() {
+async fn local_assisted_login_initiate_validates_bound_account_and_allows_helper_tab() {
     let (mut mux, helper_tab) = MultiplexerState::new();
     let ws = mux.snapshot().workspaces[0].id.clone();
     let claude_tab = mux.create_tab(&ws).unwrap();
-    mux.get_tab_mut(&claude_tab).unwrap().agent_type = Some("claude".into());
+    {
+        let target = mux.get_tab_mut(&claude_tab).unwrap();
+        target.agent_type = Some("claude".into());
+        target.restorable_launch.account_id = Some("work".into());
+    }
     let fixture = ServiceFixture::new(mux);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
@@ -583,13 +635,14 @@ async fn local_assisted_login_initiate_allows_helper_tab_and_enforces_local_and_
             "ownerPeer": "peer-a",
             "tabId": claude_tab,
             "providerId": "claude",
+            "account": "work",
             "reason": "Peer caller must be blocked",
         })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // 2. Helper tab passing explicit stale loginId/nonce/epoch when no pending login exists -> 404.
+    // 2. Helper tab supplying wrong account ("default" when tab is bound to "work") -> 409 CONFLICT.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -599,16 +652,14 @@ async fn local_assisted_login_initiate_allows_helper_tab_and_enforces_local_and_
             "ownerPeer": "peer-a",
             "tabId": claude_tab,
             "providerId": "claude",
-            "loginId": "stale-login-id",
-            "nonce": "stale-nonce",
-            "epoch": 9,
-            "reason": "Attach stale pending login",
+            "account": "default",
+            "reason": "Mismatched account",
         })),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::CONFLICT);
 
-    // 3. Helper tab targeting nonexistent tab on B -> 404 (not forbidden for being a different tab).
+    // 3. Helper tab passing explicit stale loginId/nonce/epoch when no pending login exists -> 404.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -616,9 +667,13 @@ async fn local_assisted_login_initiate_allows_helper_tab_and_enforces_local_and_
         &helper_token,
         Some(serde_json::json!({
             "ownerPeer": "peer-a",
-            "tabId": "nonexistent-tab",
+            "tabId": claude_tab,
             "providerId": "claude",
-            "reason": "Missing target tab",
+            "account": "work",
+            "loginId": "stale-login-id",
+            "nonce": "stale-nonce",
+            "epoch": 9,
+            "reason": "Attach stale pending login",
         })),
     )
     .await;

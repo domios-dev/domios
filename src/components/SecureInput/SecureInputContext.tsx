@@ -40,6 +40,7 @@ export interface SecureInputContextValue {
   authorizeProviderLoginStart?: (
     requestId: string,
     expectedInstallationId: string,
+    methodId: string,
   ) => Promise<SecureInputRequestView | null>;
   dismiss: (requestId: string) => void;
   setTabDocked: (tabId: string, docked: boolean) => void;
@@ -165,12 +166,12 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const authorizeProviderLoginStart = useCallback(
-    async (requestId: string, expectedInstallationId: string) => {
+    async (requestId: string, expectedInstallationId: string, methodId: string) => {
       const updated =
         await selectedDaemonTransport.localJson<SecureInputRequestView>(
           "POST",
           `/api/secure-input/requests/${encodeURIComponent(requestId)}/provider-login/start`,
-          { expectedInstallationId },
+          { expectedInstallationId, methodId },
         );
       setRequests((prev) =>
         prev.map((item) => (item.requestId === requestId ? updated : item)),

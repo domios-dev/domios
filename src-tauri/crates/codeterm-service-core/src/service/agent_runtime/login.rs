@@ -240,12 +240,21 @@ pub fn pending_cli_browser_action(
     cli::pending_browser_action(svc, tab_id, provider_id, account, login_id, nonce, epoch)
 }
 
+pub fn tab_login_scope(
+    svc: &ServiceContext,
+    tab_id: &str,
+) -> Result<(String, Option<String>), String> {
+    cli::tab_scope(svc, tab_id)
+}
+
 pub async fn probe_cli_authenticated(
     svc: &ServiceContext,
     tab_id: &str,
     provider_id: Option<&str>,
+    expected_account: Option<&str>,
+    expected_profile: Option<&str>,
 ) -> Result<bool, String> {
-    cli::probe_authenticated(svc, tab_id, provider_id).await
+    cli::probe_authenticated(svc, tab_id, provider_id, expected_account, expected_profile).await
 }
 
 #[allow(clippy::too_many_arguments)]

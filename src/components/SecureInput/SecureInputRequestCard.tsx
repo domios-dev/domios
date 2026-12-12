@@ -36,6 +36,12 @@ export interface SecureInputPluginMeta {
   vaultName?: string | null;
 }
 
+export interface SecureInputLoginMethodOption {
+  id: string;
+  label: string;
+  paidBilling?: boolean;
+}
+
 export interface SecureInputBrowserAction {
   url: string;
   destinationHost: string;
@@ -94,7 +100,9 @@ export interface SecureInputRequestView {
   browserAction?: SecureInputBrowserAction | null;
   requesterTabId?: string | null;
   requesterPeerId?: string | null;
+  targetProfile?: string | null;
   awaitingOwnerStart?: boolean;
+  ownerStartMethods?: readonly SecureInputLoginMethodOption[] | null;
   createdAtMs: number;
   expiresAtMs: number;
 }
@@ -111,6 +119,7 @@ interface Props {
   onAuthorizeProviderLoginStart?: (
     requestId: string,
     expectedInstallationId: string,
+    methodId: string,
   ) => Promise<SecureInputRequestView | null>;
   onDismiss?: (requestId: string) => void;
   /** Called when the card settles while focus was inside it, so the composer takes focus back. */
@@ -168,6 +177,11 @@ export function SecureInputRequestCard({
   const [submitting, setSubmitting] = useState(false);
   const [refreshingAction, setRefreshingAction] = useState(false);
   const [startingLogin, setStartingLogin] = useState(false);
+  const [selectedStartMethodId, setSelectedStartMethodId] = useState<string>(() => {
+    const methods = request.ownerStartMethods ?? [];
+    const nonPaid = methods.find((m) => !m.paidBilling);
+    return nonPaid?.id ?? methods[0]?.id ?? "";
+  });
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -262,14 +276,24 @@ export function SecureInputRequestCard({
     }
   };
 
+  useEffect(() => {
+    const methods = settled.ownerStartMethods ?? [];
+    if (methods.length === 0) return;
+    if (!methods.some((m) => m.id === selectedStartMethodId)) {
+      const nonPaid = methods.find((m) => !m.paidBilling);
+      setSelectedStartMethodId(nonPaid?.id ?? methods[0].id);
+    }
+  }, [settled.ownerStartMethods, selectedStartMethodId]);
+
   const handleAuthorizeProviderLoginStart = async () => {
-    if (!onAuthorizeProviderLoginStart || locked || startingLogin) return;
+    if (!onAuthorizeProviderLoginStart || locked || startingLogin || !selectedStartMethodId) return;
     setStartingLogin(true);
     setLocalError(null);
     try {
       const updated = await onAuthorizeProviderLoginStart(
         settled.requestId,
         settled.targetInstallationId,
+        selectedStartMethodId,
       );
       if (updated) {
         setSettled(updated);
@@ -408,9 +432,34 @@ export function SecureInputRequestCard({
         {awaitingOwnerStart && (
           <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
             <p className="m-0 text-xs" style={{ color: "var(--ct-fg)" }}>
-              Nothing has started on {settled.targetMachineName} yet. Authorize to begin a scoped
-              sign-in for {settled.targetMachineName}, or refuse to leave its login state unchanged.
+              Nothing has started on {settled.targetMachineName} yet. Choose a sign-in method to
+              start on {settled.targetMachineName}, or refuse to leave its login state unchanged.
             </p>
+            {(settled.ownerStartMethods?.length ?? 0) > 0 && (
+              <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
+                <legend className="sr-only">Sign-in method for {settled.targetMachineName}</legend>
+                {settled.ownerStartMethods!.map((method) => (
+                  <label
+                    key={method.id}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ct-border)] px-2 py-0.5 text-[11px]"
+                    style={{ color: method.paidBilling ? "var(--ct-warn)" : "var(--ct-fg)" }}
+                  >
+                    <input
+                      type="radio"
+                      name={`secure-input-method-${settled.requestId}`}
+                      value={method.id}
+                      checked={selectedStartMethodId === method.id}
+                      disabled={locked || startingLogin}
+                      onChange={() => setSelectedStartMethodId(method.id)}
+                    />
+                    <span>
+                      {method.label}
+                      {method.paidBilling ? " (API billing)" : ""}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <div className="flex items-center justify-end gap-1.5">
               <BlockButton
                 type="button"
@@ -424,7 +473,7 @@ export function SecureInputRequestCard({
                 <BlockButton
                   primary
                   type="button"
-                  disabled={locked || startingLogin}
+                  disabled={locked || startingLogin || !selectedStartMethodId}
                   onClick={() => {
                     void handleAuthorizeProviderLoginStart();
                   }}

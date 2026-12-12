@@ -25,9 +25,9 @@ mod authority;
 mod process;
 pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
 use authority::{
-    classify_auth_authority, classify_billing_mode, clear_billing_async, confirm_billing_async,
-    extract_browser_action, probe_auth_observation, project_job_state,
-    validate_confirm_billing_choice, CliAuthObservation,
+    base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
+    clear_billing_async, confirm_billing_async, extract_browser_action, probe_auth_observation,
+    project_job_state, validate_confirm_billing_choice, CliAuthObservation,
 };
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -253,29 +253,40 @@ pub(super) fn supported(svc: &ServiceContext, tab: &str, provider: Option<&str>)
     provider_for(svc, tab, provider).is_ok_and(|provider| provider.cli_login().is_some())
 }
 
+pub(super) fn tab_scope(svc: &ServiceContext, tab: &str) -> Result<(String, Option<String>), String> {
+    let (account, _, _) = tab_identity(svc, tab)?;
+    Ok((account, tab_profile(svc, tab)))
+}
+
 pub(super) async fn probe_authenticated(
     svc: &ServiceContext,
     tab: &str,
     provider: Option<&str>,
+    expected_account: Option<&str>,
+    expected_profile: Option<&str>,
 ) -> Result<bool, String> {
-    let provider = provider_for(svc, tab, provider)?;
-    let obs = probe_auth_observation(provider).await?;
-    Ok(obs.logged_in)
-}
-
-fn state(
-    provider: &dyn AgentProvider,
-    cap: &CliLoginCapability,
-    signed_in: bool,
-    epoch: u64,
-) -> Value {
-    json!({
-        "state": if signed_in { "loaded" } else { "loginPending" }, "epoch": epoch,
-        "auth": if signed_in { "signedIn" } else { "signedOut" },
-        "loginCodeInput": cap.code_input,
-        "loginMethods": ["browser"], "loginProviderName": provider.display_name(),
-        "loginChoices": cap.methods.iter().map(|method| json!({"id":method.id,"label":method.label})).collect::<Vec<_>>()
+    let (actual_account, actual_profile) = tab_scope(svc, tab)?;
+    if expected_account.is_some_and(|exp| exp != actual_account) {
+        return Err("Target tab account binding does not match requested account".into());
+    }
+    if expected_profile.is_some_and(|exp| actual_profile.as_deref() != Some(exp)) {
+        return Err("Target tab profile binding does not match requested profile".into());
+    }
+    let provider_arc = provider_for(svc, tab, provider)?;
+    let owner = svc.clone();
+    let target = tab.to_owned();
+    let requested = provider.map(str::to_owned);
+    let inv = codeterm_plugin::js_runtime::spawn_blocking(move || {
+        invocation(&owner, &target, requested.as_deref())
     })
+    .await
+    .map_err(|err| err.to_string())??;
+    let obs =
+        codeterm_plugin::provider_account::scope(inv, probe_auth_observation(provider_arc)).await?;
+    if tab_scope(svc, tab)? != (actual_account, actual_profile) {
+        return Err("Sign-in tab binding changed during authentication probe".into());
+    }
+    Ok(obs.logged_in)
 }
 
 #[allow(clippy::too_many_arguments)]

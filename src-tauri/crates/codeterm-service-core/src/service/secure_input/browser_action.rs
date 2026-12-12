@@ -7,6 +7,15 @@ const MAX_OFFICIAL_URL_LEN: usize = 4096;
 /// Owner-only browser sign-in action metadata. Never returned to agent tabs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SecureInputLoginMethodOption {
+    pub id: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paid_billing: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SecureInputBrowserAction {
     pub url: String,
     pub destination_host: String,
@@ -92,6 +101,7 @@ pub fn scrub_urls_from_text(text: &str) -> String {
 pub fn redact_view_for_requester(view: &SecureInputRequestView) -> SecureInputRequestView {
     let mut redacted = view.clone();
     redacted.browser_action = None;
+    redacted.owner_start_methods = None;
     redacted.reason_detail = redacted
         .reason_detail
         .as_deref()

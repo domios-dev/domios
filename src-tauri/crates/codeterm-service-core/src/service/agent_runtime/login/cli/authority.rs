@@ -23,7 +23,8 @@ pub(super) fn extract_login_binding(
     let login_id = login.get("loginId").and_then(Value::as_str)?.to_owned();
     let nonce = nonce.filter(|s| !s.is_empty())?.to_owned();
     let method_id = login
-        .get("methodId")
+        .get("choice")
+        .or_else(|| login.get("methodId"))
         .or_else(|| login.get("method"))
         .and_then(Value::as_str)
         .map(str::to_owned);
@@ -316,4 +317,25 @@ pub(super) async fn probe_auth_observation(
     .await
     .map_err(|error| error.to_string())?
     .map_err(str::to_string)
+}
+
+pub(super) fn base_cli_login_state(
+    provider: &dyn codeterm_plugin::provider::AgentProvider,
+    cap: &codeterm_plugin::provider::CliLoginCapability,
+    signed_in: bool,
+    epoch: u64,
+) -> Value {
+    json!({
+        "state": if signed_in { "loaded" } else { "loginPending" },
+        "epoch": epoch,
+        "auth": if signed_in { "signedIn" } else { "signedOut" },
+        "loginCodeInput": cap.code_input,
+        "loginMethods": ["browser"],
+        "loginProviderName": provider.display_name(),
+        "loginChoices": cap
+            .methods
+            .iter()
+            .map(|method| json!({"id": method.id, "label": method.label}))
+            .collect::<Vec<_>>()
+    })
 }

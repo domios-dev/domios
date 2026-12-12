@@ -557,6 +557,11 @@ describe("SecureInputRequestCard", () => {
       requesterPeerId: "inst-peer-b",
       requesterTabId: "helper-tab-b",
       awaitingOwnerStart: true,
+      ownerStartMethods: [
+        { id: "subscription", label: "Subscription", paidBilling: false },
+        { id: "console", label: "Console", paidBilling: true },
+        { id: "sso", label: "SSO", paidBilling: false },
+      ],
       consumer: {
         type: "provider_login",
         tab_id: "claude-tab-b",
@@ -571,6 +576,7 @@ describe("SecureInputRequestCard", () => {
     const startedReq: SecureInputRequestView = {
       ...baseReq,
       awaitingOwnerStart: false,
+      ownerStartMethods: null,
       consumer: {
         type: "provider_login",
         tab_id: "claude-tab-b",
@@ -579,6 +585,7 @@ describe("SecureInputRequestCard", () => {
         login_id: "fresh-login-1",
         nonce: "fresh-nonce-1",
         epoch: 1,
+        method_id: "subscription",
       },
       browserAction: {
         url: "https://claude.ai/oauth/authorize?state=owner-started",
@@ -602,11 +609,12 @@ describe("SecureInputRequestCard", () => {
           />,
         );
       });
-      // Must NOT auto-start or show a premature code input or open link.
+      // Must NOT auto-start or show a premature code input or open link; marks paid billing clearly.
       expect(onAuthorizeStart).not.toHaveBeenCalled();
       expect(host.querySelector('input[type="password"]')).toBeNull();
       expect(host.textContent).not.toContain("Open sign-in page");
       expect(host.textContent).toContain("Nothing has started on peer-b yet");
+      expect(host.textContent).toContain("Console (API billing)");
 
       const startBtn = Array.from(host.querySelectorAll("button")).find((b) =>
         b.textContent?.includes("Authorize & start sign-in"),
@@ -614,7 +622,11 @@ describe("SecureInputRequestCard", () => {
       await act(async () => {
         startBtn.click();
       });
-      expect(onAuthorizeStart).toHaveBeenCalledWith("sir_o3a_unstarted_1", "inst-peer-b");
+      expect(onAuthorizeStart).toHaveBeenCalledWith(
+        "sir_o3a_unstarted_1",
+        "inst-peer-b",
+        "subscription",
+      );
       expect(host.textContent).toContain("Open sign-in page");
       expect(host.querySelector('input[type="password"]')).not.toBeNull();
     } finally {
