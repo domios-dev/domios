@@ -463,11 +463,11 @@ fn sdk_runtime_manifest_validates_pinned_contract_and_confines_bundle_script() {
     let mut raw = manifest();
     raw["capabilities"]["agentRuntime"]["sdkRuntime"] = json!({
         "bundleScript": "sdk-host/index.mjs",
-        "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+        "sdkPackage": "@fixture/runtime-sdk",
         "sdkVersion": "0.3.321",
         "minHostRuntimeVersion": "18.14.0",
-        "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
-        "requiredCliBinary": "claude"
+        "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
+        "requiredCliBinary": "runtime-engine"
     });
     let parsed = PluginManifest::from_json_str(&raw.to_string()).unwrap();
     assert_eq!(parsed.validate_agent_runtime(), Ok(()));
@@ -490,28 +490,28 @@ fn sdk_runtime_manifest_validates_pinned_contract_and_confines_bundle_script() {
     for invalid in [
         json!({
             "bundleScript": "../escape.mjs",
-            "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+            "sdkPackage": "@fixture/runtime-sdk",
             "sdkVersion": "0.3.321",
             "minHostRuntimeVersion": "18.14.0",
-            "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE"
+            "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE"
         }),
         json!({
             "bundleScript": "sdk-host/index.mjs",
-            "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+            "sdkPackage": "@fixture/runtime-sdk",
             "sdkVersion": "not-semver",
             "minHostRuntimeVersion": "18.14.0",
-            "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE"
+            "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE"
         }),
         json!({
             "bundleScript": "sdk-host/index.mjs",
-            "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+            "sdkPackage": "@fixture/runtime-sdk",
             "sdkVersion": "0.3.321",
             "minHostRuntimeVersion": "18.14.0",
             "executableEnv": "ANTHROPIC_API_KEY"
         }),
         json!({
             "bundleScript": "sdk-host/index.mjs",
-            "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+            "sdkPackage": "@fixture/runtime-sdk",
             "sdkVersion": "0.3.321",
             "minHostRuntimeVersion": "18.14.0",
             "executableEnv": "CODETERM_EXECUTABLE"

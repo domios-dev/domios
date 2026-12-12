@@ -4,7 +4,7 @@ use std::sync::Arc;
 use codeterm_plugin::provider::AgentProvider;
 use codeterm_types::config::provider_accounts::IMPLICIT_ACCOUNT;
 
-use crate::mem::rerank::ClaudeSdkRerankTarget;
+use crate::mem::rerank::SdkRerankTarget;
 use crate::service::ServiceContext;
 
 const RERANK_SCRIPT_REL: &str = "sdk-host/rerank.mjs";
@@ -16,7 +16,7 @@ pub(super) enum SdkRerankResolution {
     /// absent or mismatched — preserve local order without spawning or retrying.
     Unavailable,
     /// Exact confirmed account, billing method, runtime binary, and credential overlay resolved.
-    Ready(ClaudeSdkRerankTarget),
+    Ready(SdkRerankTarget),
 }
 
 fn find_sdk_provider(svc: &ServiceContext, configured: &str) -> Option<Arc<dyn AgentProvider>> {
@@ -63,6 +63,95 @@ fn get_scoped_env<'a>(map: &'a BTreeMap<String, Option<String>>, key: &str) -> O
         .find(|(existing, _)| env_key_matches(existing, key))
         .and_then(|(_, val)| val.as_deref())
         .filter(|val| !val.trim().is_empty())
+}
+
+fn declared_secret_keys<'a>(
+    runtime: &'a codeterm_plugin::agent_runtime::AgentRuntimeCapability,
+    account_cap: Option<&'a codeterm_plugin::provider_account::storage::AccountCapability>,
+) -> Vec<&'a str> {
+    let mut keys: Vec<&str> = Vec::new();
+    if let Some(cap) = account_cap {
+        keys.extend(cap.secret_environment.iter().map(String::as_str));
+    }
+    for profile in runtime
+        .launch_profiles
+        .iter()
+        .flat_map(|profiles| profiles.values())
+    {
+        keys.extend(
+            profile
+                .auth_env
+                .keys()
+                .chain(profile.secret_env.keys())
+                .map(String::as_str),
+        );
+    }
+    keys
+}
+
+pub(super) fn compose_scoped_env(
+    runtime: &codeterm_plugin::agent_runtime::AgentRuntimeCapability,
+    account_cap: Option<&codeterm_plugin::provider_account::storage::AccountCapability>,
+    billing_method: &str,
+    default_overlay: Option<&BTreeMap<String, Option<String>>>,
+    invocation: Option<&codeterm_plugin::provider_account::InvocationContext>,
+    verified_secrets: Option<&BTreeMap<String, String>>,
+) -> BTreeMap<String, Option<String>> {
+    // Clear every declared store, exclusion, home, and secret env var before applying verified scope.
+    let mut scoped_env: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let secret_keys = declared_secret_keys(runtime, account_cap);
+    for entry in &runtime.store_environment {
+        set_scoped_env(&mut scoped_env, &entry.variable, None);
+    }
+    for key in &runtime.inherited_environment_exclusions {
+        set_scoped_env(&mut scoped_env, key, None);
+    }
+    if let Some(cap) = account_cap {
+        set_scoped_env(&mut scoped_env, &cap.home_environment, None);
+        for key in &cap.excluded_environment {
+            set_scoped_env(&mut scoped_env, key, None);
+        }
+    }
+    for key in &secret_keys {
+        set_scoped_env(&mut scoped_env, key, None);
+    }
+    if let Some(overlay) = default_overlay {
+        for (key, value) in overlay.iter() {
+            let owned_by_invocation = invocation.is_some_and(|inv| {
+                inv.environment_entries()
+                    .any(|(inv_key, _)| env_key_matches(inv_key, key))
+            });
+            let is_secret = secret_keys
+                .iter()
+                .any(|secret| env_key_matches(secret, key));
+            if !owned_by_invocation && !is_secret {
+                set_scoped_env(&mut scoped_env, key, value.clone());
+            }
+        }
+    }
+    if let Some(inv) = invocation {
+        for (key, value) in inv.environment_entries() {
+            set_scoped_env(&mut scoped_env, key, value.map(str::to_owned));
+        }
+    }
+    // Re-strip all declared secrets before injecting only verified billing-compatible credentials.
+    for key in &secret_keys {
+        set_scoped_env(&mut scoped_env, key, None);
+    }
+    if billing_method == "api" {
+        if let Some(secrets) = verified_secrets {
+            for (key, value) in secrets {
+                let declared = secret_keys
+                    .iter()
+                    .any(|secret| env_key_matches(secret, key));
+                let is_oauth = key.to_ascii_uppercase().contains("OAUTH");
+                if declared && !is_oauth && !value.trim().is_empty() {
+                    set_scoped_env(&mut scoped_env, key, Some(value.clone()));
+                }
+            }
+        }
+    }
+    scoped_env
 }
 
 pub(super) fn resolve_sdk_rerank(
@@ -133,39 +222,20 @@ pub(super) fn resolve_sdk_rerank(
         return SdkRerankResolution::Unavailable;
     }
 
-    // Build exact capability-driven store + credential overlay, clearing declared vars first.
-    let mut scoped_env: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for entry in &runtime.store_environment {
-        set_scoped_env(&mut scoped_env, &entry.variable, None);
-    }
-    for key in &runtime.inherited_environment_exclusions {
-        set_scoped_env(&mut scoped_env, key, None);
-    }
     let account_cap = provider.account_capability();
-    if let Some(cap) = account_cap.as_ref() {
-        set_scoped_env(&mut scoped_env, &cap.home_environment, None);
-    }
-    if let Some(overlay) =
+    let default_overlay =
         crate::service::agent_runtime::session_store::default_overlay_for_provider(
             svc,
             provider.id(),
-        )
-    {
-        for (key, value) in overlay.iter() {
-            let owned_by_invocation = invocation.as_ref().is_some_and(|inv| {
-                inv.environment_entries()
-                    .any(|(inv_key, _)| env_key_matches(inv_key, key))
-            });
-            if !owned_by_invocation {
-                set_scoped_env(&mut scoped_env, key, value.clone());
-            }
-        }
-    }
-    if let Some(inv) = invocation.as_ref() {
-        for (key, value) in inv.environment_entries() {
-            set_scoped_env(&mut scoped_env, key, value.map(str::to_owned));
-        }
-    }
+        );
+    let scoped_env = compose_scoped_env(
+        &runtime,
+        account_cap.as_ref(),
+        &billing_method,
+        default_overlay.as_deref(),
+        invocation.as_deref(),
+        None,
+    );
     if account_id != IMPLICIT_ACCOUNT {
         let Some(cap) = account_cap.as_ref() else {
             return SdkRerankResolution::Unavailable;
@@ -227,16 +297,19 @@ pub(super) fn resolve_sdk_rerank(
     if !rerank_script.starts_with(&canonical_root) || !rerank_script.is_file() {
         return SdkRerankResolution::Unavailable;
     }
-    if let Err(err) =
-        crate::service::agent_runtime::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+    let vendor =
+        match crate::service::agent_runtime::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+            provider.as_ref(),
             &rerank_script,
             &bundle_dir,
             &sdk,
-        )
-    {
-        log::warn!("[mem.rerank] {err} — preserving local order");
-        return SdkRerankResolution::Unavailable;
-    }
+        ) {
+            Ok(vendor) => vendor,
+            Err(err) => {
+                log::warn!("[mem.rerank] {err} — preserving local order");
+                return SdkRerankResolution::Unavailable;
+            }
+        };
 
     let node_probe = provider.probe_cli_binary(&runtime.command.binary);
     let node_binary = match node_probe.resolution {
@@ -261,15 +334,17 @@ pub(super) fn resolve_sdk_rerank(
         log::warn!("[mem.rerank] {err} — preserving local order");
         return SdkRerankResolution::Unavailable;
     }
-    if let Err(err) =
-        crate::service::agent_runtime::sdk_runtime_preflight::probe_host_runtime_version(
+    let host_runtime_version =
+        match crate::service::agent_runtime::sdk_runtime_preflight::probe_host_runtime_version(
             &node_binary,
             &sdk.min_host_runtime_version,
-        )
-    {
-        log::warn!("[mem.rerank] {err} — preserving local order");
-        return SdkRerankResolution::Unavailable;
-    }
+        ) {
+            Ok(version) => version,
+            Err(err) => {
+                log::warn!("[mem.rerank] {err} — preserving local order");
+                return SdkRerankResolution::Unavailable;
+            }
+        };
 
     let Some(cli_name) = sdk
         .required_cli_binary
@@ -279,7 +354,7 @@ pub(super) fn resolve_sdk_rerank(
         return SdkRerankResolution::Unavailable;
     };
     let cli_probe = provider.probe_cli_binary(cli_name);
-    let claude_executable = match cli_probe.resolution {
+    let executable_path = match cli_probe.resolution {
         codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
         _ => {
             log::warn!(
@@ -290,7 +365,7 @@ pub(super) fn resolve_sdk_rerank(
         }
     };
     if let Err(err) = crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
-        &claude_executable,
+        &executable_path,
         provider.display_name(),
     ) {
         log::warn!("[mem.rerank] {err} — preserving local order");
@@ -300,17 +375,19 @@ pub(super) fn resolve_sdk_rerank(
     let rerank_script = std::path::PathBuf::from(codeterm_paths::strip_verbatim_prefix(
         &rerank_script.to_string_lossy(),
     ));
-    let claude_executable = std::path::PathBuf::from(codeterm_paths::strip_verbatim_prefix(
-        &claude_executable.to_string_lossy(),
+    let executable_path = std::path::PathBuf::from(codeterm_paths::strip_verbatim_prefix(
+        &executable_path.to_string_lossy(),
     ));
 
-    SdkRerankResolution::Ready(ClaudeSdkRerankTarget {
+    SdkRerankResolution::Ready(SdkRerankTarget {
         node_binary,
         rerank_script,
-        claude_executable,
-        executable_env: Some(sdk.executable_env),
+        executable_path,
+        executable_env: sdk.executable_env,
         sdk_package: sdk.sdk_package,
         sdk_version: sdk.sdk_version,
+        host_runtime_version: Some(host_runtime_version),
+        vendor_sha256: Some(vendor.sha256),
         scoped_env,
         account_id: Some(account_id),
         installation_id,

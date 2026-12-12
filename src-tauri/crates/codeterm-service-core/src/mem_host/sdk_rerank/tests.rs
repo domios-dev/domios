@@ -9,6 +9,84 @@ use crate::{
         test_fixture::ServiceFixture,
     },
 };
+use codeterm_plugin::{
+    js_runtime::{JsProvider, PluginManifest, PluginVm},
+    provider::ProviderTrust,
+};
+
+fn sdk_fixture_manifest(id: &str, bundle_dir: Option<&std::path::Path>) -> PluginManifest {
+    let manifest_json = serde_json::json!({
+        "id": id,
+        "version": "1.15.0",
+        "displayName": "SDK Rerank Fixture",
+        "binaryName": "fixture-cli",
+        "cliBinary": "fixture-cli",
+        "accounts": {
+            "homeEnvironment": "FIXTURE_CONFIG_DIR",
+            "defaultHome": "~/.fixture",
+            "secretEnvironment": [
+                "ANTHROPIC_API_KEY",
+                "FIXTURE_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "FIXTURE_OAUTH_TOKEN"
+            ],
+            "excludedEnvironment": [
+                "FIXTURE_SECURESTORAGE_DIR",
+                "FIXTURE_EXCLUDED_DIR"
+            ],
+            "isolatedPaths": [".credentials.json"],
+            "sharedPaths": [],
+            "continuation": "unverified"
+        },
+        "capabilities": {
+            "agentProvider": true,
+            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
+            "agentRuntime": {
+                "runtime": "stdio-jsonrpc",
+                "command": { "binary": "node", "args": [] },
+                "sdkRuntime": {
+                    "bundleScript": "sdk-host/index.mjs",
+                    "sdkPackage": "@fixture/provider-sdk",
+                    "sdkVersion": "0.3.321",
+                    "minHostRuntimeVersion": "18.14.0",
+                    "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
+                    "requiredCliBinary": "fixture-cli"
+                },
+                "inheritedEnvironmentExclusions": [
+                    "FIXTURE_RUNTIME_MARKER",
+                    "FIXTURE_SECURESTORAGE_DIR"
+                ],
+                "storeEnvironment": [
+                    {
+                        "variable": "FIXTURE_CONFIG_DIR",
+                        "role": "config",
+                        "defaultPath": "~/.fixture",
+                        "kind": "directory"
+                    }
+                ],
+                "requestMethods": { "initialize": ["initialize"] },
+                "notificationMethods": []
+            }
+        },
+        "permissions": { "subprocess": { "allow": ["node", "fixture-cli"] } }
+    })
+    .to_string();
+    let mut manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
+    if let Some(dir) = bundle_dir {
+        manifest.source_path = Some(dir.join("plugin.json"));
+    }
+    manifest
+}
+
+fn sdk_fixture_provider(
+    id: &str,
+    bundle_dir: Option<&std::path::Path>,
+    trust: ProviderTrust,
+) -> JsProvider {
+    let manifest = sdk_fixture_manifest(id, bundle_dir);
+    let vm = std::sync::Arc::new(PluginVm::from_source(id, "module.exports = {};".into()).unwrap());
+    JsProvider::new_with_trust(manifest, vm, trust)
+}
 
 #[test]
 fn non_sdk_provider_returns_not_sdk_provider_without_hardcoded_branch() {
@@ -17,7 +95,11 @@ fn non_sdk_provider_returns_not_sdk_provider_without_hardcoded_branch() {
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(crate::plugin::agent_claude::ClaudeProvider::new()));
+        .register_provider(Box::new(sdk_fixture_provider(
+            "sdk-provider",
+            None,
+            ProviderTrust::System,
+        )));
     for provider in [
         "auto",
         "",
@@ -45,14 +127,18 @@ fn sdk_provider_without_confirmed_billing_or_on_account_error_preserves_local_or
     let fixture = ServiceFixture::new(mux);
     let svc = &fixture.service;
     svc.agent_registry
-        .register_provider(Box::new(crate::plugin::agent_claude::ClaudeProvider::new()));
+        .register_provider(Box::new(sdk_fixture_provider(
+            "sdk-provider",
+            None,
+            ProviderTrust::System,
+        )));
     assert!(
         svc.agent_registry
-            .provider_arc("claude")
+            .provider_arc("sdk-provider")
             .and_then(|provider| provider.agent_runtime())
             .and_then(|runtime| runtime.sdk_runtime)
             .is_some(),
-        "registered Claude provider must declare real SDK runtime capability"
+        "registered SDK provider must declare real SDK runtime capability"
     );
     let root = fixture.temp.path().join("accounts");
     let config_path = fixture.temp.path().join("config.toml");
@@ -116,25 +202,26 @@ fn sdk_provider_without_confirmed_billing_or_on_account_error_preserves_local_or
 
     // 1. Confirmed billing method absent -> Unavailable (no query, local order preserved).
     assert!(matches!(
-        resolve_sdk_rerank(svc, "claude"),
+        resolve_sdk_rerank(svc, "sdk-provider"),
         SdkRerankResolution::Unavailable
     ));
     assert!(matches!(
-        resolve_sdk_rerank(svc, "claude-sdk"),
+        resolve_sdk_rerank(svc, "sdk-provider-sdk"),
         SdkRerankResolution::Unavailable
     ));
-    assert_eq!(rerank_ids("claude"), local_ids);
-    assert_eq!(rerank_ids("claude-sdk"), local_ids);
+    assert_eq!(rerank_ids("sdk-provider"), local_ids);
+    assert_eq!(rerank_ids("sdk-provider-sdk"), local_ids);
 
     // 2. Confirm billing for implicit default account, then corrupt account policy so
     //    starting_account returns Err. Must return Unavailable instead of collapsing to "default".
     let inst = crate::service::agent_runtime::login::local_installation_id(svc);
-    let gen = current_scope_generation(svc, inst.as_deref(), "claude", IMPLICIT_ACCOUNT, None);
+    let gen =
+        current_scope_generation(svc, inst.as_deref(), "sdk-provider", IMPLICIT_ACCOUNT, None);
     confirm_billing_selection(
         svc,
         BillingConfirmationRequest {
             installation_id: inst.as_deref(),
-            provider: "claude",
+            provider: "sdk-provider",
             account: IMPLICIT_ACCOUNT,
             profile: None,
             selected_method: "api",
@@ -148,30 +235,26 @@ fn sdk_provider_without_confirmed_billing_or_on_account_error_preserves_local_or
         let mut cfg = cfg_state.lock();
         let accounts = cfg
             .agents
-            .entry("claude".into())
+            .entry("sdk-provider".into())
             .or_default()
             .accounts
             .get_or_insert_with(Default::default);
         accounts.order = vec!["nonexistent-work-account".into()];
     }
     assert!(
-        crate::service::provider_accounts::starting_account(svc, "claude", None, None).is_err(),
+        crate::service::provider_accounts::starting_account(svc, "sdk-provider", None, None)
+            .is_err(),
         "corrupted account policy must fail starting_account"
     );
     assert!(matches!(
-        resolve_sdk_rerank(svc, "claude"),
+        resolve_sdk_rerank(svc, "sdk-provider"),
         SdkRerankResolution::Unavailable
     ));
-    assert_eq!(rerank_ids("claude"), local_ids);
+    assert_eq!(rerank_ids("sdk-provider"), local_ids);
 }
 
 #[test]
 fn sdk_rerank_fails_closed_on_unverified_plugin_or_tampered_vendor_bundle() {
-    use codeterm_plugin::{
-        js_runtime::{JsProvider, PluginManifest, PluginVm},
-        provider::ProviderTrust,
-    };
-
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
     let svc = &fixture.service;
@@ -187,17 +270,17 @@ fn sdk_rerank_fails_closed_on_unverified_plugin_or_tampered_vendor_bundle() {
     std::fs::write(sdk_host_dir.join("index.mjs"), "export {};\n").unwrap();
     std::fs::write(sdk_host_dir.join("rerank.mjs"), "export {};\n").unwrap();
     std::fs::write(
-        vendor_dir.join("claude-agent-sdk.mjs"),
+        vendor_dir.join("provider-sdk.mjs"),
         "export function query() {}\n",
     )
     .unwrap();
     std::fs::write(
-        vendor_dir.join("claude-agent-sdk.manifest.json"),
+        vendor_dir.join("provider-sdk.manifest.json"),
         serde_json::json!({
             "schema": 1,
-            "package": "@anthropic-ai/claude-agent-sdk",
+            "package": "@fixture/provider-sdk",
             "version": "0.3.321",
-            "entry": "claude-agent-sdk.mjs",
+            "entry": "provider-sdk.mjs",
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
             "minHostRuntimeVersion": "18.14.0"
         })
@@ -205,35 +288,7 @@ fn sdk_rerank_fails_closed_on_unverified_plugin_or_tampered_vendor_bundle() {
     )
     .unwrap();
 
-    let manifest_json = serde_json::json!({
-        "id": "sdk-rerank-fixture",
-        "version": "1.15.0",
-        "displayName": "SDK Rerank Fixture",
-        "binaryName": "claude",
-        "cliBinary": "claude",
-        "capabilities": {
-            "agentProvider": true,
-            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
-            "agentRuntime": {
-                "runtime": "stdio-jsonrpc",
-                "command": { "binary": "node", "args": [] },
-                "sdkRuntime": {
-                    "bundleScript": "sdk-host/index.mjs",
-                    "sdkPackage": "@anthropic-ai/claude-agent-sdk",
-                    "sdkVersion": "0.3.321",
-                    "minHostRuntimeVersion": "18.14.0",
-                    "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
-                    "requiredCliBinary": "claude"
-                },
-                "requestMethods": { "initialize": ["initialize"] },
-                "notificationMethods": []
-            }
-        },
-        "permissions": { "subprocess": { "allow": ["node", "claude"] } }
-    })
-    .to_string();
-    let mut manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
-    manifest.source_path = Some(bundle_dir.join("plugin.json"));
+    let manifest = sdk_fixture_manifest("sdk-rerank-fixture", Some(&bundle_dir));
     let vm = std::sync::Arc::new(
         PluginVm::from_source("sdk-rerank-fixture", "module.exports = {};".into()).unwrap(),
     );
@@ -283,4 +338,128 @@ fn sdk_rerank_fails_closed_on_unverified_plugin_or_tampered_vendor_bundle() {
         resolve_sdk_rerank(svc, "sdk-rerank-fixture"),
         SdkRerankResolution::Unavailable
     ));
+}
+
+#[test]
+fn sdk_rerank_scoped_env_scrubs_declared_provider_secrets_and_exclusions_by_billing_mode() {
+    let provider = sdk_fixture_provider("sdk-env-fixture", None, ProviderTrust::System);
+    let runtime = provider.agent_runtime().expect("agent runtime");
+    let account_cap = provider.account_capability();
+
+    let overlay = BTreeMap::from([
+        (
+            "FIXTURE_CONFIG_DIR".to_owned(),
+            Some("/verified/overlay-home".to_owned()),
+        ),
+        (
+            "ANTHROPIC_API_KEY".to_owned(),
+            Some("leaked-overlay-key".to_owned()),
+        ),
+    ]);
+    let verified_api_secrets = BTreeMap::from([
+        (
+            "ANTHROPIC_API_KEY".to_owned(),
+            "verified-scoped-api-key".to_owned(),
+        ),
+        (
+            "FIXTURE_OAUTH_TOKEN".to_owned(),
+            "oauth-must-not-inject-in-api".to_owned(),
+        ),
+        (
+            "UNDECLARED_SECRET".to_owned(),
+            "undeclared-must-not-inject".to_owned(),
+        ),
+    ]);
+
+    // 1. Subscription mode strips every declared secret/store/exclusion var even if secrets are supplied.
+    let sub_env = compose_scoped_env(
+        &runtime,
+        account_cap.as_ref(),
+        "subscription",
+        Some(&overlay),
+        None,
+        Some(&verified_api_secrets),
+    );
+    assert_eq!(
+        sub_env.get("FIXTURE_CONFIG_DIR"),
+        Some(&Some("/verified/overlay-home".to_owned()))
+    );
+    for stripped in [
+        "FIXTURE_RUNTIME_MARKER",
+        "FIXTURE_SECURESTORAGE_DIR",
+        "FIXTURE_EXCLUDED_DIR",
+        "ANTHROPIC_API_KEY",
+        "FIXTURE_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "FIXTURE_OAUTH_TOKEN",
+    ] {
+        assert_eq!(
+            sub_env.get(stripped),
+            Some(&None),
+            "{stripped} must be stripped in subscription mode"
+        );
+    }
+    assert_eq!(sub_env.get("UNDECLARED_SECRET"), None);
+
+    // 2. API mode without verified scoped secrets still clears every declared inherited secret.
+    let api_unverified = compose_scoped_env(
+        &runtime,
+        account_cap.as_ref(),
+        "api",
+        Some(&overlay),
+        None,
+        None,
+    );
+    assert_eq!(
+        api_unverified.get("FIXTURE_CONFIG_DIR"),
+        Some(&Some("/verified/overlay-home".to_owned()))
+    );
+    for stripped in [
+        "FIXTURE_RUNTIME_MARKER",
+        "FIXTURE_SECURESTORAGE_DIR",
+        "FIXTURE_EXCLUDED_DIR",
+        "ANTHROPIC_API_KEY",
+        "FIXTURE_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "FIXTURE_OAUTH_TOKEN",
+    ] {
+        assert_eq!(
+            api_unverified.get(stripped),
+            Some(&None),
+            "{stripped} must be stripped in api mode without verified scoped credentials"
+        );
+    }
+
+    // 3. API mode with verified scoped credentials injects only declared non-OAuth verified secrets.
+    let api_verified = compose_scoped_env(
+        &runtime,
+        account_cap.as_ref(),
+        "api",
+        Some(&overlay),
+        None,
+        Some(&verified_api_secrets),
+    );
+    assert_eq!(
+        api_verified.get("FIXTURE_CONFIG_DIR"),
+        Some(&Some("/verified/overlay-home".to_owned()))
+    );
+    assert_eq!(
+        api_verified.get("ANTHROPIC_API_KEY"),
+        Some(&Some("verified-scoped-api-key".to_owned()))
+    );
+    for stripped in [
+        "FIXTURE_RUNTIME_MARKER",
+        "FIXTURE_SECURESTORAGE_DIR",
+        "FIXTURE_EXCLUDED_DIR",
+        "FIXTURE_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "FIXTURE_OAUTH_TOKEN",
+    ] {
+        assert_eq!(
+            api_verified.get(stripped),
+            Some(&None),
+            "{stripped} must remain stripped in verified api mode"
+        );
+    }
+    assert_eq!(api_verified.get("UNDECLARED_SECRET"), None);
 }

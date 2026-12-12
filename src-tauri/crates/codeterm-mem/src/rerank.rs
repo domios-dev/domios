@@ -1,4 +1,4 @@
-//! LLM rerank trait + Noop / isolated Claude SDK / API / Codex impls.
+//! LLM rerank trait + Noop / isolated provider SDK / API / Codex impls.
 //! Default is Noop (return input order); failed or blocked calls fall back
 //! strictly to local input order without retrying under alternate credentials.
 
@@ -56,13 +56,15 @@ impl Default for RerankConfig {
 
 /// Host-resolved configuration for an isolated one-shot provider SDK rerank call.
 #[derive(Debug, Clone)]
-pub struct ClaudeSdkRerankTarget {
+pub struct SdkRerankTarget {
     pub node_binary: PathBuf,
     pub rerank_script: PathBuf,
-    pub claude_executable: PathBuf,
-    pub executable_env: Option<String>,
+    pub executable_path: PathBuf,
+    pub executable_env: String,
     pub sdk_package: String,
     pub sdk_version: String,
+    pub host_runtime_version: Option<String>,
+    pub vendor_sha256: Option<String>,
     pub scoped_env: BTreeMap<String, Option<String>>,
     pub account_id: Option<String>,
     pub installation_id: Option<String>,
@@ -71,7 +73,7 @@ pub struct ClaudeSdkRerankTarget {
     pub timeout_ms: u64,
 }
 
-impl ClaudeSdkRerankTarget {
+impl SdkRerankTarget {
     pub fn bounded_timeout_ms(&self) -> u64 {
         let raw = if self.timeout_ms == 0 {
             DEFAULT_SDK_RERANK_TIMEOUT_MS
@@ -84,19 +86,19 @@ impl ClaudeSdkRerankTarget {
 
 /// Build an API or isolated SDK reranker, falling back to local order when unavailable.
 pub fn build(config: &RerankConfig) -> Box<dyn Reranker> {
-    build_with_claude_sdk(config, None)
+    build_with_sdk_target(config, None)
 }
 
 /// Build a reranker with an optional host-resolved isolated provider SDK target.
-pub fn build_with_claude_sdk(
+pub fn build_with_sdk_target(
     config: &RerankConfig,
-    claude_sdk: Option<ClaudeSdkRerankTarget>,
+    sdk_target: Option<SdkRerankTarget>,
 ) -> Box<dyn Reranker> {
     if !config.enabled {
         return Box::new(NoopReranker);
     }
-    if let Some(target) = claude_sdk {
-        return build_claude_sdk(config, Some(target)).unwrap_or_else(|| {
+    if let Some(target) = sdk_target {
+        return build_sdk(config, Some(target)).unwrap_or_else(|| {
             log::warn!(
                 "[mem.rerank] isolated SDK rerank target invalid or unconfirmed, falling back to local order"
             );
@@ -104,12 +106,6 @@ pub fn build_with_claude_sdk(
         });
     }
     match config.provider.as_str() {
-        "claude-sdk" | "claude-cli" | "claude" => {
-            log::warn!(
-                "[mem.rerank] claude SDK rerank target unavailable, falling back to local order"
-            );
-            Box::new(NoopReranker)
-        }
         "codex-cli" => build_codex_cli(config).unwrap_or_else(|| {
             log::warn!("[mem.rerank] codex CLI not on PATH, falling back to Noop");
             Box::new(NoopReranker)
@@ -132,7 +128,13 @@ pub fn build_with_claude_sdk(
             log::warn!("[mem.rerank] auto: no rerank backend available, falling back to Noop");
             Box::new(NoopReranker)
         }
-        _ => Box::new(NoopReranker),
+        other => {
+            log::warn!(
+                "[mem.rerank] rerank provider '{}' unavailable without verified SDK target, falling back to local order",
+                other
+            );
+            Box::new(NoopReranker)
+        }
     }
 }
 
@@ -155,10 +157,7 @@ fn build_openai(config: &RerankConfig) -> Option<Box<dyn Reranker>> {
     }))
 }
 
-fn build_claude_sdk(
-    config: &RerankConfig,
-    target: Option<ClaudeSdkRerankTarget>,
-) -> Option<Box<dyn Reranker>> {
+fn build_sdk(config: &RerankConfig, target: Option<SdkRerankTarget>) -> Option<Box<dyn Reranker>> {
     let target = target?;
     let confirmed_billing = target
         .billing_method
@@ -168,15 +167,18 @@ fn build_claude_sdk(
     if !matches!(confirmed_billing, "api" | "subscription" | "sso") {
         return None;
     }
-    if !target.node_binary.is_file()
+    if target.executable_env.trim().is_empty()
+        || target.sdk_package.trim().is_empty()
+        || target.sdk_version.trim().is_empty()
+        || !target.node_binary.is_file()
         || !target.rerank_script.is_file()
-        || !target.claude_executable.is_file()
+        || !target.executable_path.is_file()
     {
         return None;
     }
     let raw = config.model.clone().unwrap_or_else(|| "haiku".into());
     let model = codeterm_types::agent::models::canonicalize_short(&raw).to_string();
-    Some(Box::new(ClaudeSdkReranker::new(target, model)))
+    Some(Box::new(SdkReranker::new(target, model)))
 }
 
 fn build_codex_cli(config: &RerankConfig) -> Option<Box<dyn Reranker>> {
@@ -350,20 +352,18 @@ impl Reranker for OpenAIReranker {
 
 type SdkPromptRunner = Box<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
 
-/// Isolated one-shot Claude Agent SDK reranker: no session persistence, no hooks,
+/// Isolated one-shot provider SDK reranker: no session persistence, no hooks,
 /// no MCP, no tools, no slash commands, no retry under alternate credentials/billing.
-pub struct ClaudeSdkReranker {
+pub struct SdkReranker {
     model: String,
     runner: SdkPromptRunner,
 }
 
-impl ClaudeSdkReranker {
-    pub fn new(target: ClaudeSdkRerankTarget, model: String) -> Self {
+impl SdkReranker {
+    pub fn new(target: SdkRerankTarget, model: String) -> Self {
         Self {
             model,
-            runner: Box::new(move |prompt, model| {
-                invoke_claude_sdk_one_shot(&target, model, prompt)
-            }),
+            runner: Box::new(move |prompt, model| invoke_sdk_one_shot(&target, model, prompt)),
         }
     }
 
@@ -379,7 +379,7 @@ impl ClaudeSdkReranker {
     }
 }
 
-impl Reranker for ClaudeSdkReranker {
+impl Reranker for SdkReranker {
     fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit> {
         if hits.is_empty() || top_k == 0 {
             return Vec::new();
@@ -390,7 +390,7 @@ impl Reranker for ClaudeSdkReranker {
             Ok(order) => apply_order(limited, order, top_k),
             Err(e) => {
                 log::warn!(
-                    "[mem.rerank] claude-sdk one-shot failed: {} — falling back to local order",
+                    "[mem.rerank] provider SDK one-shot failed: {} — falling back to local order",
                     e
                 );
                 let mut h = limited;
@@ -402,59 +402,91 @@ impl Reranker for ClaudeSdkReranker {
 }
 
 const INHERITED_AUTHORITY_ENVS: &[&str] = &[
-    "DOMIOS_CLAUDE_EXECUTABLE",
     "DOMIOS_SDK_PACKAGE",
     "DOMIOS_SDK_PINNED_VERSION",
+    "DOMIOS_SDK_HOST_RUNTIME_VERSION",
+    "DOMIOS_SDK_VENDOR_SHA256",
     "DOMIOS_RUNTIME_ACCOUNT_ID",
     "DOMIOS_RUNTIME_INSTALLATION_ID",
+    "DOMIOS_RUNTIME_LAUNCH_PROFILE",
     "DOMIOS_RUNTIME_BILLING_METHOD",
     "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL",
-    "CLAUDE_CONFIG_DIR",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDECODE",
-    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
     "FORCE_CODE_TERMINAL",
 ];
 
-fn prepare_claude_sdk_command(target: &ClaudeSdkRerankTarget) -> Command {
+fn is_reserved_sdk_authority_env(key: &str, executable_env: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("CODETERM_")
+        || upper.starts_with("DOMIOS_RUNTIME_")
+        || upper.starts_with("DOMIOS_SDK_")
+        || upper == "FORCE_CODE_TERMINAL"
+        || (!executable_env.is_empty() && key.eq_ignore_ascii_case(executable_env))
+}
+
+fn prepare_sdk_command(target: &SdkRerankTarget) -> Command {
     let mut cmd = Command::new(&target.node_binary);
     cmd.arg(&target.rerank_script);
     headless_cli::apply_headless_env(&mut cmd);
     codeterm_util::process_util::no_window_std(&mut cmd);
     // Clear every inherited authority/store/credential env var before injecting only verified scope.
+    for (key, _) in std::env::vars_os() {
+        let upper = key.to_string_lossy().to_ascii_uppercase();
+        if upper.starts_with("DOMIOS_RUNTIME_") || upper.starts_with("DOMIOS_SDK_") {
+            cmd.env_remove(key);
+        }
+    }
     for key in INHERITED_AUTHORITY_ENVS {
         cmd.env_remove(key);
     }
-    if let Some(exec_var) = target.executable_env.as_deref().filter(|s| !s.is_empty()) {
-        cmd.env_remove(exec_var);
+    let exec_env = target.executable_env.trim();
+    if !exec_env.is_empty() {
+        cmd.env_remove(exec_env);
     }
     let billing = target
         .billing_method
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    if billing != Some("api") {
-        cmd.env_remove("ANTHROPIC_API_KEY")
-            .env_remove("ANTHROPIC_AUTH_TOKEN");
-    }
+    // Unconditionally strip inherited API credential overrides before injecting verified scope.
+    cmd.env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN");
     for (key, value) in &target.scoped_env {
         match value {
             Some(val) => {
-                cmd.env(key, val);
+                if !is_reserved_sdk_authority_env(key, exec_env) {
+                    cmd.env(key, val);
+                }
             }
             None => {
                 cmd.env_remove(key);
             }
         }
     }
-    let exec_env = target
-        .executable_env
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("DOMIOS_CLAUDE_EXECUTABLE");
-    cmd.env(exec_env, &target.claude_executable)
-        .env("DOMIOS_SDK_PACKAGE", &target.sdk_package)
+    if billing != Some("api") {
+        cmd.env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN");
+    }
+    if !exec_env.is_empty() {
+        cmd.env(exec_env, &target.executable_path);
+    }
+    cmd.env("DOMIOS_SDK_PACKAGE", &target.sdk_package)
         .env("DOMIOS_SDK_PINNED_VERSION", &target.sdk_version);
+    if let Some(host_version) = target
+        .host_runtime_version
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cmd.env("DOMIOS_SDK_HOST_RUNTIME_VERSION", host_version);
+    }
+    if let Some(vendor_sha256) = target
+        .vendor_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        cmd.env("DOMIOS_SDK_VENDOR_SHA256", vendor_sha256);
+    }
     if let Some(account_id) = target
         .account_id
         .as_deref()
@@ -660,8 +692,8 @@ async fn run_scoped_process_async(
     }
 }
 
-fn invoke_claude_sdk_one_shot(
-    target: &ClaudeSdkRerankTarget,
+fn invoke_sdk_one_shot(
+    target: &SdkRerankTarget,
     model: &str,
     prompt: &str,
 ) -> Result<String, String> {
@@ -672,7 +704,7 @@ fn invoke_claude_sdk_one_shot(
         "timeoutMs": timeout_ms,
     })
     .to_string();
-    let cmd = prepare_claude_sdk_command(target);
+    let cmd = prepare_sdk_command(target);
     let output = run_scoped_process_with_stdin(
         cmd,
         &request,
@@ -682,7 +714,7 @@ fn invoke_claude_sdk_one_shot(
     let envelope: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|e| {
         if !output.status.success() {
             format!(
-                "claude sdk exit {}: {}",
+                "sdk rerank exit {}: {}",
                 output.status,
                 String::from_utf8_lossy(&output.stderr).trim()
             )
@@ -694,7 +726,7 @@ fn invoke_claude_sdk_one_shot(
         let reason = envelope
             .get("error")
             .and_then(|v| v.as_str())
-            .unwrap_or("isolated claude sdk rerank rejected");
+            .unwrap_or("isolated sdk rerank rejected");
         return Err(reason.to_owned());
     }
     envelope

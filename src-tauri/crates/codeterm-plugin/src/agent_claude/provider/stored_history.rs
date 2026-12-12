@@ -134,7 +134,7 @@ pub(super) fn runtime_stored_history(
             non_empty_str(obj.get("sessionId")).or_else(|| non_empty_str(obj.get("session_id")));
         if let Some(found) = record_sid {
             if found != session_id {
-                return Err("Stored Claude session identity differs".into());
+                return Err("Stored session identity differs".into());
             }
         }
         if obj.get("isSidechain").and_then(Value::as_bool) == Some(true)
