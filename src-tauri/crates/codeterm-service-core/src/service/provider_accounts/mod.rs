@@ -6,7 +6,8 @@ mod closing;
 pub mod policy;
 mod removal;
 pub(crate) use billing::{
-    clear_confirmed_billing_method, commit_provisional_login_choice, normalize_billing_method,
+    clear_confirmed_billing_method, commit_confirmed_billing_method,
+    commit_provisional_login_choice, confirmed_billing_method, normalize_billing_method,
     restore_confirmed_billing_method, selected_billing_method,
 };
 pub(crate) use closing::{closed as tab_closed, prepare as prepare_tab_close};

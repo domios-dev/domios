@@ -23,7 +23,11 @@ type CodeSubmission = (
 
 mod authority;
 mod process;
-use authority::{classify_auth_authority, CliAuthObservation};
+pub use authority::PendingCliBrowserAction;
+use authority::{
+    classify_auth_authority, extract_browser_action, validate_confirm_billing_choice,
+    CliAuthObservation,
+};
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 
@@ -31,6 +35,7 @@ struct Job {
     installation_id: Option<String>,
     provider: String,
     account: String,
+    profile: Option<String>,
     session_id: Option<String>,
     nonce: Option<String>,
     epoch: u64,
@@ -98,6 +103,7 @@ fn provider_for(
 fn matches_tab(job: &Job, target: &crate::multiplexer::types::Tab) -> bool {
     target.session_binding_nonce == job.nonce
         && target.agent_session_id == job.session_id
+        && crate::service::agent_runtime::launch_profile::of_tab(target) == job.profile
         && target
             .restorable_launch
             .account_id
@@ -106,6 +112,13 @@ fn matches_tab(job: &Job, target: &crate::multiplexer::types::Tab) -> bool {
             == job.account
         && (target.tab_type == crate::multiplexer::types::TabType::Choice
             || target.agent_type.as_deref() == Some(job.provider.as_str()))
+}
+
+fn tab_profile(svc: &ServiceContext, tab: &str) -> Option<String> {
+    svc.mux
+        .read()
+        .get_tab(tab)
+        .and_then(crate::service::agent_runtime::launch_profile::of_tab)
 }
 
 fn tab_identity(
@@ -265,26 +278,6 @@ fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PendingCliBrowserAction {
-    pub url: String,
-    pub provider_id: String,
-    pub account: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account_label: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub billing_mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cli_auth_state: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sdk_auth_state: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entitlement_state: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub callback_supported: Option<bool>,
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pending_browser_action(
     svc: &ServiceContext,
@@ -319,33 +312,7 @@ pub(super) fn pending_browser_action(
         return None;
     }
     let url = job.state["login"]["url"].as_str()?.to_owned();
-    let auth = job.state.get("authAuthority");
-    Some(PendingCliBrowserAction {
-        url,
-        provider_id: job.provider.clone(),
-        account: job.account.clone(),
-        account_label: auth
-            .and_then(|a| a.get("accountLabel"))
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        billing_mode: auth
-            .and_then(|a| a.get("billingMode"))
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        cli_auth_state: auth
-            .and_then(|a| a.get("cliAuth"))
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        sdk_auth_state: auth
-            .and_then(|a| a.get("sdkAuth"))
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        entitlement_state: auth
-            .and_then(|a| a.get("entitlement"))
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        callback_supported: job.state.get("loginCodeInput").and_then(Value::as_bool),
-    })
+    Some(extract_browser_action(&job.provider, &job.account, &job.state, url))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -771,14 +738,23 @@ pub(super) async fn operate(
                 .unwrap_or_default();
             let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
             let installation_id = local_installation_id(svc);
+            let profile = tab_profile(svc, tab);
             if !obs.logged_in {
                 crate::service::provider_accounts::clear_confirmed_billing_method(
                     svc,
                     installation_id.as_deref(),
                     provider.id(),
                     &account,
+                    profile.as_deref(),
                 )?;
             }
+            let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
+                svc,
+                installation_id.as_deref(),
+                provider.id(),
+                &account,
+                profile.as_deref(),
+            );
             let binding = build_login_binding(
                 svc,
                 tab,
@@ -794,6 +770,7 @@ pub(super) async fn operate(
                 &obs,
                 installation_id.as_deref(),
                 &account,
+                confirmed_billing.as_deref(),
                 false,
                 false,
             );
@@ -803,6 +780,69 @@ pub(super) async fn operate(
                     installation_id,
                     provider: provider.id().into(),
                     account,
+                    profile,
+                    session_id,
+                    nonce,
+                    epoch,
+                    expires_at_ms: None,
+                    code_submission: None,
+                    state: snapshot,
+                    stop: None,
+                    notification: None,
+                    input: None,
+                },
+            );
+            publish(svc, tab);
+            return show(svc, tab);
+        }
+        Some("confirm_billing") => {
+            let choice = validate_confirm_billing_choice(&request)?;
+            let profile = tab_profile(svc, tab);
+            let obs = probe_auth_observation(provider.clone()).await?;
+            if !obs.logged_in {
+                return Err("Account is signed out; complete provider sign-in first".into());
+            }
+            if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone())
+                || tab_profile(svc, tab) != profile
+            {
+                return Err("Sign-in tab binding changed during billing confirmation".into());
+            }
+            let installation_id = local_installation_id(svc);
+            let committed = crate::service::provider_accounts::commit_confirmed_billing_method(
+                svc,
+                installation_id.as_deref(),
+                provider.id(),
+                &account,
+                profile.as_deref(),
+                choice,
+            )?;
+            let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+            let binding = build_login_binding(
+                svc,
+                tab,
+                provider.id(),
+                Some(account.as_str()),
+                session_id.as_deref(),
+                nonce.as_deref().unwrap_or(""),
+                epoch,
+            );
+            let mut snapshot = state(provider.as_ref(), &cap, true, epoch);
+            snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
+            snapshot["authAuthority"] = classify_auth_authority(
+                &obs,
+                installation_id.as_deref(),
+                &account,
+                Some(committed.as_str()),
+                false,
+                false,
+            );
+            JOBS.lock().insert(
+                tab.into(),
+                Job {
+                    installation_id,
+                    provider: provider.id().into(),
+                    account,
+                    profile,
                     session_id,
                     nonce,
                     epoch,
@@ -840,13 +880,23 @@ pub(super) async fn operate(
     {
         return Err("A sign-in process is still finishing for this account".into());
     }
+    let profile = tab_profile(svc, tab);
     let obs = probe_auth_observation(provider.clone()).await?;
     let signed_in = obs.logged_in;
-    if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone()) {
+    if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone())
+        || tab_profile(svc, tab) != profile
+    {
         return Err("Sign-in tab binding changed during authentication".into());
     }
     let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
     let installation_id = local_installation_id(svc);
+    let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
+        svc,
+        installation_id.as_deref(),
+        provider.id(),
+        &account,
+        profile.as_deref(),
+    );
     let binding = build_login_binding(
         svc,
         tab,
@@ -862,6 +912,7 @@ pub(super) async fn operate(
         &obs,
         installation_id.as_deref(),
         &account,
+        confirmed_billing.as_deref(),
         false,
         false,
     );
@@ -871,6 +922,7 @@ pub(super) async fn operate(
             installation_id,
             provider: provider.id().into(),
             account: account.clone(),
+            profile,
             session_id: session_id.clone(),
             nonce: nonce.clone(),
             epoch,
@@ -983,7 +1035,7 @@ pub(super) async fn operate(
 }
 
 fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObservation, String>) {
-    let (provisional_choice, inst_id, provider_id, account, expired) = {
+    let (provisional_choice, inst_id, provider_id, account, profile, expired) = {
         let mut jobs = JOBS.lock();
         let Some(job) = jobs.get_mut(tab).filter(|job| {
             job.state["login"]["loginId"] == id
@@ -1008,6 +1060,7 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
             job.installation_id.clone(),
             job.provider.clone(),
             job.account.clone(),
+            job.profile.clone(),
             job.expires_at_ms.is_some_and(|exp| exp <= now_ms()),
         )
     };
@@ -1032,6 +1085,7 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
             inst_id.as_deref(),
             &provider_id,
             &account,
+            profile.as_deref(),
             provisional_choice.as_deref(),
         ) {
             Ok((committed, previous)) => {
@@ -1057,17 +1111,20 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
                 inst_id.as_deref(),
                 &provider_id,
                 &account,
+                profile.as_deref(),
                 previous_billing.as_deref(),
             );
         }
         super::notify_provider_login_browser_action_changed(svc, tab);
         return;
     };
+    let effective_confirmed = confirmed_billing.as_deref().or(previous_billing.as_deref());
     if let Some(obs) = obs.as_ref() {
         job.state["authAuthority"] = classify_auth_authority(
             obs,
             job.installation_id.as_deref(),
             &job.account,
+            effective_confirmed,
             false,
             false,
         );

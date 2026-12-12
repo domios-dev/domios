@@ -359,8 +359,10 @@ try {
   });
   const unselectedInit = await unselectedApiMgr.handle("initialize", { cwd: tmpDir });
   assert.equal(unselectedInit.account.billingMode, "api");
+  assert.equal(unselectedInit.account.skipLogin, true);
   assert.equal(unselectedInit.account.entitlement, "blocked_unverified");
   assert.equal(unselectedInit.account.allowedForInference, false);
+  assert.match(String(unselectedInit.account.recoveryAction), /without repeating sign-in/i);
   await unselectedApiMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
   await assert.rejects(
     () => unselectedApiMgr.handle("turn/start", { prompt: "must not bill without selection" }),

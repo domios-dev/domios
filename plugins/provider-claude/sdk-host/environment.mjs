@@ -259,8 +259,9 @@ export function evaluateAuthAndEntitlement({
         entitlement: "blocked_unverified",
         allowedForInference: false,
         skipLogin,
-        recoveryAction:
-          "No explicit billing method is selected for this account; choose Console/API, SSO, or Subscription before starting inference.",
+        recoveryAction: cliAuthenticated
+          ? "CLI is already authenticated for this installation and profile; explicitly confirm the billing method (Console/API, SSO, or Subscription) without repeating sign-in."
+          : "No explicit billing method is selected for this account; choose Console/API, SSO, or Subscription before starting inference.",
       };
     }
     if (sdkAuth.status === "authorized") {

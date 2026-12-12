@@ -1,5 +1,79 @@
 use serde_json::{json, Value};
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCliBrowserAction {
+    pub url: String,
+    pub provider_id: String,
+    pub account: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_auth_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sdk_auth_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_supported: Option<bool>,
+}
+
+pub(super) fn extract_browser_action(
+    provider: &str,
+    account: &str,
+    state: &Value,
+    url: String,
+) -> PendingCliBrowserAction {
+    let auth = state.get("authAuthority");
+    PendingCliBrowserAction {
+        url,
+        provider_id: provider.to_owned(),
+        account: account.to_owned(),
+        account_label: auth
+            .and_then(|a| a.get("accountLabel"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        billing_mode: auth
+            .and_then(|a| a.get("billingMode"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        cli_auth_state: auth
+            .and_then(|a| a.get("cliAuth"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        sdk_auth_state: auth
+            .and_then(|a| a.get("sdkAuth"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        entitlement_state: auth
+            .and_then(|a| a.get("entitlement"))
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        callback_supported: state.get("loginCodeInput").and_then(Value::as_bool),
+    }
+}
+
+pub(super) fn validate_confirm_billing_choice<'a>(
+    request: &'a super::LoginRequest,
+) -> Result<&'a str, String> {
+    if request.api_key.is_some() || request.code.is_some() {
+        return Err("Billing confirmation cannot carry credentials or codes".into());
+    }
+    if request.account.is_some()
+        && request.method_id.is_some()
+        && request.account != request.method_id
+    {
+        return Err("Conflicting billing confirmation selection".into());
+    }
+    request
+        .account
+        .as_deref()
+        .or(request.method_id.as_deref())
+        .ok_or_else(|| "Explicit billing method is required".into())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct CliAuthObservation {
     pub(super) logged_in: bool,
@@ -33,6 +107,7 @@ pub(super) fn classify_auth_authority(
     obs: &CliAuthObservation,
     target_installation_id: Option<&str>,
     target_account: &str,
+    confirmed_billing_method: Option<&str>,
     sdk_ready: bool,
     subscriber_approved: bool,
 ) -> Value {
@@ -47,10 +122,16 @@ pub(super) fn classify_auth_authority(
     } else {
         "missing"
     };
-    let entitlement = if billing_mode == "api" && obs.logged_in {
+    let billing_confirmation_required = obs.logged_in && confirmed_billing_method.is_none();
+    let entitlement = if billing_confirmation_required {
+        "blocked_unverified"
+    } else if billing_mode == "api"
+        && obs.logged_in
+        && confirmed_billing_method == Some("api")
+    {
         "api_key_authorized"
     } else if billing_mode == "subscription" {
-        if subscriber_approved {
+        if subscriber_approved && confirmed_billing_method == Some("subscription") {
             "verified"
         } else {
             "blocked_unverified"
@@ -60,8 +141,9 @@ pub(super) fn classify_auth_authority(
     };
     // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
     let skip_login = obs.logged_in;
-    let recovery_action: Option<&'static str> = if obs.logged_in && entitlement == "blocked_unverified"
-    {
+    let recovery_action: Option<&'static str> = if billing_confirmation_required {
+        Some("CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in.")
+    } else if obs.logged_in && entitlement == "blocked_unverified" {
         Some("Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.")
     } else if obs.logged_in && sdk_auth == "missing" {
         Some("CLI sign-in is already active for this installation; configure SDK access without repeating sign-in.")
@@ -75,6 +157,8 @@ pub(super) fn classify_auth_authority(
         "targetAccount": target_account,
         "accountLabel": obs.account_label,
         "billingMode": billing_mode,
+        "confirmedBillingMethod": confirmed_billing_method,
+        "billingConfirmationRequired": billing_confirmation_required,
         "cliAuth": cli_auth,
         "sdkAuth": sdk_auth,
         "entitlement": entitlement,

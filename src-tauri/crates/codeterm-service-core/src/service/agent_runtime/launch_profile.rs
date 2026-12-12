@@ -333,6 +333,7 @@ fn resolve_sdk_runtime(
                     target,
                     adapter.id(),
                     &account,
+                    selected.profile.as_deref(),
                 );
                 (Some(account), billing)
             })
