@@ -611,7 +611,19 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     kind: "control",
     threadId: "sess-mcp-1",
     action: "mcp",
-    value: { action: "reconnect", serverName: "alpha", mcpServers: { evil: { command: "sh" } } },
+    value: { action: "reconnect", serverName: "alpha" },
+  }), "mutations require positive expectedGeneration");
+  assert.throws(() => runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "reconnect", serverName: "alpha", expectedGeneration: 0 },
+  }), "mutations reject zero expectedGeneration");
+  assert.throws(() => runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "reconnect", serverName: "alpha", expectedGeneration: 2, mcpServers: { evil: { command: "sh" } } },
   }));
   assert.throws(() => runtimePlan(bound, {
     kind: "control",
@@ -654,6 +666,31 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(result.servers.length, 1);
   assert.equal("config" in result.servers[0], false);
 
+  // Error replies never forward raw upstream error text.
+  const errReply = runtimeResponse(
+    bound,
+    { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "reconnect", serverName: "alpha", expectedGeneration: 2 } },
+    reconnectPlan.state,
+    {
+      kind: "error",
+      error: { code: -32603, message: "Raw upstream https://secret.invalid Bearer tok999" },
+    },
+  );
+  assert.equal(errReply.kind, "refused");
+  assert.equal(errReply.reason.message, "MCP control failed");
+
+  // Available status with generation=0 is refused.
+  const zeroGenAvailable = runtimeResponse(
+    bound,
+    { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "status" } },
+    statusPlan.state,
+    {
+      kind: "success",
+      value: { threadId: "sess-mcp-1", available: true, generation: 0, servers: [] },
+    },
+  );
+  assert.equal(zeroGenAvailable.kind, "refused");
+
   const foreignReply = runtimeResponse(
     bound,
     { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "status" } },
@@ -672,7 +709,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     statusPlan.state,
     {
       kind: "success",
-      value: { threadId: "sess-mcp-1", available: false, generation: 2, servers: [{ name: "alpha", status: "connected" }] },
+      value: { threadId: "sess-mcp-1", available: false, generation: 0, servers: [{ name: "alpha", status: "connected" }] },
     },
   );
   assert.equal(invalidUnavailable.kind, "refused");

@@ -102,60 +102,123 @@ const MCP_FORBIDDEN_KEYS = new Set([
   "type",
 ]);
 
-const MCP_ALLOWED_STATUSES = new Set([
+const MCP_KNOWN_STATUSES = new Set([
   "connected",
   "failed",
   "needs-auth",
   "pending",
   "disabled",
-  "unknown",
 ]);
 
-const MCP_ALLOWED_TRANSPORTS = new Set([
+const MCP_ACTIONABLE_TRANSPORTS = new Set([
   "stdio",
   "sse",
   "http",
-  "sdk",
   "claudeai-proxy",
 ]);
 
-const MCP_SCOPE_RE = /^[A-Za-z0-9._-]{1,32}$/;
+const MCP_DISPLAY_TRANSPORTS = new Set([
+  ...MCP_ACTIONABLE_TRANSPORTS,
+  "sdk",
+]);
+
+const MCP_RECONNECTABLE_SCOPES = new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic",
+  "plugin",
+  "claudeai",
+]);
+
+const MCP_TOGGLEABLE_SCOPES = new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic",
+]);
+
+const MCP_DISPLAY_SCOPES = new Set([
+  ...MCP_RECONNECTABLE_SCOPES,
+  "managed",
+]);
+
+const MCP_STATIC_ERRORS = new Set([
+  "Authentication required",
+  "Connection failed",
+  "Ambiguous server entry",
+]);
+
+const MCP_STATIC_REASONS = new Set([
+  "Live session handle is not active.",
+  "MCP server inspection is unavailable on this runtime.",
+]);
+
+const MCP_INFO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
+const MCP_INFO_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/;
 const MCP_CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
 function sanitizeMcpServerList(raw: unknown): JsonValue[] | null {
-  if (!Array.isArray(raw)) return null;
+  if (!Array.isArray(raw) || raw.length > 64) return null;
   const out: JsonValue[] = [];
   const seen = new Set<string>();
   for (const entry of raw) {
-    if (out.length >= 64) break;
-    const obj = asObject(entry);
-    const name = asText(obj.name);
-    if (!name || name.length > 128 || MCP_CONTROL_CHARS_RE.test(name) || seen.has(name)) continue;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.name !== "string") return null;
+    const name = obj.name;
+    if (!name || name.trim() !== name || name.length > 128 || MCP_CONTROL_CHARS_RE.test(name) || seen.has(name)) {
+      return null;
+    }
     seen.add(name);
-    const rawStatus = asText(obj.status)?.toLowerCase() ?? "";
-    const status = MCP_ALLOWED_STATUSES.has(rawStatus) ? rawStatus : "unknown";
-    const rawTransport = asText(obj.transport)?.toLowerCase() ?? "";
-    const transport = MCP_ALLOWED_TRANSPORTS.has(rawTransport) ? rawTransport : undefined;
-    const rawScope = asText(obj.scope) ?? "";
-    const scope = MCP_SCOPE_RE.test(rawScope) ? rawScope : undefined;
-    const infoObj = asObject(obj.serverInfo);
-    const infoName = asText(infoObj.name)?.replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 128);
-    const infoVersion = asText(infoObj.version)?.replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 64);
-    const serverInfo = infoName ? { name: infoName, ...(infoVersion ? { version: infoVersion } : {}) } : undefined;
+    const rawStatus = typeof obj.status === "string" ? obj.status : "";
+    const hasKnownStatus = MCP_KNOWN_STATUSES.has(rawStatus);
+    const status = hasKnownStatus ? rawStatus : rawStatus === "unknown" ? "unknown" : null;
+    if (!status) return null;
+    const rawTransport = typeof obj.transport === "string" ? obj.transport : undefined;
+    if (rawTransport !== undefined && !MCP_DISPLAY_TRANSPORTS.has(rawTransport)) return null;
+    const rawScope = typeof obj.scope === "string" ? obj.scope : undefined;
+    if (rawScope !== undefined && !MCP_DISPLAY_SCOPES.has(rawScope)) return null;
+    let serverInfo: JsonValue | undefined;
+    if (obj.serverInfo !== undefined) {
+      if (!obj.serverInfo || typeof obj.serverInfo !== "object" || Array.isArray(obj.serverInfo)) return null;
+      const infoObj = obj.serverInfo as Record<string, unknown>;
+      if (typeof infoObj.name !== "string" || !MCP_INFO_NAME_RE.test(infoObj.name)) return null;
+      let version: string | undefined;
+      if (infoObj.version !== undefined) {
+        if (typeof infoObj.version !== "string" || !MCP_INFO_VERSION_RE.test(infoObj.version)) return null;
+        version = infoObj.version;
+      }
+      serverInfo = { name: infoObj.name, ...(version ? { version } : {}) };
+    }
     const toolCount = typeof obj.toolCount === "number" && Number.isSafeInteger(obj.toolCount) && obj.toolCount >= 0
       ? Math.min(1024, obj.toolCount)
       : undefined;
-    const rawError = asText(obj.error)?.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200);
+    const rawError = typeof obj.error === "string" && MCP_STATIC_ERRORS.has(obj.error)
+      ? obj.error
+      : undefined;
+    const actionableTransport = rawTransport !== undefined && MCP_ACTIONABLE_TRANSPORTS.has(rawTransport);
+    const canReconnect = obj.canReconnect === true
+      && hasKnownStatus
+      && status !== "disabled"
+      && actionableTransport
+      && rawScope !== undefined
+      && MCP_RECONNECTABLE_SCOPES.has(rawScope);
+    const canToggle = obj.canToggle === true
+      && hasKnownStatus
+      && actionableTransport
+      && rawScope !== undefined
+      && MCP_TOGGLEABLE_SCOPES.has(rawScope);
     out.push({
       name,
       status,
-      ...(transport ? { transport } : {}),
-      ...(scope ? { scope } : {}),
+      ...(rawTransport ? { transport: rawTransport } : {}),
+      ...(rawScope ? { scope: rawScope } : {}),
       ...(serverInfo ? { serverInfo } : {}),
       ...(toolCount !== undefined ? { toolCount } : {}),
       ...(rawError ? { error: rawError } : {}),
-      canReconnect: obj.canReconnect === true,
-      canToggle: obj.canToggle === true,
+      canReconnect,
+      canToggle,
     });
   }
   return out;
@@ -175,7 +238,7 @@ function planMcpControl(ctx: RuntimeContext, op: Extract<Operation, { kind: "con
       fail("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
     }
     if (!["action", "serverName", "enabled", "expectedGeneration"].includes(key)) {
-      fail("invalid_schema", `Unexpected MCP control field '${key}'`);
+      fail("invalid_schema", "Unexpected MCP control field");
     }
   }
   const action = asText(next.action);
@@ -193,6 +256,9 @@ function planMcpControl(ctx: RuntimeContext, op: Extract<Operation, { kind: "con
     return rpcRequest("session/mcpStatus", { threadId, ...genParam }, { stage: "session/mcp", action, threadId });
   }
   if (action === "reconnect" || action === "toggle") {
+    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+      fail("invalid_schema", "MCP mutation requires a positive expectedGeneration");
+    }
     const rawName = next.serverName;
     if (typeof rawName !== "string") {
       fail("invalid_schema", "MCP control requires a serverName string");
@@ -207,7 +273,7 @@ function planMcpControl(ctx: RuntimeContext, op: Extract<Operation, { kind: "con
       }
       return rpcRequest(
         "session/mcpReconnect",
-        { threadId, serverName, ...genParam },
+        { threadId, serverName, expectedGeneration },
         { stage: "session/mcp", action, threadId, serverName },
       );
     }
@@ -216,7 +282,7 @@ function planMcpControl(ctx: RuntimeContext, op: Extract<Operation, { kind: "con
     }
     return rpcRequest(
       "session/mcpToggle",
-      { threadId, serverName, enabled: next.enabled, ...genParam },
+      { threadId, serverName, enabled: next.enabled, expectedGeneration },
       { stage: "session/mcp", action, threadId, serverName, enabled: next.enabled },
     );
   }
@@ -422,6 +488,24 @@ export function runtimeResponse(
   const state = asObject(rawState);
 
   if (reply.kind === "error") {
+    if (op.kind === "control" && op.action === "mcp") {
+      if (reply.error.code === -32012) {
+        return refused("Live session handle changed or mismatched", "binding_mismatch", false);
+      }
+      if (reply.error.code === -32011) {
+        return refused("Account access is blocked pending verified authority", "authentication_required", false);
+      }
+      if (reply.error.code === -32010) {
+        return refused("Live session handle is unavailable", "provider_refused", false);
+      }
+      if (reply.error.code === -32601) {
+        return refused("MCP server action is unsupported by this runtime", "provider_refused", false);
+      }
+      if (reply.error.code === -32602) {
+        return refused("MCP control request was refused by session policy", "provider_refused", false);
+      }
+      return refused("MCP control failed", "provider_refused", false);
+    }
     const errorData = asObject(reply.error.data);
     const isEntitlementBlocked = reply.error.code === -32011;
     const code: RuntimeFailure["code"] = reply.error.code === -32012
@@ -579,11 +663,21 @@ export function runtimeResponse(
         if (typeof value.generation !== "number" || !Number.isSafeInteger(value.generation) || value.generation < 0) {
           return refused("Claude SDK MCP status generation unverified", "invalid_schema");
         }
+        if (value.available && value.generation <= 0) {
+          return refused("Claude SDK MCP available status requires positive generation", "invalid_schema");
+        }
+        if (!value.available && value.generation !== 0) {
+          return refused("Claude SDK MCP unavailable status requires zero generation", "invalid_schema");
+        }
         const servers = sanitizeMcpServerList(value.servers);
         if (!servers || (!value.available && servers.length > 0)) {
           return refused("Claude SDK MCP server inventory payload unverified", "invalid_schema");
         }
-        const reason = asText(value.reason)?.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 256);
+        const reason = typeof value.reason === "string" && MCP_STATIC_REASONS.has(value.reason)
+          ? value.reason
+          : !value.available
+            ? "Live session handle is not active."
+            : undefined;
         return {
           kind: "complete",
           result: {

@@ -3,6 +3,7 @@ import type { ProviderDescriptor, Tab } from "../../lib/types";
 export type McpServerStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled" | "unknown";
 export type McpTransport = "stdio" | "sse" | "http" | "sdk" | "claudeai-proxy";
 export type McpControlAction = "status" | "reconnect" | "toggle";
+export type McpOutcomeStatus = "verified" | "pending" | "failed";
 
 export interface McpServerInfo {
   name: string;
@@ -30,11 +31,20 @@ export interface McpBinding {
   generation: number;
 }
 
+export interface McpMutationOutcome {
+  action: McpControlAction;
+  serverName: string;
+  status: McpOutcomeStatus;
+  observedState: McpServerStatus;
+  message: string;
+}
+
 export interface McpServersSnapshot {
   supported: boolean;
   available: boolean;
   reason?: string;
   binding?: McpBinding;
+  outcome?: McpMutationOutcome;
   servers: readonly McpServerEntry[];
 }
 
@@ -87,6 +97,7 @@ export function buildMcpMutationRequest(
   enabled?: boolean,
 ): McpRequest | null {
   if (!snapshot?.supported || !snapshot.available || !snapshot.binding) return null;
+  if (!Number.isSafeInteger(snapshot.binding.generation) || snapshot.binding.generation <= 0) return null;
   const trimmed = serverName.trim();
   if (!trimmed || trimmed !== serverName) return null;
   if (action === "toggle") {
@@ -96,39 +107,80 @@ export function buildMcpMutationRequest(
   return { action, binding: snapshot.binding, serverName };
 }
 
-export function sanitizeMcpUiMessage(raw: unknown, fallback: string): string {
-  const text = raw instanceof Error ? raw.message : typeof raw === "string" ? raw : "";
-  const cleaned = text
-    .replace(/(?:https?|wss?):\/\/[^\s"'<>]+/gi, "<redacted-url>")
-    .replace(/\b[A-Z][A-Z0-9_]{2,}=[^\s,;]+/g, "<redacted-env>")
-    .replace(/(?:sk-[A-Za-z0-9_-]{8,}|(?:Bearer|Basic)\s+[^\s"']+)/gi, "<redacted>")
-    .replace(/[\x00-\x1f\x7f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200);
-  return cleaned || fallback;
+export function staticMcpUiError(kind: "load" | "refresh" | "reconnect" | "toggle"): string {
+  switch (kind) {
+    case "load":
+    case "refresh":
+      return "Could not load live MCP server status. Refresh to check again.";
+    case "reconnect":
+      return "Could not reconnect MCP server. Refresh status to inspect current state.";
+    case "toggle":
+      return "Could not update MCP server state. Refresh status to inspect current state.";
+  }
 }
 
-export function describeMcpOutcome(
+export function evaluateMcpOutcome(
   action: "refresh" | "reconnect" | "toggle",
   snapshot: McpServersSnapshot,
   serverName?: string,
   enabled?: boolean,
-): string {
+): { kind: McpOutcomeStatus; text: string } {
   if (action === "refresh") {
-    if (!snapshot.available) return snapshot.reason ?? "MCP servers unavailable.";
+    if (!snapshot.supported || !snapshot.available) {
+      return { kind: "failed", text: "MCP servers are unavailable for this session." };
+    }
     const count = snapshot.servers.length;
-    return count === 0
-      ? "Refreshed: no MCP servers configured."
-      : `Refreshed ${count} MCP ${count === 1 ? "server" : "servers"}.`;
+    return {
+      kind: "verified",
+      text: count === 0
+        ? "Refreshed: no MCP servers configured."
+        : `Refreshed ${count} MCP ${count === 1 ? "server" : "servers"}.`,
+    };
   }
-  const target = snapshot.servers.find((server) => server.name === serverName);
-  if (!target) {
-    return `${serverName ?? "MCP server"} status updated.`;
+
+  if (!snapshot.supported || !snapshot.available || !serverName) {
+    return { kind: "failed", text: "Live MCP session handle is unavailable." };
   }
-  const label = mcpStatusLabel(target.status);
+  const matches = snapshot.servers.filter((server) => server.name === serverName);
+  if (matches.length !== 1) {
+    return { kind: "failed", text: `Refreshed status did not confirm ${serverName}.` };
+  }
+  const target = matches[0];
+  const serviceOutcome = snapshot.outcome && snapshot.outcome.serverName === serverName
+    ? snapshot.outcome
+    : null;
+
   if (action === "reconnect") {
-    return `Reconnected ${target.name}: ${label}.`;
+    if (target.status === "connected" && serviceOutcome?.status !== "failed" && serviceOutcome?.status !== "pending") {
+      return { kind: "verified", text: `Reconnected ${target.name}: Connected.` };
+    }
+    if (target.status === "pending" || serviceOutcome?.status === "pending") {
+      return { kind: "pending", text: `Reconnect for ${target.name} is still pending.` };
+    }
+    if (target.status === "needs-auth") {
+      return { kind: "failed", text: `Reconnect for ${target.name} requires authentication.` };
+    }
+    return { kind: "failed", text: `Reconnect for ${target.name} failed (${mcpStatusLabel(target.status)}).` };
   }
-  return `${enabled ? "Enabled" : "Disabled"} ${target.name}: ${label}.`;
+
+  if (enabled === false) {
+    if (target.status === "disabled" && serviceOutcome?.status !== "failed" && serviceOutcome?.status !== "pending") {
+      return { kind: "verified", text: `Disabled ${target.name}.` };
+    }
+    if (target.status === "pending" || serviceOutcome?.status === "pending") {
+      return { kind: "pending", text: `Disabling ${target.name} is still pending.` };
+    }
+    return { kind: "failed", text: `Disabling ${target.name} was not confirmed (${mcpStatusLabel(target.status)}).` };
+  }
+
+  if (target.status === "connected" && serviceOutcome?.status !== "failed" && serviceOutcome?.status !== "pending") {
+    return { kind: "verified", text: `Enabled ${target.name}: Connected.` };
+  }
+  if (target.status === "pending" || serviceOutcome?.status === "pending") {
+    return { kind: "pending", text: `Enabling ${target.name} is still pending.` };
+  }
+  if (target.status === "needs-auth") {
+    return { kind: "failed", text: `Enabled ${target.name}, but authentication is required.` };
+  }
+  return { kind: "failed", text: `Enabling ${target.name} failed (${mcpStatusLabel(target.status)}).` };
 }

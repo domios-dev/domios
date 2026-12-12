@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
-import { DEV_BUILD } from "../../lib/devBuild";
 import {
   buildMcpMutationRequest,
-  describeMcpOutcome,
-  sanitizeMcpUiMessage,
+  evaluateMcpOutcome,
+  staticMcpUiError,
   type McpRequest,
   type McpServersSnapshot,
 } from "./mcpModel";
@@ -51,10 +50,11 @@ export function useSessionMcp(tabId: string, open: boolean) {
         if (currentTab.current !== targetTab || seqRef.current !== seq) return;
         setSnapshot(value);
       })
-      .catch((err) => {
-        if (DEV_BUILD) console.debug("Session MCP status unavailable", err);
+      .catch(() => {
         if (currentTab.current !== targetTab || seqRef.current !== seq) return;
-        setError(sanitizeMcpUiMessage(err, "MCP server status is unavailable."));
+        setSnapshot(null);
+        setNotice(null);
+        setError(staticMcpUiError("load"));
       })
       .finally(() => {
         if (seqRef.current !== seq) return;
@@ -69,7 +69,6 @@ export function useSessionMcp(tabId: string, open: boolean) {
   const runControl = async (
     nextPending: Exclude<McpPendingState, null | { kind: "load" }>,
     request: McpRequest,
-    fallbackError: string,
   ) => {
     if (inFlight.current) return;
     const targetTab = tabId;
@@ -85,18 +84,24 @@ export function useSessionMcp(tabId: string, open: boolean) {
       });
       if (currentTab.current !== targetTab || seqRef.current !== seq) return;
       setSnapshot(value);
-      setNotice(
-        describeMcpOutcome(
-          nextPending.kind,
-          value,
-          nextPending.kind === "refresh" ? undefined : nextPending.serverName,
-          nextPending.kind === "toggle" ? nextPending.enabled : undefined,
-        ),
+      const outcome = evaluateMcpOutcome(
+        nextPending.kind,
+        value,
+        nextPending.kind === "refresh" ? undefined : nextPending.serverName,
+        nextPending.kind === "toggle" ? nextPending.enabled : undefined,
       );
-    } catch (err) {
-      if (DEV_BUILD) console.debug("Session MCP control refused", err);
+      if (outcome.kind === "failed") {
+        setNotice(null);
+        setError(outcome.text);
+      } else {
+        setError(null);
+        setNotice(outcome.text);
+      }
+    } catch {
       if (currentTab.current !== targetTab || seqRef.current !== seq) return;
-      setError(sanitizeMcpUiMessage(err, fallbackError));
+      setSnapshot(null);
+      setNotice(null);
+      setError(staticMcpUiError(nextPending.kind));
     } finally {
       if (seqRef.current === seq) {
         inFlight.current = false;
@@ -106,29 +111,29 @@ export function useSessionMcp(tabId: string, open: boolean) {
   };
 
   const refresh = () => {
-    void runControl({ kind: "refresh" }, { action: "status" }, "Could not refresh MCP servers.");
+    void runControl({ kind: "refresh" }, { action: "status" });
   };
 
   const reconnect = (serverName: string) => {
     const request = buildMcpMutationRequest(snapshot, "reconnect", serverName);
     if (!request) {
+      setSnapshot(null);
+      setNotice(null);
       setError("Live session binding is unavailable; refresh MCP status first.");
       return;
     }
-    void runControl({ kind: "reconnect", serverName }, request, `Could not reconnect ${serverName}.`);
+    void runControl({ kind: "reconnect", serverName }, request);
   };
 
   const toggle = (serverName: string, enabled: boolean) => {
     const request = buildMcpMutationRequest(snapshot, "toggle", serverName, enabled);
     if (!request) {
+      setSnapshot(null);
+      setNotice(null);
       setError("Live session binding is unavailable; refresh MCP status first.");
       return;
     }
-    void runControl(
-      { kind: "toggle", serverName, enabled },
-      request,
-      `Could not ${enabled ? "enable" : "disable"} ${serverName}.`,
-    );
+    void runControl({ kind: "toggle", serverName, enabled }, request);
   };
 
   return {

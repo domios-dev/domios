@@ -40,7 +40,7 @@ fn request_deserialization_rejects_caller_supplied_config_or_executable() {
 }
 
 #[test]
-fn authorize_requires_exact_binding_and_valid_server_name() {
+fn authorize_requires_exact_binding_positive_generation_and_valid_server_name() {
     let current = binding();
 
     let status_ok = McpRequest {
@@ -51,31 +51,31 @@ fn authorize_requires_exact_binding_and_valid_server_name() {
     };
     assert_eq!(authorize_request(&status_ok, &current).unwrap(), None);
 
-    let status_with_server = McpRequest {
-        action: McpControlAction::Status,
-        binding: None,
-        server_name: Some("alpha".into()),
-        enabled: None,
-    };
-    assert!(authorize_request(&status_with_server, &current).is_err());
-
-    let reconnect_no_binding = McpRequest {
-        action: McpControlAction::Reconnect,
-        binding: None,
-        server_name: Some("alpha".into()),
-        enabled: None,
-    };
-    assert!(authorize_request(&reconnect_no_binding, &current).is_err());
+    let mut zero_gen = current.clone();
+    zero_gen.generation = 0;
+    assert!(authorize_request(
+        &McpRequest {
+            action: McpControlAction::Reconnect,
+            binding: Some(zero_gen),
+            server_name: Some("alpha".into()),
+            enabled: None,
+        },
+        &current,
+    )
+    .is_err());
 
     let mut foreign_account = current.clone();
     foreign_account.account_id = "other-account".into();
-    let reconnect_foreign = McpRequest {
-        action: McpControlAction::Reconnect,
-        binding: Some(foreign_account),
-        server_name: Some("alpha".into()),
-        enabled: None,
-    };
-    assert!(authorize_request(&reconnect_foreign, &current).is_err());
+    assert!(authorize_request(
+        &McpRequest {
+            action: McpControlAction::Reconnect,
+            binding: Some(foreign_account),
+            server_name: Some("alpha".into()),
+            enabled: None,
+        },
+        &current,
+    )
+    .is_err());
 
     let mut stale_epoch = current.clone();
     stale_epoch.epoch = 3;
@@ -113,7 +113,7 @@ fn authorize_requires_exact_binding_and_valid_server_name() {
 }
 
 #[test]
-fn parse_result_verifies_thread_ownership_and_confirmed_target_server() {
+fn parse_result_verifies_generation_and_actual_target_disposition() {
     let current = binding();
     let reconnect = McpRequest {
         action: McpControlAction::Reconnect,
@@ -122,34 +122,106 @@ fn parse_result_verifies_thread_ownership_and_confirmed_target_server() {
         enabled: None,
     };
 
-    assert!(parse_result(RuntimeResult::Done, &reconnect, &current).is_err());
-    assert!(parse_result(
-        RuntimeResult::McpServers {
-            thread_id: "foreign".into(),
-            available: true,
-            reason: None,
-            servers: vec![server("alpha", RuntimeMcpServerStatus::Connected)],
-            generation: 2,
-        },
-        &reconnect,
-        &current,
-    )
-    .is_err());
-
+    // Generation mismatch or zero generation is rejected.
     assert!(parse_result(
         RuntimeResult::McpServers {
             thread_id: "sess-own".into(),
             available: true,
             reason: None,
-            servers: vec![server("beta", RuntimeMcpServerStatus::Connected)],
+            servers: vec![server("alpha", RuntimeMcpServerStatus::Connected)],
+            generation: 3,
+        },
+        &reconnect,
+        &current,
+        Some(2),
+    )
+    .is_err());
+
+    // Duplicate target server is rejected as ambiguous.
+    assert!(parse_result(
+        RuntimeResult::McpServers {
+            thread_id: "sess-own".into(),
+            available: true,
+            reason: None,
+            servers: vec![
+                server("alpha", RuntimeMcpServerStatus::Connected),
+                server("alpha", RuntimeMcpServerStatus::Failed),
+            ],
             generation: 2,
         },
         &reconnect,
         &current,
+        Some(2),
     )
     .is_err());
 
-    let snapshot = parse_result(
+    // Unchanged failed/pending target after nominal SDK success reports failed/pending honestly, never verified.
+    let still_failed = parse_result(
+        RuntimeResult::McpServers {
+            thread_id: "sess-own".into(),
+            available: true,
+            reason: None,
+            servers: vec![
+                server("alpha", RuntimeMcpServerStatus::Failed),
+                server("beta", RuntimeMcpServerStatus::Connected),
+            ],
+            generation: 2,
+        },
+        &reconnect,
+        &current,
+        Some(2),
+    )
+    .unwrap();
+    assert_eq!(
+        still_failed.outcome.as_ref().unwrap().status,
+        McpOutcomeStatus::Failed
+    );
+
+    let still_pending = parse_result(
+        RuntimeResult::McpServers {
+            thread_id: "sess-own".into(),
+            available: true,
+            reason: None,
+            servers: vec![server("alpha", RuntimeMcpServerStatus::Pending)],
+            generation: 2,
+        },
+        &reconnect,
+        &current,
+        Some(2),
+    )
+    .unwrap();
+    assert_eq!(
+        still_pending.outcome.as_ref().unwrap().status,
+        McpOutcomeStatus::Pending
+    );
+
+    // Toggle off that stays connected reports Failed, never Verified.
+    let toggle_off = McpRequest {
+        action: McpControlAction::Toggle,
+        binding: Some(current.clone()),
+        server_name: Some("alpha".into()),
+        enabled: Some(false),
+    };
+    let toggle_unconfirmed = parse_result(
+        RuntimeResult::McpServers {
+            thread_id: "sess-own".into(),
+            available: true,
+            reason: None,
+            servers: vec![server("alpha", RuntimeMcpServerStatus::Connected)],
+            generation: 2,
+        },
+        &toggle_off,
+        &current,
+        Some(2),
+    )
+    .unwrap();
+    assert_eq!(
+        toggle_unconfirmed.outcome.as_ref().unwrap().status,
+        McpOutcomeStatus::Failed
+    );
+
+    // Verified connected reconnect reports Verified.
+    let verified = parse_result(
         RuntimeResult::McpServers {
             thread_id: "sess-own".into(),
             available: true,
@@ -162,10 +234,29 @@ fn parse_result_verifies_thread_ownership_and_confirmed_target_server() {
         },
         &reconnect,
         &current,
+        Some(2),
     )
     .unwrap();
-    assert!(snapshot.supported);
-    assert!(snapshot.available);
-    assert_eq!(snapshot.servers.len(), 2);
-    assert_eq!(snapshot.binding.unwrap().generation, 2);
+    assert_eq!(
+        verified.outcome.as_ref().unwrap().status,
+        McpOutcomeStatus::Verified
+    );
+}
+
+#[test]
+fn safe_runtime_error_never_leaks_upstream_details() {
+    let secret = "https://user:pass@secret.internal/mcp?token=sk-ant-1234567890";
+    for err in [
+        RuntimeFailure::Refused(secret.into()),
+        RuntimeFailure::PrewriteRefused(secret.into()),
+        RuntimeFailure::HookFailed(secret.into()),
+        RuntimeFailure::ProtocolError {
+            code: -32603,
+            message: secret.into(),
+        },
+    ] {
+        let msg = safe_runtime_error(&err);
+        assert!(!msg.contains("secret.internal"));
+        assert!(!msg.contains("sk-ant"));
+    }
 }

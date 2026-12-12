@@ -175,6 +175,10 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     return tab?.agent_type ?? (tab?.backing?.kind === "chat_backend" ? tab.backing.plugin_id : null);
   });
   const remotePeerId = useMuxSelector(state => state.tabs[tabId]?.remote_peer_id ?? null);
+  const mcpSessionKey = useMuxSelector(state => {
+    const tab = state.tabs[tabId];
+    return `${tabId}:${tab?.agent_session_id ?? ""}:${tab?.session_binding_nonce ?? ""}`;
+  });
   const descriptor = useAgentDescriptor(providerId);
   const backgroundWork = useComposerBackgroundWorkStatus();
   const reportedBackground = composerBackgroundWorkBubble(backgroundWork.items);
@@ -353,7 +357,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     background: () => <ComposerBackgroundWorkPanel items={backgroundItems} onStop={backgroundWork.stop}
       onViewOutput={backgroundWork.viewOutput} onAskStop={backgroundWork.askStop} agentName={backgroundWork.agentName}
       internalAgentLabel={subagentLabel} />,
-    mcp: () => <SessionMcpDetails key={tabId} tabId={tabId} />,
+    mcp: () => <SessionMcpDetails key={mcpSessionKey} tabId={tabId} />,
   };
 
   const fallbackTitle = () => {

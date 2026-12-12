@@ -631,8 +631,8 @@ fn validate_runtime_result(
         }
         (
             RuntimeOperation::Control { thread_id: Some(target), action, .. },
-            RuntimeResult::McpServers { thread_id, available, reason, servers, .. },
-        ) => mcp::validate_result(action, target, thread_id, *available, reason.as_deref(), servers)?,
+            RuntimeResult::McpServers { thread_id, available, reason, servers, generation },
+        ) => mcp::validate_result(action, target, thread_id, *available, reason.as_deref(), servers, *generation)?,
         (
             RuntimeOperation::BackgroundProcesses { thread_id: target, action: RuntimeBackgroundProcessAction::List { cursor } },
             RuntimeResult::BackgroundProcesses { thread_id, processes, next_cursor },

@@ -13,6 +13,7 @@ export function SessionMcpDetails({ tabId }: { tabId: string }) {
   const mcp = useSessionMcp(tabId, true);
   const statusText = pendingAnnouncement(mcp.pending) ?? mcp.notice;
   const unavailable = mcp.snapshot !== null && (!mcp.snapshot.supported || !mcp.snapshot.available);
+  const canMutate = !mcp.busy && Boolean(mcp.snapshot?.binding && mcp.snapshot.binding.generation > 0);
 
   return (
     <div className="min-w-0 w-full space-y-2 text-xs text-[var(--ct-fg)]" data-testid="session-mcp-panel">
@@ -92,7 +93,7 @@ export function SessionMcpDetails({ tabId }: { tabId: string }) {
                     <button
                       type="button"
                       className="rounded border border-[var(--ct-border)] px-2 py-0.5 text-[11px] disabled:opacity-50"
-                      disabled={mcp.busy}
+                      disabled={!canMutate}
                       aria-label={`Reconnect ${server.name}`}
                       onClick={() => mcp.reconnect(server.name)}
                     >
@@ -103,7 +104,7 @@ export function SessionMcpDetails({ tabId }: { tabId: string }) {
                     <button
                       type="button"
                       className="rounded border border-[var(--ct-border)] px-2 py-0.5 text-[11px] disabled:opacity-50"
-                      disabled={mcp.busy}
+                      disabled={!canMutate}
                       aria-pressed={!isDisabled}
                       aria-label={`${isDisabled ? "Enable" : "Disable"} ${server.name}`}
                       onClick={() => mcp.toggle(server.name, isDisabled)}

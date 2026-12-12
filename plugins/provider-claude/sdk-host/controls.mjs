@@ -643,41 +643,78 @@ const MCP_ACTION_ALLOWED_KEYS = Object.freeze({
   toggle: new Set([...MCP_COMMON_ALLOWED_KEYS, "serverName", "enabled"]),
 });
 
-const ALLOWED_MCP_STATUSES = new Set([
+const KNOWN_MCP_STATUSES = new Set([
   "connected",
   "failed",
   "needs-auth",
   "pending",
   "disabled",
-  "unknown",
 ]);
 
-const ALLOWED_MCP_TRANSPORTS = new Set([
+const ACTIONABLE_MCP_TRANSPORTS = new Set([
   "stdio",
   "sse",
   "http",
-  "sdk",
   "claudeai-proxy",
 ]);
 
-const SAFE_SCOPE_RE = /^[A-Za-z0-9._-]{1,32}$/;
+const DISPLAY_MCP_TRANSPORTS = new Set([
+  ...ACTIONABLE_MCP_TRANSPORTS,
+  "sdk",
+]);
+
+const RECONNECTABLE_MCP_SCOPES = new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic",
+  "plugin",
+  "claudeai",
+]);
+
+const TOGGLEABLE_MCP_SCOPES = new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic",
+]);
+
+const DISPLAY_MCP_SCOPES = new Set([
+  ...RECONNECTABLE_MCP_SCOPES,
+  "managed",
+]);
+
+const SAFE_SERVER_INFO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
+const SAFE_SERVER_INFO_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/;
 const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 const MAX_MCP_SERVERS = 64;
-const MAX_MCP_ERROR_LEN = 200;
 
-export function sanitizeMcpErrorText(raw, secrets = []) {
-  let out = redactText(String(raw ?? ""), secrets);
-  out = out.replace(/(?:https?|wss?):\/\/[^\s"'<>]+/gi, "<redacted-url>");
-  out = out.replace(/\b[A-Z][A-Z0-9_]{2,}=[^\s,;]+/g, "<redacted-env>");
-  out = out.replace(/(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{10,}|xox[baprs]-[A-Za-z0-9-]{10,}|(?:Bearer|Basic)\s+[^\s"']+)/gi, "<redacted>");
-  out = out.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
-  return out.slice(0, MAX_MCP_ERROR_LEN);
+function isExactUnmodifiedServerId(raw, secrets = []) {
+  if (typeof raw !== "string") return false;
+  if (!raw || raw.length > 128 || raw.trim() !== raw || CONTROL_CHARS_RE.test(raw)) return false;
+  return redactText(raw, secrets) === raw;
+}
+
+function staticMcpServerError(status, hasError) {
+  if (status === "needs-auth") return "Authentication required";
+  if (status === "failed" || hasError) return "Connection failed";
+  return undefined;
+}
+
+function staticSdkFailureMessage(kind, timedOut) {
+  if (kind === "status") {
+    return timedOut ? "MCP server status request timed out" : "MCP server status check failed";
+  }
+  if (kind === "reconnect") {
+    return timedOut ? "MCP server reconnect timed out" : "MCP server reconnect failed";
+  }
+  return timedOut ? "MCP server toggle timed out" : "MCP server toggle failed";
 }
 
 export function validateMcpControlRequest(action, params = {}) {
   const allowedKeys = MCP_ACTION_ALLOWED_KEYS[action];
   if (!allowedKeys) {
-    return { ok: false, code: RPC_ERROR.METHOD_NOT_FOUND, reason: `Unsupported MCP control action '${action}'` };
+    return { ok: false, code: RPC_ERROR.METHOD_NOT_FOUND, reason: "Unsupported MCP control action" };
   }
   if (!params || typeof params !== "object" || Array.isArray(params)) {
     return { ok: false, code: RPC_ERROR.INVALID_PARAMS, reason: "MCP control parameters must be an object" };
@@ -691,7 +728,7 @@ export function validateMcpControlRequest(action, params = {}) {
       };
     }
     if (!allowedKeys.has(key)) {
-      return { ok: false, code: RPC_ERROR.INVALID_PARAMS, reason: `Unexpected MCP control parameter '${key}'` };
+      return { ok: false, code: RPC_ERROR.INVALID_PARAMS, reason: "Unexpected MCP control parameter" };
     }
   }
   const threadId = typeof params.threadId === "string" ? params.threadId.trim() : "";
@@ -707,6 +744,9 @@ export function validateMcpControlRequest(action, params = {}) {
   }
   let serverName = null;
   if (action === "reconnect" || action === "toggle") {
+    if (expectedGeneration === null || expectedGeneration <= 0) {
+      return { ok: false, code: RPC_ERROR.INVALID_PARAMS, reason: "MCP mutation requires a positive expectedGeneration" };
+    }
     if (typeof params.serverName !== "string") {
       return { ok: false, code: RPC_ERROR.INVALID_PARAMS, reason: "MCP control requires a serverName string" };
     }
@@ -714,7 +754,7 @@ export function validateMcpControlRequest(action, params = {}) {
     if (!trimmed || trimmed !== params.serverName || trimmed.length > 128 || CONTROL_CHARS_RE.test(trimmed)) {
       return { ok: false, code: RPC_ERROR.INVALID_PARAMS, reason: "MCP serverName is malformed" };
     }
-    serverName = trimmed;
+    serverName = params.serverName;
   }
   let enabled = null;
   if (action === "toggle") {
@@ -726,56 +766,89 @@ export function validateMcpControlRequest(action, params = {}) {
   return { ok: true, threadId, expectedGeneration, serverName, enabled };
 }
 
-export function sanitizeMcpServerList(rawServers, { secrets = [], toggleSupported = false } = {}) {
-  if (!Array.isArray(rawServers)) return [];
-  const out = [];
-  const seen = new Set();
+export function inspectRawMcpInventory(
+  rawServers,
+  { secrets = [], reconnectSupported = false, toggleSupported = false } = {},
+) {
+  const servers = [];
+  const targets = new Map();
+  const ambiguousNames = new Set();
+  if (!Array.isArray(rawServers)) {
+    return { servers, targets, ambiguousNames };
+  }
+
+  const rawNameCounts = new Map();
   for (const entry of rawServers) {
-    if (out.length >= MAX_MCP_SERVERS) break;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
-    const rawName = typeof entry.name === "string" ? entry.name.trim() : "";
-    const name = redactText(rawName, secrets).replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 128);
-    if (!name || seen.has(name)) continue;
-    seen.add(name);
+    if (typeof entry.name === "string") {
+      rawNameCounts.set(entry.name, (rawNameCounts.get(entry.name) ?? 0) + 1);
+    }
+  }
+  for (const [name, count] of rawNameCounts.entries()) {
+    if (count > 1) ambiguousNames.add(name);
+  }
 
-    const rawStatus = typeof entry.status === "string" ? entry.status.trim().toLowerCase() : "";
-    const status = ALLOWED_MCP_STATUSES.has(rawStatus) ? rawStatus : "unknown";
+  const emitted = new Set();
+  for (const entry of rawServers) {
+    if (servers.length >= MAX_MCP_SERVERS) break;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    if (!isExactUnmodifiedServerId(entry.name, secrets)) continue;
 
-    const rawTransport = typeof entry.config?.type === "string"
-      ? entry.config.type.trim().toLowerCase()
-      : typeof entry.type === "string"
-        ? entry.type.trim().toLowerCase()
+    const exactName = entry.name;
+    if (emitted.has(exactName)) continue;
+    emitted.add(exactName);
+
+    const isUnique = !ambiguousNames.has(exactName);
+    const rawStatus = typeof entry.status === "string" && entry.status === entry.status.trim()
+      ? entry.status.toLowerCase()
+      : "";
+    const hasKnownStatus = KNOWN_MCP_STATUSES.has(rawStatus);
+    const status = hasKnownStatus ? rawStatus : "unknown";
+
+    const rawTransport = typeof entry.config?.type === "string" && entry.config.type === entry.config.type.trim()
+      ? entry.config.type.toLowerCase()
+      : typeof entry.type === "string" && entry.type === entry.type.trim()
+        ? entry.type.toLowerCase()
         : "";
-    const transport = ALLOWED_MCP_TRANSPORTS.has(rawTransport) ? rawTransport : undefined;
+    const transport = DISPLAY_MCP_TRANSPORTS.has(rawTransport) ? rawTransport : undefined;
+    const hasActionableTransport = ACTIONABLE_MCP_TRANSPORTS.has(rawTransport);
 
-    const rawScope = typeof entry.scope === "string" ? entry.scope.trim() : "";
-    const scope = SAFE_SCOPE_RE.test(rawScope) ? rawScope : undefined;
+    const rawScope = typeof entry.scope === "string" && entry.scope === entry.scope.trim()
+      ? entry.scope.toLowerCase()
+      : "";
+    const scope = DISPLAY_MCP_SCOPES.has(rawScope) ? rawScope : undefined;
 
     let serverInfo;
     if (entry.serverInfo && typeof entry.serverInfo === "object" && !Array.isArray(entry.serverInfo)) {
-      const infoName = typeof entry.serverInfo.name === "string"
-        ? redactText(entry.serverInfo.name, secrets).replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 128)
-        : "";
-      const infoVersion = typeof entry.serverInfo.version === "string"
-        ? redactText(entry.serverInfo.version, secrets).replace(/[\x00-\x1f\x7f]+/g, "").trim().slice(0, 64)
-        : "";
-      if (infoName) {
-        serverInfo = { name: infoName, ...(infoVersion ? { version: infoVersion } : {}) };
+      const rawInfoName = typeof entry.serverInfo.name === "string" ? entry.serverInfo.name : "";
+      const rawInfoVersion = typeof entry.serverInfo.version === "string" ? entry.serverInfo.version : "";
+      if (SAFE_SERVER_INFO_NAME_RE.test(rawInfoName) && redactText(rawInfoName, secrets) === rawInfoName) {
+        const safeVersion = SAFE_SERVER_INFO_VERSION_RE.test(rawInfoVersion)
+          && redactText(rawInfoVersion, secrets) === rawInfoVersion
+          ? rawInfoVersion
+          : undefined;
+        serverInfo = { name: rawInfoName, ...(safeVersion ? { version: safeVersion } : {}) };
       }
     }
 
     const toolCount = Array.isArray(entry.tools) ? Math.min(1024, entry.tools.length) : undefined;
-    const error = typeof entry.error === "string" && entry.error.trim()
-      ? sanitizeMcpErrorText(entry.error, secrets) || "MCP server error"
-      : undefined;
+    const hasRawError = typeof entry.error === "string" && entry.error.trim().length > 0;
+    const error = isUnique ? staticMcpServerError(status, hasRawError) : "Ambiguous server entry";
 
-    const isSdkInProcess = transport === "sdk";
-    const isManaged = scope === "managed";
-    const canReconnect = !isSdkInProcess && status !== "disabled";
-    const canToggle = Boolean(toggleSupported) && !isSdkInProcess && !isManaged;
+    const canReconnect = Boolean(reconnectSupported)
+      && isUnique
+      && hasKnownStatus
+      && status !== "disabled"
+      && hasActionableTransport
+      && RECONNECTABLE_MCP_SCOPES.has(rawScope);
+    const canToggle = Boolean(toggleSupported)
+      && isUnique
+      && hasKnownStatus
+      && hasActionableTransport
+      && TOGGLEABLE_MCP_SCOPES.has(rawScope);
 
-    out.push({
-      name,
+    const view = {
+      name: exactName,
       status,
       ...(transport ? { transport } : {}),
       ...(scope ? { scope } : {}),
@@ -784,9 +857,13 @@ export function sanitizeMcpServerList(rawServers, { secrets = [], toggleSupporte
       ...(error ? { error } : {}),
       canReconnect,
       canToggle,
-    });
+    };
+    servers.push(view);
+    if (isUnique) {
+      targets.set(exactName, { exactName, status, canReconnect, canToggle });
+    }
   }
-  return out;
+  return { servers, targets, ambiguousNames };
 }
 
 export async function executeLiveMcpControl({
@@ -810,8 +887,19 @@ export async function executeLiveMcpControl({
   if (checked.threadId !== initial.session.sessionId) {
     fail(RPC_ERROR.ACCOUNT_MISMATCH, "MCP control requires the exact bound Claude session");
   }
-  if (checked.expectedGeneration !== null && checked.expectedGeneration !== initial.generation) {
-    fail(RPC_ERROR.ACCOUNT_MISMATCH, "MCP control targets a stale session generation");
+
+  const initialHandle = initial.liveHandle;
+  const anchor = {
+    sessionRef: initial.session,
+    sessionId: initial.session.sessionId,
+    generation: initialHandle ? initialHandle.generation : initial.generation,
+    queryHandle: initialHandle ? initialHandle.queryHandle : null,
+  };
+  if (anchor.queryHandle && checked.expectedGeneration !== null && checked.expectedGeneration !== anchor.generation) {
+    fail(RPC_ERROR.ACCOUNT_MISMATCH, "MCP control targets a stale live handle generation");
+  }
+  if (!anchor.queryHandle && action !== "status") {
+    fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "No live authorized Claude session handle is active");
   }
 
   const authorityParams = {
@@ -821,131 +909,136 @@ export async function executeLiveMcpControl({
   try {
     await assertAuthority(authorityParams);
   } catch (error) {
-    await onAuthorityLoss();
+    await onAuthorityLoss(anchor);
     throw error;
   }
 
-  const current = getState();
-  const activeHandle = current.activeTurn?.query ?? null;
-  const reusableHandle = current.reusableQuery && !current.reusableQuery.isDead()
-    ? current.reusableQuery.queryHandle
-    : null;
-  const queryHandle = activeHandle || reusableHandle;
-  const snapshot = {
-    sessionRef: current.session,
-    sessionId: current.session?.sessionId || "",
-    generation: current.generation,
-    queryHandle,
-  };
-
-  const assertStillOwned = (stage) => {
+  const assertAnchorOwned = (stage) => {
     const now = getState();
-    const liveMatches = now.activeTurn?.query === snapshot.queryHandle
-      || (now.reusableQuery && !now.reusableQuery.isDead() && now.reusableQuery.queryHandle === snapshot.queryHandle);
     if (
       now.closed
       || !now.initialized
-      || now.session !== snapshot.sessionRef
-      || now.session?.sessionId !== snapshot.sessionId
-      || now.generation !== snapshot.generation
-      || !liveMatches
+      || now.session !== anchor.sessionRef
+      || now.session?.sessionId !== anchor.sessionId
     ) {
-      fail(RPC_ERROR.ACCOUNT_MISMATCH, `Claude session handle superseded while ${stage}`);
+      fail(RPC_ERROR.ACCOUNT_MISMATCH, `Claude session superseded while ${stage}`);
+    }
+    if (anchor.queryHandle === null) {
+      if (now.liveHandle !== null || now.generation !== anchor.generation) {
+        fail(RPC_ERROR.ACCOUNT_MISMATCH, `Claude session handle changed while ${stage}`);
+      }
+      return;
+    }
+    if (
+      !now.liveHandle
+      || now.liveHandle.queryHandle !== anchor.queryHandle
+      || now.liveHandle.generation !== anchor.generation
+      || now.liveHandle.directLocalOwner !== true
+    ) {
+      fail(RPC_ERROR.ACCOUNT_MISMATCH, `Claude live handle superseded while ${stage}`);
     }
   };
 
-  if (!queryHandle) {
-    if (action === "status") {
-      return {
-        threadId: snapshot.sessionId,
-        available: false,
-        reason: "No live Claude session handle is active yet; start a turn first.",
-        servers: [],
-        generation: snapshot.generation,
-      };
-    }
-    fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "No live Claude session handle is active for MCP control");
+  assertAnchorOwned("verifying authority");
+
+  if (!anchor.queryHandle) {
+    return {
+      threadId: anchor.sessionId,
+      available: false,
+      reason: "Live session handle is not active.",
+      servers: [],
+      generation: 0,
+    };
   }
 
+  const queryHandle = anchor.queryHandle;
   if (typeof queryHandle.mcpServerStatus !== "function") {
     if (action === "status") {
       return {
-        threadId: snapshot.sessionId,
+        threadId: anchor.sessionId,
         available: false,
-        reason: "MCP server status inspection is unavailable on this SDK handle.",
+        reason: "MCP server inspection is unavailable on this runtime.",
         servers: [],
-        generation: snapshot.generation,
+        generation: 0,
       };
     }
-    fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "MCP server status inspection is unavailable on this SDK handle");
+    fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "MCP server inspection is unavailable on this runtime");
   }
 
-  if (action === "reconnect" && typeof queryHandle.reconnectMcpServer !== "function") {
-    fail(RPC_ERROR.METHOD_NOT_FOUND, "MCP server reconnect is not supported by this SDK runtime");
-  }
-  if (action === "toggle" && typeof queryHandle.toggleMcpServer !== "function") {
-    fail(RPC_ERROR.METHOD_NOT_FOUND, "MCP server toggle is not supported by this SDK runtime");
-  }
-
+  const reconnectSupported = typeof queryHandle.reconnectMcpServer === "function";
   const toggleSupported = typeof queryHandle.toggleMcpServer === "function";
-  const runSdkCall = async (label, fn) => {
+  if (action === "reconnect" && !reconnectSupported) {
+    fail(RPC_ERROR.METHOD_NOT_FOUND, "MCP server reconnect is not supported by this runtime");
+  }
+  if (action === "toggle" && !toggleSupported) {
+    fail(RPC_ERROR.METHOD_NOT_FOUND, "MCP server toggle is not supported by this runtime");
+  }
+
+  const runSdkCall = async (kind, label, fn) => {
     try {
       return await withTimeout(fn(), timeoutMs, label);
     } catch (error) {
       const now = getState();
-      if (now.reusableQuery?.isDead()) onDeadReusable();
-      const detail = sanitizeMcpErrorText(error instanceof Error ? error.message : String(error), now.secrets);
-      fail(RPC_ERROR.INTERNAL_ERROR, detail || `${label} failed`);
+      if (now.reusableQuery?.queryHandle === anchor.queryHandle && now.reusableQuery.isDead()) {
+        onDeadReusable(anchor.queryHandle);
+      }
+      const timedOut = error instanceof Error && /timed out/i.test(error.message);
+      fail(RPC_ERROR.INTERNAL_ERROR, staticSdkFailureMessage(kind, timedOut));
     }
   };
 
-  const rawBefore = await runSdkCall("Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
-  assertStillOwned("inspecting MCP servers");
-  const beforeServers = sanitizeMcpServerList(rawBefore, {
+  const rawBefore = await runSdkCall("status", "Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
+  assertAnchorOwned("inspecting MCP servers");
+  const beforeInventory = inspectRawMcpInventory(rawBefore, {
     secrets: getState().secrets,
+    reconnectSupported,
     toggleSupported,
   });
 
   if (action === "status") {
     return {
-      threadId: snapshot.sessionId,
+      threadId: anchor.sessionId,
       available: true,
-      servers: beforeServers,
-      generation: snapshot.generation,
+      servers: beforeInventory.servers,
+      generation: anchor.generation,
     };
   }
 
-  const target = beforeServers.find((entry) => entry.name === checked.serverName);
+  if (beforeInventory.ambiguousNames.has(checked.serverName)) {
+    fail(RPC_ERROR.INVALID_PARAMS, "MCP server target is ambiguous on this live session");
+  }
+  const target = beforeInventory.targets.get(checked.serverName);
   if (!target) {
-    fail(RPC_ERROR.INVALID_PARAMS, `MCP server '${checked.serverName}' is not registered on this live session`);
+    fail(RPC_ERROR.INVALID_PARAMS, "MCP server is not registered on this live session");
   }
   if (action === "reconnect" && !target.canReconnect) {
-    fail(RPC_ERROR.INVALID_PARAMS, `MCP server '${target.name}' cannot be reconnected in its current state`);
+    fail(RPC_ERROR.INVALID_PARAMS, "MCP server cannot be reconnected under current session policy");
   }
   if (action === "toggle" && !target.canToggle) {
-    fail(RPC_ERROR.INVALID_PARAMS, `MCP server '${target.name}' cannot be toggled under session policy`);
+    fail(RPC_ERROR.INVALID_PARAMS, "MCP server cannot be toggled under current session policy");
   }
 
-  assertStillOwned(`preparing MCP ${action}`);
+  assertAnchorOwned(`preparing MCP ${action}`);
   if (action === "reconnect") {
-    await runSdkCall("Query.reconnectMcpServer", () => queryHandle.reconnectMcpServer(target.name));
+    await runSdkCall("reconnect", "Query.reconnectMcpServer", () => queryHandle.reconnectMcpServer(target.exactName));
   } else {
-    await runSdkCall("Query.toggleMcpServer", () => queryHandle.toggleMcpServer(target.name, checked.enabled));
+    await runSdkCall("toggle", "Query.toggleMcpServer", () => queryHandle.toggleMcpServer(target.exactName, checked.enabled));
   }
-  assertStillOwned(`applying MCP ${action}`);
+  assertAnchorOwned(`applying MCP ${action}`);
 
-  const rawAfter = await runSdkCall("Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
-  assertStillOwned(`verifying MCP ${action}`);
-  const afterServers = sanitizeMcpServerList(rawAfter, {
+  const rawAfter = await runSdkCall("status", "Query.mcpServerStatus", () => queryHandle.mcpServerStatus());
+  assertAnchorOwned(`verifying MCP ${action}`);
+  const afterInventory = inspectRawMcpInventory(rawAfter, {
     secrets: getState().secrets,
+    reconnectSupported,
     toggleSupported,
   });
 
   return {
-    threadId: snapshot.sessionId,
+    threadId: anchor.sessionId,
     available: true,
-    servers: afterServers,
-    generation: snapshot.generation,
+    servers: afterInventory.servers,
+    generation: anchor.generation,
   };
 }
 
