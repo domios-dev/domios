@@ -207,6 +207,7 @@ pub(crate) fn unbound_worker_binding_hint(
 }
 
 pub(crate) const SUBMIT_UNCONFIRMED_HINT: &str = "delivery is indeterminate (bytes may already have been written and succeeded); check the existing receipt/logs and target effects before retrying; never auto-resend";
+pub(crate) const COMMAND_SUBMIT_UNCONFIRMED_HINT: &str = "indeterminate delivery: command may already have run; inspect the existing receipt/job logs and target effects before retry; never auto-resend";
 
 pub(crate) fn is_submit_unconfirmed_receipt(value: &Value) -> bool {
     let error = value.get("error");
@@ -243,11 +244,43 @@ pub(crate) fn send_text_failure_hint(value: &Value) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn write_pending_written_hints(value: &Value, err: &mut impl std::io::Write) {
-    let _ = writeln!(err, "hint: {SUBMIT_UNCONFIRMED_HINT}");
-    if let Some(id) = value.get("send_id").and_then(Value::as_str) {
+fn write_send_status_hint(send_id: Option<&str>, err: &mut impl Write) {
+    if let Some(id) = send_id.map(str::trim).filter(|id| !id.is_empty()) {
         let _ = writeln!(err, "hint: inspect status with: domios tab send-status {id}");
     }
+}
+
+pub(crate) fn write_pending_written_hints(value: &Value, err: &mut impl Write) {
+    let _ = writeln!(err, "hint: {SUBMIT_UNCONFIRMED_HINT}");
+    write_send_status_hint(value.get("send_id").and_then(Value::as_str), err);
+}
+
+pub(crate) fn is_command_submission_unconfirmed(value: &Value) -> bool {
+    let Some(submission) = value.get("command_submission").and_then(Value::as_object) else {
+        return false;
+    };
+    if submission.get("bytes_written").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
+    ["status", "state"].iter().any(|field| {
+        submission.get(*field).and_then(Value::as_str) == Some("submit_unconfirmed")
+    })
+}
+
+pub(crate) fn write_command_submission_unconfirmed_hints(
+    value: &Value,
+    err: &mut impl Write,
+) -> bool {
+    if !is_command_submission_unconfirmed(value) {
+        return false;
+    }
+    let _ = writeln!(err, "hint: {COMMAND_SUBMIT_UNCONFIRMED_HINT}");
+    let send_id = value
+        .get("send_id")
+        .or_else(|| value.get("command_submission").and_then(|s| s.get("send_id")))
+        .and_then(Value::as_str);
+    write_send_status_hint(send_id, err);
+    true
 }
 
 #[cfg(test)]

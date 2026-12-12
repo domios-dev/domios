@@ -645,4 +645,24 @@ fn submit_unconfirmed_failure_and_pending_surface_indeterminate_check_before_ret
     assert!(err.contains("receipt/logs"), "{err}");
     assert!(err.contains("never auto-resend"), "{err}");
     assert!(err.contains("domios tab send-status send-42"), "{err}");
+
+    let pending_no_id = serde_json::json!({
+        "ok": true, "delivery": "pending", "bytes_written": true, "send_id": "   "
+    });
+    let mut err_no_id = Vec::new();
+    super::write_pending_written_hints(&pending_no_id, &mut err_no_id);
+    let err_no_id = String::from_utf8(err_no_id).unwrap();
+    assert!(err_no_id.contains("indeterminate"), "{err_no_id}");
+    assert!(!err_no_id.contains("send-status"), "{err_no_id}");
+
+    let mut multi_unconfirmed = Vec::new();
+    super::write_multi_tab_unconfirmed_hint(false, &["tab-a".into()], false, &mut multi_unconfirmed);
+    assert!(
+        String::from_utf8(multi_unconfirmed)
+            .unwrap()
+            .contains("indeterminate")
+    );
+    let mut multi_clean = Vec::new();
+    super::write_multi_tab_unconfirmed_hint(false, &[], false, &mut multi_clean);
+    assert!(multi_clean.is_empty());
 }

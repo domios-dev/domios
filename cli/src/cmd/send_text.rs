@@ -119,6 +119,8 @@ pub fn analyze_send_text_response(value: &serde_json::Value) -> SendTextOutcome 
         let message = value
             .get("send_id")
             .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
             .map_or_else(
                 || message.clone(),
                 |id| {
@@ -627,11 +629,25 @@ fn send_text_to_targets(
     for (tab_id, err) in &failures {
         eprintln!("Error {tab_id}: {err}");
     }
-    if !json && (!pending_written.is_empty() || saw_submit_unconfirmed) {
-        eprintln!("hint: {SUBMIT_UNCONFIRMED_HINT}");
-    }
+    write_multi_tab_unconfirmed_hint(
+        json,
+        &pending_written,
+        saw_submit_unconfirmed,
+        &mut std::io::stderr(),
+    );
     if !failures.is_empty() || !held.is_empty() {
         std::process::exit(crate::cmd::print::CLI_ERROR_EXIT_CODE);
+    }
+}
+
+fn write_multi_tab_unconfirmed_hint(
+    json: bool,
+    pending_written: &[String],
+    saw_submit_unconfirmed: bool,
+    err: &mut impl std::io::Write,
+) {
+    if !json && (!pending_written.is_empty() || saw_submit_unconfirmed) {
+        let _ = writeln!(err, "hint: {SUBMIT_UNCONFIRMED_HINT}");
     }
 }
 
