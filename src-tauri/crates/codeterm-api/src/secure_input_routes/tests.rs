@@ -906,7 +906,11 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
         Some(agent_payload),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "agent url should fail: {body}");
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "agent url should fail: {body}"
+    );
 
     let mut spoofed_payload = base_payload;
     spoofed_payload["browserUrl"] =
@@ -919,7 +923,11 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
         Some(spoofed_payload),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "spoofed url should fail: {body}");
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "spoofed url should fail: {body}"
+    );
     assert!(
         body.contains("official HTTPS destination"),
         "spoofed url must fail official url verification: {body}"
@@ -1095,8 +1103,14 @@ async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enf
         format!("/api/secure-input/requests/{req_id}/browser-action/refresh"),
         "/api/secure-input/provider-login/notify-changed".to_owned(),
     ] {
-        let (status, _) =
-            json_request(&app, "POST", &path, &agent_token, Some(serde_json::json!({}))).await;
+        let (status, _) = json_request(
+            &app,
+            "POST",
+            &path,
+            &agent_token,
+            Some(serde_json::json!({})),
+        )
+        .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
@@ -1123,8 +1137,14 @@ async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enf
         .mesh
         .lock()
         .set_peer_access("peer-full-late", AccessLevel::ReadOnly));
-    let (status, list_body) =
-        json_request(&app, "GET", "/api/secure-input/requests", "owner-token", None).await;
+    let (status, list_body) = json_request(
+        &app,
+        "GET",
+        "/api/secure-input/requests",
+        "owner-token",
+        None,
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     let listed: serde_json::Value = serde_json::from_str(&list_body).unwrap();
     let card = listed["requests"]
