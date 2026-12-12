@@ -1095,3 +1095,75 @@ console.log("✓ ACP long session replay keeps real rows for every turn within t
   assert.equal(foreignSettle.events.some(event=>event.kind === "chatItemPatch"),false,"foreign session never settles another session's tools");
   console.log("✓ ACP cut turns settle running tools once on resume/turn-resume across replay, buffered replay, and stale epoch/nonce");
 }
+{
+  const cmdRuntime=loadHooks();
+  const sessionId="cmd-projection-session";
+  const baseCtx:RuntimeContext={...ctx,tabId:"cmd-projection",threadId:undefined};
+  const ip=cmdRuntime.runtimePlan(baseCtx,init);
+  cmdRuntime.runtimeResponse(baseCtx,init,ip.state,{kind:"success",value:{protocolVersion:1,agentCapabilities:{},authMethods:[]}});
+  const op=cmdRuntime.runtimePlan(baseCtx,fresh);
+  cmdRuntime.runtimeResponse(baseCtx,fresh,op.state,{kind:"success",value:{sessionId}});
+  const boundCmd:RuntimeContext={...baseCtx,threadId:sessionId};
+  const submitCmd:Operation={kind:"submitTurn",threadId:sessionId,sendId:"cmd-send-1",input:{text:"run checks",attachments:[]},settings:{}};
+  const submitPlan=cmdRuntime.runtimePlan(boundCmd,submitCmd);
+  const frame=(body:Record<string,JsonValue>):RuntimeFrame=>({kind:"notification",method:"session/update",params:{sessionId,update:body}});
+  const rows=new Map<string,ChatMsg>();
+  const apply=(state:JsonValue, frames:RuntimeFrame[])=>{
+    const out=cmdRuntime.runtimeReduce(boundCmd,state,frames);
+    for (const event of out.events) foldRow(rows,event);
+    return out.state;
+  };
+  let st:JsonValue=null;
+  st=apply(st,[
+    frame({sessionUpdate:"tool_call",toolCallId:"cmd-cancel",title:"Run build",kind:"execute",status:"in_progress",
+      content:[{type:"terminal",terminalId:"term-c",output:"building 🌍\n",exitStatus:{exitCode:0}}],
+      rawOutput:{stdout:"building 🌍\n",env:{SECRET:"x"},exitCode:0}}),
+    frame({sessionUpdate:"tool_call_update",toolCallId:"cmd-cancel",status:"cancelled"}),
+    frame({sessionUpdate:"tool_call",toolCallId:"cmd-ok",title:"Run tests",kind:"execute",status:"in_progress",
+      content:[{type:"terminal",terminalId:"term-ok"}]}),
+    frame({sessionUpdate:"tool_call_update",toolCallId:"cmd-ok",status:"completed",
+      content:[{type:"terminal",terminalId:"term-ok",output:"all green 🌍\n",exitStatus:{exitCode:0}}],
+      rawOutput:{stdout:"opaque",env:{TOKEN:"secret"},args:["--secret"],exitCode:0}}),
+    frame({sessionUpdate:"tool_call_update",toolCallId:"cmd-ok",title:"Run tests (done)",rawOutput:{env:{TOKEN:"secret"},exitCode:0}}),
+    frame({sessionUpdate:"tool_call",toolCallId:"cmd-fail",title:"Run lint",kind:"execute",status:"in_progress",
+      content:[{type:"terminal",terminalId:"term-fail"}]}),
+    frame({sessionUpdate:"tool_call_update",toolCallId:"cmd-fail",status:"failed",
+      rawOutput:{stdout:`head/${"🌍".repeat(6000)}\n`,stderr:"fatal: 日本語 error\n",exit_code:2,env:{API_KEY:"no"},args:["--flag"],metadata:{trace:"drop"}}}),
+    frame({sessionUpdate:"tool_call_update",toolCallId:"cmd-fail",title:"Run lint (failed)",rawOutput:null}),
+    frame({sessionUpdate:"tool_call",toolCallId:"cmd-malformed",title:"Opaque",kind:"execute",status:"completed",
+      rawOutput:{stdout:"Exit code: 0\nok",code:0,exitCode:"0"}}),
+    frame({sessionUpdate:"tool_call",toolCallId:"read-noncmd",title:"Read",kind:"read",status:"completed",
+      rawOutput:{exitCode:0,path:"a.ts"}}),
+    frame({sessionUpdate:"tool_call",toolCallId:"cmd-cut",title:"Long cmd",kind:"execute",status:"in_progress",
+      content:[{type:"terminal",terminalId:"term-cut",output:"running...\n",exitStatus:{exitCode:0}}]}),
+  ]);
+  const cutReply=cmdRuntime.runtimeResponse(boundCmd,submitCmd,submitPlan.state,{kind:"success",value:{stopReason:"cancelled"}});
+  assert.equal(cutReply.kind,"complete");
+  if (cutReply.kind === "complete") for (const event of cutReply.events ?? []) foldRow(rows,event);
+  assert.equal(rows.size,6);
+  assert.equal(rows.get("cmd-cancel")?.toolStatus,"interrupted");
+  assert.equal(rows.get("cmd-cancel")?.toolExitCode,undefined);
+  assert.equal(rows.get("cmd-cancel")?.toolResult,"building 🌍\n");
+  assert.equal(rows.get("cmd-cut")?.toolStatus,"interrupted");
+  assert.equal(rows.get("cmd-cut")?.toolInterrupted,true);
+  assert.equal(rows.get("cmd-cut")?.toolExitCode,undefined);
+  assert.equal(rows.get("cmd-ok")?.toolStatus,"completed");
+  assert.equal(rows.get("cmd-ok")?.toolExitCode,0);
+  assert.equal(rows.get("cmd-ok")?.toolResult,"all green 🌍\n");
+  assert.equal(rows.get("cmd-ok")?.toolTitle,"Run tests (done)");
+  assert.equal(rows.get("cmd-ok")?.toolSummary,undefined);
+  const failRow=rows.get("cmd-fail")!;
+  assert.equal(failRow.toolStatus,"failed");
+  assert.equal(failRow.toolError,true);
+  assert.equal(failRow.toolExitCode,2);
+  assert.equal(failRow.toolBackgroundTaskId,"term-fail");
+  assert.equal(failRow.toolSummary,undefined);
+  assert.ok(failRow.toolResult);
+  assert.ok(failRow.toolResult.isWellFormed() && failRow.toolResult.includes("fatal: 日本語 error") && /\[\d+ bytes omitted\]/.test(failRow.toolResult));
+  assert.ok(!failRow.toolResult.includes("API_KEY") && !failRow.toolResult.includes("--flag") && !failRow.toolResult.includes("trace"));
+  assert.equal(rows.get("cmd-malformed")?.toolExitCode,undefined);
+  assert.equal(rows.get("cmd-malformed")?.toolResult,"Exit code: 0\nok");
+  assert.equal(rows.get("read-noncmd")?.toolExitCode,undefined);
+  assert.equal(rows.get("read-noncmd")?.toolResult,'{"exitCode":0,"path":"a.ts"}');
+  console.log("✓ ACP command projection enforces final-only exits, bounded readable stdout/stderr, and sparse/interrupted invariants");
+}
