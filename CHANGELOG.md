@@ -7,6 +7,26 @@ Changelog](https://keepachangelog.com/), versioning is
 This file starts at the v1.0.1 → v1.1.0 cutover; pre-v1.0.1 history
 lives in `git log` with no aggregated narrative.
 
+## [1.24.5]
+
+### Highlights
+
+- Claude chats now use the Claude Agent SDK. You can answer questions, review tool requests and continue a conversation from a selected reply with **Fork from here**. The original conversation keeps its later messages.
+- Open **MCP servers** from the chat's **⋮** menu to check connections and reconnect, enable or disable servers when the session supports those actions.
+- The chat shows background commands and subagents separately once each has run for five seconds. Expand a task to inspect its latest output, jump to its source or stop that task when supported. On phones, the controls share the space above the input with delayed messages.
+- When Claude suggests a next message, press **Tab** to put it in the input for editing. Press **Escape** to dismiss it.
+- The General Agent introduces Teams and apps on first use. You can ask for a walkthrough when you need one.
+
+### Fixed
+
+- The background task list excludes the Claude session process itself. Late updates from a finished Codex command no longer make it appear to be running again.
+- Chat preserves the order of streamed replies when restoring a session and shows the last lines of output when a command fails.
+- The CLI explains when a command may already have run so you can check its result before retrying. Dispatching a task that needs no repository with `--placement shared` no longer requires a checkout.
+
+### Known issues
+
+- Claude may skip suggestions on the first turn or when your account is close to its usage limit. Tab accepts a visible suggestion only.
+
 ## [1.24.4]
 
 ### Fixed
