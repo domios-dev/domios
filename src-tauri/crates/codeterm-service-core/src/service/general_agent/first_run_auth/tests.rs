@@ -79,7 +79,9 @@ fn exact_runtime_store_probe_returns_only_boolean_without_publishing_state() {
     let svc = &fixture.service;
     let config = svc.ext::<crate::config::ConfigState>();
     let before_config = serde_json::to_value(&*config.lock()).unwrap();
-    let before_mux = serde_json::to_value(svc.mux.read().snapshot()).unwrap();
+    let mut expected_mux = svc.mux.read().snapshot();
+    // Taking the comparison snapshot advances its generation even without a write.
+    expected_mux.generation = expected_mux.generation.wrapping_add(1);
     let events = fixture.ui.0.lock().len();
     {
         let mux = svc.mux.read();
@@ -109,7 +111,7 @@ fn exact_runtime_store_probe_returns_only_boolean_without_publishing_state() {
     );
     assert_eq!(
         serde_json::to_value(svc.mux.read().snapshot()).unwrap(),
-        before_mux
+        serde_json::to_value(expected_mux).unwrap()
     );
     assert_eq!(fixture.ui.0.lock().len(), events);
     assert!(svc.try_ext::<provider_accounts::State>().is_none());
