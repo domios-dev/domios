@@ -224,7 +224,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(postWriteErr.kind, "refused");
   assert.equal(postWriteErr.beforeAcceptance, false);
 
-  const forkPlan = runtimePlan(makeCtx(), { kind: "forkThread", sourceThreadId: "sess-1", turnId: "t-1" });
+  const forkPlan = runtimePlan(makeCtx(), { kind: "forkThread", sourceThreadId: "sess-1", turnId: "latest" });
   assert.equal(forkPlan.action.kind, "request");
   assert.equal((forkPlan.action.call.params as Record<string, unknown>).sessionId, "sess-1");
 

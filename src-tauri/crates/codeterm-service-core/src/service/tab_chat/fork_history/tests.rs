@@ -224,7 +224,7 @@ impl AgentProvider for StoredRuntimeProvider {
         session_id: &str,
         records: &str,
     ) -> Result<Vec<crate::agent::chat_types::ChatMsg>, String> {
-        if session_id != "runtime-session" {
+        if !matches!(session_id, "runtime-session" | "child-session") {
             return Err(format!("unexpected stored session {session_id}"));
         }
         records
@@ -820,12 +820,13 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
     let (mux, _seed_tab) = MultiplexerState::new();
     let ws_id = mux.list_workspaces()[0].id.clone();
     let fixture = ServiceFixture::new(mux);
+    let _storage = fixture.install_seeded_storage_desk();
     fixture
         .service
         .agent_registry
         .register_provider(Box::new(StoredRuntimeProvider));
 
-    let stage_fork = |turn_id: &str, assistant_cursor: bool| -> String {
+    let stage_fork = |turn_id: &str, assistant_cursor: bool, child_id: &str| -> String {
         let params = SpawnAgentParams {
             agent: Some("runtime-stored-fixture".into()),
             account_id: Some("acct-a".into()),
@@ -857,14 +858,23 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
             fixture.service.stage_chatbackend_spawn(spec, false)
         })
         .unwrap();
+        // A restored child has a bound backend session and no live runtime.
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&handle.tab_id).unwrap();
+        let TabBacking::ChatBackend { session_id, .. } = &mut tab.backing else {
+            panic!("fork did not stage a chat backend");
+        };
+        *session_id = child_id.into();
+        tab.agent_session_id = Some(child_id.into());
+        tab.frozen = true;
         handle.tab_id
     };
 
     // 1. Ordinary whole-session fork staged via production path reads all A/B/C from store_a (never store_b).
-    let whole_tab_id = stage_fork("latest", false);
+    let whole_tab_id = stage_fork("latest", false, "whole-child");
     {
-        let mut mux = fixture.service.mux.write();
-        let tab = mux.get_tab_mut(&whole_tab_id).unwrap();
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&whole_tab_id).unwrap();
         assert_eq!(
             tab.fork_source_session_id.as_deref(),
             Some("runtime-session")
@@ -872,7 +882,6 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         assert_eq!(tab.restorable_launch.account_id.as_deref(), Some("acct-a"));
         assert_eq!(tab.restorable_launch.session_store.as_ref(), Some(&store_a));
         assert!(tab_fork_cursor(tab).is_none());
-        tab.agent_session_id = Some("whole-child".into());
     }
     let (whole_rows, whole_total) =
         super::super::tab_chat_snapshot(&fixture.service, &whole_tab_id, 0).unwrap();
@@ -882,10 +891,10 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         .all(|r| r.inherited_from_session_id.as_deref() == Some("runtime-session")));
 
     // 2. Assistant-cursor fork at B staged via production path writes durable source, store, account, profile, and forkCursor.
-    let child_tab_id = stage_fork(UUID_B, true);
+    let child_tab_id = stage_fork(UUID_B, true, "child-session");
     {
-        let mut mux = fixture.service.mux.write();
-        let tab = mux.get_tab_mut(&child_tab_id).unwrap();
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&child_tab_id).unwrap();
         assert_eq!(
             tab.fork_source_session_id.as_deref(),
             Some("runtime-session")
@@ -901,7 +910,6 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
             crate::service::agent_runtime::launch_profile::of_tab(tab).as_deref(),
             Some("work")
         );
-        tab.agent_session_id = Some("child-session".into());
     }
     // Before D (and across reload), child sees ONLY A/B from store_a — never C, never foreign store_b.
     let (prefix, prefix_total) =
@@ -1000,8 +1008,12 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         &store_a_dir.join("child-session.stored.jsonl"),
         &[("u-d", "Child own")],
     );
-    // StoredRuntimeProvider rejects session_id != "runtime-session", proving runtime_stored targeted child-session in store_a.
-    assert!(super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0).is_err());
+    let (own_rows, own_total) =
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0).unwrap();
+    assert_eq!(own_total, 1);
+    assert_eq!(own_rows.len(), 1);
+    assert_eq!(own_rows[0].content, "Child own");
+    assert!(own_rows[0].inherited_from_session_id.is_none());
 }
 
 mod cursor_guards;
