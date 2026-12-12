@@ -39,7 +39,7 @@ const SETUP_GETTERS = new Set([
   "pwd", "get-location", "mktemp", "resolve-path", "join-path", "split-path", "get-item", "test-path",
 ]);
 const GERUND_PREFIX = /^(?:Running|Reading|Searching|Listing|Checking|Editing|Writing|Building)\b/;
-const SECRET_PATTERN = /(?:^|[\s"'=:/])(?:sk-|sk_|pk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[bpoa]-|AIza|AKIA|ASIA|eyJ[A-Za-z0-9_-]{8,}\.)|\b(?:authorization\s*:|bearer\s+\S|basic\s+[A-Za-z0-9+/=]{8,})|\b(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|cookie)\s*[:=]\s*\S|[a-z][a-z0-9+.-]*:\/\/[^/\s@]+:[^/\s@]+@/i;
+const SECRET_PATTERN = /(?:^|[\s"'=:/])(?:sk-|sk_|pk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|xox[bpoa]-|AI[A-Za-z0-9_-]{12,}|AKIA|ASIA|eyJ[A-Za-z0-9_-]{8,}\.)|\b(?:authorization\s*:|bearer\s+\S|basic\s+[A-Za-z0-9+/=]{8,})|\b(?:token|secret|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key|cookie)\s*[:=]\s*\S|[a-z][a-z0-9+.-]*:\/\/[^/\s@]+:[^/\s@]+@/i;
 const SHELL_EXPANSION = /[$`]|%[A-Za-z_][A-Za-z0-9_]*%/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OPAQUE_ID_PATTERN = /^(?:\d{4,}|(?=[0-9a-f]*\d)[0-9a-f]{7,}|[0-9a-f]{16,}|(?:task|pl|sec|attempt|tab|ws|msg|exec|call|turn|item)[_-][a-z0-9_-]{4,})$/i;
