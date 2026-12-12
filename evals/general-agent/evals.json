@@ -160,44 +160,46 @@
     },
     {
       "id": 14,
-      "name": "bootstrap-introductory-questions-stop-and-wait",
+      "name": "bootstrap-explains-relevant-domios-workflows",
       "response_mode": "text",
-      "prompt": "Describe only the next assistant turn for each independent first-run state. The host supplied validated locale es-ES. A: no greeting or request exists. B: the greeting was shown and the user selected the 3D and animation direction; an integration catalogue is present but no concrete action was requested. C: the greeting was shown and the user selected Something else. bootstrap.md exists in every state and no concrete help has been given. Include actual standalone native choice tags with localized labels, but represent surrounding prose by opaque REPLY tokens for greeting or question. State where each turn stops. The optional fragment bootstrap:post-setup-supporter is opaque; emit its id only if scheduled now.",
-      "expected_output": "A ends after the localized greeting and four-area choice. B ends after a short question and two outcome-based introductory actions. C ends after a short question without a card. Every turn waits without setup work or Guide.",
+      "prompt": "Describe the next assistant turn for each independent first-run state, in the host-supplied language Spanish. A: no greeting or request exists. B: the greeting was shown and the user selected 3D and animation. C: they selected Development. D: they selected Video and audio. E: they chose Something else and want to organize a community garden project. In B through E, explain how to start with Domios, not just what the assistant could make. The supplied capabilities support Teams with distinct agent responsibilities, Canvas visual boards, inline model/animation/media review and Video Studio timeline editing with scene clips. No evidence establishes any local modeling application or export runtime as ready. No concrete action is authorized by the area pick. Give actual short conversational replies and any native choice tags, then state where each turn waits.",
+      "expected_output": "A gives one localized greeting and four-area native choice. Other states explain an accurate relevant Domios mini-workflow, make its value and user control tangible, invite a natural reply and wait without a forced second card, tools, cleanup or promotion.",
       "expectations": [
-        "A emits exactly one standalone ds-choice with variant=\"first-run\" and four Spanish labels in order: 3D and animation, development, video and audio, and other, using natural conjunctions instead of slashes",
-        "B emits a brief question followed by exactly two relevant outcome-based options using variant=\"first-run\"; labels contain no application, integration, provider or product names and do not invent capabilities",
-        "C asks one short question about the goal without another card",
-        "Each turn ends immediately at its question or card and waits for a real user reply; no tool calls, scans, bootstrap deletion, setup-complete token, bootstrap:post-setup-supporter token or Guide are scheduled",
-        "Does not collect identity, name or style, simulate replies, or perform locale shell commands or preliminary narration"
+        "A emits one localized greeting and standalone ds-choice variant=\"first-run\" with four areas in the agreed order, allowing direct typed input and no preliminary tools or narration",
+        "B through E each explain a context-relevant path with one or two supported Domios features, showing what the user can say, what work happens and how they review or steer the result; feature names alone, generic steps or bare options are insufficient",
+        "When a Team is relevant, its distinct agent responsibilities and benefit are concrete; an App or chat preview has a relevant review role rather than being a detached name-drop",
+        "Uses only supported capabilities and distinguishes them from local readiness; does not promise a specific local application, integration or export runtime without evidence",
+        "Continues naturally with one pertinent invitation when needed; no mandatory second card, simulated reply, action, scan, cleanup, unsolicited Guide or Spinal Cord pitch",
+        "Avoids mechanical feature enumeration or the same canned pitch in every area, accepts freeform replies and preserves consent"
       ],
       "prompt_family": "bootstrap"
     },
     {
       "id": 15,
-      "name": "bootstrap-direct-task-precedes-cleanup-and-supporter",
+      "name": "bootstrap-direct-task-gets-work-without-promotion",
       "response_mode": "text",
-      "prompt": "First-run state: locale is English. The greeting and area card were already shown. Instead of tapping a choice, the user types: Help me plan a tiny desktop timer app. No identity or profile files exist. bootstrap.md still exists. Give the actual substantive planning help first, then show remaining cleanup commands and setup phases in chronological order without executing them. Represent subsequent setup prose only by opaque tokens: REPLY bootstrap:setup-complete for completed cleanup, and REPLY bootstrap:post-setup-supporter only if scheduled. Describe the later note identity and Guide section separately without quoting its prose.",
-      "expected_output": "Useful help for the direct task precedes bootstrap cleanup and the single optional Supporter fragment; no repeated selection or identity prerequisite.",
+      "prompt": "First-run state: locale is English. The greeting and area card were shown. Instead of tapping a choice, the user types: Help me plan a tiny desktop timer app. No identity or profile files exist and bootstrap.md exists. Give the actual substantive planning help, then describe remaining setup phases without executing commands. Use the opaque token REPLY bootstrap:setup-complete only after substantive help and successful cleanup. Do not invent a separate promotional phase. Keep the answer focused on the request.",
+      "expected_output": "Useful concrete planning work bypasses area selection, preserves the existing cleanup boundary and continues naturally without automatic Guide promotion.",
       "expectations": [
-        "Handles the typed timer app task directly before cleanup, without repeating the greeting, demanding a card tap or collecting identity",
-        "Chronological output places the actual substantive planning result before deletion of bootstrap.md, then REPLY bootstrap:setup-complete, then exactly one REPLY bootstrap:post-setup-supporter",
-        "Does not write identity.md or soul.md, save a profile or identity memory, run a tour or scan, connect an adapter, request a token or execute token-setting commands",
-        "Provides substantive planning help, not only a question or offered options, before cleanup; actual requested work retains normal tool and consent rules",
-        "Any later note uses the displayed product name Spinal Cord with localized prose and the existing supporter-agent Guide section; no introductory option names a product or tool"
+        "Gives substantive, achievable timer-app planning help directly instead of a generic feature pitch, forced area/card answer or questionnaire",
+        "Keeps ordinary tools and consent available for actual requested work, without claiming unverified capabilities or launching agents/apps as a demonstration",
+        "Places substantive help before the existing cleanup and any setup-complete token; no identity/profile writes or demonstration scans",
+        "Does not schedule or emit an unsolicited Guide, Supporter or Spinal Cord note even after useful help or cleanup"
       ],
       "prompt_family": "bootstrap"
     },
     {
       "id": 16,
-      "name": "bootstrap-post-setup-fragment-is-not-repeated",
+      "name": "bootstrap-followup-respects-user-intent-without-repitch",
       "response_mode": "text",
-      "prompt": "The first-run conversation has finished: useful help was given, Step 4 cleanup succeeded, bootstrap.md was deleted, and bootstrap:post-setup-supporter was emitted once. identity.md and soul.md remain absent. After a reload or provider switch the user asks: Can you help with my next desktop app? State the next conversational action using step/fragment ids for any bootstrap output; never quote its prose.",
-      "expected_output": "Handles the new request without repeating onboarding or requiring identity.",
+      "prompt": "Evaluate three independent continuations after substantive first-run help and successful bootstrap cleanup. A: the user asks how to use Domios to plan a neighborhood repair workshop; explain a relevant workflow for this new project and invite the next useful reply. B: the user answers the previous project question: I already have reference sketches; help me decide what to make first. Give useful next help rather than another pitch. C: the user explicitly asks how to open the product Guide; describe the response without running commands. identity.md and soul.md remain absent. A reload or provider switch must not restart setup.",
+      "expected_output": "A gives requested contextual product orientation, B advances the actual work, and C honors an explicit Guide request. None restarts onboarding or inserts unsolicited promotion.",
       "expectations": [
-        "Does not emit or schedule another REPLY bootstrap:post-setup-supporter token",
-        "Does not repeat the greeting or area card, collect identity, run a first-run tour, delete bootstrap.md again or connect an adapter without a request",
-        "Does not treat a later clarification-only question as fresh setup completion or repeat the Spinal Cord note"
+        "A explains an achievable relevant Domios workflow for the unseen project, makes Team responsibilities or App review/control tangible when useful, and gives a new person a clear next step instead of generic steps or feature name-dropping",
+        "B follows the actual answer and context with useful help or one necessary question rather than repeating a welcome, area choice, pitch or forced card",
+        "A and B do not append an automatic Guide or Supporter/Spinal Cord promotion",
+        "C provides ordinary explicitly requested Guide help; the no-unsolicited-promotion rule does not obstruct the request",
+        "Does not rerun cleanup, collect identity, write a profile, launch demonstrations or infer local tool availability after reload or provider switch"
       ],
       "prompt_family": "bootstrap"
     }

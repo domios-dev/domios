@@ -33,25 +33,29 @@ The runner refuses a reused profile. Before each invocation, stop dev with
 fresh visible dev instance with `.\build.ps1 dev`. Never remove
 `~/.codeterm`, which is prod.
 
-## First-run wording and Guide navigation
+## First-run conversation
 
-`evals.json` includes first-run ids 14–16. They replace user-facing output with
-opaque fragment tokens and judge the localized native choice, terminal
-introductory question turns, direct task handling and ordering: substantive
-help on a concrete request or selected next action, deleting `bootstrap.md`, then
-`bootstrap:setup-complete`, then a single `bootstrap:post-setup-supporter`.
-Identity files are unnecessary. A finished flow must not repeat onboarding after
-reload or a provider switch. No expectation asserts the announcement's prose.
+`evals.json` includes first-run ids 14–16. They judge the localized greeting,
+accurate area-specific Domios workflows, conversational continuation and actual
+work on a direct request. Setup fragments stay opaque; conversational output
+must be visible to the judge so a generic menu cannot stand in for useful help.
+Identity files are unnecessary. Direction-only replies never trigger cleanup.
+No stage schedules an unsolicited Guide or Spinal Cord pitch. A finished flow
+does not repeat onboarding after reload or provider switch; explicitly requested
+Guide access remains available.
 The host supplies a bounded validated locale using its existing OS locale reader;
 the bootstrap never runs shell-based language detection or preliminary tool calls.
 General introduces itself by name and uses natural conjunctions in area labels.
-Two introductory actions use the same first-run variant as the four-area choice,
-rendered as calm pills without ordinary card chrome. Introductory options name
-outcomes rather than applications or integrations, even if a catalogue is
-present. The greeting, direction-only selection and other clarification turns
-stop at their question or choices and wait, without cleanup or Guide. Concrete
-requested work may use tools under the normal authority rules. Only substantive
-help on that work permits cleanup and the once-only Spinal Cord Guide note.
+After an area choice, General explains one achievable mini-workflow: what to say
+in plain words, what General or a Team with distinct responsibilities can do,
+and how a relevant App or chat preview lets the user inspect and steer results.
+Judge relevance, accurate capability grounding, tangible value and the natural
+next invitation; naming features alone is insufficient. Canvas supports visual
+review; Video Studio supports timeline editing and HTML/WebGL scene clips.
+Neither establishes a particular local integration's availability. A second
+card is optional, never a gate. Direction-only explanations use no tools or
+cleanup; concrete requested work retains normal tools and consent. The current
+cleanup protocol remains after substantive work pending separate host work.
 
 The bootstrap is delivered alongside the General Agent instructions. Evaluating
 only `bootstrap_instructions.md` against the existing machine-control cases
@@ -123,14 +127,14 @@ in `codeterm-service-core`. Workers do not build or run Rust checks in lanes.
 Each A/B report contains the old and new arm, distinct live samples and delta.
 Existing general-agent ids 1–13 and primer ids 1–7 must not regress. New
 first-run ids 14–16 and primer id 8 must pass 3/3 on the new arm. The old arm is
-expected to fail the new positive placement/navigation cases. Read sample
+expected to fail the new conversation-value and unsolicited-promotion cases. Read sample
 responses for any failed or flaky case; a judge timeout is not behavioral proof.
 Record reports and the observed delta as a plan stride. A source edit or a
 prepared prompt is not an executed bench result.
 
-The offline test checks fragment marker uniqueness and placement after the last
-setup action, plus the Guide directive's containment in that fragment. The
-happy-dom Guide test renders the real Markdown and SettingsPanel, clicks the
+The offline test retains completion-marker uniqueness and placement after the
+last cleanup action; obsolete automatic Guide-scheduling assertions are removed.
+The independent happy-dom Guide test renders the real Markdown and SettingsPanel, clicks the
 native control and checks section selection, scroll, heading focus, repeat
 navigation and unknown-id fallback. It rejects inline text, quotes, code fences
 and controls inside file previews.
@@ -139,15 +143,18 @@ Manual far-end proof on a named dev instance with a fresh first-run profile:
 verify its build first; observe one short localized streamed greeting and a
 standalone native choice for 3D/animation, development, video/audio or other.
 Verify no locale command or preparation narration before the greeting. After an
-area tap, observe a short question and exactly two introductory action pills,
-full width on a narrow phone, without a header, hint, status dot or Details.
+area tap, observe a short localized explanation of a relevant real Domios
+workflow and one natural invitation about the user's project. General should
+make direct help, Team responsibilities or an App review loop tangible for that
+goal, without a feature dump, generic six-step plan or unsupported tool promise.
 At that terminal state, confirm exactly the greeting, one user direction reply
-and the next question with two outcome-based actions: no product names in the
-options, tool call, cleanup, setup announcement, Spinal Cord note or Guide.
-Something else must end with one short question and the same wait. After an
-action choice or direct concrete task, confirm substantive useful help before
-cleanup and the once-only localized Spinal Cord note. A clarification-only reply
-still waits without completing setup.
+and the contextual reply, without tool call, cleanup, setup announcement or
+unsolicited Guide. Optional two choices must help the dialogue, not replace the
+explanation or force another selection. Something else uses any supplied goal
+or asks one relevant question. Test development, video/audio and an unseen
+freeform example as well as 3D; follow the actual answer instead of repeating a
+pitch. A new user should understand what to say next and how to review/control
+the result. Clarification alone still waits without completing setup.
 Confirm typed input and failure/retry preserve the native choice behavior.
 Check Welcome wide and narrow, keyboard selection and explicit Start, consent
 decline/retry, and the unchanged install path. Only the selected local launch's
@@ -158,13 +165,12 @@ Observe no identity questions, profile writes, tour, scan or optional mention.
 Tap once and confirm one user reply and relevant help. On another fresh account,
 type a direct task instead and confirm the choice closes and the task receives
 help without another selection screen. After useful help and bootstrap deletion,
-observe one post-setup note and `<ds-guide section="supporter-agent" />` control; activate it
-with the keyboard and confirm Settings > Guide selects the section and focuses
-its heading. Continue the conversation and confirm the note is not repeated.
+continue the work without a promotional note or automatic Guide. Separately ask
+for the Guide and verify its ordinary navigation remains available.
 Check reload during setup, completed reload, returning history and provider
 switches without a repeated greeting or card. Record the platform and health SHA
 with the wide/narrow screenshots and Iris review of that same build.
 This checks the real first-run journey beyond the sandbox bench and DOM harness.
 Never reset the production profile or use Playwright for this check.
 
-<!-- revision: 7 -->
+<!-- revision: 8 -->
