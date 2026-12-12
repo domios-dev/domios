@@ -48,7 +48,7 @@ impl AgentProvider for OnboardingFixtureProvider {
         }
     }
     fn integration_kind(&self) -> IntegrationKind {
-        IntegrationKind::ClaudeSettingsJson
+        IntegrationKind::ProviderManaged
     }
     fn check_integration(&self) -> serde_json::Value {
         serde_json::json!({

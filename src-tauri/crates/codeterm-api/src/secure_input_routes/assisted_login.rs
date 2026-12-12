@@ -1,5 +1,5 @@
 //! O3a assisted-login boundary: allows a local agent (including a helper agent distinct from
-//! the target signed-out Claude tab) on target machine B to request owner-assisted login on
+//! the target signed-out provider tab) on target machine B to request owner-assisted login on
 //! trusted owner machine A, poll status, and cancel.
 //!
 //! - Account identity and sign-in method are strictly separate: `expectedAccount`/`expectedProfile`
@@ -859,4 +859,4 @@ pub(super) async fn cancel_peer_assisted_login(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

@@ -6,7 +6,7 @@ use axum::{
     http::{Request, StatusCode},
     middleware, Router,
 };
-use codeterm_plugin::{agent_claude::ClaudeProvider, agent_runtime::RuntimeLoginMethod};
+use codeterm_plugin::agent_runtime::RuntimeLoginMethod;
 use codeterm_service_core::{
     mesh::{
         crown::{
@@ -104,34 +104,103 @@ fn sign_peer_agent(private_key: &str, peer_id: &str, tab_id: &str) -> String {
     .unwrap()
 }
 
-fn register_claude(fixture: &ServiceFixture) {
-    fixture
+pub(in super::super) struct NativeCliLoginFixture {
+    pub(in super::super) provider_id: String,
+    official_url: String,
+    pub(in super::super) destination_host: String,
+}
+
+impl NativeCliLoginFixture {
+    pub(in super::super) fn url_with_state(&self, state_value: &str) -> String {
+        assert!(self.official_url.contains("state=opaque"));
+        self.official_url
+            .replacen("state=opaque", &format!("state={state_value}"), 1)
+    }
+}
+
+pub(in super::super) fn register_native_cli_login_provider(
+    fixture: &ServiceFixture,
+) -> NativeCliLoginFixture {
+    let mut manager = codeterm_plugin::PluginManager::new();
+    manager.set_registrar(fixture.service.agent_registry.clone());
+    manager
+        .activate_builtin_native_plugins()
+        .expect("activate built-in native plugins");
+    let provider = fixture
         .service
         .agent_registry
-        .register_provider(Box::new(ClaudeProvider::new()));
+        .all_provider_arcs()
+        .into_iter()
+        .find(|p| p.cli_login().is_some())
+        .expect("registered native cli-login provider");
+    let provider_id = provider.id().to_owned();
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|root| root.join("plugins/channel.json").is_file())
+        .expect("repository containing plugins/channel.json");
+    let channel: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root.join("plugins/channel.json"))
+            .expect("read plugins/channel.json"),
+    )
+    .expect("parse plugins/channel.json");
+    let plugin_path = channel["plugins"]
+        .as_array()
+        .expect("channel plugins array")
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(provider_id.as_str()))
+        .and_then(|entry| entry["path"].as_str())
+        .expect("channel entry for registered native provider");
+    let osc_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            repo_root
+                .join("plugins")
+                .join(plugin_path)
+                .join("tests/fixtures/login-osc.json"),
+        )
+        .expect("read provider login-osc.json fixture"),
+    )
+    .expect("parse provider login-osc.json fixture");
+    let official_url = osc_fixture["url"]
+        .as_str()
+        .expect("provider login-osc.json url")
+        .to_owned();
+    let destination_host = url::Url::parse(&official_url)
+        .expect("parse official oauth url")
+        .host_str()
+        .expect("official oauth url host")
+        .to_owned();
+    NativeCliLoginFixture {
+        provider_id,
+        official_url,
+        destination_host,
+    }
 }
 
 #[test]
 fn production_conversion_separates_account_from_method_for_default_and_named_accounts() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    register_claude(&fixture);
-    let claude = fixture
+    let native = register_native_cli_login_provider(&fixture);
+    let provider = fixture
         .service
         .agent_registry
-        .provider_arc("claude")
-        .expect("claude provider registered");
-    let methods = claude.cli_login().expect("claude cli_login").methods;
+        .provider_arc(&native.provider_id)
+        .expect("native provider registered");
+    let methods = provider.cli_login().expect("native cli_login").methods;
 
     // 1. Default account + default profile (None) + owner selects "subscription" -> allowed.
     assert_eq!(
         verify_exact_owner_start_scope("default", None, Some("default"), None).unwrap(),
         ("default", None)
     );
-    let req_default = build_owner_browser_start_login_request("claude", "subscription", &methods)
-        .expect("subscription must convert cleanly");
+    let req_default =
+        build_owner_browser_start_login_request(&native.provider_id, "subscription", &methods)
+            .expect("subscription must convert cleanly");
     assert_eq!(req_default.action.as_deref(), Some("start"));
-    assert_eq!(req_default.provider_id.as_deref(), Some("claude"));
+    assert_eq!(
+        req_default.provider_id.as_deref(),
+        Some(native.provider_id.as_str())
+    );
     assert_eq!(req_default.account, None);
     assert_eq!(req_default.method, Some(RuntimeLoginMethod::Browser));
     assert_eq!(req_default.method_id.as_deref(), Some("subscription"));
@@ -142,7 +211,7 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
         verify_exact_owner_start_scope("work", Some("corp"), Some("work"), Some("corp")).unwrap(),
         ("work", Some("corp"))
     );
-    let req_named = build_owner_browser_start_login_request("claude", "sso", &methods)
+    let req_named = build_owner_browser_start_login_request(&native.provider_id, "sso", &methods)
         .expect("sso must convert cleanly for named account");
     assert_eq!(req_named.account, None);
     assert_eq!(req_named.method, Some(RuntimeLoginMethod::Browser));
@@ -150,7 +219,8 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
 
     // 3. Account names ("default", "work") and blank values are rejected as method IDs.
     for bad in ["", "default", "work", "unknown"] {
-        let Err(err) = build_owner_browser_start_login_request("claude", bad, &methods) else {
+        let Err(err) = build_owner_browser_start_login_request(&native.provider_id, bad, &methods)
+        else {
             panic!("Accepted invalid sign-in method '{bad}'");
         };
         assert_eq!(err.0, StatusCode::BAD_REQUEST, "bad method '{bad}'");
@@ -200,7 +270,7 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
 async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fresh_retry() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    register_claude(&fixture);
+    let native = register_native_cli_login_provider(&fixture);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
 
@@ -219,12 +289,12 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
 
     let valid_payload = serde_json::json!({
         "tabId": "tab-b-1",
-        "providerId": "claude",
+        "providerId": native.provider_id,
         "account": "work",
         "loginId": "login-o3a-1",
         "nonce": "nonce-o3a-1",
         "epoch": 1,
-        "reason": "Complete Claude sign-in on target B",
+        "reason": "Complete provider sign-in on target B",
         "ttlSecs": 180,
     });
 
@@ -262,7 +332,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
                 "consumer": {
                     "type": "provider_login",
                     "tab_id": "tab-b-1",
-                    "provider_id": "claude",
+                    "provider_id": native.provider_id,
                     "account": "work",
                     "login_id": "login-o3a-1",
                     "nonce": "nonce-o3a-1",
@@ -278,7 +348,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
             Some(serde_json::json!({
                 "targetInstallationId": own_id,
                 "tabId": "tab-b-1",
-                "providerId": "claude",
+                "providerId": native.provider_id,
                 "account": "work",
                 "loginId": "login-o3a-1",
                 "nonce": "nonce-o3a-1",
@@ -291,7 +361,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
             Some(serde_json::json!({
                 "targetInstallationId": own_id,
                 "tabId": "tab-b-1",
-                "providerId": "claude",
+                "providerId": native.provider_id,
                 "expectedAccount": "work",
                 "methodId": "subscription"
             })),
@@ -307,6 +377,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
 
     // 2. Caller-supplied browserUrl / unknown fields are rejected before touching state.
     let agent_b1_token = sign_peer_agent(&peer_b_key, "peer-b", "tab-b-1");
+    let injected_url = native.url_with_state("injected");
     let (status, _) = json_request(
         &app,
         "POST",
@@ -314,13 +385,13 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         &agent_b1_token,
         Some(serde_json::json!({
             "tabId": "tab-b-1",
-            "providerId": "claude",
+            "providerId": native.provider_id,
             "account": "work",
             "loginId": "login-o3a-1",
             "nonce": "nonce-o3a-1",
             "epoch": 1,
             "reason": "Injected URL attempt",
-            "browserUrl": "https://claude.ai/oauth/authorize?state=injected",
+            "browserUrl": injected_url,
         })),
     )
     .await;
@@ -351,15 +422,15 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     assert!(created.get("browserAction").is_none() || created["browserAction"].is_null());
 
     // 4. Owner A attaches verified official action; owner sees URL, peer B agent stays status-only.
-    let official_url = "https://claude.ai/oauth/authorize?client_id=x&state=owner-secret-b";
+    let official_url = native.url_with_state("owner-secret-b");
     state
         .svc
         .secure_input()
         .update_browser_action(
             &req_id,
             Some(SecureInputBrowserAction {
-                url: official_url.into(),
-                destination_host: "claude.ai".into(),
+                url: official_url.clone(),
+                destination_host: native.destination_host.clone(),
                 account_label: Some("owner@example.test".into()),
                 billing_mode: Some("subscription".into()),
                 cli_auth_state: Some("signed_out".into()),
@@ -382,7 +453,7 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(owner_list.contains(official_url));
+    assert!(owner_list.contains(&official_url));
     assert!(owner_list.contains("peer-b"));
 
     // 5. Foreign Full-access peer C and different agent tab on B cannot inspect or cancel.
@@ -475,8 +546,8 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         .update_browser_action(
             &req_id,
             Some(SecureInputBrowserAction {
-                url: official_url.into(),
-                destination_host: "claude.ai".into(),
+                url: official_url,
+                destination_host: native.destination_host,
                 account_label: Some("owner@example.test".into()),
                 billing_mode: Some("subscription".into()),
                 cli_auth_state: Some("signed_out".into()),
@@ -551,12 +622,12 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         &agent_b1_token,
         Some(serde_json::json!({
             "tabId": "tab-b-1",
-            "providerId": "claude",
+            "providerId": native.provider_id,
             "account": "work",
             "loginId": "login-o3a-2",
             "nonce": "nonce-o3a-2",
             "epoch": 2,
-            "reason": "Fresh Claude sign-in retry",
+            "reason": "Fresh provider sign-in retry",
         })),
     )
     .await;
@@ -571,14 +642,15 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
 ) {
     let (mut mux, helper_tab) = MultiplexerState::new();
     let ws = mux.snapshot().workspaces[0].id.clone();
-    let claude_tab = mux.create_tab(&ws).unwrap();
+    let provider_tab = mux.create_tab(&ws).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    let native = register_native_cli_login_provider(&fixture);
     {
-        let target = mux.get_tab_mut(&claude_tab).unwrap();
-        target.agent_type = Some("claude".into());
+        let mut mux_guard = fixture.service.mux.write();
+        let target = mux_guard.get_tab_mut(&provider_tab).unwrap();
+        target.agent_type = Some(native.provider_id.clone());
         target.restorable_launch.account_id = Some("work".into());
     }
-    let fixture = ServiceFixture::new(mux);
-    register_claude(&fixture);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
 
@@ -611,8 +683,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         "/api/secure-input/provider-login/assist",
         &helper_b_token,
         Some(serde_json::json!({
-            "tabId": "claude-tab-b",
-            "providerId": "claude",
+            "tabId": "provider-tab-b",
+            "providerId": native.provider_id,
             "account": "default",
             "methodId": "console",
             "reason": "Agent attempting paid method pre-selection",
@@ -629,8 +701,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         &helper_token,
         Some(serde_json::json!({
             "ownerPeer": "peer-b",
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "account": "work",
             "methodId": "console",
             "reason": "Local helper attempting paid method pre-selection",
@@ -647,10 +719,10 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         "/api/secure-input/provider-login/assist",
         &helper_b_token,
         Some(serde_json::json!({
-            "tabId": "claude-tab-b",
-            "providerId": "claude",
+            "tabId": "provider-tab-b",
+            "providerId": native.provider_id,
             "account": "default",
-            "reason": "Signed-out Claude tab on B needs owner sign-in",
+            "reason": "Signed-out provider tab on B needs owner sign-in",
             "awaitingOwnerStart": true,
         })),
     )
@@ -769,8 +841,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
             denied_token,
             Some(serde_json::json!({
                 "targetInstallationId": own_id,
-                "tabId": claude_tab,
-                "providerId": "claude",
+                "tabId": provider_tab,
+                "providerId": native.provider_id,
                 "expectedAccount": "work",
                 "methodId": "subscription",
             })),
@@ -791,8 +863,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         &owner_peer_token,
         Some(serde_json::json!({
             "targetInstallationId": own_id,
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "expectedAccount": "default",
             "methodId": "subscription",
         })),
@@ -808,8 +880,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         &owner_peer_token,
         Some(serde_json::json!({
             "targetInstallationId": own_id,
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "methodId": "subscription",
         })),
     )
@@ -824,8 +896,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         &owner_peer_token,
         Some(serde_json::json!({
             "targetInstallationId": own_id,
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "expectedAccount": "work",
             "expectedProfile": "corp",
             "methodId": "subscription",
@@ -839,7 +911,7 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         .svc
         .mux
         .write()
-        .get_tab_mut(&claude_tab)
+        .get_tab_mut(&provider_tab)
         .unwrap()
         .agent_runtime_config = Some(serde_json::json!({ "launchProfile": "corp" }));
     let (status, _) = json_request(
@@ -849,8 +921,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         &owner_peer_token,
         Some(serde_json::json!({
             "targetInstallationId": own_id,
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "expectedAccount": "work",
             "expectedProfile": null,
             "methodId": "subscription",
@@ -867,8 +939,8 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         &owner_peer_token,
         Some(serde_json::json!({
             "targetInstallationId": own_id,
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "expectedAccount": "work",
             "expectedProfile": "corp",
             "methodId": "default",
@@ -882,14 +954,15 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
 async fn local_assisted_login_initiate_validates_bound_account_and_allows_helper_tab() {
     let (mut mux, helper_tab) = MultiplexerState::new();
     let ws = mux.snapshot().workspaces[0].id.clone();
-    let claude_tab = mux.create_tab(&ws).unwrap();
+    let provider_tab = mux.create_tab(&ws).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    let native = register_native_cli_login_provider(&fixture);
     {
-        let target = mux.get_tab_mut(&claude_tab).unwrap();
-        target.agent_type = Some("claude".into());
+        let mut mux_guard = fixture.service.mux.write();
+        let target = mux_guard.get_tab_mut(&provider_tab).unwrap();
+        target.agent_type = Some(native.provider_id.clone());
         target.restorable_launch.account_id = Some("work".into());
     }
-    let fixture = ServiceFixture::new(mux);
-    register_claude(&fixture);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let peer_key = register_signed_peer(&state, "peer-a", "owner-a", AccessLevel::Full);
@@ -910,8 +983,8 @@ async fn local_assisted_login_initiate_validates_bound_account_and_allows_helper
         &peer_token,
         Some(serde_json::json!({
             "ownerPeer": "peer-a",
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "account": "work",
             "reason": "Peer caller must be blocked",
         })),
@@ -927,8 +1000,8 @@ async fn local_assisted_login_initiate_validates_bound_account_and_allows_helper
         &helper_token,
         Some(serde_json::json!({
             "ownerPeer": "peer-a",
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "account": "default",
             "reason": "Mismatched account",
         })),
@@ -944,8 +1017,8 @@ async fn local_assisted_login_initiate_validates_bound_account_and_allows_helper
         &helper_token,
         Some(serde_json::json!({
             "ownerPeer": "peer-a",
-            "tabId": claude_tab,
-            "providerId": "claude",
+            "tabId": provider_tab,
+            "providerId": native.provider_id,
             "account": "work",
             "loginId": "stale-login-id",
             "nonce": "stale-nonce",

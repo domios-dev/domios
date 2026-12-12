@@ -253,6 +253,10 @@
           "auth",
           "login",
           "--claudeai"
+        ],
+        "aliases": [
+          "claudeai",
+          "claude.ai"
         ]
       },
       {
