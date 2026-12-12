@@ -1,5 +1,5 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { pickUiFontScaleValue } from "@codeterm/chat-ui";
 import type { TabNameResolver } from "@codeterm/chat-ui";
@@ -37,6 +37,11 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
   const recorded = slot?.answered ?? null;
   const state = chatAskChoiceState(notification, tapped);
   const answered = state.phase === "answered";
+  const hasBody = Boolean(notification.body);
+  const titleRef = useRef<HTMLSpanElement>(null);
+  const [titleWraps, setTitleWraps] = useState(false);
+  const canToggle = !answered || hasBody || !expanded || titleWraps;
+  const wrapAnsweredTitle = answered && expanded;
   const level = notificationLevel(notification);
   const tone = answered ? UNLEVELLED_TONE : notificationTone(notification);
   const LevelIcon = levelIcon(level);
@@ -47,11 +52,66 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
     action.type === "answer" || action.type === "respond_prompt_option",
   );
   const edge = { borderColor: `color-mix(in srgb, ${tone} 18%, transparent)` };
+
+  useEffect(() => {
+    if (!answered || hasBody) {
+      setTitleWraps(false);
+      return;
+    }
+    const measure = () => {
+      const el = titleRef.current;
+      if (!el || typeof window === "undefined") return;
+      if (!expanded) {
+        setTitleWraps(el.scrollWidth > el.clientWidth + 1);
+        return;
+      }
+      const style = window.getComputedStyle(el);
+      const lineHeight = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 12) * 1.25;
+      setTitleWraps(el.getBoundingClientRect().height > lineHeight * 1.35);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined" || !titleRef.current) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(titleRef.current);
+    return () => observer.disconnect();
+  }, [answered, canToggle, expanded, hasBody, notification.title]);
+
   const choose = (label: string) => {
     if (!acceptsTap(state, label, recorded)) return;
     setTapped(label);
     onAnswer(notification.id, label);
   };
+
+  const headerContent = (
+    <>
+      {!answered && <LevelIcon size={14} className="shrink-0" style={{ color: tone }} />}
+      <span className="min-w-0 flex-1">
+        <span
+          ref={titleRef}
+          className={
+            wrapAnsweredTitle
+              ? "block whitespace-normal break-words text-xs font-medium"
+              : "block truncate text-xs font-medium"
+          }
+          style={wrapAnsweredTitle ? { overflowWrap: "anywhere" } : undefined}
+        >
+          {heading}
+        </span>
+        {!answered && level !== null && (
+          <span className="block truncate text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
+            {notification.title}
+          </span>
+        )}
+      </span>
+      {canToggle && (
+        <ChevronDown
+          size={14}
+          aria-hidden
+          className={`shrink-0 opacity-60 ${expanded ? "rotate-180" : ""}`}
+        />
+      )}
+    </>
+  );
 
   return (
     <div className="mb-3 w-full max-w-4xl min-w-0 mx-auto">
@@ -68,29 +128,25 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
           color: "var(--ct-fg)",
         }}
       >
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={`${expanded ? "Hide" : "Show"} message — ${name}`}
-          onClick={() => setExpanded(!expanded)}
-          className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:brightness-110"
-          style={{ color: "var(--ct-fg)" }}
-        >
-          {!answered && <LevelIcon size={14} className="shrink-0" style={{ color: tone }} />}
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-medium">{heading}</span>
-            {!answered && level !== null && (
-              <span className="block truncate text-[11px]" style={{ color: "var(--ct-muted-fg)" }}>
-                {notification.title}
-              </span>
-            )}
-          </span>
-          <ChevronDown
-            size={14}
-            aria-hidden
-            className={`shrink-0 opacity-60 ${expanded ? "rotate-180" : ""}`}
-          />
-        </button>
+        {canToggle ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-label={`${expanded ? "Hide" : "Show"} message — ${name}`}
+            onClick={() => setExpanded(!expanded)}
+            className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:brightness-110"
+            style={{ color: "var(--ct-fg)" }}
+          >
+            {headerContent}
+          </button>
+        ) : (
+          <div
+            className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left"
+            style={{ color: "var(--ct-fg)" }}
+          >
+            {headerContent}
+          </div>
+        )}
 
         {expanded && notification.body && (
           <div

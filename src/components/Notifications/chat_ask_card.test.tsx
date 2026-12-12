@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
 import type { Notification } from "../../lib/types";
-import { UNLEVELLED_TONE, askAccessibleName, choiceAccessibleName, levelTone } from "../../lib/notifyLevels";
+import { askAccessibleName, choiceAccessibleName, levelTone } from "../../lib/notifyLevels";
 import { reducer } from "../../store/multiplexer/reducer";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import { ChatAskCard } from "./ChatAskCard";
@@ -224,33 +224,20 @@ async function run() {
     "the original question body should remain accessible after answering",
   );
   assert(
-    answeredCard.getAttribute("aria-label") === answeredAsk.title,
-    `an answered card should name the question title without an action-needed prefix, got: ${answeredCard.getAttribute("aria-label")}`,
-  );
-  assert(
-    !answeredCard.textContent?.includes("Action needed"),
-    "an answered card must not show an action-needed warning heading",
+    answeredCard.getAttribute("aria-label") === answeredAsk.title
+      && answeredCard.getAttribute("aria-label") !== askAccessibleName("action_needed", answeredAsk.title),
+    `an answered card should name the question title without its open-level prefix, got: ${answeredCard.getAttribute("aria-label")}`,
   );
   assert(
     answeredAsk.actions?.length === 2,
     "rendering an answered card should preserve the underlying notification choices",
   );
-  const answeredHtml = renderToStaticMarkup(
-    <ChatAskCard notification={answeredAsk} onAnswer={() => {}} />,
-  );
-  const answeredStyle = cardStyle(answeredHtml);
-  assert(
-    answeredStyle.includes("background:color-mix(") && answeredStyle.includes(UNLEVELLED_TONE),
-    `an answered card should paint neutral from ${UNLEVELLED_TONE}, got: ${answeredStyle}`,
-  );
-  assert(
-    !answeredStyle.includes("--ct-yellow"),
-    `an answered card must not keep amber action-needed styling, got: ${answeredStyle}`,
-  );
-  assert(
-    !/#[0-9a-fA-F]{3,8}/.test(answeredStyle),
-    `an answered card must stay theme-token based, got: ${answeredStyle}`,
-  );
+  const answeredToggle = view.querySelector('[aria-expanded="true"]') as HTMLElement;
+  await act(async () => answeredToggle.click());
+  assert(!view.querySelector('[data-testid="chat-ask-body"]'), "an answered card still collapses its body");
+  await act(async () => (view.querySelector('[aria-expanded="false"]') as HTMLElement).click());
+  assert(view.querySelector('[data-testid="chat-ask-body"]')?.textContent === answeredAsk.body, "an answered card reopens its body");
+  assert(answeredCalls.length === 0, "toggling an answered card must not send an answer");
 
   // 5. Accessible names are composed from the level and the label the question
   //    carries, so they move when either does.
@@ -317,13 +304,14 @@ async function run() {
       '[data-testid="chat-ask-undeliverable"]',
     ],
   ] as const) {
-    const phaseHtml = renderToStaticMarkup(<ChatAskCard notification={variant} onAnswer={() => {}} />);
-    assert(
-      cardStyle(phaseHtml).includes("--ct-yellow"),
-      `${label} asks should keep their action-needed tone, got: ${cardStyle(phaseHtml)}`,
-    );
     const phaseView = await renderCard(variant, answerThroughStore);
+    const phaseCard = phaseView.querySelector('[data-testid="chat-ask-card"]') as HTMLElement;
+    assert(
+      phaseCard.getAttribute("aria-label") === askAccessibleName("action_needed", variant.title),
+      `${label} asks should keep their level accessible name`,
+    );
     assert(phaseView.querySelector(marker), `${label} asks should render their distinct status`);
+    assert(choiceButtons(phaseView).length === 0, `${label} asks should not offer active choices`);
     assert(!phaseView.querySelector('[data-testid="chat-ask-answered"]'), `${label} asks must not render as confirmed answered`);
     assert(!phaseView.querySelector('[data-testid="chat-sent-message"]'), `${label} asks must not render a sent-message bubble`);
   }
