@@ -41,7 +41,6 @@ pub struct AppState {
     /// Some only in debug builds started with CODETERM_TEST_CLOCK=1 —
     /// powers /api/debug/clock time travel for the cron e2e suite.
     pub test_clock: Option<std::sync::Arc<codeterm_service_core::cron::clock::MockClock>>,
-    /// System event bus — feeds the web mirror's SSE stream.
     pub events: crate::events::EventBroadcasterState,
     /// Directory holding the built React bundle, served at the daemon root.
     pub web_dist: Option<std::path::PathBuf>,
@@ -934,6 +933,10 @@ pub(super) fn create_router_with_preview_admission(
         .route(
             "/api/agents/general/{tab_id}/restart",
             post(agent_routes::restart_general_agent_tab),
+        )
+        .route(
+            "/api/agents/general/first-run-auth/{provider_id}",
+            get(agent_routes::general_agent_first_run_auth),
         )
         .route(
             "/api/agents/general/first-run-context/{provider_id}",
