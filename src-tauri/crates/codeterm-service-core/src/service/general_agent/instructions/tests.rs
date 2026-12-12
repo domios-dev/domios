@@ -72,33 +72,26 @@ fn unreadable_user_file_is_never_rebuilt_from_empty() {
 }
 
 #[test]
-fn test_bootstrap_template_renders_general_dir() {
+fn bootstrap_template_renders_system_locale() {
     let rendered = render_bootstrap_instructions();
-
-    assert!(
-        !rendered.contains("{general_dir}"),
-        "bootstrap instructions must not leak the literal placeholder"
+    assert_eq!(
+        rendered,
+        render_bootstrap_template(
+            crate::prompts::BOOTSTRAP_INSTRUCTIONS_TEMPLATE,
+            &crate::service::analytics::system_locale(),
+        )
     );
     assert!(!rendered.contains("{bootstrap_locale}"));
-    assert!(
-        rendered.contains("bootstrap.md"),
-        "bootstrap instructions should still tell the GA which file to delete"
-    );
-    assert!(
-        rendered.contains("Remove-Item") && rendered.contains("rm "),
-        "bootstrap cleanup must remain cross-platform"
-    );
 }
 
 #[test]
 fn bootstrap_template_substitutes_host_context() {
     assert_eq!(
         render_bootstrap_template(
-            "a{general_dir}b{bootstrap_locale}c",
-            "opaque-dir",
+            "fragment-a19\n{bootstrap_locale}\nλ $() `opaque`",
             "opaque-locale"
         ),
-        "aopaque-dirbopaque-localec"
+        "fragment-a19\nopaque-locale\nλ $() `opaque`"
     );
 }
 
@@ -218,6 +211,8 @@ fn generated_instruction_files_are_provider_correct_and_single_copy() {
     std::fs::write(dir.join("AGENTS.md"), "USER_AGENTS_NOTE\n").unwrap();
 
     generate_instructions_at(&dir, "codex", None, false);
+    let bootstrap_path = dir.join("bootstrap.md");
+    assert!(!bootstrap_path.exists());
 
     let agent = std::fs::read_to_string(dir.join("AGENT.md")).unwrap();
     let claude = std::fs::read_to_string(dir.join("CLAUDE.md")).unwrap();
@@ -254,7 +249,10 @@ fn generated_instruction_files_are_provider_correct_and_single_copy() {
     assert!(claude.contains("USER_CLAUDE_NOTE"));
     assert!(agents.contains("USER_AGENTS_NOTE"));
 
+    let unowned_bootstrap = b"fragment-f23\n\xff\0opaque";
+    std::fs::write(&bootstrap_path, unowned_bootstrap).unwrap();
     generate_instructions_at(&dir, "codex", None, false);
+    assert_eq!(std::fs::read(&bootstrap_path).unwrap(), unowned_bootstrap);
     let agents = std::fs::read_to_string(dir.join("AGENTS.md")).unwrap();
     assert_eq!(agents.matches(GENERATED_START).count(), 1);
     assert_eq!(agents.matches("USER_AGENTS_NOTE").count(), 1);

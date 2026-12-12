@@ -242,7 +242,7 @@ fn launch(
         Some(&svc.mem),
     );
     let bootstrap = (ownership.bootstrap() && allow_bootstrap && !resuming)
-        .then(|| compose_startup_message(&svc.mem, &general_dir().join("bootstrap.md")))
+        .then(|| compose_startup_message(&svc.mem, &general_dir()))
         .flatten();
     svc.set_agent_session_id(&tab_id, session_id.clone());
     let nonce = svc.ensure_session_binding_nonce(&tab_id);
