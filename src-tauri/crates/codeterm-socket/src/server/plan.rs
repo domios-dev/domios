@@ -491,11 +491,7 @@ pub(super) fn dispatch(
         "plan.unarchive" => super::plan_archive::unarchive(store, svc, params, now),
         "plan.delete" => {
             let id = plan_refs::resolve_plan(store, params)?;
-            store.delete(&id).map_err(|e| JsonRpcError {
-                code: -32603,
-                message: e.to_string(),
-                data: None,
-            })?;
+            svc.delete_plan(&id).map_err(plan_rpc_err)?;
             emit_plan_changed(svc, &id);
             Ok(json!({ "ok": true, "plan_id": id }))
         }
