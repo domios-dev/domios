@@ -72,7 +72,9 @@ pub(super) fn reconcile_stale_browser_actions(state: &AppState, now: u64) {
                 .paired_peers
                 .get(&req.target_installation_id)
                 .is_some_and(|peer| {
-                    peer.access_level == AccessLevel::Full && mesh.traffic_open(&peer.instance_id)
+                    peer.access_level == AccessLevel::Full
+                        && mesh.traffic_open(&peer.instance_id)
+                        && mesh.effective_peer_online(peer)
                 });
             if !authorized {
                 to_clear.push(req.request_id.clone());
@@ -105,11 +107,19 @@ pub(super) fn reconcile_stale_browser_actions(state: &AppState, now: u64) {
         }
     }
     drop(mesh);
+    let mut any_changed = false;
     for request_id in to_clear {
-        let _ = state
+        if state
             .svc
             .secure_input()
-            .update_browser_action(&request_id, None, now);
+            .update_browser_action(&request_id, None, now)
+            .is_some_and(|(_, changed)| changed)
+        {
+            any_changed = true;
+        }
+    }
+    if any_changed {
+        secure_input::emit_requests_changed(&state.svc);
     }
 }
 

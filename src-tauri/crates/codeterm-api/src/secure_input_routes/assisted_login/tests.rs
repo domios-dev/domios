@@ -6,14 +6,14 @@ use axum::{
     http::{Request, StatusCode},
     middleware, Router,
 };
-use codeterm_plugin::agent_runtime::RuntimeLoginMethod;
+use codeterm_plugin::{agent_claude::ClaudeProvider, agent_runtime::RuntimeLoginMethod};
 use codeterm_service_core::{
     mesh::{
         crown::{
-            generate_peer_keypair, sign_request, sign_request_with_agent, AuthenticatedAgent,
-            AuthenticatedOrigin,
+            generate_peer_keypair, sign_request, sign_request_with_agent,
+            sign_request_with_origin, AuthenticatedAgent, AuthenticatedOrigin,
         },
-        types::{AccessLevel, PairedPeer, RELAY_PROTOCOL_VERSION},
+        types::{AccessLevel, PairedPeer, Permission, RELAY_PROTOCOL_VERSION},
     },
     multiplexer::state::MultiplexerState,
     service::{
@@ -104,10 +104,18 @@ fn sign_peer_agent(private_key: &str, peer_id: &str, tab_id: &str) -> String {
     .unwrap()
 }
 
+fn register_claude(fixture: &ServiceFixture) {
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(ClaudeProvider::new()));
+}
+
 #[test]
 fn production_conversion_separates_account_from_method_for_default_and_named_accounts() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
+    register_claude(&fixture);
     let claude = fixture
         .service
         .agent_registry
@@ -192,6 +200,7 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
 async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fresh_retry() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
+    register_claude(&fixture);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
 
@@ -200,6 +209,12 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
     let peer_ro_key = register_signed_peer(&state, "peer-ro", "readonly-b", AccessLevel::ReadOnly);
     let peer_iso_key =
         register_signed_peer(&state, "peer-iso", "isolated-b", AccessLevel::AgentIsolated);
+    let peer_admin_key = register_signed_peer(
+        &state,
+        "peer-admin",
+        "custom-admin-b",
+        AccessLevel::Custom(vec![Permission::Admin]),
+    );
     let app = test_app(state.clone());
 
     let valid_payload = serde_json::json!({
@@ -213,9 +228,13 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         "ttlSecs": 180,
     });
 
-    // 1. ReadOnly and AgentIsolated peers are denied.
-    for (key, id) in [(&peer_ro_key, "peer-ro"), (&peer_iso_key, "peer-iso")] {
-        let token = sign_request(key, id).unwrap();
+    // 1. ReadOnly, AgentIsolated, and Custom(Admin) peers are denied on Full-only routes.
+    for (key, id) in [
+        (&peer_ro_key, "peer-ro"),
+        (&peer_iso_key, "peer-iso"),
+        (&peer_admin_key, "peer-admin"),
+    ] {
+        let token = sign_request_with_origin(key, id, AuthenticatedOrigin::Owner).unwrap();
         let (status, _) = json_request(
             &app,
             "POST",
@@ -228,6 +247,61 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
             status,
             StatusCode::FORBIDDEN,
             "non-full peer {id} must fail"
+        );
+    }
+    let own_id = state.mesh.lock().status().instance_id;
+    let admin_owner_token =
+        sign_request_with_origin(&peer_admin_key, "peer-admin", AuthenticatedOrigin::Owner)
+            .unwrap();
+    for (path, payload) in [
+        (
+            "/api/secure-input/deliver",
+            Some(serde_json::json!({
+                "requestId": "sir_admin_denied",
+                "targetInstallationId": own_id,
+                "consumer": {
+                    "type": "provider_login",
+                    "tab_id": "tab-b-1",
+                    "provider_id": "claude",
+                    "account": "work",
+                    "login_id": "login-o3a-1",
+                    "nonce": "nonce-o3a-1",
+                    "epoch": 1
+                },
+                "kind": "code",
+                "expiresAtMs": secure_input::now_ms().saturating_add(60_000),
+                "value": "opaque-code"
+            })),
+        ),
+        (
+            "/api/secure-input/provider-login/browser-action",
+            Some(serde_json::json!({
+                "targetInstallationId": own_id,
+                "tabId": "tab-b-1",
+                "providerId": "claude",
+                "account": "work",
+                "loginId": "login-o3a-1",
+                "nonce": "nonce-o3a-1",
+                "epoch": 1
+            })),
+        ),
+        ("/api/secure-input/provider-login/notify-changed", None),
+        (
+            "/api/secure-input/provider-login/start",
+            Some(serde_json::json!({
+                "targetInstallationId": own_id,
+                "tabId": "tab-b-1",
+                "providerId": "claude",
+                "expectedAccount": "work",
+                "methodId": "subscription"
+            })),
+        ),
+    ] {
+        let (status, _) = json_request(&app, "POST", path, &admin_owner_token, payload).await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "Custom(Admin) peer must be refused on {path}"
         );
     }
 
@@ -378,6 +452,84 @@ async fn peer_assisted_login_pins_target_redacts_response_enforces_scope_and_fre
         .get_mut("peer-b")
         .unwrap()
         .online = true;
+    let (status, reconnected_get) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{req_id}"),
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let reconnected_card: serde_json::Value = serde_json::from_str(&reconnected_get).unwrap();
+    assert!(
+        reconnected_card.get("browserAction").is_none()
+            || reconnected_card["browserAction"].is_null()
+    );
+
+    // 7. Re-attaching a link then downgrading peer B to Custom(Admin) clears the stale link
+    //    and revokes peer status/cancel access until Full access is restored.
+    state
+        .svc
+        .secure_input()
+        .update_browser_action(
+            &req_id,
+            Some(SecureInputBrowserAction {
+                url: official_url.into(),
+                destination_host: "claude.ai".into(),
+                account_label: Some("owner@example.test".into()),
+                billing_mode: Some("subscription".into()),
+                cli_auth_state: Some("signed_out".into()),
+                sdk_auth_state: Some("missing".into()),
+                entitlement_state: Some("blocked_unverified".into()),
+                next_action: Some("Approve sign-in for worker-b".into()),
+                recovery_action: None,
+                callback_supported: Some(true),
+            }),
+            secure_input::now_ms(),
+        )
+        .unwrap();
+    assert!(state
+        .mesh
+        .lock()
+        .set_peer_access("peer-b", AccessLevel::Custom(vec![Permission::Admin])));
+    let (status, downgraded_get) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/requests/{req_id}"),
+        "owner-token",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let downgraded_card: serde_json::Value = serde_json::from_str(&downgraded_get).unwrap();
+    assert!(
+        downgraded_card.get("browserAction").is_none()
+            || downgraded_card["browserAction"].is_null()
+    );
+    let (status, _) = json_request(
+        &app,
+        "GET",
+        &format!("/api/secure-input/provider-login/assist/{req_id}"),
+        &agent_b1_token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        &format!("/api/secure-input/provider-login/assist/{req_id}/cancel"),
+        &agent_b1_token,
+        Some(serde_json::json!({ "reason": "downgraded peer cancel" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    assert!(state
+        .mesh
+        .lock()
+        .set_peer_access("peer-b", AccessLevel::Full));
     let (status, cancel_body) = json_request(
         &app,
         "POST",
@@ -426,10 +578,17 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         target.restorable_launch.account_id = Some("work".into());
     }
     let fixture = ServiceFixture::new(mux);
+    register_claude(&fixture);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
 
     let peer_b_key = register_signed_peer(&state, "peer-b", "worker-b", AccessLevel::Full);
+    let peer_admin_key = register_signed_peer(
+        &state,
+        "peer-admin",
+        "custom-admin-b",
+        AccessLevel::Custom(vec![Permission::Admin]),
+    );
     let helper_token = state
         .svc
         .frontend_pty_env(Some(&helper_tab))
@@ -437,7 +596,12 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         .remove("CODETERM_API_TOKEN")
         .unwrap();
     let helper_b_token = sign_peer_agent(&peer_b_key, "peer-b", "helper-tab-b");
-    let owner_peer_token = sign_request(&peer_b_key, "peer-b").unwrap();
+    let mesh_peer_token = sign_request(&peer_b_key, "peer-b").unwrap();
+    let admin_owner_token =
+        sign_request_with_origin(&peer_admin_key, "peer-admin", AuthenticatedOrigin::Owner)
+            .unwrap();
+    let owner_peer_token =
+        sign_request_with_origin(&peer_b_key, "peer-b", AuthenticatedOrigin::Owner).unwrap();
     let app = test_app(state.clone());
 
     // 1. Agent CANNOT pre-select paid billing ("console") on unstarted requests on A or B.
@@ -591,23 +755,33 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
         Err(SecureInputError::Conflict(_))
     ));
 
-    // 5. Target-side peer start route enforces Owner origin, installation id, bound account/profile, and supported method.
+    // 5. Target-side peer start route enforces exact Full + Owner origin, installation id, bound account/profile, and supported method.
     let own_id = state.mesh.lock().status().instance_id;
-    let (status, _) = json_request(
-        &app,
-        "POST",
-        "/api/secure-input/provider-login/start",
-        &helper_b_token,
-        Some(serde_json::json!({
-            "targetInstallationId": own_id,
-            "tabId": claude_tab,
-            "providerId": "claude",
-            "expectedAccount": "work",
-            "methodId": "subscription",
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    for (label, denied_token) in [
+        ("full peer agent origin", &helper_b_token),
+        ("full peer mesh origin", &mesh_peer_token),
+        ("custom admin owner origin", &admin_owner_token),
+    ] {
+        let (status, _) = json_request(
+            &app,
+            "POST",
+            "/api/secure-input/provider-login/start",
+            denied_token,
+            Some(serde_json::json!({
+                "targetInstallationId": own_id,
+                "tabId": claude_tab,
+                "providerId": "claude",
+                "expectedAccount": "work",
+                "methodId": "subscription",
+            })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::FORBIDDEN,
+            "{label} must be refused on provider-login/start"
+        );
+    }
 
     // Mismatched expectedAccount ("default" vs bound "work") fails closed with 409 CONFLICT.
     let (status, _) = json_request(
@@ -715,6 +889,7 @@ async fn local_assisted_login_initiate_validates_bound_account_and_allows_helper
         target.restorable_launch.account_id = Some("work".into());
     }
     let fixture = ServiceFixture::new(mux);
+    register_claude(&fixture);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let peer_key = register_signed_peer(&state, "peer-a", "owner-a", AccessLevel::Full);

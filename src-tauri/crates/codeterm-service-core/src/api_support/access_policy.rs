@@ -28,6 +28,7 @@ pub enum PeerOperation {
     WorkspacePath,
     ManageCron,
     FullAccess,
+    FullPeerOnly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,35 +86,31 @@ impl<'a> PeerScope<'a> {
                 }
                 _ => false,
             },
-            AccessLevel::Custom(perms) => {
-                perms.contains(&Permission::Admin)
-                    || match self.operation {
-                        Rail => {
-                            perms.contains(&Permission::ReadTabs)
-                                || perms.contains(&Permission::ReadOutput)
-                                || perms.contains(&Permission::ManageCrons)
-                        }
-                        ReadTabs | ReadMux => perms.contains(&Permission::ReadTabs),
-                        ReadOutput | ReadPreview => perms.contains(&Permission::ReadOutput),
-                        Inventory => perms.contains(&Permission::ManageCrons),
-                        ReadCron | ReadCronRun | ManageCron => {
-                            perms.contains(&Permission::ManageCrons)
-                        }
-                        SendInput => {
-                            perms.contains(&Permission::SendInput)
-                                || perms.contains(&Permission::WriteTabs)
-                        }
-                        WriteTab | WriteOwnedTab => perms.contains(&Permission::WriteTabs),
-                        SpawnAgent => perms.contains(&Permission::SpawnAgents),
-                        ManageWorkspace => perms.contains(&Permission::ManageWorkspaces),
-                        ReadWorkspaceClosePreview => perms.contains(&Permission::ManageWorkspaces),
-                        WorkspacePath => {
-                            perms.contains(&Permission::ManageWorkspaces)
-                                || perms.contains(&Permission::SpawnAgents)
-                        }
-                        Announce | Sync | ReadService | ReadPlan | ReadHost | FullAccess => false,
-                    }
-            }
+            AccessLevel::Custom(perms) => match self.operation {
+                FullPeerOnly => false,
+                _ if perms.contains(&Permission::Admin) => true,
+                Rail => {
+                    perms.contains(&Permission::ReadTabs)
+                        || perms.contains(&Permission::ReadOutput)
+                        || perms.contains(&Permission::ManageCrons)
+                }
+                ReadTabs | ReadMux => perms.contains(&Permission::ReadTabs),
+                ReadOutput | ReadPreview => perms.contains(&Permission::ReadOutput),
+                Inventory => perms.contains(&Permission::ManageCrons),
+                ReadCron | ReadCronRun | ManageCron => perms.contains(&Permission::ManageCrons),
+                SendInput => {
+                    perms.contains(&Permission::SendInput) || perms.contains(&Permission::WriteTabs)
+                }
+                WriteTab | WriteOwnedTab => perms.contains(&Permission::WriteTabs),
+                SpawnAgent => perms.contains(&Permission::SpawnAgents),
+                ManageWorkspace => perms.contains(&Permission::ManageWorkspaces),
+                ReadWorkspaceClosePreview => perms.contains(&Permission::ManageWorkspaces),
+                WorkspacePath => {
+                    perms.contains(&Permission::ManageWorkspaces)
+                        || perms.contains(&Permission::SpawnAgents)
+                }
+                Announce | Sync | ReadService | ReadPlan | ReadHost | FullAccess => false,
+            },
         }
     }
 
@@ -192,19 +189,19 @@ pub fn request_scope<'a>(method: &Method, uri: &'a str) -> Option<PeerScope<'a>>
         | (&Method::POST, "/api/secure-input/provider-login/notify-changed")
         | (&Method::POST, "/api/secure-input/provider-login/start")
         | (&Method::POST, "/api/secure-input/provider-login/assist") => {
-            PeerScope::new(FullAccess, Host)
+            PeerScope::new(FullPeerOnly, Host)
         }
         (&Method::GET, path)
             if scoped_path(path, "/api/secure-input/provider-login/assist/")
                 .is_some_and(|(id, action)| !id.is_empty() && action.is_empty()) =>
         {
-            PeerScope::new(FullAccess, Host)
+            PeerScope::new(FullPeerOnly, Host)
         }
         (&Method::POST, path)
             if scoped_path(path, "/api/secure-input/provider-login/assist/")
                 .is_some_and(|(id, action)| !id.is_empty() && action == "cancel") =>
         {
-            PeerScope::new(FullAccess, Host)
+            PeerScope::new(FullPeerOnly, Host)
         }
         (&Method::GET, "/api/mesh/cloud/peer/idle" | "/api/mesh/cloud/peer/provider-readiness")
         | (
