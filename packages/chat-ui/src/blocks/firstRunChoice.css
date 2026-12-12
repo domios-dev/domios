@@ -1,4 +1,5 @@
 .ct-first-run-choice {
+  margin-top: 8px;
   container-type: inline-size;
   min-width: 0;
   max-width: 34rem;
@@ -44,7 +45,7 @@
 
 .ct-first-run-choice-tile:focus-visible {
   outline: 2px solid var(--ct-accent);
-  outline-offset: 3px;
+  outline-offset: -2px;
 }
 
 .ct-first-run-choice-tile:hover:not(:disabled),
@@ -68,17 +69,8 @@
   right: 14px;
 }
 
-.ct-first-run-choice-details {
+.ct-first-run-choice-unavailable {
   margin-top: 6px;
   color: var(--ct-muted-fg);
   font-size: 11px;
-}
-
-.ct-first-run-choice-details summary {
-  width: fit-content;
-  cursor: pointer;
-}
-
-.ct-first-run-choice-details code {
-  overflow-wrap: anywhere;
 }

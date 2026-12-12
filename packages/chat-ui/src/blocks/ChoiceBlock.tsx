@@ -80,11 +80,7 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
         </div>
         <p role="status" className="sr-only" data-testid="chat-block-status">{summaryFor(outcome)}</p>
         {error && <p role="alert" className="m-0 mt-2 text-xs" style={{ color: "var(--ct-err)" }}>{error}</p>}
-        <details className="ct-first-run-choice-details">
-          <summary>Details</summary>
-          <p>{summaryFor(outcome)}</p>
-          <code>{source}</code>
-        </details>
+        {outcome.kind === "unavailable" && <p role="note" className="ct-first-run-choice-unavailable">{summaryFor(outcome)}</p>}
       </section>
     );
   }

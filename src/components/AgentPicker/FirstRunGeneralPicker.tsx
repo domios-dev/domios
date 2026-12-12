@@ -100,6 +100,7 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
         providersLoading={providersLoading}
         confirmLabel="Start General agent"
         busy={busy || preparingConsent}
+        installing={phase === "installing"}
         retry={Boolean(combinedError)}
         onConfirm={(providerId) => { void handleConfirm(providerId, false); }}
         onInstall={(providerId) => { void handleConfirm(providerId, true); }}
@@ -121,7 +122,7 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
             onComplete={handleOnboardingComplete}
           />
         )}
-        <FirstRunSetupProgress phase={phase} />
+        <FirstRunSetupProgress phase={phase} quiet />
         {combinedError && (
           <FirstRunErrorBlock
             error={combinedError}
