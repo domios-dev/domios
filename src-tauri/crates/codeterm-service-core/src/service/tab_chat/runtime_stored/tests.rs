@@ -158,23 +158,25 @@ fn on_demand_stored_windows_reach_first_record_without_gaps() {
     assert!(pages > 2);
 }
 
+fn stored_item_provider() -> codeterm_plugin::js_runtime::JsProvider {
+    let plugins = crate::test_support::fixture_manifest_dir().join("../../../plugins");
+    // The fixture uses event_msg records. Other history providers use different wire formats.
+    let mut matches = std::fs::read_dir(plugins).unwrap().filter_map(|entry| {
+        let path = entry.ok()?.path().join("plugin.json");
+        let manifest = codeterm_plugin::js_runtime::PluginManifest::load(&path).ok()?;
+        let source = manifest.capabilities.record_sources.get("storedHistory")?;
+        let filter = source.filter.record_type.as_ref()?;
+        (filter.path == ["type"] && filter.values.iter().any(|v| v == "event_msg")).then_some(path)
+    });
+    let path = matches.next().expect("bundled event_msg history provider");
+    assert!(matches.next().is_none(), "ambiguous event_msg fixture");
+    codeterm_plugin::js_runtime::load_one(&path).unwrap()
+}
+
 #[test]
 fn kernel_stored_page_matches_text_projection_for_445kb_and_oversized_records() {
     use codeterm_plugin::provider::AgentProvider;
-    let plugins = crate::test_support::fixture_manifest_dir().join("../../../plugins");
-    let provider = std::fs::read_dir(plugins)
-        .unwrap()
-        .filter_map(|entry| {
-            let path = entry.ok()?.path().join("plugin.json");
-            let manifest = codeterm_plugin::js_runtime::PluginManifest::load(&path).ok()?;
-            manifest
-                .capabilities
-                .record_sources
-                .contains_key("storedHistory")
-                .then(|| codeterm_plugin::js_runtime::load_one(&path).unwrap())
-        })
-        .next()
-        .expect("bundled stored record provider");
+    let provider = stored_item_provider();
     let file = tempfile::NamedTempFile::new().unwrap();
     for size in [445_000, 2 * 1024 * 1024] {
         let first = stored_item("first", 1);
@@ -226,20 +228,7 @@ fn kernel_stored_page_matches_text_projection_for_445kb_and_oversized_records() 
 #[test]
 fn stored_window_populates_runtime_source_item_id_from_row_id_for_record_provider() {
     use codeterm_plugin::provider::AgentProvider;
-    let plugins = crate::test_support::fixture_manifest_dir().join("../../../plugins");
-    let provider = std::fs::read_dir(plugins)
-        .unwrap()
-        .filter_map(|entry| {
-            let path = entry.ok()?.path().join("plugin.json");
-            let manifest = codeterm_plugin::js_runtime::PluginManifest::load(&path).ok()?;
-            manifest
-                .capabilities
-                .record_sources
-                .contains_key("storedHistory")
-                .then(|| codeterm_plugin::js_runtime::load_one(&path).unwrap())
-        })
-        .next()
-        .expect("bundled stored record provider");
+    let provider = stored_item_provider();
     let item_id = "msg_03bee4c66d0d006c016b15864e9bbc87d28761676fe0948c8c";
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), stored_item(item_id, 12)).unwrap();

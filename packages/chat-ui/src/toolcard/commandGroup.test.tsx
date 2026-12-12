@@ -492,7 +492,8 @@ describe("mixed command batch reconciliation across mobile reconnect", () => {
     expect(leads(host)).toEqual(["Close-Session sanitized", "Get-Content receipt.json", "Get-Content missing.json", "Get-Content live.log"]);
     expect(lines(host)[2].querySelector('[data-testid="chat-command-tree-marker"]')?.textContent).toBe("exit 2");
     await click(lines(host)[2].querySelector("button"));
-    expect(lines(host)[2].querySelector('[data-testid="chat-command-tree-detail"] [data-testid="toolcard-exit-code"]')?.textContent).toContain("exit 2");
+    expect(lines(host)[2].querySelector('[data-testid="chat-command-tree-detail"]')?.textContent).toContain("not found");
+    expect(lines(host)[2].textContent?.match(/exit 2/g)).toHaveLength(1);
 
     // Actual group-level description keeps description as title with separate count.
     const described = reduceToolEvents([

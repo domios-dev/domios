@@ -60,11 +60,8 @@ function SegmentDetail({ event, row, index, navigation }: { event: ToolEvent; ro
       </BoundedMessageContent>
     );
   if (row.event) {
-    const memberStatus = effectiveToolStatus(row.event);
     return <>
       {body}
-      <span aria-label={statusName(memberStatus)}><StatusGlyph status={memberStatus} /></span>
-      <ToolOutcomeFacts event={row.event} />
       {row.event.result && <ToolOutputContent text={row.event.result} maxHeight="12rem" />}
     </>;
   }
