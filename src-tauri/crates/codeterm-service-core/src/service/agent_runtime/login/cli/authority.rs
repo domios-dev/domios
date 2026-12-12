@@ -289,22 +289,22 @@ fn build_host_auth_authority(
     let billing_mismatch = logged_in
         && billing_mode != "unknown"
         && confirmed_billing_method.is_some_and(|confirmed| confirmed != billing_mode);
-    let entitlement = if billing_confirmation_required || billing_mismatch || plugin_reported_blocked
-    {
-        "blocked_unverified"
-    } else if billing_mode == "api" && logged_in && confirmed_billing_method == Some("api") {
-        "api_key_authorized"
-    } else if billing_mode == "sso" && logged_in && confirmed_billing_method == Some("sso") {
-        "verified"
-    } else if billing_mode == "subscription" {
-        if subscriber_approved && confirmed_billing_method == Some("subscription") {
-            "verified"
-        } else {
+    let entitlement =
+        if billing_confirmation_required || billing_mismatch || plugin_reported_blocked {
             "blocked_unverified"
-        }
-    } else {
-        "unknown"
-    };
+        } else if billing_mode == "api" && logged_in && confirmed_billing_method == Some("api") {
+            "api_key_authorized"
+        } else if billing_mode == "sso" && logged_in && confirmed_billing_method == Some("sso") {
+            "verified"
+        } else if billing_mode == "subscription" {
+            if subscriber_approved && confirmed_billing_method == Some("subscription") {
+                "verified"
+            } else {
+                "blocked_unverified"
+            }
+        } else {
+            "unknown"
+        };
     let allowed_for_inference = logged_in
         && !billing_confirmation_required
         && !billing_mismatch
@@ -704,8 +704,8 @@ pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
     if !process_matches {
         return Err("Runtime process changed during recheck; try again.".into());
     }
-    let busy = session.context.lock().active_turn_id.is_some()
-        || !session.turn_requests.lock().is_empty();
+    let busy =
+        session.context.lock().active_turn_id.is_some() || !session.turn_requests.lock().is_empty();
     if busy {
         return Err(
             "Cannot recheck access while a turn is active; wait for it to finish and try again."

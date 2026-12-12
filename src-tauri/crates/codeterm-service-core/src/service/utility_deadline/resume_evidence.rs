@@ -91,10 +91,7 @@ fn remove_file_if_present(path: &Path) -> Result<(), String> {
     }
 }
 
-pub(super) fn load_resume_evidence(
-    service: &ServiceContext,
-    tab_id: &str,
-) -> LoadedResumeEvidence {
+pub(super) fn load_resume_evidence(service: &ServiceContext, tab_id: &str) -> LoadedResumeEvidence {
     let path = resume_evidence_path(service, tab_id);
     let file_lock = lock_path(&path);
     let _guard = file_lock.lock();

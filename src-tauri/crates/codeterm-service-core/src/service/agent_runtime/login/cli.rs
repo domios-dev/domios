@@ -24,21 +24,21 @@ type CodeSubmission = (
 mod authority;
 mod completion;
 mod process;
-pub(super) use authority::{
-    classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
-};
 #[cfg(test)]
 use authority::auth_authority_blocks_inference;
-#[cfg(test)]
-pub(in crate::service::agent_runtime) use authority::{
-    refresh_live_session_authority as refresh_live_session_authority_for_test, LiveRefreshScope,
-};
 use authority::{
     base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
     clear_billing_async, confirm_billing_async, empty_cli_login_show, expected_non_code_binding,
     extract_browser_action, live_session_for_tab, mark_login_expired, probe_auth_observation,
     project_job_state, refresh_live_session_authority, validate_code_submission_status,
     validate_confirm_billing_choice, CliAuthObservation,
+};
+pub(super) use authority::{
+    classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
+};
+#[cfg(test)]
+pub(in crate::service::agent_runtime) use authority::{
+    refresh_live_session_authority as refresh_live_session_authority_for_test, LiveRefreshScope,
 };
 pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
 use completion::finish;
@@ -562,7 +562,11 @@ fn apply_live_refresh_to_job(
     job.epoch = new_epoch;
     job.state["epoch"] = json!(new_epoch);
     job.state["authAuthority"] = live_auth;
-    if let Some(b) = job.state.get_mut("loginBinding").and_then(Value::as_object_mut) {
+    if let Some(b) = job
+        .state
+        .get_mut("loginBinding")
+        .and_then(Value::as_object_mut)
+    {
         b.insert("epoch".into(), json!(new_epoch));
     }
     Ok(())
@@ -704,7 +708,8 @@ pub(super) async fn operate_scoped(
                 let jobs = JOBS.lock();
                 let job = jobs.get(tab);
                 (
-                    job.filter(|j| j.state["login"]["status"] == "pending").map(|j| job_binding(j, tab)),
+                    job.filter(|j| j.state["login"]["status"] == "pending")
+                        .map(|j| job_binding(j, tab)),
                     job.map(|j| job_binding(j, tab)),
                 )
             };
@@ -782,7 +787,12 @@ pub(super) async fn operate_scoped(
             let (sent, receipt) = oneshot::channel();
             if input.try_send((code.into_zeroizing(), sent)).is_err() {
                 let reason = "Sign-in code input is unavailable".to_owned();
-                set_code_submission(tab, &login_id, CodeSubmissionStatus::Failed, Some(reason.clone()));
+                set_code_submission(
+                    tab,
+                    &login_id,
+                    CodeSubmissionStatus::Failed,
+                    Some(reason.clone()),
+                );
                 publish(svc, tab);
                 return Err(reason);
             }
@@ -813,12 +823,22 @@ pub(super) async fn operate_scoped(
                     return Ok(response);
                 }
                 process::CodeWriteOutcome::FailedBeforeWrite(reason) => {
-                    set_code_submission(tab, &login_id, CodeSubmissionStatus::Failed, Some(reason.clone()));
+                    set_code_submission(
+                        tab,
+                        &login_id,
+                        CodeSubmissionStatus::Failed,
+                        Some(reason.clone()),
+                    );
                     publish(svc, tab);
                     return Err(reason);
                 }
                 process::CodeWriteOutcome::Uncertain(reason) => {
-                    set_code_submission(tab, &login_id, CodeSubmissionStatus::Uncertain, Some(reason.clone()));
+                    set_code_submission(
+                        tab,
+                        &login_id,
+                        CodeSubmissionStatus::Uncertain,
+                        Some(reason.clone()),
+                    );
                     publish(svc, tab);
                     let mut response = show(svc, tab)?;
                     response["outcome"] = json!("uncertain");
@@ -910,8 +930,18 @@ pub(super) async fn operate_scoped(
                 profile.as_deref(),
             );
             return finish_idle_cli_action(
-                svc, tab, provider.as_ref(), &cap, installation_id, account, profile, session_id,
-                nonce, &obs, confirmed_billing.as_deref(), true,
+                svc,
+                tab,
+                provider.as_ref(),
+                &cap,
+                installation_id,
+                account,
+                profile,
+                session_id,
+                nonce,
+                &obs,
+                confirmed_billing.as_deref(),
+                true,
             )
             .await;
         }
@@ -948,8 +978,18 @@ pub(super) async fn operate_scoped(
             )
             .await?;
             return finish_idle_cli_action(
-                svc, tab, provider.as_ref(), &cap, installation_id, account, profile, session_id,
-                nonce, &obs, Some(committed.as_str()), true,
+                svc,
+                tab,
+                provider.as_ref(),
+                &cap,
+                installation_id,
+                account,
+                profile,
+                session_id,
+                nonce,
+                &obs,
+                Some(committed.as_str()),
+                true,
             )
             .await;
         }
@@ -1001,14 +1041,33 @@ pub(super) async fn operate_scoped(
     );
     if signed_in || request.action.as_deref() == Some("check") {
         return finish_idle_cli_action(
-            svc, tab, provider.as_ref(), &cap, installation_id, account, profile, session_id,
-            nonce, &obs, confirmed_billing.as_deref(), false,
+            svc,
+            tab,
+            provider.as_ref(),
+            &cap,
+            installation_id,
+            account,
+            profile,
+            session_id,
+            nonce,
+            &obs,
+            confirmed_billing.as_deref(),
+            false,
         )
         .await;
     }
     let _ = store_idle_job(
-        svc, tab, provider.as_ref(), &cap, installation_id.clone(), account.clone(),
-        profile.clone(), session_id.clone(), nonce.clone(), &obs, confirmed_billing.as_deref(),
+        svc,
+        tab,
+        provider.as_ref(),
+        &cap,
+        installation_id.clone(),
+        account.clone(),
+        profile.clone(),
+        session_id.clone(),
+        nonce.clone(),
+        &obs,
+        confirmed_billing.as_deref(),
     );
     if request.account.is_some()
         && request.method_id.is_some()

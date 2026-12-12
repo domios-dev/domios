@@ -84,8 +84,11 @@ fn delayed_running_writer_cannot_resurrect_completed_reissued_or_replacement_att
     );
 
     // 2. Delayed Running writer arriving after Reissued leaves Reissued intact.
-    let (fixture2, _owner2, tab_id2) =
-        fixture_with_opt_in_tab("util_resume_reissued", LostCommandResumeStatus::Reissued, false);
+    let (fixture2, _owner2, tab_id2) = fixture_with_opt_in_tab(
+        "util_resume_reissued",
+        LostCommandResumeStatus::Reissued,
+        false,
+    );
     persist_reissue_claim(&fixture2.service, &tab_id2, "util_resume_reissued", false).unwrap();
     persist_resume_status(
         &fixture2.service,
@@ -297,8 +300,11 @@ fn concurrent_inflight_running_write_does_not_hold_mux_and_serializes_before_com
 
 #[test]
 fn completion_write_failure_invalidates_stale_running_evidence_fail_closed() {
-    let (fixture, _owner, tab_id) =
-        fixture_with_opt_in_tab("util_resume_failclose", LostCommandResumeStatus::Running, false);
+    let (fixture, _owner, tab_id) = fixture_with_opt_in_tab(
+        "util_resume_failclose",
+        LostCommandResumeStatus::Running,
+        false,
+    );
     persist_resume_status(
         &fixture.service,
         &tab_id,

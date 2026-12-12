@@ -166,10 +166,9 @@ mod tests {
         };
         let encoded = serde_json::to_value(&untimed).unwrap();
         assert_eq!(encoded["timeout_bound"], serde_json::json!(false));
-        let legacy: LostCommandResume = serde_json::from_str(
-            r#"{"attempt_id":"util_resume_legacy","status":"running"}"#,
-        )
-        .unwrap();
+        let legacy: LostCommandResume =
+            serde_json::from_str(r#"{"attempt_id":"util_resume_legacy","status":"running"}"#)
+                .unwrap();
         assert!(!legacy.timeout_bound);
     }
 }

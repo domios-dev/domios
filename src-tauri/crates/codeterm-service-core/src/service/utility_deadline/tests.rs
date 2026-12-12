@@ -613,13 +613,14 @@ fn submit_unconfirmed_reissue_reports_uncertainty_without_replay() {
         ..Default::default()
     });
     let fixture = ServiceFixture::new(mux);
-    seed_running_resume_evidence(&fixture.service, &shell_id, "util_resume_unconfirmed", false);
-    let (_delivery, notices) = bind_owner_notice_channel(
-        &fixture,
-        &owner,
-        "unconfirmed-session",
-        "unconfirmed-nonce",
+    seed_running_resume_evidence(
+        &fixture.service,
+        &shell_id,
+        "util_resume_unconfirmed",
+        false,
     );
+    let (_delivery, notices) =
+        bind_owner_notice_channel(&fixture, &owner, "unconfirmed-session", "unconfirmed-nonce");
 
     let writes = AtomicUsize::new(0);
     restore_with(
@@ -966,9 +967,7 @@ fn untimed_completion_survives_stale_running_snapshot_and_valid_untimed_reissues
     drop(guard);
     // Capture stale snapshot while Running, then complete command without re-snapshotting.
     let stale_running_snapshot = fixture.service.mux.read().to_session_snapshot();
-    fixture
-        .service
-        .process_pty_output(pty, b"\x1b]133;D;0\x07");
+    fixture.service.process_pty_output(pty, b"\x1b]133;D;0\x07");
 
     let restored_mux = MultiplexerState::from_session_snapshot(&stale_running_snapshot);
     let restored_fixture = ServiceFixture::new(restored_mux);
@@ -1026,7 +1025,12 @@ fn untimed_completion_survives_stale_running_snapshot_and_valid_untimed_reissues
         });
     }
     let fixture2 = ServiceFixture::new(mux2);
-    seed_running_resume_evidence(&fixture2.service, &dev_id, "util_resume_untimed_live", false);
+    seed_running_resume_evidence(
+        &fixture2.service,
+        &dev_id,
+        "util_resume_untimed_live",
+        false,
+    );
     let (_delivery2, notices2) = bind_owner_notice_channel(
         &fixture2,
         &owner2,

@@ -570,11 +570,7 @@ fn delayed_running_writer_cannot_overwrite_completed_reissued_or_replacement_att
 
     // Delayed Running after tab close or non-opt-in reuse -> SkipStale.
     assert_eq!(
-        decide_resume_evidence_write(
-            &running_req,
-            None,
-            &DurableResumeEvidenceState::Missing,
-        ),
+        decide_resume_evidence_write(&running_req, None, &DurableResumeEvidenceState::Missing,),
         ResumeEvidenceWritePlan::SkipStale
     );
 

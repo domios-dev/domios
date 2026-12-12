@@ -1312,8 +1312,12 @@ function asText(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 function normalizeBillingMode(value) {
-  if (value === "subscription" || value === "api") return value;
+  if (value === "subscription" || value === "api" || value === "sso") return value;
   return "unknown";
+}
+function normalizeConfirmedBillingMethod(value) {
+  if (value === "subscription" || value === "api" || value === "sso") return value;
+  return null;
 }
 function normalizeCliAuth(value) {
   if (value === "authenticated" || value === "signed_out") return value;
@@ -1333,6 +1337,7 @@ function extractAuthAuthority(value) {
   const root = asObject(value);
   const src = root.account && typeof root.account === "object" ? asObject(root.account) : root;
   const billingMode = normalizeBillingMode(src.billingMode);
+  const confirmedBillingMethod = normalizeConfirmedBillingMethod(src.confirmedBillingMethod);
   const cliAuth = normalizeCliAuth(src.cliAuth);
   const sdkAuth = normalizeSdkAuth(src.sdkAuth);
   let entitlement = normalizeEntitlement(src.entitlement);
@@ -1340,13 +1345,16 @@ function extractAuthAuthority(value) {
     entitlement = "blocked_unverified";
   }
   const skipLogin = cliAuth === "authenticated";
-  const allowedForInference = billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "subscription" && sdkAuth === "authorized" && entitlement === "verified";
+  const billingConfirmationRequired = src.billingConfirmationRequired === true || skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified";
+  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && sdkAuth === "authorized" && entitlement === "verified");
   const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key." : sdkAuth === "missing" ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login." : cliAuth === "signed_out" ? "Sign in with Claude through the approved provider flow." : null : null);
   return {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
     billingMode,
+    confirmedBillingMethod,
+    billingConfirmationRequired,
     cliAuth,
     sdkAuth,
     entitlement,
@@ -1355,29 +1363,48 @@ function extractAuthAuthority(value) {
     recoveryAction
   };
 }
+function structuredAuthAuthorityDetail(authority) {
+  return JSON.stringify({
+    kind: "auth_authority",
+    version: 1,
+    targetInstallationId: authority.targetInstallationId,
+    targetAccount: authority.targetAccountId,
+    accountLabel: authority.accountLabel,
+    billingMode: authority.billingMode,
+    confirmedBillingMethod: authority.confirmedBillingMethod,
+    billingConfirmationRequired: authority.billingConfirmationRequired,
+    cliAuth: authority.cliAuth,
+    sdkAuth: authority.sdkAuth,
+    entitlement: authority.entitlement,
+    skipLogin: authority.skipLogin,
+    allowedForInference: authority.allowedForInference
+  });
+}
 function accountAuthEvent(value) {
   const authority = extractAuthAuthority(value);
+  const billingMode = authority.billingMode === "sso" ? "unknown" : authority.billingMode;
+  const detail = structuredAuthAuthorityDetail(authority);
   if (authority.cliAuth === "signed_out") {
     return {
       kind: "auth",
       state: "signedOut",
-      billingMode: authority.billingMode,
-      ...authority.recoveryAction ? { detail: authority.recoveryAction } : {}
+      billingMode,
+      detail
     };
   }
   if (authority.cliAuth === "authenticated") {
     return {
       kind: "auth",
       state: "signedIn",
-      billingMode: authority.billingMode,
-      ...authority.recoveryAction ? { detail: authority.recoveryAction } : {}
+      billingMode,
+      detail
     };
   }
   return {
     kind: "auth",
     state: "unknown",
-    billingMode: authority.billingMode,
-    ...authority.recoveryAction ? { detail: authority.recoveryAction } : {}
+    billingMode,
+    detail
   };
 }
 
@@ -2544,9 +2571,12 @@ function runtimeResponse(ctx, op, rawState, reply) {
   validateBinding(ctx, op);
   const state = asObject5(rawState);
   if (reply.kind === "error") {
-    const code = reply.error.code === -32012 ? "binding_mismatch" : "provider_refused";
+    const errorData = asObject5(reply.error.data);
+    const isEntitlementBlocked = reply.error.code === -32011;
+    const code = reply.error.code === -32012 ? "binding_mismatch" : isEntitlementBlocked && (op.kind === "submitTurn" || errorData.cliAuth === "signed_out") ? "authentication_required" : "provider_refused";
     const beforeAcceptance = op.kind === "submitTurn" && PREWRITE_RPC_ERROR_CODES.has(reply.error.code);
-    return refused(reply.error.message, code, beforeAcceptance);
+    const message = isEntitlementBlocked ? "Account access is blocked pending verified billing or entitlement authority" : reply.error.message;
+    return refused(message, code, beforeAcceptance);
   }
   const value = asObject5(reply.value);
   switch (op.kind) {

@@ -154,15 +154,9 @@ fn normal_orphan_close_succeeds_with_open_lifecycle_epoch_and_missing_or_live_pt
         );
         let live_pty = if with_live_pty {
             let gate = svc.pty.lock().spawn_gate();
-            let built = crate::pty::manager::build_session(
-                gate,
-                None,
-                None,
-                80,
-                24,
-                Default::default(),
-            )
-            .unwrap();
+            let built =
+                crate::pty::manager::build_session(gate, None, None, 80, 24, Default::default())
+                    .unwrap();
             let (pty_id, session) = svc.pty.lock().register_session(None, built);
             svc.mux.write().get_tab_mut(tab_id).unwrap().pty_id = Some(pty_id.clone());
             Some((pty_id, session))
@@ -176,9 +170,15 @@ fn normal_orphan_close_succeeds_with_open_lifecycle_epoch_and_missing_or_live_pt
         let warnings = svc.close_tab_guarded(Some("owner"), tab_id, false).unwrap();
         assert!(warnings.is_empty(), "with_live_pty={with_live_pty}");
         let mux = svc.mux.read();
-        assert!(mux.get_tab(tab_id).is_none(), "with_live_pty={with_live_pty}");
+        assert!(
+            mux.get_tab(tab_id).is_none(),
+            "with_live_pty={with_live_pty}"
+        );
         let closed = mux.list_recently_closed(&workspace);
-        let record = closed.iter().find(|record| record.tab_id == *tab_id).unwrap();
+        let record = closed
+            .iter()
+            .find(|record| record.tab_id == *tab_id)
+            .unwrap();
         assert!(record.worker_id.is_none());
         assert!(record.restorable_launch.worker_restart.is_none());
         drop(mux);

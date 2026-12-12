@@ -297,7 +297,10 @@ async fn output_limit_runtime_completion_continues_once_and_notifies_parent_once
     }
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0]["parent_tab_id"], "orchestrator");
-    assert_eq!(notices[0]["recovery"], format!("domios send --tab {tab} \"continue\""));
+    assert_eq!(
+        notices[0]["recovery"],
+        format!("domios send --tab {tab} \"continue\"")
+    );
 }
 
 #[tokio::test]
@@ -509,7 +512,10 @@ fn prewrite_auth_refusal_classifies_before_auth_update_and_ignores_unrelated_ref
         .agent_runtime_state
         .clone()
         .expect("published authority on prewrite refusal");
-    assert_eq!(published["authAuthority"]["entitlement"], "blocked_unverified");
+    assert_eq!(
+        published["authAuthority"]["entitlement"],
+        "blocked_unverified"
+    );
     assert_eq!(published["authAuthority"]["allowedForInference"], false);
 
     // 2. Post-acceptance or already-observed refusal is never misclassified as prewrite auth block.

@@ -238,10 +238,7 @@ impl LostCommandSkipReason {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LostCommandRestoreDecision {
-    Reissue {
-        command: String,
-        attempt_id: String,
-    },
+    Reissue { command: String, attempt_id: String },
     Skip(LostCommandSkipReason),
 }
 

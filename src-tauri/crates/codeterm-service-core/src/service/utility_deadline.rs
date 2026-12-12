@@ -7,12 +7,6 @@ use serde::{Deserialize, Serialize};
 
 mod resume_evidence;
 
-use resume_evidence::{
-    load_resume_evidence, persist_reissue_claim, persist_resume_status,
-    remove_resume_evidence_checked,
-};
-#[cfg(test)]
-use resume_evidence::resume_evidence_path;
 use super::utility_deadline_model::{
     decide_lost_command_restore, elapsed_seconds, format_lost_command_report, parse_timeout,
     restore_input_for_tab, DeadlineModel, LoadedResumeEvidence, LostCommandReissueReport,
@@ -20,6 +14,12 @@ use super::utility_deadline_model::{
 };
 use super::ServiceContext;
 use crate::multiplexer::types::{LostCommandResumeStatus, ShellActivity, ShellPurpose, Tab};
+#[cfg(test)]
+use resume_evidence::resume_evidence_path;
+use resume_evidence::{
+    load_resume_evidence, persist_reissue_claim, persist_resume_status,
+    remove_resume_evidence_checked,
+};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Deadline {
@@ -958,9 +958,15 @@ fn reissue_lost_command(
             return;
         }
     };
-    let cwd = service.mux.read().get_tab(&item.tab_id).and_then(|tab| tab.cwd.clone());
+    let cwd = service
+        .mux
+        .read()
+        .get_tab(&item.tab_id)
+        .and_then(|tab| tab.cwd.clone());
     let write_locked = service.tab_write_lock(&item.tab_id).is_some();
-    let cwd_valid = service.validate_request_cwd(None, Some(&item.tab_id), cwd.as_deref()).is_ok();
+    let cwd_valid = service
+        .validate_request_cwd(None, Some(&item.tab_id), cwd.as_deref())
+        .is_ok();
     let live_timeout_armed = ARMED
         .lock()
         .get(&item.tab_id)
@@ -992,9 +998,10 @@ fn reissue_lost_command(
                     {
                         Ok(Err(LostCommandSkipReason::DeadlineMissing))
                     }
-                    LostCommandRestoreDecision::Reissue { command, attempt_id }
-                        if attempt_id == item.attempt_id =>
-                    {
+                    LostCommandRestoreDecision::Reissue {
+                        command,
+                        attempt_id,
+                    } if attempt_id == item.attempt_id => {
                         if let Some(restore) = tab.close_restore.as_mut() {
                             if let Some(resume) = restore.lost_command_resume.as_mut() {
                                 resume.status = LostCommandResumeStatus::Reissued;
@@ -1021,7 +1028,10 @@ fn reissue_lost_command(
                 item.owner.as_deref(),
                 &item.tab_id,
                 Some(&item.command),
-                LostCommandReissueReport::Skipped { attempt_id: &item.attempt_id, reason },
+                LostCommandReissueReport::Skipped {
+                    attempt_id: &item.attempt_id,
+                    reason,
+                },
             );
             return;
         }

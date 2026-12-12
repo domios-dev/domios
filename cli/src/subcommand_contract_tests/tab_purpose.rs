@@ -124,12 +124,7 @@ fn utility_resume_lost_command_requires_cmd_and_pty_shell() {
             "--chat-backend",
             "local",
         ],
-        vec![
-            "tab",
-            "new",
-            "--list-shells",
-            "--resume-lost-command",
-        ],
+        vec!["tab", "new", "--list-shells", "--resume-lost-command"],
     ] {
         assert!(TabOnly::try_parse_from(invalid).is_err());
     }

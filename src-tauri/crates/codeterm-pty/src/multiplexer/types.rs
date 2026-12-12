@@ -6,7 +6,10 @@ mod activity;
 mod boot_stage;
 mod runtime_state;
 mod shell;
-pub use shell::{CloseRestoreTabState, LostCommandResume, LostCommandResumeStatus, ShellActivity, ShellCommandState, ShellPurpose};
+pub use shell::{
+    CloseRestoreTabState, LostCommandResume, LostCommandResumeStatus, ShellActivity,
+    ShellCommandState, ShellPurpose,
+};
 mod lost_turn;
 pub use lost_turn::LostTurn;
 mod managed_tab;

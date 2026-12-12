@@ -1043,7 +1043,8 @@ async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_author
 }
 
 #[test]
-fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks_billing_mismatch() {
+fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks_billing_mismatch()
+{
     let sub_obs = signed_in_observation();
     let unconfirmed_sub =
         classify_auth_authority(&sub_obs, Some("inst-a"), "default", None, true, false);
@@ -1073,8 +1074,14 @@ fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks
     assert_eq!(mismatched["allowedForInference"], false);
     assert!(auth_authority_blocks_inference(Some(&mismatched)));
 
-    let allowed_api =
-        classify_auth_authority(&api_obs, Some("inst-a"), "default", Some("api"), true, false);
+    let allowed_api = classify_auth_authority(
+        &api_obs,
+        Some("inst-a"),
+        "default",
+        Some("api"),
+        true,
+        false,
+    );
     assert_eq!(allowed_api["entitlement"], "api_key_authorized");
     assert_eq!(allowed_api["allowedForInference"], true);
     assert!(!auth_authority_blocks_inference(Some(&allowed_api)));
@@ -1111,7 +1118,10 @@ fn stale_job_replacement_is_rejected_without_overwriting_newer_job() {
     let jobs = JOBS.lock();
     let kept = jobs.get(&tab).unwrap();
     assert_eq!(kept.job_id, replacement_id);
-    assert_eq!(kept.state["authAuthority"]["entitlement"], "api_key_authorized");
+    assert_eq!(
+        kept.state["authAuthority"]["entitlement"],
+        "api_key_authorized"
+    );
     drop(jobs);
     close(&tab);
 }
