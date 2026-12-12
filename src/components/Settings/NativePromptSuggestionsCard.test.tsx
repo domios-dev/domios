@@ -99,14 +99,36 @@ describe("NativePromptSuggestionsCard on AgentsOverview and AgentProviderScreen"
     expect(card!.textContent).not.toContain("prompt_suggestions_enabled");
     expect(card!.textContent).not.toContain("native_prompt_suggestions");
     expect(card!.textContent).not.toContain("Suggestions are off for all agents.");
+    expect(Array.from(card!.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "Turn on")).toHaveLength(0);
 
     await act(async () => toggle.click());
     expect(onUpdate).toHaveBeenCalledTimes(1);
     expect(onUpdate).toHaveBeenCalledWith("agent", { native_prompt_suggestions: false });
     expect(onUpdateFullConfig).not.toHaveBeenCalled();
+
+    // Multiple supporting providers use plural grammar ("draft").
+    await cleanup?.();
+    cleanup = undefined;
+    fixture.providers = [
+      makeProvider("acme-sdk", "Acme SDK", true),
+      makeProvider("beta-sdk", "Beta SDK", true),
+    ];
+    const pluralHost = await mount(
+      <AgentsOverview
+        config={makeConfig()}
+        onUpdate={vi.fn()}
+        onUpdateFullConfig={vi.fn()}
+        onOpenProvider={vi.fn()}
+        onOpenGuide={vi.fn()}
+      />,
+    );
+    const pluralCard = pluralHost.querySelector<HTMLElement>('[data-testid="settings-native-prompt-suggestions"]')!;
+    expect(pluralCard.textContent).toContain(
+      "After some replies, Acme SDK and Beta SDK draft your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.",
+    );
   });
 
-  it("enables only the global flag via Turn on while preserving explicit native opt-out on AgentsOverview", async () => {
+  it("replaces the toggle with Turn on when globally off and preserves explicit native opt-out on AgentsOverview", async () => {
     fixture.providers = [makeProvider("acme-sdk", "Acme SDK", true)];
     const onUpdate = vi.fn();
     const onUpdateFullConfig = vi.fn();
@@ -125,20 +147,18 @@ describe("NativePromptSuggestionsCard on AgentsOverview and AgentProviderScreen"
     );
 
     const card = host.querySelector<HTMLElement>('[data-testid="settings-native-prompt-suggestions"]')!;
-    const toggle = card.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(toggle.disabled).toBe(true);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(card.querySelectorAll('[role="switch"]')).toHaveLength(0);
     expect(card.textContent).toContain("Suggestions are off for all agents.");
     expect(card.textContent).not.toContain("prompt_suggestions_enabled");
+    expect(card.textContent).not.toContain("native_prompt_suggestions");
 
-    await act(async () => toggle.click());
+    const buttons = Array.from(card.querySelectorAll<HTMLButtonElement>("button"));
+    expect(buttons).toHaveLength(1);
+    const turnOn = buttons[0];
+    expect(turnOn.textContent?.trim()).toBe("Turn on");
+    expect(card.querySelector("header")?.contains(turnOn)).toBe(true);
+    await act(async () => turnOn.click());
     expect(onUpdate).not.toHaveBeenCalled();
-
-    const turnOn = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find(
-      (btn) => btn.textContent?.trim() === "Turn on",
-    );
-    expect(turnOn).toBeDefined();
-    await act(async () => turnOn!.click());
     expect(onUpdateFullConfig).toHaveBeenCalledTimes(1);
     expect(onUpdateFullConfig).toHaveBeenCalledWith({
       ...config,
@@ -202,13 +222,13 @@ describe("NativePromptSuggestionsCard on AgentsOverview and AgentProviderScreen"
       />,
     );
     const offCard = offHost.querySelector<HTMLElement>('[data-testid="settings-native-prompt-suggestions"]')!;
-    const offToggle = offCard.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(offToggle.disabled).toBe(true);
-    expect(offToggle.getAttribute("aria-checked")).toBe("false");
+    expect(offCard.querySelectorAll('[role="switch"]')).toHaveLength(0);
     expect(offCard.textContent).toContain("Suggestions are off for all agents.");
-    const turnOn = Array.from(offCard.querySelectorAll<HTMLButtonElement>("button")).find(
-      (btn) => btn.textContent?.trim() === "Turn on",
-    )!;
+    const offButtons = Array.from(offCard.querySelectorAll<HTMLButtonElement>("button"));
+    expect(offButtons).toHaveLength(1);
+    const turnOn = offButtons[0];
+    expect(turnOn.textContent?.trim()).toBe("Turn on");
+    expect(offCard.querySelector("header")?.contains(turnOn)).toBe(true);
     await act(async () => turnOn.click());
     expect(onGlobalEnable).toHaveBeenCalledTimes(1);
     expect(onGlobalEnable).toHaveBeenCalledWith({

@@ -1,7 +1,7 @@
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { Loader } from "../shared/Loader";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { useCallback, useEffect, useId } from "react";
+import { useCallback, useEffect } from "react";
 import { Boxes, ChevronRight, FolderTree, Server, Eye, Sparkles, Timer, Users, Waypoints } from "lucide-react";
 import type { AppConfig, OrchestrationConfig, ProviderConfig } from "../../lib/types";
 import type { HelpSectionId } from "../../help/types";
@@ -319,12 +319,17 @@ function NumberRow({
   );
 }
 
-function formatSuggestionProviderLabel(providerNames: string[]): string {
+function formatSuggestionProviderCopy(providerNames: string[]): string {
   const names = providerNames.map((n) => n.trim()).filter(Boolean);
-  if (names.length === 0) return "your agent";
-  if (names.length === 1) return names[0];
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+  const label = names.length === 0
+    ? "your agent"
+    : names.length === 1
+      ? names[0]
+      : names.length === 2
+        ? `${names[0]} and ${names[1]}`
+        : `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+  const verb = names.length > 1 ? "draft" : "drafts";
+  return `After some replies, ${label} ${verb} your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.`;
 }
 
 function NativePromptSuggestionsCard({
@@ -340,46 +345,33 @@ function NativePromptSuggestionsCard({
   onChange: (value: boolean) => void;
   onEnableGlobal?: () => void;
 }) {
-  const globalOffId = useId();
-  const providerLabel = formatSuggestionProviderLabel(providerNames);
   return (
     <div data-testid="settings-native-prompt-suggestions">
       <SettingsCard
         icon={<Sparkles size={16} />}
         title="Suggest the next message"
-        description={`After some replies, ${providerLabel} drafts your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.`}
-        headerRight={(
+        description={globalEnabled
+          ? formatSuggestionProviderCopy(providerNames)
+          : "Suggestions are off for all agents."}
+        headerRight={globalEnabled ? (
           <LiquidToggle
             aria-label="Suggest the next message"
-            aria-describedby={!globalEnabled ? globalOffId : undefined}
-            aria-disabled={!globalEnabled || undefined}
-            disabled={!globalEnabled}
             data-testid="settings-toggle"
             data-settings-toggle="suggest-the-next-message"
             checked={checked}
             onCheckedChange={onChange}
           />
-        )}
-      >
-        {!globalEnabled && (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--ct-border)] bg-[var(--ct-surface)] px-3 py-2 text-xs text-[var(--ct-muted-fg)]"
-            data-testid="settings-native-prompt-suggestions-global-off"
+        ) : onEnableGlobal ? (
+          <button
+            type="button"
+            onClick={onEnableGlobal}
+            className="ct-bar-pill ct-settings-link shrink-0"
+            data-testid="settings-native-prompt-suggestions-turn-on"
           >
-            <span id={globalOffId}>Suggestions are off for all agents.</span>
-            {onEnableGlobal && (
-              <button
-                type="button"
-                onClick={onEnableGlobal}
-                className="ct-bar-pill ct-settings-link shrink-0"
-                data-testid="settings-native-prompt-suggestions-turn-on"
-              >
-                Turn on
-              </button>
-            )}
-          </div>
-        )}
-      </SettingsCard>
+            Turn on
+          </button>
+        ) : undefined}
+      />
     </div>
   );
 }
