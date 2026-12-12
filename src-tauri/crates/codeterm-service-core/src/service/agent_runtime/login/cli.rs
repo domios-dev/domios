@@ -483,7 +483,8 @@ fn require_challenge(
     Ok(())
 }
 
-pub(super) async fn operate(
+#[cfg(test)]
+async fn operate(
     svc: &ServiceContext,
     tab: &str,
     request: LoginRequest,
