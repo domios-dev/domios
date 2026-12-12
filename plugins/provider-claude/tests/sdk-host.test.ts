@@ -168,16 +168,21 @@ try {
           sessionId: sourceId === providerCorrelatedId ? "22222222-3333-4444-8555-666666666666" : "",
         }),
         query: ({ prompt, options }: any) => {
-          if (typeof prompt !== "string") {
+          if (options.persistSession === false) {
             return makeProbeQuery({
               accountInfo: { email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" },
             });
           }
           turnOptionsSeen.push(options);
           const gen: any = (async function* () {
+            const iter = prompt[Symbol.asyncIterator]();
+            const first = (await iter.next()).value;
+            assert.equal(first.type, "user");
+            assert.match(first.uuid, UUID_RE);
             yield { type: "system", subtype: "init", session_id: providerCorrelatedId };
-            yield { id: "m-1", text: `reply:${prompt}`, session_id: providerCorrelatedId };
-            yield { type: "result", session_id: providerCorrelatedId, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.0001 };
+            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+            yield { id: "m-1", text: `reply:${first.message.content[0].text}`, session_id: providerCorrelatedId };
+            yield { type: "result", subtype: "success", is_error: false, session_id: providerCorrelatedId, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.0001 };
           })();
           gen.setModel = async () => {};
           gen.interrupt = async () => {};
@@ -253,12 +258,14 @@ try {
       version: PINNED_SDK_VERSION,
       module: {
         query: ({ prompt, options }: any) => {
-          if (typeof prompt !== "string") {
+          if (options.persistSession === false) {
             return makeProbeQuery({ accountInfo: { apiKeySource: "user" } });
           }
           deferredTurnOpts.push(options);
           const gen: any = (async function* () {
-            yield { type: "result", session_id: "33333333-4444-4555-8666-777777777777" };
+            const first = (await prompt[Symbol.asyncIterator]().next()).value;
+            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "33333333-4444-4555-8666-777777777777", parent_tool_use_id: null, message: first.message };
+            yield { type: "result", subtype: "success", is_error: false, session_id: "33333333-4444-4555-8666-777777777777" };
           })();
           return gen;
         },
@@ -350,8 +357,8 @@ try {
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
-        query: ({ prompt }: any) => {
-          if (typeof prompt === "string") unselectedInferenceCalls++;
+        query: ({ options }: any) => {
+          if (options.persistSession !== false) unselectedInferenceCalls++;
           return makeProbeQuery({ accountInfo: { email: "api@example.test", apiKeySource: "user" } });
         },
       },
@@ -492,12 +499,12 @@ try {
             return cgen;
           }
           const gen: any = (async function* () {
-            if (typeof prompt !== "string" && Symbol.asyncIterator in prompt) {
-              for await (const item of prompt) {
-                sawPromptBlocks = item.message.content;
-              }
-            }
+            assert.ok(Array.isArray(options.disallowedTools) && options.disallowedTools.includes("Bash(rm *)"));
+            const iter = prompt[Symbol.asyncIterator]();
+            const first = (await iter.next()).value;
+            sawPromptBlocks = first.message.content;
             yield { type: "system", subtype: "init", session_id: providerCorrelatedId, model: "claude-haiku-4-5", permissionMode: "default" };
+            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
             // AskUserQuestion in same turn
             sawQuestionDecision = await options.canUseTool("AskUserQuestion", {
               questions: [
@@ -583,11 +590,11 @@ try {
     attachments: [{ id: "att-1", mimeType: "image/png", path: imgFile }],
   });
 
-  // I1: Image block sent cleanly alongside text.
+  // I1: Image block precedes text block cleanly in interactive streaming SDKUserMessage.
   assert.equal(sawPromptBlocks.length, 2);
-  assert.equal(sawPromptBlocks[0].type, "text");
-  assert.equal(sawPromptBlocks[1].type, "image");
-  assert.equal(sawPromptBlocks[1].source.media_type, "image/png");
+  assert.equal(sawPromptBlocks[0].type, "image");
+  assert.equal(sawPromptBlocks[0].source.media_type, "image/png");
+  assert.equal(sawPromptBlocks[1].type, "text");
   // I2: Multi-select + custom text returned in same turn keyed by q.question.
   assert.equal(sawQuestionDecision.behavior, "allow");
   assert.deepEqual(sawQuestionDecision.updatedInput.answers, {
@@ -625,6 +632,168 @@ try {
   assert.equal(sawCompactCall, true);
   assert.ok(iFrames.some((f) => f.method === "compaction/completed"));
   await fullMgr.handle("session/close");
+
+  // 13. Bounce fixtures: honest delivery, terminal failure/EOF, identical sends, plain-text streaming & mode fidelity.
+  {
+    const errFrames: any[] = [];
+    let scenario = "throw";
+    const seenUuids: string[] = [];
+    const seenModes: string[] = [];
+    let rejectAutoMode = false;
+    let plainTextStreamClosedAfterResult = false;
+    let bounceMgrRef: ClaudeSdkSessionManager | null = null;
+    const bounceMgr = new ClaudeSdkSessionManager({
+      env: {
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        HOME: "/home/owner",
+        DOMIOS_RUNTIME_BILLING_METHOD: "api",
+      },
+      nodeVersion: "v22.14.0",
+      emit: (f: any) => {
+        errFrames.push(f);
+        if (f.id && f.method === "question/request" && bounceMgrRef) {
+          queueMicrotask(() => {
+            bounceMgrRef!.handleClientResponse(f.id, { action: "answer", answers: { "q-1": ["X", "Custom"] } });
+          });
+        }
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt, options }: any) => {
+            if (options.persistSession === false) {
+              return makeProbeQuery({ accountInfo: { apiKeySource: "user" } });
+            }
+            seenModes.push(options.permissionMode);
+            if (scenario === "throw") {
+              throw new Error("spawn failed immediately");
+            }
+            const gen: any = (async function* () {
+              const iter = prompt[Symbol.asyncIterator]();
+              const first = (await iter.next()).value;
+              seenUuids.push(first.uuid);
+              if (scenario === "empty-eof") {
+                return;
+              }
+              if (scenario === "init-only-eof") {
+                yield { type: "system", subtype: "init", session_id: providerCorrelatedId };
+                return;
+              }
+              if (scenario === "result-error") {
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "error_during_execution", is_error: true, errors: ["Model execution failed"], session_id: providerCorrelatedId };
+                return;
+              }
+              if (scenario === "identical-with-foreign") {
+                // Foreign session echo and text-only echo without matching uuid must be ignored.
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "foreign-sess", parent_tool_use_id: null, message: first.message };
+                yield { type: "user", isReplay: true, uuid: "foreign-uuid", session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                yield { type: "user", isReplay: true, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                // Interactive AskUserQuestion on plain-text streaming turn (stream stays open until result).
+                let nextResolvedEarly = false;
+                const keepAlive = iter.next().then((r: any) => { nextResolvedEarly = Boolean(r.done); return r; });
+                const qRes = await options.canUseTool("AskUserQuestion", {
+                  questions: [{ id: "q-1", header: "Pick", question: "Pick?", options: [{ label: "X" }], multiSelect: true }],
+                }, { toolUseID: "tu-q-plain" });
+                assert.equal(qRes.behavior, "allow");
+                assert.equal(qRes.updatedInput.answers["Pick?"], "X, Custom");
+                assert.equal(nextResolvedEarly, false, "interactive streaming input must stay open until terminal result");
+                yield { type: "result", subtype: "success", is_error: false, session_id: providerCorrelatedId };
+                const closed = await keepAlive;
+                plainTextStreamClosedAfterResult = closed.done === true;
+              }
+            })();
+            gen.setPermissionMode = async (m: string) => {
+              if (rejectAutoMode && m === "auto") throw new Error("auto mode unavailable for account");
+            };
+            gen.interrupt = async () => {};
+            gen.close = async () => {};
+            return gen;
+          },
+        },
+      }),
+    });
+    bounceMgrRef = bounceMgr;
+    await bounceMgr.handle("initialize", { cwd: tmpDir });
+    await bounceMgr.handle("session/start", { cwd: tmpDir, model: "haiku", mode: "approval-required" });
+
+    // Immediate query throw -> no user/delivered, not persisted.
+    scenario = "throw";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "hi", sendId: "b-1" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 0);
+
+    // Empty stream EOF -> no user/delivered, rejects.
+    scenario = "empty-eof";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "hi", sendId: "b-2" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 0);
+
+    // Init-only EOF -> no user/delivered, turn/completed is failed (never completed!), session not persisted.
+    scenario = "init-only-eof";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "hi", sendId: "b-3" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 0);
+    assert.equal(errFrames.filter((f) => f.method === "turn/completed").at(-1)?.params.status, "failed");
+    assert.deepEqual((await bounceMgr.handle("session/history", { threadId: providerCorrelatedId })).items, []);
+
+    // SDK result.is_error -> delivered once, terminal status remains failed (never completed).
+    scenario = "result-error";
+    const errTurn = await bounceMgr.handle("turn/start", { prompt: "trigger error", sendId: "b-4" });
+    assert.equal(errTurn.status, "failed");
+    assert.equal(errFrames.filter((f) => f.method === "turn/completed").at(-1)?.params.status, "failed");
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 1);
+
+    // Mode fidelity: "auto" maps strictly to SDK "auto" (never "dontAsk"); "dontAsk" refused.
+    await assert.rejects(() => bounceMgr.handle("session/setSettings", { mode: "dontAsk" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+    const autoSet = await bounceMgr.handle("session/setSettings", { mode: "auto" });
+    assert.equal(autoSet.mode, "auto");
+
+    // Two identical successive plain-text sends -> distinct UUIDs, each delivers once, foreign echoes ignored,
+    // streaming input stays open for AskUserQuestion and closes after result.
+    scenario = "identical-with-foreign";
+    await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-5" });
+    await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-6" });
+    assert.equal(seenModes.at(-1), "auto");
+    assert.equal(plainTextStreamClosedAfterResult, true);
+    const delivered = errFrames.filter((f) => f.method === "user/delivered");
+    assert.equal(delivered.length, 3); // b-4, b-5, b-6
+    assert.notEqual(delivered[1].params.itemId, delivered[2].params.itemId);
+    assert.equal(delivered[1].params.sendId, "b-5");
+    assert.equal(delivered[2].params.sendId, "b-6");
+    // Live mode refusal leaves session mode unchanged; live interrupt aborts cleanly without approving.
+    await bounceMgr.handle("session/setSettings", { mode: "approval-required" });
+    rejectAutoMode = true;
+    scenario = "live-interrupt";
+    let interruptCalled = 0;
+    const origLoader = bounceMgr.sdk;
+    bounceMgr.sdk = {
+      ...origLoader,
+      query: ({ prompt, options }: any) => {
+        const gen: any = (async function* () {
+          const iter = prompt[Symbol.asyncIterator]();
+          const first = (await iter.next()).value;
+          yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+          await new Promise<void>((resolve) => options.abortController.signal.addEventListener("abort", () => resolve(), { once: true }));
+        })();
+        gen.setPermissionMode = async (m: string) => {
+          if (m === "auto") throw new Error("auto mode unavailable for account");
+        };
+        gen.interrupt = async () => { interruptCalled++; };
+        gen.close = async () => {};
+        return gen;
+      },
+    };
+    const pendingTurn = bounceMgr.handle("turn/start", { prompt: "wait for interrupt", sendId: "b-7" });
+    await new Promise((r) => setTimeout(r, 15));
+    await assert.rejects(() => bounceMgr.handle("session/setSettings", { mode: "auto" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+    assert.equal(bounceMgr.session.permissionMode, "default");
+    const intRes = await bounceMgr.handle("turn/interrupt");
+    assert.equal(intRes.interrupted, true);
+    assert.equal(interruptCalled, 1);
+    const endedTurn = await pendingTurn;
+    assert.equal(endedTurn.status, "interrupted");
+    assert.equal(errFrames.filter((f) => f.method === "turn/completed").at(-1)?.params.status, "interrupted");
+    await bounceMgr.handle("session/close");
+  }
 
   console.log("sdk-host.test.ts: all assertions passed");
 } finally {

@@ -137,11 +137,12 @@ export class ClaudeSdkSessionManager {
 
   #emitSessionUpdated() {
     if (!this.session || this.closed) return;
+    const mappedMode = normalizeSdkModeToRuntime(this.session.permissionMode);
     this.emit(makeRpcNotification("session/updated", {
       sessionId: this.session.sessionId,
       model: this.session.model,
       effort: this.session.effort,
-      mode: normalizeSdkModeToRuntime(this.session.permissionMode),
+      ...(mappedMode ? { mode: mappedMode } : {}),
       permissionMode: this.session.permissionMode,
       ...(this.cachedCommands.length > 0 ? { commands: this.cachedCommands } : {}),
     }));
@@ -818,7 +819,7 @@ export class ClaudeSdkSessionManager {
 
     const promptText = typeof params.prompt === "string" ? params.prompt : "";
     const attachments = Array.isArray(params.attachments) ? params.attachments : [];
-    const sdkPrompt = buildTurnUserPrompt(promptText, attachments, this.session.sessionId, this.fsPort);
+    const sanitizedAttachments = sanitizeUserAttachmentsForHistory(attachments);
 
     if (params.model !== undefined && params.model !== null && params.model !== "") {
       const checked = validateRequestedModel(params.model);
@@ -839,8 +840,14 @@ export class ClaudeSdkSessionManager {
       ? params.turnId.trim()
       : `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     const sendId = typeof params.sendId === "string" ? params.sendId : "";
-    const userItemId = sendId ? `${this.session.sessionId}:user:${sendId}` : `${turnId}:user`;
+    const userMessageUuid = this.allocateSessionId();
     const controller = new AbortController();
+    const { prompt: sdkPrompt, release: releasePrompt } = buildTurnUserPrompt(promptText, attachments, {
+      sessionId: this.session.sessionId,
+      uuid: userMessageUuid,
+      fsPort: this.fsPort,
+      signal: controller.signal,
+    });
     const scopedEnv = buildScopedSdkEnv(this.env, this.launchScope);
     const canUseTool = this.#buildCanUseTool(turnId, controller);
 
@@ -862,9 +869,13 @@ export class ClaudeSdkSessionManager {
       effort: this.session.effort || undefined,
       permissionMode: this.session.permissionMode || "default",
       ...(this.session.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
+      ...(this.session.disallowedTools.length > 0 ? { disallowedTools: [...this.session.disallowedTools] } : {}),
+      ...(this.session.allowedTools.length > 0 ? { allowedTools: [...this.session.allowedTools] } : {}),
       systemPrompt: this.session.systemPrompt || undefined,
       ...sessionBindingOptions,
       persistSession: true,
+      replayUserMessages: true,
+      extraArgs: { "replay-user-messages": null },
       includePartialMessages: true,
       thinking: { type: "adaptive", display: "summarized" },
       settings: { showThinkingSummaries: true },
@@ -874,27 +885,40 @@ export class ClaudeSdkSessionManager {
       canUseTool,
     };
 
-    const queryHandle = this.sdk.query({
-      prompt: sdkPrompt,
-      options: queryOptions,
+    let queryHandle;
+    try {
+      queryHandle = this.sdk.query({
+        prompt: sdkPrompt,
+        options: queryOptions,
+      });
+    } catch (error) {
+      releasePrompt();
+      const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
+      this.#fail(RPC_ERROR.INTERNAL_ERROR, message || "Claude SDK query failed to start");
+    }
+
+    this.activeTurn = { turnId, controller, query: queryHandle, releasePrompt };
+    const outcome = await this.#drainTurn(turnId, queryHandle, {
+      expectedUserUuid: userMessageUuid,
+      sendId,
+      userText: promptText,
+      attachments: sanitizedAttachments,
+      releasePrompt,
     });
 
-    this.activeTurn = { turnId, controller, query: queryHandle };
-    this.emit(makeRpcNotification("turn/started", {
-      threadId: this.session.sessionId,
-      turnId,
-      sendId: sendId || null,
-      userItemId,
-      userText: promptText,
-      attachments: sanitizeUserAttachmentsForHistory(attachments),
-    }));
+    if (!outcome.userAccepted) {
+      this.#fail(
+        RPC_ERROR.INTERNAL_ERROR,
+        outcome.error || "Claude SDK did not confirm user message delivery",
+      );
+    }
 
-    const outcome = await this.#drainTurn(turnId, queryHandle);
     return {
       threadId: this.session.sessionId,
       turnId,
       sendId,
       status: outcome.status,
+      ...(outcome.error ? { error: outcome.error } : {}),
     };
   }
 
@@ -904,7 +928,6 @@ export class ClaudeSdkSessionManager {
       const changed = this.session && this.session.sessionId !== providerId;
       if (this.session) {
         this.session.sessionId = providerId;
-        this.session.persisted = true;
       }
       if (changed) this.#emitSessionUpdated();
     }
@@ -920,35 +943,93 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  async #drainTurn(turnId, queryHandle) {
-    let observedMessage = false;
-    const streamState = createTurnStreamState();
+  async #verifyTranscriptUserAppend(expectedUuid) {
+    if (!this.session || !expectedUuid || typeof this.sdk?.getSessionMessages !== "function") {
+      return false;
+    }
+    try {
+      const messages = await this.sdk.getSessionMessages(this.session.sessionId, { dir: this.session.cwd });
+      return Array.isArray(messages) && messages.some(
+        (entry) => entry && typeof entry === "object" && entry.type === "user" && entry.uuid === expectedUuid,
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  async #drainTurn(turnId, queryHandle, { expectedUserUuid, sendId, userText, attachments, releasePrompt }) {
+    let emittedTurnStarted = false;
+    const streamState = createTurnStreamState({
+      expectedUserUuid,
+      sendId,
+      userText,
+      attachments,
+    });
     const ctx = this.#streamContext();
 
     try {
       for await (const msg of queryHandle) {
         if (this.closed) break;
-        observedMessage = true;
         this.#correlateSessionId(msg);
-        processTurnMessage(ctx, this.session?.sessionId || "", turnId, msg, streamState);
+        const threadId = this.session?.sessionId || "";
+        if (!emittedTurnStarted && threadId) {
+          emittedTurnStarted = true;
+          this.emit(makeRpcNotification("turn/started", { threadId, turnId }));
+        }
+        processTurnMessage(ctx, threadId, turnId, msg, streamState);
+        if (streamState.sawResult) {
+          releasePrompt();
+        }
       }
 
-      if (observedMessage && this.session) {
-        this.session.persisted = true;
+      if (!streamState.sawUserAccepted && (streamState.sawResult || streamState.sawSubstantiveOutput)) {
+        const verifiedOnDisk = await this.#verifyTranscriptUserAppend(expectedUserUuid);
+        if (verifiedOnDisk && this.session) {
+          streamState.sawUserAccepted = true;
+          this.session.persisted = true;
+          this.emit(makeRpcNotification("user/delivered", {
+            threadId: this.session.sessionId,
+            turnId,
+            sendId: sendId || null,
+            itemId: expectedUserUuid,
+            userText,
+            attachments,
+          }));
+        }
       }
-      const status = this.activeTurn?.controller.signal.aborted ? "interrupted" : "completed";
-      if (!this.closed) {
+
+      let status;
+      let error = null;
+      if (this.activeTurn?.controller.signal.aborted) {
+        status = "interrupted";
+      } else if (streamState.resultOutcome === "failed") {
+        status = "failed";
+        error = streamState.resultError || "Claude turn ended with an error";
+      } else if (streamState.resultOutcome === "success") {
+        if (streamState.sawUserAccepted) {
+          status = "completed";
+        } else {
+          status = "failed";
+          error = "Claude SDK finished without confirming user message delivery";
+        }
+      } else {
+        status = "failed";
+        error = "Claude SDK stream ended without a terminal result";
+      }
+
+      if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",
           turnId,
           status,
+          ...(error ? { error } : {}),
         }));
       }
-      return { status };
+      return { status, error, userAccepted: streamState.sawUserAccepted };
     } catch (error) {
       const status = this.activeTurn?.controller.signal.aborted ? "interrupted" : "failed";
       const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
-      if (!this.closed) {
+      if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",
           turnId,
@@ -956,8 +1037,9 @@ export class ClaudeSdkSessionManager {
           error: message,
         }));
       }
-      return { status, error: message };
+      return { status, error: message, userAccepted: streamState.sawUserAccepted };
     } finally {
+      releasePrompt();
       this.#cancelPendingControls("Turn ended before decision");
       if (this.activeTurn?.turnId === turnId) {
         this.activeTurn = null;
@@ -973,6 +1055,7 @@ export class ClaudeSdkSessionManager {
     }
     const active = this.activeTurn;
     active.controller.abort();
+    active.releasePrompt?.();
     if (typeof active.query?.interrupt === "function") {
       try {
         await active.query.interrupt();
@@ -1027,10 +1110,18 @@ export class ClaudeSdkSessionManager {
     }
 
     if (nextModel && nextModel !== this.session.model && this.activeTurn?.query?.setModel) {
-      await this.activeTurn.query.setModel(nextModel);
+      try {
+        await this.activeTurn.query.setModel(nextModel);
+      } catch (error) {
+        this.#fail(RPC_ERROR.INVALID_PARAMS, error instanceof Error ? error.message : String(error));
+      }
     }
     if (nextSdkMode !== this.session.permissionMode && this.activeTurn?.query?.setPermissionMode) {
-      await this.activeTurn.query.setPermissionMode(nextSdkMode);
+      try {
+        await this.activeTurn.query.setPermissionMode(nextSdkMode);
+      } catch (error) {
+        this.#fail(RPC_ERROR.INVALID_PARAMS, error instanceof Error ? error.message : String(error));
+      }
     }
 
     this.session.model = nextModel;

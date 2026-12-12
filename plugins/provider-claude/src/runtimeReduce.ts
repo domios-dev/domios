@@ -257,28 +257,29 @@ export function runtimeReduce(
       case "turn/started": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         state.activeTurnId = turnId;
-        const sendId = asText(params.sendId);
-        if (sendId && !state.evidencedSends.includes(sendId)) {
-          const claim = ctx.claimedSends.find((c) => c.sendId === sendId && c.threadId === threadId);
-          if (claim) {
-            state.evidencedSends.push(sendId);
-            const userItemId = asText(params.userItemId) ?? `${threadId}:user:${sendId}`;
-            const userRow = stamp(state, {
-              id: userItemId,
-              seq: state.seq + 1,
-              type: "user",
-              content: claim.input.text,
-              ...(claim.input.attachments.length > 0
-                ? { attachments: [...claim.input.attachments] }
-                : {}),
-            }, turnId);
-            events.push(
-              { kind: "chatItem", threadId, item: userRow },
-              { kind: "sendEvidence", threadId, sendId, turnId, itemId: userItemId },
-            );
-          }
-        }
         events.push({ kind: "turnState", threadId, turnId, state: "working" });
+        break;
+      }
+      case "user/delivered": {
+        const sendId = asText(params.sendId);
+        const itemId = asText(params.itemId);
+        if (!turnId || !sendId || !itemId || state.evidencedSends.includes(sendId)) break;
+        const claim = ctx.claimedSends.find((c) => c.sendId === sendId && c.threadId === threadId);
+        if (!claim) break;
+        state.evidencedSends.push(sendId);
+        const userRow = stamp(state, {
+          id: itemId,
+          seq: state.seq + 1,
+          type: "user",
+          content: claim.input.text,
+          ...(claim.input.attachments.length > 0
+            ? { attachments: [...claim.input.attachments] }
+            : {}),
+        }, turnId);
+        events.push(
+          { kind: "chatItem", threadId, item: userRow },
+          { kind: "sendEvidence", threadId, sendId, turnId, itemId },
+        );
         break;
       }
       case "turn/completed": {

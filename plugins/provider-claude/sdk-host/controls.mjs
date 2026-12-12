@@ -1,24 +1,23 @@
 import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
 import { redactText } from "./protocol.mjs";
 
+// Preserve exact Claude SDK PermissionMode semantics: "auto" is Claude's classifier-assisted mode,
+// distinct from "dontAsk" (headless deny-by-default). Never conflate them.
 const RUNTIME_TO_SDK_MODE = Object.freeze({
   "approval-required": "default",
   "auto-accept-edits": "acceptEdits",
-  "auto": "dontAsk",
+  "auto": "auto",
   "full-access": "bypassPermissions",
   "default": "default",
   "acceptEdits": "acceptEdits",
-  "dontAsk": "dontAsk",
   "bypassPermissions": "bypassPermissions",
-  "plan": "plan",
 });
 
 const SDK_TO_RUNTIME_MODE = Object.freeze({
   "default": "approval-required",
   "acceptEdits": "auto-accept-edits",
-  "dontAsk": "auto",
+  "auto": "auto",
   "bypassPermissions": "full-access",
-  "plan": "approval-required",
 });
 
 const KNOWN_MODEL_PREFIXES = [
@@ -37,8 +36,8 @@ export function normalizeRuntimeModeToSdk(mode) {
 }
 
 export function normalizeSdkModeToRuntime(mode) {
-  if (typeof mode !== "string" || !mode.trim()) return "approval-required";
-  return SDK_TO_RUNTIME_MODE[mode.trim()] ?? "approval-required";
+  if (typeof mode !== "string" || !mode.trim()) return null;
+  return SDK_TO_RUNTIME_MODE[mode.trim()] ?? null;
 }
 
 export function validateRequestedModel(model) {
@@ -81,6 +80,11 @@ function matchesToolRule(rule, toolName, input) {
 }
 
 export function evaluateToolPermissionPolicy({ toolName, input, session, toolUseID }) {
+  // Interactive domain prompts are never auto-answered by any allow rule or permission mode.
+  if (toolName === "AskUserQuestion") {
+    return null;
+  }
+
   const disallowed = Array.isArray(session?.disallowedTools) ? session.disallowedTools : [];
   // Deny precedence always wins over allow rules and permission modes.
   for (const rule of disallowed) {

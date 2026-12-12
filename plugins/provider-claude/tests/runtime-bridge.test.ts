@@ -102,15 +102,26 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(blockedStep.kind, "refused");
   assert.equal(blockedStep.beforeAcceptance, true);
 
-  // Reducer projects own thread frames and ignores foreign thread frames.
-  const reduced = runtimeReduce(boundCtx, null, [
+  // Reducer projects own thread frames, ignores foreign frames, NEVER synthesizes delivery from turn/started,
+  // and emits user row + sendEvidence ONLY on provider-verified user/delivered (once per sendId).
+  const noSynthetic = runtimeReduce(boundCtx, null, [
     { kind: "notification", method: "turn/started", params: { threadId: "foreign-sess", turnId: "t-bad" } },
     { kind: "notification", method: "turn/started", params: { threadId: "sess-1", turnId: "t-1", sendId: "send-1" } },
+  ]);
+  assert.ok(!noSynthetic.events.some((e) => e.kind === "sendEvidence"), "turn/started alone must never emit sendEvidence");
+  assert.ok(!noSynthetic.events.some((e) => e.kind === "chatItem" && e.item.type === "user"), "turn/started alone must never synthesize user row");
+
+  const reduced = runtimeReduce(boundCtx, noSynthetic.state, [
+    { kind: "notification", method: "user/delivered", params: { threadId: "foreign-sess", turnId: "t-1", sendId: "send-1", itemId: "u-foreign" } },
+    { kind: "notification", method: "user/delivered", params: { threadId: "sess-1", turnId: "t-1", sendId: "send-1", itemId: "11111111-1111-4111-8111-111111111111" } },
+    { kind: "notification", method: "user/delivered", params: { threadId: "sess-1", turnId: "t-1", sendId: "send-1", itemId: "11111111-1111-4111-8111-111111111111" } },
     { kind: "notification", method: "item/delta", params: { threadId: "sess-1", turnId: "t-1", message: { id: "a-1", text: "pong" } } },
     { kind: "notification", method: "usage/updated", params: { threadId: "sess-1", turnId: "t-1", usage: { input_tokens: 10, output_tokens: 4 }, totalCostUsd: 0.0002 } },
     { kind: "notification", method: "turn/completed", params: { threadId: "sess-1", turnId: "t-1", status: "completed" } },
   ]);
-  assert.ok(reduced.events.some((e) => e.kind === "sendEvidence" && e.sendId === "send-1"));
+  assert.equal(reduced.events.filter((e) => e.kind === "sendEvidence" && e.sendId === "send-1").length, 1);
+  assert.ok(reduced.events.some((e) => e.kind === "sendEvidence" && e.itemId === "11111111-1111-4111-8111-111111111111"));
+  assert.equal(reduced.events.filter((e) => e.kind === "chatItem" && e.item.type === "user").length, 1);
   assert.ok(reduced.events.some((e) => e.kind === "chatItem" && e.item.content === "pong"));
   assert.ok(reduced.events.some((e) => e.kind === "usage" && e.usage.input_tokens === 10));
   assert.ok(reduced.events.some((e) => e.kind === "turnState" && e.state === "idle"));

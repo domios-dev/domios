@@ -75,12 +75,9 @@ function readAttachmentBytes(attachment, fsPort, maxBytes) {
   return null;
 }
 
-export function buildTurnUserPrompt(text, attachments = [], sessionId = "", fsPort = fs) {
+export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs, signal = null } = {}) {
   const promptText = typeof text === "string" ? text : "";
   const list = Array.isArray(attachments) ? attachments : [];
-  if (list.length === 0) {
-    return promptText;
-  }
 
   const content = [];
   const fileRefs = [];
@@ -142,28 +139,56 @@ export function buildTurnUserPrompt(text, attachments = [], sessionId = "", fsPo
     ...fileRefs.map((ref) => `Attached file: ${ref}`),
   ].filter(Boolean).join("\n");
 
-  if (finalText) {
-    content.unshift({ type: "text", text: finalText });
-  }
-  if (content.length === 0) {
-    return promptText;
+  // Images/documents precede the text block so skill/command expansion sees them cleanly.
+  if (finalText || content.length === 0) {
+    content.push({ type: "text", text: finalText });
   }
 
   const userMessage = {
     type: "user",
     session_id: sessionId || "",
     parent_tool_use_id: null,
+    ...(uuid ? { uuid } : {}),
     message: {
       role: "user",
       content,
     },
   };
 
-  return {
+  // Interactive SDK mode (canUseTool, AskUserQuestion, interrupt) requires streaming AsyncIterable
+  // input kept open until the turn reaches its terminal result or aborts.
+  let released = false;
+  let releaseWaiter = null;
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (releaseWaiter) {
+      const fn = releaseWaiter;
+      releaseWaiter = null;
+      fn();
+    }
+  };
+
+  const prompt = {
     async *[Symbol.asyncIterator]() {
       yield userMessage;
+      if (released || signal?.aborted) return;
+      await new Promise((resolve) => {
+        if (released || signal?.aborted) {
+          resolve();
+          return;
+        }
+        const onDone = () => {
+          signal?.removeEventListener("abort", onDone);
+          resolve();
+        };
+        releaseWaiter = onDone;
+        signal?.addEventListener("abort", onDone, { once: true });
+      });
     },
   };
+
+  return { prompt, userMessage, release };
 }
 
 export function summarizeToolCall(toolName, input) {

@@ -39,7 +39,12 @@ export function normalizeCommandsList(raw) {
   return out;
 }
 
-export function createTurnStreamState() {
+export function createTurnStreamState({
+  expectedUserUuid = null,
+  sendId = "",
+  userText = "",
+  attachments = [],
+} = {}) {
   return {
     msgOrdinal: 0,
     currentMessageId: null,
@@ -48,7 +53,21 @@ export function createTurnStreamState() {
     toolsById: new Map(),
     latestContextTokens: null,
     emittedResultUsage: false,
+    expectedUserUuid,
+    sendId,
+    userText,
+    attachments,
+    sawUserAccepted: false,
+    sawSubstantiveOutput: false,
+    sawResult: false,
+    resultOutcome: null,
+    resultError: null,
   };
+}
+
+function isLocalCommandEcho(msg) {
+  const content = msg?.message?.content;
+  return typeof content === "string" && content.startsWith("<local-command-stdout>");
 }
 
 function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
@@ -286,8 +305,36 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
   }
 }
 
-function handleUserToolResults(ctx, threadId, turnId, msg, streamState) {
-  const { emit, secrets } = ctx;
+function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
+  const { emit, secrets, session } = ctx;
+  const msgSessionId = typeof msg.session_id === "string" && msg.session_id.trim()
+    ? msg.session_id.trim()
+    : null;
+  if (msgSessionId && threadId && msgSessionId !== threadId) {
+    return;
+  }
+
+  const msgUuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
+  const isRoot = msg.parent_tool_use_id == null;
+  if (
+    isRoot
+    && !streamState.sawUserAccepted
+    && streamState.expectedUserUuid
+    && msgUuid === streamState.expectedUserUuid
+    && !isLocalCommandEcho(msg)
+  ) {
+    streamState.sawUserAccepted = true;
+    if (session) session.persisted = true;
+    emit(makeRpcNotification("user/delivered", {
+      threadId,
+      turnId,
+      sendId: streamState.sendId || null,
+      itemId: msgUuid,
+      userText: streamState.userText,
+      attachments: streamState.attachments,
+    }));
+  }
+
   const inner = msg.message && typeof msg.message === "object" ? msg.message : {};
   if (!Array.isArray(inner.content)) return;
   for (const block of inner.content) {
@@ -406,15 +453,17 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
 export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   const { emit, session, secrets } = ctx;
   if (msg?.type === "stream_event") {
+    streamState.sawSubstantiveOutput = true;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
     return;
   }
   if (msg?.type === "assistant") {
+    streamState.sawSubstantiveOutput = true;
     handleAssistantMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }
   if (msg?.type === "user") {
-    handleUserToolResults(ctx, threadId, turnId, msg, streamState);
+    handleUserMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }
   if (msg?.type === "system") {
@@ -435,7 +484,24 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     return;
   }
   if (msg?.type === "result") {
-    if (session) session.persisted = true;
+    streamState.sawResult = true;
+    const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
+    const isError = msg.is_error === true || (Boolean(subtype) && subtype !== "success");
+    if (isError) {
+      const detail = Array.isArray(msg.errors) && msg.errors.length
+        ? msg.errors.map(String).join("; ")
+        : typeof msg.result === "string" && msg.result.trim()
+          ? msg.result
+          : subtype
+            ? `Claude turn failed (${subtype})`
+            : "Claude turn ended with an error";
+      const redacted = redactText(detail, secrets);
+      streamState.resultOutcome = "failed";
+      streamState.resultError = redacted;
+      emit(makeRpcNotification("error", { threadId, turnId, message: redacted }));
+    } else {
+      streamState.resultOutcome = "success";
+    }
     const totals = extractModelUsageTotals(msg.modelUsage, msg.usage, msg.total_cost_usd);
     if (totals && !streamState.emittedResultUsage) {
       streamState.emittedResultUsage = true;
@@ -467,19 +533,12 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
         totalCostUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : null,
       }));
     }
-    if (msg.is_error === true) {
-      const detail = Array.isArray(msg.errors) && msg.errors.length
-        ? msg.errors.map(String).join("; ")
-        : typeof msg.result === "string"
-          ? msg.result
-          : "Claude turn ended with an error";
-      emit(makeRpcNotification("error", { threadId, turnId, message: redactText(detail, secrets) }));
-    }
     return;
   }
 
   if (msg && typeof msg === "object" && (typeof msg.text === "string" || typeof msg.delta === "string")) {
     if (!isImageDisplayMetadata(msg.text || msg.delta)) {
+      streamState.sawSubstantiveOutput = true;
       emit(makeRpcNotification("item/delta", { threadId, turnId, message: msg }));
     }
   }

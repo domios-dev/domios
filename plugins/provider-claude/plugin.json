@@ -524,6 +524,7 @@
         "account/updated",
         "session/updated",
         "turn/started",
+        "user/delivered",
         "turn/completed",
         "item/started",
         "item/delta",
