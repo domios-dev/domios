@@ -83,10 +83,7 @@ pub(crate) fn subscription_scope_for_tab(svc: &ServiceContext, tab: &Tab) -> &'s
     }
 }
 
-pub(crate) fn session_requires_direct_local_owner(
-    svc: &ServiceContext,
-    session: &Session,
-) -> bool {
+pub(crate) fn session_requires_direct_local_owner(svc: &ServiceContext, session: &Session) -> bool {
     if !provider_supports_local_owner_subscription(svc, &session.provider) {
         return false;
     }

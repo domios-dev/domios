@@ -114,7 +114,15 @@ pub async fn run(
     process: &Arc<Process>,
     operation: RuntimeOperation,
 ) -> Result<RuntimeResult, RuntimeFailure> {
-    run_tracked(svc, session, process, operation, &AtomicBool::new(false), false).await
+    run_tracked(
+        svc,
+        session,
+        process,
+        operation,
+        &AtomicBool::new(false),
+        false,
+    )
+    .await
 }
 
 /// Also reports whether any frame reached the runtime writer, so a failure before it is a proven zero-write.

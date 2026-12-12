@@ -430,14 +430,8 @@ pub(crate) async fn submit_loaded(
     let operation = submit_operation(&context, &thread, &pending.send_id, input);
     let starts = svc.runtime_turn_starts(tab, &context.binding_nonce, context.epoch);
     let before_start = starts.sequence();
-    let (result, handed_off) = engine::run_submit_with_origin(
-        svc,
-        session,
-        process,
-        operation,
-        direct_local_owner,
-    )
-    .await;
+    let (result, handed_off) =
+        engine::run_submit_with_origin(svc, session, process, operation, direct_local_owner).await;
     let result = match result {
         Err(reason) if !handed_off => Err(RuntimeFailure::PrewriteRefused(match reason {
             RuntimeFailure::PrewriteRefused(reason) => reason,

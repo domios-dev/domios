@@ -259,12 +259,14 @@ impl ServiceContext {
             binding_nonce: Some(context.binding_nonce.clone()),
         };
         let room = MAX_RUNTIME_BATCH.saturating_sub(context.claimed_sends.len());
-        let requires_direct_owner = super::login::session_requires_direct_local_owner(self, &session);
+        let requires_direct_owner =
+            super::login::session_requires_direct_local_owner(self, &session);
         let mut entries = Vec::new();
         let mut bytes = 0;
         for record in store.queued(tab)?.into_iter().take(room) {
             self.chat_send_ledger.restore_user_record(&record);
-            if (requires_direct_owner && !(record.direct_local_owner && store.is_current_epoch(&record)))
+            if (requires_direct_owner
+                && !(record.direct_local_owner && store.is_current_epoch(&record)))
                 || !user_delivery::is_ready(self, &record.authority)
                 || !store.eligible(&record)
                 || self

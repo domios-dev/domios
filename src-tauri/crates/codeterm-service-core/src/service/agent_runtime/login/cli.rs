@@ -34,7 +34,9 @@ use authority::{
     project_job_state, refresh_live_session_authority, validate_code_submission_status,
     validate_confirm_billing_choice, CliAuthObservation,
 };
-pub(super) use authority::{classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated};
+pub(super) use authority::{
+    classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
+};
 #[cfg(test)]
 pub(in crate::service::agent_runtime) use authority::{
     refresh_live_session_authority as refresh_live_session_authority_for_test, LiveRefreshScope,

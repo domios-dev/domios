@@ -1,16 +1,13 @@
+use super::super::authority::{classify_auth_authority_for_scope, CliAuthObservation};
 use super::*;
 use crate::{
     multiplexer::state::MultiplexerState,
     service::{
-        agent_runtime::{
-            capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON,
-            transport,
-        },
+        agent_runtime::{capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON, transport},
         provider_accounts::{confirm_billing_selection, BillingConfirmationRequest},
         test_fixture::ServiceFixture,
     },
 };
-use super::super::authority::{classify_auth_authority_for_scope, CliAuthObservation};
 use codeterm_types::pty::RemoteOwnership;
 
 fn setup_local_general_fixture() -> (ServiceFixture, String, String) {

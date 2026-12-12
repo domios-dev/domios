@@ -186,12 +186,8 @@ pub async fn chat_send_text(
         } else {
             let (text, pad_file) =
                 svc.prepare_chat_send_text(&send_tab, body.text.unwrap_or_default(), run_stages)?;
-            let status = svc.start_human_chat_send(
-                &send_tab,
-                human_input(text),
-                None,
-                body.client_token,
-            )?;
+            let status =
+                svc.start_human_chat_send(&send_tab, human_input(text), None, body.client_token)?;
             Ok(codeterm_service_core::service::agent_pad::chat_send_result(
                 status, pad_file,
             ))
