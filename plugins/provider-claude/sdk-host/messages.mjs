@@ -465,6 +465,8 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
   if (!Array.isArray(rawMessages)) return [];
   const rows = [];
   const toolRowsById = new Map();
+  const blockCursorByMsgId = new Map();
+  const seenUuidBlockByMsgId = new Map();
   let seq = 0;
   let childOrdinal = 0;
 
@@ -575,11 +577,16 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
     }
 
     if (raw.type === "assistant") {
-      const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
+      const rawMsg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+        ? raw.message
+        : null;
+      const msg = rawMsg || raw;
+      const msgId = typeof rawMsg?.id === "string" && rawMsg.id.trim() ? rawMsg.id.trim() : null;
+      const rawUuid = typeof raw.uuid === "string" && raw.uuid.trim() ? raw.uuid.trim() : null;
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
         rows.push({
-          id: baseId,
+          id: msgId ? `${msgId}:text:0` : baseId,
           seq: ++seq,
           type: "assistant",
           content: msg.content,
@@ -588,14 +595,37 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
         continue;
       }
       if (!Array.isArray(msg.content)) continue;
+      let singleBlockIdx = null;
+      if (msgId) {
+        if (msg.content.length === 1) {
+          const apiIdx = typeof raw.apiBlockIndex === "number"
+            && Number.isSafeInteger(raw.apiBlockIndex)
+            && raw.apiBlockIndex >= 0
+            ? raw.apiBlockIndex
+            : null;
+          const uuidKey = rawUuid ? `${msgId}:${rawUuid}` : null;
+          if (apiIdx !== null) {
+            singleBlockIdx = apiIdx;
+          } else if (uuidKey && seenUuidBlockByMsgId.has(uuidKey)) {
+            singleBlockIdx = seenUuidBlockByMsgId.get(uuidKey);
+          } else {
+            singleBlockIdx = blockCursorByMsgId.get(msgId) ?? 0;
+          }
+          if (uuidKey) seenUuidBlockByMsgId.set(uuidKey, singleBlockIdx);
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, singleBlockIdx + 1));
+        } else if (msg.content.length > 1) {
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, msg.content.length));
+        }
+      }
       for (let b = 0; b < msg.content.length; b++) {
         const block = msg.content[b];
         if (!block || typeof block !== "object") continue;
+        const blockIdx = singleBlockIdx !== null ? singleBlockIdx : b;
         if (block.type === "thinking") {
           const thought = typeof block.thinking === "string" ? block.thinking : (typeof block.text === "string" ? block.text : "");
           if (!thought) continue;
           rows.push({
-            id: `${baseId}:thinking:${b}`,
+            id: msgId ? `${msgId}:thinking:${blockIdx}` : `${baseId}:thinking:${b}`,
             seq: ++seq,
             type: "thinking",
             content: thought,
@@ -604,7 +634,9 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
           rows.push({
-            id: b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
+            id: msgId
+              ? `${msgId}:text:${blockIdx}`
+              : (b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`),
             seq: ++seq,
             type: "assistant",
             content: block.text,

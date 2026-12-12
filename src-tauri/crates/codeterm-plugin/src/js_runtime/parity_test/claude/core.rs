@@ -1069,3 +1069,39 @@ fn runtime_stored_history_native_js_parity() {
     assert!(native.runtime_stored_history("sess-other", jsonl).is_err());
     assert!(js.runtime_stored_history("sess-other", jsonl).is_err());
 }
+
+#[test]
+fn runtime_stored_history_message_id_parity_matches_live_blocks() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let jsonl = concat!(
+        "{\"type\":\"user\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"u-1\",\"message\":{\"role\":\"user\",\"content\":\"Say Маяк47\"}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-1\",\"message\":{\"id\":\"msg-p1\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Маяк47\"}]}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-2a\",\"apiBlockIndex\":0,\"message\":{\"id\":\"msg-p2\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Мысль\"}]}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-2b\",\"apiBlockIndex\":1,\"message\":{\"id\":\"msg-p2\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Йоу. На связи! 🚀\"}]}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-3\",\"message\":{\"id\":\"msg-p3\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Маяк47\"}]}}\n"
+    );
+    let native_rows = native
+        .runtime_stored_history("sess-parity-2", jsonl)
+        .expect("native message-id stored history");
+    let js_rows = js
+        .runtime_stored_history("sess-parity-2", jsonl)
+        .expect("js message-id stored history");
+    assert_eq!(
+        serde_json::to_value(&native_rows).unwrap(),
+        serde_json::to_value(&js_rows).unwrap()
+    );
+    let ids: Vec<_> = native_rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "u-1",
+            "msg-p1:text:0",
+            "msg-p2:thinking:0",
+            "msg-p2:text:1",
+            "msg-p3:text:0"
+        ]
+    );
+}

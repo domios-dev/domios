@@ -960,3 +960,7 @@ fn tail(text: &str, cap: usize) -> String {
 #[cfg(test)]
 #[path = "events/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "events/unicode_restore_tests.rs"]
+mod unicode_restore_tests;

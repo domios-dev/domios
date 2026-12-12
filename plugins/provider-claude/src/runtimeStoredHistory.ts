@@ -145,6 +145,8 @@ export function runtimeStoredRecords(
 function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[]): ChatMsg[] {
   const rows: ChatMsg[] = [];
   const toolRowsById = new Map<string, ChatMsg>();
+  const blockCursorByMsgId = new Map<string, number>();
+  const seenUuidBlockByMsgId = new Map<string, number>();
   let seq = 0;
   let childOrdinal = 0;
 
@@ -269,11 +271,16 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
     }
 
     if (raw.type === "assistant") {
-      const msg = raw.message && typeof raw.message === "object" ? asObject(raw.message) : raw;
+      const rawMsg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+        ? asObject(raw.message)
+        : undefined;
+      const msg = rawMsg ?? raw;
+      const msgId = rawMsg ? asText(rawMsg.id) : undefined;
+      const rawUuid = asText(raw.uuid);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
         rows.push({
-          id: baseId,
+          id: msgId ? `${msgId}:text:0` : baseId,
           seq: ++seq,
           type: "assistant",
           content: msg.content,
@@ -282,15 +289,40 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
         continue;
       }
       if (!Array.isArray(msg.content)) continue;
+      let singleBlockIdx: number | undefined;
+      if (msgId) {
+        if (msg.content.length === 1) {
+          const apiIdx = typeof raw.apiBlockIndex === "number"
+            && Number.isSafeInteger(raw.apiBlockIndex)
+            && raw.apiBlockIndex >= 0
+            ? raw.apiBlockIndex
+            : undefined;
+          const uuidKey = rawUuid ? `${msgId}:${rawUuid}` : undefined;
+          if (apiIdx !== undefined) {
+            singleBlockIdx = apiIdx;
+          } else if (uuidKey && seenUuidBlockByMsgId.has(uuidKey)) {
+            singleBlockIdx = seenUuidBlockByMsgId.get(uuidKey);
+          } else {
+            singleBlockIdx = blockCursorByMsgId.get(msgId) ?? 0;
+          }
+          if (uuidKey && singleBlockIdx !== undefined) {
+            seenUuidBlockByMsgId.set(uuidKey, singleBlockIdx);
+          }
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, (singleBlockIdx ?? 0) + 1));
+        } else if (msg.content.length > 1) {
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, msg.content.length));
+        }
+      }
       for (let b = 0; b < msg.content.length; b++) {
         const block = asObject(msg.content[b]);
+        const blockIdx = singleBlockIdx !== undefined ? singleBlockIdx : b;
         if (block.type === "thinking") {
           const thought = typeof block.thinking === "string"
             ? block.thinking
             : (typeof block.text === "string" ? block.text : "");
           if (!thought) continue;
           rows.push({
-            id: `${baseId}:thinking:${b}`,
+            id: msgId ? `${msgId}:thinking:${blockIdx}` : `${baseId}:thinking:${b}`,
             seq: ++seq,
             type: "thinking",
             content: thought,
@@ -299,7 +331,9 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
           rows.push({
-            id: b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
+            id: msgId
+              ? `${msgId}:text:${blockIdx}`
+              : (b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`),
             seq: ++seq,
             type: "assistant",
             content: block.text,

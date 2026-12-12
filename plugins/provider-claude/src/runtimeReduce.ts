@@ -14,6 +14,15 @@ import { isImageDisplayMetadata } from "./imageMetadata";
 import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 import type { ClaudeEntry } from "./session";
 
+interface StreamItemState {
+  seq: number;
+  type: "assistant" | "thinking";
+  turnId?: string;
+  bytes: number;
+  finalized: boolean;
+  finalDigest?: string;
+}
+
 interface ClaudeReduceState {
   epoch: number;
   bindingNonce: string;
@@ -21,9 +30,60 @@ interface ClaudeReduceState {
   seq: number;
   activeTurnId?: string;
   items: Record<string, ChatMsg>;
+  streamItems: Record<string, StreamItemState>;
   completedTurns: string[];
   evidencedSends: string[];
   children: Record<string, { parentThreadId: string; ordinal: number }>;
+}
+
+const STREAM_ITEM_CAP = 512;
+const ASCII_ONLY = /^[\x00-\x7f]*$/;
+// 2-byte UTF-8 and valid surrogate pairs add +1 byte per UTF-16 unit; 3-byte BMP and lone surrogates add +2.
+const NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
+
+export function utf8ByteLength(value: string): number {
+  if (ASCII_ONLY.test(value)) return value.length;
+  let bytes = value.length;
+  NON_ASCII_RUN.lastIndex = 0;
+  for (let match = NON_ASCII_RUN.exec(value); match; match = NON_ASCII_RUN.exec(value)) {
+    const code = match[0].charCodeAt(0);
+    bytes += code <= 0x07ff || (code >= 0xd800 && code <= 0xdbff && match[0].length >= 2)
+      ? match[0].length
+      : match[0].length * 2;
+  }
+  return bytes;
+}
+
+function textDigest(value: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x7f4a7c15;
+  for (let i = 0; i < value.length; i++) {
+    const unit = value.charCodeAt(i);
+    a = Math.imul(a ^ unit, 0x01000193) >>> 0;
+    const mixed = Math.imul(b ^ unit, 0x9e3779b1) >>> 0;
+    b = (mixed ^ (mixed >>> 15)) >>> 0;
+  }
+  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
+}
+
+function boundStreamItems(map: Record<string, StreamItemState>): void {
+  const keys = Object.keys(map);
+  if (keys.length <= STREAM_ITEM_CAP) return;
+  let excess = keys.length - STREAM_ITEM_CAP;
+  for (const key of keys) {
+    if (excess <= 0) break;
+    if (map[key].finalized) {
+      delete map[key];
+      excess--;
+    }
+  }
+  if (excess > 0) {
+    for (const key of Object.keys(map)) {
+      if (excess <= 0) break;
+      delete map[key];
+      excess--;
+    }
+  }
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -58,6 +118,29 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     for (const [id, item] of Object.entries(prevItems)) {
       items[id] = { ...(item as ChatMsg) };
     }
+    const streamItems: Record<string, StreamItemState> = Object.create(null);
+    const prevStreamItems = asObject(prev.streamItems);
+    for (const [id, rawStream] of Object.entries(prevStreamItems)) {
+      const s = asObject(rawStream);
+      const kind = s.type === "thinking" ? "thinking" : s.type === "assistant" ? "assistant" : undefined;
+      if (
+        kind
+        && typeof s.seq === "number"
+        && Number.isSafeInteger(s.seq)
+        && typeof s.bytes === "number"
+        && Number.isSafeInteger(s.bytes)
+        && s.bytes >= 0
+      ) {
+        streamItems[id] = {
+          seq: s.seq,
+          type: kind,
+          ...(typeof s.turnId === "string" && s.turnId ? { turnId: s.turnId } : {}),
+          bytes: s.bytes,
+          finalized: s.finalized === true,
+          ...(typeof s.finalDigest === "string" ? { finalDigest: s.finalDigest } : {}),
+        };
+      }
+    }
     const children: Record<string, { parentThreadId: string; ordinal: number }> = Object.create(null);
     const prevChildren = asObject(prev.children);
     for (const [id, child] of Object.entries(prevChildren)) {
@@ -73,6 +156,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       seq: typeof prev.seq === "number" ? prev.seq : 0,
       activeTurnId: typeof prev.activeTurnId === "string" ? prev.activeTurnId : ctx.activeTurnId,
       items,
+      streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...(prev.completedTurns as string[])] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...(prev.evidencedSends as string[])] : [],
       children,
@@ -85,6 +169,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     seq: 0,
     activeTurnId: ctx.activeTurnId,
     items: Object.create(null),
+    streamItems: Object.create(null),
     completedTurns: [],
     evidencedSends: [],
     children: Object.create(null),
@@ -227,7 +312,7 @@ function normalizeIncomingItem(raw: Record<string, unknown>, state: ClaudeReduce
     id,
     type,
     content,
-    seq: state.items[id]?.seq ?? state.seq + 1,
+    seq: state.streamItems[id]?.seq ?? state.items[id]?.seq ?? state.seq + 1,
   };
   return row;
 }
@@ -249,7 +334,7 @@ export function runtimeReduce(
     }
 
     const frameThreadId = asText(params.threadId) ?? asText(params.sessionId);
-    if (!ctx.threadId || (frameThreadId && frameThreadId !== ctx.threadId)) {
+    if (!ctx.threadId || frameThreadId !== ctx.threadId) {
       continue;
     }
     const threadId = ctx.threadId;
@@ -345,6 +430,64 @@ export function runtimeReduce(
         const rawItem = asObject(params.item);
         const parsed = normalizeIncomingItem(rawItem, state);
         if (!parsed) break;
+        if (parsed.type === "assistant" || parsed.type === "thinking") {
+          const stream = state.streamItems[parsed.id];
+          if (stream?.turnId && turnId && stream.turnId !== turnId) {
+            break;
+          }
+          const bytes = utf8ByteLength(parsed.content);
+          if (frame.method === "item/started") {
+            if (turnId && state.completedTurns.includes(turnId)) break;
+            if (stream && (stream.finalized || stream.bytes > bytes || (stream.type === parsed.type && stream.bytes === bytes))) {
+              break;
+            }
+            const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
+            const ownerTurn = stream?.turnId ?? turnId;
+            state.streamItems[parsed.id] = {
+              seq,
+              type: parsed.type,
+              ...(ownerTurn ? { turnId: ownerTurn } : {}),
+              bytes,
+              finalized: false,
+            };
+            boundStreamItems(state.streamItems);
+            const row: ChatMsg = {
+              ...parsed,
+              seq,
+              ...(ownerTurn && !parsed.toolFlowId ? { toolFlowId: ownerTurn } : {}),
+            };
+            events.push({ kind: "chatItem", threadId, item: row });
+            break;
+          }
+          const digest = textDigest(parsed.content);
+          // Emit the first authoritative final even when local deltas matched length so Rust repairs any missed append.
+          if (
+            stream?.finalized
+            && stream.type === parsed.type
+            && stream.bytes === bytes
+            && stream.finalDigest === digest
+          ) {
+            break;
+          }
+          const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
+          const ownerTurn = stream?.turnId ?? turnId;
+          state.streamItems[parsed.id] = {
+            seq,
+            type: parsed.type,
+            ...(ownerTurn ? { turnId: ownerTurn } : {}),
+            bytes,
+            finalized: true,
+            finalDigest: digest,
+          };
+          boundStreamItems(state.streamItems);
+          const row: ChatMsg = {
+            ...parsed,
+            seq,
+            ...(ownerTurn && !parsed.toolFlowId ? { toolFlowId: ownerTurn } : {}),
+          };
+          events.push({ kind: "chatItem", threadId, item: row });
+          break;
+        }
         const prev = state.items[parsed.id];
         if (
           prev
@@ -365,19 +508,70 @@ export function runtimeReduce(
         const structuredItemId = asText(params.itemId);
         const deltaText = typeof params.delta === "string" ? params.delta : undefined;
         if (structuredItemId && deltaText) {
+          if (turnId && state.completedTurns.includes(turnId)) break;
+          if (
+            params.offset !== undefined
+            && (typeof params.offset !== "number" || !Number.isSafeInteger(params.offset) || params.offset < 0)
+          ) {
+            break;
+          }
+          const stream = state.streamItems[structuredItemId];
+          if (stream) {
+            if (stream.finalized) break;
+            if (stream.turnId && turnId && stream.turnId !== turnId) break;
+            const expectedOffset = stream.bytes;
+            const reportedOffset = typeof params.offset === "number" ? params.offset : expectedOffset;
+            if (reportedOffset === expectedOffset) {
+              stream.bytes = expectedOffset + utf8ByteLength(deltaText);
+              events.push({
+                kind: "chatItemAppend",
+                threadId,
+                itemId: structuredItemId,
+                content: deltaText,
+                offset: expectedOffset,
+              });
+            }
+            break;
+          }
           const prev = state.items[structuredItemId];
           const itemType = asText(params.itemType) ?? prev?.type ?? "assistant";
           if (!prev) {
-            const row = stamp(state, {
-              id: structuredItemId,
-              seq: state.seq + 1,
-              type: itemType,
-              content: deltaText,
-              ...(itemType === "thinking" ? { collapsed: true } : {}),
-            }, turnId);
-            events.push({ kind: "chatItem", threadId, item: row });
+            if (params.offset !== undefined && params.offset !== 0) break;
+            const seq = ++state.seq;
+            const deltaBytes = utf8ByteLength(deltaText);
+            if (itemType === "assistant" || itemType === "thinking") {
+              state.streamItems[structuredItemId] = {
+                seq,
+                type: itemType,
+                ...(turnId ? { turnId } : {}),
+                bytes: deltaBytes,
+                finalized: false,
+              };
+              boundStreamItems(state.streamItems);
+              events.push({
+                kind: "chatItem",
+                threadId,
+                item: {
+                  id: structuredItemId,
+                  seq,
+                  type: itemType,
+                  content: deltaText,
+                  ...(itemType === "thinking" ? { collapsed: true } : {}),
+                  ...(turnId ? { toolFlowId: turnId } : {}),
+                },
+              });
+            } else {
+              const row = stamp(state, {
+                id: structuredItemId,
+                seq,
+                type: itemType,
+                content: deltaText,
+              }, turnId);
+              events.push({ kind: "chatItem", threadId, item: row });
+            }
           } else {
-            const expectedOffset = prev.content.length;
+            if (prev.toolFlowId && turnId && prev.toolFlowId !== turnId) break;
+            const expectedOffset = utf8ByteLength(prev.content);
             const reportedOffset = typeof params.offset === "number" ? params.offset : expectedOffset;
             if (reportedOffset === expectedOffset) {
               prev.content += deltaText;
@@ -393,6 +587,7 @@ export function runtimeReduce(
           break;
         }
 
+        if (turnId && state.completedTurns.includes(turnId)) break;
         const msg = asObject(params.message);
         const text = extractLegacyDeltaText(msg);
         if (!text || isImageDisplayMetadata(toClaudeEntry(msg, text))) break;
