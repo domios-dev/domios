@@ -10,6 +10,7 @@ use codeterm_service_core::mesh::{
 use super::{
     cloud_producer::{
         resolve_outbound_transport, HttpRelay, OutboundRelayTransport, ReadyOutboundTransport,
+        CLOUD_OUTBOUND_OPERATION_UNSUPPORTED,
     },
     peer_resolution::{
         resolve_exact_relay_target_route, resolve_relay_target_route, RelayTargetRoute,
@@ -143,6 +144,17 @@ pub(crate) async fn send_full_peer_request(
             origin,
             agent,
         },
+        RelayTargetRoute::CloudOutbox { .. } => {
+            return Err((
+                StatusCode::FORBIDDEN,
+                serde_json::json!({
+                    "code": CLOUD_OUTBOUND_OPERATION_UNSUPPORTED,
+                    "message": "Direct secure peer requests require signed HTTP or enrolled CloudIngress and cannot use the cloud outbox",
+                    "bytes_written": false,
+                })
+                .to_string(),
+            ));
+        }
     };
     let ready = ReadyOutboundTransport::prepare(state, &peer_id, &peer_name, transport)?;
     let cmd = RelayCommand {
