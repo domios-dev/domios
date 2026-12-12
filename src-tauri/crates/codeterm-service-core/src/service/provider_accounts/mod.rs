@@ -1,9 +1,14 @@
 //! Account availability and switch claims; runtime lifecycle owns process and turn delivery.
 
 pub(crate) mod admission;
+mod billing;
 mod closing;
 pub mod policy;
 mod removal;
+pub(crate) use billing::{
+    clear_confirmed_billing_method, commit_provisional_login_choice, normalize_billing_method,
+    restore_confirmed_billing_method, selected_billing_method,
+};
 pub(crate) use closing::{closed as tab_closed, prepare as prepare_tab_close};
 mod credentials;
 mod receipt;
@@ -243,92 +248,6 @@ pub fn selected_account(tab: &crate::multiplexer::types::Tab) -> &str {
         .account_id
         .as_deref()
         .unwrap_or(codeterm_types::config::provider_accounts::IMPLICIT_ACCOUNT)
-}
-
-pub(crate) fn normalize_billing_method(raw: &str) -> Option<&'static str> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "subscription" | "claudeai" | "claude.ai" | "oauth" | "pro" | "max" | "team" => {
-            Some("subscription")
-        }
-        "console" | "api" | "api_key" | "apikey" => Some("api"),
-        "sso" | "enterprise_sso" => Some("sso"),
-        _ => None,
-    }
-}
-
-/// Resolves the host-authoritative explicit billing/login method for a tab and account.
-/// Never reads untrusted RPC params and never infers selection from observed auth authority;
-/// checks only explicit host-owned selections (tab config/login choice, active sign-in, config).
-pub(crate) fn selected_billing_method(
-    svc: &super::ServiceContext,
-    tab: &crate::multiplexer::types::Tab,
-    provider: &str,
-    account: &str,
-) -> Option<String> {
-    if let Some(config) = tab.agent_runtime_config.as_ref() {
-        for key in ["billingMethod", "loginChoice"] {
-            if let Some(raw) = config.get(key).and_then(serde_json::Value::as_str) {
-                if let Some(normalized) = normalize_billing_method(raw) {
-                    return Some(normalized.to_owned());
-                }
-            }
-        }
-    }
-    if let Some(state) = tab.agent_runtime_state.as_ref() {
-        for pointer in [
-            "/login/choice",
-            "/preferredLoginMethod/choice",
-            "/preferredLoginMethod/method",
-        ] {
-            if let Some(raw) = state.pointer(pointer).and_then(serde_json::Value::as_str) {
-                if let Some(normalized) = normalize_billing_method(raw) {
-                    return Some(normalized.to_owned());
-                }
-            }
-        }
-    }
-    if let Some(raw) = sign_in::selected_method(svc, provider, account) {
-        if let Some(normalized) = normalize_billing_method(&raw) {
-            return Some(normalized.to_owned());
-        }
-    }
-    if let Some(cfg) = svc.try_ext::<crate::config::ConfigState>() {
-        let locked = cfg.lock();
-        if let Some(entry) = locked.agents.get(provider) {
-            for key in ["billing_method", "login_method"] {
-                if let Some(raw) = entry.extra.get(key).and_then(|v| v.as_str()) {
-                    if let Some(normalized) = normalize_billing_method(raw) {
-                        return Some(normalized.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Persists the owner's explicitly chosen billing/login mode into host-owned provider config
-/// so subsequent launches and relaunches enforce the exact same billing authority.
-pub(crate) fn record_selected_billing_method(
-    svc: &super::ServiceContext,
-    provider: &str,
-    raw_choice: &str,
-) {
-    let Some(normalized) = normalize_billing_method(raw_choice) else {
-        return;
-    };
-    let _ = mutate_config(svc, |config| {
-        config
-            .agents
-            .entry(provider.to_owned())
-            .or_default()
-            .extra
-            .insert(
-                "billing_method".into(),
-                toml::Value::String(normalized.to_owned()),
-            );
-        Ok(())
-    });
 }
 
 fn capability(svc: &super::ServiceContext, provider: &str) -> Option<AccountCapability> {

@@ -21,7 +21,9 @@ type CodeSubmission = (
     oneshot::Sender<process::CodeWriteOutcome>,
 );
 
+mod authority;
 mod process;
+use authority::{classify_auth_authority, CliAuthObservation};
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 
@@ -192,7 +194,7 @@ pub(super) async fn close_and_wait(
             let id = job.state["login"]["loginId"].as_str().map(str::to_owned);
             if let Some(login) = job.state.get_mut("login").and_then(Value::as_object_mut) {
                 login.insert("status".into(), json!("canceled"));
-                for field in ["url", "userCode", "instructions"] {
+                for field in ["url", "userCode", "instructions", "choice"] {
                     login.remove(field);
                 }
             }
@@ -357,89 +359,6 @@ pub(super) fn pending_official_url(
     epoch: Option<u64>,
 ) -> Option<String> {
     pending_browser_action(svc, tab, provider_id, account, login_id, nonce, epoch).map(|a| a.url)
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct CliAuthObservation {
-    logged_in: bool,
-    account_label: Option<String>,
-    auth_method: Option<String>,
-    subscription_type: Option<String>,
-    config_directory: Option<String>,
-}
-
-fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
-    let method = obs
-        .auth_method
-        .as_deref()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    if matches!(method.as_str(), "api_key" | "apikey" | "console") {
-        return "api";
-    }
-    if obs
-        .subscription_type
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-        || matches!(method.as_str(), "claudeai" | "oauth" | "subscription" | "sso")
-    {
-        return "subscription";
-    }
-    "unknown"
-}
-
-fn classify_auth_authority(
-    obs: &CliAuthObservation,
-    target_installation_id: Option<&str>,
-    target_account: &str,
-    sdk_ready: bool,
-    subscriber_approved: bool,
-) -> Value {
-    let billing_mode = classify_billing_mode(obs);
-    let cli_auth = if obs.logged_in {
-        "authenticated"
-    } else {
-        "signed_out"
-    };
-    let sdk_auth = if sdk_ready || (billing_mode == "api" && obs.logged_in) {
-        "authorized"
-    } else {
-        "missing"
-    };
-    let entitlement = if billing_mode == "api" && obs.logged_in {
-        "api_key_authorized"
-    } else if billing_mode == "subscription" {
-        if subscriber_approved {
-            "verified"
-        } else {
-            "blocked_unverified"
-        }
-    } else {
-        "unknown"
-    };
-    // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
-    let skip_login = obs.logged_in;
-    let recovery_action: Option<&'static str> = if obs.logged_in && entitlement == "blocked_unverified"
-    {
-        Some("Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.")
-    } else if obs.logged_in && sdk_auth == "missing" {
-        Some("CLI sign-in is already active for this installation; configure SDK access without repeating sign-in.")
-    } else if !obs.logged_in {
-        Some("Sign in through the approved provider flow.")
-    } else {
-        None
-    };
-    json!({
-        "targetInstallationId": target_installation_id,
-        "targetAccount": target_account,
-        "accountLabel": obs.account_label,
-        "billingMode": billing_mode,
-        "cliAuth": cli_auth,
-        "sdkAuth": sdk_auth,
-        "entitlement": entitlement,
-        "skipLogin": skip_login,
-        "recoveryAction": recovery_action,
-    })
 }
 
 fn project_job_state(job: &Job, now: u64) -> Value {
@@ -816,6 +735,7 @@ pub(super) async fn operate(
             if let Some(login) = job.state["login"].as_object_mut() {
                 login.remove("url");
                 login.remove("userCode");
+                login.remove("choice");
             }
             drop(jobs);
             publish(svc, tab);
@@ -851,6 +771,14 @@ pub(super) async fn operate(
                 .unwrap_or_default();
             let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
             let installation_id = local_installation_id(svc);
+            if !obs.logged_in {
+                crate::service::provider_accounts::clear_confirmed_billing_method(
+                    svc,
+                    installation_id.as_deref(),
+                    provider.id(),
+                    &account,
+                )?;
+            }
             let binding = build_login_binding(
                 svc,
                 tab,
@@ -1011,11 +939,6 @@ pub(super) async fn operate(
             "expiresAtMs": expires_at_ms
         });
     }
-    crate::service::provider_accounts::record_selected_billing_method(
-        svc,
-        provider.id(),
-        &method.id,
-    );
     publish(svc, tab);
     let owner = svc.clone();
     let target = tab.to_owned();
@@ -1060,34 +983,85 @@ pub(super) async fn operate(
 }
 
 fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObservation, String>) {
+    let (provisional_choice, inst_id, provider_id, account, expired) = {
+        let mut jobs = JOBS.lock();
+        let Some(job) = jobs.get_mut(tab).filter(|job| {
+            job.state["login"]["loginId"] == id
+                && job.stop.is_some()
+                && svc
+                    .mux
+                    .read()
+                    .get_tab(tab)
+                    .is_some_and(|target| matches_tab(job, target))
+        }) else {
+            return;
+        };
+        job.stop = None;
+        job.input = None;
+        if job.state["login"]["status"] == "canceled" {
+            drop(jobs);
+            super::notify_provider_login_browser_action_changed(svc, tab);
+            return;
+        }
+        (
+            job.state["login"]["choice"].as_str().map(str::to_owned),
+            job.installation_id.clone(),
+            job.provider.clone(),
+            job.account.clone(),
+            job.expires_at_ms.is_some_and(|exp| exp <= now_ms()),
+        )
+    };
+    let (mut success, mut failure_error, obs) = if expired {
+        (false, Some("Sign-in expired before confirmation. Try again.".into()), None)
+    } else {
+        match result {
+            Ok(obs) if obs.logged_in => (true, None, Some(obs)),
+            Ok(obs) => (
+                false,
+                Some("The provider is still signed out. Try again.".into()),
+                Some(obs),
+            ),
+            Err(error) => (false, Some(error), None),
+        }
+    };
+    // Commit provisional billing choice ONLY after matching non-expired success; fail closed on write error.
+    let (mut confirmed_billing, mut previous_billing) = (None, None);
+    if success {
+        match crate::service::provider_accounts::commit_provisional_login_choice(
+            svc,
+            inst_id.as_deref(),
+            &provider_id,
+            &account,
+            provisional_choice.as_deref(),
+        ) {
+            Ok((committed, previous)) => {
+                confirmed_billing = committed;
+                previous_billing = previous;
+            }
+            Err(err) => {
+                success = false;
+                failure_error = Some(err);
+            }
+        }
+    }
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(tab).filter(|job| {
         job.state["login"]["loginId"] == id
-            && job.stop.is_some()
-            && svc
-                .mux
-                .read()
-                .get_tab(tab)
-                .is_some_and(|target| matches_tab(job, target))
+            && job.state["login"]["status"] != "canceled"
+            && svc.mux.read().get_tab(tab).is_some_and(|t| matches_tab(job, t))
     }) else {
-        return;
-    };
-    job.stop = None;
-    job.input = None;
-    if job.state["login"]["status"] == "canceled" {
         drop(jobs);
+        if confirmed_billing.is_some() {
+            let _ = crate::service::provider_accounts::restore_confirmed_billing_method(
+                svc,
+                inst_id.as_deref(),
+                &provider_id,
+                &account,
+                previous_billing.as_deref(),
+            );
+        }
         super::notify_provider_login_browser_action_changed(svc, tab);
         return;
-    }
-    let prior_choice = job.state["login"]["choice"].as_str().map(str::to_owned);
-    let (success, failure_error, obs) = match result {
-        Ok(obs) if obs.logged_in => (true, None, Some(obs)),
-        Ok(obs) => (
-            false,
-            Some("The provider is still signed out. Try again.".into()),
-            Some(obs),
-        ),
-        Err(error) => (false, Some(error), None),
     };
     if let Some(obs) = obs.as_ref() {
         job.state["authAuthority"] = classify_auth_authority(
@@ -1115,24 +1089,12 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
             ("status".into(), json!("completed")),
             ("loginId".into(), json!(id)),
         ]);
-        if let Some(choice) = prior_choice {
-            obj.insert("choice".into(), json!(choice));
+        if let Some(method) = confirmed_billing {
+            obj.insert("confirmedBillingMethod".into(), json!(method));
         }
         Value::Object(obj)
     } else {
-        let mut obj = serde_json::Map::from_iter([
-            ("status".into(), json!("failed")),
-            ("loginId".into(), json!(id)),
-            (
-                "error".into(),
-                json!(failure_error
-                    .unwrap_or_else(|| "The provider is still signed out. Try again.".into())),
-            ),
-        ]);
-        if let Some(choice) = prior_choice {
-            obj.insert("choice".into(), json!(choice));
-        }
-        Value::Object(obj)
+        json!({"status":"failed","loginId":id,"error":failure_error.unwrap_or_else(|| "The provider is still signed out. Try again.".into())})
     };
     drop(jobs);
     publish(svc, tab);

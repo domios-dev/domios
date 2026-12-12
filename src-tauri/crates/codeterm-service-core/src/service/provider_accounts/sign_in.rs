@@ -85,33 +85,6 @@ pub(super) fn active(svc: &ServiceContext, provider: &str, account: &str) -> boo
         .is_some_and(|entry| entry.account == account)
 }
 
-pub(super) fn selected_method(
-    svc: &ServiceContext,
-    provider: &str,
-    account: &str,
-) -> Option<String> {
-    let state = svc.try_ext::<State>()?;
-    let sign_ins = state.sign_ins.lock();
-    let entry = sign_ins
-        .get(provider)
-        .filter(|entry| entry.account == account)?;
-    for value in [&entry.last_method, &entry.preferred_method]
-        .into_iter()
-        .flatten()
-    {
-        if let Some(choice) = value
-            .get("choice")
-            .or_else(|| value.get("method"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some(choice.to_owned());
-        }
-    }
-    None
-}
-
 pub(super) fn permits_login(svc: &ServiceContext, tab: &str) -> bool {
     let Some(state) = svc.try_ext::<State>() else {
         return true;
