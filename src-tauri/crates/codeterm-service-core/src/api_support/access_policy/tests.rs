@@ -470,7 +470,7 @@ fn assisted_login_and_browser_action_routes_enforce_full_peer_or_local_only_boun
             .unwrap_or_else(|| panic!("expected scope for {method} {path}"));
         assert_eq!(
             scope,
-            PeerScope::new(PeerOperation::FullAccess, PeerResource::Host),
+            PeerScope::new(PeerOperation::FullPeerOnly, PeerResource::Host),
             "{method} {path}"
         );
         assert!(scope.allowed(&AccessLevel::Full), "{method} {path}");
@@ -484,6 +484,12 @@ fn assisted_login_and_browser_action_routes_enforce_full_peer_or_local_only_boun
             "{method} {path}"
         );
     }
+
+    assert!(check_access(
+        &AccessLevel::Custom(vec![Permission::Admin]),
+        &Method::PATCH,
+        "/api/config",
+    ));
 
     for local_only in [
         "/api/secure-input/requests",
