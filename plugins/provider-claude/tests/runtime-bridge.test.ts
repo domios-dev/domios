@@ -153,14 +153,14 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     { kind: "notification", method: "item/completed", params: { threadId: "sess-1", turnId: "t-2", item: { id: "m-img-1", type: "user", isMeta: true, content: geometryText } } },
     { kind: "notification", method: "item/completed", params: { threadId: "sess-1", turnId: "t-2", item: { id: "u-lit-1", type: "user", isMeta: false, content: geometryText } } },
     { kind: "notification", method: "item/delta", params: { threadId: "sess-1", turnId: "t-2", message: { type: "user", isMeta: true, uuid: "m-img-2", message: { content: geometryText } } } },
-    { kind: "notification", method: "item/delta", params: { threadId: "sess-1", turnId: "t-2", message: { type: "assistant", uuid: "a-lit-1", message: { id: "msg-lit-1", content: [{ type: "text", text: geometryText }] } } } },
+    { kind: "notification", method: "item/completed", params: { threadId: "sess-1", turnId: "t-2", item: { type: "assistant", id: "msg-lit-1:text:0", content: geometryText } } },
   ]);
   const liveItems = liveGeometry.events
     .filter((e): e is Extract<AgentEvent, { kind: "chatItem" }> => e.kind === "chatItem")
     .map((e) => ({ id: e.item.id, type: e.item.type, content: e.item.content }));
   assert.deepEqual(liveItems, [
     { id: "u-lit-1", type: "user", content: geometryText },
-    { id: "a-lit-1", type: "assistant", content: geometryText },
+    { id: "msg-lit-1:text:0", type: "assistant", content: geometryText },
   ]);
 
   const storedGeometryLines = [

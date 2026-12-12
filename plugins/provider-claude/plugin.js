@@ -1603,6 +1603,49 @@ function buildRuntimeAnswerReply(method, params, answer2) {
 }
 
 // plugins/provider-claude/src/runtimeReduce.ts
+var STREAM_ITEM_CAP = 512;
+var ASCII_ONLY = /^[\x00-\x7f]*$/;
+var NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
+function utf8ByteLength(value) {
+  if (ASCII_ONLY.test(value)) return value.length;
+  let bytes2 = value.length;
+  NON_ASCII_RUN.lastIndex = 0;
+  for (let match = NON_ASCII_RUN.exec(value); match; match = NON_ASCII_RUN.exec(value)) {
+    const code = match[0].charCodeAt(0);
+    bytes2 += code <= 2047 || code >= 55296 && code <= 56319 && match[0].length >= 2 ? match[0].length : match[0].length * 2;
+  }
+  return bytes2;
+}
+function textDigest(value) {
+  let a = 2166136261;
+  let b = 2135587861;
+  for (let i = 0; i < value.length; i++) {
+    const unit = value.charCodeAt(i);
+    a = Math.imul(a ^ unit, 16777619) >>> 0;
+    const mixed = Math.imul(b ^ unit, 2654435761) >>> 0;
+    b = (mixed ^ mixed >>> 15) >>> 0;
+  }
+  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
+}
+function boundStreamItems(map) {
+  const keys = Object.keys(map);
+  if (keys.length <= STREAM_ITEM_CAP) return;
+  let excess = keys.length - STREAM_ITEM_CAP;
+  for (const key of keys) {
+    if (excess <= 0) break;
+    if (map[key].finalized) {
+      delete map[key];
+      excess--;
+    }
+  }
+  if (excess > 0) {
+    for (const key of Object.keys(map)) {
+      if (excess <= 0) break;
+      delete map[key];
+      excess--;
+    }
+  }
+}
 function asObject3(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
@@ -1623,6 +1666,22 @@ function initState(ctx, raw) {
     for (const [id, item] of Object.entries(prevItems)) {
       items[id] = { ...item };
     }
+    const streamItems = /* @__PURE__ */ Object.create(null);
+    const prevStreamItems = asObject3(prev.streamItems);
+    for (const [id, rawStream] of Object.entries(prevStreamItems)) {
+      const s = asObject3(rawStream);
+      const kind = s.type === "thinking" ? "thinking" : s.type === "assistant" ? "assistant" : void 0;
+      if (kind && typeof s.seq === "number" && Number.isSafeInteger(s.seq) && typeof s.bytes === "number" && Number.isSafeInteger(s.bytes) && s.bytes >= 0) {
+        streamItems[id] = {
+          seq: s.seq,
+          type: kind,
+          ...typeof s.turnId === "string" && s.turnId ? { turnId: s.turnId } : {},
+          bytes: s.bytes,
+          finalized: s.finalized === true,
+          ...typeof s.finalDigest === "string" ? { finalDigest: s.finalDigest } : {}
+        };
+      }
+    }
     const children = /* @__PURE__ */ Object.create(null);
     const prevChildren = asObject3(prev.children);
     for (const [id, child] of Object.entries(prevChildren)) {
@@ -1638,6 +1697,7 @@ function initState(ctx, raw) {
       seq: typeof prev.seq === "number" ? prev.seq : 0,
       activeTurnId: typeof prev.activeTurnId === "string" ? prev.activeTurnId : ctx.activeTurnId,
       items,
+      streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...prev.completedTurns] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...prev.evidencedSends] : [],
       children
@@ -1650,6 +1710,7 @@ function initState(ctx, raw) {
     seq: 0,
     activeTurnId: ctx.activeTurnId,
     items: /* @__PURE__ */ Object.create(null),
+    streamItems: /* @__PURE__ */ Object.create(null),
     completedTurns: [],
     evidencedSends: [],
     children: /* @__PURE__ */ Object.create(null)
@@ -1763,7 +1824,7 @@ function normalizeIncomingItem(raw, state) {
     id,
     type,
     content,
-    seq: state.items[id]?.seq ?? state.seq + 1
+    seq: state.streamItems[id]?.seq ?? state.items[id]?.seq ?? state.seq + 1
   };
   return row;
 }
@@ -1777,7 +1838,7 @@ function runtimeReduce(ctx, raw, frames) {
       continue;
     }
     const frameThreadId = asText3(params.threadId) ?? asText3(params.sessionId);
-    if (!ctx.threadId || frameThreadId && frameThreadId !== ctx.threadId) {
+    if (!ctx.threadId || frameThreadId !== ctx.threadId) {
       continue;
     }
     const threadId = ctx.threadId;
@@ -1869,6 +1930,58 @@ function runtimeReduce(ctx, raw, frames) {
         const rawItem = asObject3(params.item);
         const parsed = normalizeIncomingItem(rawItem, state);
         if (!parsed) break;
+        if (parsed.type === "assistant" || parsed.type === "thinking") {
+          const stream = state.streamItems[parsed.id];
+          if (stream?.turnId && turnId && stream.turnId !== turnId) {
+            break;
+          }
+          const bytes2 = utf8ByteLength(parsed.content);
+          if (frame.method === "item/started") {
+            if (turnId && state.completedTurns.includes(turnId)) break;
+            if (stream && (stream.finalized || stream.bytes > bytes2 || stream.type === parsed.type && stream.bytes === bytes2)) {
+              break;
+            }
+            const seq2 = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
+            const ownerTurn2 = stream?.turnId ?? turnId;
+            state.streamItems[parsed.id] = {
+              seq: seq2,
+              type: parsed.type,
+              ...ownerTurn2 ? { turnId: ownerTurn2 } : {},
+              bytes: bytes2,
+              finalized: false
+            };
+            boundStreamItems(state.streamItems);
+            const row3 = {
+              ...parsed,
+              seq: seq2,
+              ...ownerTurn2 && !parsed.toolFlowId ? { toolFlowId: ownerTurn2 } : {}
+            };
+            events.push({ kind: "chatItem", threadId, item: row3 });
+            break;
+          }
+          const digest = textDigest(parsed.content);
+          if (stream?.finalized && stream.type === parsed.type && stream.bytes === bytes2 && stream.finalDigest === digest) {
+            break;
+          }
+          const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
+          const ownerTurn = stream?.turnId ?? turnId;
+          state.streamItems[parsed.id] = {
+            seq,
+            type: parsed.type,
+            ...ownerTurn ? { turnId: ownerTurn } : {},
+            bytes: bytes2,
+            finalized: true,
+            finalDigest: digest
+          };
+          boundStreamItems(state.streamItems);
+          const row2 = {
+            ...parsed,
+            seq,
+            ...ownerTurn && !parsed.toolFlowId ? { toolFlowId: ownerTurn } : {}
+          };
+          events.push({ kind: "chatItem", threadId, item: row2 });
+          break;
+        }
         const prev = state.items[parsed.id];
         if (prev && prev.type === parsed.type && prev.content === parsed.content && prev.toolStatus === parsed.toolStatus && prev.toolResult === parsed.toolResult && prev.toolError === parsed.toolError && JSON.stringify(prev.fileDiffs ?? null) === JSON.stringify(parsed.fileDiffs ?? null)) {
           break;
@@ -1881,19 +1994,67 @@ function runtimeReduce(ctx, raw, frames) {
         const structuredItemId = asText3(params.itemId);
         const deltaText = typeof params.delta === "string" ? params.delta : void 0;
         if (structuredItemId && deltaText) {
+          if (turnId && state.completedTurns.includes(turnId)) break;
+          if (params.offset !== void 0 && (typeof params.offset !== "number" || !Number.isSafeInteger(params.offset) || params.offset < 0)) {
+            break;
+          }
+          const stream = state.streamItems[structuredItemId];
+          if (stream) {
+            if (stream.finalized) break;
+            if (stream.turnId && turnId && stream.turnId !== turnId) break;
+            const expectedOffset = stream.bytes;
+            const reportedOffset = typeof params.offset === "number" ? params.offset : expectedOffset;
+            if (reportedOffset === expectedOffset) {
+              stream.bytes = expectedOffset + utf8ByteLength(deltaText);
+              events.push({
+                kind: "chatItemAppend",
+                threadId,
+                itemId: structuredItemId,
+                content: deltaText,
+                offset: expectedOffset
+              });
+            }
+            break;
+          }
           const prev2 = state.items[structuredItemId];
           const itemType2 = asText3(params.itemType) ?? prev2?.type ?? "assistant";
           if (!prev2) {
-            const row2 = stamp(state, {
-              id: structuredItemId,
-              seq: state.seq + 1,
-              type: itemType2,
-              content: deltaText,
-              ...itemType2 === "thinking" ? { collapsed: true } : {}
-            }, turnId);
-            events.push({ kind: "chatItem", threadId, item: row2 });
+            if (params.offset !== void 0 && params.offset !== 0) break;
+            const seq = ++state.seq;
+            const deltaBytes = utf8ByteLength(deltaText);
+            if (itemType2 === "assistant" || itemType2 === "thinking") {
+              state.streamItems[structuredItemId] = {
+                seq,
+                type: itemType2,
+                ...turnId ? { turnId } : {},
+                bytes: deltaBytes,
+                finalized: false
+              };
+              boundStreamItems(state.streamItems);
+              events.push({
+                kind: "chatItem",
+                threadId,
+                item: {
+                  id: structuredItemId,
+                  seq,
+                  type: itemType2,
+                  content: deltaText,
+                  ...itemType2 === "thinking" ? { collapsed: true } : {},
+                  ...turnId ? { toolFlowId: turnId } : {}
+                }
+              });
+            } else {
+              const row2 = stamp(state, {
+                id: structuredItemId,
+                seq,
+                type: itemType2,
+                content: deltaText
+              }, turnId);
+              events.push({ kind: "chatItem", threadId, item: row2 });
+            }
           } else {
-            const expectedOffset = prev2.content.length;
+            if (prev2.toolFlowId && turnId && prev2.toolFlowId !== turnId) break;
+            const expectedOffset = utf8ByteLength(prev2.content);
             const reportedOffset = typeof params.offset === "number" ? params.offset : expectedOffset;
             if (reportedOffset === expectedOffset) {
               prev2.content += deltaText;
@@ -1908,6 +2069,7 @@ function runtimeReduce(ctx, raw, frames) {
           }
           break;
         }
+        if (turnId && state.completedTurns.includes(turnId)) break;
         const msg = asObject3(params.message);
         const text2 = extractLegacyDeltaText(msg);
         if (!text2 || isImageDisplayMetadata(toClaudeEntry(msg, text2))) break;
@@ -2150,6 +2312,8 @@ function runtimeStoredRecords(sessionId, records) {
 function projectClaudeRecords(sessionId, records) {
   const rows = [];
   const toolRowsById = /* @__PURE__ */ new Map();
+  const blockCursorByMsgId = /* @__PURE__ */ new Map();
+  const seenUuidBlockByMsgId = /* @__PURE__ */ new Map();
   let seq = 0;
   let childOrdinal = 0;
   for (const { row, value } of records) {
@@ -2268,11 +2432,14 @@ function projectClaudeRecords(sessionId, records) {
       continue;
     }
     if (raw.type === "assistant") {
-      const msg = raw.message && typeof raw.message === "object" ? asObject4(raw.message) : raw;
+      const rawMsg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject4(raw.message) : void 0;
+      const msg = rawMsg ?? raw;
+      const msgId = rawMsg ? asText4(rawMsg.id) : void 0;
+      const rawUuid = asText4(raw.uuid);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
         rows.push({
-          id: baseId,
+          id: msgId ? `${msgId}:text:0` : baseId,
           seq: ++seq,
           type: "assistant",
           content: msg.content,
@@ -2281,13 +2448,34 @@ function projectClaudeRecords(sessionId, records) {
         continue;
       }
       if (!Array.isArray(msg.content)) continue;
+      let singleBlockIdx;
+      if (msgId) {
+        if (msg.content.length === 1) {
+          const apiIdx = typeof raw.apiBlockIndex === "number" && Number.isSafeInteger(raw.apiBlockIndex) && raw.apiBlockIndex >= 0 ? raw.apiBlockIndex : void 0;
+          const uuidKey = rawUuid ? `${msgId}:${rawUuid}` : void 0;
+          if (apiIdx !== void 0) {
+            singleBlockIdx = apiIdx;
+          } else if (uuidKey && seenUuidBlockByMsgId.has(uuidKey)) {
+            singleBlockIdx = seenUuidBlockByMsgId.get(uuidKey);
+          } else {
+            singleBlockIdx = blockCursorByMsgId.get(msgId) ?? 0;
+          }
+          if (uuidKey && singleBlockIdx !== void 0) {
+            seenUuidBlockByMsgId.set(uuidKey, singleBlockIdx);
+          }
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, (singleBlockIdx ?? 0) + 1));
+        } else if (msg.content.length > 1) {
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, msg.content.length));
+        }
+      }
       for (let b = 0; b < msg.content.length; b++) {
         const block = asObject4(msg.content[b]);
+        const blockIdx = singleBlockIdx !== void 0 ? singleBlockIdx : b;
         if (block.type === "thinking") {
           const thought = typeof block.thinking === "string" ? block.thinking : typeof block.text === "string" ? block.text : "";
           if (!thought) continue;
           rows.push({
-            id: `${baseId}:thinking:${b}`,
+            id: msgId ? `${msgId}:thinking:${blockIdx}` : `${baseId}:thinking:${b}`,
             seq: ++seq,
             type: "thinking",
             content: thought,
@@ -2296,7 +2484,7 @@ function projectClaudeRecords(sessionId, records) {
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
           rows.push({
-            id: b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
+            id: msgId ? `${msgId}:text:${blockIdx}` : b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
             seq: ++seq,
             type: "assistant",
             content: block.text,
