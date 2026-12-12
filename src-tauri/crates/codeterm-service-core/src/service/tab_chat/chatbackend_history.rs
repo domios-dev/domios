@@ -68,9 +68,156 @@ fn sanitize(component: &str) -> String {
 
 /// `~/.domios[-dev]/chatbackend-sessions/<plugin_id>/`.
 pub fn session_dir(plugin_id: &str) -> PathBuf {
-    crate::paths::data_dir()
-        .join(SESSIONS_SUBDIR)
-        .join(sanitize(plugin_id))
+    session_dir_at(&crate::paths::data_dir(), plugin_id)
+}
+
+fn session_dir_at(data_dir: &Path, plugin_id: &str) -> PathBuf {
+    data_dir.join(SESSIONS_SUBDIR).join(sanitize(plugin_id))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureFailure {
+    InvalidBinding,
+    Missing,
+    Unreadable,
+    Incomplete,
+}
+
+fn capture_component(component: &str) -> bool {
+    let stem = component
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            stem.strip_prefix(prefix)
+                .is_some_and(|number| matches!(number.as_bytes(), [b'1'..=b'9']))
+        });
+    !reserved
+        && component.len() <= 240
+        && component
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && !component.ends_with('.')
+        && component
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
+}
+
+fn capture_io(error: std::io::Error) -> CaptureFailure {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => CaptureFailure::Missing,
+        _ => CaptureFailure::Unreadable,
+    }
+}
+
+pub fn capture_bound(
+    svc: &crate::service::ServiceContext,
+    plugin_id: &str,
+    session_id: &str,
+) -> Result<Vec<ChatMsg>, CaptureFailure> {
+    let is_router = || {
+        let live = svc.mux.read().all_tabs().any(|tab| {
+            tab.is_transcript_router()
+                && tab.agent_type.as_deref() == Some(plugin_id)
+                && tab.agent_session_id.as_deref() == Some(session_id)
+        });
+        if live {
+            return Ok(true);
+        }
+        crate::service::live_transcript::TranscriptStore::persisted_router_session(
+            svc.data_dir(),
+            plugin_id,
+            session_id,
+        )
+        .map_err(|_| CaptureFailure::Unreadable)
+    };
+    if is_router()? {
+        return Err(CaptureFailure::InvalidBinding);
+    }
+    let rows = capture_complete(svc.data_dir(), plugin_id, session_id)?;
+    if is_router()? {
+        return Err(CaptureFailure::InvalidBinding);
+    }
+    Ok(rows)
+}
+
+fn capture_complete(
+    data_dir: &Path,
+    plugin_id: &str,
+    session_id: &str,
+) -> Result<Vec<ChatMsg>, CaptureFailure> {
+    use codeterm_util::safe_tree::{is_link, refuse_linked_ancestors};
+
+    if !capture_component(plugin_id) || !capture_component(session_id) {
+        return Err(CaptureFailure::InvalidBinding);
+    }
+    let dir = session_dir_at(data_dir, plugin_id);
+    let name = format!("{session_id}.jsonl");
+    let path = dir.join(&name);
+    refuse_linked_ancestors(&path).map_err(|_| CaptureFailure::Unreadable)?;
+    let actual = std::fs::canonicalize(&path).map_err(capture_io)?;
+    if actual.file_name() != path.file_name()
+        || actual.parent().and_then(Path::file_name) != dir.file_name()
+    {
+        return Err(CaptureFailure::InvalidBinding);
+    }
+    let metadata = std::fs::symlink_metadata(&path).map_err(capture_io)?;
+    if !metadata.is_file() || is_link(&metadata) {
+        return Err(CaptureFailure::Unreadable);
+    }
+    if metadata.len() > TAIL_BYTES {
+        return Err(CaptureFailure::Incomplete);
+    }
+    let corrupt_prefix = format!("{name}.corrupt-");
+    for entry in std::fs::read_dir(&dir).map_err(capture_io)? {
+        if entry
+            .map_err(capture_io)?
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&corrupt_prefix)
+        {
+            return Err(CaptureFailure::Incomplete);
+        }
+    }
+    let file = std::fs::File::open(&path).map_err(capture_io)?;
+    let opened = file.metadata().map_err(capture_io)?;
+    if !opened.is_file() || is_link(&opened) {
+        return Err(CaptureFailure::Unreadable);
+    }
+    let mut bytes = Vec::new();
+    (&file)
+        .take(TAIL_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(capture_io)?;
+    let after = std::fs::symlink_metadata(&path).map_err(capture_io)?;
+    if !after.is_file() || is_link(&after) {
+        return Err(CaptureFailure::Unreadable);
+    }
+    if bytes.len() as u64 != metadata.len()
+        || opened.len() != metadata.len()
+        || after.len() != metadata.len()
+        || metadata.modified().map_err(capture_io)? != opened.modified().map_err(capture_io)?
+        || metadata.modified().map_err(capture_io)? != after.modified().map_err(capture_io)?
+        || bytes.last() != Some(&b'\n')
+    {
+        return Err(CaptureFailure::Incomplete);
+    }
+    let rows = versions::fold_complete(&bytes).map_err(|_| CaptureFailure::Unreadable)?;
+    if rows.len() > super::snapshot_rows::SNAPSHOT_ROW_LIMIT
+        || rows.iter().any(|row| {
+            row.system_subtype.as_deref() == Some(super::history_gap::SUBTYPE)
+                || matches!(
+                    row.timeline_marker,
+                    Some(crate::agent::chat_types::ChatTimelineMarker::HistoryGap { .. })
+                )
+        })
+    {
+        return Err(CaptureFailure::Incomplete);
+    }
+    Ok(rows)
 }
 
 /// JSONL path for one session.

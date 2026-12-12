@@ -345,3 +345,71 @@ pub(super) fn fold(
         .collect::<io::Result<Vec<_>>>()
         .map(|rows| rows.into_iter().unzip())
 }
+
+pub(super) fn fold_complete(bytes: &[u8]) -> io::Result<Vec<ChatMsg>> {
+    use serde_json::Value;
+    struct ActiveRecord {
+        start: usize,
+        latest: usize,
+        value: Value,
+    }
+    let invalid = || io::Error::other("invalid complete host history record");
+    let mut active = HashMap::<String, ActiveRecord>::new();
+    let mut offset = 0;
+    for raw in bytes.split_inclusive(|byte| *byte == b'\n') {
+        let start = offset;
+        offset += raw.len();
+        let line = std::str::from_utf8(raw).map_err(io::Error::other)?.trim();
+        if line.starts_with(META_PREFIX) {
+            let value: Value = serde_json::from_str(line).map_err(io::Error::other)?;
+            if start != 0 || !value["_meta"].is_object() {
+                return Err(invalid());
+            }
+        } else if line.starts_with(REMOVED_PREFIX) {
+            let id = removed_id(line).ok_or_else(invalid)?;
+            active.remove(&id).ok_or_else(invalid)?;
+        } else if line.starts_with(VERSION_PREFIX) {
+            let version = serde_json::from_str::<Envelope>(line)
+                .map_err(io::Error::other)?
+                ._version;
+            let previous = active
+                .get_mut(&version.id)
+                .filter(|record| record.latest as u64 == version.base)
+                .ok_or_else(invalid)?;
+            for edit in version.edits {
+                apply(&mut previous.value, edit)?;
+            }
+            let message = <ChatMsg as serde::Deserialize>::deserialize(&previous.value)
+                .map_err(io::Error::other)?;
+            if message.id != version.id {
+                return Err(invalid());
+            }
+            previous.latest = start;
+        } else {
+            let value: Value = serde_json::from_str(line).map_err(io::Error::other)?;
+            let message =
+                <ChatMsg as serde::Deserialize>::deserialize(&value).map_err(io::Error::other)?;
+            if message.id.is_empty() {
+                return Err(invalid());
+            }
+            let first = active.get(&message.id).map_or(start, |record| record.start);
+            active.insert(
+                message.id,
+                ActiveRecord {
+                    start: first,
+                    latest: start,
+                    value,
+                },
+            );
+        }
+    }
+    let mut rows: Vec<_> = active.into_values().collect();
+    rows.sort_unstable_by_key(|row| row.start);
+    rows.into_iter()
+        .map(|row| {
+            serde_json::from_value::<ChatMsg>(row.value)
+                .map(ChatMsg::with_segments)
+                .map_err(io::Error::other)
+        })
+        .collect()
+}

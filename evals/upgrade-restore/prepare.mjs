@@ -1,22 +1,24 @@
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {requireBackings, leaves, measurements, capturedFailedLaunch, capturedUnavailable} from './model.mjs';
+import {requireBackings, measurements, capturedFailedLaunch, capturedUnavailable} from './model.mjs';
 import {claudeRecord} from './claude.mjs';
 import {restoreMaskedAccounts, restoreMaskedSourceRecords} from './masked.mjs';
 import {detachDanglingTeamPlans, truncateArchivedPlanText} from './plans.mjs';
 import {peer} from './fake-peer.mjs';
 import {utilityKind} from './utility.mjs';
 import {ACP_FIXTURE_PROFILE, acpSession} from './acp.mjs';
+import {bindPluginChat, pluginChatBindings, pluginChatBundle} from './plugin-chat-fixture.mjs';
 
 const [input, outputRoot] = process.argv.slice(2);
 if (!input || !outputRoot) throw new Error('Usage: node prepare.mjs CAPTURE OUTPUT_ROOT');
 const document = JSON.parse(readFileSync(input, 'utf8'));
+if ('replay_plugin_chat' in document) throw new Error('Prepare requires a fresh sanitized capture');
 restoreMaskedSourceRecords(document);
 restoreMaskedAccounts(document);
 detachDanglingTeamPlans(document);
 truncateArchivedPlanText(document);
-requireBackings(document);
+const tabs = requireBackings(document);
 peer(document);
 const root = resolve(outputRoot);
 const shellPath = fileURLToPath(new URL('./fake-shell.mjs', import.meta.url));
@@ -29,6 +31,9 @@ const acpSessionsPath = join(root, 'acp-sessions.json');
 const acpSessions = {};
 document.replay_utilities = [];
 document.replay_acp = [];
+document.replay_plugin_chat = pluginChatBindings(tabs, document.histories);
+const bindings = new Map(document.replay_plugin_chat.map(row => [row.tab_id, row]));
+const bundle = pluginChatBundle(document.replay_plugin_chat, document.histories);
 mkdirSync(join(root, 'bin'), {recursive: true});
 mkdirSync(join(root, 'project'), {recursive: true});
 mkdirSync(claudeConfig, {recursive: true});
@@ -36,7 +41,7 @@ for (const workspace of document.snapshot.workspaces) {
   workspace.cwd = join(root, 'project');
   delete workspace.provisioned_cwd;
 }
-for (const tab of leaves(document)) {
+for (const tab of tabs) {
   const failed = capturedFailedLaunch(document, tab);
   const kind = failed ? null : utilityKind(tab);
   if (kind) document.replay_utilities.push({tab_id: tab.tab_id, kind, captured_cwd: tab.cwd,
@@ -44,6 +49,8 @@ for (const tab of leaves(document)) {
   tab.cwd = join(root, 'project');
   if (tab.agent_identity) delete tab.agent_identity.provisioned_cwd;
   if (tab.chatbackend_plugin_id) tab.chatbackend_session_id = tab.agent_session_id;
+  const pluginBinding = bindings.get(tab.tab_id);
+  if (pluginBinding) bindPluginChat(tab, pluginBinding);
   if (kind === 'pty') {
     tab.shell_profile = {id: 'upgrade-restore-fixture', name: 'Fixture', executable: process.execPath,
       args: [shellPath, shellTrace, tab.tab_id], wsl_distro: null};
@@ -67,6 +74,12 @@ for (const tab of leaves(document)) {
   }
 }
 document.measurements = measurements(document.snapshot, document.histories, document.measurements);
+requireBackings(document);
+if (bundle) {
+  const directory = join(root, bundle.id);
+  mkdirSync(directory);
+  for (const [name, content] of Object.entries(bundle.files)) writeFileSync(join(directory, name), content, {flag: 'wx'});
+}
 const fixturePath = join(root, 'desk.json');
 const tracePath = join(root, 'provider-trace.jsonl');
 writeFileSync(fixturePath, JSON.stringify(document, null, 2));

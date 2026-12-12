@@ -3,7 +3,7 @@ import {existsSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {resolve, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
-import {requireBackings, verdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch, fakeBinaryVerdict} from './model.mjs';
+import {FAKE_PROVIDERS, requireBackings, verdict, identityVerdict, failureReason, requireRestart, historyMatches, synthesizeHistory, capturedUnavailable, capturedFailedLaunch, fakeBinaryVerdict} from './model.mjs';
 import {unavailableVerdict, failedLaunchVerdict} from './unavailable.mjs';
 import {ACP_FIXTURE_PROFILE, acpAttachVerdict, acpHistoryVerdict, acpHostOnly, acpProfileRegistration, stageAcpProfile} from './acp.mjs';
 import {formatPath, planTeamVerdict, planTextVerdict} from './plans.mjs';
@@ -13,6 +13,7 @@ import {cliResult} from './cli-result.mjs';
 import {CONNECT_SCRIPT, devApi, isolatedConnection} from './transport.mjs';
 import {Events} from '../core-journeys/lib/env.mjs';
 import {observe, touchesTab} from '../core-journeys/lib/wait.mjs';
+import {installedPluginChat, pluginChatBundle, pluginChatHistoryMatches, pluginChatMap, requirePluginChatBundle} from './plugin-chat-fixture.mjs';
 
 import {run as exec} from './process.mjs';
 const [file, expectedBuild, root, deadlineRaw = '90', mode = 'verify'] = process.argv.slice(2);
@@ -24,6 +25,7 @@ const fixtureBytes = readFileSync(file);
 const fixtureDigest = createHash('sha256').update(fixtureBytes).digest('hex');
 const document = JSON.parse(fixtureBytes);
 const expected = requireBackings(document);
+const pluginMap = pluginChatMap(expected, document);
 const active = expected.filter(tab => !capturedUnavailable(document, tab) && !capturedFailedLaunch(document, tab));
 const passive = expected.filter(tab => capturedUnavailable(document, tab));
 const failedLaunches = expected.filter(tab => capturedFailedLaunch(document, tab));
@@ -43,6 +45,21 @@ const currentHealth = await daemon.health();
 if (currentHealth.instance?.name !== dev.instance) throw new Error('Daemon instance differs from the resolved DEV instance');
 if (currentHealth.build_sha !== expectedBuild) throw new Error('Running full build SHA differs from required replay SHA');
 const providers = await daemon.providers();
+const pluginBundle = pluginChatBundle([...pluginMap.values()], document.histories);
+const pluginDirectory = pluginBundle && join(resolve(root), pluginBundle.id);
+if (active.some(tab => tab.chatbackend_plugin_id && !FAKE_PROVIDERS.includes(tab.agent_type)
+  && !pluginMap.has(tab.tab_id))) throw new Error('Stage and verify require a prepared offline chat fixture');
+const originalPluginIds = new Set([...pluginMap.values()].map(row => row.original_plugin.toLowerCase()));
+for (const tab of passive) {
+  if (tab.chatbackend_plugin_id && !FAKE_PROVIDERS.includes(tab.agent_type)) originalPluginIds.add(tab.chatbackend_plugin_id.toLowerCase());
+}
+if (originalPluginIds.size) {
+  const {plugins} = await dc('plugin', 'list', '--json');
+  if (plugins.some(row => originalPluginIds.has(row.id.toLowerCase()))
+    || providers.some(row => originalPluginIds.has(row.id.toLowerCase()))) {
+    throw new Error('An original plugin chat provider is available in replay DEV');
+  }
+}
 const acpActive = active.filter(tab => tab.agent_type === 'acp');
 const acpProfile = acpActive.length ? JSON.parse(readFileSync(join(root, 'acp-profile.json'), 'utf8')) : null;
 if (acpProfile && (acpProfile.name !== ACP_FIXTURE_PROFILE || !acpProfile.args?.length
@@ -51,7 +68,7 @@ if (acpProfile && (acpProfile.name !== ACP_FIXTURE_PROFILE || !acpProfile.args?.
   throw new Error('Fake ACP backing is not the prepared fixture profile');
 }
 // ACP launches through its stage-registered absolute command, never the provider's PATH binary.
-for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(document, tab) && tab.agent_type
+for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(document, tab) && FAKE_PROVIDERS.includes(tab.agent_type)
   && tab.agent_type !== 'acp').map(tab => tab.agent_type))) {
   const provider = providers.find(row => row.id === providerId);
   const executable = process.platform === 'win32' ? `${providerId}.cmd` : providerId;
@@ -60,18 +77,36 @@ for (const providerId of new Set(expected.filter(tab => !capturedFailedLaunch(do
   if (refusal) throw new Error(refusal);
 }
 if (mode === 'stage') {
+  if (pluginBundle) {
+    requirePluginChatBundle(pluginDirectory, pluginBundle);
+    if (await installedPluginChat(dc, pluginBundle)) throw new Error('Offline chat fixture requires a fresh DEV instance');
+  }
   await dc('config', 'set', 'general_agent.enabled', 'false', '--json');
-  const {registered, imported} = await stageAcpProfile(acpProfile,
-    providers.find(row => row.id === 'acp')?.agent_runtime?.launchProfiles, dc, async () => {
-      const imported = await dc('sessions', 'backups', 'import', '--file', file, '--json');
-      if (imported.imported_tabs !== expected.length || imported.restart_required !== true) {
-        throw new Error('Import lost tabs or omitted the required restart acknowledgement');
+  let installed = false;
+  const {registered, imported} = await (async () => {
+    try {
+      if (pluginBundle) {
+        await dc('plugin', 'install', '--from-dir', pluginDirectory, '--json');
+        installed = true;
+        if (!await installedPluginChat(dc, pluginBundle)) throw new Error('Offline chat fixture installation missing');
       }
-      if (!imported.boot_id) throw new Error('Import omitted the daemon boot identity');
-      return imported;
-    });
+      return await stageAcpProfile(acpProfile,
+        providers.find(row => row.id === 'acp')?.agent_runtime?.launchProfiles, dc, async () => {
+          const imported = await dc('sessions', 'backups', 'import', '--file', file, '--json');
+          if (imported.imported_tabs !== expected.length || imported.restart_required !== true) {
+            throw new Error('Import lost tabs or omitted the required restart acknowledgement');
+          }
+          if (!imported.boot_id) throw new Error('Import omitted the daemon boot identity');
+          return imported;
+        });
+    } catch (error) {
+      if (installed) await dc('plugin', 'remove', pluginBundle.id, '--force', '--json').catch(() => {});
+      throw error;
+    }
+  })();
   writeFileSync(join(root, 'stage-result.json'), JSON.stringify({...imported,
     fixture_sha256: fixtureDigest, build_sha: currentHealth.build_sha,
+    ...(pluginBundle ? {offline_chat_fixture: pluginBundle.id} : {}),
     ...(acpProfile ? {acp_profile: acpProfile, acp_profile_registered: registered} : {})}, null, 2));
   console.log(JSON.stringify(imported));
   process.exit(0);
@@ -79,11 +114,38 @@ if (mode === 'stage') {
 if (mode !== 'verify') throw new Error('Unknown replay mode');
 const staged = JSON.parse(readFileSync(join(root, 'stage-result.json'), 'utf8'));
 requireRestart(staged, currentHealth.boot_id, fixtureDigest);
+if (pluginBundle && (staged.offline_chat_fixture !== pluginBundle.id || !await installedPluginChat(dc, pluginBundle))) {
+  throw new Error('Offline chat fixture was not staged or changed after restart');
+}
 if (acpProfile && (!staged.acp_profile_registered || !isDeepStrictEqual(staged.acp_profile, acpProfile)
   || acpProfileRegistration(providers.find(row => row.id === 'acp')?.agent_runtime?.launchProfiles, acpProfile) !== 'reuse')) {
   throw new Error('Fake ACP profile was not registered when the fixture was staged');
 }
+const beforeActivation = new Map(await Promise.all([...pluginMap].map(async ([id]) => [id, await daemon.inspect(id)])));
+function fixtureVerdict(tab, actual, binding) {
+  if (!binding) return verdict(tab, actual);
+  const identity = identityVerdict({...tab, agent_session_id: binding.activated_session}, actual);
+  if (identity) return identity;
+  const ready = actual.backing?.kind === 'chat_backend' && actual.backing.plugin_id === binding.fixture_plugin
+    && actual.backing.session_id === binding.activated_session && !actual.pty_id && actual.frozen === false
+    && actual.boot_stage === 'agent_ready' && actual.session_binding_nonce
+    && actual.session_binding_nonce === actual.reported_session_binding_nonce;
+  return {tab_id: tab.tab_id, ready: Boolean(ready), reason: ready
+    ? 'offline fixture activated the exact tab with authoritative binding'
+    : 'offline fixture activation is not yet attested'};
+}
+
 const results = await Promise.all(active.map(async tab => {
+  const binding = pluginMap.get(tab.tab_id);
+  const before = beforeActivation.get(tab.tab_id);
+  if (binding) {
+    const stagedBinding = before?.backing?.kind === 'chat_backend' && before.backing.plugin_id === binding.fixture_plugin
+      && before.backing.session_id === binding.staged_session && !before.pty_id && !before.reported_session_binding_nonce
+      && before.agent_session_id === binding.staged_session;
+    if (!stagedBinding && !fixtureVerdict(tab, before, binding).ready) {
+      return {tab_id: tab.tab_id, ready: false, reason: 'offline chat has neither its staged binding nor its first activation'};
+    }
+  }
   const events = new Events(dev, AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))));
   try {
     await events.open();
@@ -91,7 +153,7 @@ const results = await Promise.all(active.map(async tab => {
     await observe({events, filter: touchesTab(tab.tab_id), label: `tab=${tab.tab_id}: restored runtime readiness`,
       read: () => daemon.inspect(tab.tab_id),
       judge: actual => {
-        const result = verdict(tab, actual);
+        const result = fixtureVerdict(tab, actual, binding);
         if (result.ready) return {done: actual};
         if (result.terminal || actual?.agent_runtime_state?.state === 'degraded' || actual?.boot_stage === 'spawn_failed') {
           return {fail: result.reason};
@@ -103,7 +165,11 @@ const results = await Promise.all(active.map(async tab => {
       const chat = await daemon.chat(tab.tab_id);
       const messages = chat.messages ?? [];
       const history = document.histories.find(history => history.tab_id === tab.tab_id);
-      if (tab.agent_type === 'acp') {
+      if (binding) {
+        if (!pluginChatHistoryMatches(binding, history.shape, chat)) {
+          return {tab_id: tab.tab_id, ready: false, reason: 'offline chat returned a different ordered own-session history'};
+        }
+      } else if (tab.agent_type === 'acp') {
         const missing = acpHistoryVerdict(tab, history, messages);
         if (missing) return missing;
       } else {
@@ -117,7 +183,7 @@ const results = await Promise.all(active.map(async tab => {
       }
     }
     const record = await daemon.inspect(tab.tab_id);
-    const result = verdict(tab, record);
+    const result = fixtureVerdict(tab, record, binding);
     const live = document.live_tab_metadata.find(row => row.tab_id === tab.tab_id);
     if (live && (live.hidden !== record?.hidden || live.show_in_tabbar !== record?.show_in_tabbar)) {
       return {tab_id: tab.tab_id, ready: false, reason: 'hidden/tabbar visibility changed after restore'};
@@ -125,7 +191,10 @@ const results = await Promise.all(active.map(async tab => {
     if (tab.agent_type === 'acp') {
       return {...result, acp_host_only: acpHostOnly(document.histories.find(row => row.tab_id === tab.tab_id).shape)};
     }
-    return result;
+    return binding ? {...result, offline_chat_binding: binding,
+      activation_observed: before.backing.session_id === binding.activated_session ? 'startup' : 'verify',
+      history_items: document.histories
+      .find(row => row.tab_id === tab.tab_id).shape.length} : result;
   } catch (error) {
     return {tab_id: tab.tab_id, ready: false, reason: failureReason(error)};
   } finally {

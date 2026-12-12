@@ -1,6 +1,7 @@
 import {requireUtility, utilityVerdict} from './utility.mjs';
 import {requireTextMasks} from './masked.mjs';
 import {requirePlanTeams, requirePlanText} from './plans.mjs';
+import {HOST_CHAT_SOURCE, pluginChatMap} from './plugin-chat-fixture.mjs';
 
 export function leaves(document) {
   const result = [];
@@ -78,6 +79,10 @@ export function validateCapture(document) {
   if (!tabs.length) throw new Error('Empty desk cannot prove restore');
   const measurements = new Map(document.measurements.map(row => [row.tab_id, row]));
   const histories = new Map(document.histories.map(row => [row.tab_id, row]));
+  if (measurements.size !== tabs.length || measurements.size !== document.measurements.length
+    || histories.size !== tabs.length || histories.size !== document.histories.length) {
+    throw new Error('Desk leaves and capture evidence must have a one-to-one binding');
+  }
   for (const tab of tabs) {
     const measure = measurements.get(tab.tab_id);
     const history = histories.get(tab.tab_id);
@@ -104,8 +109,11 @@ export function validateCapture(document) {
 
 export function capturedUnavailable(document, tab) {
   const history = document.histories.find(row => row.tab_id === tab.tab_id);
+  const transcript = history?.transcript;
   const runtime = tab.agent_identity?.agent_runtime_state;
-  return history?.transcript?.status === 'unavailable'
+  return transcript?.status === 'unavailable'
+    && history.shape?.length === 0
+    && (transcript.failure_code == null || transcript.failure_code === 'missing')
     && ['degraded', 'refused', 'unavailable'].includes(runtime?.state) ? runtime : null;
 }
 
@@ -130,6 +138,7 @@ export function capturedFailedLaunch(document, tab) {
 
 export function requireBackings(document) {
   const tabs = validateCapture(document);
+  const pluginMap = pluginChatMap(tabs, document);
   requireTextMasks(document);
   requirePlanTeams(document);
   requirePlanText(document);
@@ -149,13 +158,13 @@ export function requireBackings(document) {
     }
     if (tab.chatbackend_plugin_id || tab.chatbackend_session_id || tab.agent_type === 'acp'
       || transcript?.backing_kind === 'chat_backend' && transcript.status === 'captured') {
-      requireChatBacking(tab, history);
+      requireChatBacking(tab, history, pluginMap.get(tab.tab_id));
     }
     if (!tab.agent_type) requireUtility(tab, history);
     if (tab.agent_type && !(tab.claude_session_id ?? tab.agent_session_id)) {
       throw new Error(`tab=${tab.tab_id}: provider thread identity missing`);
     }
-    if (tab.agent_type && !FAKE_PROVIDERS.includes(tab.agent_type)) {
+    if (tab.agent_type && !FAKE_PROVIDERS.includes(tab.agent_type) && !tab.chatbackend_plugin_id) {
       throw new Error(`tab=${tab.tab_id}: fake provider backing missing for ${tab.agent_type}`);
     }
     if (tab.agent_type === 'claude' && transcript?.status !== 'unavailable') requireClaudeHistory(tab, history.shape);
@@ -173,11 +182,11 @@ export function requireBackings(document) {
   return tabs;
 }
 
-function requireChatBacking(tab, history) {
+function requireChatBacking(tab, history, binding) {
   const transcript = history?.transcript;
   const provider = tab.agent_type;
-  if (!CHAT_BACKENDS.includes(provider) || tab.chatbackend_plugin_id !== provider || tab.surface
-    || transcript?.backing_kind !== 'chat_backend' || transcript.provider !== provider
+  if (!provider || tab.chatbackend_plugin_id !== provider || tab.surface
+    || transcript?.backing_kind !== 'chat_backend' || transcript.provider !== (binding?.original_plugin ?? provider)
     || !['captured', 'unavailable'].includes(transcript.status)) {
     throw new Error(`tab=${tab.tab_id}: unsupported chat backend evidence`);
   }
@@ -189,6 +198,21 @@ function requireChatBacking(tab, history) {
   const maskedSession = /^[ -~]+$/.test(session) && !/["\\]/.test(session) ? 'x'.repeat(session.length) : null;
   if (typeof saved !== 'string' || (saved !== session && saved !== maskedSession)) {
     throw new Error(`tab=${tab.tab_id}: chat backend session identity differs`);
+  }
+  if (!CHAT_BACKENDS.includes(provider) && transcript.status === 'captured') {
+    const sourceSession = binding?.original_session ?? session;
+    if (tab.watcher || transcript.source !== HOST_CHAT_SOURCE || transcript.session_id !== sourceSession
+      || transcript.reason != null
+      || Object.keys(transcript).some(key => !['status', 'backing_kind', 'provider', 'reason', 'source', 'session_id'].includes(key))) {
+      throw new Error(`tab=${tab.tab_id}: missing exact host chat backend transcript provenance`);
+    }
+    if (history.shape.length > 150 || shapePayloadBytes(history.shape) > 4 * 1024 * 1024
+      || history.shape.some(row => row.input_bytes === 0 || row.kind === 'history_gap')) {
+      throw new Error(`tab=${tab.tab_id}: plugin history cannot be replayed as a complete bounded log`);
+    }
+  }
+  if (CHAT_BACKENDS.includes(provider) && transcript.source === HOST_CHAT_SOURCE) {
+    throw new Error(`tab=${tab.tab_id}: built-in replay requires its native runtime history evidence`);
   }
   if (provider === 'acp') requireAcpHistory(tab, history.shape);
 }
