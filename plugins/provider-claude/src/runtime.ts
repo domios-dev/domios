@@ -432,9 +432,11 @@ export function runtimeResponse(
   }
 }
 
-export function runtimeStoredHistoryAvailable(): boolean {
-  return false;
-}
+export {
+  claudeStoredHistoryAvailable,
+  runtimeStoredHistory,
+  runtimeStoredRecords,
+} from "./runtimeStoredHistory";
 
 export {
   applyOnboardingDecision,

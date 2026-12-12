@@ -239,10 +239,10 @@ pub async fn hook_permission(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     let tab_id =
         crate::hook_routes::resolve_hook_tab_async(&state, &raw_tab_id, "permission").await?;
-    record_hook_post(&state, &tab_id, "permission", body.as_ref());
     if let Some(response) = hook_authority::telemetry_response(&state.svc, &tab_id, "permission") {
         return Ok(response);
     }
+    record_hook_post(&state, &tab_id, "permission", body.as_ref());
     hook_authority::recover_launch(
         &state.svc,
         &tab_id,

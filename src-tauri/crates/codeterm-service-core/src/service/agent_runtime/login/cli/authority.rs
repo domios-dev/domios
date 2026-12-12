@@ -2,6 +2,43 @@ use serde_json::{json, Value};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PendingCliLoginBinding {
+    pub provider_id: String,
+    pub account: String,
+    pub login_id: String,
+    pub nonce: String,
+    pub epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method_id: Option<String>,
+}
+
+pub(super) fn extract_login_binding(
+    provider: &str,
+    account: &str,
+    nonce: Option<&str>,
+    epoch: u64,
+    state: &Value,
+) -> Option<PendingCliLoginBinding> {
+    let login = state.get("login")?;
+    let login_id = login.get("loginId").and_then(Value::as_str)?.to_owned();
+    let nonce = nonce.filter(|s| !s.is_empty())?.to_owned();
+    let method_id = login
+        .get("methodId")
+        .or_else(|| login.get("method"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    Some(PendingCliLoginBinding {
+        provider_id: provider.to_owned(),
+        account: account.to_owned(),
+        login_id,
+        nonce,
+        epoch,
+        method_id,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PendingCliBrowserAction {
     pub url: String,
     pub provider_id: String,
@@ -226,4 +263,57 @@ pub(super) fn classify_auth_authority(
         "skipLogin": skip_login,
         "recoveryAction": recovery_action,
     })
+}
+
+pub(super) fn project_job_state(state: &Value, expires_at_ms: Option<u64>, now: u64) -> Value {
+    let mut snapshot = state.clone();
+    if state["login"]["status"] == "pending" && expires_at_ms.is_some_and(|expiry| expiry <= now) {
+        if let Some(login) = snapshot.get_mut("login").and_then(Value::as_object_mut) {
+            login.insert("status".into(), json!("failed"));
+            login.insert(
+                "error".into(),
+                json!("Sign-in expired. Cancel it and try again."),
+            );
+            for field in ["url", "userCode", "instructions", "codeInput"] {
+                login.remove(field);
+            }
+        }
+    }
+    snapshot
+}
+
+pub(super) async fn probe_auth_observation(
+    provider: std::sync::Arc<dyn codeterm_plugin::provider::AgentProvider>,
+) -> Result<CliAuthObservation, String> {
+    codeterm_plugin::js_runtime::spawn_blocking(move || {
+        let probe = provider
+            .auth_status_probe()
+            .ok_or("Provider has no authentication status probe")?;
+        let binary = provider
+            .cli_binary()
+            .ok_or("Provider has no authentication binary")?;
+        let install_dirs =
+            provider.cli_install_dirs(crate::agent::provider::current_platform_tag());
+        let record =
+            crate::service::provider_signals_probe::capture_in(binary, &install_dirs, &probe)
+                .ok_or("Authentication status could not be verified")?;
+        let status = provider
+            .parse_auth_status(&record)
+            .ok_or("Provider returned an invalid authentication status")?;
+        let account_label = provider
+            .account_identity(Some(&record))
+            .ok()
+            .flatten()
+            .map(|id| id.label);
+        Ok(CliAuthObservation {
+            logged_in: status.logged_in,
+            account_label,
+            auth_method: status.auth_method,
+            subscription_type: status.subscription_type,
+            config_directory: status.config_directory,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(str::to_string)
 }

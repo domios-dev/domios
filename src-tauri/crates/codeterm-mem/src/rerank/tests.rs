@@ -1,3 +1,8 @@
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
 use super::*;
 use crate::store::MemItem;
 
@@ -26,13 +31,16 @@ fn hit(id: &str) -> SearchHit {
     }
 }
 
+fn ids(hits: &[SearchHit]) -> Vec<&str> {
+    hits.iter().map(|h| h.item.id.as_str()).collect()
+}
+
 #[test]
 fn noop_preserves_order_truncated() {
     let r = NoopReranker;
     let hits = vec![hit("a"), hit("b"), hit("c")];
     let out = r.rerank("q", hits, 2);
-    assert_eq!(out.len(), 2);
-    assert_eq!(out[0].item.id, "a");
+    assert_eq!(ids(&out), vec!["a", "b"]);
 }
 
 #[test]
@@ -54,7 +62,7 @@ fn build_haiku_without_key_falls_back() {
     let r = build(&cfg);
     let hits = vec![hit("a"), hit("b")];
     let out = r.rerank("q", hits, 5);
-    assert_eq!(out.len(), 2);
+    assert_eq!(ids(&out), vec!["a", "b"]);
 }
 
 #[test]
@@ -68,9 +76,7 @@ fn which_on_path_finds_known_binary() {
 }
 
 #[test]
-fn build_claude_cli_falls_back_when_missing() {
-    let mut env = codeterm_util::test_env::EnvGuard::lock();
-    env.set("PATH", "");
+fn build_claude_without_sdk_target_falls_back_without_spawning_raw_cli() {
     let cfg = RerankConfig {
         enabled: true,
         provider: "claude-cli".into(),
@@ -78,8 +84,8 @@ fn build_claude_cli_falls_back_when_missing() {
         model: None,
     };
     let r = build(&cfg);
-    let hits = vec![hit("a")];
-    assert_eq!(r.rerank("q", hits, 5).len(), 1);
+    let hits = vec![hit("a"), hit("b")];
+    assert_eq!(ids(&r.rerank("q", hits, 2)), vec!["a", "b"]);
 }
 
 #[test]
@@ -92,13 +98,7 @@ fn auto_without_a_configured_key_preserves_input_order() {
     };
     let hits = vec![hit("a"), hit("b")];
     let result = build(&cfg).rerank("q", hits, 1);
-    assert_eq!(
-        result
-            .iter()
-            .map(|hit| hit.item.id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["a"]
-    );
+    assert_eq!(ids(&result), vec!["a"]);
 }
 
 #[test]
@@ -136,4 +136,108 @@ fn parse_id_array_works_on_pure_json() {
 fn parse_id_array_extracts_from_prose() {
     let r = parse_id_array("Sure, here are the ranked ids: [\"x\", \"y\"] in best order.").unwrap();
     assert_eq!(r, vec!["x", "y"]);
+}
+
+#[test]
+fn apply_order_deduplicates_ignores_foreign_and_preserves_local_order_for_omitted() {
+    let hits = vec![hit("h1"), hit("h2"), hit("h3"), hit("h4")];
+    let out = apply_order(
+        hits,
+        vec![
+            "foreign".into(),
+            "h3".into(),
+            "h3".into(),
+            "h1".into(),
+            "other".into(),
+        ],
+        4,
+    );
+    assert_eq!(ids(&out), vec!["h3", "h1", "h2", "h4"]);
+}
+
+#[test]
+fn claude_sdk_reranker_enforces_zero_top_k_candidate_cap_and_single_invocation() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let calls_ref = calls.clone();
+    let reranker = ClaudeSdkReranker::with_runner("haiku", move |prompt, model| {
+        calls_ref.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(model, "haiku");
+        assert!(prompt.contains("id=id-00"));
+        assert!(!prompt.contains("id=id-20"));
+        Ok(r#"["id-05","id-05","foreign-99","id-01"]"#.into())
+    });
+
+    let zero = reranker.rerank("q", vec![hit("a"), hit("b")], 0);
+    assert!(zero.is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    let candidates: Vec<SearchHit> = (0..25).map(|i| hit(&format!("id-{i:02}"))).collect();
+    let ranked = reranker.rerank("q", candidates, 5);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(ids(&ranked), vec!["id-05", "id-01", "id-00", "id-02", "id-03"]);
+}
+
+#[test]
+fn claude_sdk_reranker_malformed_timeout_and_auth_failures_fallback_once_without_retry() {
+    for outcome in [
+        Ok("not valid json".to_string()),
+        Ok("[1, 2, 3]".to_string()),
+        Err("claude sdk rerank timed out after 20000ms".to_string()),
+        Err("Account selected Subscription mode; refusing silent paid API billing".to_string()),
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = calls.clone();
+        let reranker = ClaudeSdkReranker::with_runner("haiku", move |_prompt, _model| {
+            calls_ref.fetch_add(1, Ordering::SeqCst);
+            outcome.clone()
+        });
+        let out = reranker.rerank("q", vec![hit("a"), hit("b"), hit("c")], 2);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "must never retry on failure");
+        assert_eq!(ids(&out), vec!["a", "b"]);
+    }
+}
+
+#[test]
+fn prepare_claude_sdk_command_strips_codeterm_env_and_isolates_cwd() {
+    let mut env = codeterm_util::test_env::EnvGuard::lock();
+    env.set("CODETERM_TAB_ID", "leaked-tab");
+    env.set("CODETERM_API_TOKEN", "leaked-token");
+    let target = ClaudeSdkRerankTarget {
+        node_binary: PathBuf::from("/usr/bin/node"),
+        rerank_script: PathBuf::from("/plugins/claude/sdk-host/rerank.mjs"),
+        claude_executable: PathBuf::from("/usr/bin/claude"),
+        sdk_package: "@anthropic-ai/claude-agent-sdk".into(),
+        sdk_version: "0.3.321".into(),
+        config_dir: Some(PathBuf::from("/isolated/claude")),
+        account_id: Some("work".into()),
+        installation_id: Some("inst-1".into()),
+        billing_method: Some("api".into()),
+        subscriber_approval: None,
+        timeout_ms: 15_000,
+    };
+    let cmd = prepare_claude_sdk_command(&target);
+    let env_map: HashMap<String, Option<String>> = cmd
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|val| val.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert_eq!(env_map.get("CODETERM_TAB_ID"), Some(&None));
+    assert_eq!(env_map.get("CODETERM_API_TOKEN"), Some(&None));
+    assert_eq!(
+        env_map.get("ENABLE_CLAUDEAI_MCP_SERVERS"),
+        Some(&Some("false".into()))
+    );
+    assert_eq!(
+        env_map.get("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL"),
+        Some(&Some("unverified".into()))
+    );
+    assert_eq!(
+        env_map.get("DOMIOS_RUNTIME_BILLING_METHOD"),
+        Some(&Some("api".into()))
+    );
+    assert_eq!(cmd.get_current_dir(), Some(std::env::temp_dir().as_path()));
 }

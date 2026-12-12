@@ -1015,6 +1015,9 @@ pub async fn ensure_locked(
     codeterm_plugin::js_runtime::spawn_blocking(move || {
         super::session_store::finalize_bound_tab(&owner, &target, &nonce, pending_store);
         owner.finalize_runtime_worker_session(&target, &thread, &nonce)?;
+        crate::service::hook_session_binding::propagate_runtime_session(
+            &owner, &target, &thread, &nonce,
+        );
         crate::service::general_agent::persist_switched_tab_session(&owner.mux, &target, &thread);
         Ok::<(), String>(())
     })

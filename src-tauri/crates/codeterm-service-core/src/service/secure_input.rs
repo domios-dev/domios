@@ -370,6 +370,8 @@ pub struct SecureInputRequestView {
     pub browser_action: Option<SecureInputBrowserAction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requester_tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requester_peer_id: Option<String>,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
 }
@@ -389,6 +391,7 @@ pub struct SecureInputCreateParams {
     pub kind: SecureInputKind,
     pub reason: String,
     pub requester_tab_id: Option<String>,
+    pub requester_peer_id: Option<String>,
     pub ttl_secs: Option<u64>,
     pub plugin_input: Option<SecureInputPluginMeta>,
     pub browser_action: Option<SecureInputBrowserAction>,
@@ -613,6 +616,7 @@ impl SecureInputRegistry {
             plugin_input: params.plugin_input,
             browser_action: params.browser_action,
             requester_tab_id: params.requester_tab_id.clone(),
+            requester_peer_id: params.requester_peer_id.clone(),
             created_at_ms: now,
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),
         };
@@ -630,12 +634,27 @@ impl SecureInputRegistry {
                     .into(),
             ));
         }
-        if let Some(tab_id) = params.requester_tab_id.as_deref() {
+        if let Some(peer_id) = params.requester_peer_id.as_deref() {
+            let peer_active = inner
+                .requests
+                .values()
+                .filter(|entry| {
+                    (entry.in_flight || entry.view.status.is_active())
+                        && entry.view.requester_peer_id.as_deref() == Some(peer_id)
+                })
+                .count();
+            if peer_active >= MAX_PENDING_PER_TAB {
+                return Err(SecureInputError::Conflict(
+                    "Too many active secure input requests for this peer".into(),
+                ));
+            }
+        } else if let Some(tab_id) = params.requester_tab_id.as_deref() {
             let tab_active = inner
                 .requests
                 .values()
                 .filter(|entry| {
                     (entry.in_flight || entry.view.status.is_active())
+                        && entry.view.requester_peer_id.is_none()
                         && entry.view.requester_tab_id.as_deref() == Some(tab_id)
                 })
                 .count();
@@ -755,14 +774,43 @@ impl SecureInputRegistry {
         detail: Option<&str>,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
+        self.cancel_if(request_id, detail, now, |view| {
+            is_owner
+                || (view.requester_peer_id.is_none()
+                    && view.requester_tab_id.as_deref() == requester_tab)
+        })
+    }
+
+    pub fn cancel_for_peer(
+        &self,
+        request_id: &str,
+        requester_peer_id: &str,
+        requester_tab: Option<&str>,
+        detail: Option<&str>,
+        now: u64,
+    ) -> Result<SecureInputRequestView, SecureInputError> {
+        self.cancel_if(request_id, detail, now, |view| {
+            view.requester_peer_id.as_deref() == Some(requester_peer_id)
+                && (requester_tab.is_none() || view.requester_tab_id.as_deref() == requester_tab)
+        })
+    }
+
+    fn cancel_if(
+        &self,
+        request_id: &str,
+        detail: Option<&str>,
+        now: u64,
+        authorized: impl FnOnce(&SecureInputRequestView) -> bool,
+    ) -> Result<SecureInputRequestView, SecureInputError> {
         let mut inner = self.inner.lock();
         expire_stale_locked(&mut inner, now);
         let entry = inner.requests.get_mut(request_id).ok_or_else(|| {
             SecureInputError::NotFound(format!("Secure input request '{request_id}' not found"))
         })?;
-        if !is_owner && entry.view.requester_tab_id.as_deref() != requester_tab {
+        if !authorized(&entry.view) {
             return Err(SecureInputError::Forbidden(
-                "Only the owner or the requesting tab may cancel this secure input request".into(),
+                "Only the owner or the requesting caller may cancel this secure input request"
+                    .into(),
             ));
         }
         if entry.in_flight || entry.view.status == SecureInputStatus::Submitting {

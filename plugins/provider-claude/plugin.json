@@ -455,7 +455,7 @@
       "envelope": "jsonrpc2",
       "localImagePaths": true,
       "hostApprovals": true,
-      "storedHistory": false,
+      "storedHistory": true,
       "usage": true,
       "command": {
         "binary": "node",
@@ -559,6 +559,10 @@
     "subagentVisibility": true,
     "recordSources": {
       "sessionTranscript": {
+        "format": "jsonl",
+        "filter": {}
+      },
+      "storedHistory": {
         "format": "jsonl",
         "filter": {}
       }

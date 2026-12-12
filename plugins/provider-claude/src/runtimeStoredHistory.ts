@@ -1,0 +1,325 @@
+import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@codeterm/plugin-sdk";
+import { isImageDisplayMetadata } from "./imageMetadata";
+
+const MAX_TOOL_RESULT_CHARS = 32_768;
+
+function asObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function toJson(value: unknown): JsonValue {
+  return JSON.parse(JSON.stringify(value ?? {})) as JsonValue;
+}
+
+function summarizeTool(toolName: string, input: unknown): { toolKind: string; toolArgs?: string } {
+  const lower = toolName.toLowerCase();
+  let toolKind = "other";
+  if (["read", "glob", "grep", "ls", "webfetch", "websearch", "notebookread"].includes(lower)) {
+    toolKind = "read";
+  } else if (["edit", "write", "multiedit", "notebookedit"].includes(lower)) {
+    toolKind = "edit";
+  } else if (["bash", "bashoutput", "killshell"].includes(lower)) {
+    toolKind = "execute";
+  } else if (["agent", "task"].includes(lower)) {
+    toolKind = "agent";
+  }
+  const obj = asObject(input);
+  const rawArg =
+    asText(obj.command)
+    ?? asText(obj.file_path)
+    ?? asText(obj.path)
+    ?? asText(obj.pattern)
+    ?? asText(obj.url)
+    ?? asText(obj.description);
+  const toolArgs = rawArg ? rawArg.replace(/\s+/g, " ").slice(0, 140) : undefined;
+  return { toolKind, ...(toolArgs ? { toolArgs } : {}) };
+}
+
+function extractToolResultText(content: unknown): string {
+  let raw = "";
+  if (typeof content === "string") {
+    raw = content;
+  } else if (Array.isArray(content)) {
+    raw = content
+      .map((entry) => {
+        if (typeof entry === "string") return entry;
+        const obj = asObject(entry);
+        if (typeof obj.text === "string") return obj.text;
+        return JSON.stringify(entry);
+      })
+      .join("\n");
+  } else if (content && typeof content === "object") {
+    raw = JSON.stringify(content);
+  }
+  return raw.length > MAX_TOOL_RESULT_CHARS
+    ? `${raw.slice(0, MAX_TOOL_RESULT_CHARS)}\n[truncated]`
+    : raw;
+}
+
+export function claudeStoredHistoryAvailable(sessionId: string, head: string | null): boolean {
+  if (!sessionId || !head) return false;
+  let matched = false;
+  for (const line of head.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    const obj = asObject(parsed);
+    const sid = asText(obj.sessionId) ?? asText(obj.session_id);
+    if (sid && sid !== sessionId) return false;
+    if (sid === sessionId) matched = true;
+  }
+  return matched;
+}
+
+export function runtimeStoredHistory(sessionId: string, records: string): ChatMsg[] {
+  const parsed: unknown[] = [];
+  for (const line of String(records || "").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      parsed.push(JSON.parse(trimmed));
+    } catch {
+      // Ignore malformed/partial lines at chunk boundaries.
+    }
+  }
+  return projectClaudeRecords(sessionId, parsed);
+}
+
+export function runtimeStoredRecords(
+  sessionId: string,
+  records: readonly ParsedSessionRecord[],
+): ChatMsg[] {
+  const normalized: unknown[] = [];
+  for (const record of records) {
+    if (record.oversized) {
+      normalized.push({
+        type: "oversized_record",
+        uuid: `oversized-${record.row}`,
+      });
+    } else {
+      normalized.push(record.value);
+    }
+  }
+  return projectClaudeRecords(sessionId, normalized);
+}
+
+function projectClaudeRecords(sessionId: string, records: readonly unknown[]): ChatMsg[] {
+  const rows: ChatMsg[] = [];
+  const toolRowsById = new Map<string, ChatMsg>();
+  let seq = 0;
+  let childOrdinal = 0;
+
+  for (let i = 0; i < records.length; i++) {
+    const raw = asObject(records[i]);
+    const recordSid = asText(raw.sessionId) ?? asText(raw.session_id);
+    if (recordSid && recordSid !== sessionId) {
+      throw new Error("Stored Claude session identity differs");
+    }
+    if (raw.isSidechain === true || raw.isMeta === true) continue;
+
+    const baseId = asText(raw.uuid) ?? `hist-${i}`;
+    const timestamp = asText(raw.timestamp);
+
+    if (raw.type === "oversized_record") {
+      rows.push({
+        id: baseId,
+        seq: ++seq,
+        type: "system",
+        content: "[content truncated: history item exceeds display budget]",
+      });
+      continue;
+    }
+
+    if (raw.type === "system") {
+      if (raw.subtype === "compact_boundary") {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "system",
+          systemSubtype: "compact_boundary",
+          content: "Context compacted",
+          ...(timestamp ? { timestamp } : {}),
+        });
+      } else if (raw.subtype === "api_error" && typeof raw.error === "string") {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "system",
+          systemSubtype: "api_error",
+          content: raw.error,
+          ...(timestamp ? { timestamp } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (raw.type === "user") {
+      const msg = raw.message && typeof raw.message === "object" ? asObject(raw.message) : raw;
+      if (raw.isCompactSummary === true) {
+        const text = typeof msg.content === "string" ? msg.content : "";
+        if (text.trim()) {
+          rows.push({
+            id: baseId,
+            seq: ++seq,
+            type: "system",
+            systemSubtype: "compact_summary",
+            content: text,
+            collapsed: true,
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
+        continue;
+      }
+      if (typeof msg.content === "string") {
+        if (!msg.content || isImageDisplayMetadata(msg.content)) continue;
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "user",
+          content: msg.content,
+          ...(timestamp ? { timestamp } : {}),
+        });
+        continue;
+      }
+      if (!Array.isArray(msg.content)) continue;
+      const textParts: string[] = [];
+      const attachments: ChatAttachment[] = [];
+      let imageIndex = 0;
+      for (const entry of msg.content) {
+        const block = asObject(entry);
+        if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+          const target = toolRowsById.get(block.tool_use_id);
+          if (target) {
+            target.toolResult = extractToolResultText(block.content);
+            target.toolError = block.is_error === true;
+            target.toolStatus = block.is_error === true ? "error" : "completed";
+            target.toolPairing = "paired";
+          }
+          continue;
+        }
+        if (block.type === "text" && typeof block.text === "string") {
+          if (!isImageDisplayMetadata(block.text)) textParts.push(block.text);
+        } else if (block.type === "image") {
+          imageIndex++;
+          const source = asObject(block.source);
+          attachments.push({
+            id: `${baseId}:img:${imageIndex}`,
+            mimeType: typeof source.media_type === "string" ? source.media_type : "image/png",
+          });
+        } else if (block.type === "document") {
+          imageIndex++;
+          const source = asObject(block.source);
+          attachments.push({
+            id: `${baseId}:doc:${imageIndex}`,
+            mimeType: typeof source.media_type === "string" ? source.media_type : "application/pdf",
+          });
+        }
+      }
+      const content = textParts.join("\n").trim();
+      if (content || attachments.length > 0) {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "user",
+          content,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(timestamp ? { timestamp } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (raw.type === "assistant") {
+      const msg = raw.message && typeof raw.message === "object" ? asObject(raw.message) : raw;
+      if (typeof msg.content === "string") {
+        if (!msg.content) continue;
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "assistant",
+          content: msg.content,
+          ...(timestamp ? { timestamp } : {}),
+        });
+        continue;
+      }
+      if (!Array.isArray(msg.content)) continue;
+      for (let b = 0; b < msg.content.length; b++) {
+        const block = asObject(msg.content[b]);
+        if (block.type === "thinking") {
+          const thought = typeof block.thinking === "string"
+            ? block.thinking
+            : (typeof block.text === "string" ? block.text : "");
+          if (!thought) continue;
+          rows.push({
+            id: `${baseId}:thinking:${b}`,
+            seq: ++seq,
+            type: "thinking",
+            content: thought,
+            collapsed: true,
+            ...(timestamp ? { timestamp } : {}),
+          });
+        } else if (block.type === "text" && typeof block.text === "string" && block.text) {
+          rows.push({
+            id: b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
+            seq: ++seq,
+            type: "assistant",
+            content: block.text,
+            ...(timestamp ? { timestamp } : {}),
+          });
+        } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+          const { toolKind, toolArgs } = summarizeTool(block.name, block.input);
+          const inputObj = asObject(block.input);
+          const row: ChatMsg = toolKind === "agent"
+            ? {
+                id: block.id,
+                seq: ++seq,
+                type: "tool_call",
+                content: "",
+                toolId: block.id,
+                toolKind: "agent",
+                toolName: "agent_activity",
+                toolStatus: "completed",
+                ...(toolArgs ? { toolArgs } : {}),
+                // Historical child rows never carry live binding markers so replay cannot invent active work.
+                toolInput: toJson({
+                  agent_ordinal: ++childOrdinal,
+                  agent_state: "completed",
+                  ...(typeof inputObj.description === "string" ? { agent_description: inputObj.description } : {}),
+                  ...(typeof inputObj.model === "string" ? { agent_model: inputObj.model } : {}),
+                }),
+                collapsed: true,
+                ...(timestamp ? { timestamp } : {}),
+              }
+            : {
+                id: block.id,
+                seq: ++seq,
+                type: "tool_call",
+                content: "",
+                toolId: block.id,
+                toolKind,
+                toolName: block.name,
+                toolStatus: "completed",
+                ...(toolArgs ? { toolArgs } : {}),
+                toolInput: toJson(inputObj),
+                collapsed: true,
+                ...(timestamp ? { timestamp } : {}),
+              };
+          toolRowsById.set(block.id, row);
+          rows.push(row);
+        }
+      }
+    }
+  }
+  return rows;
+}

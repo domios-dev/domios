@@ -26,6 +26,7 @@ mod read_home;
 mod schemas;
 mod sessions;
 mod signals;
+mod stored_history;
 mod subagents;
 mod usage;
 
@@ -71,6 +72,18 @@ impl AgentProvider for ClaudeProvider {
             .ok()?
             .capabilities
             .agent_runtime
+    }
+
+    fn runtime_stored_history_available(&self, cwd: &str, session_id: &str) -> bool {
+        stored_history::runtime_stored_history_available(cwd, session_id)
+    }
+
+    fn runtime_stored_history(
+        &self,
+        session_id: &str,
+        records: &str,
+    ) -> Result<Vec<codeterm_types::agent::chat_types::ChatMsg>, String> {
+        stored_history::runtime_stored_history(session_id, records)
     }
 
     fn account_capability(&self) -> Option<crate::provider_account::storage::AccountCapability> {

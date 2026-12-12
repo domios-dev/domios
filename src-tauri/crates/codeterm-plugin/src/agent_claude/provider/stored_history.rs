@@ -1,0 +1,434 @@
+use std::collections::HashMap;
+use std::io::Read;
+
+use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
+use serde_json::{json, Value};
+
+const HEAD_BYTES: u64 = 262_144;
+const MAX_TOOL_RESULT_CHARS: usize = 32_768;
+
+fn is_image_display_metadata(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.starts_with("[Image: original ")
+        && trimmed.contains(", displayed at ")
+        && trimmed.ends_with(']')
+}
+
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn summarize_tool(name: &str, input: &Value) -> (String, Option<String>) {
+    let lower = name.to_ascii_lowercase();
+    let kind = match lower.as_str() {
+        "read" | "glob" | "grep" | "ls" | "webfetch" | "websearch" | "notebookread" => "read",
+        "edit" | "write" | "multiedit" | "notebookedit" => "edit",
+        "bash" | "bashoutput" | "killshell" => "execute",
+        "agent" | "task" => "agent",
+        _ => "other",
+    };
+    let raw_arg = non_empty_str(input.get("command"))
+        .or_else(|| non_empty_str(input.get("file_path")))
+        .or_else(|| non_empty_str(input.get("path")))
+        .or_else(|| non_empty_str(input.get("pattern")))
+        .or_else(|| non_empty_str(input.get("url")))
+        .or_else(|| non_empty_str(input.get("description")));
+    let args = raw_arg.map(|s| {
+        let collapsed: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        collapsed.chars().take(140).collect()
+    });
+    (kind.to_owned(), args)
+}
+
+fn extract_tool_result_text(content: Option<&Value>) -> String {
+    let raw = match content {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|entry| match entry {
+                Value::String(s) => s.clone(),
+                Value::Object(obj) => obj
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| entry.to_string()),
+                _ => entry.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(Value::Object(_)) => content.map(Value::to_string).unwrap_or_default(),
+        _ => String::new(),
+    };
+    if raw.chars().count() > MAX_TOOL_RESULT_CHARS {
+        let truncated: String = raw.chars().take(MAX_TOOL_RESULT_CHARS).collect();
+        format!("{truncated}\n[truncated]")
+    } else {
+        raw
+    }
+}
+
+pub(super) fn stored_history_available_from_head(session_id: &str, head: &str) -> bool {
+    if session_id.trim().is_empty() || head.trim().is_empty() {
+        return false;
+    }
+    let mut matched = false;
+    for line in head.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let sid = non_empty_str(value.get("sessionId"))
+            .or_else(|| non_empty_str(value.get("session_id")));
+        if let Some(found) = sid {
+            if found != session_id {
+                return false;
+            }
+            matched = true;
+        }
+    }
+    matched
+}
+
+pub(super) fn runtime_stored_history_available(cwd: &str, session_id: &str) -> bool {
+    let Some(path) = super::sessions::session_file_path(cwd, session_id) else {
+        return false;
+    };
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = Vec::new();
+    if file.take(HEAD_BYTES).read_to_end(&mut buf).is_err() {
+        return false;
+    }
+    let head = String::from_utf8_lossy(&buf);
+    stored_history_available_from_head(session_id, &head)
+}
+
+pub(super) fn runtime_stored_history(
+    session_id: &str,
+    records: &str,
+) -> Result<Vec<ChatMsg>, String> {
+    let mut rows: Vec<ChatMsg> = Vec::new();
+    let mut tool_index_by_id: HashMap<String, usize> = HashMap::new();
+    let mut seq: i64 = 0;
+    let mut child_ordinal: u64 = 0;
+
+    for (idx, line) in records.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(raw) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let Some(obj) = raw.as_object() else {
+            continue;
+        };
+        let record_sid = non_empty_str(obj.get("sessionId"))
+            .or_else(|| non_empty_str(obj.get("session_id")));
+        if let Some(found) = record_sid {
+            if found != session_id {
+                return Err("Stored Claude session identity differs".into());
+            }
+        }
+        if obj.get("isSidechain").and_then(Value::as_bool) == Some(true)
+            || obj.get("isMeta").and_then(Value::as_bool) == Some(true)
+        {
+            continue;
+        }
+
+        let base_id = non_empty_str(obj.get("uuid"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("hist-{idx}"));
+        let timestamp = non_empty_str(obj.get("timestamp")).map(str::to_owned);
+        let kind = obj.get("type").and_then(Value::as_str).unwrap_or("");
+
+        if kind == "system" {
+            let subtype = obj.get("subtype").and_then(Value::as_str);
+            if subtype == Some("compact_boundary") {
+                seq += 1;
+                rows.push(ChatMsg {
+                    id: base_id,
+                    seq,
+                    kind: "system".into(),
+                    system_subtype: Some("compact_boundary".into()),
+                    content: "Context compacted".into(),
+                    timestamp,
+                    ..Default::default()
+                });
+            } else if subtype == Some("api_error") {
+                if let Some(error) = obj.get("error").and_then(Value::as_str) {
+                    seq += 1;
+                    rows.push(ChatMsg {
+                        id: base_id,
+                        seq,
+                        kind: "system".into(),
+                        system_subtype: Some("api_error".into()),
+                        content: error.to_owned(),
+                        timestamp,
+                        ..Default::default()
+                    });
+                }
+            }
+            continue;
+        }
+
+        if kind == "user" {
+            let msg = obj
+                .get("message")
+                .and_then(Value::as_object)
+                .unwrap_or(obj);
+            if obj.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
+                let text = msg.get("content").and_then(Value::as_str).unwrap_or("");
+                if !text.trim().is_empty() {
+                    seq += 1;
+                    rows.push(ChatMsg {
+                        id: base_id,
+                        seq,
+                        kind: "system".into(),
+                        system_subtype: Some("compact_summary".into()),
+                        content: text.to_owned(),
+                        collapsed: true,
+                        timestamp,
+                        ..Default::default()
+                    });
+                }
+                continue;
+            }
+            if let Some(content) = msg.get("content").and_then(Value::as_str) {
+                if content.is_empty() || is_image_display_metadata(content) {
+                    continue;
+                }
+                seq += 1;
+                rows.push(ChatMsg {
+                    id: base_id,
+                    seq,
+                    kind: "user".into(),
+                    content: content.to_owned(),
+                    timestamp,
+                    ..Default::default()
+                });
+                continue;
+            }
+            let Some(blocks) = msg.get("content").and_then(Value::as_array) else {
+                continue;
+            };
+            let mut text_parts = Vec::new();
+            let mut attachments = Vec::new();
+            let mut image_index = 0usize;
+            for block in blocks {
+                let Some(block_obj) = block.as_object() else {
+                    continue;
+                };
+                match block_obj.get("type").and_then(Value::as_str) {
+                    Some("tool_result") => {
+                        if let Some(tool_use_id) =
+                            block_obj.get("tool_use_id").and_then(Value::as_str)
+                        {
+                            if let Some(&row_idx) = tool_index_by_id.get(tool_use_id) {
+                                let is_err =
+                                    block_obj.get("is_error").and_then(Value::as_bool) == Some(true);
+                                let target = &mut rows[row_idx];
+                                target.tool_result =
+                                    Some(extract_tool_result_text(block_obj.get("content")));
+                                target.tool_error = Some(is_err);
+                                target.tool_status =
+                                    Some(if is_err { "error" } else { "completed" }.into());
+                                target.tool_pairing = Some("paired".into());
+                            }
+                        }
+                    }
+                    Some("text") => {
+                        if let Some(text) = block_obj.get("text").and_then(Value::as_str) {
+                            if !is_image_display_metadata(text) {
+                                text_parts.push(text);
+                            }
+                        }
+                    }
+                    Some("image") => {
+                        image_index += 1;
+                        let mime = block_obj
+                            .get("source")
+                            .and_then(|s| s.get("media_type"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("image/png");
+                        attachments.push(ChatAttachment {
+                            id: format!("{base_id}:img:{image_index}"),
+                            mime_type: mime.to_owned(),
+                            ..Default::default()
+                        });
+                    }
+                    Some("document") => {
+                        image_index += 1;
+                        let mime = block_obj
+                            .get("source")
+                            .and_then(|s| s.get("media_type"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("application/pdf");
+                        attachments.push(ChatAttachment {
+                            id: format!("{base_id}:doc:{image_index}"),
+                            mime_type: mime.to_owned(),
+                            ..Default::default()
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            let content = text_parts.join("\n").trim().to_owned();
+            if !content.is_empty() || !attachments.is_empty() {
+                seq += 1;
+                rows.push(ChatMsg {
+                    id: base_id,
+                    seq,
+                    kind: "user".into(),
+                    content,
+                    attachments: (!attachments.is_empty()).then_some(attachments),
+                    timestamp,
+                    ..Default::default()
+                });
+            }
+            continue;
+        }
+
+        if kind == "assistant" {
+            let msg = obj
+                .get("message")
+                .and_then(Value::as_object)
+                .unwrap_or(obj);
+            if let Some(content) = msg.get("content").and_then(Value::as_str) {
+                if !content.is_empty() {
+                    seq += 1;
+                    rows.push(ChatMsg {
+                        id: base_id,
+                        seq,
+                        kind: "assistant".into(),
+                        content: content.to_owned(),
+                        timestamp,
+                        ..Default::default()
+                    });
+                }
+                continue;
+            }
+            let Some(blocks) = msg.get("content").and_then(Value::as_array) else {
+                continue;
+            };
+            for (b, block) in blocks.iter().enumerate() {
+                let Some(block_obj) = block.as_object() else {
+                    continue;
+                };
+                match block_obj.get("type").and_then(Value::as_str) {
+                    Some("thinking") => {
+                        let thought = block_obj
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .or_else(|| block_obj.get("text").and_then(Value::as_str))
+                            .unwrap_or("");
+                        if !thought.is_empty() {
+                            seq += 1;
+                            rows.push(ChatMsg {
+                                id: format!("{base_id}:thinking:{b}"),
+                                seq,
+                                kind: "thinking".into(),
+                                content: thought.to_owned(),
+                                collapsed: true,
+                                timestamp: timestamp.clone(),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    Some("text") => {
+                        if let Some(text) = block_obj
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                        {
+                            seq += 1;
+                            let id = if b == 0 && blocks.len() == 1 {
+                                base_id.clone()
+                            } else {
+                                format!("{base_id}:text:{b}")
+                            };
+                            rows.push(ChatMsg {
+                                id,
+                                seq,
+                                kind: "assistant".into(),
+                                content: text.to_owned(),
+                                timestamp: timestamp.clone(),
+                                ..Default::default()
+                            });
+                        }
+                    }
+                    Some("tool_use") => {
+                        let (Some(tool_id), Some(tool_name)) = (
+                            block_obj.get("id").and_then(Value::as_str),
+                            block_obj.get("name").and_then(Value::as_str),
+                        ) else {
+                            continue;
+                        };
+                        let input = block_obj
+                            .get("input")
+                            .cloned()
+                            .unwrap_or_else(|| json!({}));
+                        let (tool_kind, tool_args) = summarize_tool(tool_name, &input);
+                        seq += 1;
+                        let row = if tool_kind == "agent" {
+                            child_ordinal += 1;
+                            let mut meta = serde_json::Map::new();
+                            meta.insert("agent_ordinal".into(), json!(child_ordinal));
+                            meta.insert("agent_state".into(), json!("completed"));
+                            if let Some(desc) = input.get("description").and_then(Value::as_str) {
+                                meta.insert("agent_description".into(), json!(desc));
+                            }
+                            if let Some(model) = input.get("model").and_then(Value::as_str) {
+                                meta.insert("agent_model".into(), json!(model));
+                            }
+                            ChatMsg {
+                                id: tool_id.to_owned(),
+                                seq,
+                                kind: "tool_call".into(),
+                                content: String::new(),
+                                tool_id: Some(tool_id.to_owned()),
+                                tool_kind: Some("agent".into()),
+                                tool_name: Some("agent_activity".into()),
+                                tool_status: Some("completed".into()),
+                                tool_args,
+                                tool_input: Some(Value::Object(meta)),
+                                collapsed: true,
+                                timestamp: timestamp.clone(),
+                                ..Default::default()
+                            }
+                        } else {
+                            ChatMsg {
+                                id: tool_id.to_owned(),
+                                seq,
+                                kind: "tool_call".into(),
+                                content: String::new(),
+                                tool_id: Some(tool_id.to_owned()),
+                                tool_kind: Some(tool_kind),
+                                tool_name: Some(tool_name.to_owned()),
+                                tool_status: Some("completed".into()),
+                                tool_args,
+                                tool_input: Some(input),
+                                collapsed: true,
+                                timestamp: timestamp.clone(),
+                                ..Default::default()
+                            }
+                        };
+                        let row_idx = rows.len();
+                        tool_index_by_id.insert(tool_id.to_owned(), row_idx);
+                        rows.push(row);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    Ok(rows)
+}

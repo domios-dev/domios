@@ -1,12 +1,22 @@
-//! LLM rerank trait + Noop / Haiku impls. Provider-agnostic interface so
-//! Codex / Sonnet / local model rerankers can plug in by implementing the
-//! trait. Default is Noop (return input order); enabling rerank requires
-//! `mem.rerank.enabled = true` in config + a working API key.
+//! LLM rerank trait + Noop / isolated Claude SDK / API / Codex impls.
+//! Default is Noop (return input order); failed or blocked calls fall back
+//! strictly to local input order without retrying under alternate credentials.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 use codeterm_util::headless_cli;
 use serde::{Deserialize, Serialize};
 
 use super::search::SearchHit;
+
+pub const MAX_RERANK_CANDIDATES: usize = 20;
+const DEFAULT_SDK_RERANK_TIMEOUT_MS: u64 = 20_000;
+const MAX_SDK_RERANK_TIMEOUT_MS: u64 = 30_000;
+const SDK_PROCESS_GRACE_MS: u64 = 2_000;
 
 pub trait Reranker: Send + Sync {
     fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit>;
@@ -25,7 +35,7 @@ impl Reranker for NoopReranker {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RerankConfig {
     pub enabled: bool,
-    pub provider: String, // "noop" | "haiku" | "sonnet" | "codex"
+    pub provider: String,
     pub api_key_env: Option<String>,
     pub model: Option<String>,
 }
@@ -41,16 +51,52 @@ impl Default for RerankConfig {
     }
 }
 
-/// Build an API or CLI reranker, falling back to input order when unavailable.
+/// Host-resolved configuration for an isolated one-shot Claude SDK rerank call.
+#[derive(Debug, Clone)]
+pub struct ClaudeSdkRerankTarget {
+    pub node_binary: PathBuf,
+    pub rerank_script: PathBuf,
+    pub claude_executable: PathBuf,
+    pub sdk_package: String,
+    pub sdk_version: String,
+    pub config_dir: Option<PathBuf>,
+    pub account_id: Option<String>,
+    pub installation_id: Option<String>,
+    pub billing_method: Option<String>,
+    pub subscriber_approval: Option<String>,
+    pub timeout_ms: u64,
+}
+
+impl ClaudeSdkRerankTarget {
+    pub fn bounded_timeout_ms(&self) -> u64 {
+        let raw = if self.timeout_ms == 0 {
+            DEFAULT_SDK_RERANK_TIMEOUT_MS
+        } else {
+            self.timeout_ms
+        };
+        raw.clamp(1_000, MAX_SDK_RERANK_TIMEOUT_MS)
+    }
+}
+
+/// Build an API or isolated SDK reranker, falling back to local order when unavailable.
 pub fn build(config: &RerankConfig) -> Box<dyn Reranker> {
+    build_with_claude_sdk(config, None)
+}
+
+/// Build a reranker with an optional host-resolved isolated Claude SDK target.
+pub fn build_with_claude_sdk(
+    config: &RerankConfig,
+    claude_sdk: Option<ClaudeSdkRerankTarget>,
+) -> Box<dyn Reranker> {
     if !config.enabled {
         return Box::new(NoopReranker);
     }
     match config.provider.as_str() {
-        "claude-cli" | "claude" => build_claude_cli(config).unwrap_or_else(|| {
-            log::warn!("[mem.rerank] claude CLI not on PATH, falling back to Noop");
-            Box::new(NoopReranker)
-        }),
+        "claude-sdk" | "claude-cli" | "claude" => build_claude_sdk(config, claude_sdk)
+            .unwrap_or_else(|| {
+                log::warn!("[mem.rerank] claude SDK rerank target unavailable, falling back to local order");
+                Box::new(NoopReranker)
+            }),
         "codex-cli" => build_codex_cli(config).unwrap_or_else(|| {
             log::warn!("[mem.rerank] codex CLI not on PATH, falling back to Noop");
             Box::new(NoopReranker)
@@ -96,13 +142,20 @@ fn build_openai(config: &RerankConfig) -> Option<Box<dyn Reranker>> {
     }))
 }
 
-fn build_claude_cli(config: &RerankConfig) -> Option<Box<dyn Reranker>> {
-    let bin = which_on_path("claude")?;
+fn build_claude_sdk(
+    config: &RerankConfig,
+    target: Option<ClaudeSdkRerankTarget>,
+) -> Option<Box<dyn Reranker>> {
+    let target = target?;
+    if !target.node_binary.is_file()
+        || !target.rerank_script.is_file()
+        || !target.claude_executable.is_file()
+    {
+        return None;
+    }
     let raw = config.model.clone().unwrap_or_else(|| "haiku".into());
-    Some(Box::new(ClaudeCliReranker {
-        binary: bin,
-        model: codeterm_types::agent::models::canonicalize_short(&raw).to_string(),
-    }))
+    let model = codeterm_types::agent::models::canonicalize_short(&raw).to_string();
+    Some(Box::new(ClaudeSdkReranker::new(target, model)))
 }
 
 fn build_codex_cli(config: &RerankConfig) -> Option<Box<dyn Reranker>> {
@@ -113,17 +166,11 @@ fn build_codex_cli(config: &RerankConfig) -> Option<Box<dyn Reranker>> {
     }))
 }
 
-/// Resolve a binary name on PATH. Avoids relying on the `which` crate.
-///
-/// On Windows, also probes `PATHEXT` (typically `.EXE;.CMD;.BAT;...`) so
-/// callers can pass a bare name like `"claude"` and still find
-/// `claude.exe`. Matches `cmd.exe`'s resolution rules.
-fn which_on_path(name: &str) -> Option<std::path::PathBuf> {
+fn which_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
 
     #[cfg(windows)]
     let extensions: Vec<String> = {
-        // gets a shot (rare, but avoids a regression for bare names that were resolvable before).
         let has_dot = std::path::Path::new(name).extension().is_some();
         if has_dot {
             vec![String::new()]
@@ -156,12 +203,6 @@ fn which_on_path(name: &str) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Anthropic reranker. Sends top-K candidates to Haiku/Sonnet with the query
-/// and asks for a ranked id list. Cost: ~$0.001/query for Haiku.
-///
-/// **Provider-aware prompts** are still TODO — for now we use one universal
-/// prompt. Phase 3.5+ will add per-provider templates in
-/// src-tauri/prompts/rerank/{haiku,sonnet,codex}.md.
 pub struct AnthropicReranker {
     api_key: String,
     model: String,
@@ -169,30 +210,12 @@ pub struct AnthropicReranker {
 
 impl Reranker for AnthropicReranker {
     fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit> {
-        if hits.is_empty() {
-            return hits;
+        if hits.is_empty() || top_k == 0 {
+            return Vec::new();
         }
-        let limited: Vec<SearchHit> = hits.into_iter().take(20).collect();
+        let limited: Vec<SearchHit> = hits.into_iter().take(MAX_RERANK_CANDIDATES).collect();
         match call_anthropic(&self.api_key, &self.model, query, &limited) {
-            Ok(order) => {
-                let mut by_id: std::collections::HashMap<String, SearchHit> = limited
-                    .into_iter()
-                    .map(|h| (h.item.id.clone(), h))
-                    .collect();
-                let mut out = Vec::new();
-                for id in order {
-                    if let Some(hit) = by_id.remove(&id) {
-                        out.push(hit);
-                    }
-                    if out.len() >= top_k {
-                        break;
-                    }
-                }
-                // Append any unordered leftovers (in case the model dropped ids)
-                out.extend(by_id.into_values());
-                out.truncate(top_k);
-                out
-            }
+            Ok(order) => apply_order(limited, order, top_k),
             Err(e) => {
                 log::warn!(
                     "[mem.rerank] anthropic call failed: {} — falling back to local order",
@@ -224,8 +247,23 @@ fn build_rerank_prompt(query: &str, hits: &[SearchHit]) -> String {
 fn parse_id_array(text: &str) -> Result<Vec<String>, String> {
     let start = text.find('[').ok_or("no JSON array in response")?;
     let end = text.rfind(']').ok_or("unterminated JSON array")?;
+    if end < start {
+        return Err("malformed JSON array bounds".into());
+    }
     let json = &text[start..=end];
-    serde_json::from_str(json).map_err(|e| format!("parse: {}", e))
+    let parsed: Vec<serde_json::Value> =
+        serde_json::from_str(json).map_err(|e| format!("parse: {}", e))?;
+    let mut out = Vec::with_capacity(parsed.len());
+    for entry in parsed {
+        let Some(id) = entry.as_str() else {
+            return Err("non-string item in id array".into());
+        };
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_owned());
+        }
+    }
+    Ok(out)
 }
 
 fn call_anthropic(
@@ -235,7 +273,7 @@ fn call_anthropic(
     hits: &[SearchHit],
 ) -> Result<Vec<String>, String> {
     let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
     let prompt = build_rerank_prompt(query, hits);
@@ -263,9 +301,6 @@ fn call_anthropic(
     parse_id_array(text)
 }
 
-/// OpenAI / Codex CLI rerank. Uses /v1/chat/completions with a small model
-/// (gpt-4o-mini default). For users running Codex CLI exclusively, the
-/// same key works (Codex CLI uses OPENAI_API_KEY internally).
 pub struct OpenAIReranker {
     api_key: String,
     model: String,
@@ -273,29 +308,12 @@ pub struct OpenAIReranker {
 
 impl Reranker for OpenAIReranker {
     fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit> {
-        if hits.is_empty() {
-            return hits;
+        if hits.is_empty() || top_k == 0 {
+            return Vec::new();
         }
-        let limited: Vec<SearchHit> = hits.into_iter().take(20).collect();
+        let limited: Vec<SearchHit> = hits.into_iter().take(MAX_RERANK_CANDIDATES).collect();
         match call_openai(&self.api_key, &self.model, query, &limited) {
-            Ok(order) => {
-                let mut by_id: std::collections::HashMap<String, SearchHit> = limited
-                    .into_iter()
-                    .map(|h| (h.item.id.clone(), h))
-                    .collect();
-                let mut out = Vec::new();
-                for id in order {
-                    if let Some(hit) = by_id.remove(&id) {
-                        out.push(hit);
-                    }
-                    if out.len() >= top_k {
-                        break;
-                    }
-                }
-                out.extend(by_id.into_values());
-                out.truncate(top_k);
-                out
-            }
+            Ok(order) => apply_order(limited, order, top_k),
             Err(e) => {
                 log::warn!(
                     "[mem.rerank] openai call failed: {} — falling back to local order",
@@ -309,27 +327,47 @@ impl Reranker for OpenAIReranker {
     }
 }
 
-/// Spawn a local `claude` CLI in print mode and ask it to rerank. Uses the
-/// user's existing Claude Code authentication — no API key needed.
-///
-/// Runs the user's own `claude --print` with the shared headless flags and the prompt
-/// on stdin; `--output-format json` wraps the reply that carries the id array.
-pub struct ClaudeCliReranker {
-    binary: std::path::PathBuf,
+type SdkPromptRunner = Box<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
+
+/// Isolated one-shot Claude Agent SDK reranker: no session persistence, no hooks,
+/// no MCP, no tools, no slash commands, no retry under alternate credentials/billing.
+pub struct ClaudeSdkReranker {
     model: String,
+    runner: SdkPromptRunner,
 }
 
-impl Reranker for ClaudeCliReranker {
-    fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit> {
-        if hits.is_empty() {
-            return hits;
+impl ClaudeSdkReranker {
+    pub fn new(target: ClaudeSdkRerankTarget, model: String) -> Self {
+        Self {
+            model,
+            runner: Box::new(move |prompt, model| invoke_claude_sdk_one_shot(&target, model, prompt)),
         }
-        let limited: Vec<SearchHit> = hits.into_iter().take(20).collect();
-        match call_claude_cli(&self.binary, &self.model, query, &limited) {
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_runner(
+        model: impl Into<String>,
+        runner: impl Fn(&str, &str) -> Result<String, String> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            model: model.into(),
+            runner: Box::new(runner),
+        }
+    }
+}
+
+impl Reranker for ClaudeSdkReranker {
+    fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit> {
+        if hits.is_empty() || top_k == 0 {
+            return Vec::new();
+        }
+        let limited: Vec<SearchHit> = hits.into_iter().take(MAX_RERANK_CANDIDATES).collect();
+        let prompt = build_rerank_prompt(query, &limited);
+        match (self.runner)(&prompt, &self.model).and_then(|reply| parse_id_array(&reply)) {
             Ok(order) => apply_order(limited, order, top_k),
             Err(e) => {
                 log::warn!(
-                    "[mem.rerank] claude-cli failed: {} — falling back to local order",
+                    "[mem.rerank] claude-sdk one-shot failed: {} — falling back to local order",
                     e
                 );
                 let mut h = limited;
@@ -340,55 +378,152 @@ impl Reranker for ClaudeCliReranker {
     }
 }
 
-fn call_claude_cli(
-    binary: &std::path::Path,
-    model: &str,
-    query: &str,
-    hits: &[SearchHit],
-) -> Result<Vec<String>, String> {
-    let prompt = build_rerank_prompt(query, hits);
-    let mut cmd = std::process::Command::new(binary);
-    cmd.args(headless_cli::claude_headless_args())
-        .arg("--model")
-        .arg(model)
-        .arg("--output-format")
-        .arg("json");
+fn prepare_claude_sdk_command(target: &ClaudeSdkRerankTarget) -> Command {
+    let mut cmd = Command::new(&target.node_binary);
+    cmd.arg(&target.rerank_script);
     headless_cli::apply_headless_env(&mut cmd);
     codeterm_util::process_util::no_window_std(&mut cmd);
-    let output = headless_cli::output_with_stdin(&mut cmd, &prompt)
-        .map_err(|e| format!("spawn claude: {}", e))?;
-    if !output.status.success() {
-        return Err(format!(
-            "claude exit {}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+    cmd.env_remove("CLAUDECODE")
+        .env_remove("CLAUDE_SECURESTORAGE_CONFIG_DIR")
+        .env("DOMIOS_CLAUDE_EXECUTABLE", &target.claude_executable)
+        .env("DOMIOS_SDK_PACKAGE", &target.sdk_package)
+        .env("DOMIOS_SDK_PINNED_VERSION", &target.sdk_version);
+    if let Some(config_dir) = &target.config_dir {
+        cmd.env("CLAUDE_CONFIG_DIR", config_dir);
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // claude --output-format json wraps the assistant reply in a JSON envelope like {"type": "result", "result": "..."} — we want `result`.
-    let envelope: serde_json::Value =
-        serde_json::from_str(&stdout).map_err(|e| format!("parse envelope: {}", e))?;
-    let text = envelope
-        .get("result")
-        .and_then(|v| v.as_str())
-        .or_else(|| envelope.get("response").and_then(|v| v.as_str()))
-        .unwrap_or(stdout.as_ref());
-    parse_id_array(text)
+    if let Some(account_id) = &target.account_id {
+        cmd.env("DOMIOS_RUNTIME_ACCOUNT_ID", account_id);
+    }
+    if let Some(installation_id) = &target.installation_id {
+        cmd.env("DOMIOS_RUNTIME_INSTALLATION_ID", installation_id);
+    }
+    if let Some(billing_method) = &target.billing_method {
+        cmd.env("DOMIOS_RUNTIME_BILLING_METHOD", billing_method);
+    }
+    if let Some(approval) = &target.subscriber_approval {
+        cmd.env("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", approval);
+    } else {
+        cmd.env("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", "unverified");
+    }
+    cmd
 }
 
-/// Spawn a local `codex` CLI in non-interactive `exec` mode for rerank.
-/// Uses the user's existing codex auth — no API key needed.
+fn output_with_stdin_bounded(
+    cmd: &mut Command,
+    input: &str,
+    timeout: Duration,
+) -> Result<Output, String> {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("spawn claude sdk: {e}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "claude sdk stdin unavailable".to_string())?;
+    let payload = input.as_bytes().to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&payload));
+
+    let pid = child.id();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let waiter = std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+
+    let result = match rx.recv_timeout(timeout) {
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(err)) => Err(format!("wait claude sdk: {err}")),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            terminate_timed_out_pid(pid);
+            Err(format!("claude sdk rerank timed out after {}ms", timeout.as_millis()))
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("claude sdk waiter thread exited unexpectedly".into())
+        }
+    };
+
+    let _ = writer.join();
+    if result.is_ok() {
+        let _ = waiter.join();
+    }
+    result
+}
+
+fn terminate_timed_out_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        let mut kill = Command::new("taskkill");
+        kill.args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        codeterm_util::process_util::no_window_std(&mut kill);
+        let _ = kill.status();
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: `pid` is a child process spawned by this process and not yet reaped.
+        unsafe {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+}
+
+fn invoke_claude_sdk_one_shot(
+    target: &ClaudeSdkRerankTarget,
+    model: &str,
+    prompt: &str,
+) -> Result<String, String> {
+    let timeout_ms = target.bounded_timeout_ms();
+    let request = serde_json::json!({
+        "prompt": prompt,
+        "model": model,
+        "timeoutMs": timeout_ms,
+    })
+    .to_string();
+    let mut cmd = prepare_claude_sdk_command(target);
+    let output = output_with_stdin_bounded(
+        &mut cmd,
+        &request,
+        Duration::from_millis(timeout_ms + SDK_PROCESS_GRACE_MS),
+    )?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let envelope: serde_json::Value = serde_json::from_str(stdout.trim()).map_err(|e| {
+        if !output.status.success() {
+            format!(
+                "claude sdk exit {}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+        } else {
+            format!("parse sdk rerank envelope: {e}")
+        }
+    })?;
+    if envelope.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        let reason = envelope
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("isolated claude sdk rerank rejected");
+        return Err(reason.to_owned());
+    }
+    envelope
+        .get("text")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "sdk rerank envelope missing text".to_owned())
+}
+
 pub struct CodexCliReranker {
-    binary: std::path::PathBuf,
+    binary: PathBuf,
     model: String,
 }
 
 impl Reranker for CodexCliReranker {
     fn rerank(&self, query: &str, hits: Vec<SearchHit>, top_k: usize) -> Vec<SearchHit> {
-        if hits.is_empty() {
-            return hits;
+        if hits.is_empty() || top_k == 0 {
+            return Vec::new();
         }
-        let limited: Vec<SearchHit> = hits.into_iter().take(20).collect();
+        let limited: Vec<SearchHit> = hits.into_iter().take(MAX_RERANK_CANDIDATES).collect();
         match call_codex_cli(&self.binary, &self.model, query, &limited) {
             Ok(order) => apply_order(limited, order, top_k),
             Err(e) => {
@@ -411,7 +546,7 @@ fn call_codex_cli(
     hits: &[SearchHit],
 ) -> Result<Vec<String>, String> {
     let prompt = build_rerank_prompt(query, hits);
-    let mut cmd = std::process::Command::new(binary);
+    let mut cmd = Command::new(binary);
     cmd.args(headless_cli::codex_exec_headless_args())
         .arg("--model")
         .arg(model);
@@ -430,24 +565,41 @@ fn call_codex_cli(
     parse_id_array(&stdout)
 }
 
-/// Apply an LLM-suggested id ordering to the candidate set, append any
-/// missing ids at the end (model dropped them), truncate to top_k.
-fn apply_order(limited: Vec<SearchHit>, order: Vec<String>, top_k: usize) -> Vec<SearchHit> {
-    let mut by_id: std::collections::HashMap<String, SearchHit> = limited
-        .into_iter()
-        .map(|h| (h.item.id.clone(), h))
-        .collect();
-    let mut out = Vec::new();
+/// Apply validated unique IDs from the reranker, ignoring duplicates and foreign IDs,
+/// preserving exact local input order for omitted candidates, and bounding to `top_k`.
+pub(crate) fn apply_order(
+    limited: Vec<SearchHit>,
+    order: Vec<String>,
+    top_k: usize,
+) -> Vec<SearchHit> {
+    if top_k == 0 || limited.is_empty() {
+        return Vec::new();
+    }
+    let mut index_by_id: HashMap<String, usize> = HashMap::with_capacity(limited.len());
+    let mut slots: Vec<Option<SearchHit>> = Vec::with_capacity(limited.len());
+    for (idx, hit) in limited.into_iter().enumerate() {
+        index_by_id.entry(hit.item.id.clone()).or_insert(idx);
+        slots.push(Some(hit));
+    }
+
+    let mut out = Vec::with_capacity(top_k.min(slots.len()));
     for id in order {
-        if let Some(hit) = by_id.remove(&id) {
-            out.push(hit);
-        }
         if out.len() >= top_k {
             break;
         }
+        if let Some(&idx) = index_by_id.get(&id) {
+            if let Some(hit) = slots[idx].take() {
+                out.push(hit);
+            }
+        }
     }
-    out.extend(by_id.into_values());
-    out.truncate(top_k);
+
+    for hit in slots.into_iter().flatten() {
+        if out.len() >= top_k {
+            break;
+        }
+        out.push(hit);
+    }
     out
 }
 
@@ -458,7 +610,7 @@ fn call_openai(
     hits: &[SearchHit],
 ) -> Result<Vec<String>, String> {
     let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(20))
+        .timeout(Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;
     let prompt = build_rerank_prompt(query, hits);
@@ -477,8 +629,6 @@ fn call_openai(
         .send()
         .map_err(|e| e.to_string())?;
     let val: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
-    // OpenAI's `response_format: json_object` requires the prompt to mention "json" — ours does ("JSON array"). The model returns a JSON object;
-    // we accept either {"ids": [...]} or a bare array if it slipped through.
     let text = val
         .get("choices")
         .and_then(|c| c.as_array())
@@ -487,7 +637,6 @@ fn call_openai(
         .and_then(|m| m.get("content"))
         .and_then(|t| t.as_str())
         .ok_or_else(|| format!("missing choices[0].message.content in {}", val))?;
-    // Try parsing as a JSON object first ({"ids": [...]} or {"order": [...]})
     if let Ok(obj) = serde_json::from_str::<serde_json::Value>(text) {
         for key in &["ids", "order", "ranked", "result"] {
             if let Some(arr) = obj.get(*key).and_then(|v| v.as_array()) {

@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import type { RuntimeContext } from "@codeterm/plugin-sdk";
 import { accountAuthEvent, extractAuthAuthority } from "../src/runtimeAuth";
-import { runtimePlan, runtimeReduce, runtimeResponse, runtimeStoredHistoryAvailable } from "../src/runtime";
+import {
+  claudeStoredHistoryAvailable,
+  runtimePlan,
+  runtimeReduce,
+  runtimeResponse,
+  runtimeStoredHistory,
+} from "../src/runtime";
 import {
   applyOnboardingDecision,
   createClaudeOnboardingState,
@@ -126,7 +132,19 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.ok(reduced.events.some((e) => e.kind === "usage" && e.usage.input_tokens === 10));
   assert.ok(reduced.events.some((e) => e.kind === "turnState" && e.state === "idle"));
   assert.ok(!reduced.events.some((e) => "threadId" in e && e.threadId === "foreign-sess"));
-  assert.equal(runtimeStoredHistoryAvailable(), false);
+  assert.equal(claudeStoredHistoryAvailable("sess-1", JSON.stringify({ sessionId: "sess-1", type: "user", uuid: "u-1", message: { content: "hi" } })), true);
+  assert.equal(claudeStoredHistoryAvailable("sess-1", JSON.stringify({ sessionId: "foreign-sess", type: "user", uuid: "u-1", message: { content: "hi" } })), false);
+  const stored = runtimeStoredHistory(
+    "sess-1",
+    [
+      JSON.stringify({ sessionId: "sess-1", type: "user", uuid: "u-1", message: { content: "hi" } }),
+      JSON.stringify({ sessionId: "sess-1", type: "assistant", uuid: "a-1", message: { content: [{ type: "text", text: "pong" }] } }),
+    ].join("\n"),
+  );
+  assert.equal(stored.length, 2);
+  assert.equal(stored[0].id, "u-1");
+  assert.equal(stored[1].id, "a-1");
+  assert.throws(() => runtimeStoredHistory("sess-1", JSON.stringify({ sessionId: "foreign-sess", type: "user", uuid: "u-2", message: { content: "bad" } })));
 
   // readHistory maps strictly to session/history (never commands/list) and refuses unverified payloads.
   const histPlan = runtimePlan(boundCtx, { kind: "readHistory", threadId: "sess-1" });

@@ -60,7 +60,16 @@ impl MemManager {
         q: &SearchQuery,
         rerank_cfg: &rerank::RerankConfig,
     ) -> Result<Vec<SearchHit>, String> {
-        self.rerank_search(q, rerank_cfg, true)
+        self.rerank_search(q, rerank_cfg, None, true)
+    }
+
+    pub fn search_with_rerank_target(
+        &self,
+        q: &SearchQuery,
+        rerank_cfg: &rerank::RerankConfig,
+        claude_sdk: Option<rerank::ClaudeSdkRerankTarget>,
+    ) -> Result<Vec<SearchHit>, String> {
+        self.rerank_search(q, rerank_cfg, claude_sdk, true)
     }
 
     /// `recall_with_config` that records no access; the caller records it for the hits it returns.
@@ -78,19 +87,20 @@ impl MemManager {
         q: &SearchQuery,
         rerank_cfg: &rerank::RerankConfig,
     ) -> Result<Vec<SearchHit>, String> {
-        self.rerank_search(q, rerank_cfg, false)
+        self.rerank_search(q, rerank_cfg, None, false)
     }
 
     fn rerank_search(
         &self,
         q: &SearchQuery,
         rerank_cfg: &rerank::RerankConfig,
+        claude_sdk: Option<rerank::ClaudeSdkRerankTarget>,
         record_access: bool,
     ) -> Result<Vec<SearchHit>, String> {
         let mut overfetch = q.clone();
-        overfetch.limit = Some(q.limit.unwrap_or(5).max(20));
+        overfetch.limit = Some(q.limit.unwrap_or(5).max(rerank::MAX_RERANK_CANDIDATES));
         let candidates = self.store.search(&overfetch, record_access)?;
-        let reranker = rerank::build(rerank_cfg);
+        let reranker = rerank::build_with_claude_sdk(rerank_cfg, claude_sdk);
         Ok(reranker.rerank(&q.query, candidates, q.limit.unwrap_or(5)))
     }
 
