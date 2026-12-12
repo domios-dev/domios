@@ -10,6 +10,7 @@ use serde_json::json;
 struct InstructionRecordingBackend {
     session_config: bool,
     open_contexts: Arc<Mutex<Vec<serde_json::Value>>>,
+    polls: Arc<AtomicUsize>,
     host_turns: Option<Arc<Mutex<Vec<crate::chatbackend::HostTurn>>>>,
     session_id: Option<String>,
 }
@@ -66,6 +67,7 @@ impl crate::chatbackend::ChatBackendProvider for InstructionRecordingBackend {
         _: Option<&str>,
     ) -> Result<crate::agent::chat_types::StructuredChat, crate::chatbackend::ChatBackendError>
     {
+        self.polls.fetch_add(1, Ordering::SeqCst);
         Ok(crate::agent::chat_types::StructuredChat::default())
     }
 
@@ -334,9 +336,11 @@ fn closed_chat_is_viewable_but_refuses_delivery_even_with_a_competing_binding() 
     let fixture = ServiceFixture::new(mux);
     let service = &fixture.service;
     let opens = Arc::new(Mutex::new(Vec::new()));
+    let polls = Arc::new(AtomicUsize::new(0));
     let provider = Arc::new(InstructionRecordingBackend {
         session_config: true,
         open_contexts: opens.clone(),
+        polls: polls.clone(),
         ..Default::default()
     });
     service
@@ -386,6 +390,7 @@ fn closed_chat_is_viewable_but_refuses_delivery_even_with_a_competing_binding() 
         let mut mux = service.mux.write();
         mux.forget_reopened_transcript_owner(&recovered).unwrap();
         let tab = mux.get_tab_mut(&recovered).unwrap();
+        tab.frozen = true;
         tab.boot_stage = None;
         tab.boot_failure_reason = None;
         let other = mux.get_tab_mut(&competitor).unwrap();
@@ -404,6 +409,42 @@ fn closed_chat_is_viewable_but_refuses_delivery_even_with_a_competing_binding() 
         .insert((plugin.into(), session.clone()), bound.clone());
 
     let input = AgentInput::Human(HumanInput::composer("b-817e"));
+    let token = "fresh-closed-chat-admission";
+    assert_eq!(
+        service
+            .start_human_chat_send(
+                &recovered,
+                HumanInput::composer("b-817e"),
+                None,
+                Some(token.into()),
+            )
+            .unwrap_err(),
+        super::closed_chat_context_refusal()
+    );
+    assert_eq!(
+        service
+            .reserve_user_send(&recovered, Some(token.into()))
+            .err(),
+        Some(super::closed_chat_context_refusal())
+    );
+    assert_eq!(
+        service.require_enveloped_input_allowed(
+            &recovered,
+            &crate::service::messenger::MessageEnvelope::codeterm_reminder("opaque-fixture"),
+        ),
+        Err(super::closed_chat_context_refusal())
+    );
+    assert!(service
+        .require_closed_chat_input_ready(&bound.tab_id)
+        .is_ok());
+    assert!(!service.chat_send_ledger.has_records_for_tab(&recovered));
+    assert!(service.mux.read().get_tab(&recovered).unwrap().frozen);
+    assert!(service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&recovered)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         service.chatbackend_tab_send(&recovered, &input),
         Err(super::closed_chat_context_refusal())
@@ -419,6 +460,7 @@ fn closed_chat_is_viewable_but_refuses_delivery_even_with_a_competing_binding() 
         Err("tab_busy_refused: chat backend tab no longer owns a session".into())
     );
     assert!(opens.lock().is_empty());
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
     assert!(Arc::ptr_eq(
         &bound,
         &service.chatbackend_bound_session(plugin, &session).unwrap()

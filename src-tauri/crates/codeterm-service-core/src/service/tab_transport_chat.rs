@@ -58,7 +58,7 @@ fn closed_chat_context_reason() -> String {
     .to_string()
 }
 
-fn needs_closed_chat_context_proof(tab: &crate::multiplexer::types::Tab) -> bool {
+pub(super) fn needs_closed_chat_context_proof(tab: &crate::multiplexer::types::Tab) -> bool {
     tab.restored_from_snapshot
         && matches!(tab.backing, crate::multiplexer::types::TabBacking::ChatBackend { .. })
         && tab.restorable_launch.execution_mode.is_none()
@@ -915,6 +915,7 @@ impl ServiceContext {
         tab_id: &str,
         input: &super::messenger::AgentInput,
     ) -> Result<(), String> {
+        self.require_closed_chat_input_ready(tab_id)?;
         if let Some((plugin_id, _)) = self.tab_chat_backing(tab_id) {
             if self.chatbackend_registry.get(&plugin_id).is_none()
                 && self.agent_registry.provider_arc(&plugin_id).is_none()

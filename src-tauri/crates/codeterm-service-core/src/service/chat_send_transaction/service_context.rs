@@ -46,6 +46,7 @@ impl crate::service::ServiceContext {
         direct_local_owner: bool,
     ) -> Result<ChatSendStatus, String> {
         self.require_tab_input_allowed(tab_id, None)?;
+        self.require_closed_chat_input_ready(tab_id)?;
         let _update_input = self.admit_update_input(tab_id)?;
         super::super::agent_runtime::capacity_retry::cancel(self, tab_id)?;
         if !super::super::agent_runtime::requested_for_tab(self, tab_id) || capture.is_some() {
@@ -194,6 +195,9 @@ impl crate::service::ServiceContext {
             {
                 return Err("The message recipient changed while preparing the message.".into());
             }
+        }
+        if !replay_only {
+            self.require_closed_chat_input_ready(tab_id)?;
         }
         self.prepare_user_send_target(tab_id)?;
         self.chat_send_ledger
