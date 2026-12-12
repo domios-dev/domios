@@ -43,7 +43,8 @@ export function redactText(text, secrets = []) {
       out = out.split(secret).join("<redacted>");
     }
   }
-  out = out.replace(/https:\/\/[^\s"'<>]*\/oauth\/authorize\?[^\s"'<>]+/gi, "<redacted-oauth-url>");
+  out = out.replace(/https:\/\/[^\s"'<>]*(?:\/oauth\/authorize|claude\.ai\/oauth|console\.anthropic\.com\/oauth)[^\s"'<>]*/gi, "<redacted-oauth-url>");
+  out = out.replace(/([?&](?:code|access_token|refresh_token|oauth_token|token|state)=)[^&\s"'<>]+/gi, "$1<redacted>");
   out = out.replace(/(?:sk-ant-[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._-]{8,})/gi, "<redacted>");
   return out;
 }
@@ -59,6 +60,10 @@ export function makeRpcError(id, code, message, data, secrets = []) {
 
 export function makeRpcResult(id, result) {
   return { jsonrpc: "2.0", id, result };
+}
+
+export function makeRpcRequest(id, method, params) {
+  return { jsonrpc: "2.0", id, method, params };
 }
 
 export function makeRpcNotification(method, params) {

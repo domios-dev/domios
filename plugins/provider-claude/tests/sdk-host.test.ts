@@ -168,16 +168,22 @@ try {
           sessionId: sourceId === providerCorrelatedId ? "22222222-3333-4444-8555-666666666666" : "",
         }),
         query: ({ prompt, options }: any) => {
-          if (typeof prompt !== "string") {
+          if (options.persistSession === false) {
             return makeProbeQuery({
               accountInfo: { email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" },
             });
           }
           turnOptionsSeen.push(options);
           const gen: any = (async function* () {
-            yield { type: "system", subtype: "init", session_id: providerCorrelatedId };
-            yield { id: "m-1", text: `reply:${prompt}`, session_id: providerCorrelatedId };
-            yield { type: "result", session_id: providerCorrelatedId, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.0001 };
+            const sid = options.resume || providerCorrelatedId;
+            const iter = prompt[Symbol.asyncIterator]();
+            const first = (await iter.next()).value;
+            assert.equal(first.type, "user");
+            assert.match(first.uuid, UUID_RE);
+            yield { type: "system", subtype: "init", session_id: sid };
+            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: sid, parent_tool_use_id: null, message: first.message };
+            yield { id: "m-1", text: `reply:${first.message.content[0].text}`, session_id: sid };
+            yield { type: "result", subtype: "success", is_error: false, session_id: sid, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.0001 };
           })();
           gen.setModel = async () => {};
           gen.interrupt = async () => {};
@@ -253,12 +259,14 @@ try {
       version: PINNED_SDK_VERSION,
       module: {
         query: ({ prompt, options }: any) => {
-          if (typeof prompt !== "string") {
+          if (options.persistSession === false) {
             return makeProbeQuery({ accountInfo: { apiKeySource: "user" } });
           }
           deferredTurnOpts.push(options);
           const gen: any = (async function* () {
-            yield { type: "result", session_id: "33333333-4444-4555-8666-777777777777" };
+            const first = (await prompt[Symbol.asyncIterator]().next()).value;
+            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "33333333-4444-4555-8666-777777777777", parent_tool_use_id: null, message: first.message };
+            yield { type: "result", subtype: "success", is_error: false, session_id: "33333333-4444-4555-8666-777777777777" };
           })();
           return gen;
         },
@@ -350,8 +358,8 @@ try {
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
-        query: ({ prompt }: any) => {
-          if (typeof prompt === "string") unselectedInferenceCalls++;
+        query: ({ options }: any) => {
+          if (options.persistSession !== false) unselectedInferenceCalls++;
           return makeProbeQuery({ accountInfo: { email: "api@example.test", apiKeySource: "user" } });
         },
       },
@@ -373,6 +381,7 @@ try {
   // 11. Secret redaction & bounded transport framing.
   const secrets = collectSecrets({ ANTHROPIC_API_KEY: "sk-ant-secret-99999" });
   assert.equal(redactText("Error with sk-ant-secret-99999 inside", secrets), "Error with <redacted> inside");
+  assert.ok(!redactText("Visit https://claude.ai/oauth/authorize?code=secret123&state=xyz", secrets).includes("secret123"));
   const input = new PassThrough();
   const output = new PassThrough();
   const lines: string[] = [];
@@ -391,6 +400,442 @@ try {
   assert.equal(parsed[1].error.code, RPC_ERROR.FRAME_TOO_LARGE);
   assert.equal(parsed[2].id, 1);
   input.end();
+
+  // 12. I1–I6: attachments/images, same-turn AskUserQuestion, scoped permissions + deny precedence,
+  //     live setSettings/compact, streaming partial/final dedupe + diffs + subagent + history + usage/rate limits.
+  const imgFile = path.join(tmpDir, "sample.png");
+  fs.writeFileSync(imgFile, Buffer.from("89504e470d0a1a0a", "hex"));
+  const iFrames: any[] = [];
+  let sawPromptBlocks: any[] = [];
+  let sawQuestionDecision: any = null;
+  let sawPermDecision: any = null;
+  let sawDeniedToolDecision: any = null;
+  let sawCompactCall = false;
+  let mgrRef: ClaudeSdkSessionManager | null = null;
+  const fullMgr = new ClaudeSdkSessionManager({
+    env: {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      HOME: "/home/owner",
+      DOMIOS_RUNTIME_BILLING_METHOD: "api",
+    },
+    nodeVersion: "v22.14.0",
+    controlTimeoutMs: 5000,
+    emit: (frame: any) => {
+      iFrames.push(frame);
+      // Respond to server-to-client JSON-RPC requests immediately (and test duplicate reply no-op).
+      if (frame.id && frame.method === "question/request" && mgrRef) {
+        queueMicrotask(() => {
+          assert.equal(
+            mgrRef!.handleClientResponse(frame.id, {
+              action: "answer",
+              answers: { "q-1": ["Option A", "Custom note"], "q-2": "Exact token 42" },
+            }),
+            true,
+          );
+          assert.equal(mgrRef!.handleClientResponse(frame.id, { action: "cancel" }), false);
+        });
+      }
+      if (frame.id && frame.method === "permission/request" && mgrRef) {
+        queueMicrotask(() => {
+          assert.equal(mgrRef!.handleClientResponse(frame.id, { decision: "allow_once" }), true);
+          assert.equal(mgrRef!.handleClientResponse(frame.id, { decision: "reject_once" }), false);
+        });
+      }
+    },
+    sdkLoader: async () => ({
+      version: PINNED_SDK_VERSION,
+      module: {
+        getSessionMessages: async () => [
+          {
+            type: "user",
+            uuid: "u-img",
+            message: {
+              content: [
+                { type: "text", text: "Inspect image" },
+                { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } },
+              ],
+            },
+          },
+          {
+            type: "assistant",
+            uuid: "a-tool",
+            message: {
+              content: [
+                { type: "thinking", thinking: "Checking file" },
+                { type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
+                { type: "tool_use", id: "tu-agent", name: "Agent", input: { description: "Run check", model: "haiku" } },
+                { type: "text", text: "Done." },
+              ],
+            },
+          },
+          {
+            type: "user",
+            uuid: "u-res",
+            tool_use_result: {
+              filePath: "a.ts",
+              structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }],
+            },
+            message: {
+              content: [{ type: "tool_result", tool_use_id: "tu-1", content: "updated", is_error: false }],
+            },
+          },
+        ],
+        getSubagentMessages: async (_sessionId: string, subId: string) =>
+          subId === "child-sub-1"
+            ? [{ type: "assistant", uuid: "c-1", message: { content: [{ type: "text", text: "subagent ok" }] } }]
+            : [],
+        query: ({ prompt, options }: any) => {
+          if (typeof prompt !== "string" && options.persistSession === false) {
+            return makeProbeQuery({
+              accountInfo: { email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" },
+              commands: [{ name: "compact", description: "Compact conversation" }, { name: "review", description: "Review changes" }],
+            });
+          }
+          if (prompt === "/compact") {
+            sawCompactCall = true;
+            const cgen: any = (async function* () {
+              // Foreign compact boundary must be ignored without mutating session.
+              yield { type: "system", subtype: "compact_boundary", uuid: "cmp-foreign", session_id: "foreign-sess", compact_metadata: { post_tokens: 99 } };
+              yield { type: "system", subtype: "compact_boundary", uuid: "cmp-1", session_id: providerCorrelatedId, compact_metadata: { post_tokens: 1200 } };
+            })();
+            cgen.close = async () => {};
+            return cgen;
+          }
+          const gen: any = (async function* () {
+            assert.ok(Array.isArray(options.disallowedTools) && options.disallowedTools.includes("Bash(rm *)"));
+            const iter = prompt[Symbol.asyncIterator]();
+            const first = (await iter.next()).value;
+            sawPromptBlocks = first.message.content;
+            yield { type: "system", subtype: "init", session_id: providerCorrelatedId, model: "claude-haiku-4-5", permissionMode: "default" };
+            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+            // AskUserQuestion in same turn
+            sawQuestionDecision = await options.canUseTool("AskUserQuestion", {
+              questions: [
+                { id: "q-1", header: "Features", question: "Which features?", options: [{ label: "Option A" }, { label: "Option B" }], multiSelect: true },
+                { id: "q-2", header: "Token", question: "Secret token?", options: [], multiSelect: false },
+              ],
+            }, { toolUseID: "tu-q-1" });
+            // Denied tool hits deny precedence without prompting
+            sawDeniedToolDecision = await options.canUseTool("Bash", { command: "rm -rf /tmp/x" }, { toolUseID: "tu-deny-1" });
+            // Allowed via interactive permission request with diff preview
+            sawPermDecision = await options.canUseTool("Edit", { file_path: "a.ts", old_string: "x=1", new_string: "x=2" }, { toolUseID: "tu-edit-1" });
+            // Streaming partial deltas + reconciled final assistant message (must not duplicate!)
+            yield { type: "stream_event", event: { type: "message_start", message: { id: "msg-1", model: "claude-haiku-4-5", usage: { input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 10 } } } };
+            yield { type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } } };
+            yield { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Step 1" } } };
+            yield { type: "stream_event", event: { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } } };
+            yield { type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Answer: " } } };
+            yield { type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Exact token 42" } } };
+            yield {
+              type: "assistant",
+              message: {
+                id: "msg-1",
+                model: "claude-haiku-4-5",
+                usage: { input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 10, output_tokens: 55 },
+                content: [
+                  { type: "thinking", thinking: "Step 1" },
+                  { type: "text", text: "Answer: Exact token 42" },
+                  { type: "tool_use", id: "tu-edit-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
+                ],
+              },
+            };
+            yield {
+              type: "user",
+              tool_use_result: { filePath: "a.ts", structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }] },
+              message: { content: [{ type: "tool_result", tool_use_id: "tu-edit-1", content: "ok", is_error: false }] },
+            };
+            yield { type: "system", subtype: "task_started", agent_id: "child-sub-1", description: "Check tests", model: "haiku" };
+            yield { type: "system", subtype: "task_notification", agent_id: "child-sub-1", status: "completed", summary: "All good" };
+            yield { type: "rate_limit_event", rate_limit_info: { rateLimitType: "five_hour", utilization: 0.42, resetsAt: 1800000000, status: "allowed" } };
+            yield {
+              type: "result",
+              session_id: providerCorrelatedId,
+              usage: { input_tokens: 100, output_tokens: 55, cache_read_input_tokens: 20, cache_creation_input_tokens: 10 },
+              modelUsage: { "claude-haiku-4-5": { inputTokens: 100, outputTokens: 55, cacheReadInputTokens: 20, cacheCreationInputTokens: 10, costUSD: 0.0012, contextWindow: 200000 } },
+              total_cost_usd: 0.0012,
+            };
+          })();
+          gen.setModel = async () => {};
+          gen.setPermissionMode = async () => {};
+          gen.interrupt = async () => {};
+          gen.close = async () => {};
+          return gen;
+        },
+      },
+    }),
+  });
+  mgrRef = fullMgr;
+  await fullMgr.handle("initialize", { cwd: tmpDir });
+  const iStart = await fullMgr.handle("session/start", {
+    cwd: tmpDir,
+    model: "sonnet",
+    mode: "approval-required",
+    disallowedTools: ["Bash(rm *)"],
+  });
+  assert.equal(iStart.commands.length, 2);
+  // Switch model/effort/mode before first send on bound empty session; reject unsupported model without mutating.
+  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "not-a-claude-model" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+  const switched = await fullMgr.handle("session/setSettings", { model: "haiku", effort: "high", mode: "auto-accept-edits" });
+  assert.equal(switched.model, "haiku");
+  assert.equal(switched.effort, "high");
+  assert.equal(switched.mode, "auto-accept-edits");
+
+  // Prewrite rejection for unsupported image MIME.
+  await assert.rejects(
+    () => fullMgr.handle("turn/start", { prompt: "bad", attachments: [{ id: "bad", mimeType: "image/svg+xml", data: "PHN2Zz4=" }] }),
+    (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+  );
+
+  await fullMgr.handle("turn/start", {
+    turnId: `${iStart.threadId}:turn:s-img`,
+    sendId: "s-img",
+    prompt: "Describe attached PNG",
+    attachments: [{ id: "att-1", mimeType: "image/png", path: imgFile }],
+  });
+
+  // I1: Image block precedes text block cleanly in interactive streaming SDKUserMessage.
+  assert.equal(sawPromptBlocks.length, 2);
+  assert.equal(sawPromptBlocks[0].type, "image");
+  assert.equal(sawPromptBlocks[0].source.media_type, "image/png");
+  assert.equal(sawPromptBlocks[1].type, "text");
+  // I2: Multi-select + custom text returned in same turn keyed by q.question.
+  assert.equal(sawQuestionDecision.behavior, "allow");
+  assert.deepEqual(sawQuestionDecision.updatedInput.answers, {
+    "Which features?": "Option A, Custom note",
+    "Secret token?": "Exact token 42",
+  });
+  // I3: Deny precedence blocked Bash(rm *) without prompting; Edit prompt included fileDiffs and allowed once.
+  assert.equal(sawDeniedToolDecision.behavior, "deny");
+  assert.equal(sawPermDecision.behavior, "allow");
+  const permReqFrame = iFrames.find((f) => f.method === "permission/request");
+  assert.ok(permReqFrame?.id);
+  assert.equal(permReqFrame.params.action, "write");
+  assert.equal(permReqFrame.params.fileDiffs[0].path, "a.ts");
+  // I5 & I6: Streaming, subagent, context (input+cache excluding output), usage, rateLimits, history reload + subagent history.
+  const ctxFrames = iFrames.filter((f) => f.method === "context/updated");
+  assert.ok(ctxFrames.some((f) => f.params.used_tokens === 130 && f.params.window_tokens === 200000));
+  const usageFrame = iFrames.find((f) => f.method === "usage/updated");
+  assert.equal(usageFrame.params.usage.input_tokens, 130);
+  assert.equal(usageFrame.params.usage.output_tokens, 55);
+  assert.equal(usageFrame.params.usage.cache_read_tokens, 20);
+  const rlFrame = iFrames.find((f) => f.method === "rateLimits/updated");
+  assert.equal(rlFrame.params.rateLimits[0].window, "primary");
+  assert.equal(rlFrame.params.rateLimits[0].usedPercent, 42);
+  const histReload = await fullMgr.handle("session/history", { threadId: providerCorrelatedId });
+  assert.ok(histReload.items.some((r: any) => r.type === "user" && r.attachments?.length === 1));
+  assert.ok(histReload.items.some((r: any) => r.type === "thinking"));
+  assert.ok(histReload.items.some((r: any) => r.type === "tool_call" && r.toolPairing === "paired" && r.fileDiffs?.length === 1));
+  const histChild = histReload.items.find((r: any) => r.toolKind === "agent");
+  assert.equal(histChild.toolInput.agent_binding_nonce, undefined);
+  const subHist = await fullMgr.handle("session/history", { threadId: "child-sub-1" });
+  assert.equal(subHist.items[0].content, "subagent ok");
+  // I4: Real compaction emits own compact_boundary and ignores foreign compact_boundary.
+  const compacted = await fullMgr.handle("session/compact");
+  assert.equal(compacted.compacted, true);
+  assert.equal(sawCompactCall, true);
+  const compactEvents = iFrames.filter((f) => f.method === "compaction/completed");
+  assert.equal(compactEvents.length, 1);
+  assert.equal(compactEvents[0].params.threadId, providerCorrelatedId);
+  assert.equal(compactEvents[0].params.itemId, "cmp-1");
+  await fullMgr.handle("session/close");
+
+  // 13. Bounce fixtures: honest delivery, terminal failure/EOF, identical sends, plain-text streaming & mode fidelity.
+  {
+    const errFrames: any[] = [];
+    let scenario = "throw";
+    const seenUuids: string[] = [];
+    const seenModes: string[] = [];
+    let rejectAutoMode = false;
+    let plainTextStreamClosedAfterResult = false;
+    let bounceMgrRef: ClaudeSdkSessionManager | null = null;
+    const bounceMgr = new ClaudeSdkSessionManager({
+      env: {
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        HOME: "/home/owner",
+        DOMIOS_RUNTIME_BILLING_METHOD: "api",
+      },
+      nodeVersion: "v22.14.0",
+      emit: (f: any) => {
+        errFrames.push(f);
+        if (f.id && f.method === "question/request" && bounceMgrRef) {
+          queueMicrotask(() => {
+            bounceMgrRef!.handleClientResponse(f.id, { action: "answer", answers: { "q-1": ["X", "Custom"] } });
+          });
+        }
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt, options }: any) => {
+            if (options.persistSession === false) {
+              return makeProbeQuery({ accountInfo: { apiKeySource: "user" } });
+            }
+            seenModes.push(options.permissionMode);
+            if (scenario === "throw") {
+              throw new Error("spawn failed immediately");
+            }
+            const gen: any = (async function* () {
+              const iter = prompt[Symbol.asyncIterator]();
+              const first = (await iter.next()).value;
+              seenUuids.push(first.uuid);
+              if (scenario === "empty-eof") {
+                return;
+              }
+              if (scenario === "init-only-eof") {
+                yield { type: "system", subtype: "init", session_id: providerCorrelatedId };
+                return;
+              }
+              if (scenario === "result-error") {
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "error_during_execution", is_error: true, errors: ["Model execution failed"], session_id: providerCorrelatedId };
+                return;
+              }
+              if (scenario === "foreign-only") {
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "foreign-sess", parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "success", is_error: false, session_id: "foreign-sess" };
+                return;
+              }
+              if (scenario === "missing-session-only") {
+                yield { type: "user", isReplay: true, uuid: first.uuid, parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "success", is_error: false };
+                return;
+              }
+              if (scenario === "identical-with-foreign") {
+                // Foreign session echo, foreign uuid, missing session_id, text-only echo, and foreign result must all be ignored.
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "foreign-sess", parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "success", is_error: false, session_id: "foreign-sess" };
+                yield { type: "user", isReplay: true, uuid: "foreign-uuid", session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                yield { type: "user", isReplay: true, uuid: first.uuid, parent_tool_use_id: null, message: first.message };
+                yield { type: "user", isReplay: true, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                // Interactive AskUserQuestion on plain-text streaming turn (stream stays open until own result).
+                let nextResolvedEarly = false;
+                const keepAlive = iter.next().then((r: any) => { nextResolvedEarly = Boolean(r.done); return r; });
+                const qRes = await options.canUseTool("AskUserQuestion", {
+                  questions: [{ id: "q-1", header: "Pick", question: "Pick?", options: [{ label: "X" }], multiSelect: true }],
+                }, { toolUseID: "tu-q-plain" });
+                assert.equal(qRes.behavior, "allow");
+                assert.equal(qRes.updatedInput.answers["Pick?"], "X, Custom");
+                assert.equal(nextResolvedEarly, false, "interactive streaming input must stay open until terminal own result");
+                yield { type: "result", subtype: "success", is_error: false, session_id: providerCorrelatedId };
+                const closed = await keepAlive;
+                plainTextStreamClosedAfterResult = closed.done === true;
+              }
+            })();
+            gen.setPermissionMode = async (m: string) => {
+              if (rejectAutoMode && m === "auto") throw new Error("auto mode unavailable for account");
+            };
+            gen.interrupt = async () => {};
+            gen.close = async () => {};
+            return gen;
+          },
+        },
+      }),
+    });
+    bounceMgrRef = bounceMgr;
+    await bounceMgr.handle("initialize", { cwd: tmpDir });
+    await bounceMgr.handle("session/start", { cwd: tmpDir, model: "haiku", mode: "approval-required" });
+
+    // Immediate query throw -> no user/delivered, not persisted.
+    scenario = "throw";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "hi", sendId: "b-1" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 0);
+
+    // Empty stream EOF -> no user/delivered, rejects.
+    scenario = "empty-eof";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "hi", sendId: "b-2" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 0);
+
+    // Init-only EOF -> no user/delivered, turn/completed is failed (never completed!), session not persisted.
+    scenario = "init-only-eof";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "hi", sendId: "b-3" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 0);
+    assert.equal(errFrames.filter((f) => f.method === "turn/completed").at(-1)?.params.status, "failed");
+    assert.deepEqual((await bounceMgr.handle("session/history", { threadId: providerCorrelatedId })).items, []);
+
+    // SDK result.is_error -> delivered once, terminal status remains failed (never completed).
+    scenario = "result-error";
+    const errTurn = await bounceMgr.handle("turn/start", { prompt: "trigger error", sendId: "b-4" });
+    assert.equal(errTurn.status, "failed");
+    assert.equal(errFrames.filter((f) => f.method === "turn/completed").at(-1)?.params.status, "failed");
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 1);
+
+    // Mode fidelity: "auto" maps strictly to SDK "auto" (never "dontAsk"); "dontAsk" refused.
+    await assert.rejects(() => bounceMgr.handle("session/setSettings", { mode: "dontAsk" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+    const autoSet = await bounceMgr.handle("session/setSettings", { mode: "auto" });
+    assert.equal(autoSet.mode, "auto");
+
+    // Foreign-only and missing-session-only echoes with matching uuid stay unconfirmed, with zero session switch.
+    const updatesBeforeForeign = errFrames.filter((f) => f.method === "session/updated").length;
+    scenario = "foreign-only";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "foreign only", sendId: "b-f1" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(bounceMgr.session.sessionId, providerCorrelatedId);
+    assert.equal(errFrames.filter((f) => f.method === "session/updated").length, updatesBeforeForeign);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 1);
+
+    scenario = "missing-session-only";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "missing session", sendId: "b-f2" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(bounceMgr.session.sessionId, providerCorrelatedId);
+    assert.equal(errFrames.filter((f) => f.method === "session/updated").length, updatesBeforeForeign);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 1);
+
+    // Two identical successive plain-text sends -> distinct UUIDs, each delivers once with exact own threadId and itemId,
+    // foreign echoes and foreign result are ignored without emitting foreign session/updated.
+    scenario = "identical-with-foreign";
+    const updatesBeforeIdentical = errFrames.filter((f) => f.method === "session/updated").length;
+    const t5 = await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-5" });
+    const t6 = await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-6" });
+    assert.equal(t5.threadId, providerCorrelatedId);
+    assert.equal(t6.threadId, providerCorrelatedId);
+    assert.equal(bounceMgr.session.sessionId, providerCorrelatedId);
+    assert.equal(errFrames.filter((f) => f.method === "session/updated").length, updatesBeforeIdentical);
+    assert.ok(!errFrames.some((f) => f.method === "session/updated" && f.params?.sessionId === "foreign-sess"));
+    assert.equal(seenModes.at(-1), "auto");
+    assert.equal(plainTextStreamClosedAfterResult, true);
+    const delivered = errFrames.filter((f) => f.method === "user/delivered");
+    assert.equal(delivered.length, 3); // b-4, b-5, b-6
+    assert.equal(delivered[1].params.threadId, providerCorrelatedId);
+    assert.equal(delivered[2].params.threadId, providerCorrelatedId);
+    assert.equal(delivered[1].params.itemId, seenUuids.at(-2));
+    assert.equal(delivered[2].params.itemId, seenUuids.at(-1));
+    assert.notEqual(delivered[1].params.itemId, delivered[2].params.itemId);
+    assert.equal(delivered[1].params.sendId, "b-5");
+    assert.equal(delivered[2].params.sendId, "b-6");
+    // Live mode refusal leaves session mode unchanged; live interrupt aborts cleanly without approving.
+    await bounceMgr.handle("session/setSettings", { mode: "approval-required" });
+    rejectAutoMode = true;
+    scenario = "live-interrupt";
+    let interruptCalled = 0;
+    const origLoader = bounceMgr.sdk;
+    bounceMgr.sdk = {
+      ...origLoader,
+      query: ({ prompt, options }: any) => {
+        const gen: any = (async function* () {
+          const iter = prompt[Symbol.asyncIterator]();
+          const first = (await iter.next()).value;
+          yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+          await new Promise<void>((resolve) => options.abortController.signal.addEventListener("abort", () => resolve(), { once: true }));
+        })();
+        gen.setPermissionMode = async (m: string) => {
+          if (m === "auto") throw new Error("auto mode unavailable for account");
+        };
+        gen.interrupt = async () => { interruptCalled++; };
+        gen.close = async () => {};
+        return gen;
+      },
+    };
+    const pendingTurn = bounceMgr.handle("turn/start", { prompt: "wait for interrupt", sendId: "b-7" });
+    await new Promise((r) => setTimeout(r, 15));
+    await assert.rejects(() => bounceMgr.handle("session/setSettings", { mode: "auto" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+    assert.equal(bounceMgr.session.permissionMode, "default");
+    const intRes = await bounceMgr.handle("turn/interrupt");
+    assert.equal(intRes.interrupted, true);
+    assert.equal(interruptCalled, 1);
+    const endedTurn = await pendingTurn;
+    assert.equal(endedTurn.status, "interrupted");
+    assert.equal(errFrames.filter((f) => f.method === "turn/completed").at(-1)?.params.status, "interrupted");
+    await bounceMgr.handle("session/close");
+  }
 
   console.log("sdk-host.test.ts: all assertions passed");
 } finally {

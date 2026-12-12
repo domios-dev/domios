@@ -3,6 +3,7 @@ import type {
   JsonValue,
   Operation,
   RpcReply,
+  RuntimeCommand,
   RuntimeContext,
   RuntimeFailure,
   RuntimePlan,
@@ -10,6 +11,7 @@ import type {
   RuntimeStep,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import { buildRuntimeAnswerReply } from "./runtimePrompts";
 import {
   applyOnboardingDecision,
   createClaudeOnboardingState,
@@ -17,6 +19,9 @@ import {
   retryDeclinedOnboarding,
 } from "./onboardingFlow";
 export { runtimeReduce } from "./runtimeReduce";
+
+// Definite pre-write RPC error codes where no inference prompt left the host.
+const PREWRITE_RPC_ERROR_CODES = new Set([-32601, -32602, -32010, -32011, -32012, -32013, -32096]);
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -36,21 +41,62 @@ function fail(code: RuntimeFailure["code"], message: string): never {
   throw { code, message } satisfies RuntimeFailure;
 }
 
-function rpcRequest(method: string, params: unknown, state: unknown = { stage: method }): RuntimePlan {
+function rpcRequest(
+  method: string,
+  params: unknown,
+  state: unknown = { stage: method },
+  target?: { threadId: string; turnId?: string },
+): RuntimePlan {
   return {
     action: {
       kind: "request",
-      call: { method, params: toJson(params) },
+      call: {
+        method,
+        params: toJson(params),
+        ...(target ? { target } : {}),
+      },
     },
     state: toJson(state),
   };
 }
 
-function refused(message: string, code: RuntimeFailure["code"] = "provider_refused", beforeAcceptance = false): RuntimeStep {
+function refused(
+  message: string,
+  code: RuntimeFailure["code"] = "provider_refused",
+  beforeAcceptance = false,
+): RuntimeStep {
   return { kind: "refused", reason: { code, message }, beforeAcceptance };
 }
 
+export function normalizeCommands(raw: unknown): RuntimeCommand[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RuntimeCommand[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (out.length >= 128) break;
+    const obj = asObject(entry);
+    const name = asText(obj.name);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const description = typeof obj.description === "string" ? obj.description.trim().slice(0, 256) : "";
+    const argumentHint = asText(obj.argumentHint);
+    out.push({ name, description, ...(argumentHint ? { argumentHint } : {}) });
+  }
+  return out;
+}
+
+function ownsOrDescends(ctx: RuntimeContext, threadId: string): boolean {
+  if (ctx.threadId === threadId) return true;
+  return ctx.threadParents.some((parent) => parent.threadId === threadId);
+}
+
 function validateBinding(ctx: RuntimeContext, op: Operation): void {
+  if (op.kind === "readHistory") {
+    if (!ctx.threadId || !ownsOrDescends(ctx, op.threadId)) {
+      fail("binding_mismatch", "History thread does not belong to this Claude SDK session");
+    }
+    return;
+  }
   if ("threadId" in op && op.threadId && ctx.threadId && op.threadId !== ctx.threadId) {
     fail("binding_mismatch", "Thread differs from the bound Claude SDK session");
   }
@@ -72,7 +118,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         cwd: ctx.cwd,
         model: op.settings.model,
         effort: op.settings.effort,
-        permissionMode: op.settings.mode ?? "default",
+        mode: op.settings.mode ?? "approval-required",
         systemPrompt: op.instructions,
       });
     case "resumeThread":
@@ -81,7 +127,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         cwd: ctx.cwd,
         model: op.settings.model,
         effort: op.settings.effort,
-        permissionMode: op.settings.mode ?? "default",
+        mode: op.settings.mode ?? "approval-required",
         systemPrompt: op.instructions,
       });
     case "forkThread":
@@ -89,6 +135,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         fail("binding_mismatch", "Fork requires an unbound child runtime");
       }
       return rpcRequest("session/fork", {
+        sessionId: op.sourceThreadId,
         sourceThreadId: op.sourceThreadId,
         turnId: op.turnId,
         cwd: ctx.cwd,
@@ -105,58 +152,112 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
           order: op.order ?? "asc",
         },
         { stage: "readHistory", threadId: op.threadId },
+        { threadId: op.threadId },
       );
-    case "submitTurn":
-      return rpcRequest("turn/start", {
-        threadId: op.threadId,
-        sendId: op.sendId,
-        prompt: op.input.text,
-        attachments: op.input.attachments,
-        model: op.settings.model,
-        effort: op.settings.effort,
-        permissionMode: op.settings.mode ?? "default",
-      });
-    case "interrupt":
-      return rpcRequest("turn/interrupt", {
-        threadId: op.threadId,
-        turnId: op.activeTurnId ?? ctx.activeTurnId,
-      });
+    case "submitTurn": {
+      const turnId = `${op.threadId}:turn:${op.sendId}`;
+      return rpcRequest(
+        "turn/start",
+        {
+          threadId: op.threadId,
+          turnId,
+          sendId: op.sendId,
+          prompt: op.input.text,
+          attachments: op.input.attachments,
+          model: op.settings.model,
+          effort: op.settings.effort,
+          mode: op.settings.mode ?? "approval-required",
+        },
+        { stage: "turn/start", turnId },
+        { threadId: op.threadId, turnId },
+      );
+    }
+    case "interrupt": {
+      const turnId = op.activeTurnId ?? ctx.activeTurnId;
+      const isActive = turnId
+        ? ctx.activeTurns.some((t) => t.threadId === op.threadId && t.turnId === turnId)
+        : false;
+      const beforeFirst = !turnId
+        && !ctx.activeTurnId
+        && ctx.claimedSends.some((c) => c.threadId === op.threadId);
+      if (!isActive && !beforeFirst) {
+        fail("provider_refused", "Interrupt requires an active Claude turn or pending first send");
+      }
+      return rpcRequest(
+        "turn/interrupt",
+        {
+          threadId: op.threadId,
+          ...(turnId ? { turnId } : {}),
+        },
+        { stage: "turn/interrupt" },
+        { threadId: op.threadId, ...(turnId ? { turnId } : {}) },
+      );
+    }
     case "answer": {
       const pending = ctx.pendingRequest;
       if (!pending || pending.requestId !== op.requestId) {
-        fail("binding_mismatch", "Answer has no exact pending permission request");
+        fail("binding_mismatch", "Answer has no exact pending request");
       }
-      const allow = op.answer.kind === "option" && op.answer.optionIndex === 0;
-      return rpcRequest("permission/respond", {
-        requestId: String(op.requestId),
-        decision: allow
-          ? { behavior: "allow" }
-          : { behavior: "deny", message: "Denied by owner" },
-      });
+      const value = buildRuntimeAnswerReply(pending.method, pending.params, op.answer);
+      return {
+        action: {
+          kind: "reply",
+          requestId: op.requestId,
+          result: { kind: "success", value },
+        },
+        state: { stage: "answer", method: pending.method },
+      };
     }
     case "answerQuestion":
-      return rpcRequest("question/respond", {
-        requestId: op.itemId,
-        decision: { behavior: "allow", answers: op.answers },
-      });
+      fail("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
         return rpcRequest("account/read", {}, { stage: "auth" });
       }
       if (op.action === "compact") {
-        return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId });
+        return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });
+      }
+      if (op.action === "commands") {
+        return rpcRequest("commands/list", {}, { stage: "commands" });
       }
       if (op.action === "model") {
         if (typeof op.value !== "string" || !op.value.trim()) {
           fail("invalid_schema", "Model control requires a non-empty model id");
         }
-        return rpcRequest("session/setModel", {
-          threadId: op.threadId ?? ctx.threadId,
-          model: op.value.trim(),
-        }, { stage: "session/setModel", model: op.value.trim() });
+        return rpcRequest(
+          "session/setModel",
+          {
+            threadId: op.threadId ?? ctx.threadId,
+            model: op.value.trim(),
+          },
+          { stage: "session/setModel", model: op.value.trim() },
+        );
+      }
+      if (op.action === "settings") {
+        const next = asObject(op.value);
+        const payload: Record<string, unknown> = { threadId: op.threadId ?? ctx.threadId };
+        if (next.model !== undefined) {
+          if (typeof next.model !== "string" || !next.model.trim()) {
+            fail("invalid_schema", "Settings model must be a non-empty string");
+          }
+          payload.model = next.model.trim();
+        }
+        if (next.effort !== undefined) {
+          if (next.effort !== null && typeof next.effort !== "string") {
+            fail("invalid_schema", "Settings effort must be a string or null");
+          }
+          payload.effort = next.effort;
+        }
+        if (next.mode !== undefined) {
+          if (typeof next.mode !== "string" || !next.mode.trim()) {
+            fail("invalid_schema", "Settings mode must be a non-empty string");
+          }
+          payload.mode = next.mode.trim();
+        }
+        return rpcRequest("session/setSettings", payload, { stage: "session/setSettings" });
       }
       if (op.action === "close") {
-        return rpcRequest("session/close", {});
+        return rpcRequest("session/close", {}, { stage: "close" });
       }
       fail("unsupported", `Unsupported Claude SDK control: ${op.action}`);
     }
@@ -178,7 +279,8 @@ export function runtimeResponse(
     const code = reply.error.code === -32012
       ? "binding_mismatch"
       : "provider_refused";
-    return refused(reply.error.message, code, op.kind === "submitTurn");
+    const beforeAcceptance = op.kind === "submitTurn" && PREWRITE_RPC_ERROR_CODES.has(reply.error.code);
+    return refused(reply.error.message, code, beforeAcceptance);
   }
 
   const value = asObject(reply.value);
@@ -194,6 +296,7 @@ export function runtimeResponse(
           midTurnInput: value.midTurnInput === true,
           sessionCapabilities: {
             compact: caps.compact === true,
+            ...(asText(caps.compactCommand) ? { compactCommand: asText(caps.compactCommand) } : {}),
             fork: caps.fork === true,
             list: caps.list === true,
             close: caps.close === true,
@@ -209,11 +312,13 @@ export function runtimeResponse(
       if (op.kind === "resumeThread" && threadId !== op.threadId) {
         return refused("Resumed Claude SDK session identity mismatch", "binding_mismatch");
       }
+      const commands = normalizeCommands(value.commands);
       const effectiveSettings: RuntimeSettings = {
         ...op.settings,
         ...(asText(value.model) ? { model: asText(value.model) } : {}),
         ...(asText(value.effort) ? { effort: asText(value.effort) } : {}),
         ...(asText(value.mode) ? { mode: asText(value.mode) } : {}),
+        ...(commands ? { commands } : {}),
       };
       return {
         kind: "complete",
@@ -258,7 +363,7 @@ export function runtimeResponse(
       };
     }
     case "submitTurn": {
-      const turnId = asText(value.turnId);
+      const turnId = asText(value.turnId) ?? asText(state.turnId);
       return {
         kind: "complete",
         result: {
@@ -282,13 +387,41 @@ export function runtimeResponse(
         };
       }
       if (state.stage === "session/setModel") {
-        const model = asText(value.model) ?? asText(state.model);
+        const model = asText(value.model);
         const threadId = op.threadId ?? ctx.threadId;
         return {
           kind: "complete",
           result: { kind: "done" },
           ...(threadId && model
             ? { events: [{ kind: "controlsConfirmed", threadId, settings: { model } }] }
+            : {}),
+        };
+      }
+      if (state.stage === "session/setSettings") {
+        const threadId = op.threadId ?? ctx.threadId;
+        const commands = normalizeCommands(value.commands);
+        const confirmed: RuntimeSettings = {
+          ...(asText(value.model) ? { model: asText(value.model) } : {}),
+          ...(asText(value.effort) ? { effort: asText(value.effort) } : {}),
+          ...(asText(value.mode) ? { mode: asText(value.mode) } : {}),
+          ...(commands ? { commands } : {}),
+        };
+        return {
+          kind: "complete",
+          result: { kind: "done" },
+          ...(threadId && Object.keys(confirmed).length > 0
+            ? { events: [{ kind: "controlsConfirmed", threadId, settings: confirmed }] }
+            : {}),
+        };
+      }
+      if (state.stage === "commands") {
+        const threadId = op.threadId ?? ctx.threadId;
+        const commands = normalizeCommands(value.commands);
+        return {
+          kind: "complete",
+          result: { kind: "done" },
+          ...(threadId && commands
+            ? { events: [{ kind: "controlsConfirmed", threadId, settings: { commands } }] }
             : {}),
         };
       }

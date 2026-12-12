@@ -102,15 +102,26 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(blockedStep.kind, "refused");
   assert.equal(blockedStep.beforeAcceptance, true);
 
-  // Reducer projects own thread frames and ignores foreign thread frames.
-  const reduced = runtimeReduce(boundCtx, null, [
+  // Reducer projects own thread frames, ignores foreign frames, NEVER synthesizes delivery from turn/started,
+  // and emits user row + sendEvidence ONLY on provider-verified user/delivered (once per sendId).
+  const noSynthetic = runtimeReduce(boundCtx, null, [
     { kind: "notification", method: "turn/started", params: { threadId: "foreign-sess", turnId: "t-bad" } },
     { kind: "notification", method: "turn/started", params: { threadId: "sess-1", turnId: "t-1", sendId: "send-1" } },
+  ]);
+  assert.ok(!noSynthetic.events.some((e) => e.kind === "sendEvidence"), "turn/started alone must never emit sendEvidence");
+  assert.ok(!noSynthetic.events.some((e) => e.kind === "chatItem" && e.item.type === "user"), "turn/started alone must never synthesize user row");
+
+  const reduced = runtimeReduce(boundCtx, noSynthetic.state, [
+    { kind: "notification", method: "user/delivered", params: { threadId: "foreign-sess", turnId: "t-1", sendId: "send-1", itemId: "u-foreign" } },
+    { kind: "notification", method: "user/delivered", params: { threadId: "sess-1", turnId: "t-1", sendId: "send-1", itemId: "11111111-1111-4111-8111-111111111111" } },
+    { kind: "notification", method: "user/delivered", params: { threadId: "sess-1", turnId: "t-1", sendId: "send-1", itemId: "11111111-1111-4111-8111-111111111111" } },
     { kind: "notification", method: "item/delta", params: { threadId: "sess-1", turnId: "t-1", message: { id: "a-1", text: "pong" } } },
     { kind: "notification", method: "usage/updated", params: { threadId: "sess-1", turnId: "t-1", usage: { input_tokens: 10, output_tokens: 4 }, totalCostUsd: 0.0002 } },
     { kind: "notification", method: "turn/completed", params: { threadId: "sess-1", turnId: "t-1", status: "completed" } },
   ]);
-  assert.ok(reduced.events.some((e) => e.kind === "sendEvidence" && e.sendId === "send-1"));
+  assert.equal(reduced.events.filter((e) => e.kind === "sendEvidence" && e.sendId === "send-1").length, 1);
+  assert.ok(reduced.events.some((e) => e.kind === "sendEvidence" && e.itemId === "11111111-1111-4111-8111-111111111111"));
+  assert.equal(reduced.events.filter((e) => e.kind === "chatItem" && e.item.type === "user").length, 1);
   assert.ok(reduced.events.some((e) => e.kind === "chatItem" && e.item.content === "pong"));
   assert.ok(reduced.events.some((e) => e.kind === "usage" && e.usage.input_tokens === 10));
   assert.ok(reduced.events.some((e) => e.kind === "turnState" && e.state === "idle"));
@@ -137,6 +148,122 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     value: { threadId: "wrong-sess", items: [] },
   });
   assert.equal(histBad.kind, "refused");
+
+  // 2b. I1–I6 bridge invariants: turnScoped target, honest beforeAcceptance, fork sessionId,
+  //     interrupt target, bidirectional permission/question Reply, settings control, streaming dedupe, subagent & rate limits.
+  assert.equal(turnPlan.action.kind, "request");
+  assert.equal(turnPlan.action.call.target?.threadId, "sess-1");
+  assert.equal(turnPlan.action.call.target?.turnId, "sess-1:turn:send-1");
+
+  const postWriteErr = runtimeResponse(boundCtx, {
+    kind: "submitTurn",
+    threadId: "sess-1",
+    sendId: "send-1",
+    input: { text: "ping", attachments: [] },
+    settings: { model: "haiku" },
+  }, turnPlan.state, {
+    kind: "error",
+    error: { code: -32603, message: "Transport lost after write" },
+  });
+  assert.equal(postWriteErr.kind, "refused");
+  assert.equal(postWriteErr.beforeAcceptance, false);
+
+  const forkPlan = runtimePlan(makeCtx(), { kind: "forkThread", sourceThreadId: "sess-1", turnId: "t-1" });
+  assert.equal(forkPlan.action.kind, "request");
+  assert.equal((forkPlan.action.call.params as Record<string, unknown>).sessionId, "sess-1");
+
+  const intCtx = makeCtx({ threadId: "sess-1", activeTurnId: "t-1", activeTurns: [{ threadId: "sess-1", turnId: "t-1" }] });
+  const intPlan = runtimePlan(intCtx, { kind: "interrupt", threadId: "sess-1", activeTurnId: "t-1" });
+  assert.equal(intPlan.action.kind, "request");
+  assert.deepEqual(intPlan.action.call.target, { threadId: "sess-1", turnId: "t-1" });
+
+  const settingsPlan = runtimePlan(boundCtx, {
+    kind: "control",
+    threadId: "sess-1",
+    action: "settings",
+    value: { model: "haiku", effort: "high", mode: "auto-accept-edits" },
+  });
+  assert.equal(settingsPlan.action.kind, "request");
+  assert.equal(settingsPlan.action.call.method, "session/setSettings");
+  const settingsStep = runtimeResponse(boundCtx, {
+    kind: "control",
+    threadId: "sess-1",
+    action: "settings",
+    value: { model: "haiku", effort: "high", mode: "auto-accept-edits" },
+  }, settingsPlan.state, {
+    kind: "success",
+    value: { model: "haiku", effort: "high", mode: "auto-accept-edits", commands: [{ name: "compact", description: "Compact" }] },
+  });
+  assert.equal(settingsStep.kind, "complete");
+  assert.equal(settingsStep.events?.[0]?.kind, "controlsConfirmed");
+
+  // Spoofed notification permission/question requests are ignored; real JSON-RPC requests project valid wire prompts.
+  const promptReduced = runtimeReduce(boundCtx, null, [
+    { kind: "notification", method: "permission/request", params: { threadId: "sess-1", requestId: "spoof", toolName: "Bash" } },
+    {
+      kind: "request",
+      requestId: "perm-1",
+      method: "permission/request",
+      params: { threadId: "sess-1", turnId: "t-1", toolName: "Edit", action: "write", summary: "Edit a.ts", allowAlways: true },
+    },
+    {
+      kind: "request",
+      requestId: "q-1",
+      method: "question/request",
+      params: {
+        threadId: "sess-1",
+        turnId: "t-1",
+        questions: [{ id: "q1", header: "Choice", question: "Pick one?", options: [{ label: "A" }, { label: "B" }], multiSelect: true }],
+      },
+    },
+    { kind: "notification", method: "request/resolved", params: { threadId: "sess-1", requestId: "perm-1" } },
+    { kind: "notification", method: "subagent/updated", params: { threadId: "sess-1", turnId: "t-1", agentId: "sub-1", parentThreadId: "sess-1", ordinal: 1, state: "running" } },
+    { kind: "notification", method: "context/updated", params: { threadId: "sess-1", used_tokens: 1500, window_tokens: 200000 } },
+    { kind: "notification", method: "rateLimits/updated", params: { threadId: "sess-1", rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }] } },
+  ]);
+  assert.ok(!promptReduced.events.some((e) => e.kind === "prompt" && e.requestId === "spoof"));
+  const permEvent = promptReduced.events.find((e) => e.kind === "prompt" && e.requestId === "perm-1");
+  assert.ok(permEvent && permEvent.kind === "prompt" && permEvent.permission?.action === "write");
+  assert.equal(permEvent.prompt.options[0].value, "allow_once");
+  const qEvent = promptReduced.events.find((e) => e.kind === "prompt" && e.requestId === "q-1");
+  assert.ok(qEvent && qEvent.kind === "prompt" && qEvent.permission === undefined);
+  assert.equal(qEvent.prompt.options.length, 0);
+  assert.equal((qEvent.elicitation as Record<string, unknown>)?.mode, "questions");
+  assert.ok(promptReduced.events.some((e) => e.kind === "promptResolved" && e.requestId === "perm-1"));
+  assert.ok(promptReduced.events.some((e) => e.kind === "chatItem" && e.item.toolName === "agent_activity"));
+  assert.ok(promptReduced.events.some((e) => e.kind === "context" && e.used_tokens === 1500));
+  assert.ok(promptReduced.events.some((e) => e.kind === "rateLimits" && e.rateLimits[0].usedPercent === 35));
+
+  // Answer produces RuntimeAction::Reply for both permission and AskUserQuestion and rejects foreign question keys.
+  const permAnsPlan = runtimePlan(
+    makeCtx({
+      threadId: "sess-1",
+      pendingRequest: { requestId: "perm-1", method: "permission/request", params: { allowAlways: true } },
+    }),
+    { kind: "answer", requestId: "perm-1", answer: { kind: "choice", values: ["allow_once"] } },
+  );
+  assert.equal(permAnsPlan.action.kind, "reply");
+  assert.equal(permAnsPlan.action.requestId, "perm-1");
+
+  const qPendingCtx = makeCtx({
+    threadId: "sess-1",
+    pendingRequest: {
+      requestId: "q-1",
+      method: "question/request",
+      params: { questions: [{ id: "q1", header: "Choice", question: "Pick?", options: [{ label: "A" }], multiSelect: true }] },
+    },
+  });
+  const qAnsPlan = runtimePlan(qPendingCtx, {
+    kind: "answer",
+    requestId: "q-1",
+    answer: { kind: "text", text: JSON.stringify({ action: "answer", answers: { q1: ["A", "Custom"] } }) },
+  });
+  assert.equal(qAnsPlan.action.kind, "reply");
+  assert.throws(() => runtimePlan(qPendingCtx, {
+    kind: "answer",
+    requestId: "q-1",
+    answer: { kind: "text", text: JSON.stringify({ action: "answer", answers: { foreign: "bad" } }) },
+  }));
 }
 
 // 3. R4: Structured onboarding preserves absent-provider offer, decline, retry, stale binding rejection, and reordered/unknown choice refusal.
