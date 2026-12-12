@@ -20,14 +20,23 @@ pub(crate) fn open(
         .agent_registry
         .provider_arc(provider)
         .ok_or("Harness is unavailable")?;
-    let invocation = crate::service::provider_accounts::login_invocation(svc, provider, account)?;
-    let runtime = adapter.agent_runtime().is_some();
-    if !runtime && adapter.cli_login().is_none() {
+    let cli_login = adapter.cli_login().is_some();
+    let runtime = !cli_login && adapter.agent_runtime().is_some();
+    if !runtime && !cli_login {
         return Err("This harness has no account sign-in method".into());
+    }
+    if cli_login
+        && adapter
+            .agent_runtime()
+            .and_then(|capability| capability.sdk_runtime)
+            .is_some()
+    {
+        super::super::sdk_runtime_preflight::verify_plugin_trust(adapter.as_ref())?;
     }
     let capability = adapter
         .account_capability()
         .ok_or("This harness does not support isolated accounts")?;
+    let invocation = crate::service::provider_accounts::login_invocation(svc, provider, account)?;
     let cwd = match invocation.as_ref() {
         Some(context) => context
             .environment_entries()
@@ -98,13 +107,23 @@ pub(crate) fn open(
                     if let Some(tab) = owner.mux.write().get_tab_mut(&target).filter(|tab| {
                         tab.session_binding_nonce.as_deref() == Some(binding.as_str())
                     }) {
+                        let existing_reason = tab
+                            .agent_runtime_state
+                            .as_ref()
+                            .filter(|state| state["state"] == "degraded")
+                            .and_then(|state| state["reason"].as_str())
+                            .map(str::trim)
+                            .filter(|reason| !reason.is_empty())
+                            .map(|reason| safe_reason(reason, None));
+                        let reason = existing_reason
+                            .unwrap_or_else(|| safe_reason(&error.to_string(), None));
                         let epoch = tab
                             .agent_runtime_state
                             .as_ref()
                             .and_then(|state| state["epoch"].as_u64())
                             .unwrap_or(0);
                         tab.agent_runtime_state = Some(
-                            json!({"state":"degraded","epoch":epoch,"auth":"unknown","reason":"Account sign-in could not start"}),
+                            json!({"state":"degraded","epoch":epoch,"auth":"unknown","reason":reason}),
                         );
                     }
                     crate::service::provider_accounts::login_changed(&owner, &target);

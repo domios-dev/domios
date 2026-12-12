@@ -438,7 +438,13 @@ fn claim(session: &Arc<Session>, tab: &str) -> Result<(), String> {
 }
 /// Login failures reach the card and the log; a submitted key never does, and provider text stays bounded.
 fn safe_reason(reason: &str, secret: Option<&str>) -> String {
-    let mut reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut reason = reason
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if let Some(secret) = secret.map(str::trim).filter(|secret| !secret.is_empty()) {
         reason = reason.replace(secret, "<redacted>");
     }

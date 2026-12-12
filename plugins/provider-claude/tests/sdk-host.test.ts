@@ -137,6 +137,8 @@ try {
     }),
   });
   const subInit = await subMgr.handle("initialize", { cwd: tmpDir });
+  assert.equal(subInit.sessionCapabilities.compactCommand, "compact");
+  assert.ok(!subInit.sessionCapabilities.compactCommand.includes("/"));
   assert.equal(subInit.account.billingMode, "subscription");
   assert.equal(subInit.account.cliAuth, "authenticated");
   assert.equal(subInit.account.skipLogin, true);

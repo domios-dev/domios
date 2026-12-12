@@ -206,3 +206,142 @@ fn failed_add_draft_can_be_canceled_without_touching_existing_accounts_or_shared
     cancel(&fixture.service, &provider, None, Some(&fresh.generation)).unwrap();
     assert!(!state.sign_ins.lock().contains_key(&provider));
 }
+
+#[test]
+fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_trust() {
+    use codeterm_plugin::provider::ProviderTrust;
+
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let provider = format!("claude-sdk-fixture-{}", uuid::Uuid::new_v4().simple());
+    let usual = fixture.temp.path().join("usual-home");
+    std::fs::create_dir_all(&usual).unwrap();
+    super::super::test_support::configure(
+        &fixture.service,
+        fixture.temp.path().join("account-data"),
+        fixture.temp.path().join("config.json"),
+    )
+    .unwrap();
+    let manifest_json = json!({
+        "id": provider,
+        "version": "1.15.0",
+        "displayName": "Claude Code",
+        "binaryName": "claude",
+        "cliBinary": "claude",
+        "permissions": { "subprocess": { "allow": ["node", "claude"] } },
+        "capabilities": {
+            "agentProvider": true,
+            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
+            "agentRuntime": {
+                "runtime": "stdio-jsonrpc",
+                "command": { "binary": "node", "args": [] },
+                "sdkRuntime": {
+                    "bundleScript": "sdk-host/index.mjs",
+                    "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+                    "sdkVersion": "0.3.321",
+                    "minHostRuntimeVersion": "18.14.0",
+                    "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
+                    "requiredCliBinary": "claude"
+                },
+                "requestMethods": { "initialize": ["initialize"] },
+                "notificationMethods": []
+            }
+        },
+        "accounts": {
+            "homeEnvironment": "ACCOUNT_ACTOR_TEST_HOME",
+            "defaultHome": usual,
+            "secretEnvironment": ["ACCOUNT_ACTOR_TEST_TOKEN"],
+            "isolatedPaths": [".credentials.json"],
+            "sharedPaths": [],
+            "continuation": "unverified"
+        },
+        "cliLogin": {
+            "methods": [
+                { "id": "subscription", "label": "Subscription", "args": ["auth", "login", "--claudeai"] },
+                { "id": "console", "label": "Console", "args": ["auth", "login", "--console"] },
+                { "id": "sso", "label": "SSO", "args": ["auth", "login", "--sso"] }
+            ],
+            "urlPattern": "(https://example.test/[^ ]+)",
+            "timeoutMs": 1000,
+            "codeInput": true
+        }
+    })
+    .to_string();
+    let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
+    let vm = Arc::new(PluginVm::from_source(&provider, "module.exports={}".into()).unwrap());
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(JsProvider::new_with_trust(
+            manifest,
+            vm,
+            ProviderTrust::System,
+        )));
+
+    begin(&fixture.service, &provider, None).unwrap();
+    let projected = project(&fixture.service, &provider);
+    let adding = projected.adding.as_ref().unwrap();
+    assert_eq!(adding.status, "signingIn");
+    let context = adding.context.as_ref().unwrap();
+    assert_eq!(context.state["state"], "loginPending");
+    assert_eq!(context.state["epoch"], 0);
+    assert_eq!(context.state["loginCodeInput"], true);
+    let choice_ids: Vec<_> = context.state["loginChoices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|choice| choice["id"].as_str())
+        .collect();
+    assert_eq!(choice_ids, vec!["subscription", "console", "sso"]);
+    cancel(&fixture.service, &provider, None, projected.id.as_deref()).unwrap();
+    assert!(project(&fixture.service, &provider).adding.is_none());
+
+    let unverified = format!("claude-unverified-{}", uuid::Uuid::new_v4().simple());
+    let unverified_manifest = PluginManifest::from_json_str(
+        &manifest_json.replace(&provider, &unverified),
+    )
+    .unwrap();
+    let unverified_vm =
+        Arc::new(PluginVm::from_source(&unverified, "module.exports={}".into()).unwrap());
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(JsProvider::new_with_trust(
+            unverified_manifest,
+            unverified_vm,
+            ProviderTrust::Unverified,
+        )));
+    begin(&fixture.service, &unverified, None).unwrap();
+    let failed = project(&fixture.service, &unverified);
+    assert_eq!(
+        failed.adding.as_ref().map(|entry| entry.status),
+        Some("failed")
+    );
+    assert!(failed
+        .adding
+        .as_ref()
+        .and_then(|entry| entry.details.as_deref())
+        .is_some_and(|detail| detail.contains("integrity verification failed")));
+    cancel(&fixture.service, &unverified, None, failed.id.as_deref()).unwrap();
+    assert!(project(&fixture.service, &unverified).adding.is_none());
+}
+
+#[test]
+fn degraded_sign_in_runtime_preserves_sanitized_reason_and_falls_back_when_empty() {
+    assert_eq!(
+        sanitized_runtime_reason(Some("  invalid_schema:\n\tinvalid\x07 runtime  ")),
+        "invalid_schema: invalid runtime"
+    );
+    assert_eq!(
+        sanitized_runtime_reason(Some("   \n\t  ")),
+        "The sign-in runtime could not start. Cancel and try again."
+    );
+    assert_eq!(
+        sanitized_runtime_reason(None),
+        "The sign-in runtime could not start. Cancel and try again."
+    );
+    let oversized = "x".repeat(400);
+    let bounded = sanitized_runtime_reason(Some(&oversized));
+    assert_eq!(bounded.chars().count(), 300);
+    assert!(bounded.ends_with('…'));
+}

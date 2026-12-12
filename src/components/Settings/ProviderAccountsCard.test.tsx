@@ -195,9 +195,22 @@ it("routes duplicate and failed additions to retry without adding a row or expos
   await click("Try again");
   expect(onAction).toHaveBeenLastCalledWith({ action: "retryAdd" });
   expect(host.querySelectorAll("[data-account-id]")).toHaveLength(2);
+  let resolveCancel!: () => void;
+  onAction.mockImplementationOnce(() => new Promise<void>(done => { resolveCancel = done; }));
+  await click("Cancel");
+  expect(onAction).toHaveBeenLastCalledWith({ action: "cancelAdd" });
+  expect(button("Cancel").disabled).toBe(true);
+  expect(button("Try again").disabled).toBe(true);
+  expect(button("Add account").disabled).toBe(true);
+  const callsWhilePending = onAction.mock.calls.length;
+  await render();
+  expect(onAction).toHaveBeenCalledTimes(callsWhilePending);
+  await act(async () => resolveCancel());
+  expect(button("Cancel").disabled).toBe(false);
   snapshot = { ...snapshot, adding: { status: "failed", failureKind: "sharedFileLinkUnsupported", details: "opaque link failure" } };
   await render();
   expect(host.textContent).toContain("Shared file linking is unsupported on this machine.");
+  expect(button("Cancel")).toBeDefined();
   expect(host.querySelectorAll("[data-account-id]")).toHaveLength(snapshot.accounts.length);
 
 });

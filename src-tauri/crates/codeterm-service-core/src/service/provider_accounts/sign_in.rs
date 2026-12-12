@@ -534,7 +534,7 @@ pub(super) fn changed(svc: &ServiceContext, tab: &str) {
             svc,
             &provider,
             &entry,
-            "The sign-in runtime could not start. Cancel and try again.".into(),
+            sanitized_runtime_reason(current["reason"].as_str()),
         );
         return;
     }
@@ -809,6 +809,25 @@ fn finish(svc: &ServiceContext, provider: &str, entry: &Entry, result: Result<Ve
             emit(svc, provider);
         }
         Err(error) => fail(svc, provider, entry, error),
+    }
+}
+
+fn sanitized_runtime_reason(reason: Option<&str>) -> String {
+    let cleaned = reason
+        .unwrap_or_default()
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned.is_empty() {
+        return "The sign-in runtime could not start. Cancel and try again.".into();
+    }
+    if cleaned.chars().count() > 300 {
+        cleaned.chars().take(299).chain(['…']).collect()
+    } else {
+        cleaned
     }
 }
 
