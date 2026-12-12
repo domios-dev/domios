@@ -41,6 +41,7 @@ import {
   createSessionRecord,
   createSuggestionTailController,
   createTurnStreamState,
+  emitSuggestionDiagnostic,
   emptyPromptStream,
   extractMsgSessionId,
   handleSystemMessage,
@@ -766,6 +767,13 @@ export class ClaudeSdkSessionManager {
 
     const promptSuggestionsEnabled = params.promptSuggestions === true
       && params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
+    const suggestionDiagnosticsEnabled = params.hostSuggestionDiagnostics === true;
+    emitSuggestionDiagnostic(this.emit, suggestionDiagnosticsEnabled, {
+      stage: "sdk_query",
+      requested: params.promptSuggestions === true,
+      optionPassed: promptSuggestionsEnabled,
+      firstTurn: !this.session.persisted && !isDeferredForkTurn,
+    });
     const queryOptions = {
       cwd: this.session.cwd,
       model: this.session.model || undefined,
@@ -810,6 +818,7 @@ export class ClaudeSdkSessionManager {
       releasePrompt,
       controller,
       promptSuggestionsEnabled,
+      suggestionDiagnosticsEnabled,
       isDeferredForkTurn,
       forkSourceId,
     });
@@ -866,6 +875,7 @@ export class ClaudeSdkSessionManager {
     releasePrompt,
     controller,
     promptSuggestionsEnabled = false,
+    suggestionDiagnosticsEnabled = false,
     isDeferredForkTurn = false,
     forkSourceId = null,
   }) {
@@ -905,10 +915,8 @@ export class ClaudeSdkSessionManager {
         }
         processTurnMessage(ctx, threadId, turnId, msg, streamState);
         if (streamState.sawResult) {
+          if (promptSuggestionsEnabled) break;
           releasePrompt();
-          if (promptSuggestionsEnabled) {
-            break;
-          }
         }
       }
 
@@ -942,23 +950,15 @@ export class ClaudeSdkSessionManager {
           ...(error ? { error } : {}),
         }));
       }
-      if (
-        promptSuggestionsEnabled
-        && !sawStreamEof
-        && !this.closed
-        && status === "completed"
-        && this.session?.sessionId
-        && !controller?.signal?.aborted
-      ) {
-        pendingTail = {
-          iterator,
-          queryHandle,
-          controller,
-          releasePrompt,
-          threadId: this.session.sessionId,
-          turnId,
-          sessionRef: this.session,
-        };
+      if (promptSuggestionsEnabled) {
+        if (!sawStreamEof && !this.closed && status === "completed" && this.session?.sessionId && !controller?.signal?.aborted) {
+          pendingTail = { iterator, queryHandle, controller, releasePrompt, threadId: this.session.sessionId, turnId, sessionRef: this.session, diagnosticsEnabled: suggestionDiagnosticsEnabled };
+        } else {
+          emitSuggestionDiagnostic(this.emit, suggestionDiagnosticsEnabled, {
+            stage: "sdk_tail",
+            outcome: sawStreamEof ? "not_started_eof" : "not_started_status",
+          });
+        }
       }
       return { status, error, userAccepted: streamState.sawUserAccepted };
     } catch (error) {
@@ -974,15 +974,17 @@ export class ClaudeSdkSessionManager {
       }
       return { status, error: message, userAccepted: streamState.sawUserAccepted };
     } finally {
-      releasePrompt();
       this.#cancelPendingControls("Turn ended before decision");
       if (this.activeTurn?.turnId === turnId) {
         this.activeTurn = null;
       }
       if (pendingTail) {
         this.suggestionTail.start(pendingTail);
-      } else if (!sawStreamEof) {
-        void teardownQueryHandle(iterator, queryHandle);
+      } else {
+        releasePrompt();
+        if (!sawStreamEof) {
+          void teardownQueryHandle(iterator, queryHandle);
+        }
       }
     }
   }

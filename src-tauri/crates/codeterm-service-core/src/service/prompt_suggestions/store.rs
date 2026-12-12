@@ -29,11 +29,67 @@ enum NativeTurnState {
     },
 }
 
+#[cfg(debug_assertions)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeSuggestionDiag {
+    pub recorded: bool,
+    pub effective_request: bool,
+    pub direct_local_owner: bool,
+    pub global_enabled: bool,
+    pub native_enabled: bool,
+    pub sdk_option_passed: Option<bool>,
+    pub first_turn: Option<bool>,
+    pub sdk_outcome: &'static str,
+    pub host_outcome: &'static str,
+}
+
+#[cfg(debug_assertions)]
+impl Default for NativeSuggestionDiag {
+    fn default() -> Self {
+        Self {
+            recorded: false,
+            effective_request: false,
+            direct_local_owner: false,
+            global_enabled: false,
+            native_enabled: false,
+            sdk_option_passed: None,
+            first_turn: None,
+            sdk_outcome: "none",
+            host_outcome: "none",
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl NativeSuggestionDiag {
+    pub fn format_header_value(&self) -> String {
+        let opt_bool = |v: Option<bool>| match v {
+            Some(true) => "1",
+            Some(false) => "0",
+            None => "none",
+        };
+        let b = |v: bool| if v { "1" } else { "0" };
+        format!(
+            "req={};owner={};global={};native={};sdk_opt={};first_turn={};sdk={};host={}",
+            b(self.effective_request),
+            b(self.direct_local_owner),
+            b(self.global_enabled),
+            b(self.native_enabled),
+            opt_bool(self.sdk_option_passed),
+            opt_bool(self.first_turn),
+            self.sdk_outcome,
+            self.host_outcome,
+        )
+    }
+}
+
 #[derive(Default)]
 struct TabSuggestionEntry {
     generation: u64,
     active: Option<StoredSuggestion>,
     native: NativeTurnState,
+    #[cfg(debug_assertions)]
+    diag: NativeSuggestionDiag,
 }
 
 #[derive(Default)]
@@ -273,5 +329,68 @@ impl PromptSuggestionStore {
             .remove(tab_id)
             .and_then(|entry| entry.active)
             .is_some()
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn record_diag_submit(
+        &self,
+        tab_id: &str,
+        direct_local_owner: bool,
+        global_enabled: bool,
+        native_enabled: bool,
+        effective_request: bool,
+    ) {
+        let mut tabs = self.tabs.lock();
+        let entry = tabs.entry(tab_id.to_string()).or_default();
+        entry.diag = NativeSuggestionDiag {
+            recorded: true,
+            effective_request,
+            direct_local_owner,
+            global_enabled,
+            native_enabled,
+            sdk_option_passed: None,
+            first_turn: None,
+            sdk_outcome: if effective_request { "pending" } else { "none" },
+            host_outcome: if effective_request { "pending" } else { "none" },
+        };
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn record_diag_sdk_query(
+        &self,
+        tab_id: &str,
+        option_passed: bool,
+        first_turn: bool,
+    ) {
+        let mut tabs = self.tabs.lock();
+        let entry = tabs.entry(tab_id.to_string()).or_default();
+        entry.diag.recorded = true;
+        entry.diag.sdk_option_passed = Some(option_passed);
+        entry.diag.first_turn = Some(first_turn);
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn record_diag_sdk_outcome(&self, tab_id: &str, outcome: &'static str) {
+        let mut tabs = self.tabs.lock();
+        let entry = tabs.entry(tab_id.to_string()).or_default();
+        entry.diag.recorded = true;
+        entry.diag.sdk_outcome = outcome;
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn record_diag_host_outcome(&self, tab_id: &str, outcome: &'static str) {
+        let mut tabs = self.tabs.lock();
+        let entry = tabs.entry(tab_id.to_string()).or_default();
+        entry.diag.recorded = true;
+        entry.diag.host_outcome = outcome;
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn get_diag(&self, tab_id: &str) -> Option<NativeSuggestionDiag> {
+        self.tabs
+            .lock()
+            .get(tab_id)
+            .filter(|entry| entry.diag.recorded)
+            .map(|entry| entry.diag.clone())
     }
 }

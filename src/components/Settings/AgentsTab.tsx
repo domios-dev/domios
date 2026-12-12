@@ -88,7 +88,7 @@ export function AgentsOverview({
       {nativeSuggestionProviders.length > 0 && (
         <NativePromptSuggestionsCard
           globalEnabled={config.prompt_suggestions_enabled !== false}
-          checked={Boolean(config.agent?.native_prompt_suggestions)}
+          checked={config.agent?.native_prompt_suggestions !== false}
           providerNames={nativeSuggestionProviders.map((p) => p.display_name)}
           onChange={(v) => onUpdate("agent", { native_prompt_suggestions: v })}
         />
@@ -242,7 +242,7 @@ export function AgentProviderScreen({
       {provider.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true && (
         <NativePromptSuggestionsCard
           globalEnabled={fullConfig.prompt_suggestions_enabled !== false}
-          checked={Boolean(fullConfig.agent?.native_prompt_suggestions)}
+          checked={fullConfig.agent?.native_prompt_suggestions !== false}
           providerNames={[provider.display_name]}
           onChange={(v) => onUpdateFullConfig({
             ...fullConfig,
@@ -326,14 +326,14 @@ function NativePromptSuggestionsCard({
       <SettingsCard
         icon={<Sparkles size={16} />}
         title="Next-prompt suggestions"
-        description={`Off by default. When enabled, eligible interactive ${scopeLabel} sessions offer one editable Tab suggestion after a completed reply without sending automatically.`}
+        description={`On by default. When enabled, eligible interactive ${scopeLabel} sessions offer one editable Tab suggestion after a completed reply without sending automatically.`}
       >
         <Toggle
           label="Native next-prompt suggestions"
           checked={checked}
           disabled={!globalEnabled}
           description={globalEnabled
-            ? "Uses the provider SDK's native post-turn suggestion stream on opted-in interactive turns only."
+            ? "Uses the provider SDK's native post-turn suggestion stream on eligible interactive turns only."
             : "Global prompt suggestions (prompt_suggestions_enabled) are currently disabled."}
           onChange={onChange}
         />

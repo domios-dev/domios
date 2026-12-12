@@ -260,6 +260,77 @@ pub(crate) fn on_runtime_turn_working(
     }
 }
 
+#[cfg(debug_assertions)]
+pub(crate) fn record_native_submit_diag(
+    svc: &ServiceContext,
+    tab_id: &str,
+    direct_local_owner: bool,
+    global_enabled: bool,
+    native_enabled: bool,
+    effective_request: bool,
+) {
+    svc.prompt_suggestion_store().record_diag_submit(
+        tab_id,
+        direct_local_owner,
+        global_enabled,
+        native_enabled,
+        effective_request,
+    );
+    log::debug!(
+        "[prompt-suggestion-diag] stage=submit_gate owner={direct_local_owner} global={global_enabled} native={native_enabled} req={effective_request}"
+    );
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn record_native_sdk_diagnostic(
+    svc: &ServiceContext,
+    tab_id: &str,
+    params: &serde_json::Value,
+) {
+    match params.get("stage").and_then(serde_json::Value::as_str) {
+        Some("sdk_query") => {
+            let option_passed = params
+                .get("optionPassed")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let first_turn = params
+                .get("firstTurn")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            svc.prompt_suggestion_store()
+                .record_diag_sdk_query(tab_id, option_passed, first_turn);
+            log::debug!(
+                "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} first_turn={first_turn}"
+            );
+        }
+        Some("sdk_tail") => {
+            let outcome = match params.get("outcome").and_then(serde_json::Value::as_str) {
+                Some("received") => "received",
+                Some("rejected_foreign") => "rejected_foreign",
+                Some("rejected_empty") => "rejected_empty",
+                Some("eof_without_frame") => "eof_without_frame",
+                Some("timeout") => "timeout",
+                Some("cancelled") => "cancelled",
+                Some("error") => "error",
+                Some("not_started_eof") => "not_started_eof",
+                Some("not_started_status") => "not_started_status",
+                _ => "unknown",
+            };
+            svc.prompt_suggestion_store()
+                .record_diag_sdk_outcome(tab_id, outcome);
+            log::debug!("[prompt-suggestion-diag] stage=sdk_tail outcome={outcome}");
+        }
+        _ => {}
+    }
+}
+
+#[cfg(debug_assertions)]
+fn record_native_host_diag(svc: &ServiceContext, tab_id: &str, outcome: &'static str) {
+    svc.prompt_suggestion_store()
+        .record_diag_host_outcome(tab_id, outcome);
+    log::debug!("[prompt-suggestion-diag] stage=host_delivery outcome={outcome}");
+}
+
 pub(crate) fn prepare_native_turn_completed(
     svc: &ServiceContext,
     tab_id: &str,
@@ -273,6 +344,8 @@ pub(crate) fn prepare_native_turn_completed(
         return;
     }
     if !is_native_sdk_turn_eligible(svc, tab_id) {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "dropped_ineligible");
         svc.clear_prompt_suggestion(tab_id);
         return;
     }
@@ -289,6 +362,8 @@ pub(crate) fn prepare_native_turn_completed(
             .is_some_and(is_error_message)
     };
     if has_error_tail {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "cleared_error_tail");
         svc.clear_prompt_suggestion(tab_id);
         return;
     }
@@ -315,19 +390,32 @@ pub(crate) fn on_native_runtime_suggestion(
     raw_suggestion: &str,
     live: bool,
 ) {
-    if !live
-        || !provider_supports_native_prompt_suggestions(session)
-        || !is_native_sdk_turn_eligible(svc, tab_id)
-    {
+    if !provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
+    if !live {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "dropped_non_live");
+        return;
+    }
+    if !is_native_sdk_turn_eligible(svc, tab_id) {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "dropped_ineligible");
         return;
     }
     if session.context.lock().active_turn_id.is_some() {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "dropped_active_turn");
         return;
     }
     if !session.has_completed_turn(thread_id, turn_id) {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "dropped_uncompleted");
         return;
     }
     let Some(filtered) = filter::accept_suggestion(raw_suggestion) else {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "rejected_filter");
         return;
     };
     let turn_key = format!("{thread_id}:{turn_id}");
@@ -338,10 +426,15 @@ pub(crate) fn on_native_runtime_suggestion(
         &turn_key,
         filtered.clone(),
     ) {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "delivered");
         emit_changed(
             svc,
             &PromptSuggestionPayload::active(tab_id, turn_key, filtered),
         );
+    } else {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "dropped_stale_or_duplicate");
     }
 }
 
@@ -492,6 +585,13 @@ impl ServiceContext {
         if self.prompt_suggestion_store().clear_displayed(tab_id) {
             emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
         }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn native_prompt_suggestion_diag_header(&self, tab_id: &str) -> Option<String> {
+        self.prompt_suggestion_store()
+            .get_diag(tab_id)
+            .map(|diag| diag.format_header_value())
     }
 
     pub fn clear_prompt_suggestion(&self, tab_id: &str) {

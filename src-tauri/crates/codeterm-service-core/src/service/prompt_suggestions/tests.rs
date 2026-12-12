@@ -690,12 +690,21 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_sampled_provider() {
     }
 
     assert!(
-        !fixture
+        fixture
             .service
             .configuration()
             .agent
             .native_prompt_suggestions
     );
+    assert!(is_native_sdk_turn_eligible(&fixture.service, &native_tab));
+    assert!(is_tab_eligible(&fixture.service, &sampled_tab));
+
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .agent
+        .native_prompt_suggestions = false;
     assert!(!is_native_sdk_turn_eligible(&fixture.service, &native_tab));
     assert!(is_tab_eligible(&fixture.service, &sampled_tab));
 
@@ -806,7 +815,13 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
         );
     };
 
-    // 1. Default off: Working -> Idle -> PromptSuggestion stays silent and skips fallback sampling.
+    // 1. Explicit off: Working -> Idle -> PromptSuggestion stays silent and skips fallback sampling.
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .agent
+        .native_prompt_suggestions = false;
     crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
@@ -825,7 +840,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
         PromptSuggestionPayload::empty(&tab_id)
     );
 
-    // 2. Opted-in eligible interactive turn through real subscriber:
+    // 2. Enabled (default ON): eligible interactive turn through real subscriber:
     //    arm -> Working (incl. repeated Working & status reconciliation) -> Idle -> filtered PromptSuggestion!
     fixture
         .service
@@ -833,6 +848,20 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
         .lock()
         .agent
         .native_prompt_suggestions = true;
+    #[cfg(debug_assertions)]
+    {
+        record_native_submit_diag(&fixture.service, &tab_id, true, true, true, true);
+        record_native_sdk_diagnostic(
+            &fixture.service,
+            &tab_id,
+            &serde_json::json!({ "stage": "sdk_query", "optionPassed": true, "firstTurn": true }),
+        );
+        record_native_sdk_diagnostic(
+            &fixture.service,
+            &tab_id,
+            &serde_json::json!({ "stage": "sdk_tail", "outcome": "received" }),
+        );
+    }
     arm("t-1");
     crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
@@ -879,6 +908,16 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
             "Run focused tests".into()
         )
     );
+    #[cfg(debug_assertions)]
+    {
+        let diag = fixture
+            .service
+            .native_prompt_suggestion_diag_header(&tab_id)
+            .expect("DEV diagnostic header recorded");
+        assert!(diag.contains("req=1;owner=1;global=1;native=1;sdk_opt=1;first_turn=1;sdk=received;"));
+        assert!(!diag.contains("Run focused tests"));
+        assert!(!diag.contains("thr-native"));
+    }
 
     // 3. Dismiss BEFORE Working arrives: Working -> Idle -> PromptSuggestion must NOT revive!
     arm("t-2");

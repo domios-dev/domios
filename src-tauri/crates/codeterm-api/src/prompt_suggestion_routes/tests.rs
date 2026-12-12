@@ -97,11 +97,39 @@ async fn prompt_suggestion_routes_get_dismiss_and_auth() {
         .await
         .unwrap();
     assert_eq!(active.status(), StatusCode::OK);
+    #[cfg(debug_assertions)]
+    assert!(active.headers().get("x-domios-prompt-suggestion-diag").is_none());
     let active_body = to_bytes(active.into_body(), 4096).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<PromptSuggestionPayload>(&active_body).unwrap(),
         PromptSuggestionPayload::active(&tab, "turn-7".into(), "commit the changes".into())
     );
+
+    #[cfg(debug_assertions)]
+    {
+        svc_fixture
+            .service
+            .prompt_suggestion_store()
+            .record_diag_submit(&tab, true, true, true, true);
+        let with_diag = app
+            .clone()
+            .oneshot(req(
+                Method::GET,
+                format!("/api/tabs/{tab}/prompt-suggestion"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(with_diag.status(), StatusCode::OK);
+        let hdr = with_diag
+            .headers()
+            .get("x-domios-prompt-suggestion-diag")
+            .and_then(|v| v.to_str().ok())
+            .unwrap();
+        assert_eq!(
+            hdr,
+            "req=1;owner=1;global=1;native=1;sdk_opt=none;first_turn=none;sdk=pending;host=pending"
+        );
+    }
 
     let mismatched = app
         .clone()

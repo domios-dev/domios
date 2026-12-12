@@ -99,6 +99,16 @@ pub(super) async fn handle(
     for (frame, sequence) in frames.into_iter().zip(sequences) {
         match frame {
             RuntimeFrame::Notification { method, params } => {
+                #[cfg(debug_assertions)]
+                if method == "prompt/suggestionDiagnostic" {
+                    let diag_tab_id = session.context.lock().tab_id.clone();
+                    crate::service::prompt_suggestions::record_native_sdk_diagnostic(
+                        svc,
+                        &diag_tab_id,
+                        &params,
+                    );
+                    continue;
+                }
                 if notification_allowed(session, &method) {
                     reducible.push(RuntimeFrame::Notification { method, params });
                     reducible_sequences.push(sequence);

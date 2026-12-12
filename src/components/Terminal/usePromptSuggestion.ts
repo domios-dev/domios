@@ -68,7 +68,7 @@ export function isPromptSuggestionEnabledForProvider(
   if (!tabProvider) return false;
   if (config && config.prompt_suggestions_enabled === false) return false;
   if (provider?.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true) {
-    return config?.agent?.native_prompt_suggestions === true;
+    return config?.agent?.native_prompt_suggestions !== false;
   }
   return true;
 }

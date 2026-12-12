@@ -669,3 +669,37 @@ fn restore_window_defaults_to_two_days() {
     let config: super::RestoreConfig = serde_json::from_str("{}").unwrap();
     assert_eq!(config.active_window_hours, 48);
 }
+
+#[test]
+fn agent_native_prompt_suggestions_defaults_on_and_round_trips_off() {
+    assert!(super::AgentConfig::default().native_prompt_suggestions);
+
+    // Entire section omitted (TOML & JSON).
+    let missing_section_toml: super::AppConfig = toml::from_str("").unwrap();
+    assert!(missing_section_toml.agent.native_prompt_suggestions);
+    let missing_section_json: super::AppConfig = serde_json::from_str("{}").unwrap();
+    assert!(missing_section_json.agent.native_prompt_suggestions);
+
+    // Existing [agent] section with omitted field (TOML & JSON).
+    let omitted_field_toml: super::AppConfig =
+        toml::from_str("[agent]\npoll_interval_ms = 250\n").unwrap();
+    assert!(omitted_field_toml.agent.native_prompt_suggestions);
+    let omitted_field_json: super::AppConfig =
+        serde_json::from_str(r#"{"agent":{"poll_interval_ms":250}}"#).unwrap();
+    assert!(omitted_field_json.agent.native_prompt_suggestions);
+
+    // Explicit false preserved across reload/restart serialization (TOML & JSON).
+    let disabled_toml: super::AppConfig =
+        toml::from_str("[agent]\nnative_prompt_suggestions = false\n").unwrap();
+    assert!(!disabled_toml.agent.native_prompt_suggestions);
+    let restored_toml: super::AppConfig =
+        toml::from_str(&toml::to_string(&disabled_toml).unwrap()).unwrap();
+    assert!(!restored_toml.agent.native_prompt_suggestions);
+
+    let disabled_json: super::AppConfig =
+        serde_json::from_str(r#"{"agent":{"native_prompt_suggestions":false}}"#).unwrap();
+    assert!(!disabled_json.agent.native_prompt_suggestions);
+    let restored_json: super::AppConfig =
+        serde_json::from_str(&serde_json::to_string(&disabled_json).unwrap()).unwrap();
+    assert!(!restored_json.agent.native_prompt_suggestions);
+}

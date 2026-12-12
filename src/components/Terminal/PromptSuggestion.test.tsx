@@ -716,7 +716,7 @@ describe("ChatComposer prompt suggestions", () => {
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.ct-prompt-suggestion\s*\{[^}]*animation:\s*none;/s);
   });
 
-  it("10. capability opt-in defaults off for native providers, respects global switch, and leaves Codex unchanged", () => {
+  it("10. capability switch defaults on when omitted, respects explicit false and global off, and leaves Codex unchanged", () => {
     const nativeProvider = {
       id: "claude",
       agent_runtime: { sdkRuntime: { nativePromptSuggestions: true } },
@@ -727,15 +727,16 @@ describe("ChatComposer prompt suggestions", () => {
     } as unknown as ProviderDescriptor;
 
     const def = defaultConfig();
-    expect(def.agent.native_prompt_suggestions).toBe(false);
-    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, def)).toBe(false);
+    expect(def.agent.native_prompt_suggestions).toBe(true);
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, def)).toBe(true);
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, null)).toBe(true);
     expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, def)).toBe(true);
 
-    const optedIn = { ...def, agent: { ...def.agent, native_prompt_suggestions: true } };
-    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, optedIn)).toBe(true);
-    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, optedIn)).toBe(true);
+    const explicitOff = { ...def, agent: { ...def.agent, native_prompt_suggestions: false } };
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, explicitOff)).toBe(false);
+    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, explicitOff)).toBe(true);
 
-    const globalOff = { ...optedIn, prompt_suggestions_enabled: false };
+    const globalOff = { ...def, prompt_suggestions_enabled: false };
     expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, globalOff)).toBe(false);
     expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, globalOff)).toBe(false);
   });
