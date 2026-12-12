@@ -13,9 +13,9 @@ function resultTail(result: string | undefined): string | undefined {
   return lines[lines.length - 1];
 }
 
-export function CommandOutputBody({ event }: { event: ToolEvent }) {
+export function CommandOutputBody({ event, showSpinner = true }: { event: ToolEvent; showSpinner?: boolean }) {
   const status = effectiveToolStatus(event);
-  const showBodySpinner = status === "pending" && !hasLiveProgressFact(event);
+  const showBodySpinner = showSpinner && status === "pending" && !hasLiveProgressFact(event);
   return (
     <>
       {showBodySpinner && (

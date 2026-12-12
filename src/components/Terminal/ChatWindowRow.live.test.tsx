@@ -259,6 +259,7 @@ it("keeps the same retained command row across running -> failed, avoids duplica
   const tailPre = failed.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
   const earlierToggle = failed.querySelector<HTMLButtonElement>('[data-testid="tool-output-earlier-toggle"]');
   expect(tailPre?.getAttribute("data-output-view")).toBe("tail");
+  expect(tailPre?.textContent?.startsWith("LINE-")).toBe(true);
   expect(tailPre?.textContent).toContain("FATAL-SOL-MIXED: ошибка завершения 🚨");
   expect(tailPre?.textContent).not.toContain("LINE-001");
   expect(earlierToggle?.getAttribute("aria-expanded")).toBe("false");
@@ -302,6 +303,7 @@ it("surfaces a retained long ASCII failure tail and keeps retained successful co
   const asciiPre = failedAscii.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
   const asciiToggle = failedAscii.querySelector<HTMLButtonElement>('[data-testid="tool-output-earlier-toggle"]');
   expect(asciiPre?.getAttribute("data-output-view")).toBe("tail");
+  expect(asciiPre?.textContent?.startsWith("…")).toBe(true);
   expect(asciiPre?.textContent).toContain("FATAL-SOL-ASCII");
   expect(asciiPre?.textContent).not.toContain("HEAD-");
   expect(asciiToggle).not.toBeNull();

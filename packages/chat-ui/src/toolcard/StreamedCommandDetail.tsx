@@ -25,5 +25,5 @@ export function StreamedCommandDetail({ event, ...navigation }: CodetermNavigati
       : undefined;
     return <CodetermActionDetail event={event} invocation={shape.invocation} fallback={result} {...navigation} />;
   }
-  return <CommandOutputBody event={event} />;
+  return <CommandOutputBody event={event} showSpinner={false} />;
 }

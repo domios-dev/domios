@@ -271,12 +271,12 @@ try {
   if (!retainedPre || retainedPre.getAttribute("data-output-view") !== "tail") {
     throw new Error("retained failed command must open on its error tail through StreamedCommandDetail");
   }
-  if (!retainedPre.textContent?.includes("FATAL-SOL-MIXED: ошибка завершения 🚨") || retainedPre.textContent.includes("LINE-001")) {
-    throw new Error("retained failed command tail must expose the final mixed Unicode error immediately");
+  if (!retainedPre.textContent?.startsWith("LINE-") || !retainedPre.textContent.includes("FATAL-SOL-MIXED: ошибка завершения 🚨") || retainedPre.textContent.includes("LINE-001")) {
+    throw new Error("retained failed command tail must start on a whole line and expose the final mixed Unicode error immediately");
   }
   if (hasLoneSurrogate(retainedPre.textContent)) throw new Error("retained failed command tail split a UTF-16 surrogate pair");
-  if (!retainedToggle || retainedToggle.getAttribute("aria-expanded") !== "false") {
-    throw new Error("retained failed command must expose Show earlier output toggle");
+  if (!retainedToggle || retainedToggle.getAttribute("aria-expanded") !== "false" || Boolean(retainedToggle.style.background)) {
+    throw new Error("retained failed command must expose a quiet Show earlier output link");
   }
   await act(async () => retainedToggle.click());
   if (retainedHost.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre')?.textContent !== retainedMixedFailure) {
@@ -325,8 +325,8 @@ try {
   );
   const asciiPre = retainedAsciiHost.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
   const asciiToggle = retainedAsciiHost.querySelector<HTMLButtonElement>('[data-testid="tool-output-earlier-toggle"]');
-  if (!asciiPre || asciiPre.getAttribute("data-output-view") !== "tail" || !asciiPre.textContent?.includes("FATAL-SOL-ASCII") || asciiPre.textContent.includes("HEAD-")) {
-    throw new Error("retained long ASCII failure must expose final FATAL token on initial expand");
+  if (!asciiPre || asciiPre.getAttribute("data-output-view") !== "tail" || !asciiPre.textContent?.startsWith("…") || !asciiPre.textContent.includes("FATAL-SOL-ASCII") || asciiPre.textContent.includes("HEAD-")) {
+    throw new Error("retained long ASCII failure must retain the single-line marker and expose final FATAL token on initial expand");
   }
   if (!asciiToggle) throw new Error("retained long ASCII failure must expose Show earlier output toggle");
   await act(async () => asciiToggle.click());
@@ -336,6 +336,41 @@ try {
 } finally {
   await act(async () => retainedAsciiRoot.unmount());
   retainedAsciiHost.remove();
+}
+
+const untimedRetainedHost = document.createElement("div");
+document.body.append(untimedRetainedHost);
+const untimedRetainedRoot = createRoot(untimedRetainedHost);
+try {
+  await act(async () =>
+    untimedRetainedRoot.render(
+      <ToolCallBubble
+        message={{
+          id: "retained-untimed-run",
+          type: "tool_call",
+          content: "",
+          toolId: "retained-untimed-run",
+          toolKind: "command",
+          toolSummary: "fixture-running --untimed",
+          toolDetail: "fixture-running --untimed",
+          toolInput: { command: "fixture-running --untimed" },
+          toolStatus: "running",
+          toolResult: "working one\nworking two",
+        }}
+        expanded
+        onToggle={() => {}}
+      />,
+    ),
+  );
+  if (untimedRetainedHost.querySelector('[data-testid="toolcard-spinner"]')) {
+    throw new Error("retained running card must omit inner Running text and dot");
+  }
+  if (!untimedRetainedHost.querySelector('[data-testid="toolcard-result"]')?.textContent?.includes("working two")) {
+    throw new Error("untimed retained running card must keep live output visible");
+  }
+} finally {
+  await act(async () => untimedRetainedRoot.unmount());
+  untimedRetainedHost.remove();
 }
 
 console.log("command card tests: passed");

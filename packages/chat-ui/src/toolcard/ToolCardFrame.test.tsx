@@ -1,9 +1,10 @@
-import React, { act } from "react";
+import React, { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { ToolEvent, ToolEventKind } from "@codeterm/chat-core";
 import { CommandCard } from "./CommandCard";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
+import { CompactToolRowsProvider } from "../useCompactToolRow";
 import { ToolCardFrame } from "./ToolCardFrame";
 import { toolKindVisual } from "./toolKindVisual";
 import { DEFAULT_THEME, themeToCSS } from "../../../../src/lib/themeCss";
@@ -207,4 +208,51 @@ if (groupedFailure.host.querySelector('[data-testid="toolcard-background"]')) {
 }
 if (groupedFailure.host.querySelectorAll('[data-testid="toolcard-outcome-facts"] > span').length !== 1) {
   throw new Error("grouped failure row should render one combined outcome fact");
+}
+
+function NarrowSurface({ children }: { children: React.ReactNode }) {
+  const surface = useRef<HTMLDivElement>(null);
+  return <CompactToolRowsProvider surfaceRef={surface}><div ref={surface}>{children}</div></CompactToolRowsProvider>;
+}
+
+const originalBounds = HTMLElement.prototype.getBoundingClientRect;
+HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+  return { ...originalBounds.call(this), width: 390 };
+};
+let compactRoot: ReturnType<typeof createRoot> | null = null;
+try {
+  const compactFailure = await render(
+    <NarrowSurface>
+      <ToolCardFrame
+        event={event({
+          kind: "command",
+          status: "error",
+          exitCode: 91,
+          backgroundTaskId: "term-narrow",
+          message: { id: "err-narrow", type: "tool_call", content: "", toolStatus: "failed", toolExitCode: 91, toolBackgroundTaskId: "term-narrow" },
+        })}
+        expanded={false}
+        onToggle={() => {}}
+      >
+        <span />
+      </ToolCardFrame>
+    </NarrowSurface>,
+  );
+  compactRoot = compactFailure.root;
+  const compactExit = compactFailure.host.querySelector('[data-testid="toolcard-exit-code"]');
+  if (compactExit?.textContent !== "exit 91") {
+    throw new Error(`compact 390px failure must show only exit 91, got: ${compactExit?.textContent}`);
+  }
+  if (compactExit.getAttribute("aria-label") !== "Failed, exit code 91") {
+    throw new Error("compact 390px failure must retain accessible failed text");
+  }
+  if (!compactFailure.host.querySelector('[data-testid="toolcard-status"][aria-label="error"] svg')) {
+    throw new Error("compact 390px failure must retain error status icon");
+  }
+  if (compactFailure.host.querySelector('[data-testid="toolcard-background"]')) {
+    throw new Error("compact 390px failure must not show stale background label");
+  }
+} finally {
+  if (compactRoot) await act(async () => compactRoot?.unmount());
+  HTMLElement.prototype.getBoundingClientRect = originalBounds;
 }

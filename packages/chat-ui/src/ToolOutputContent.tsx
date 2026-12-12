@@ -100,6 +100,13 @@ export function splitTailPreview(text: string): TailPreviewSplit | null {
 
   if (!exceeded || splitIndex <= 0) return null;
 
+  if (text.charCodeAt(splitIndex - 1) !== 0x0a) {
+    const nextNewline = text.indexOf("\n", splitIndex);
+    if (nextNewline !== -1 && nextNewline + 1 < contentEnd) {
+      splitIndex = nextNewline + 1;
+    }
+  }
+
   let prefixLines = 0;
   let prefixColumns = 0;
   let scan = splitIndex;
@@ -154,11 +161,7 @@ function TailFocusedOutput({ text, maxHeight }: { text: string; maxHeight: strin
           aria-expanded={showEarlier}
           aria-controls={outputId}
           onClick={() => setShowEarlier((value) => !value)}
-          className="inline-flex min-h-[28px] max-w-full items-center rounded px-1.5 py-0.5 text-left font-mono text-[11px] hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
-          style={{
-            color: "var(--ct-accent)",
-            background: "color-mix(in srgb, var(--ct-muted-fg) 8%, transparent)",
-          }}
+          className="inline-flex min-h-[28px] max-w-full items-center rounded-sm bg-transparent px-0 py-0.5 text-left text-xs text-[var(--ct-accent)] hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
         >
           {toggleLabel}
         </button>
