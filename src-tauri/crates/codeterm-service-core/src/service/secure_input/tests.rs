@@ -751,28 +751,85 @@ async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend
     );
 }
 
+fn native_cli_login_oauth_fixture() -> (String, String, String, String) {
+    let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let mut manager = codeterm_plugin::PluginManager::new();
+    manager.set_registrar(fixture.service.agent_registry.clone());
+    manager
+        .activate_builtin_native_plugins()
+        .expect("activate built-in native plugins");
+    let provider = fixture
+        .service
+        .agent_registry
+        .all_provider_arcs()
+        .into_iter()
+        .find(|p| p.cli_login().is_some())
+        .expect("registered native cli-login provider");
+    let provider_id = provider.id().to_owned();
+    let url_pattern = provider.cli_login().expect("native cli_login").url_pattern;
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|root| root.join("plugins/channel.json").is_file())
+        .expect("repository containing plugins/channel.json");
+    let channel: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root.join("plugins/channel.json"))
+            .expect("read plugins/channel.json"),
+    )
+    .expect("parse plugins/channel.json");
+    let plugin_path = channel["plugins"]
+        .as_array()
+        .expect("channel plugins array")
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(provider_id.as_str()))
+        .and_then(|entry| entry["path"].as_str())
+        .expect("channel entry for registered native provider");
+    let osc_fixture: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            repo_root
+                .join("plugins")
+                .join(plugin_path)
+                .join("tests/fixtures/login-osc.json"),
+        )
+        .expect("read provider login-osc.json fixture"),
+    )
+    .expect("parse provider login-osc.json fixture");
+    let official_url = osc_fixture["url"]
+        .as_str()
+        .expect("provider login-osc.json url")
+        .to_owned();
+    let host = url::Url::parse(&official_url)
+        .expect("parse official oauth url")
+        .host_str()
+        .expect("official oauth url host")
+        .to_owned();
+    (provider_id, url_pattern, official_url, host)
+}
+
 #[test]
 fn official_provider_login_url_validation_rejects_spoofed_http_userinfo_and_smuggling() {
-    let pattern = r"(https://(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)/oauth/authorize\?[^\s\x1b\x07]+)[\s\x1b\x07]";
-    let (url, host) = validate_official_provider_login_url(
-        "https://claude.ai/oauth/authorize?client_id=abc&state=xyz",
-        pattern,
-    )
-    .expect("official claude.ai oauth url");
-    assert_eq!(host, "claude.ai");
-    assert!(url.starts_with("https://claude.ai/oauth/authorize?"));
+    let (_provider_id, pattern, official_url, expected_host) = native_cli_login_oauth_fixture();
+    let (url, host) = validate_official_provider_login_url(&official_url, &pattern)
+        .expect("official provider oauth url");
+    assert_eq!(host, expected_host);
+    assert_eq!(url, official_url);
 
-    for bad in [
-        "http://claude.ai/oauth/authorize?state=xyz",
-        "https://evil.example/oauth/authorize?next=https://claude.ai/oauth/authorize?a=1",
-        "https://claude.ai.evil.example/oauth/authorize?state=xyz",
-        "https://user:pass@claude.ai/oauth/authorize?state=xyz",
-        "https://claude.ai/oauth/authorize?state=xyz extra",
-        "javascript:alert(1)",
-        "",
-    ] {
+    let bad_urls = [
+        official_url.replacen("https://", "http://", 1),
+        format!("https://evil.example/oauth/authorize?next={official_url}"),
+        official_url.replacen(
+            &format!("https://{expected_host}"),
+            &format!("https://{expected_host}.evil.example"),
+            1,
+        ),
+        official_url.replacen("https://", "https://user:pass@", 1),
+        format!("{official_url} extra"),
+        "javascript:alert(1)".to_owned(),
+        String::new(),
+    ];
+    for bad in &bad_urls {
         assert!(
-            validate_official_provider_login_url(bad, pattern).is_err(),
+            validate_official_provider_login_url(bad, &pattern).is_err(),
             "expected spoofed/invalid URL '{bad}' to be rejected"
         );
     }
@@ -780,12 +837,15 @@ fn official_provider_login_url_validation_rejects_spoofed_http_userinfo_and_smug
 
 #[test]
 fn requester_redaction_strips_owner_browser_action_and_scrubs_urls_and_settle_clears_link() {
+    let (provider_id, _pattern, base_url, expected_host) = native_cli_login_oauth_fixture();
+    assert!(base_url.contains("state=opaque"));
+    let secret_url = base_url.replacen("state=opaque", "state=secret-state", 1);
     let registry = SecureInputRegistry::new();
     let mut params = create_params(
         "inst-local",
         SecureInputConsumer::ProviderLogin {
             tab_id: "tab-1".into(),
-            provider_id: Some("claude".into()),
+            provider_id: Some(provider_id),
             account: Some("work".into()),
             login_id: Some("login-1".into()),
             session_id: Some("sess-1".into()),
@@ -798,8 +858,8 @@ fn requester_redaction_strips_owner_browser_action_and_scrubs_urls_and_settle_cl
     params.is_remote = false;
     params.kind = SecureInputKind::Code;
     params.browser_action = Some(SecureInputBrowserAction {
-        url: "https://claude.ai/oauth/authorize?state=secret-state".into(),
-        destination_host: "claude.ai".into(),
+        url: secret_url,
+        destination_host: expected_host.clone(),
         account_label: Some("owner@example.test".into()),
         billing_mode: Some("subscription".into()),
         cli_auth_state: Some("signed_out".into()),
@@ -822,7 +882,9 @@ fn requester_redaction_strips_owner_browser_action_and_scrubs_urls_and_settle_cl
         .settle_submission_with_code(
             &created.request_id,
             SecureInputStatus::Delivered,
-            Some("Callback https://claude.ai/oauth/callback?code=leak-me finished".into()),
+            Some(format!(
+                "Callback https://{expected_host}/oauth/callback?code=leak-me finished"
+            )),
             None,
         )
         .expect("settled");

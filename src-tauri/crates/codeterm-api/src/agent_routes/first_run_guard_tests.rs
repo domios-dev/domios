@@ -39,11 +39,35 @@ async fn json_call(
     (status, String::from_utf8_lossy(&bytes).into_owned())
 }
 
+fn register_native_provider(fixture: &ServiceFixture) -> String {
+    let mut manager = codeterm_plugin::PluginManager::new();
+    manager.set_registrar(fixture.service.agent_registry.clone());
+    manager
+        .activate_builtin_native_plugins()
+        .expect("activate built-in native plugins");
+    fixture
+        .service
+        .agent_registry
+        .all_provider_arcs()
+        .into_iter()
+        .find(|p| p.first_run_onboarding().is_some())
+        .expect("registered native first-run provider")
+        .id()
+        .to_owned()
+}
+
 #[tokio::test]
 async fn first_run_consent_routes_forbid_non_owner_and_refuse_missing_picker_tab() {
-    let (mut mux, tab) = MultiplexerState::new();
-    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let (mux, tab) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
+    let provider_id = register_native_provider(&fixture);
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .agent_type = Some(provider_id.clone());
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let agent_token = state
@@ -67,47 +91,46 @@ async fn first_run_consent_routes_forbid_non_owner_and_refuse_missing_picker_tab
         ))
         .with_state(state.clone());
 
+    let context_uri = format!("/api/agents/general/first-run-context/{provider_id}");
+
     // Agent tab caller is forbidden before challenge issuance or effects.
-    let (status, _) = json_call(
-        &app,
-        "GET",
-        "/api/agents/general/first-run-context/claude",
-        &agent_token,
-        None,
-    )
-    .await;
+    let (status, _) = json_call(&app, "GET", &context_uri, &agent_token, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     let (status, _) = json_call(
         &app,
         "POST",
         "/api/agents/general/complete-first-run",
         &agent_token,
-        Some(serde_json::json!({ "provider_id": "claude" })),
+        Some(serde_json::json!({ "provider_id": provider_id })),
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
     // Owner call with no live first-run picker tab is refused (no fabricated tab id).
-    let (status, body) = json_call(
-        &app,
-        "GET",
-        "/api/agents/general/first-run-context/claude",
-        "owner-token",
-        None,
-    )
-    .await;
+    let (status, body) = json_call(&app, "GET", &context_uri, "owner-token", None).await;
     assert_eq!(
         status,
         StatusCode::BAD_REQUEST,
         "missing picker must fail closed: {body}"
     );
+    assert!(
+        body.contains("No active first-run picker tab"),
+        "expected missing picker refusal, got: {body}"
+    );
 }
 
 #[tokio::test]
 async fn confirm_billing_route_forbids_agent_and_requires_owner_confirmed_flag() {
-    let (mut mux, tab) = MultiplexerState::new();
-    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let (mux, tab) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
+    let provider_id = register_native_provider(&fixture);
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .agent_type = Some(provider_id);
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let agent_token = state

@@ -23,12 +23,27 @@ pub(crate) struct BillingConfirmationRequest<'a> {
 
 pub(crate) fn normalize_billing_method(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "subscription" | "claudeai" | "claude.ai" | "oauth" | "pro" | "max" | "team" => {
-            Some("subscription")
-        }
+        "subscription" | "oauth" | "pro" | "max" | "team" => Some("subscription"),
         "console" | "api" | "api_key" | "apikey" => Some("api"),
         "sso" | "enterprise_sso" => Some("sso"),
         _ => None,
+    }
+}
+
+pub(crate) fn normalize_provider_billing_method(
+    provider: Option<&dyn codeterm_plugin::provider::AgentProvider>,
+    raw: &str,
+) -> Option<&'static str> {
+    if let Some(canonical) = normalize_billing_method(raw) {
+        return Some(canonical);
+    }
+    let resolved = provider
+        .and_then(|p| p.cli_login())
+        .and_then(|cap| cap.resolve_method_id(raw).map(str::to_owned))?;
+    // Provider aliases may never authorize paid API billing; paid selection must be explicit.
+    match normalize_billing_method(&resolved) {
+        Some("api") | None => None,
+        Some(canonical) => Some(canonical),
     }
 }
 
@@ -106,16 +121,20 @@ pub(crate) fn confirmed_billing_method(
 ) -> Option<String> {
     let cfg = svc.try_ext::<crate::config::ConfigState>()?;
     let key = billing_scope_key(installation_id, account, profile);
-    let locked = cfg.lock();
-    let raw = locked
-        .agents
-        .get(provider)?
-        .extra
-        .get(ACCOUNT_BILLING_METHODS_KEY)?
-        .as_table()?
-        .get(&key)?
-        .as_str()?;
-    normalize_billing_method(raw).map(str::to_owned)
+    let raw = {
+        let locked = cfg.lock();
+        locked
+            .agents
+            .get(provider)?
+            .extra
+            .get(ACCOUNT_BILLING_METHODS_KEY)?
+            .as_table()?
+            .get(&key)?
+            .as_str()?
+            .to_owned()
+    };
+    let provider_arc = svc.agent_registry.provider_arc(provider);
+    normalize_provider_billing_method(provider_arc.as_deref(), &raw).map(str::to_owned)
 }
 
 /// Resolves the host-authoritative confirmed billing method for a tab's provider, account, and
@@ -139,12 +158,14 @@ pub(crate) fn confirm_billing_selection(
     svc: &ServiceContext,
     req: BillingConfirmationRequest<'_>,
 ) -> Result<String, String> {
-    let selected = normalize_billing_method(req.selected_method)
+    let provider_arc = svc.agent_registry.provider_arc(req.provider);
+    let selected = normalize_provider_billing_method(provider_arc.as_deref(), req.selected_method)
         .ok_or_else(|| format!("Unsupported billing method '{}'", req.selected_method))?;
-    let observed = normalize_billing_method(req.observed_mode).ok_or_else(|| {
-        "Observed account billing mode is missing or unrecognized; refusing billing confirmation"
-            .to_owned()
-    })?;
+    let observed = normalize_provider_billing_method(provider_arc.as_deref(), req.observed_mode)
+        .ok_or_else(|| {
+            "Observed account billing mode is missing or unrecognized; refusing billing confirmation"
+                .to_owned()
+        })?;
     if selected != observed {
         return Err(format!(
             "Observed account billing mode '{observed}' does not match requested confirmation '{selected}'"

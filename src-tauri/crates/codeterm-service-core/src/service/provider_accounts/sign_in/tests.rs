@@ -213,7 +213,7 @@ fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_tr
 
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    let provider = format!("claude-sdk-fixture-{}", uuid::Uuid::new_v4().simple());
+    let provider = format!("sdk-login-fixture-{}", uuid::Uuid::new_v4().simple());
     let usual = fixture.temp.path().join("usual-home");
     std::fs::create_dir_all(&usual).unwrap();
     super::super::test_support::configure(
@@ -225,10 +225,10 @@ fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_tr
     let manifest_json = json!({
         "id": provider,
         "version": "1.15.0",
-        "displayName": "Claude Code",
-        "binaryName": "claude",
-        "cliBinary": "claude",
-        "permissions": { "subprocess": { "allow": ["node", "claude"] } },
+        "displayName": "SDK Login Fixture",
+        "binaryName": "fixture-cli",
+        "cliBinary": "fixture-cli",
+        "permissions": { "subprocess": { "allow": ["node", "fixture-cli"] } },
         "capabilities": {
             "agentProvider": true,
             "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
@@ -237,11 +237,11 @@ fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_tr
                 "command": { "binary": "node", "args": [] },
                 "sdkRuntime": {
                     "bundleScript": "sdk-host/index.mjs",
-                    "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+                    "sdkPackage": "@fixture/runtime-sdk",
                     "sdkVersion": "0.3.321",
                     "minHostRuntimeVersion": "18.14.0",
-                    "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
-                    "requiredCliBinary": "claude"
+                    "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
+                    "requiredCliBinary": "fixture-cli"
                 },
                 "requestMethods": { "initialize": ["initialize"] },
                 "notificationMethods": []
@@ -257,7 +257,7 @@ fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_tr
         },
         "cliLogin": {
             "methods": [
-                { "id": "subscription", "label": "Subscription", "args": ["auth", "login", "--claudeai"] },
+                { "id": "subscription", "label": "Subscription", "args": ["auth", "login", "--subscription"] },
                 { "id": "console", "label": "Console", "args": ["auth", "login", "--console"] },
                 { "id": "sso", "label": "SSO", "args": ["auth", "login", "--sso"] }
             ],
@@ -296,7 +296,7 @@ fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_tr
     cancel(&fixture.service, &provider, None, projected.id.as_deref()).unwrap();
     assert!(project(&fixture.service, &provider).adding.is_none());
 
-    let unverified = format!("claude-unverified-{}", uuid::Uuid::new_v4().simple());
+    let unverified = format!("sdk-unverified-{}", uuid::Uuid::new_v4().simple());
     let unverified_manifest =
         PluginManifest::from_json_str(&manifest_json.replace(&provider, &unverified)).unwrap();
     let unverified_vm =

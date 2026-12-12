@@ -124,23 +124,63 @@ pub(super) struct CliAuthObservation {
     pub(super) config_directory: Option<String>,
 }
 
+fn is_canonical_billing_method(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "subscription"
+            | "oauth"
+            | "pro"
+            | "max"
+            | "team"
+            | "console"
+            | "api"
+            | "api_key"
+            | "apikey"
+            | "sso"
+            | "enterprise_sso"
+    )
+}
+
+fn is_paid_billing_method(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "console" | "api" | "api_key" | "apikey"
+    )
+}
+
+pub(super) fn normalize_observed_auth_method(
+    provider: &dyn codeterm_plugin::provider::AgentProvider,
+    raw: String,
+) -> String {
+    if is_canonical_billing_method(&raw) {
+        return raw;
+    }
+    provider
+        .cli_login()
+        .and_then(|cap| cap.resolve_method_id(&raw).map(str::to_owned))
+        .filter(|resolved| !is_paid_billing_method(resolved))
+        .unwrap_or(raw)
+}
+
 pub(super) fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
     let method = obs
         .auth_method
         .as_deref()
-        .map(str::to_ascii_lowercase)
+        .map(|s| s.trim().to_ascii_lowercase())
         .unwrap_or_default();
-    if matches!(method.as_str(), "api_key" | "apikey" | "console") {
+    if matches!(method.as_str(), "api" | "api_key" | "apikey" | "console") {
         return "api";
     }
     if matches!(method.as_str(), "sso" | "enterprise_sso") {
         return "sso";
     }
-    if obs
+    if matches!(
+        method.as_str(),
+        "subscription" | "oauth" | "pro" | "max" | "team"
+    ) || obs
         .subscription_type
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty())
-        || matches!(method.as_str(), "claudeai" | "oauth" | "subscription")
     {
         return "subscription";
     }
@@ -237,7 +277,7 @@ pub(super) fn classify_auth_authority(
     let recovery_action: Option<&'static str> = if billing_confirmation_required {
         Some("CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in.")
     } else if obs.logged_in && entitlement == "blocked_unverified" {
-        Some("Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.")
+        Some("Subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.")
     } else if obs.logged_in && sdk_auth == "missing" {
         Some("CLI sign-in is already active for this installation; configure SDK access without repeating sign-in.")
     } else if !obs.logged_in {
@@ -303,7 +343,9 @@ pub(super) async fn probe_auth_observation(
         Ok(CliAuthObservation {
             logged_in: status.logged_in,
             account_label,
-            auth_method: status.auth_method,
+            auth_method: status
+                .auth_method
+                .map(|raw| normalize_observed_auth_method(provider.as_ref(), raw)),
             subscription_type: status.subscription_type,
             config_directory: status.config_directory,
         })

@@ -41,9 +41,9 @@ fn signed_in_observation() -> CliAuthObservation {
     CliAuthObservation {
         logged_in: true,
         account_label: Some("owner@example.test".into()),
-        auth_method: Some("claudeai".into()),
+        auth_method: Some("oauth".into()),
         subscription_type: Some("pro".into()),
-        config_directory: Some("/home/owner/.claude".into()),
+        config_directory: Some("/home/owner/.provider".into()),
     }
 }
 
@@ -659,12 +659,67 @@ async fn cli_code_submission_never_leaks_secret_to_logs_events_or_state() {
 
 #[test]
 fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverified_subscriber() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let mut manager = codeterm_plugin::PluginManager::new();
+    manager.set_registrar(fixture.service.agent_registry.clone());
+    manager
+        .activate_builtin_native_plugins()
+        .expect("activate built-in native plugins");
+    let native = fixture
+        .service
+        .agent_registry
+        .all_provider_arcs()
+        .into_iter()
+        .find(|p| p.cli_login().is_some())
+        .expect("registered native cli-login provider");
+    let subscription_aliases = native
+        .cli_login()
+        .expect("native cli_login")
+        .methods
+        .into_iter()
+        .find(|m| m.id == "subscription")
+        .expect("native subscription method")
+        .aliases;
+    assert!(subscription_aliases.len() >= 2);
+    for alias in &subscription_aliases {
+        let mapped = authority::normalize_observed_auth_method(native.as_ref(), alias.clone());
+        assert_eq!(mapped, "subscription");
+        let alias_only_obs = CliAuthObservation {
+            logged_in: true,
+            account_label: None,
+            auth_method: Some(mapped),
+            subscription_type: None,
+            config_directory: None,
+        };
+        assert_eq!(classify_billing_mode(&alias_only_obs), "subscription");
+    }
+
+    // Explicit API and SSO auth methods always take precedence over subscription_type hints.
+    for (method, expected) in [
+        ("console", "api"),
+        ("api_key", "api"),
+        ("sso", "sso"),
+        ("enterprise_sso", "sso"),
+    ] {
+        let explicit_obs = CliAuthObservation {
+            logged_in: true,
+            account_label: None,
+            auth_method: Some(method.into()),
+            subscription_type: Some("pro".into()),
+            config_directory: None,
+        };
+        assert_eq!(classify_billing_mode(&explicit_obs), expected);
+    }
+
+    let normalized_primary =
+        authority::normalize_observed_auth_method(native.as_ref(), subscription_aliases[0].clone());
     let obs = CliAuthObservation {
         logged_in: true,
         account_label: Some("owner@example.test".into()),
-        auth_method: Some("claudeai".into()),
+        auth_method: Some(normalized_primary),
         subscription_type: Some("pro".into()),
-        config_directory: Some("/home/owner/.claude".into()),
+        config_directory: Some("/home/owner/.provider".into()),
     };
     let authority = classify_auth_authority(
         &obs,

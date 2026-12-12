@@ -201,7 +201,7 @@ fn shared_directory_skips_safe_dangling_links_and_rejects_isolated_or_ambiguous_
     .unwrap();
     assert!(std::fs::symlink_metadata(&safe_dangling).is_ok());
 
-    let future_account = accounts_root.join("claude/future-account");
+    let future_account = accounts_root.join("fixture/future-account");
     let escaped_account = projects.join("future-account-link");
     create_dangling_directory_link(&future_account, &escaped_account);
     assert!(SharedReadGrant::Directory {

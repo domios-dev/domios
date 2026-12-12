@@ -787,13 +787,24 @@ async fn plugin_input_routes_enforce_eligibility_deliver_once_and_never_leak_sec
     assert!(!reveal_body.contains(opaque_key));
 }
 
-fn claude_tab_fixture() -> (ServiceFixture, AppState, String, String, Router) {
-    let (mut mux, tab) = MultiplexerState::new();
-    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+fn provider_login_tab_fixture() -> (
+    ServiceFixture,
+    AppState,
+    String,
+    super::assisted_login::tests::NativeCliLoginFixture,
+    String,
+    Router,
+) {
+    let (mux, tab) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
-    fixture.service.agent_registry.register_provider(Box::new(
-        codeterm_plugin::agent_claude::ClaudeProvider::new(),
-    ));
+    let native = super::assisted_login::tests::register_native_cli_login_provider(&fixture);
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .agent_type = Some(native.provider_id.clone());
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let agent_token = state
@@ -803,7 +814,7 @@ fn claude_tab_fixture() -> (ServiceFixture, AppState, String, String, Router) {
         .remove("CODETERM_API_TOKEN")
         .unwrap();
     let app = test_app(state.clone());
-    (fixture, state, tab, agent_token, app)
+    (fixture, state, tab, native, agent_token, app)
 }
 
 fn insert_live_full_peer(state: &AppState, id: &str, name: &str) {
@@ -814,10 +825,14 @@ fn insert_live_full_peer(state: &AppState, id: &str, name: &str) {
     state.mesh.lock().insert_account_peer_for_test(peer);
 }
 
-fn sample_browser_action(url: &str, next_action: Option<&str>) -> SecureInputBrowserAction {
+fn sample_browser_action(
+    url: &str,
+    destination_host: &str,
+    next_action: Option<&str>,
+) -> SecureInputBrowserAction {
     SecureInputBrowserAction {
         url: url.into(),
-        destination_host: "claude.ai".into(),
+        destination_host: destination_host.into(),
         account_label: Some("owner@example.test".into()),
         billing_mode: Some("subscription".into()),
         cli_auth_state: Some("signed_out".into()),
@@ -829,8 +844,9 @@ fn sample_browser_action(url: &str, next_action: Option<&str>) -> SecureInputBro
     }
 }
 
-fn create_claude_login_request(
+fn create_provider_login_request(
     state: &AppState,
+    provider_id: &str,
     remote_peer: Option<(&str, &str)>,
     tab_and_account: (&str, &str),
     binding: (&str, &str, u64),
@@ -855,7 +871,7 @@ fn create_claude_login_request(
                 is_remote,
                 consumer: SecureInputConsumer::ProviderLogin {
                     tab_id: tab_and_account.0.into(),
-                    provider_id: Some("claude".into()),
+                    provider_id: Some(provider_id.into()),
                     account: Some(tab_and_account.1.into()),
                     login_id: Some(binding.0.into()),
                     session_id: None,
@@ -882,22 +898,21 @@ fn create_claude_login_request(
 #[tokio::test]
 async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_action_from_agent_views(
 ) {
-    let (_fixture, state, tab, agent_token, app) = claude_tab_fixture();
+    let (_fixture, state, tab, native, agent_token, app) = provider_login_tab_fixture();
 
     // 1. Agent tab cannot inject any browserUrl redirect, and local owner cannot attach a spoofed URL.
     let base_payload = serde_json::json!({
         "target": format!("provider-login:{tab}"),
-        "providerId": "claude",
+        "providerId": native.provider_id,
         "account": "default",
         "loginId": "login-1",
         "nonce": "nonce-1",
         "epoch": 1,
         "kind": "code",
-        "reason": "Complete Claude sign-in",
+        "reason": "Complete provider sign-in",
     });
     let mut agent_payload = base_payload.clone();
-    agent_payload["browserUrl"] =
-        "https://claude.ai/oauth/authorize?client_id=x&state=agent-injected".into();
+    agent_payload["browserUrl"] = native.url_with_state("agent-injected").into();
     let (status, body) = json_request(
         &app,
         "POST",
@@ -934,8 +949,7 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
     );
 
     // 3. Verified official HTTPS destination succeeds for local owner.
-    let official_url =
-        "https://claude.ai/oauth/authorize?client_id=x&state=owner-only-secret-state";
+    let official_url = native.url_with_state("owner-only-secret-state");
     let (status, created_body) = json_request(
         &app,
         "POST",
@@ -943,20 +957,20 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
         "owner-token",
         Some(serde_json::json!({
             "target": format!("provider-login:{tab}"),
-            "providerId": "claude",
+            "providerId": native.provider_id,
             "account": "work",
             "loginId": "login-1",
             "nonce": "nonce-1",
             "epoch": 1,
             "kind": "code",
-            "reason": "Complete Claude sign-in",
+            "reason": "Complete provider sign-in",
             "browserUrl": official_url,
             "accountLabel": "owner@example.test",
             "billingMode": "subscription",
             "cliAuthState": "signed_out",
             "sdkAuthState": "missing",
             "entitlementState": "blocked_unverified",
-            "nextAction": "Open official Claude sign-in page",
+            "nextAction": "Open official provider sign-in page",
         })),
     )
     .await;
@@ -966,7 +980,10 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
         "owner official url failed: {created_body}"
     );
     let created: serde_json::Value = serde_json::from_str(&created_body).unwrap();
-    assert_eq!(created["browserAction"]["destinationHost"], "claude.ai");
+    assert_eq!(
+        created["browserAction"]["destinationHost"],
+        native.destination_host
+    );
     assert_eq!(created["browserAction"]["url"], official_url);
     assert_eq!(
         created["browserAction"]["accountLabel"],
@@ -977,13 +994,18 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
 
     // 4. Live paired-peer request keeps host-owned browserAction for owner while agent GET stays redacted.
     insert_live_full_peer(&state, "peer-live-action", "remote-live");
-    let live_view = create_claude_login_request(
+    let live_view = create_provider_login_request(
         &state,
+        &native.provider_id,
         Some(("peer-live-action", "remote-live")),
         ("remote-tab-live", "work"),
         ("login-live-2", "nonce-live-2", 2),
         &tab,
-        Some(sample_browser_action(official_url, Some("Open sign-in"))),
+        Some(sample_browser_action(
+            &official_url,
+            &native.destination_host,
+            Some("Open sign-in"),
+        )),
     );
 
     let live_path = format!("/api/secure-input/requests/{}", live_view.request_id);
@@ -1007,13 +1029,18 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
     assert!(owner_get_after.contains("owner-only-secret-state"));
 
     // 5. Stale local request with synthetic loginId and no pending CLI job is cleared on owner GET.
-    let stale_local = create_claude_login_request(
+    let stale_local = create_provider_login_request(
         &state,
+        &native.provider_id,
         None,
         (&tab, "work"),
         ("login-2", "nonce-2", 2),
         &tab,
-        Some(sample_browser_action(official_url, Some("Open sign-in"))),
+        Some(sample_browser_action(
+            &official_url,
+            &native.destination_host,
+            Some("Open sign-in"),
+        )),
     );
 
     let stale_path = format!("/api/secure-input/requests/{}", stale_local.request_id);
@@ -1036,13 +1063,13 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
 
 #[tokio::test]
 async fn remote_browser_action_endpoint_enforces_owner_authority_installation_id_and_exact_scope() {
-    let (_fixture, state, tab, agent_token, app) = claude_tab_fixture();
+    let (_fixture, state, tab, native, agent_token, app) = provider_login_tab_fixture();
     let own_id = state.mesh.lock().status().instance_id;
 
     let scope = serde_json::json!({
         "targetInstallationId": own_id,
         "tabId": tab,
-        "providerId": "claude",
+        "providerId": native.provider_id,
         "account": "work",
         "loginId": "login-9",
         "nonce": "nonce-9",
@@ -1084,12 +1111,13 @@ async fn remote_browser_action_endpoint_enforces_owner_authority_installation_id
 #[tokio::test]
 async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enforce_owner_authority(
 ) {
-    let (_fixture, state, tab, agent_token, app) = claude_tab_fixture();
+    let (_fixture, state, tab, native, agent_token, app) = provider_login_tab_fixture();
     insert_live_full_peer(&state, "peer-full-late", "remote-work");
 
     // 1. Remote request created before URL appears starts with browserAction=None.
-    let pending = create_claude_login_request(
+    let pending = create_provider_login_request(
         &state,
+        &native.provider_id,
         Some(("peer-full-late", "remote-work")),
         ("remote-tab-1", "default"),
         ("login-late-1", "nonce-late-1", 1),
@@ -1115,8 +1143,8 @@ async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enf
     }
 
     // 3. Updating browserAction in place preserves requestId and exposes action only while Pending.
-    let official_action =
-        sample_browser_action("https://claude.ai/oauth/authorize?state=late-arrived", None);
+    let late_url = native.url_with_state("late-arrived");
+    let official_action = sample_browser_action(&late_url, &native.destination_host, None);
     let (updated, changed) = state
         .svc
         .secure_input()
@@ -1129,7 +1157,7 @@ async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enf
             .browser_action
             .as_ref()
             .map(|a| a.destination_host.as_str()),
-        Some("claude.ai")
+        Some(native.destination_host.as_str())
     );
 
     // 4. Downgrading the paired peer to ReadOnly immediately clears stale browserAction on owner list.
