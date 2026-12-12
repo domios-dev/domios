@@ -297,10 +297,8 @@ fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_tr
     assert!(project(&fixture.service, &provider).adding.is_none());
 
     let unverified = format!("claude-unverified-{}", uuid::Uuid::new_v4().simple());
-    let unverified_manifest = PluginManifest::from_json_str(
-        &manifest_json.replace(&provider, &unverified),
-    )
-    .unwrap();
+    let unverified_manifest =
+        PluginManifest::from_json_str(&manifest_json.replace(&provider, &unverified)).unwrap();
     let unverified_vm =
         Arc::new(PluginVm::from_source(&unverified, "module.exports={}".into()).unwrap());
     fixture
@@ -390,12 +388,12 @@ fn degraded_sign_in_runtime_maps_typed_failure_codes_and_never_projects_untruste
         .get_tab_mut(&tab_id)
         .unwrap()
         .agent_runtime_state = Some(json!({
-            "state": "degraded",
-            "epoch": 1,
-            "auth": "unknown",
-            "failureCode": "invalid_schema",
-            "reason": &leaked_reason,
-        }));
+        "state": "degraded",
+        "epoch": 1,
+        "auth": "unknown",
+        "failureCode": "invalid_schema",
+        "reason": &leaked_reason,
+    }));
     changed(&fixture.service, &tab_id);
     let projected = project(&fixture.service, &provider);
     let adding = projected.adding.as_ref().unwrap();
@@ -403,7 +401,9 @@ fn degraded_sign_in_runtime_maps_typed_failure_codes_and_never_projects_untruste
     assert_eq!(adding.error.as_deref(), Some("Couldn't add the account."));
     assert_eq!(
         adding.details.as_deref(),
-        Some("The sign-in runtime returned an incompatible protocol response. Cancel and try again.")
+        Some(
+            "The sign-in runtime returned an incompatible protocol response. Cancel and try again."
+        )
     );
     let serialized = serde_json::to_string(adding).unwrap();
     for forbidden in [secret, bearer, callback_url, "opaque-callback-code"] {

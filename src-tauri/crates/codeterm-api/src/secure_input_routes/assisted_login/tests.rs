@@ -10,8 +10,8 @@ use codeterm_plugin::{agent_claude::ClaudeProvider, agent_runtime::RuntimeLoginM
 use codeterm_service_core::{
     mesh::{
         crown::{
-            generate_peer_keypair, sign_request, sign_request_with_agent,
-            sign_request_with_origin, AuthenticatedAgent, AuthenticatedOrigin,
+            generate_peer_keypair, sign_request, sign_request_with_agent, sign_request_with_origin,
+            AuthenticatedAgent, AuthenticatedOrigin,
         },
         types::{AccessLevel, PairedPeer, Permission, RELAY_PROTOCOL_VERSION},
     },

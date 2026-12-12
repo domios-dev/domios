@@ -1045,7 +1045,14 @@ fn runtime_stored_history_native_js_parity() {
     let ids: Vec<_> = native_rows.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(
         ids,
-        ["u-1", "a-1:thinking:0", "tu-1", "tu-agent", "a-1:text:3", "cmp-1"]
+        [
+            "u-1",
+            "a-1:thinking:0",
+            "tu-1",
+            "tu-agent",
+            "a-1:text:3",
+            "cmp-1"
+        ]
     );
     assert!(native.runtime_stored_history("sess-other", jsonl).is_err());
     assert!(js.runtime_stored_history("sess-other", jsonl).is_err());

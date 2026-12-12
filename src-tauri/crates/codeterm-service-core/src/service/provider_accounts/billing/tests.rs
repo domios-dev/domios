@@ -245,7 +245,10 @@ fn confirm_propagates_write_failure_without_advancing_generation() {
         None
     );
     assert!(!unwritable_config.exists());
-    assert_eq!(std::fs::read_to_string(&parent_blocker).unwrap(), "not-a-directory");
+    assert_eq!(
+        std::fs::read_to_string(&parent_blocker).unwrap(),
+        "not-a-directory"
+    );
 
     // 2. Genuine write refusal after a prior confirmation preserves prior confirmed state in both
     //    memory and disk and never advances generation for confirm or clear.

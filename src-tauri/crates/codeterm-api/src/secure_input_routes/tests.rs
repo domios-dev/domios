@@ -790,10 +790,9 @@ async fn provider_login_rejects_agent_or_spoofed_browser_url_and_hides_owner_act
     let (mut mux, tab) = MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
     let fixture = ServiceFixture::new(mux);
-    fixture
-        .service
-        .agent_registry
-        .register_provider(Box::new(codeterm_plugin::agent_claude::ClaudeProvider::new()));
+    fixture.service.agent_registry.register_provider(Box::new(
+        codeterm_plugin::agent_claude::ClaudeProvider::new(),
+    ));
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let agent_token = state
@@ -976,10 +975,9 @@ async fn remote_browser_action_endpoint_enforces_owner_authority_installation_id
     let (mut mux, tab) = MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
     let fixture = ServiceFixture::new(mux);
-    fixture
-        .service
-        .agent_registry
-        .register_provider(Box::new(codeterm_plugin::agent_claude::ClaudeProvider::new()));
+    fixture.service.agent_registry.register_provider(Box::new(
+        codeterm_plugin::agent_claude::ClaudeProvider::new(),
+    ));
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let own_id = state.mesh.lock().status().instance_id;
@@ -1063,10 +1061,9 @@ async fn browser_action_refresh_and_stale_reconciliation_update_in_place_and_enf
     let (mut mux, tab) = MultiplexerState::new();
     mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
     let fixture = ServiceFixture::new(mux);
-    fixture
-        .service
-        .agent_registry
-        .register_provider(Box::new(codeterm_plugin::agent_claude::ClaudeProvider::new()));
+    fixture.service.agent_registry.register_provider(Box::new(
+        codeterm_plugin::agent_claude::ClaudeProvider::new(),
+    ));
     let state = crate::test_support::app_state(&fixture);
     state.config.lock().api.token = Some("owner-token".into());
     let agent_token = state

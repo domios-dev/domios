@@ -818,7 +818,9 @@ fn degraded_runtime_details(state: &Value) -> String {
         }
         Some(
             Code::InvalidSchema | Code::ProtocolError | Code::SizeLimit | Code::MethodNotAllowed,
-        ) => "The sign-in runtime returned an incompatible protocol response. Cancel and try again.",
+        ) => {
+            "The sign-in runtime returned an incompatible protocol response. Cancel and try again."
+        }
         Some(Code::Unsupported) => {
             "This harness does not support runtime account sign-in. Cancel and try again."
         }
