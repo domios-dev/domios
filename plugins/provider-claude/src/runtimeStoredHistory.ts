@@ -8,6 +8,11 @@ interface StoredRecord {
 }
 
 const MAX_TOOL_RESULT_CHARS = 32_768;
+const NATIVE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isNativeClaudeAssistantUuid(value: unknown): value is string {
+  return typeof value === "string" && value.length === 36 && NATIVE_UUID_RE.test(value);
+}
 
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -142,6 +147,182 @@ export function runtimeStoredRecords(
   return projectClaudeRecords(sessionId, normalized);
 }
 
+function isToolResultOnlyUserRecord(raw: Record<string, unknown>): boolean {
+  if (raw.type !== "user" || raw.isCompactSummary === true) return false;
+  const msg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+    ? asObject(raw.message)
+    : raw;
+  if (!Array.isArray(msg.content) || msg.content.length === 0) return false;
+  let sawToolResult = false;
+  for (const entry of msg.content) {
+    const block = asObject(entry);
+    if (block.type === "tool_result") {
+      sawToolResult = true;
+      continue;
+    }
+    if (block.type === "text" && typeof block.text === "string" && (!block.text.trim() || isImageDisplayMetadata(toClaudeEntry(raw, block.text)))) {
+      continue;
+    }
+    return false;
+  }
+  return sawToolResult;
+}
+
+function assistantContentStats(raw: Record<string, unknown>): {
+  hasText: boolean;
+  lastTextBlockIndex: number;
+  hasToolUse: boolean;
+  msgId?: string;
+  syntheticModel: boolean;
+  toolUseStopReason: boolean;
+} {
+  const rawMsg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+    ? asObject(raw.message)
+    : undefined;
+  const msg = rawMsg ?? raw;
+  const msgId = rawMsg ? asText(rawMsg.id) : undefined;
+  const syntheticModel = rawMsg?.model === "<synthetic>";
+  const toolUseStopReason = rawMsg?.stop_reason === "tool_use";
+  if (typeof msg.content === "string") {
+    return {
+      hasText: msg.content.length > 0,
+      lastTextBlockIndex: msg.content.length > 0 ? 0 : -1,
+      hasToolUse: false,
+      msgId,
+      syntheticModel,
+      toolUseStopReason,
+    };
+  }
+  if (!Array.isArray(msg.content)) {
+    return { hasText: false, lastTextBlockIndex: -1, hasToolUse: false, msgId, syntheticModel, toolUseStopReason };
+  }
+  let hasToolUse = false;
+  let lastTextBlockIndex = -1;
+  for (let b = 0; b < msg.content.length; b++) {
+    const block = asObject(msg.content[b]);
+    if (block.type === "tool_use") hasToolUse = true;
+    if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+      lastTextBlockIndex = b;
+    }
+  }
+  return {
+    hasText: lastTextBlockIndex >= 0,
+    lastTextBlockIndex,
+    hasToolUse,
+    msgId,
+    syntheticModel,
+    toolUseStopReason,
+  };
+}
+
+function withForkCursor(row: ChatMsg, cursor?: string): ChatMsg {
+  return cursor ? ({ ...row, forkCursor: cursor } as ChatMsg) : row;
+}
+
+function computeEligibleAssistantCursors(
+  records: readonly StoredRecord[],
+  sessionId: string,
+): Map<number, { uuid: string; lastTextBlockIndex: number }> {
+  const uuidCounts = new Map<string, number>();
+  const byUuid = new Map<string, Record<string, unknown>>();
+  const msgIdsWithToolUse = new Set<string>();
+  const lastTextIndexByMsgId = new Map<string, number>();
+  let hasChainLinks = false;
+  let activeLeafUuid: string | undefined;
+
+  for (let idx = 0; idx < records.length; idx++) {
+    const raw = asObject(records[idx].value);
+    if (raw.isSidechain === true) continue;
+    const uuid = asText(raw.uuid);
+    if (uuid) {
+      uuidCounts.set(uuid, (uuidCounts.get(uuid) ?? 0) + 1);
+      if (raw.type !== "progress") {
+        byUuid.set(uuid, raw);
+        const hasParentLink = Boolean(asText(raw.parentUuid) || asText(raw.logicalParentUuid));
+        if (hasParentLink) hasChainLinks = true;
+        const isChainNode = raw.type === "user"
+          || raw.type === "assistant"
+          || raw.type === "attachment"
+          || (raw.type === "system" && raw.subtype === "compact_boundary");
+        if (isChainNode && hasParentLink) {
+          activeLeafUuid = uuid;
+        }
+      }
+    }
+    if (raw.type === "assistant" && raw.isMeta !== true && raw.parent_tool_use_id == null) {
+      const stats = assistantContentStats(raw);
+      if (stats.msgId) {
+        if (stats.hasToolUse || stats.toolUseStopReason) msgIdsWithToolUse.add(stats.msgId);
+        if (stats.hasText) lastTextIndexByMsgId.set(stats.msgId, idx);
+      }
+    }
+  }
+
+  let activeChainUuids: Set<string> | null = null;
+  if (hasChainLinks && activeLeafUuid) {
+    activeChainUuids = new Set<string>();
+    let current: string | undefined = activeLeafUuid;
+    while (current && !activeChainUuids.has(current)) {
+      activeChainUuids.add(current);
+      const node = byUuid.get(current);
+      if (!node) break;
+      current = asText(node.parentUuid) ?? asText(node.logicalParentUuid);
+    }
+  }
+
+  const eligible = new Map<number, { uuid: string; lastTextBlockIndex: number }>();
+  for (let idx = 0; idx < records.length; idx++) {
+    const raw = asObject(records[idx].value);
+    if (
+      raw.type !== "assistant"
+      || raw.isSidechain === true
+      || raw.isMeta === true
+      || raw.isCompactSummary === true
+      || raw.isVisibleInTranscriptOnly === true
+      || raw.isApiErrorMessage === true
+      || raw.parent_tool_use_id != null
+    ) {
+      continue;
+    }
+    const recordSid = asText(raw.sessionId) ?? asText(raw.session_id);
+    if (recordSid && recordSid !== sessionId) continue;
+    const rawUuid = asText(raw.uuid);
+    if (!isNativeClaudeAssistantUuid(rawUuid)) continue;
+    if (uuidCounts.get(rawUuid) !== 1) continue;
+    if (activeChainUuids !== null && !activeChainUuids.has(rawUuid)) continue;
+    const stats = assistantContentStats(raw);
+    if (stats.syntheticModel || stats.toolUseStopReason || stats.hasToolUse || !stats.hasText) continue;
+    if (stats.msgId && (msgIdsWithToolUse.has(stats.msgId) || lastTextIndexByMsgId.get(stats.msgId) !== idx)) continue;
+
+    let followedByToolResult = false;
+    for (let next = idx + 1; next < records.length; next++) {
+      const candidate = asObject(records[next].value);
+      if (candidate.isSidechain === true || candidate.isMeta === true || candidate.type === "progress" || candidate.type === "system") {
+        continue;
+      }
+      if (isToolResultOnlyUserRecord(candidate)) followedByToolResult = true;
+      break;
+    }
+    if (followedByToolResult) continue;
+    eligible.set(idx, { uuid: rawUuid, lastTextBlockIndex: stats.lastTextBlockIndex });
+  }
+  return eligible;
+}
+
+export function extractVerifiedAssistantCursors(
+  sessionId: string,
+  records: string,
+): Map<string, string> {
+  const byMessageKey = new Map<string, string>();
+  for (const row of runtimeStoredHistory(sessionId, records)) {
+    const cursor = (row as ChatMsg & { forkCursor?: string }).forkCursor;
+    if (row.type === "assistant" && isNativeClaudeAssistantUuid(cursor)) {
+      byMessageKey.set(row.id, cursor);
+    }
+  }
+  return byMessageKey;
+}
+
 function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[]): ChatMsg[] {
   const rows: ChatMsg[] = [];
   const toolRowsById = new Map<string, ChatMsg>();
@@ -150,12 +331,18 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
   let seq = 0;
   let childOrdinal = 0;
 
-  for (const { row, value } of records) {
+  for (const { value } of records) {
     const raw = asObject(value);
     const recordSid = asText(raw.sessionId) ?? asText(raw.session_id);
     if (recordSid && recordSid !== sessionId) {
       throw new Error("Stored Claude session identity differs");
     }
+  }
+  const eligibleCursors = computeEligibleAssistantCursors(records, sessionId);
+
+  for (let idx = 0; idx < records.length; idx++) {
+    const { row, value } = records[idx];
+    const raw = asObject(value);
     if (raw.isSidechain === true || isImageDisplayMetadata(toClaudeEntry(raw)) || raw.isMeta === true) continue;
 
     const baseId = asText(raw.uuid) ?? `hist-${row}`;
@@ -277,15 +464,16 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       const msg = rawMsg ?? raw;
       const msgId = rawMsg ? asText(rawMsg.id) : undefined;
       const rawUuid = asText(raw.uuid);
+      const cursorInfo = eligibleCursors.get(idx);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
-        rows.push({
+        rows.push(withForkCursor({
           id: msgId ? `${msgId}:text:0` : baseId,
           seq: ++seq,
           type: "assistant",
           content: msg.content,
           ...(timestamp ? { timestamp } : {}),
-        });
+        }, cursorInfo?.uuid));
         continue;
       }
       if (!Array.isArray(msg.content)) continue;
@@ -330,7 +518,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             ...(timestamp ? { timestamp } : {}),
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
-          rows.push({
+          rows.push(withForkCursor({
             id: msgId
               ? `${msgId}:text:${blockIdx}`
               : (b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`),
@@ -338,7 +526,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             type: "assistant",
             content: block.text,
             ...(timestamp ? { timestamp } : {}),
-          });
+          }, cursorInfo && cursorInfo.lastTextBlockIndex === b ? cursorInfo.uuid : undefined));
         } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
           const { toolKind, toolArgs } = summarizeTool(block.name, block.input);
           const inputObj = asObject(block.input);

@@ -11,7 +11,7 @@ use launch_options::runtime_launch_mode;
 pub(super) mod live_transcript;
 mod role;
 #[path = "spawn_chatbackend/runtime_launch.rs"]
-mod runtime_launch;
+pub(crate) mod runtime_launch;
 #[cfg(test)]
 use runtime_launch::{
     runtime_initial_payload, runtime_pending_payload, runtime_resume_thread, RuntimeFirstTurn,
@@ -213,6 +213,12 @@ impl ServiceContext {
             if let Some(tier) = tier {
                 config["serviceTier"] = serde_json::json!(tier);
             }
+            runtime_launch::apply_runtime_fork_config(
+                &mut config,
+                spec.chatbackend_launch
+                    .as_deref()
+                    .and_then(|launch| launch.runtime_fork.as_ref()),
+            )?;
         } else if spec
             .chatbackend_launch
             .as_ref()
@@ -378,6 +384,7 @@ impl ServiceContext {
                 } else if local_runtime {
                     tab.agent_requested_model = config_model;
                 }
+                runtime_launch::apply_runtime_fork_tab_state(tab, runtime_fork.as_ref(), &config);
                 tab.audience = spec.audience;
                 tab.role_profile = role_profile.clone();
                 tab.taskless_authorized_gates = taskless_authorized_gates.clone();

@@ -23,6 +23,7 @@ import {
   reconcileToolResultBackgroundWork,
   recordObservedToolCall,
 } from "./backgroundTasks.mjs";
+import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -109,33 +110,17 @@ export function normalizeCommandsList(raw) {
   return out;
 }
 
-export function createTurnStreamState({
-  expectedUserUuid = null,
-  sendId = "",
-  userText = "",
-  attachments = [],
-} = {}) {
+export function createTurnStreamState({ expectedUserUuid = null, sendId = "", userText = "", attachments = [] } = {}) {
   return {
-    msgOrdinal: 0,
-    currentMessageId: null,
-    blocksByIndex: new Map(),
-    finalizedBlockIndices: new Set(),
-    blockCursorByMsgId: new Map(),
-    seenUuidBlockByMsgId: new Map(),
-    streamedItemIds: new Set(),
-    toolsById: new Map(),
-    latestContextTokens: null,
-    emittedResultUsage: false,
-    expectedUserUuid,
-    sendId,
-    userText,
-    attachments,
-    sawUserAccepted: false,
-    sawSubstantiveOutput: false,
-    sawResult: false,
-    preResultSuggestionCount: 0,
-    resultOutcome: null,
-    resultError: null,
+    msgOrdinal: 0, currentMessageId: null, currentStopReason: null,
+    blocksByIndex: new Map(), finalizedBlockIndices: new Set(),
+    blockCursorByMsgId: new Map(), seenUuidBlockByMsgId: new Map(),
+    toolUseMsgIds: new Set(), seenAssistantCursorUuids: new Set(),
+    streamedItemIds: new Set(), toolsById: new Map(),
+    latestContextTokens: null, emittedResultUsage: false,
+    expectedUserUuid, sendId, userText, attachments,
+    sawUserAccepted: false, sawSubstantiveOutput: false, sawResult: false,
+    preResultSuggestionCount: 0, resultOutcome: null, resultError: null,
   };
 }
 
@@ -152,6 +137,7 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
     streamState.currentMessageId = typeof msg.id === "string" && msg.id
       ? msg.id
       : `${turnId}:msg:${++streamState.msgOrdinal}`;
+    streamState.currentStopReason = null;
     streamState.blocksByIndex.clear();
     streamState.finalizedBlockIndices.clear();
     if (typeof msg.model === "string" && msg.model) {
@@ -215,6 +201,7 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
         item: { id: itemId, type: "thinking", content: rec.text, collapsed: true },
       }));
     } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+      streamState.toolUseMsgIds.add(msgId);
       const { toolKind, toolArgs } = summarizeToolCall(block.name, block.input);
       const rec = {
         itemId: block.id,
@@ -279,6 +266,11 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
     } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
       rec.inputJson += delta.partial_json;
     }
+    return;
+  }
+
+  if (event.type === "message_delta") {
+    if (typeof event.delta?.stop_reason === "string" && event.delta.stop_reason) streamState.currentStopReason = event.delta.stop_reason;
     return;
   }
 
@@ -399,13 +391,13 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
   }
 
   if (isSubagentMessage) return;
+  const cursorInfo = resolveLiveAssistantForkCursor(msg, threadId, streamState);
 
   if (typeof inner.content === "string") {
     if (inner.content) {
       emit(makeRpcNotification("item/completed", {
-        threadId,
-        turnId,
-        item: { id: `${msgId}:text:0`, type: "assistant", content: inner.content },
+        threadId, turnId,
+        item: { id: `${msgId}:text:0`, type: "assistant", content: inner.content, ...(cursorInfo ? { forkCursor: cursorInfo.uuid } : {}) },
       }));
     }
     return;
@@ -437,10 +429,11 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
         item: { id: `${msgId}:thinking:${blockIdx}`, type: "thinking", content: thought, collapsed: true },
       }));
     } else if (block.type === "text" && typeof block.text === "string" && block.text) {
+      const forkCursor = cursorInfo && cursorInfo.lastTextBlockIndex === i ? cursorInfo.uuid : undefined;
       emit(makeRpcNotification("item/completed", {
         threadId,
         turnId,
-        item: { id: `${msgId}:text:${blockIdx}`, type: "assistant", content: block.text },
+        item: { id: `${msgId}:text:${blockIdx}`, type: "assistant", content: block.text, ...(forkCursor ? { forkCursor } : {}) },
       }));
     } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
       const inputObj = block.input && typeof block.input === "object" ? block.input : {};
@@ -614,40 +607,18 @@ const SUGGESTION_TEARDOWN_TIMEOUT_MS = 2_000;
 const MAX_SUGGESTION_CHARS = 512;
 
 export function createSessionRecord(launchScope, {
-  sessionId,
-  cwd,
-  model = null,
-  effort = null,
-  permissionMode = "default",
-  allowDangerouslySkipPermissions = false,
-  allowedTools = [],
-  disallowedTools = [],
-  systemPrompt = "",
-  persisted = false,
-  identityPinned = false,
-  forkedFrom = null,
-  forkConsumed = false,
+  sessionId, cwd, model = null, effort = null, permissionMode = "default",
+  allowDangerouslySkipPermissions = false, allowedTools = [], disallowedTools = [],
+  systemPrompt = "", persisted = false, identityPinned = false,
+  forkedFrom = null, forkConsumed = false,
 }) {
   return {
-    sessionId,
-    cwd,
-    model,
-    effort,
-    permissionMode,
-    allowDangerouslySkipPermissions,
+    sessionId, cwd, model, effort, permissionMode, allowDangerouslySkipPermissions,
     allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
-    systemPrompt,
-    persisted,
-    identityPinned,
-    forkedFrom,
-    forkConsumed,
-    knownChildren: new Map(),
-    childOrdinal: 0,
-    backgroundTasks: createBackgroundTaskLedger(),
-    lastContextWindow: 0,
-    lastAutoCompactWindow: null,
-    scope: { ...launchScope },
+    systemPrompt, persisted, identityPinned, forkedFrom, forkConsumed,
+    knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
+    lastContextWindow: 0, lastAutoCompactWindow: null, scope: { ...launchScope },
   };
 }
 

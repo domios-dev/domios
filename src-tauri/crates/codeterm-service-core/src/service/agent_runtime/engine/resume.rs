@@ -129,7 +129,37 @@ pub(crate) async fn load(
     operation: RuntimeOperation,
     exact: bool,
 ) -> Result<RuntimeResult, RuntimeFailure> {
+    if matches!(operation, RuntimeOperation::ForkThread { .. }) {
+        validate_binding(svc, session)?;
+    }
     let result = run(svc, provider, session, process, operation.clone()).await;
+    if let RuntimeOperation::ForkThread {
+        source_thread_id,
+        turn_id,
+    } = &operation
+    {
+        validate_binding(svc, session)?;
+        return match result? {
+            RuntimeResult::ThreadForked {
+                source_thread_id: resp_source,
+                thread_id,
+                turn_id: resp_turn,
+            } if resp_source == *source_thread_id
+                && resp_turn == *turn_id
+                && !thread_id.is_empty()
+                && thread_id != *source_thread_id =>
+            {
+                Ok(RuntimeResult::ThreadForked {
+                    source_thread_id: resp_source,
+                    thread_id,
+                    turn_id: resp_turn,
+                })
+            }
+            _ => Err(RuntimeFailure::HookFailed(
+                "Fork load response failed exact source/cursor/child verification".into(),
+            )),
+        };
+    }
     let RuntimeOperation::ResumeThread {
         thread_id,
         instructions,
@@ -153,10 +183,11 @@ pub(crate) async fn load(
         {
             return Err(RuntimeFailure::Superseded);
         }
-        if !tab
-            .agent_runtime_config
-            .as_ref()
-            .is_some_and(|config| unused(config, &thread_id))
+        if tab.fork_source_session_id.is_some()
+            || !tab
+                .agent_runtime_config
+                .as_ref()
+                .is_some_and(|config| unused(config, &thread_id))
         {
             return result;
         }

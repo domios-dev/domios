@@ -403,9 +403,26 @@ async fn run_inner(
                     obj.remove("hostTurnOrigin");
                     obj.remove("hostControlOrigin");
                     obj.remove("expectedScope");
+                    obj.remove("expectedAccountId");
+                    obj.remove("expectedInstallationId");
+                    obj.remove("expectedLaunchProfile");
+                    obj.remove("expectedConfigDir");
                     obj.remove("promptSuggestions");
                     obj.remove("hostSuggestionDiagnostics");
-                    if matches!(operation, RuntimeOperation::Control { action, .. } if action == "mcp")
+                    if let RuntimeOperation::ForkThread {
+                        source_thread_id,
+                        turn_id,
+                    } = operation
+                    {
+                        super::super::thread_history::stamp_sdk_fork_scope(
+                            svc,
+                            session,
+                            &context,
+                            source_thread_id,
+                            turn_id,
+                            obj,
+                        )?;
+                    } else if matches!(operation, RuntimeOperation::Control { action, .. } if action == "mcp")
                     {
                         if !capability
                             .sdk_runtime

@@ -540,6 +540,8 @@ pub struct RuntimeSessionCapabilities {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fork: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assistant_cursor_fork: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub list: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub close: bool,
@@ -547,7 +549,12 @@ pub struct RuntimeSessionCapabilities {
 
 impl RuntimeSessionCapabilities {
     pub fn is_empty(&self) -> bool {
-        !self.compact && self.compact_command.is_none() && !self.fork && !self.list && !self.close
+        !self.compact
+            && self.compact_command.is_none()
+            && !self.fork
+            && !self.assistant_cursor_fork
+            && !self.list
+            && !self.close
     }
 }
 
