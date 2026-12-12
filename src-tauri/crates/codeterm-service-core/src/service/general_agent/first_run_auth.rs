@@ -9,6 +9,32 @@ use codeterm_plugin::provider::{AgentProvider, AuthStatusProbe};
 use codeterm_types::config::provider_accounts::IMPLICIT_ACCOUNT;
 use serde::Serialize;
 
+struct FirstRunStoreEnv;
+
+impl agent_runtime::session_store::StoreEnvPort for FirstRunStoreEnv {
+    fn env_var(&self, name: &str) -> Option<String> {
+        std::env::var_os(name)
+            .and_then(|value| value.into_string().ok())
+            .filter(|value| !value.is_empty())
+    }
+
+    fn home_dir(&self) -> Option<PathBuf> {
+        dirs::home_dir()
+    }
+}
+
+fn store_env(_svc: &ServiceContext) -> Arc<dyn agent_runtime::session_store::StoreEnvPort> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(port) = _svc.try_ext::<agent_runtime::session_store::TestStoreEnv>() {
+        return port.0.clone();
+    }
+    Arc::new(FirstRunStoreEnv)
+}
+
+fn same_environment_variable(left: &str, right: &str) -> bool {
+    left == right || (cfg!(windows) && left.eq_ignore_ascii_case(right))
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FirstRunAuthStatus {
@@ -23,6 +49,8 @@ struct PendingScope {
     generation: u64,
     configuration: serde_json::Value,
     environment: Arc<BTreeMap<String, Option<String>>>,
+    store_binding: crate::multiplexer::types::SessionStoreBinding,
+    requires_directory_echo: bool,
     store: PathBuf,
     store_identity: codeterm_util::fs_links::FileIdentity,
     cwd: PathBuf,
@@ -36,7 +64,7 @@ impl PendingScope {
         provider: &dyn AgentProvider,
         cwd: &Path,
     ) -> Option<Self> {
-        let configuration = {
+        let (configuration, store_overrides) = {
             let cfg = config.lock();
             if !super::needs_first_run_picker(
                 cfg.general_agent.enabled,
@@ -51,8 +79,15 @@ impl PendingScope {
             {
                 return None;
             }
-            serde_json::to_value((&cfg.general_agent, settings, cfg.plugins.get(provider.id())))
-                .ok()?
+            (
+                serde_json::to_value((
+                    &cfg.general_agent,
+                    settings,
+                    cfg.plugins.get(provider.id()),
+                ))
+                .ok()?,
+                settings.store_overrides.clone(),
+            )
         };
         let (picker, nonce) = {
             let mux = svc.mux.read();
@@ -103,26 +138,34 @@ impl PendingScope {
         {
             return None;
         }
-        let environment =
-            agent_runtime::session_store::default_overlay_for_provider(svc, provider.id())?;
-        if runtime
-            .effective_store_environment(None)
-            .iter()
-            .any(|entry| {
-                environment
-                    .get(&entry.variable)
-                    .and_then(Option::as_ref)
-                    .is_none()
-                    || runtime
-                        .inherited_environment_exclusions
-                        .iter()
-                        .any(|key| key.eq_ignore_ascii_case(&entry.variable))
-            })
-        {
+        let declared = runtime.effective_store_environment(None);
+        let store_binding = agent_runtime::session_store::capture_binding_with_policy(
+            provider.id(),
+            None,
+            &declared,
+            store_env(svc).as_ref(),
+            &store_overrides,
+            None,
+            false,
+        )?;
+        let environment = agent_runtime::session_store::overlay_for_binding(Some(&store_binding))?;
+        if declared.iter().any(|entry| {
+            !environment.contains_key(&entry.variable)
+                || runtime
+                    .inherited_environment_exclusions
+                    .iter()
+                    .any(|key| key.eq_ignore_ascii_case(&entry.variable))
+        }) {
             return None;
         }
         let account = provider.account_capability()?;
-        let store = PathBuf::from(environment.get(&account.home_environment)?.as_ref()?);
+        let home = store_binding.entries.iter().find(|entry| {
+            same_environment_variable(&entry.variable, &account.home_environment) && !entry.is_file
+        })?;
+        let store = PathBuf::from(home.resolved_path.as_ref()?);
+        let requires_directory_echo = !store_overrides.iter().any(|(key, value)| {
+            same_environment_variable(key, &account.home_environment) && !value.trim().is_empty()
+        });
         if !store.is_absolute() || !store.is_dir() {
             return None;
         }
@@ -147,6 +190,8 @@ impl PendingScope {
             generation,
             configuration,
             environment,
+            store_binding,
+            requires_directory_echo,
             store,
             store_identity,
             cwd: cwd.to_owned(),
@@ -199,6 +244,9 @@ fn read_with(
         let record = read(provider.as_ref(), &probe, &before)?;
         let status = provider.parse_auth_status(&record)?;
         if !status.logged_in {
+            return None;
+        }
+        if before.requires_directory_echo && status.config_directory.is_none() {
             return None;
         }
         if let Some(directory) = status.config_directory.as_deref() {

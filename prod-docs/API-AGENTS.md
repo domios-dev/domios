@@ -258,7 +258,7 @@ Runtime requests remain bound to the target tab's session and epoch. Provider CL
 | GET | `/api/agents/providers/{id}/model-usage` | Read provider model-group usage. |
 | GET | `/api/tabs/{id}/agent/runtime/background-processes` | Read attributed runtime background processes. |
 | GET | `/api/tabs/{id}/agent/background-work` | Read the provider task's attributed output preview using query parameters `sessionId`, `bindingNonce` and `taskId`. |
-| GET | `/api/agents/general/first-run-auth/{provider_id}` | Local Owner only. Read uncached `{signedIn:boolean}` for the pending Welcome provider's exact local Main launch account. Positive requires an enabled, scoped runtime status probe and an explicitly resolved owner-only account store. PTY, unverified, stale, unsupported or ambiguous authority returns false. Never starts sign-in or prepares consent. |
+| GET | `/api/agents/general/first-run-auth/{provider_id}` | Local Owner only. Read uncached `{signedIn:boolean}` for the pending Welcome provider's exact local Main launch account. Positive requires an enabled, scoped runtime status probe and a resolved owner-only account store. A default store additionally requires the provider's matching canonical directory echo. PTY, unverified, stale, unsupported or ambiguous authority returns false. Never starts sign-in or prepares consent. |
 | GET | `/api/agents/general/first-run-context/{provider_id}` | Local Owner only. Get the provider's consent context before completing General setup. |
 | POST | `/api/agents/general/complete-first-run` | Complete General first-run setup. |
 | POST | `/api/agents/general/restart` | Restart the protected General Agent. |
@@ -281,4 +281,6 @@ Account roster mutations use the latest roster `revision`. `operation.action` is
 Account selection and verification share `{providerId, accountId, previousAccountId, accountNamespace?, nonce, epoch?, revision, resumeWork?, turnId?}`. `accountNamespace` identifies the current credential namespace, not a caller-selected target home. Stale revisions or bindings refuse with 409. `resumeWork` defaults to false; true requires the exact failed-turn boundary and `turnId`, and is forbidden for verification. Accepted requests return a transition initially marked `waiting`; read the tab account status to observe its eventual result. Acceptance alone does not prove continuation. Refresh binding refusals also return 409; worker failures return 500. Bodies are limited to 16 KiB (refresh: 4 KiB), with unknown fields rejected. Credentials never appear in roster/status responses.
 Provider background-work actions require the owner or an authenticated peer. They return 403 for an unauthorized caller or 409 when an action is refused, including a stale session or binding. A successful stop request reports delivery state. Confirm task completion from the provider's background-work state.
 
-<!-- revision: 88 -->
+An existing CLI sign-in alone still returns false when provider probe policy is disabled, as it is by default. This read never enables that policy. A missing General working directory, an unavailable owner-only store, or model-provider configuration requiring credential injection also returns false.
+
+<!-- revision: 89 -->
