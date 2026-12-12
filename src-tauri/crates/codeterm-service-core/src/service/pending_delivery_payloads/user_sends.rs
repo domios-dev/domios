@@ -98,7 +98,7 @@ pub struct UserSendRecord {
         skip_serializing_if = "crate::service::messenger::InputProvenance::is_local"
     )]
     pub(crate) input_provenance: crate::service::messenger::InputProvenance,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip)]
     pub(crate) direct_local_owner: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     composer_pipeline: Option<bool>,

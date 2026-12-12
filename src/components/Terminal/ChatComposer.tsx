@@ -424,8 +424,12 @@ function ChatComposerImpl({
     });
   }, []);
   const restoreRefusedDraft = useLatestCallback((portable: string) => {
-    setInput(capsules.fromPortable(portable));
+    const restored = capsules.fromPortable(portable);
+    setInput(restored);
+    if (textareaRef.current && textareaRef.current.value.length === 0) textareaRef.current.value = restored === input ? displayInput : restored;
+    lastSendRef.current = { text: "", at: 0 };
     refocusComposer();
+    return restored;
   }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, onRefusal: flagComposerError });
 
@@ -697,6 +701,7 @@ function ChatComposerImpl({
     }
     try {
       const status = await sendTrackedChatMessage(tabId, optimisticId, composed, target);
+      if (status.send_id) prewriteRefusal.bindSendId(optimisticId, status.send_id);
       observeChatSendStatus(status);
       recall.remember(portable);
     } catch (e) {

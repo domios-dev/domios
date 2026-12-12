@@ -158,6 +158,11 @@ pub async fn chat_send_text(
             }
             None
         };
+        #[cfg(debug_assertions)]
+        log::debug!(
+            "[sub-origin] stage=chat_send_route direct_local_owner={direct_local_owner} reserved={}",
+            reservation.is_some()
+        );
         Ok::<_, SendRejection>((run_stages, reservation))
     })
     .await
@@ -295,6 +300,8 @@ mod lock_tests;
 mod mesh_rpc_delivery_tests;
 #[cfg(test)]
 mod startup_override_tests;
+#[cfg(test)]
+mod subscription_origin_tests;
 
 /// Error surface for `/send`. Delivery failures serialize the structured
 /// taxonomy so the mesh relay can forward `code` + `bytes_written` verbatim

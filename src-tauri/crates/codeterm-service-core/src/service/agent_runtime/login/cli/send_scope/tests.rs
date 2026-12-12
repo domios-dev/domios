@@ -303,3 +303,46 @@ fn rejected_before_write_recognizes_auth_refusals_so_queued_sends_never_replay()
     };
     assert!(transport::rejected_before_write(&auth_blocked));
 }
+
+#[test]
+fn direct_local_owner_flag_is_never_persisted_or_deserialized_from_user_send_storage() {
+    use crate::service::pending_delivery_payloads::user_sends::{UserSendAuthority, UserSendStore};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(dir.path()).unwrap();
+    let authority = UserSendAuthority {
+        tab_id: "tab-1".into(),
+        pty_id: None,
+        binding_nonce: "nonce-1".into(),
+        pty_session_generation: None,
+        provider_id: "claude".into(),
+        session_id: Some("thread-1".into()),
+        observed_session_id: Some("thread-1".into()),
+        prelaunch: false,
+    };
+    let reservation = store
+        .reserve_with_replay_only(authority, Some("tok-1".into()), false, || {
+            (uuid::Uuid::new_v4().to_string(), 1)
+        })
+        .unwrap();
+    let record = store
+        .admit_with_follow_up_deferred_with_origin(
+            &reservation,
+            "opaque",
+            "opaque",
+            None,
+            None,
+            true,
+            false,
+            true,
+        )
+        .unwrap();
+    assert!(record.direct_local_owner);
+
+    let mut serialized = serde_json::to_value(&record).unwrap();
+    assert!(serialized.get("direct_local_owner").is_none());
+    serialized["direct_local_owner"] = json!(true);
+    let restored: crate::service::pending_delivery_payloads::user_sends::UserSendRecord =
+        serde_json::from_value(serialized).unwrap();
+    assert!(!restored.direct_local_owner);
+}

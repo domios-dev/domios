@@ -18,10 +18,129 @@ export function shouldRestoreRefusedDraft(
   return Boolean(entry && currentInput.length === 0 && currentEditSeq === entry.editSeq);
 }
 
+export interface PrewriteDraftTrackerState {
+  pending: Map<string, TrackedDraftEntry>;
+  aliases: Map<string, string>;
+  editSeq: number;
+  input: string;
+  pendingClear: boolean;
+  submittedInput: string | null;
+  restoringValue: string | null;
+}
+
+export function createPrewriteDraftTracker(initialInput = ""): PrewriteDraftTrackerState {
+  return {
+    pending: new Map(),
+    aliases: new Map(),
+    editSeq: 0,
+    input: initialInput,
+    pendingClear: false,
+    submittedInput: null,
+    restoringValue: null,
+  };
+}
+
+export function syncPrewriteDraftInput(state: PrewriteDraftTrackerState, input: string): void {
+  if (state.pendingClear) {
+    if (input.length === 0) {
+      state.pendingClear = false;
+      state.submittedInput = null;
+      state.input = "";
+    } else if (input !== state.submittedInput) {
+      state.pendingClear = false;
+      state.submittedInput = null;
+      state.input = input;
+      state.editSeq += 1;
+    }
+    return;
+  }
+  if (state.input !== input) {
+    const isRestoredValue = state.restoringValue !== null && input === state.restoringValue;
+    state.restoringValue = null;
+    state.input = input;
+    if (!isRestoredValue && input.length > 0) {
+      state.editSeq += 1;
+    }
+  } else if (state.restoringValue !== null && input === state.restoringValue) {
+    state.restoringValue = null;
+  }
+}
+
+export function trackPrewriteSend(
+  state: PrewriteDraftTrackerState,
+  sendKey: string,
+  portable: string,
+  submittedInput: string,
+): void {
+  // Record the pending submit clear immediately so fast refusals arriving before
+  // React commits `setInput("")` still see an empty, unedited composer.
+  state.pendingClear = true;
+  state.submittedInput = submittedInput;
+  state.input = "";
+  state.restoringValue = null;
+  state.pending.delete(sendKey);
+  state.pending.set(sendKey, { portable, editSeq: state.editSeq });
+  while (state.pending.size > MAX_TRACKED_SENDS) {
+    const oldest = state.pending.keys().next().value;
+    if (oldest == null) break;
+    state.pending.delete(oldest);
+    for (const [alias, target] of state.aliases) {
+      if (target === oldest) state.aliases.delete(alias);
+    }
+  }
+}
+
+export function bindPrewriteSendId(
+  state: PrewriteDraftTrackerState,
+  sendKey: string,
+  serverSendId: string,
+): void {
+  if (!serverSendId || serverSendId === sendKey || !state.pending.has(sendKey)) return;
+  state.aliases.set(serverSendId, sendKey);
+}
+
+export function resolvePrewriteRefusalDraft(
+  state: PrewriteDraftTrackerState,
+  sendKey: string,
+  serverSendId?: string,
+): { resolvedKey: string; restorePortable: string | null } {
+  const canonicalKey = state.pending.has(sendKey)
+    ? sendKey
+    : serverSendId && state.pending.has(serverSendId)
+      ? serverSendId
+      : (serverSendId && state.aliases.get(serverSendId))
+        ?? state.aliases.get(sendKey)
+        ?? sendKey;
+  const entry = state.pending.get(canonicalKey);
+  if (!entry) {
+    return { resolvedKey: canonicalKey, restorePortable: null };
+  }
+  state.pending.delete(canonicalKey);
+  for (const [alias, target] of state.aliases) {
+    if (target === canonicalKey) state.aliases.delete(alias);
+  }
+  if (!shouldRestoreRefusedDraft(entry, state.input, state.editSeq)) {
+    return { resolvedKey: canonicalKey, restorePortable: null };
+  }
+  state.pendingClear = false;
+  state.submittedInput = null;
+  return { resolvedKey: canonicalKey, restorePortable: entry.portable };
+}
+
+export function markPrewriteDraftRestored(
+  state: PrewriteDraftTrackerState,
+  restoredInput: string,
+): void {
+  state.pendingClear = false;
+  state.submittedInput = null;
+  state.input = restoredInput;
+  state.restoringValue = restoredInput;
+}
+
 interface UseComposerPrewriteRefusalOptions {
   tabId: string;
   input: string;
-  restoreDraft: (portable: string) => void;
+  restoreDraft: (portable: string) => string | void;
   onRefusal: (message: string) => void;
 }
 
@@ -36,55 +155,46 @@ export function useComposerPrewriteRefusal({
   restoreDraft,
   onRefusal,
 }: UseComposerPrewriteRefusalOptions) {
-  const pendingRef = useRef<Map<string, TrackedDraftEntry>>(new Map());
-  const editSeqRef = useRef(0);
-  const inputRef = useRef(input);
-  const restoringRef = useRef(false);
-
-  if (inputRef.current !== input) {
-    inputRef.current = input;
-    if (!restoringRef.current && input.length > 0) {
-      editSeqRef.current += 1;
-    }
-    restoringRef.current = false;
+  const trackerRef = useRef<PrewriteDraftTrackerState | null>(null);
+  if (!trackerRef.current) {
+    trackerRef.current = createPrewriteDraftTracker(input);
   }
+  syncPrewriteDraftInput(trackerRef.current, input);
 
   useEffect(() => {
-    pendingRef.current.clear();
-    editSeqRef.current = 0;
+    const tracker = trackerRef.current!;
+    tracker.pending.clear();
+    tracker.aliases.clear();
+    tracker.editSeq = 0;
+    tracker.pendingClear = false;
+    tracker.submittedInput = null;
+    tracker.restoringValue = null;
   }, [tabId]);
 
-  const applyRefusal = useLatestCallback((sendKey: string, reason: unknown) => {
-    const entry = pendingRef.current.get(sendKey);
-    if (entry) {
-      pendingRef.current.delete(sendKey);
-      if (shouldRestoreRefusedDraft(entry, inputRef.current, editSeqRef.current)) {
-        restoringRef.current = true;
-        restoreDraft(entry.portable);
-      }
+  const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
+    const tracker = trackerRef.current!;
+    const { resolvedKey, restorePortable } = resolvePrewriteRefusalDraft(tracker, sendKey, serverSendId);
+    if (restorePortable !== null) {
+      const restored = restoreDraft(restorePortable);
+      markPrewriteDraftRestored(tracker, typeof restored === "string" ? restored : restorePortable);
     }
-    removeChatSend(tabId, sendKey);
+    removeChatSend(tabId, resolvedKey);
+    if (serverSendId && serverSendId !== resolvedKey) {
+      removeChatSend(tabId, serverSendId);
+    }
     onRefusal(formatPrewriteAuthRefusal(reason));
   }, [tabId, restoreDraft, onRefusal]);
 
   useEffect(() => subscribePrewriteAuthRefusal(tabId, (status) => {
-    const key = status.correlationId && pendingRef.current.has(status.correlationId)
-      ? status.correlationId
-      : pendingRef.current.has(status.send_id)
-        ? status.send_id
-        : status.correlationId ?? status.send_id;
-    applyRefusal(key, status.error);
+    applyRefusal(status.correlationId ?? status.send_id, status.error, status.send_id);
   }), [tabId, applyRefusal]);
 
   const trackSend = useLatestCallback((sendKey: string, portable: string) => {
-    const map = pendingRef.current;
-    map.delete(sendKey);
-    map.set(sendKey, { portable, editSeq: editSeqRef.current });
-    while (map.size > MAX_TRACKED_SENDS) {
-      const oldest = map.keys().next().value;
-      if (oldest == null) break;
-      map.delete(oldest);
-    }
+    trackPrewriteSend(trackerRef.current!, sendKey, portable, input);
+  }, [input]);
+
+  const bindSendId = useLatestCallback((sendKey: string, serverSendId: string) => {
+    bindPrewriteSendId(trackerRef.current!, sendKey, serverSendId);
   }, []);
 
   const handleRequestError = useLatestCallback((sendKey: string, error: unknown): boolean => {
@@ -93,5 +203,5 @@ export function useComposerPrewriteRefusal({
     return true;
   }, [applyRefusal]);
 
-  return { trackSend, handleRequestError };
+  return { trackSend, bindSendId, handleRequestError };
 }

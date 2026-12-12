@@ -2,7 +2,15 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { runtimeAuthBlockedAfterSignIn, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { runtimeSignInRequired } from "./RuntimeLoginActions";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
-import { shouldRestoreRefusedDraft } from "./useComposerPrewriteRefusal";
+import {
+  bindPrewriteSendId,
+  createPrewriteDraftTracker,
+  markPrewriteDraftRestored,
+  resolvePrewriteRefusalDraft,
+  shouldRestoreRefusedDraft,
+  syncPrewriteDraftInput,
+  trackPrewriteSend,
+} from "./useComposerPrewriteRefusal";
 import { isProvenAdmissionRefusal } from "./chatSendStatus";
 import {
   addChatSend,
@@ -89,6 +97,35 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "newer text", 4)).toBe(false);
     expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "", 4)).toBe(false);
     expect(shouldRestoreRefusedDraft(undefined, "", 0)).toBe(false);
+  });
+
+  it("retains the submitted draft when a refusal arrives before React commits the submit clear", () => {
+    const tracker = createPrewriteDraftTracker("existing draft");
+    trackPrewriteSend(tracker, "opt-fast", "existing draft", "existing draft");
+
+    // Stale pre-commit render still sees the submitted text while setInput("") is queued.
+    syncPrewriteDraftInput(tracker, "existing draft");
+    const refusal = resolvePrewriteRefusalDraft(tracker, "opt-fast");
+    expect(refusal.restorePortable).toBe("existing draft");
+
+    // Restoring marks the value restored; a later genuine edit still advances editSeq.
+    markPrewriteDraftRestored(tracker, "existing draft");
+    syncPrewriteDraftInput(tracker, "existing draft");
+    trackPrewriteSend(tracker, "opt-second", "existing draft", "existing draft");
+    syncPrewriteDraftInput(tracker, "");
+    syncPrewriteDraftInput(tracker, "newer user edit");
+    expect(resolvePrewriteRefusalDraft(tracker, "opt-second").restorePortable).toBeNull();
+  });
+
+  it("matches late prewrite refusals by bound server send_id when correlationId is omitted", () => {
+    const tracker = createPrewriteDraftTracker("hello claude");
+    trackPrewriteSend(tracker, "opt-late", "hello claude", "hello claude");
+    syncPrewriteDraftInput(tracker, "");
+    bindPrewriteSendId(tracker, "opt-late", "srv-uuid-99");
+
+    const refusal = resolvePrewriteRefusalDraft(tracker, "srv-uuid-99", "srv-uuid-99");
+    expect(refusal.resolvedKey).toBe("opt-late");
+    expect(refusal.restorePortable).toBe("hello claude");
   });
 
   it("unblocks local-owner General subscription with entitlement=not_required (including null persisted confirmation) while keeping blocked states blocked", () => {

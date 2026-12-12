@@ -218,3 +218,107 @@ pub fn attach_runtime_peer(
     let cleanup = Cleanup(tab_id.into());
     (peer, cleanup)
 }
+
+pub fn sdk_subscription_general_fixture(
+) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
+    const PROVIDER: &str = "sdk-sub-general-fixture";
+    let (mut mux, tab_id) = MultiplexerState::new();
+    let nonce = uuid::Uuid::new_v4().to_string();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some(PROVIDER.into());
+        tab.agent_session_id = Some("own-thread".into());
+        tab.session_binding_nonce = Some(nonce.clone());
+        tab.reported_session_binding_nonce = Some(nonce.clone());
+        tab.cwd = Some(
+            crate::test_support::fixture_manifest_dir()
+                .to_string_lossy()
+                .into_owned()
+                .into(),
+        );
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: PROVIDER.into(),
+            session_id: "own-thread".into(),
+        };
+        crate::service::general_agent::apply_general_agent_kind(tab);
+    }
+    let fixture = ServiceFixture::new(mux);
+    let root = fixture.temp.path().join("accounts");
+    let config_path = fixture.temp.path().join("config.toml");
+    crate::service::provider_accounts::test_support::configure(&fixture.service, root, config_path)
+        .expect("configure provider accounts");
+
+    let manifest = json!({
+        "id": PROVIDER,
+        "version": "1.0.0",
+        "displayName": "SDK Subscription Fixture",
+        "capabilities": {
+            "agentProvider": true,
+            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": true },
+            "agentRuntime": {
+                "runtime": "stdio-jsonrpc",
+                "storedHistory": false,
+                "command": { "binary": "node", "args": [] },
+                "sdkRuntime": {
+                    "bundleScript": "sdk-host/index.mjs",
+                    "sdkPackage": "@fixture/runtime-sdk",
+                    "sdkVersion": "0.3.321",
+                    "minHostRuntimeVersion": "18.14.0",
+                    "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
+                    "requiredCliBinary": "runtime-engine",
+                    "nativeLocalOwnerSubscription": true
+                },
+                "login": { "methods": ["browser", "device", "apiKey"] },
+                "requestMethods": {
+                    "control": ["fixture/control"],
+                    "initialize": ["fixture/initialize"],
+                    "openThread": ["fixture/open"],
+                    "resumeThread": ["fixture/resume"],
+                    "readHistory": ["fixture/history"],
+                    "submitTurn": ["fixture/submit"]
+                },
+                "notificationMethods": []
+            }
+        },
+        "permissions": { "subprocess": { "allow": ["node"] } }
+    });
+    let manifest = PluginManifest::from_json_str(&manifest.to_string()).unwrap();
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(JsProvider::new(
+            manifest,
+            Arc::new(PluginVm::from_source(PROVIDER, RUNTIME_FIXTURE_SOURCE.into()).unwrap()),
+        )));
+    let (peer, cleanup) = attach_runtime_peer(&fixture, &tab_id);
+    let inst = super::super::login::local_installation_id(&fixture.service);
+    let auth = json!({
+        "targetInstallationId": inst,
+        "targetAccount": "default",
+        "billingMode": "subscription",
+        "confirmedBillingMethod": null,
+        "billingConfirmationRequired": false,
+        "cliAuth": "authenticated",
+        "sdkAuth": "authorized",
+        "entitlement": "not_required",
+        "skipLogin": true,
+        "allowedForInference": true
+    });
+    {
+        let mut guard = fixture.service.mux.write();
+        guard
+            .get_tab_mut(&tab_id)
+            .unwrap()
+            .agent_runtime_state = Some(json!({
+                "state": "loaded",
+                "auth": "signedIn",
+                "authAuthority": auth.clone(),
+            }));
+    }
+    for_tab(&tab_id)
+        .expect("attached session")
+        .login
+        .lock()
+        .auth_authority = Some(auth);
+    (fixture, tab_id, peer, cleanup)
+}

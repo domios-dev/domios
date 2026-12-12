@@ -336,6 +336,10 @@ pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
         let auth_confirmed = auth.get("confirmedBillingMethod").and_then(Value::as_str);
         if billing_mode == Some("subscription") {
             if !eligible || !direct_local_owner {
+                #[cfg(debug_assertions)]
+                log::debug!(
+                    "[sub-origin] stage=verify_send_auth_sync refused=origin_or_tab eligible={eligible} direct_local_owner={direct_local_owner}"
+                );
                 return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
                     "Native subscription turns require a direct local owner send in General.",
                 )));
