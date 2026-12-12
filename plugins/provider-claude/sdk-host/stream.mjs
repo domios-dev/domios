@@ -15,6 +15,15 @@ import {
   summarizeToolCall,
 } from "./messages.mjs";
 
+import {
+  createBackgroundTaskLedger,
+  handleSdkTaskMessage,
+  hasLiveBackgroundTasks,
+  invalidateSessionBackgroundTasks,
+  reconcileToolResultBackgroundWork,
+  recordObservedToolCall,
+} from "./backgroundTasks.mjs";
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function extractMsgSessionId(msg) {
@@ -281,6 +290,7 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
       const parsed = JSON.parse(rec.inputJson);
       if (parsed && typeof parsed === "object") {
         rec.input = parsed;
+        recordObservedToolCall(session, rec.itemId, rec.toolName, parsed);
         const { toolKind, toolArgs } = summarizeToolCall(rec.toolName, parsed);
         const diffs = computeToolDiffs(rec.toolName, parsed, null);
         emit(makeRpcNotification("item/completed", {
@@ -434,6 +444,7 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
       }));
     } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
       const inputObj = block.input && typeof block.input === "object" ? block.input : {};
+      recordObservedToolCall(session, block.id, block.name, inputObj);
       const { toolKind, toolArgs } = summarizeToolCall(block.name, inputObj);
       const diffs = computeToolDiffs(block.name, inputObj, null);
       streamState.toolsById.set(block.id, {
@@ -503,11 +514,21 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
     if (!block || typeof block !== "object" || block.type !== "tool_result") continue;
     const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : null;
     if (!toolUseId) continue;
+    const rawToolResult = msg.tool_use_result ?? msg.toolUseResult;
+    const bgTaskId = reconcileToolResultBackgroundWork(
+      ctx,
+      threadId,
+      turnId,
+      toolUseId,
+      block,
+      rawToolResult,
+      ctx.handleGeneration || 0,
+    );
     const known = streamState.toolsById.get(toolUseId);
     if (!known) continue;
     const resultText = extractToolResultText(block.content, secrets);
     const isError = block.is_error === true;
-    const diffs = computeToolDiffs(known.toolName, known.input, msg.tool_use_result ?? msg.toolUseResult);
+    const diffs = computeToolDiffs(known.toolName, known.input, rawToolResult);
     const { toolArgs } = summarizeToolCall(known.toolName, known.input);
     emit(makeRpcNotification("item/completed", {
       threadId,
@@ -523,6 +544,7 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
         toolResult: resultText,
         toolError: isError,
         toolPairing: "paired",
+        ...(bgTaskId ? { toolBackgroundTaskId: bgTaskId } : {}),
         ...(toolArgs ? { toolArgs } : {}),
         toolInput: known.input,
         ...(diffs?.length ? { fileDiffs: diffs } : {}),
@@ -536,6 +558,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
   const { emit, session, secrets, setCommands, onSessionUpdated } = ctx;
   const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
   if (subtype === "init") {
+    invalidateSessionBackgroundTasks(session, emit, threadId, "session_init");
     const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
     if (cmds.length > 0) setCommands(cmds);
     if (typeof msg.model === "string" && msg.model) {
@@ -551,6 +574,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
   }
 
   if (subtype === "compact_boundary") {
+    invalidateSessionBackgroundTasks(session, emit, threadId, "compact_boundary");
     const itemId = typeof msg.uuid === "string" && msg.uuid ? msg.uuid : `${turnId}:compact`;
     const meta = msg.compact_metadata && typeof msg.compact_metadata === "object" ? msg.compact_metadata : {};
     const postTokens = typeof meta.post_tokens === "number" && Number.isFinite(meta.post_tokens)
@@ -581,37 +605,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
     return;
   }
 
-  if (subtype === "task_started" || subtype === "task_progress" || subtype === "task_notification") {
-    const rawChildId = msg.agent_id ?? msg.task_id ?? msg.subagent_id;
-    const childId = typeof rawChildId === "string" && rawChildId.trim() ? rawChildId.trim() : null;
-    if (!childId || !session || childId === threadId) return;
-    let child = session.knownChildren.get(childId);
-    if (!child) {
-      if (session.knownChildren.size >= 64) return;
-      child = {
-        agentId: childId,
-        parentThreadId: threadId,
-        ordinal: ++session.childOrdinal,
-        description: typeof msg.description === "string" ? msg.description.slice(0, 1024) : "",
-        model: typeof msg.model === "string" ? msg.model : undefined,
-      };
-      session.knownChildren.set(childId, child);
-    }
-    const state = subtype === "task_notification"
-      ? (msg.status === "failed" || msg.status === "error" ? "failed" : "completed")
-      : "running";
-    emit(makeRpcNotification("subagent/updated", {
-      threadId,
-      turnId,
-      agentId: child.agentId,
-      parentThreadId: child.parentThreadId,
-      ordinal: child.ordinal,
-      state,
-      ...(child.description ? { description: child.description } : {}),
-      ...(child.model ? { model: child.model } : {}),
-      ...(typeof msg.summary === "string" && msg.summary.trim() ? { summary: redactText(msg.summary, secrets).slice(0, 2048) } : {}),
-    }));
-  }
+  handleSdkTaskMessage(ctx, threadId, turnId, msg, ctx.handleGeneration || 0);
 }
 
 export const DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS = 15_000;
@@ -650,6 +644,7 @@ export function createSessionRecord(launchScope, {
     forkConsumed,
     knownChildren: new Map(),
     childOrdinal: 0,
+    backgroundTasks: createBackgroundTaskLedger(),
     lastContextWindow: 0,
     lastAutoCompactWindow: null,
     scope: { ...launchScope },
@@ -781,6 +776,8 @@ export function createReusableQuerySession({
   getSecrets,
   isCurrentSession,
   isClosed,
+  handleGeneration = 0,
+  onIdleTaskMessage = null,
   suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
   onDead = () => {},
@@ -860,6 +857,12 @@ export function createReusableQuerySession({
   const handleIdleMessage = (msg) => {
     if (!msg || typeof msg !== "object") return;
     if (msg.type !== "prompt_suggestion") {
+      if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef)) {
+        const msgSessionId = extractMsgSessionId(msg);
+        if (msgSessionId === null || msgSessionId === fingerprint.sessionId) {
+          onIdleTaskMessage?.(msg, fingerprint.sessionId, handleGeneration);
+        }
+      }
       recordNonSuggestionIdleFrame(msg);
       return;
     }
@@ -1054,7 +1057,7 @@ export function createReusableQuerySession({
       }
       clearIdleTimer();
       idleTimer = setTimeout(() => {
-        if (currentTurn === null && !dead) {
+        if (currentTurn === null && !dead && !hasLiveBackgroundTasks(fingerprint.sessionRef)) {
           void closeInternal("cancelled");
         }
       }, idleTtlMs);
@@ -1092,6 +1095,10 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   }
   if (msg?.type === "system") {
     handleSystemMessage(ctx, threadId, turnId, msg);
+    return;
+  }
+  if (msg?.type === "background_tasks_changed") {
+    handleSdkTaskMessage(ctx, threadId, turnId, msg, ctx.handleGeneration || 0);
     return;
   }
   if (msg?.type === "rate_limit_event") {
