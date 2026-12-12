@@ -246,7 +246,10 @@ pub(crate) fn send_text_failure_hint(value: &Value) -> Option<&'static str> {
 
 fn write_send_status_hint(send_id: Option<&str>, err: &mut impl Write) {
     if let Some(id) = send_id.map(str::trim).filter(|id| !id.is_empty()) {
-        let _ = writeln!(err, "hint: inspect status with: domios tab send-status {id}");
+        let _ = writeln!(
+            err,
+            "hint: inspect status with: domios tab send-status {id}"
+        );
     }
 }
 
@@ -262,9 +265,9 @@ pub(crate) fn is_command_submission_unconfirmed(value: &Value) -> bool {
     if submission.get("bytes_written").and_then(Value::as_bool) == Some(false) {
         return false;
     }
-    ["status", "state"].iter().any(|field| {
-        submission.get(*field).and_then(Value::as_str) == Some("submit_unconfirmed")
-    })
+    ["status", "state"]
+        .iter()
+        .any(|field| submission.get(*field).and_then(Value::as_str) == Some("submit_unconfirmed"))
 }
 
 pub(crate) fn write_command_submission_unconfirmed_hints(
@@ -277,7 +280,11 @@ pub(crate) fn write_command_submission_unconfirmed_hints(
     let _ = writeln!(err, "hint: {COMMAND_SUBMIT_UNCONFIRMED_HINT}");
     let send_id = value
         .get("send_id")
-        .or_else(|| value.get("command_submission").and_then(|s| s.get("send_id")))
+        .or_else(|| {
+            value
+                .get("command_submission")
+                .and_then(|s| s.get("send_id"))
+        })
         .and_then(Value::as_str);
     write_send_status_hint(send_id, err);
     true

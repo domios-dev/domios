@@ -171,15 +171,15 @@ fn restart_unconfirmed_status_and_state_variants_emit_hint_without_altering_rece
 
     let lost_receipt =
         restart_with_command("http://local", "tab", &json!({}), Some("opaque"), |_, _| {
-            Err(RestartRequestError::Unconfirmed("connection dropped".into()))
+            Err(RestartRequestError::Unconfirmed(
+                "connection dropped".into(),
+            ))
         })
         .unwrap();
 
     for receipt in [&preserved, &lost_receipt] {
         let mut err = Vec::new();
-        assert!(crate::cmd::hints::write_command_submission_unconfirmed_hints(
-            receipt, &mut err
-        ));
+        assert!(crate::cmd::hints::write_command_submission_unconfirmed_hints(receipt, &mut err));
         let err = String::from_utf8(err).unwrap();
         assert!(err.contains("indeterminate delivery"), "{err}");
         assert!(err.contains("command may already have run"), "{err}");
@@ -189,7 +189,10 @@ fn restart_unconfirmed_status_and_state_variants_emit_hint_without_altering_rece
         assert!(!err.contains("send-status"), "{err}");
         let encoded: serde_json::Value =
             serde_json::from_str(&crate::cmd::output::encode(receipt).unwrap()).unwrap();
-        assert_eq!(encoded["result"], crate::cmd::print::uniform_id_value(receipt));
+        assert_eq!(
+            encoded["result"],
+            crate::cmd::print::uniform_id_value(receipt)
+        );
         assert_eq!(
             encoded["result"]["command_submission"],
             receipt["command_submission"]
@@ -207,8 +210,6 @@ fn restart_unconfirmed_status_and_state_variants_emit_hint_without_altering_rece
         })
         .unwrap();
     let mut err = Vec::new();
-    assert!(!crate::cmd::hints::write_command_submission_unconfirmed_hints(
-        &submitted, &mut err
-    ));
+    assert!(!crate::cmd::hints::write_command_submission_unconfirmed_hints(&submitted, &mut err));
     assert!(err.is_empty());
 }

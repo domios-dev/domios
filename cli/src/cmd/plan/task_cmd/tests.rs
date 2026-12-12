@@ -808,8 +808,9 @@ fn run_dispatch_turns_domain_refusal_payload_into_error_in_human_and_json_modes(
             .expect_err("refusal payload must never return Ok(None) and exit 0");
         assert!(err.message.contains("placement refused"), "{err:?}");
         assert!(
-            err.message
-                .contains("recovery: domios plan task dispatch plan_a task_a --execution-intent mutating"),
+            err.message.contains(
+                "recovery: domios plan task dispatch plan_a task_a --execution-intent mutating"
+            ),
             "{err:?}"
         );
         assert_eq!(err.data.as_ref(), Some(&refusal_payload));
