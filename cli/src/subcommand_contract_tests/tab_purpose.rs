@@ -82,3 +82,55 @@ fn tab_new_timeout_help_names_the_owning_agent_requirement() {
     assert!(help.contains("CODETERM_TAB_ID"));
     assert!(help.contains("omit for human shells"));
 }
+
+#[test]
+fn utility_resume_lost_command_requires_cmd_and_pty_shell() {
+    let parsed = TabOnly::try_parse_from([
+        "tab",
+        "new",
+        "--purpose",
+        "build",
+        "--cmd",
+        "bash build.sh release-train",
+        "--resume-lost-command",
+    ])
+    .unwrap();
+    assert!(matches!(
+        parsed.action,
+        TabAction::New {
+            cmd: Some(cmd),
+            resume_lost_command: true,
+            ..
+        } if cmd == "bash build.sh release-train"
+    ));
+
+    let default = TabOnly::try_parse_from(["tab", "new", "--cmd", "echo ok"]).unwrap();
+    assert!(matches!(
+        default.action,
+        TabAction::New {
+            resume_lost_command: false,
+            ..
+        }
+    ));
+
+    for invalid in [
+        vec!["tab", "new", "--resume-lost-command"],
+        vec![
+            "tab",
+            "new",
+            "--cmd",
+            "echo ok",
+            "--resume-lost-command",
+            "--chat-backend",
+            "local",
+        ],
+        vec![
+            "tab",
+            "new",
+            "--list-shells",
+            "--resume-lost-command",
+        ],
+    ] {
+        assert!(TabOnly::try_parse_from(invalid).is_err());
+    }
+}

@@ -140,6 +140,12 @@ impl ServiceContext {
     }
 
     pub fn spawn_visible_shell_impl(&self, spec: SpawnTabSpec) -> Result<TabHandle, String> {
+        if spec.resume_lost_command && spec.cmd.is_none() {
+            return Err("resume_lost_command requires cmd".into());
+        }
+        if let Some(command) = spec.cmd.as_deref() {
+            codeterm_wire::shell_command::validate(command)?;
+        }
         if let Some(timeout) = spec.timeout.as_deref() {
             super::utility_deadline_model::parse_timeout(timeout)?;
             let owner = spec
@@ -265,6 +271,9 @@ impl ServiceContext {
                 tab.purpose = spec.purpose;
                 tab.close_restore = Some(crate::multiplexer::types::CloseRestoreTabState {
                     utility_owner_tab_id: spec.creator_tab_id.clone(),
+                    lost_command_resume: spec
+                        .resume_lost_command
+                        .then(crate::multiplexer::types::LostCommandResume::pending_start),
                     command: spec.cmd.clone(),
                     ..Default::default()
                 });
@@ -336,9 +345,31 @@ impl ServiceContext {
 
         let command_submission = if let Some(command) = spec.cmd.as_deref() {
             let exact_pty = self.resolve_pty_id(&tab_id)?;
-            match self.submit_shell_command_with_receipt(&tab_id, &exact_pty, command) {
-                Ok(submission) => Some(submission),
+            let opt_in_guard = spec
+                .resume_lost_command
+                .then(|| self.begin_opt_in_utility_launch(&tab_id, &exact_pty));
+            let submission = self.submit_shell_command_with_receipt(&tab_id, &exact_pty, command);
+            drop(opt_in_guard);
+            match submission {
+                Ok(submission) => {
+                    if spec.resume_lost_command {
+                        if submission.submitted() {
+                            self.confirm_opt_in_utility_launch_started(&tab_id, &exact_pty);
+                            let _ = super::session_persist::submit_session_snapshot_with_intent(
+                                self,
+                                &self.mux,
+                                crate::session::store::SaveIntent::PreserveDesk,
+                            );
+                        } else {
+                            self.disarm_pending_opt_in_utility_launch(&tab_id);
+                        }
+                    }
+                    Some(submission)
+                }
                 Err(error) => {
+                    if spec.resume_lost_command {
+                        self.disarm_pending_opt_in_utility_launch(&tab_id);
+                    }
                     if let Some(tab) = self.mux.write().get_tab_mut(&tab_id) {
                         tab.utility_command_pending = false;
                     }
@@ -369,6 +400,9 @@ impl ServiceContext {
     }
 
     pub(crate) fn spawn_hidden_shell_impl(&self, spec: SpawnTabSpec) -> Result<TabHandle, String> {
+        if spec.resume_lost_command {
+            return Err("resume_lost_command requires a visible utility shell".into());
+        }
         let profile = self.resolve_shell_profile(spec.shell.as_deref())?;
 
         let ws_id = {

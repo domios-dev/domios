@@ -585,6 +585,7 @@ fn tab_new_relays_cmd_field() {
             team: None,
             no_team: false,
             cmd: Some("pnpm test".into()),
+            resume_lost_command: false,
             eager: true,
             chat_backend: None,
             config: None,

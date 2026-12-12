@@ -67,3 +67,276 @@ fn timeout_duration_is_bounded_and_explicit() {
     }
     assert!(deadline_from_start(u64::MAX, 1).is_err());
 }
+
+fn eligible_restore_input() -> LostCommandRestoreInput<'static> {
+    LostCommandRestoreInput {
+        is_utility_shell: true,
+        hidden: false,
+        protected: false,
+        frozen: false,
+        agent_booting: false,
+        restored_from_snapshot: true,
+        write_locked: false,
+        cwd_valid: true,
+        from_close_history: false,
+        utility_command_pending: false,
+        shell_activity: ShellActivity::Unknown,
+        shell_has_exit_code: false,
+        saved_command: Some("bash build.sh release-train"),
+        command_valid: true,
+        opt_in_attempt_id: Some("util_resume_attempt1"),
+        opt_in_status: Some(LostCommandResumeStatus::Running),
+        deadline_command_lost: true,
+        deadline_opt_in_attempt_id: Some("util_resume_attempt1"),
+    }
+}
+
+#[test]
+fn opt_in_running_lost_command_reissues_once_and_non_opt_in_skips() {
+    let input = eligible_restore_input();
+    assert_eq!(
+        decide_lost_command_restore(&input),
+        LostCommandRestoreDecision::Reissue {
+            command: "bash build.sh release-train".into(),
+            attempt_id: "util_resume_attempt1".into(),
+        }
+    );
+
+    let non_opt_in = LostCommandRestoreInput {
+        opt_in_attempt_id: None,
+        opt_in_status: None,
+        deadline_opt_in_attempt_id: None,
+        ..eligible_restore_input()
+    };
+    assert_eq!(
+        decide_lost_command_restore(&non_opt_in),
+        LostCommandRestoreDecision::Skip(LostCommandSkipReason::NotOptedIn)
+    );
+
+    let already_reissued = LostCommandRestoreInput {
+        opt_in_status: Some(LostCommandResumeStatus::Reissued),
+        ..eligible_restore_input()
+    };
+    assert_eq!(
+        decide_lost_command_restore(&already_reissued),
+        LostCommandRestoreDecision::Skip(LostCommandSkipReason::AlreadyReissued)
+    );
+
+    let completed = LostCommandRestoreInput {
+        opt_in_status: Some(LostCommandResumeStatus::Completed),
+        ..eligible_restore_input()
+    };
+    assert_eq!(
+        decide_lost_command_restore(&completed),
+        LostCommandRestoreDecision::Skip(LostCommandSkipReason::AlreadyCompleted)
+    );
+}
+
+#[test]
+fn uncertain_pending_start_never_replays_without_exact_deadline_start_proof() {
+    let uncertain = LostCommandRestoreInput {
+        opt_in_status: Some(LostCommandResumeStatus::PendingStart),
+        deadline_command_lost: false,
+        deadline_opt_in_attempt_id: None,
+        ..eligible_restore_input()
+    };
+    assert_eq!(
+        decide_lost_command_restore(&uncertain),
+        LostCommandRestoreDecision::Skip(LostCommandSkipReason::CommandNotConfirmedRunning)
+    );
+
+    let foreign_attempt = LostCommandRestoreInput {
+        opt_in_status: Some(LostCommandResumeStatus::PendingStart),
+        deadline_command_lost: true,
+        deadline_opt_in_attempt_id: Some("util_resume_other"),
+        ..eligible_restore_input()
+    };
+    assert_eq!(
+        decide_lost_command_restore(&foreign_attempt),
+        LostCommandRestoreDecision::Skip(LostCommandSkipReason::CommandNotConfirmedRunning)
+    );
+
+    let proven_crash = LostCommandRestoreInput {
+        opt_in_status: Some(LostCommandResumeStatus::PendingStart),
+        deadline_command_lost: true,
+        deadline_opt_in_attempt_id: Some("util_resume_attempt1"),
+        ..eligible_restore_input()
+    };
+    assert_eq!(
+        decide_lost_command_restore(&proven_crash),
+        LostCommandRestoreDecision::Reissue {
+            command: "bash build.sh release-train".into(),
+            attempt_id: "util_resume_attempt1".into(),
+        }
+    );
+}
+
+#[test]
+fn authority_shell_state_and_command_guards_block_unsafe_restore() {
+    let cases = [
+        (
+            LostCommandRestoreInput {
+                is_utility_shell: false,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::NotUtilityShell,
+        ),
+        (
+            LostCommandRestoreInput {
+                hidden: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::NotUtilityShell,
+        ),
+        (
+            LostCommandRestoreInput {
+                protected: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::NotUtilityShell,
+        ),
+        (
+            LostCommandRestoreInput {
+                frozen: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::NotUtilityShell,
+        ),
+        (
+            LostCommandRestoreInput {
+                agent_booting: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::NotUtilityShell,
+        ),
+        (
+            LostCommandRestoreInput {
+                restored_from_snapshot: false,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::NotRestoredFromSnapshot,
+        ),
+        (
+            LostCommandRestoreInput {
+                from_close_history: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::FromCloseHistory,
+        ),
+        (
+            LostCommandRestoreInput {
+                write_locked: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::WriteLocked,
+        ),
+        (
+            LostCommandRestoreInput {
+                cwd_valid: false,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::InvalidCwd,
+        ),
+        (
+            LostCommandRestoreInput {
+                utility_command_pending: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::ShellAlreadyActive,
+        ),
+        (
+            LostCommandRestoreInput {
+                shell_activity: ShellActivity::Running,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::ShellAlreadyActive,
+        ),
+        (
+            LostCommandRestoreInput {
+                shell_has_exit_code: true,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::ShellAlreadyActive,
+        ),
+        (
+            LostCommandRestoreInput {
+                saved_command: None,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::MissingOrInvalidCommand,
+        ),
+        (
+            LostCommandRestoreInput {
+                command_valid: false,
+                ..eligible_restore_input()
+            },
+            LostCommandSkipReason::MissingOrInvalidCommand,
+        ),
+    ];
+
+    for (input, expected) in cases {
+        assert_eq!(
+            decide_lost_command_restore(&input),
+            LostCommandRestoreDecision::Skip(expected)
+        );
+    }
+}
+
+#[test]
+fn lost_command_report_records_non_opt_in_reissue_uncertainty_and_refusal_honestly() {
+    assert_eq!(
+        format_lost_command_report(
+            "tab-1",
+            Some("bash build.sh release-train"),
+            LostCommandReissueReport::NotOptedIn,
+        ),
+        "Shell tab-1 running command lost during daemon restart; command: bash build.sh release-train"
+    );
+
+    let reissued = format_lost_command_report(
+        "tab-1",
+        Some("bash build.sh release-train"),
+        LostCommandReissueReport::Reissued {
+            attempt_id: "util_resume_1",
+            pty_id: "pty-fresh",
+        },
+    );
+    assert!(reissued.contains("util_resume_1"));
+    assert!(reissued.contains("re-issued once to fresh shell"));
+    assert!(reissued.contains("pty: pty-fresh"));
+    assert!(reissued.contains("status: submitted"));
+
+    let unconfirmed = format_lost_command_report(
+        "tab-1",
+        Some("bash build.sh release-train"),
+        LostCommandReissueReport::SubmitUnconfirmed {
+            attempt_id: "util_resume_1",
+            pty_id: "pty-fresh",
+            detail: Some("start marker timed out"),
+        },
+    );
+    assert!(unconfirmed.contains("submit_unconfirmed"));
+    assert!(unconfirmed.contains("not replayed"));
+    assert!(unconfirmed.contains("start marker timed out"));
+
+    let failed = format_lost_command_report(
+        "tab-1",
+        Some("bash build.sh release-train"),
+        LostCommandReissueReport::Failed {
+            attempt_id: "util_resume_1",
+            reason: "storage unavailable",
+        },
+    );
+    assert!(failed.contains("failed before write"));
+    assert!(failed.contains("storage unavailable"));
+
+    let skipped = format_lost_command_report(
+        "tab-1",
+        Some("bash build.sh release-train"),
+        LostCommandReissueReport::Skipped {
+            attempt_id: "util_resume_1",
+            reason: LostCommandSkipReason::AlreadyReissued,
+        },
+    );
+    assert!(skipped.contains("already_reissued"));
+}

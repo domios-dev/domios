@@ -1,6 +1,31 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LostCommandResumeStatus {
+    #[default]
+    PendingStart,
+    Running,
+    Reissued,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct LostCommandResume {
+    pub attempt_id: String,
+    pub status: LostCommandResumeStatus,
+}
+
+impl LostCommandResume {
+    pub fn pending_start() -> Self {
+        Self {
+            attempt_id: format!("util_resume_{}", uuid::Uuid::new_v4().simple()),
+            status: LostCommandResumeStatus::PendingStart,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 pub struct CloseRestoreTabState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -12,6 +37,9 @@ pub struct CloseRestoreTabState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub session_cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lost_command_resume: Option<LostCommandResume>,
     pub command: Option<String>,
     pub stopped: bool,
     pub record_id: Option<String>,
@@ -24,6 +52,14 @@ impl CloseRestoreTabState {
             return Err("Restored shell has already been started".into());
         }
         self.stopped = false;
+        if let Some(resume) = self.lost_command_resume.as_mut() {
+            if matches!(
+                resume.status,
+                LostCommandResumeStatus::PendingStart | LostCommandResumeStatus::Running
+            ) {
+                resume.status = LostCommandResumeStatus::Reissued;
+            }
+        }
         Ok(self.command.clone())
     }
 }
@@ -96,5 +132,26 @@ mod tests {
             serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
         assert_eq!(restored.claim_rerun().unwrap().as_deref(), Some("build"));
         assert_eq!(restored.utility_owner_tab_id.as_deref(), Some("owner"));
+    }
+
+    #[test]
+    fn manual_claim_rerun_consumes_opt_in_lost_command_resume() {
+        let state = CloseRestoreTabState {
+            utility_owner_tab_id: Some("owner".into()),
+            lost_command_resume: Some(LostCommandResume {
+                attempt_id: "util_resume_attempt".into(),
+                status: LostCommandResumeStatus::Running,
+            }),
+            command: Some("build".into()),
+            stopped: true,
+            ..Default::default()
+        };
+        let mut restored: CloseRestoreTabState =
+            serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
+        assert_eq!(restored.claim_rerun().unwrap().as_deref(), Some("build"));
+        let resume = restored.lost_command_resume.as_ref().unwrap();
+        assert_eq!(resume.attempt_id, "util_resume_attempt");
+        assert_eq!(resume.status, LostCommandResumeStatus::Reissued);
+        assert!(restored.claim_rerun().is_err());
     }
 }

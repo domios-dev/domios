@@ -17,6 +17,7 @@ fn tab_new_purpose_mesh_json_field() {
             team: None,
             no_team: false,
             cmd: None,
+            resume_lost_command: false,
             eager: false,
             chat_backend: None,
             config: None,
@@ -29,6 +30,28 @@ fn tab_new_purpose_mesh_json_field() {
     assert_eq!(value["purpose"], "build");
     assert_eq!(value["description"], "Runs focused tests");
     assert_eq!(value["icon"], "flask-conical");
+    assert!(value.get("resume_lost_command").is_none());
+}
+
+#[test]
+fn tab_new_resume_lost_command_relays_opt_in_field() {
+    use clap::Parser;
+    let parsed = crate::Cli::try_parse_from([
+        "codeterm",
+        "tab",
+        "new",
+        "--purpose",
+        "build",
+        "--cmd",
+        "bash build.sh release-train",
+        "--resume-lost-command",
+    ])
+    .unwrap();
+    let (method, route, body) = cli_command_to_api(&parsed.command);
+    assert_eq!((method.as_str(), route.as_str()), ("POST", "/api/tabs"));
+    let value: serde_json::Value = serde_json::from_str(body.as_deref().unwrap()).unwrap();
+    assert_eq!(value["cmd"], "bash build.sh release-train");
+    assert_eq!(value["resume_lost_command"], true);
 }
 
 #[test]

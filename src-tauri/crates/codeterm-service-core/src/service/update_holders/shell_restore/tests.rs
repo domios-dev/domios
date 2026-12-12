@@ -1,5 +1,7 @@
 use crate::multiplexer::state::MultiplexerState;
-use crate::multiplexer::types::{CloseRestoreTabState, ShellActivity};
+use crate::multiplexer::types::{
+    CloseRestoreTabState, LostCommandResume, LostCommandResumeStatus, ShellActivity,
+};
 use crate::service::test_fixture::ServiceFixture;
 use codeterm_update::holders::ReserveHolders;
 
@@ -91,4 +93,51 @@ fn ordinary_shutdown_snapshot_preserves_running_shell_command_for_manual_rerun()
 
     assert!(restore.stopped);
     assert_eq!(restore.command.as_deref(), Some("python -m http.server"));
+}
+
+#[test]
+fn opt_in_shutdown_preserves_exact_command_and_running_attempt_across_snapshot() {
+    let (mut mux, caller) = MultiplexerState::new();
+    let workspace = mux.find_workspace_for_tab(&caller).unwrap();
+    let shell = mux.create_tab(&workspace).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    {
+        let mut mux = fixture.service.mux.write();
+        mux.link_pty(&shell, "opt-in-pty".into());
+        let tab = mux.get_tab_mut(&shell).unwrap();
+        tab.shell_command_state.activity = ShellActivity::Running;
+        tab.close_restore = Some(CloseRestoreTabState {
+            utility_owner_tab_id: Some(caller.clone()),
+            lost_command_resume: Some(LostCommandResume {
+                attempt_id: "util_resume_exact".into(),
+                status: LostCommandResumeStatus::Running,
+            }),
+            command: Some("bash build.sh release-train".into()),
+            ..Default::default()
+        });
+    }
+    fixture.service.utility_command_started(
+        &shell,
+        "opt-in-pty",
+        Some("Invoke-Expression (& { ReadAllText 'temp.ps1' })"),
+    );
+
+    fixture.service.capture_shutdown_shells();
+    let restored =
+        MultiplexerState::from_session_snapshot(&fixture.service.mux.read().to_session_snapshot());
+    let restore = restored
+        .get_tab(&shell)
+        .unwrap()
+        .close_restore
+        .as_ref()
+        .unwrap();
+
+    assert!(restore.stopped);
+    assert_eq!(
+        restore.command.as_deref(),
+        Some("bash build.sh release-train")
+    );
+    let resume = restore.lost_command_resume.as_ref().unwrap();
+    assert_eq!(resume.attempt_id, "util_resume_exact");
+    assert_eq!(resume.status, LostCommandResumeStatus::Running);
 }

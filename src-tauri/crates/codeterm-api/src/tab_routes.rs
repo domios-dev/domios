@@ -284,6 +284,8 @@ pub struct CreateShellTabBody {
     )]
     pub cmd: Option<String>,
     #[serde(default)]
+    pub resume_lost_command: bool,
+    #[serde(default)]
     pub eager: bool,
     /// When set, open a non-PTY chatBackend tab driven by this plugin id
     /// (a `chatBackend`-capability plugin) instead of a shell (P1). `send`/
@@ -344,6 +346,18 @@ pub async fn create_shell_tab(
             "Team utility terminals must use PTY shell backing".into(),
         ));
     }
+    if body.resume_lost_command && body.chat_backend.is_some() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "resume_lost_command requires PTY shell backing".into(),
+        ));
+    }
+    if body.resume_lost_command && body.cmd.is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "resume_lost_command requires cmd".into(),
+        ));
+    }
     let utility_shell = body.chat_backend.is_none();
     let command = match body.chat_backend {
         Some(plugin_id) => {
@@ -386,6 +400,7 @@ pub async fn create_shell_tab(
         purpose: body.purpose,
         icon: body.icon,
         cmd: body.cmd,
+        resume_lost_command: body.resume_lost_command,
         workspace_id: body.workspace_id,
         team_id: body.team_id,
         creator_tab_id: body.creator_tab_id,
