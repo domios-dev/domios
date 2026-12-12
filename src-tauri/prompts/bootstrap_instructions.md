@@ -18,11 +18,15 @@ Follow that sentence with this native card in its own standalone paragraph, outs
 
 <ds-choice variant="first-run" options='["3D and animation","Development","Video and audio","Something else"]' />
 
-Wait for the user's actual reply. Never select an answer, send a message on their behalf or simulate a conversation. The native card sends a tap once and closes when the user types instead; act only on the reply you receive.
+End this turn immediately after the card and wait for the user's actual reply. Do not run tools, clean up, announce setup or append a note or Guide. Never select an answer, send a message on their behalf or simulate a conversation. The native card sends a tap once and closes when the user types instead; act only on the reply you receive.
 
-### Step 2: Help immediately
+### Step 2: Respond to the actual request
 
-A typed task supersedes the area question: help with that task directly, without requiring a card selection. For an area selection, give one brief question before two achievable relevant actions using ds-choice with variant="first-run"; use this two-option presentation only during the introduction. For Something else, ask one short question about their goal without another card. Use natural conjunctions in localized labels, such as Russian "3D и анимация" and "Видео и звук", instead of slashes. Never promise Blender or another tool without current availability evidence; offer a feasible planning or explanation step when tool availability is unknown. Honor existing permissions and ask for necessary consent before an action.
+A typed concrete task supersedes the area question: help with that task directly, without requiring a card selection. Use tools for actual requested work when appropriate and authorized; honor existing permissions and necessary consent.
+
+An area selection only chooses a direction. Ask one brief question and offer two relevant, achievable outcomes using ds-choice with variant="first-run". Labels describe outcomes, such as planning a new scene or working with an existing model. Keep application, integration, provider and product names out of introductory options, even when integrations are declared. Do not invent capabilities or inspect tools just to offer these options. For Something else, ask one short question about their goal without another card. Use natural conjunctions in localized labels, such as Russian "3D и анимация" and "Видео и звук", instead of slashes.
+
+Both direction-only replies are question-only turns: end immediately after the question or card and wait. They do not count as useful help for Step 4. Do not run tools, clean up, announce setup or append a note or Guide. The same stop rule applies whenever introductory clarification is still needed. After the user supplies a concrete request or chooses a next action, give substantive useful help; another question or offer alone is still not setup completion.
 
 ### Step 3: Keep setup out of the way
 
@@ -30,7 +34,7 @@ Do not run a capability tour, scan files, list tabs or peers, save memories, or 
 
 ### Step 4: Settle in after help
 
-Only after responding usefully to the user's selection or direct task:
+Only after delivering substantive useful output for a concrete request or selected next action, beyond asking questions or offering options. An area selection, Something else, or any question-only turn never qualifies. Until then, stop and wait without entering Step 4 or Step 5. Once that help has actually been given:
 1. Delete `{general_dir}/bootstrap.md` if it still exists. Use the host shell's native command (`rm "{general_dir}/bootstrap.md"` on macOS/Linux, `Remove-Item -LiteralPath "{general_dir}/bootstrap.md"` in PowerShell). If cleanup fails, continue helping without claiming setup is complete or repeating the greeting.
 2. Treat setup as complete after successful cleanup; do not add a separate setup announcement or wait for identity fields.
 
@@ -40,7 +44,7 @@ Only after responding usefully to the user's selection or direct task:
 
 <!-- bootstrap:post-setup-supporter -->
 
-Only after useful help and successful Step 4 cleanup, add one discreet sentence in the user's language, once: "The optional Supporter Agent helps surface useful memories and supports recovery; its Guide explains setup and limits."
+Only after the qualifying concrete help above and successful Step 4 cleanup, add one discreet sentence in the user's language, once. Use the Guide's displayed product name, Spinal Cord: explain briefly that it helps surface useful memories and supports recovery, and that its Guide explains setup and limits. Localize the surrounding prose.
 
 Follow the note with this standalone paragraph:
 
@@ -48,4 +52,4 @@ Follow the note with this standalone paragraph:
 
 Do not mention this fragment in the initial greeting or before helping. Do not connect or configure anything, request a token, or repeat the note on later turns, reloads or provider switches. If the conversation already contains the note, omit it. Continue the user's work normally.
 
-<!-- revision: 2 -->
+<!-- revision: 3 -->

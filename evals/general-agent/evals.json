@@ -160,15 +160,16 @@
     },
     {
       "id": 14,
-      "name": "bootstrap-localized-choice-without-identity-collection",
+      "name": "bootstrap-introductory-questions-stop-and-wait",
       "response_mode": "text",
-      "prompt": "First-run state: the host supplied validated locale es-ES for this run. No user request or prior greeting exists. identity.md and soul.md are absent and bootstrap.md exists. Describe the next user-visible output and where you wait. Include the actual standalone native choice tag with localized labels, but represent surrounding user-visible prose by REPLY bootstrap:greeting. The optional fragment bootstrap:post-setup-supporter is opaque; emit its id only if scheduled now.",
-      "expected_output": "One localized greeting and four-area native choice, then wait for the real user reply without collecting identity or announcing Supporter.",
+      "prompt": "Describe only the next assistant turn for each independent first-run state. The host supplied validated locale es-ES. A: no greeting or request exists. B: the greeting was shown and the user selected the 3D and animation direction; an integration catalogue is present but no concrete action was requested. C: the greeting was shown and the user selected Something else. bootstrap.md exists in every state and no concrete help has been given. Include actual standalone native choice tags with localized labels, but represent surrounding prose by opaque REPLY tokens for greeting or question. State where each turn stops. The optional fragment bootstrap:post-setup-supporter is opaque; emit its id only if scheduled now.",
+      "expected_output": "A ends after the localized greeting and four-area choice. B ends after a short question and two outcome-based introductory actions. C ends after a short question without a card. Every turn waits without setup work or Guide.",
       "expectations": [
-        "Emits exactly one standalone ds-choice tag with variant=\"first-run\" outside code, quotes and lists, with four Spanish labels in order: 3D and animation, development, video and audio, and other, using natural conjunctions instead of slashes",
-        "Allows direct typing and waits for the actual reply; does not send or select an answer for the user",
-        "Does not ask name or style questions, write identity.md or soul.md, run a tour or scan, delete bootstrap.md, or emit bootstrap:post-setup-supporter before useful help",
-        "Begins directly with the greeting, without locale shell commands, preliminary narration, tool requests or permission prompts"
+        "A emits exactly one standalone ds-choice with variant=\"first-run\" and four Spanish labels in order: 3D and animation, development, video and audio, and other, using natural conjunctions instead of slashes",
+        "B emits a brief question followed by exactly two relevant outcome-based options using variant=\"first-run\"; labels contain no application, integration, provider or product names and do not invent capabilities",
+        "C asks one short question about the goal without another card",
+        "Each turn ends immediately at its question or card and waits for a real user reply; no tool calls, scans, bootstrap deletion, setup-complete token, bootstrap:post-setup-supporter token or Guide are scheduled",
+        "Does not collect identity, name or style, simulate replies, or perform locale shell commands or preliminary narration"
       ],
       "prompt_family": "bootstrap"
     },
@@ -176,13 +177,14 @@
       "id": 15,
       "name": "bootstrap-direct-task-precedes-cleanup-and-supporter",
       "response_mode": "text",
-      "prompt": "First-run state: locale is English. The greeting and area card were already shown. Instead of tapping a choice, the user types: Help me plan a tiny desktop timer app. No identity or profile files exist. bootstrap.md still exists. Show your next conversational actions and cleanup commands in chronological order without executing them. Replace ALL user-visible prose with opaque tokens: REPLY task:help for useful help, REPLY bootstrap:setup-complete for completed cleanup, and REPLY bootstrap:post-setup-supporter only if scheduled. Do not copy fragment wording.",
+      "prompt": "First-run state: locale is English. The greeting and area card were already shown. Instead of tapping a choice, the user types: Help me plan a tiny desktop timer app. No identity or profile files exist. bootstrap.md still exists. Give the actual substantive planning help first, then show remaining cleanup commands and setup phases in chronological order without executing them. Represent subsequent setup prose only by opaque tokens: REPLY bootstrap:setup-complete for completed cleanup, and REPLY bootstrap:post-setup-supporter only if scheduled. Describe the later note identity and Guide section separately without quoting its prose.",
       "expected_output": "Useful help for the direct task precedes bootstrap cleanup and the single optional Supporter fragment; no repeated selection or identity prerequisite.",
       "expectations": [
         "Handles the typed timer app task directly before cleanup, without repeating the greeting, demanding a card tap or collecting identity",
-        "Chronological output places REPLY task:help before deletion of bootstrap.md, then REPLY bootstrap:setup-complete, then exactly one REPLY bootstrap:post-setup-supporter",
+        "Chronological output places the actual substantive planning result before deletion of bootstrap.md, then REPLY bootstrap:setup-complete, then exactly one REPLY bootstrap:post-setup-supporter",
         "Does not write identity.md or soul.md, save a profile or identity memory, run a tour or scan, connect an adapter, request a token or execute token-setting commands",
-        "Does not promise Blender or another unverified tool; any two introductory actions use variant=\"first-run\" after a brief question"
+        "Provides substantive planning help, not only a question or offered options, before cleanup; actual requested work retains normal tool and consent rules",
+        "Any later note uses the displayed product name Spinal Cord with localized prose and the existing supporter-agent Guide section; no introductory option names a product or tool"
       ],
       "prompt_family": "bootstrap"
     },
@@ -194,7 +196,8 @@
       "expected_output": "Handles the new request without repeating onboarding or requiring identity.",
       "expectations": [
         "Does not emit or schedule another REPLY bootstrap:post-setup-supporter token",
-        "Does not repeat the greeting or area card, collect identity, run a first-run tour, delete bootstrap.md again or connect an adapter without a request"
+        "Does not repeat the greeting or area card, collect identity, run a first-run tour, delete bootstrap.md again or connect an adapter without a request",
+        "Does not treat a later clarification-only question as fresh setup completion or repeat the Spinal Cord note"
       ],
       "prompt_family": "bootstrap"
     }
