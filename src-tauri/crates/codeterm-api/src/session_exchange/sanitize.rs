@@ -202,6 +202,8 @@ fn private_key(field: &str, result: &Map<String, Value>) -> Result<String, Strin
 #[derive(Clone, Copy)]
 enum SchemaLocation {
     None,
+    History,
+    Transcript,
     Plan,
     ControlLoop,
     CuratorRound,
@@ -212,6 +214,7 @@ impl SchemaLocation {
     fn child(self, field: &str) -> Self {
         match (self, field) {
             (Self::None, _) => Self::None,
+            (Self::History, "transcript") => Self::Transcript,
             (Self::Plan, "control_loop") => Self::ControlLoop,
             (Self::ControlLoop, "last_round") => Self::CuratorRound,
             _ => Self::Other,
@@ -224,6 +227,11 @@ impl SchemaLocation {
         };
 
         match (self, key) {
+            (Self::Transcript, "source") => value.as_str() == Some("host_chatbackend_log"),
+            (Self::Transcript, "failure_code") => matches!(
+                value.as_str(),
+                Some("invalid_binding" | "missing" | "unreadable" | "incomplete")
+            ),
             (Self::CuratorRound, "asked") => {
                 serde_json::from_value::<CuratorAsked>(value.clone()).is_ok()
             }
@@ -363,4 +371,8 @@ mod tests;
 
 pub(super) fn sanitize_plans(value: &Value) -> Result<Value, String> {
     walk(value, "", false, SchemaLocation::Plan)
+}
+
+pub(super) fn sanitize_histories(value: &Value) -> Result<Value, String> {
+    walk(value, "", false, SchemaLocation::History)
 }
