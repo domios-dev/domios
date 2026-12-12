@@ -9,13 +9,48 @@ function durationLabel(durationMs: number): string {
   return `${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)}s`;
 }
 
-/** Facts a compact row may keep: the live state or a failure. Exit 0, timing and background ids wait for the reader. */
+export type IntentionalStopKind = "cancelled" | "stopped";
+
+export function intentionalStopKind(event: ToolEvent): IntentionalStopKind | null {
+  const rawStatus: string | undefined = event.message.toolStatus;
+  if (rawStatus === "cancelled" || rawStatus === "canceled") return "cancelled";
+  if (rawStatus === "stopped") return "stopped";
+  return null;
+}
+
+export function effectiveToolStatus(event: ToolEvent): ToolEvent["status"] {
+  return intentionalStopKind(event) ? "interrupted" : event.status;
+}
+
+export function hasLiveProgressFact(event: ToolEvent): boolean {
+  if (effectiveToolStatus(event) !== "pending" || event.message.toolStatus !== "running") return false;
+  const deadline = event.message.toolInput?.deadlineAtMs;
+  const hasDeadline = typeof deadline === "number" && Number.isSafeInteger(deadline);
+  return event.message.toolStartedAtMs != null || hasDeadline;
+}
+
+function isLiveBackgroundTask(event: ToolEvent): boolean {
+  if (!event.backgroundTaskId) return false;
+  const status = effectiveToolStatus(event);
+  if (status === "pending") return true;
+  if (status !== "success") return false;
+  return !event.message.toolStatus
+    && event.exitCode === undefined
+    && event.durationMs === undefined
+    && event.message.toolCompletedAtMs === undefined
+    && event.interrupted !== true
+    && event.error !== true;
+}
+
 const NOTABLE = new Set(["progress", "exit", "interrupted"]);
 
 export function ToolOutcomeFacts({ event }: { event: ToolEvent }) {
+  const status = effectiveToolStatus(event);
   const all = outcomeFacts(event);
   const { brief } = useCompactCard();
-  const facts = brief ? all.filter(fact => NOTABLE.has(String(fact.key)) && !(fact.key === "exit" && event.exitCode === 0)).slice(0, 1) : all;
+  const facts = brief
+    ? all.filter(fact => NOTABLE.has(String(fact.key)) && !(fact.key === "exit" && event.exitCode === 0 && status !== "error")).slice(0, 1)
+    : all;
   if (facts.length === 0) return null;
   return (
     <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
@@ -30,16 +65,44 @@ export function ToolOutcomeFacts({ event }: { event: ToolEvent }) {
 
 function outcomeFacts(event: ToolEvent): ReactElement[] {
   const facts: ReactElement[] = [];
-  if (event.message.toolStatus && !(event.status === "success" && event.message.toolStatus === "completed")) {
+  const status = effectiveToolStatus(event);
+  const stopKind = intentionalStopKind(event);
+  const rawStatus: string | undefined = event.message.toolStatus;
+  const groupedFailureExit = status === "error" && event.exitCode !== undefined;
+
+  if (stopKind) {
+    facts.push(<span key="interrupted" data-testid="toolcard-stopped">{stopKind}</span>);
+  } else if (rawStatus === "abandoned") {
+    facts.push(<ToolCallProgress key="progress" message={event.message} />);
+  } else if (rawStatus === "interrupted" || status === "interrupted" || event.interrupted === true) {
+    facts.push(<span key="interrupted" data-testid="toolcard-interrupted">interrupted</span>);
+  } else if (rawStatus === "running") {
+    if (hasLiveProgressFact(event)) {
+      facts.push(<ToolCallProgress key="progress" message={event.message} />);
+    }
+  } else if (rawStatus && !groupedFailureExit && !(status === "success" && rawStatus === "completed")) {
     facts.push(<ToolCallProgress key="progress" message={event.message} />);
   }
-  if (event.exitCode !== undefined) {
+
+  if (groupedFailureExit) {
+    facts.push(
+      <span
+        key="exit"
+        data-testid="toolcard-exit-code"
+        aria-label={`Failed, exit code ${event.exitCode}`}
+        title={`Failed, exit code ${event.exitCode}`}
+      >
+        failed · exit {event.exitCode}
+      </span>,
+    );
+  } else if (event.exitCode !== undefined) {
     facts.push(
       <span key="exit" data-testid="toolcard-exit-code" aria-label={`Exit code ${event.exitCode}`} title={`Exit code ${event.exitCode}`}>
         exit {event.exitCode}
       </span>,
     );
   }
+
   if (event.durationMs !== undefined) {
     facts.push(
       <span key="duration" data-testid="toolcard-duration" aria-label={`Duration ${event.durationMs} milliseconds`} title={`${event.durationMs}ms`}>
@@ -47,16 +110,14 @@ function outcomeFacts(event: ToolEvent): ReactElement[] {
       </span>,
     );
   }
-  // The progress fact already names these two statuses.
-  if (event.interrupted === true && !["abandoned", "interrupted"].includes(event.message.toolStatus ?? "")) {
-    facts.push(<span key="interrupted" data-testid="toolcard-interrupted">interrupted</span>);
-  }
-  if (event.backgroundTaskId) {
+
+  if (isLiveBackgroundTask(event)) {
     facts.push(
       <span key="background" data-testid="toolcard-background" title={event.backgroundTaskId}>
         background
       </span>,
     );
   }
+
   return facts;
 }
