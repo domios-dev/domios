@@ -38,11 +38,11 @@
 .ct-bg-row__stop { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ct-muted-fg); cursor: pointer; }
 .ct-bg-row__stop:hover:not(:disabled) { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); color: var(--ct-fg); }
 .ct-bg-row__stop:disabled { cursor: default; opacity: 0.45; }
-.ct-bg-detail { margin: 0 6px 6px 26px; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--ct-surface) 80%, transparent); font-size: 11.5px; color: var(--ct-muted-fg); }
-.ct-bg-detail__output { max-height: 11rem; margin: 0 0 8px; overflow: auto; font-family: var(--ct-font-mono); font-size: 11px; line-height: 1.45; color: var(--ct-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ct-bg-detail__steps { margin: 0 0 8px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
+.ct-bg-detail { margin: 0 6px 4px 26px; padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--ct-surface) 80%, transparent); font-size: 11.5px; color: var(--ct-muted-fg); }
+.ct-bg-detail__output { max-height: 6.2rem; margin: 0 0 6px; overflow: auto; font-family: var(--ct-font-mono); font-size: 11px; line-height: 1.4; color: var(--ct-fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ct-bg-detail__steps { margin: 0 0 6px; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; }
 .ct-bg-detail__step { color: var(--ct-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ct-bg-detail__note { margin: 0 0 8px; color: var(--ct-muted-fg); }
+.ct-bg-detail__note { margin: 0 0 6px; color: var(--ct-muted-fg); }
 .ct-bg-detail__footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .ct-bg-detail__meta { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
 .ct-bg-detail__cmd { display: block; color: var(--ct-muted-fg); font-family: var(--ct-font-mono); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -51,8 +51,7 @@
 .ct-bg-detail__actions { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-left: auto; }
 .ct-bg-detail__action { height: 24px; padding: 0 9px; border: 1px solid color-mix(in srgb, var(--ct-border) 80%, transparent); border-radius: 999px; background: transparent; color: var(--ct-fg); font-size: 11px; cursor: pointer; white-space: nowrap; }
 .ct-bg-detail__action:hover { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); }
-.ct-bg-row__error { padding: 0 6px 6px 26px; }
-.ct-background-command__processes { margin: 0 0 8px; padding: 0; list-style: none; font-family: var(--ct-font-mono); font-size: 11px; }
+.ct-background-command__processes { margin: 0 0 6px; padding: 0; list-style: none; font-family: var(--ct-font-mono); font-size: 11px; }
 .ct-background-command__proc { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; }
 .ct-background-command__proc-cmd { flex: 1; min-width: 0; overflow: hidden; color: var(--ct-fg); white-space: nowrap; text-overflow: ellipsis; }
 .ct-background-command__proc[data-role="helper"] .ct-background-command__proc-cmd { color: var(--ct-muted-fg); }
@@ -73,11 +72,13 @@
   font-variant-numeric: tabular-nums;
 }
 @container ct-chat (max-width: 560px) {
-  .ct-bg-row__copy { flex-direction: column; gap: 1px; }
+  .ct-bg-row__copy { flex-direction: column; align-items: stretch; gap: 2px; }
+  .ct-bg-row__name, .ct-bg-row__progress { flex: 0 0 auto; max-width: 100%; }
   .ct-bg-row__stop { width: 28px; height: 28px; }
   .ct-bg-detail { margin-left: 6px; }
 }
-.ct-ctx[data-phone] .ct-bg-row__copy { flex-direction: column; gap: 1px; }
+.ct-ctx[data-phone] .ct-bg-row__copy { flex-direction: column; align-items: stretch; gap: 2px; }
+.ct-ctx[data-phone] .ct-bg-row__name, .ct-ctx[data-phone] .ct-bg-row__progress { flex: 0 0 auto; max-width: 100%; }
 .ct-ctx[data-phone] .ct-bg-row__stop { width: 28px; height: 28px; }
 .ct-ctx[data-phone] .ct-bg-detail { margin-left: 6px; }
 @media (prefers-reduced-motion: reduce) { .ct-bg-row, .ct-bg-row__stop, .ct-bg-detail__action { transition: none !important; } }

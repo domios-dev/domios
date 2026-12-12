@@ -50,14 +50,14 @@ function resolveEndedState(
 ): { status: string; exitCode?: number } | null {
   if (prevItem.rawId && providerWork?.ended && Object.prototype.hasOwnProperty.call(providerWork.ended, prevItem.rawId)) {
     const rawState = providerWork.ended_states?.[prevItem.rawId];
-    if (rawState === "killed" || rawState === "stopped") return { status: "stopped" };
+    if (rawState === "killed") return { status: "stopped" };
     if (rawState === "failed") return { status: "failed" };
     return { status: "completed" };
   }
   if (prevItem.sourceItemId) {
     const msg = messages.find((entry) => entry.id === prevItem.sourceItemId);
     if (msg?.toolStatus === "interrupted") return { status: "stopped", exitCode: msg.toolExitCode };
-    if (msg?.toolStatus === "failed" || msg?.toolStatus === "error" || msg?.toolError === true) {
+    if (msg?.toolStatus === "failed" || msg?.toolError === true) {
       return { status: "failed", exitCode: msg.toolExitCode };
     }
     if (msg?.toolStatus === "completed") return { status: "completed", exitCode: msg.toolExitCode };

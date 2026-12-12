@@ -83,8 +83,8 @@ function timestampMs(value: string | undefined): number | undefined {
 function shortName(value: string | undefined, fallback: string): string {
   const parts = value?.split(/[\\/]/).filter(Boolean);
   const leaf = parts?.[parts.length - 1];
-  const candidate = leaf || value || fallback;
-  return candidate.length > 24 ? `${candidate.slice(0, 23)}…` : candidate;
+  const candidate = (leaf || value || fallback).trim();
+  return candidate.length > 80 ? `${candidate.slice(0, 79)}…` : candidate;
 }
 
 const SHELL_INTERPRETERS = new Set(["sh", "bash", "zsh", "dash"]);
@@ -349,7 +349,7 @@ function nativeBackgroundTasks(
         ? (description ? shortName(undefined, description) : (label ? shortName(undefined, label) : SUBAGENT_NAME))
         : (label ? shortName(undefined, label) : BACKGROUND_TASK_NAME);
     const recentSteps = extractRecentSteps(undefined, source.background_recent_steps);
-    const progress = string(source.background_progress) ?? recentSteps?.at(-1);
+    const progress = string(source.background_progress) ?? (recentSteps?.length ? recentSteps[recentSteps.length - 1] : undefined);
     const exitCode = typeof source.background_exit_code === "number" && Number.isSafeInteger(source.background_exit_code)
       ? source.background_exit_code
       : undefined;
@@ -463,7 +463,7 @@ function agentWork(
     const readable = prompt ?? string(source.agent_type) ?? path;
     const effectiveStatus = status === "started" || status === "running" ? (current ? status : "unknown") : status;
     const recentSteps = extractRecentSteps(source.agent_actions, source.background_recent_steps) ?? previous?.item.recentSteps;
-    const progress = string(source.background_progress) ?? recentSteps?.at(-1) ?? previous?.item.progress;
+    const progress = string(source.background_progress) ?? (recentSteps?.length ? recentSteps[recentSteps.length - 1] : undefined) ?? previous?.item.progress;
     const canStop = (effectiveStatus === "running" || effectiveStatus === "started")
       && current
       && source.background_can_stop === true

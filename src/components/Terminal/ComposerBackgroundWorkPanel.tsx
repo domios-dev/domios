@@ -6,13 +6,38 @@ import {
   isRunningWork,
   type ComposerBackgroundWorkItem,
 } from "./composerBackgroundWorkModel";
-import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { jumpToMessage } from "./jumpToMessage";
 import type { BackgroundStopRequestStatus } from "../../lib/backgroundProcesses";
 
 const MAX_VISIBLE_PROCESSES = 6;
 const FOLLOW_SLACK_PX = 8;
 const UNKNOWN_EXPLANATION = "The agent restarted while this was running. It may have finished or may still be running.";
+const UNCERTAIN_STOP_REASON = "Stop could not be confirmed. Check output or wait before trying another action.";
+
+function sanitizeActionReason(raw: string): string {
+  const cleaned = raw
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/^(?:Error|Conflict):\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.length > 140 ? `${cleaned.slice(0, 139)}…` : cleaned;
+}
+
+function classifyStopFailure(
+  raw: string,
+  serverUnconfirmed: boolean,
+): { kind: "refused" | "uncertain"; reason: string } {
+  const cleaned = sanitizeActionReason(raw);
+  const uncertain = serverUnconfirmed
+    || /timed?\s*out|unconfirm|uncertain|already pending|in progress|superseded|changed during|pipe|closed|eof/i.test(cleaned);
+  if (uncertain) {
+    return { kind: "uncertain", reason: UNCERTAIN_STOP_REASON };
+  }
+  const suffix = cleaned
+    ? `Stop refused: ${cleaned.endsWith(".") ? cleaned : `${cleaned}.`}`
+    : "Stop was refused by the runtime. Try again if the task is still running.";
+  return { kind: "refused", reason: suffix };
+}
 
 function displayName(item: ComposerBackgroundWorkItem): string {
   return item.ordinal ? `${item.name} ${item.ordinal}` : item.name;
@@ -176,9 +201,9 @@ function BackgroundWorkRow({
 }) {
   const inspect = useAgentInspection();
   const [busy, setBusy] = useState<"stop" | "ask" | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [stopFailure, setStopFailure] = useState<{ kind: "refused" | "uncertain"; reason: string } | null>(null);
+  const [askError, setAskError] = useState<string | null>(null);
   const [request, setRequest] = useState<BackgroundStopRequestStatus>();
-  const [error, setError] = useState<{ message: string; operation: string } | null>(null);
   const inFlight = useRef(false);
   const detailId = useId();
 
@@ -186,7 +211,10 @@ function BackgroundWorkRow({
   const live = isRunningWork(item);
   const unknownStatus = item.status === "unknown" || !item.status;
   const isStopping = busy === "stop" || item.stopping === true;
-  const canNativeStop = live && (item.kind === "terminal" || item.canStop === true || (busy === "stop" && Boolean(item.nativeStopTaskId)));
+  const stopUncertain = item.stopUnconfirmed === true || stopFailure?.kind === "uncertain";
+  const canNativeStop = live
+    && !stopUncertain
+    && (item.kind === "terminal" || item.canStop === true || (busy === "stop" && Boolean(item.nativeStopTaskId)));
   const processes = item.processes ?? [];
   const helperCount = item.helperCount ?? Math.max(0, processes.length - 1);
   const totalProcessCount = Math.max(1, processes.length || helperCount + 1);
@@ -197,20 +225,24 @@ function BackgroundWorkRow({
     ? `Stop ${displayName(item)} and ${helperCount} ${helperCount === 1 ? "helper" : "helpers"}`
     : `Stop ${displayName(item)}`;
   const helperBadgeLabel = `${helperCount} helper ${helperCount === 1 ? "process" : "processes"}`;
-  const { tone, text: stateText } = rowState(item, busy === "stop", unconfirmed);
+  const { tone, text: stateText } = rowState(item, busy === "stop", stopFailure !== null);
   const Icon = isAgent ? Bot : SquareTerminal;
 
-  const runAction = async (action: "stop" | "ask", operation: string, apply: () => Promise<void>) => {
+  const runAction = async (action: "stop" | "ask", apply: () => Promise<void>) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setBusy(action);
-    setError(null);
-    setUnconfirmed(false);
+    if (action === "stop") setStopFailure(null);
+    else setAskError(null);
     try {
       await apply();
     } catch (reason) {
-      if (action === "stop") setUnconfirmed(true);
-      setError({ message: reason instanceof Error ? reason.message : String(reason), operation });
+      const raw = reason instanceof Error ? reason.message : String(reason);
+      if (action === "stop") {
+        setStopFailure(classifyStopFailure(raw, item.stopUnconfirmed === true));
+      } else {
+        setAskError(sanitizeActionReason(raw) || "Stop request could not be delivered.");
+      }
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -251,7 +283,7 @@ function BackgroundWorkRow({
               title="Stop"
               disabled={busy !== null || item.stopping === true}
               aria-busy={isStopping || undefined}
-              onClick={() => void runAction("stop", "stopping the background task", () => onStop(item))}
+              onClick={() => void runAction("stop", () => onStop(item))}
             >
               <Square size={10} fill="currentColor" aria-hidden="true" />
             </button>
@@ -315,7 +347,7 @@ function BackgroundWorkRow({
               {item.kind === "terminal" && totalProcessCount > 1 && (
                 <span className="ct-bg-detail__hint">Stop ends all {totalProcessCount}</span>
               )}
-              {item.kind === "shell" && !item.nativeStopTaskId && live && (
+              {item.kind === "shell" && !item.nativeStopTaskId && !item.nativeRunToken && live && (
                 <span className="ct-bg-detail__hint">
                   Stop unavailable
                   {onAskStop && (
@@ -325,7 +357,7 @@ function BackgroundWorkRow({
                         type="button"
                         className="ct-bg-detail__link"
                         disabled={busy !== null || request !== undefined}
-                        onClick={() => void runAction("ask", "requesting a background process stop", async () => setRequest(await onAskStop(item)))}
+                        onClick={() => void runAction("ask", async () => setRequest(await onAskStop(item)))}
                       >
                         Ask {agentName || "agent"} to stop it
                       </button>
@@ -333,6 +365,14 @@ function BackgroundWorkRow({
                   )}
                   {request && <span role="status"> · {requestLabels[request]}</span>}
                 </span>
+              )}
+              {(stopFailure || item.stopUnconfirmed) && (
+                <span role="status" className="ct-bg-detail__hint">
+                  {stopFailure ? stopFailure.reason : UNCERTAIN_STOP_REASON}
+                </span>
+              )}
+              {askError && (
+                <span role="status" className="ct-bg-detail__hint">{askError}</span>
               )}
             </div>
             <div className="ct-bg-detail__actions">
@@ -366,12 +406,6 @@ function BackgroundWorkRow({
               )}
             </div>
           </div>
-        </div>
-      )}
-
-      {error && (
-        <div role="alert" className="ct-bg-row__error">
-          <InlineErrorNotice error={error.message} operation={error.operation} />
         </div>
       )}
     </li>
