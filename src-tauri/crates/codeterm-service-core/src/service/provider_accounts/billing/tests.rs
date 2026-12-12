@@ -12,62 +12,71 @@ fn setup_service() -> (ServiceFixture, String) {
 }
 
 #[test]
-fn accounts_profiles_and_installations_isolate_confirmed_billing_and_ignore_provisional_or_observed_state() {
+fn guarded_confirmation_isolates_accounts_profiles_and_denies_missing_or_mismatched_observations() {
     let (fixture, tab_id) = setup_service();
     let svc = &fixture.service;
 
-    // Account A (default profile) and Account B (default profile) on inst-1 both confirm Subscription.
+    // Missing or mismatched observed billing mode is denied with zero write.
+    let gen_a0 = current_scope_generation(svc, Some("inst-1"), "claude", "account-a", None);
+    assert!(confirm_billing_selection(
+        svc,
+        BillingConfirmationRequest {
+            installation_id: Some("inst-1"),
+            provider: "claude",
+            account: "account-a",
+            profile: None,
+            selected_method: "api",
+            observed_mode: "unknown",
+            expected_generation: gen_a0,
+        },
+    )
+    .is_err());
+    assert!(confirm_billing_selection(
+        svc,
+        BillingConfirmationRequest {
+            installation_id: Some("inst-1"),
+            provider: "claude",
+            account: "account-a",
+            profile: None,
+            selected_method: "api",
+            observed_mode: "subscription",
+            expected_generation: gen_a0,
+        },
+    )
+    .is_err());
     assert_eq!(
-        commit_confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", None, "claudeai")
-            .unwrap(),
-        "subscription"
+        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", None),
+        None
     );
+
+    // Matching authenticated-owner confirmation succeeds without reauth and is reused on relaunch.
     assert_eq!(
-        commit_confirmed_billing_method(
+        confirm_billing_selection(
             svc,
-            Some("inst-1"),
-            "claude",
-            "account-b",
-            None,
-            "subscription"
+            BillingConfirmationRequest {
+                installation_id: Some("inst-1"),
+                provider: "claude",
+                account: "account-a",
+                profile: None,
+                selected_method: "claudeai",
+                observed_mode: "subscription",
+                expected_generation: gen_a0,
+            },
         )
         .unwrap(),
         "subscription"
     );
-    // Conflicting launch profiles on the SAME (inst-1, claude, account-a) stay strictly isolated.
+    // Conflicting launch profile and foreign installation remain unconfirmed.
     assert_eq!(
         confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", Some("enterprise")),
         None
     );
     assert_eq!(
-        commit_confirmed_billing_method(
-            svc,
-            Some("inst-1"),
-            "claude",
-            "account-a",
-            Some("enterprise"),
-            "console"
-        )
-        .unwrap(),
-        "api"
-    );
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", None).as_deref(),
-        Some("subscription")
-    );
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", Some("enterprise"))
-            .as_deref(),
-        Some("api")
-    );
-    // Same account and profile on a different installation is completely isolated.
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-2"), "claude", "account-b", None),
+        confirmed_billing_method(svc, Some("inst-2"), "claude", "account-a", None),
         None
     );
 
-    // Tab carrying provisional/failed login choice and observed API billing mode MUST NOT
-    // override or mask the confirmed Subscription selection or fill a missing profile confirmation.
+    // Provisional/observed tab state never masks confirmed Subscription or fills missing profile.
     {
         let mut mux = svc.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
@@ -81,50 +90,28 @@ fn accounts_profiles_and_installations_isolate_confirmed_billing_and_ignore_prov
         Some("subscription")
     );
     assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None).as_deref(),
-        Some("subscription")
-    );
-    // Authenticated reopen for an unconfirmed profile returns None (no global/observed/pending fallback).
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", Some("work-profile")),
+        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", Some("enterprise")),
         None
     );
 
-    // Successful API confirmation for account B updates ONLY account B's default profile.
+    // Confirming a distinct profile updates only that profile.
+    let gen_ent =
+        current_scope_generation(svc, Some("inst-1"), "claude", "account-a", Some("enterprise"));
     assert_eq!(
-        commit_confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None, "console")
-            .unwrap(),
+        confirm_billing_selection(
+            svc,
+            BillingConfirmationRequest {
+                installation_id: Some("inst-1"),
+                provider: "claude",
+                account: "account-a",
+                profile: Some("enterprise"),
+                selected_method: "console",
+                observed_mode: "api",
+                expected_generation: gen_ent,
+            },
+        )
+        .unwrap(),
         "api"
-    );
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", None).as_deref(),
-        Some("subscription")
-    );
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None).as_deref(),
-        Some("api")
-    );
-
-    // Rollback restores prior confirmed method when a concurrent cancel races persistence.
-    restore_confirmed_billing_method(
-        svc,
-        Some("inst-1"),
-        "claude",
-        "account-b",
-        None,
-        Some("subscription"),
-    )
-    .unwrap();
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None).as_deref(),
-        Some("subscription")
-    );
-
-    // Logout on account B default profile clears ONLY that exact scope; account A and other profiles remain intact.
-    clear_confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None).unwrap();
-    assert_eq!(
-        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None),
-        None
     );
     assert_eq!(
         confirmed_billing_method(svc, Some("inst-1"), "claude", "account-a", None).as_deref(),
@@ -138,34 +125,88 @@ fn accounts_profiles_and_installations_isolate_confirmed_billing_and_ignore_prov
 }
 
 #[test]
-fn commit_propagates_write_failure_and_rejects_unknown_method() {
+fn overlapping_completion_and_late_cancellation_preserve_newer_confirmed_value() {
+    let (fixture, _) = setup_service();
+    let svc = &fixture.service;
+
+    // Older attempt #1 starts on account B (generation 1).
+    let older_gen = advance_scope_generation(svc, Some("inst-1"), "claude", "account-b", None);
+    // Newer attempt #2 supersedes #1 (generation 2) and commits confirmed API billing.
+    let newer_gen = advance_scope_generation(svc, Some("inst-1"), "claude", "account-b", None);
+    assert_eq!(
+        confirm_billing_selection(
+            svc,
+            BillingConfirmationRequest {
+                installation_id: Some("inst-1"),
+                provider: "claude",
+                account: "account-b",
+                profile: None,
+                selected_method: "console",
+                observed_mode: "api",
+                expected_generation: newer_gen,
+            },
+        )
+        .unwrap(),
+        "api"
+    );
+
+    // Late completion of older attempt #1 is refused and cannot overwrite newer confirmed API.
+    assert!(confirm_billing_selection(
+        svc,
+        BillingConfirmationRequest {
+            installation_id: Some("inst-1"),
+            provider: "claude",
+            account: "account-b",
+            profile: None,
+            selected_method: "claudeai",
+            observed_mode: "subscription",
+            expected_generation: older_gen,
+        },
+    )
+    .is_err());
+    // Late cancellation advances generation without rolling back newer confirmed API.
+    let _ = advance_scope_generation(svc, Some("inst-1"), "claude", "account-b", None);
+    assert_eq!(
+        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None).as_deref(),
+        Some("api")
+    );
+
+    // Logout clears ONLY account B and invalidates older generations.
+    clear_confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None).unwrap();
+    assert_eq!(
+        confirmed_billing_method(svc, Some("inst-1"), "claude", "account-b", None),
+        None
+    );
+}
+
+#[test]
+fn confirm_propagates_write_failure_without_advancing_generation() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
     let root = fixture.temp.path().join("accounts");
-    // Point config_path at an existing directory so persisting the config file fails deterministically.
     let dir_path = fixture.temp.path().join("unwritable-dir");
     std::fs::create_dir_all(&dir_path).unwrap();
     super::super::test_support::configure(&fixture.service, root, dir_path).expect("configure");
-    assert!(commit_confirmed_billing_method(
+    let gen0 = current_scope_generation(&fixture.service, Some("inst-1"), "claude", "default", None);
+    assert!(confirm_billing_selection(
         &fixture.service,
-        Some("inst-1"),
-        "claude",
-        "default",
-        None,
-        "console"
+        BillingConfirmationRequest {
+            installation_id: Some("inst-1"),
+            provider: "claude",
+            account: "default",
+            profile: None,
+            selected_method: "console",
+            observed_mode: "api",
+            expected_generation: gen0,
+        },
     )
     .is_err());
+    assert_eq!(
+        current_scope_generation(&fixture.service, Some("inst-1"), "claude", "default", None),
+        gen0
+    );
     assert_eq!(
         confirmed_billing_method(&fixture.service, Some("inst-1"), "claude", "default", None),
         None
     );
-    assert!(commit_confirmed_billing_method(
-        &fixture.service,
-        Some("inst-1"),
-        "claude",
-        "default",
-        None,
-        "bogus"
-    )
-    .is_err());
 }

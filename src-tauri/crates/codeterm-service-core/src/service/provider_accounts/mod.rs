@@ -6,9 +6,9 @@ mod closing;
 pub mod policy;
 mod removal;
 pub(crate) use billing::{
-    clear_confirmed_billing_method, commit_confirmed_billing_method,
-    commit_provisional_login_choice, confirmed_billing_method, normalize_billing_method,
-    restore_confirmed_billing_method, selected_billing_method,
+    advance_scope_generation, clear_confirmed_billing_method, confirm_billing_selection,
+    confirmed_billing_method, current_scope_generation, normalize_billing_method,
+    selected_billing_method, BillingConfirmationRequest,
 };
 pub(crate) use closing::{closed as tab_closed, prepare as prepare_tab_close};
 mod credentials;
@@ -54,6 +54,7 @@ pub(crate) struct State {
     closing: parking_lot::Mutex<closing::PendingCloses>,
     scheduler: parking_lot::Mutex<scheduler::Scheduler>,
     continuation_refusals: parking_lot::Mutex<std::collections::BTreeSet<String>>,
+    billing_generations: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
 }
 
 impl Default for State {
@@ -75,6 +76,7 @@ impl Default for State {
             closing: Default::default(),
             scheduler: Default::default(),
             continuation_refusals: Default::default(),
+            billing_generations: Default::default(),
         }
     }
 }

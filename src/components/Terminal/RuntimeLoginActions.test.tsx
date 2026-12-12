@@ -507,3 +507,60 @@ it("skips redundant sign-in when CLI is authenticated and surfaces independent S
     await act(async () => root.unmount());
   }
 });
+
+it("offers explicit owner billing confirmation without reauthentication when authenticated target lacks confirmation", async () => {
+  bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({ ok: true });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const state: AgentRuntimeState = {
+    state: "loaded",
+    epoch: 4,
+    auth: "signedIn",
+    loginProviderName: "Claude Code",
+    loginBinding: {
+      installationId: "inst-local-1",
+      tabId: "owned",
+      providerId: "claude",
+      account: "default",
+      nonce: "n-confirm-1",
+      epoch: 4,
+    },
+    loginChoices: [
+      { id: "subscription", label: "Subscription" },
+      { id: "console", label: "Console" },
+    ],
+    authAuthority: {
+      targetInstallationId: "inst-local-1",
+      targetAccount: "default",
+      billingMode: "api",
+      billingConfirmationRequired: true,
+      cliAuth: "authenticated",
+      sdkAuth: "authorized",
+      entitlement: "blocked_unverified",
+      skipLogin: true,
+      recoveryAction: "CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in.",
+    },
+  };
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
+    const confirmBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.trim() === "Confirm Console",
+    );
+    expect(confirmBtn).toBeTruthy();
+    await act(async () => { confirmBtn!.click(); });
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login", {
+      tabId: "owned",
+      request: expect.objectContaining({
+        action: "confirm_billing",
+        account: "console",
+        ownerConfirmed: true,
+        providerId: "claude",
+        binding: state.loginBinding,
+      }),
+    });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

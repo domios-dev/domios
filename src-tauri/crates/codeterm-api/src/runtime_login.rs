@@ -153,6 +153,7 @@ pub(super) async fn login(
     Json(request): Json<LoginRequest>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
     let is_code_request = request.action.as_deref() == Some("code") || request.code.is_some();
+    let is_confirm_billing = request.action.as_deref() == Some("confirm_billing");
     let installation_id = state.mesh.lock().ident.identity.instance_id.clone();
     if is_code_request {
         let is_remote =
@@ -167,6 +168,42 @@ pub(super) async fn login(
                 )
             },
         )?;
+    } else if is_confirm_billing {
+        let is_remote = require_code_submission_authority(&state, &headers)?;
+        if request.owner_confirmed != Some(true) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Explicit owner confirmation is required for billing selection".into(),
+            ));
+        }
+        if let Some(binding) = request.binding.as_ref() {
+            if let Some(provided) = binding.installation_id.as_deref() {
+                if provided != installation_id {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        "Billing confirmation belongs to a different installation".into(),
+                    ));
+                }
+            } else if is_remote {
+                return Err((
+                    StatusCode::CONFLICT,
+                    "Remote billing confirmation requires an exact installation binding".into(),
+                ));
+            }
+            if let Some(provided_tab) = binding.tab_id.as_deref() {
+                if provided_tab != tab {
+                    return Err((
+                        StatusCode::CONFLICT,
+                        "Billing confirmation belongs to a different tab".into(),
+                    ));
+                }
+            }
+        } else if is_remote {
+            return Err((
+                StatusCode::CONFLICT,
+                "Remote billing confirmation requires an active login binding".into(),
+            ));
+        }
     } else {
         require_permission_authority(&state, &headers)?;
     }

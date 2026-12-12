@@ -25,8 +25,8 @@ mod authority;
 mod process;
 pub use authority::PendingCliBrowserAction;
 use authority::{
-    classify_auth_authority, extract_browser_action, validate_confirm_billing_choice,
-    CliAuthObservation,
+    classify_auth_authority, classify_billing_mode, clear_billing_async, confirm_billing_async,
+    extract_browser_action, validate_confirm_billing_choice, CliAuthObservation,
 };
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -36,6 +36,7 @@ struct Job {
     provider: String,
     account: String,
     profile: Option<String>,
+    attempt_generation: u64,
     session_id: Option<String>,
     nonce: Option<String>,
     epoch: u64,
@@ -264,6 +265,62 @@ fn state(
         "loginMethods": ["browser"], "loginProviderName": provider.display_name(),
         "loginChoices": cap.methods.iter().map(|method| json!({"id":method.id,"label":method.label})).collect::<Vec<_>>()
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn store_idle_job(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &dyn AgentProvider,
+    cap: &CliLoginCapability,
+    installation_id: Option<String>,
+    account: String,
+    profile: Option<String>,
+    session_id: Option<String>,
+    nonce: Option<String>,
+    obs: &CliAuthObservation,
+    confirmed_billing: Option<&str>,
+) {
+    let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+    let binding = build_login_binding(
+        svc,
+        tab,
+        provider.id(),
+        Some(account.as_str()),
+        session_id.as_deref(),
+        nonce.as_deref().unwrap_or(""),
+        epoch,
+    );
+    let mut snapshot = state(provider, cap, obs.logged_in, epoch);
+    snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
+    snapshot["authAuthority"] = classify_auth_authority(
+        obs,
+        installation_id.as_deref(),
+        &account,
+        confirmed_billing,
+        false,
+        false,
+    );
+    JOBS.lock().insert(
+        tab.into(),
+        Job {
+            installation_id,
+            provider: provider.id().into(),
+            account,
+            profile,
+            attempt_generation: 0,
+            session_id,
+            nonce,
+            epoch,
+            expires_at_ms: None,
+            code_submission: None,
+            state: snapshot,
+            stop: None,
+            notification: None,
+            input: None,
+        },
+    );
+    publish(svc, tab);
 }
 
 fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
@@ -704,7 +761,20 @@ pub(super) async fn operate(
                 login.remove("userCode");
                 login.remove("choice");
             }
+            let (inst_id, provider_id, acct, prof) = (
+                job.installation_id.clone(),
+                job.provider.clone(),
+                job.account.clone(),
+                job.profile.clone(),
+            );
             drop(jobs);
+            crate::service::provider_accounts::advance_scope_generation(
+                svc,
+                inst_id.as_deref(),
+                &provider_id,
+                &acct,
+                prof.as_deref(),
+            );
             publish(svc, tab);
             return show(svc, tab);
         }
@@ -736,17 +806,17 @@ pub(super) async fn operate(
             let obs = probe_auth_observation(provider.clone())
                 .await
                 .unwrap_or_default();
-            let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
             let installation_id = local_installation_id(svc);
             let profile = tab_profile(svc, tab);
             if !obs.logged_in {
-                crate::service::provider_accounts::clear_confirmed_billing_method(
+                clear_billing_async(
                     svc,
-                    installation_id.as_deref(),
-                    provider.id(),
-                    &account,
-                    profile.as_deref(),
-                )?;
+                    installation_id.clone(),
+                    provider.id().to_owned(),
+                    account.clone(),
+                    profile.clone(),
+                )
+                .await?;
             }
             let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
                 svc,
@@ -755,49 +825,32 @@ pub(super) async fn operate(
                 &account,
                 profile.as_deref(),
             );
-            let binding = build_login_binding(
+            store_idle_job(
                 svc,
                 tab,
-                provider.id(),
-                Some(account.as_str()),
-                session_id.as_deref(),
-                nonce.as_deref().unwrap_or(""),
-                epoch,
-            );
-            let mut snapshot = state(provider.as_ref(), &cap, obs.logged_in, epoch);
-            snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-            snapshot["authAuthority"] = classify_auth_authority(
+                provider.as_ref(),
+                &cap,
+                installation_id,
+                account,
+                profile,
+                session_id,
+                nonce,
                 &obs,
-                installation_id.as_deref(),
-                &account,
                 confirmed_billing.as_deref(),
-                false,
-                false,
             );
-            JOBS.lock().insert(
-                tab.into(),
-                Job {
-                    installation_id,
-                    provider: provider.id().into(),
-                    account,
-                    profile,
-                    session_id,
-                    nonce,
-                    epoch,
-                    expires_at_ms: None,
-                    code_submission: None,
-                    state: snapshot,
-                    stop: None,
-                    notification: None,
-                    input: None,
-                },
-            );
-            publish(svc, tab);
             return show(svc, tab);
         }
         Some("confirm_billing") => {
-            let choice = validate_confirm_billing_choice(&request)?;
+            let choice = validate_confirm_billing_choice(&request)?.to_owned();
             let profile = tab_profile(svc, tab);
+            let installation_id = local_installation_id(svc);
+            let expected_generation = crate::service::provider_accounts::current_scope_generation(
+                svc,
+                installation_id.as_deref(),
+                provider.id(),
+                &account,
+                profile.as_deref(),
+            );
             let obs = probe_auth_observation(provider.clone()).await?;
             if !obs.logged_in {
                 return Err("Account is signed out; complete provider sign-in first".into());
@@ -807,54 +860,31 @@ pub(super) async fn operate(
             {
                 return Err("Sign-in tab binding changed during billing confirmation".into());
             }
-            let installation_id = local_installation_id(svc);
-            let committed = crate::service::provider_accounts::commit_confirmed_billing_method(
+            let observed_mode = classify_billing_mode(&obs);
+            let committed = confirm_billing_async(
                 svc,
-                installation_id.as_deref(),
-                provider.id(),
-                &account,
-                profile.as_deref(),
+                installation_id.clone(),
+                provider.id().to_owned(),
+                account.clone(),
+                profile.clone(),
                 choice,
-            )?;
-            let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
-            let binding = build_login_binding(
+                observed_mode,
+                expected_generation,
+            )
+            .await?;
+            store_idle_job(
                 svc,
                 tab,
-                provider.id(),
-                Some(account.as_str()),
-                session_id.as_deref(),
-                nonce.as_deref().unwrap_or(""),
-                epoch,
-            );
-            let mut snapshot = state(provider.as_ref(), &cap, true, epoch);
-            snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-            snapshot["authAuthority"] = classify_auth_authority(
+                provider.as_ref(),
+                &cap,
+                installation_id,
+                account,
+                profile,
+                session_id,
+                nonce,
                 &obs,
-                installation_id.as_deref(),
-                &account,
                 Some(committed.as_str()),
-                false,
-                false,
             );
-            JOBS.lock().insert(
-                tab.into(),
-                Job {
-                    installation_id,
-                    provider: provider.id().into(),
-                    account,
-                    profile,
-                    session_id,
-                    nonce,
-                    epoch,
-                    expires_at_ms: None,
-                    code_submission: None,
-                    state: snapshot,
-                    stop: None,
-                    notification: None,
-                    input: None,
-                },
-            );
-            publish(svc, tab);
             return show(svc, tab);
         }
         None | Some("start" | "check") => {}
@@ -888,7 +918,6 @@ pub(super) async fn operate(
     {
         return Err("Sign-in tab binding changed during authentication".into());
     }
-    let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
     let installation_id = local_installation_id(svc);
     let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
         svc,
@@ -897,44 +926,19 @@ pub(super) async fn operate(
         &account,
         profile.as_deref(),
     );
-    let binding = build_login_binding(
+    store_idle_job(
         svc,
         tab,
-        provider.id(),
-        Some(account.as_str()),
-        session_id.as_deref(),
-        nonce.as_deref().unwrap_or(""),
-        epoch,
-    );
-    let mut snapshot = state(provider.as_ref(), &cap, signed_in, epoch);
-    snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-    snapshot["authAuthority"] = classify_auth_authority(
+        provider.as_ref(),
+        &cap,
+        installation_id.clone(),
+        account.clone(),
+        profile.clone(),
+        session_id.clone(),
+        nonce.clone(),
         &obs,
-        installation_id.as_deref(),
-        &account,
         confirmed_billing.as_deref(),
-        false,
-        false,
     );
-    JOBS.lock().insert(
-        tab.into(),
-        Job {
-            installation_id,
-            provider: provider.id().into(),
-            account: account.clone(),
-            profile,
-            session_id: session_id.clone(),
-            nonce: nonce.clone(),
-            epoch,
-            expires_at_ms: None,
-            code_submission: None,
-            state: snapshot,
-            stop: None,
-            notification: None,
-            input: None,
-        },
-    );
-    publish(svc, tab);
     if signed_in || request.action.as_deref() == Some("check") {
         return show(svc, tab);
     }
@@ -966,6 +970,13 @@ pub(super) async fn operate(
     let (input, codes) = mpsc::channel(1);
     let id = uuid::Uuid::new_v4().to_string();
     let expires_at_ms = now_ms().saturating_add(cap.timeout_ms.clamp(1000, 900_000));
+    let attempt_generation = crate::service::provider_accounts::advance_scope_generation(
+        svc,
+        installation_id.as_deref(),
+        provider.id(),
+        &account,
+        profile.as_deref(),
+    );
     {
         let mut jobs = JOBS.lock();
         let job = jobs.get_mut(tab).ok_or("Sign-in tab is unavailable")?;
@@ -980,6 +991,7 @@ pub(super) async fn operate(
                 finished,
             }),
         );
+        job.attempt_generation = attempt_generation;
         job.stop = Some(stop);
         job.input = Some(input);
         job.expires_at_ms = Some(expires_at_ms);
@@ -1020,7 +1032,7 @@ pub(super) async fn operate(
                 Ok(()) => probe_auth_observation(provider).await,
                 Err(error) => Err(error),
             };
-            finish(&owner, &target, &id, verified);
+            finish(&owner, &target, &id, verified).await;
             if cleanup_confirmed {
                 drop(permit);
                 completion.complete();
@@ -1034,8 +1046,8 @@ pub(super) async fn operate(
     Ok(response)
 }
 
-fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObservation, String>) {
-    let (provisional_choice, inst_id, provider_id, account, profile, expired) = {
+async fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObservation, String>) {
+    let (provisional_choice, inst_id, provider_id, account, profile, attempt_gen, expired) = {
         let mut jobs = JOBS.lock();
         let Some(job) = jobs.get_mut(tab).filter(|job| {
             job.state["login"]["loginId"] == id
@@ -1061,6 +1073,7 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
             job.provider.clone(),
             job.account.clone(),
             job.profile.clone(),
+            job.attempt_generation,
             job.expires_at_ms.is_some_and(|exp| exp <= now_ms()),
         )
     };
@@ -1077,27 +1090,39 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
             Err(error) => (false, Some(error), None),
         }
     };
-    // Commit provisional billing choice ONLY after matching non-expired success; fail closed on write error.
-    let (mut confirmed_billing, mut previous_billing) = (None, None);
+    // Single generation-guarded confirmation operation off the async runtime; denies mismatched or
+    // superseded attempts before writing without any unconditional rollback.
+    let mut confirmed_billing: Option<String> = None;
     if success {
-        match crate::service::provider_accounts::commit_provisional_login_choice(
-            svc,
-            inst_id.as_deref(),
-            &provider_id,
-            &account,
-            profile.as_deref(),
-            provisional_choice.as_deref(),
-        ) {
-            Ok((committed, previous)) => {
-                confirmed_billing = committed;
-                previous_billing = previous;
-            }
-            Err(err) => {
-                success = false;
-                failure_error = Some(err);
+        if let (Some(choice), Some(obs_ref)) = (provisional_choice, obs.as_ref()) {
+            let observed_mode = classify_billing_mode(obs_ref);
+            match confirm_billing_async(
+                svc,
+                inst_id.clone(),
+                provider_id.clone(),
+                account.clone(),
+                profile.clone(),
+                choice,
+                observed_mode,
+                attempt_gen,
+            )
+            .await
+            {
+                Ok(committed) => confirmed_billing = Some(committed),
+                Err(err) => {
+                    success = false;
+                    failure_error = Some(err);
+                }
             }
         }
     }
+    let current_confirmed = crate::service::provider_accounts::confirmed_billing_method(
+        svc,
+        inst_id.as_deref(),
+        &provider_id,
+        &account,
+        profile.as_deref(),
+    );
     let mut jobs = JOBS.lock();
     let Some(job) = jobs.get_mut(tab).filter(|job| {
         job.state["login"]["loginId"] == id
@@ -1105,26 +1130,15 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
             && svc.mux.read().get_tab(tab).is_some_and(|t| matches_tab(job, t))
     }) else {
         drop(jobs);
-        if confirmed_billing.is_some() {
-            let _ = crate::service::provider_accounts::restore_confirmed_billing_method(
-                svc,
-                inst_id.as_deref(),
-                &provider_id,
-                &account,
-                profile.as_deref(),
-                previous_billing.as_deref(),
-            );
-        }
         super::notify_provider_login_browser_action_changed(svc, tab);
         return;
     };
-    let effective_confirmed = confirmed_billing.as_deref().or(previous_billing.as_deref());
     if let Some(obs) = obs.as_ref() {
         job.state["authAuthority"] = classify_auth_authority(
             obs,
             job.installation_id.as_deref(),
             &job.account,
-            effective_confirmed,
+            confirmed_billing.as_deref().or(current_confirmed.as_deref()),
             false,
             false,
         );

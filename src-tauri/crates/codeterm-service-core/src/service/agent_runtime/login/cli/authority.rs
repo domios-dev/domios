@@ -58,6 +58,9 @@ pub(super) fn extract_browser_action(
 pub(super) fn validate_confirm_billing_choice<'a>(
     request: &'a super::LoginRequest,
 ) -> Result<&'a str, String> {
+    if request.owner_confirmed != Some(true) {
+        return Err("Explicit owner confirmation is required for billing selection".into());
+    }
     if request.api_key.is_some() || request.code.is_some() {
         return Err("Billing confirmation cannot carry credentials or codes".into());
     }
@@ -83,7 +86,7 @@ pub(super) struct CliAuthObservation {
     pub(super) config_directory: Option<String>,
 }
 
-fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
+pub(super) fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
     let method = obs
         .auth_method
         .as_deref()
@@ -101,6 +104,56 @@ fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
         return "subscription";
     }
     "unknown"
+}
+
+pub(super) async fn confirm_billing_async(
+    svc: &crate::service::ServiceContext,
+    installation_id: Option<String>,
+    provider: String,
+    account: String,
+    profile: Option<String>,
+    selected_method: String,
+    observed_mode: &'static str,
+    expected_generation: u64,
+) -> Result<String, String> {
+    let svc = svc.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::service::provider_accounts::confirm_billing_selection(
+            &svc,
+            crate::service::provider_accounts::BillingConfirmationRequest {
+                installation_id: installation_id.as_deref(),
+                provider: &provider,
+                account: &account,
+                profile: profile.as_deref(),
+                selected_method: &selected_method,
+                observed_mode,
+                expected_generation,
+            },
+        )
+    })
+    .await
+    .map_err(|err| format!("Billing confirmation task failed: {err}"))?
+}
+
+pub(super) async fn clear_billing_async(
+    svc: &crate::service::ServiceContext,
+    installation_id: Option<String>,
+    provider: String,
+    account: String,
+    profile: Option<String>,
+) -> Result<(), String> {
+    let svc = svc.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::service::provider_accounts::clear_confirmed_billing_method(
+            &svc,
+            installation_id.as_deref(),
+            &provider,
+            &account,
+            profile.as_deref(),
+        )
+    })
+    .await
+    .map_err(|err| format!("Billing clear task failed: {err}"))?
 }
 
 pub(super) fn classify_auth_authority(

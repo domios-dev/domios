@@ -46,6 +46,8 @@ export interface RuntimeAuthAuthority {
   targetAccount?: string | null;
   accountLabel?: string | null;
   billingMode?: "subscription" | "api" | "unknown";
+  confirmedBillingMethod?: "subscription" | "api" | "sso" | null;
+  billingConfirmationRequired?: boolean;
   cliAuth: "authenticated" | "signed_out" | "unknown";
   sdkAuth: "authorized" | "missing" | "unknown";
   entitlement: "verified" | "blocked_unverified" | "api_key_authorized" | "not_required" | "unknown";
