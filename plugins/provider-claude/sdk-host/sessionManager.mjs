@@ -13,6 +13,7 @@ import {
   meetsMinVersion,
   normalizeBillingMethod,
   normalizeSubscriptionScope,
+  sdkPromptSuggestionsOptedOut,
   validateExecutablePath,
   validateScopedConfigDir,
   validateSubscriptionEndpoint,
@@ -632,7 +633,8 @@ export class ClaudeSdkSessionManager {
     const forkSourceId = isDeferredForkTurn ? this.session.forkedFrom : null;
     const resumedHistory = Boolean(this.session.persisted);
     const isDirectLocalOwner = params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
-    const promptSuggestionsEnabled = params.promptSuggestions === true && isDirectLocalOwner;
+    const requestedPromptSuggestions = params.promptSuggestions === true && isDirectLocalOwner;
+    const promptSuggestionsEnabled = requestedPromptSuggestions && !sdkPromptSuggestionsOptedOut(scopedEnv);
     const retainLiveQuery = isDirectLocalOwner;
     const suggestionDiagnosticsEnabled = params.hostSuggestionDiagnostics === true;
     const fingerprint = buildQueryCompatibilityFingerprint({
@@ -689,6 +691,13 @@ export class ClaudeSdkSessionManager {
         queryHandle = this.sdk.query({ prompt: channel.prompt, options: queryOptions });
       } catch (error) {
         channel.close();
+        emitSuggestionDiagnostic(this.emit, requestedPromptSuggestions, {
+          stage: "sdk_tail",
+          threadId: this.session.sessionId,
+          turnId,
+          outcome: "error",
+          stageAtEnd: "drain_ended",
+        });
         const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
         this.#fail(RPC_ERROR.INTERNAL_ERROR, message || "Claude SDK query failed to start");
       }
@@ -721,7 +730,7 @@ export class ClaudeSdkSessionManager {
       userMessage, expectedUserUuid: userMessageUuid, sendId, userText: promptText,
       attachments: sanitizedAttachments, controller: turnController,
       retainLiveQuery, promptSuggestionsEnabled,
-      requestedPromptSuggestions: params.promptSuggestions === true,
+      requestedPromptSuggestions,
       suggestionDiagnosticsEnabled, resumedHistory, queryReused,
       reuseReject: reuseCheck.reason, isDeferredForkTurn, forkSourceId,
     });
@@ -781,12 +790,28 @@ export class ClaudeSdkSessionManager {
     reuseReject = "none", isDeferredForkTurn = false, forkSourceId = null,
   }) {
     let emittedTurnStarted = false;
-    let sawStreamEof = false;
+    let streamEndOutcome = null;
     let keepAlive = false;
     let armSuggestion = null;
     const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments });
     const handleGeneration = this.liveHandleMeta.get(reusable.queryHandle)?.generation || 0;
     const ctx = this.#streamContext((obs) => reusable.noteObservedState(obs), handleGeneration);
+    const reportUnavailableSuggestion = (outcome) => {
+      if (!requestedPromptSuggestions) return;
+      emitSuggestionDiagnostic(this.emit, true, {
+        stage: "sdk_tail",
+        threadId: this.session?.sessionId || "",
+        turnId,
+        outcome,
+        mismatchCount: 0,
+        stageAtEnd: "drain_ended",
+        idleSysState: 0,
+        idleOther: 0,
+        lastIdleKind: "none",
+        preResultSuggestions: streamState.preResultSuggestionCount,
+        initAck: reusable.getInitAck(),
+      });
+    };
 
     try {
       await new Promise((resolve, reject) => {
@@ -824,7 +849,7 @@ export class ClaudeSdkSessionManager {
             }
           },
           onEnded: (error) => {
-            sawStreamEof = true;
+            streamEndOutcome = error ? "error" : "not_started_eof";
             settle(error || null);
           },
         });
@@ -870,35 +895,23 @@ export class ClaudeSdkSessionManager {
           ...(error ? { error } : {}),
         }));
       }
-      const canKeepLiveQuery = retainLiveQuery
-        && !sawStreamEof
-        && !reusable.isDead()
-        && !this.closed
+      const completedOwnerTurn = retainLiveQuery && !this.closed
         && status === "completed"
         && streamState.sawUserAccepted
         && Boolean(this.session?.sessionId)
         && !controller?.signal?.aborted;
-      if (canKeepLiveQuery) {
-        keepAlive = true;
-        if (promptSuggestionsEnabled) {
-          armSuggestion = { threadId: this.session.sessionId, turnId, diagnosticsEnabled: suggestionDiagnosticsEnabled };
-        }
-      } else if (promptSuggestionsEnabled) {
-        emitSuggestionDiagnostic(this.emit, suggestionDiagnosticsEnabled, {
-          stage: "sdk_tail",
-          outcome: sawStreamEof || reusable.isDead() ? "not_started_eof" : "not_started_status",
-          mismatchCount: 0,
-          stageAtEnd: "drain_ended",
-          idleSysState: 0,
-          idleOther: 0,
-          lastIdleKind: "none",
-          preResultSuggestions: streamState.preResultSuggestionCount,
-          initAck: reusable.getInitAck(),
-        });
+      keepAlive = completedOwnerTurn && !streamEndOutcome && !reusable.isDead();
+      if (completedOwnerTurn && promptSuggestionsEnabled) {
+        armSuggestion = { threadId: this.session.sessionId, turnId, diagnosticsEnabled: suggestionDiagnosticsEnabled };
+      } else {
+        const unavailable = controller.signal.aborted || this.closed
+          ? "cancelled"
+          : streamEndOutcome || "not_started_status";
+        reportUnavailableSuggestion(promptSuggestionsEnabled ? unavailable : "disabled_provider");
       }
       return { status, error, userAccepted: streamState.sawUserAccepted };
     } catch (error) {
-      const status = this.activeTurn?.controller.signal.aborted ? "interrupted" : "failed";
+      const status = controller.signal.aborted ? "interrupted" : "failed";
       const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
       if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
@@ -908,6 +921,7 @@ export class ClaudeSdkSessionManager {
           error: message,
         }));
       }
+      reportUnavailableSuggestion(status === "interrupted" ? "cancelled" : "error");
       return { status, error: message, userAccepted: streamState.sawUserAccepted };
     } finally {
       this.#cancelPendingControls("Turn ended before decision");
@@ -921,7 +935,7 @@ export class ClaudeSdkSessionManager {
       if (!keepReusable) {
         this.sessionGeneration += 1;
       }
-      void reusable.finishTurn({ keepAlive: keepReusable, armSuggestion: keepReusable ? armSuggestion : null });
+      void reusable.finishTurn({ keepAlive: keepReusable, armSuggestion });
     }
   }
 

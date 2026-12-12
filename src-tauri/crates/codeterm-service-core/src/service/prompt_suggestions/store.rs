@@ -144,6 +144,8 @@ struct TabSuggestionEntry {
     native: NativeTurnState,
     #[cfg(debug_assertions)]
     diag: NativeSuggestionDiag,
+    #[cfg(debug_assertions)]
+    diag_claim: Option<NativeTurnClaim>,
 }
 
 #[derive(Default)]
@@ -176,6 +178,10 @@ impl PromptSuggestionStore {
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.generation = entry.generation.saturating_add(1);
         let cleared = entry.active.take().is_some();
+        #[cfg(debug_assertions)]
+        {
+            entry.diag_claim = Some(claim.clone());
+        }
         entry.native = NativeTurnState::Armed {
             claim,
             started: false,
@@ -191,6 +197,11 @@ impl PromptSuggestionStore {
         if matches!(&entry.native, NativeTurnState::Armed { claim, .. } if claim == expected) {
             entry.generation = entry.generation.saturating_add(1);
             entry.native = NativeTurnState::None;
+            #[cfg(debug_assertions)]
+            if entry.diag_claim.as_ref() == Some(expected) && entry.diag.host_outcome == "pending" {
+                entry.diag.host_outcome = "submission_ended";
+                entry.diag.sdk_outcome = "no_terminal";
+            }
         }
     }
 
@@ -316,7 +327,60 @@ impl PromptSuggestionStore {
             turn_key: turn_key.to_string(),
             text,
         });
+        #[cfg(debug_assertions)]
+        {
+            if entry
+                .diag_claim
+                .as_ref()
+                .is_some_and(|claim| claim.binding_nonce == binding_nonce && claim.epoch == epoch)
+            {
+                entry.diag.host_outcome = "delivered";
+            }
+        }
         true
+    }
+
+    pub fn settle_native_turn(
+        &self,
+        tab_id: &str,
+        claim: &NativeTurnClaim,
+        turn_key: &str,
+        #[cfg(debug_assertions)] update: SdkTailDiag,
+    ) {
+        let mut tabs = self.tabs.lock();
+        let Some(entry) = tabs.get_mut(tab_id) else {
+            return;
+        };
+        let matches_turn = match &entry.native {
+            NativeTurnState::Pending {
+                binding_nonce,
+                epoch,
+                turn_key: pending_key,
+                ..
+            } => {
+                *binding_nonce == claim.binding_nonce
+                    && *epoch == claim.epoch
+                    && pending_key == turn_key
+            }
+            NativeTurnState::Armed { claim: armed, .. } => armed == claim,
+            NativeTurnState::None => false,
+        };
+        if matches_turn {
+            entry.native = NativeTurnState::None;
+        }
+        #[cfg(debug_assertions)]
+        if entry.diag_claim.as_ref() == Some(claim)
+            && matches!(entry.diag.sdk_outcome, "pending" | "none" | "no_terminal")
+        {
+            if matches!(entry.diag.host_outcome, "pending" | "submission_ended") {
+                entry.diag.host_outcome = if update.outcome == "received" {
+                    "rejected_delivery"
+                } else {
+                    update.outcome
+                };
+            }
+            Self::update_sdk_tail_diag(&mut entry.diag, update);
+        }
     }
 
     pub fn clear_displayed(&self, tab_id: &str) -> bool {
@@ -396,6 +460,7 @@ impl PromptSuggestionStore {
     ) {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
+        entry.diag_claim = None;
         entry.diag = NativeSuggestionDiag {
             recorded: true,
             effective_request,
@@ -433,19 +498,17 @@ impl PromptSuggestionStore {
     }
 
     #[cfg(debug_assertions)]
-    pub fn record_diag_sdk_outcome(&self, tab_id: &str, update: SdkTailDiag) {
-        let mut tabs = self.tabs.lock();
-        let entry = tabs.entry(tab_id.to_string()).or_default();
-        entry.diag.recorded = true;
-        entry.diag.sdk_outcome = update.outcome;
-        entry.diag.mismatch_count = update.mismatch_count;
-        entry.diag.sdk_stage = update.sdk_stage;
-        entry.diag.pre_result_suggestions = update.pre_result_suggestions;
-        entry.diag.idle_sys_state = update.idle_sys_state;
-        entry.diag.idle_other = update.idle_other;
-        entry.diag.last_idle_kind = update.last_idle_kind;
+    fn update_sdk_tail_diag(diag: &mut NativeSuggestionDiag, update: SdkTailDiag) {
+        diag.recorded = true;
+        diag.sdk_outcome = update.outcome;
+        diag.mismatch_count = update.mismatch_count;
+        diag.sdk_stage = update.sdk_stage;
+        diag.pre_result_suggestions = update.pre_result_suggestions;
+        diag.idle_sys_state = update.idle_sys_state;
+        diag.idle_other = update.idle_other;
+        diag.last_idle_kind = update.last_idle_kind;
         if update.init_ack != "none" {
-            entry.diag.init_ack = update.init_ack;
+            diag.init_ack = update.init_ack;
         }
     }
 

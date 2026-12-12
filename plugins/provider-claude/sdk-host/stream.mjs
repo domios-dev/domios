@@ -765,6 +765,7 @@ export function createReusableQuerySession({
   let dead = false;
   let sendCount = 0;
   let currentTurn = null;
+  let streamEndOutcome = null;
   let suggestionWindow = null;
   let lastSuggestionDiag = null;
   let bufferedPostResultSuggestion = null;
@@ -797,24 +798,23 @@ export function createReusableQuerySession({
     suggestionWindow = null;
     windowSeq += 1;
     clearTimeout(win.timer);
-    if (!win.outcomeReported) {
-      win.outcomeReported = true;
-      const outcome = fallbackOutcome === "received"
-        ? "received"
-        : win.rejectedOutcome || fallbackOutcome;
-      emitSuggestionDiagnostic(emit, win.diagnosticsEnabled, {
-        stage: "sdk_tail",
-        outcome,
-        mismatchCount: win.mismatchCount,
-        stageAtEnd,
-        idleSysState: win.idleSysState,
-        idleOther: win.idleOther,
-        lastIdleKind: win.lastIdleKind,
-        preResultSuggestions: win.preResultSuggestions,
-        initAck,
-      });
-    }
+    const outcome = fallbackOutcome === "timeout" ? win.rejectedOutcome || fallbackOutcome : fallbackOutcome;
+    emitSuggestionDiagnostic(emit, true, {
+      stage: "sdk_tail",
+      threadId: win.threadId,
+      turnId: win.turnId,
+      outcome,
+      mismatchCount: win.mismatchCount,
+      stageAtEnd,
+      idleSysState: win.idleSysState,
+      idleOther: win.idleOther,
+      lastIdleKind: win.lastIdleKind,
+      preResultSuggestions: win.preResultSuggestions,
+      initAck,
+    });
     lastSuggestionDiag = {
+      threadId: win.threadId,
+      turnId: win.turnId,
       diagnosticsEnabled: win.diagnosticsEnabled,
       mismatchCount: win.mismatchCount,
       idleSysState: win.idleSysState,
@@ -825,7 +825,7 @@ export function createReusableQuerySession({
     };
   };
 
-  const handleIdleMessage = (msg) => {
+  const handleIdleMessage = (msg, beforeStreamEnd = false) => {
     if (!msg || typeof msg !== "object") return;
     if (msg.type !== "prompt_suggestion") {
       if (!dead && !isClosed() && isCurrentSession(fingerprint.sessionRef)) {
@@ -842,6 +842,8 @@ export function createReusableQuerySession({
         lastSuggestionDiag.lateReported = true;
         emitSuggestionDiagnostic(emit, true, {
           stage: "sdk_tail",
+          threadId: lastSuggestionDiag.threadId,
+          turnId: lastSuggestionDiag.turnId,
           outcome: "rejected_late",
           mismatchCount: lastSuggestionDiag.mismatchCount,
           stageAtEnd: "idle_late",
@@ -854,7 +856,7 @@ export function createReusableQuerySession({
       }
       return;
     }
-    if (dead || isClosed() || !isCurrentSession(fingerprint.sessionRef)) {
+    if ((dead && !beforeStreamEnd) || isClosed() || !isCurrentSession(fingerprint.sessionRef)) {
       closeSuggestionWindow("cancelled", "post_result_tail");
       return;
     }
@@ -877,11 +879,11 @@ export function createReusableQuerySession({
     }
   };
 
-  const closeInternal = (reason = "cancelled") => {
+  const closeInternal = (reason = "cancelled", preserveBuffered = false) => {
     dead = true;
     clearIdleTimer();
     closeSuggestionWindow(reason, "post_result_tail");
-    bufferedPostResultSuggestion = null;
+    if (!preserveBuffered) bufferedPostResultSuggestion = null;
     channel.close();
     if (!queryController.signal.aborted) {
       queryController.abort();
@@ -923,12 +925,13 @@ export function createReusableQuerySession({
     } catch (error) {
       streamError = error;
     } finally {
+      streamEndOutcome = streamError ? "error" : "eof_without_frame";
       dead = true;
       clearIdleTimer();
       finishTurnStream(streamError);
-      closeSuggestionWindow(streamError ? "error" : "eof_without_frame", "post_result_tail");
+      closeSuggestionWindow(streamEndOutcome, "post_result_tail");
       onDead();
-      await closeInternal(streamError ? "error" : "eof_without_frame");
+      await closeInternal(streamEndOutcome, true);
     }
   })();
 
@@ -996,9 +999,6 @@ export function createReusableQuerySession({
       bufferedPostResultSuggestion = null;
       const stats = postResultStats;
       postResultStats = emptyPostResultStats();
-      if (!keepAlive || dead || isClosed()) {
-        return closeInternal("cancelled");
-      }
       if (armSuggestion) {
         const mySeq = ++windowSeq;
         const win = {
@@ -1008,23 +1008,29 @@ export function createReusableQuerySession({
           diagnosticsEnabled: Boolean(armSuggestion.diagnosticsEnabled),
           mismatchCount: 0,
           rejectedOutcome: null,
-          outcomeReported: false,
           idleSysState: stats.idleSysState,
           idleOther: stats.idleOther,
           lastIdleKind: stats.lastIdleKind,
           preResultSuggestions: stats.preResultSuggestions,
           timer: null,
         };
-        win.timer = setTimeout(() => {
-          if (suggestionWindow?.seq !== mySeq) return;
-          closeSuggestionWindow("timeout", "post_result_tail");
-        }, suggestionTimeoutMs);
-        win.timer.unref?.();
         suggestionWindow = win;
-        for (const msg of buffered) {
-          if (!suggestionWindow) break;
-          handleIdleMessage(msg);
+        if (keepAlive || streamEndOutcome === "eof_without_frame") {
+          for (const msg of buffered) {
+            if (!suggestionWindow) break;
+            handleIdleMessage(msg, true);
+          }
         }
+        if (suggestionWindow && keepAlive && !dead && !isClosed()) {
+          win.timer = setTimeout(() => {
+            if (suggestionWindow?.seq !== mySeq) return;
+            closeSuggestionWindow("timeout", "post_result_tail");
+          }, suggestionTimeoutMs);
+          win.timer.unref?.();
+        }
+      }
+      if (!keepAlive || dead || isClosed()) {
+        return closeInternal(streamEndOutcome || "cancelled");
       }
       clearIdleTimer();
       idleTimer = setTimeout(() => {

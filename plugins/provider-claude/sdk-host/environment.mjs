@@ -288,6 +288,12 @@ export function classifyAccountProbe(info, probeVerified) {
   return { billingMode, ambiguousBilling, accountLabel, hasAccountProof, cliStatus, sdkStatus };
 }
 
+export function sdkPromptSuggestionsOptedOut(env) {
+  return Object.entries(env).some(([name, value]) =>
+    name.toUpperCase() === "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
+    && ["false", "0", "no", "off"].includes(value.trim().toLowerCase()));
+}
+
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
   const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);

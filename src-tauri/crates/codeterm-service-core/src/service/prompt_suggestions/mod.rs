@@ -352,93 +352,105 @@ pub(crate) fn record_native_sdk_diagnostic(
     tab_id: &str,
     params: &serde_json::Value,
 ) {
-    match params.get("stage").and_then(serde_json::Value::as_str) {
-        Some("sdk_query") => {
-            let option_passed = params
-                .get("optionPassed")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let resumed_history = params
-                .get("resumedHistory")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let query_reused = params
-                .get("queryReused")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false);
-            let reuse_reject = parse_reuse_reject(
-                params
-                    .get("reuseReject")
-                    .and_then(serde_json::Value::as_str),
-            );
-            let init_ack =
-                parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
-            let query_sends = bounded_u16(params, "querySends");
-            svc.prompt_suggestion_store().record_diag_sdk_query(
-                tab_id,
-                store::SdkQueryDiag {
-                    option_passed,
-                    resumed_history,
-                    query_reused,
-                    reuse_reject,
-                    init_ack,
-                    query_sends,
-                },
-            );
-            log::debug!(
-                "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} resumed={resumed_history} reused={query_reused} reuse_reject={reuse_reject} init_ack={init_ack} q_sends={query_sends}"
-            );
-        }
-        Some("sdk_tail") => {
-            let outcome = match params.get("outcome").and_then(serde_json::Value::as_str) {
-                Some("received") => "received",
-                Some("rejected_foreign") => "rejected_foreign",
-                Some("rejected_empty") => "rejected_empty",
-                Some("rejected_late") => "rejected_late",
-                Some("eof_without_frame") => "eof_without_frame",
-                Some("timeout") => "timeout",
-                Some("cancelled") => "cancelled",
-                Some("error") => "error",
-                Some("not_started_eof") => "not_started_eof",
-                Some("not_started_status") => "not_started_status",
-                _ => "unknown",
-            };
-            let mismatch_count = bounded_u16(params, "mismatchCount");
-            let pre_result_suggestions = bounded_u16(params, "preResultSuggestions");
-            let idle_sys_state = bounded_u16(params, "idleSysState");
-            let idle_other = bounded_u16(params, "idleOther");
-            let last_idle_kind = parse_idle_kind(
-                params
-                    .get("lastIdleKind")
-                    .and_then(serde_json::Value::as_str),
-            );
-            let init_ack =
-                parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
-            let sdk_stage = match params.get("stageAtEnd").and_then(serde_json::Value::as_str) {
-                Some("post_result_tail") => "post_result_tail",
-                Some("idle_late") => "idle_late",
-                Some("drain_ended") => "drain_ended",
-                _ => "none",
-            };
-            svc.prompt_suggestion_store().record_diag_sdk_outcome(
-                tab_id,
-                store::SdkTailDiag {
-                    outcome,
-                    mismatch_count,
-                    sdk_stage,
-                    pre_result_suggestions,
-                    idle_sys_state,
-                    idle_other,
-                    last_idle_kind,
-                    init_ack,
-                },
-            );
-            log::debug!(
-                "[prompt-suggestion-diag] stage=sdk_tail outcome={outcome} mismatch={mismatch_count} pre_sugg={pre_result_suggestions} idle_state={idle_sys_state} idle_other={idle_other} idle_kind={last_idle_kind} init_ack={init_ack} sdk_stage={sdk_stage}"
-            );
-        }
-        _ => {}
+    if params["stage"] != "sdk_query" {
+        return;
     }
+    let option_passed = params
+        .get("optionPassed")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let resumed_history = params
+        .get("resumedHistory")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let query_reused = params
+        .get("queryReused")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let reuse_reject = parse_reuse_reject(
+        params
+            .get("reuseReject")
+            .and_then(serde_json::Value::as_str),
+    );
+    let init_ack = parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
+    let query_sends = bounded_u16(params, "querySends");
+    svc.prompt_suggestion_store().record_diag_sdk_query(
+        tab_id,
+        store::SdkQueryDiag {
+            option_passed,
+            resumed_history,
+            query_reused,
+            reuse_reject,
+            init_ack,
+            query_sends,
+        },
+    );
+    log::debug!(
+        "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} resumed={resumed_history} reused={query_reused} reuse_reject={reuse_reject} init_ack={init_ack} q_sends={query_sends}"
+    );
+}
+
+pub(crate) fn settle_native_sdk_tail(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    params: &serde_json::Value,
+) {
+    if !provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
+    let (Some(thread_id), Some(turn_id)) = (params["threadId"].as_str(), params["turnId"].as_str())
+    else {
+        return;
+    };
+    if thread_id.is_empty() || turn_id.is_empty() {
+        return;
+    }
+    let outcome = match params["outcome"].as_str() {
+        Some("received") => "received",
+        Some("rejected_foreign") => "rejected_foreign",
+        Some("rejected_empty") => "rejected_empty",
+        Some("eof_without_frame") => "eof_without_frame",
+        Some("timeout") => "timeout",
+        Some("cancelled") => "cancelled",
+        Some("error") => "error",
+        Some("not_started_eof") => "not_started_eof",
+        Some("not_started_status") => "not_started_status",
+        Some("disabled_provider") => "disabled_provider",
+        _ => return,
+    };
+    let context = session.context.lock().clone();
+    if context.epoch != epoch || context.thread_id.as_deref() != Some(thread_id) {
+        return;
+    }
+    let claim = store::NativeTurnClaim {
+        binding_nonce: context.binding_nonce,
+        epoch,
+        turn_id: Some(turn_id.to_owned()),
+    };
+    #[cfg(debug_assertions)]
+    let update = store::SdkTailDiag {
+        outcome,
+        mismatch_count: bounded_u16(params, "mismatchCount"),
+        sdk_stage: match params["stageAtEnd"].as_str() {
+            Some("post_result_tail") => "post_result_tail",
+            Some("drain_ended") => "drain_ended",
+            _ => "none",
+        },
+        pre_result_suggestions: bounded_u16(params, "preResultSuggestions"),
+        idle_sys_state: bounded_u16(params, "idleSysState"),
+        idle_other: bounded_u16(params, "idleOther"),
+        last_idle_kind: parse_idle_kind(params["lastIdleKind"].as_str()),
+        init_ack: parse_init_ack(params["initAck"].as_str()),
+    };
+    svc.prompt_suggestion_store().settle_native_turn(
+        &context.tab_id,
+        &claim,
+        &format!("{thread_id}:{turn_id}"),
+        #[cfg(debug_assertions)]
+        update,
+    );
+    log::debug!("[prompt-suggestion-diag] stage=sdk_tail outcome={outcome}");
 }
 
 #[cfg(debug_assertions)]
@@ -510,29 +522,14 @@ pub(crate) fn on_native_runtime_suggestion(
     if !provider_supports_native_prompt_suggestions(session) {
         return;
     }
-    if !live {
-        #[cfg(debug_assertions)]
-        record_native_host_diag(svc, tab_id, "dropped_non_live");
-        return;
-    }
-    if !is_native_sdk_turn_eligible(svc, tab_id) {
-        #[cfg(debug_assertions)]
-        record_native_host_diag(svc, tab_id, "dropped_ineligible");
-        return;
-    }
-    if session.context.lock().active_turn_id.is_some() {
-        #[cfg(debug_assertions)]
-        record_native_host_diag(svc, tab_id, "dropped_active_turn");
-        return;
-    }
-    if !session.has_completed_turn(thread_id, turn_id) {
-        #[cfg(debug_assertions)]
-        record_native_host_diag(svc, tab_id, "dropped_uncompleted");
+    if !live
+        || !is_native_sdk_turn_eligible(svc, tab_id)
+        || session.context.lock().active_turn_id.is_some()
+        || !session.has_completed_turn(thread_id, turn_id)
+    {
         return;
     }
     let Some(filtered) = filter::accept_suggestion(raw_suggestion) else {
-        #[cfg(debug_assertions)]
-        record_native_host_diag(svc, tab_id, "rejected_filter");
         return;
     };
     let turn_key = format!("{thread_id}:{turn_id}");
@@ -543,15 +540,10 @@ pub(crate) fn on_native_runtime_suggestion(
         &turn_key,
         filtered.clone(),
     ) {
-        #[cfg(debug_assertions)]
-        record_native_host_diag(svc, tab_id, "delivered");
         emit_changed(
             svc,
             &PromptSuggestionPayload::active(tab_id, turn_key, filtered),
         );
-    } else {
-        #[cfg(debug_assertions)]
-        record_native_host_diag(svc, tab_id, "dropped_stale_or_duplicate");
     }
 }
 

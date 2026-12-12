@@ -864,21 +864,6 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
                 "querySends": 2
             }),
         );
-        record_native_sdk_diagnostic(
-            &fixture.service,
-            &tab_id,
-            &serde_json::json!({
-                "stage": "sdk_tail",
-                "outcome": "received",
-                "mismatchCount": 1,
-                "preResultSuggestions": 0,
-                "idleSysState": 1,
-                "idleOther": 0,
-                "lastIdleKind": "sys_state",
-                "initAck": "ok",
-                "stageAtEnd": "post_result_tail"
-            }),
-        );
     }
     arm("t-1");
     crate::service::agent_runtime::engine::test_support::publish_live_events(
@@ -918,6 +903,30 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
     )
     .await
     .unwrap();
+    settle_native_sdk_tail(
+        &fixture.service,
+        &session,
+        epoch,
+        &serde_json::json!({
+            "stage": "sdk_tail",
+            "threadId": "thr-native",
+            "turnId": "t-1",
+            "outcome": "received",
+            "mismatchCount": 1,
+            "preResultSuggestions": 0,
+            "idleSysState": 1,
+            "idleOther": 0,
+            "lastIdleKind": "sys_state",
+            "initAck": "ok",
+            "stageAtEnd": "post_result_tail"
+        }),
+    );
+    settle_native_sdk_tail(
+        &fixture.service,
+        &session,
+        epoch,
+        &serde_json::json!({"threadId": "thr-native", "turnId": "t-1", "outcome": "timeout"}),
+    );
     assert_eq!(
         fixture.service.get_prompt_suggestion(&tab_id),
         PromptSuggestionPayload::active(
@@ -937,7 +946,62 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
         );
         assert!(!diag.contains("Run focused tests"));
         assert!(!diag.contains("thr-native"));
+        assert!(diag.ends_with("sdk=received;host=delivered"));
     }
+
+    #[cfg(debug_assertions)]
+    record_native_submit_diag(&fixture.service, &tab_id, true, true, true, true);
+    arm("t-timeout");
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![
+            turn_event("t-timeout", RuntimeTurnState::Working),
+            turn_event("t-timeout", RuntimeTurnState::Idle),
+        ],
+        45,
+    )
+    .await
+    .unwrap();
+    for (tail_epoch, thread, turn) in [
+        (epoch + 1, "thr-native", "t-timeout"),
+        (epoch, "thr-foreign", "t-timeout"),
+        (epoch, "thr-native", "t-1"),
+        (epoch, "thr-native", "t-timeout"),
+    ] {
+        settle_native_sdk_tail(
+            &fixture.service,
+            &session,
+            tail_epoch,
+            &serde_json::json!({"threadId": thread, "turnId": turn, "outcome": "timeout"}),
+        );
+        #[cfg(debug_assertions)]
+        {
+            let diag = fixture
+                .service
+                .native_prompt_suggestion_diag_header(&tab_id)
+                .unwrap();
+            if tail_epoch == epoch && thread == "thr-native" && turn == "t-timeout" {
+                assert!(diag.ends_with("sdk=timeout;host=timeout"));
+            } else {
+                assert!(diag.ends_with("sdk=pending;host=pending"));
+            }
+        }
+    }
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![suggestion_event("t-timeout", "Inspect the patch")],
+        46,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
 
     // 3. Dismiss BEFORE Working arrives: Working -> Idle -> PromptSuggestion must NOT revive!
     arm("t-2");
