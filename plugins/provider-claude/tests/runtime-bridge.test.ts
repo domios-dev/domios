@@ -533,4 +533,31 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(conflictingDetail.allowedForInference, false);
 }
 
+// 7. Native prompt/suggestion reducer accepts at most one post-result hint for the latest successful turn and drops stale/foreign/duplicate/interrupted frames.
+{
+  const ctx = makeCtx({ threadId: "sess-ps-1" });
+  const r1 = runtimeReduce(ctx, {}, [
+    { method: "turn/started", params: { threadId: "sess-ps-1", turnId: "t-1" } },
+    { method: "prompt/suggestion", params: { threadId: "sess-ps-1", turnId: "t-1", suggestion: "Too early while active" } },
+    { method: "turn/completed", params: { threadId: "sess-ps-1", turnId: "t-1", status: "completed" } },
+    { method: "prompt/suggestion", params: { threadId: "sess-foreign", turnId: "t-1", suggestion: "Foreign thread" } },
+    { method: "prompt/suggestion", params: { threadId: "sess-ps-1", turnId: "t-1", suggestion: "Check the diff" } },
+    { method: "prompt/suggestion", params: { threadId: "sess-ps-1", turnId: "t-1", suggestion: "Duplicate dropped" } },
+  ]);
+  const hints1 = r1.events.filter((e) => e.kind === "promptSuggestion");
+  assert.deepEqual(hints1, [{ kind: "promptSuggestion", threadId: "sess-ps-1", turnId: "t-1", suggestion: "Check the diff" }]);
+
+  // Interrupted/failed turns and subsequent turns invalidate suggestions.
+  const r2 = runtimeReduce(ctx, r1.state, [
+    { method: "turn/started", params: { threadId: "sess-ps-1", turnId: "t-2" } },
+    { method: "turn/completed", params: { threadId: "sess-ps-1", turnId: "t-2", status: "interrupted" } },
+    { method: "prompt/suggestion", params: { threadId: "sess-ps-1", turnId: "t-2", suggestion: "After interrupt" } },
+    { method: "turn/started", params: { threadId: "sess-ps-1", turnId: "t-3" } },
+    { method: "turn/completed", params: { threadId: "sess-ps-1", turnId: "t-3", status: "completed" } },
+    { method: "compaction/completed", params: { threadId: "sess-ps-1", itemId: "c-1" } },
+    { method: "prompt/suggestion", params: { threadId: "sess-ps-1", turnId: "t-3", suggestion: "After compact" } },
+  ]);
+  assert.equal(r2.events.filter((e) => e.kind === "promptSuggestion").length, 0);
+}
+
 console.log("runtime-bridge.test.ts: all assertions passed");

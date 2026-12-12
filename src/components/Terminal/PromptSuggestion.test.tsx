@@ -22,7 +22,12 @@ import {
   type PromptSuggestionBlockers,
   type PromptSuggestionPayload,
 } from "./promptSuggestionModel";
-import { __setPromptSuggestionClientForTest } from "./usePromptSuggestion";
+import {
+  __setPromptSuggestionClientForTest,
+  isPromptSuggestionEnabledForProvider,
+} from "./usePromptSuggestion";
+import { defaultConfig } from "../../hooks/useConfig";
+import type { ProviderDescriptor } from "../../lib/types";
 
 const PROMPT_SUGGESTION_CSS_PATH = path.resolve(
   process.cwd(),
@@ -708,5 +713,52 @@ describe("ChatComposer prompt suggestions", () => {
     const css = readFileSync(PROMPT_SUGGESTION_CSS_PATH, "utf8");
     expect(css).toMatch(/\.ct-prompt-suggestion\s*\{[^}]*animation:\s*[^;]+;/s);
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.ct-prompt-suggestion\s*\{[^}]*animation:\s*none;/s);
+  });
+
+  it("10. capability opt-in defaults off for native providers, respects global switch, and leaves Codex unchanged", () => {
+    const nativeProvider = {
+      id: "claude",
+      agent_runtime: { sdkRuntime: { nativePromptSuggestions: true } },
+    } as unknown as ProviderDescriptor;
+    const codexProvider = {
+      id: "codex",
+      agent_runtime: { sdkRuntime: { nativePromptSuggestions: false } },
+    } as unknown as ProviderDescriptor;
+
+    const def = defaultConfig();
+    expect(def.agent.native_prompt_suggestions).toBe(false);
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, def)).toBe(false);
+    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, def)).toBe(true);
+
+    const optedIn = { ...def, agent: { ...def.agent, native_prompt_suggestions: true } };
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, optedIn)).toBe(true);
+    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, optedIn)).toBe(true);
+
+    const globalOff = { ...optedIn, prompt_suggestions_enabled: false };
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, globalOff)).toBe(false);
+    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, globalOff)).toBe(false);
+  });
+
+  it("11. typing invalidates pending server hints once and session switch/restore clears visible hints", async () => {
+    setCoarsePointerMatch(false);
+    const h = await mountComposer("tab-pending-inval", { initialSuggestion: null });
+    await typeInto(h.el, "a");
+    await typeInto(h.el, "ab");
+    await flush();
+    expect(h.dismissCalls).toEqual(["tab-pending-inval"]);
+
+    await typeInto(h.el, "");
+    await h.emitSuggestion({ tab_id: "tab-pending-inval", turn_key: "turn-restore", text: "Review diff" });
+    expect(h.host.querySelector('[data-testid="prompt-suggestion-text"]')?.textContent).toBe("Review diff");
+
+    await h.updateMux((s) => {
+      s.tabs["tab-pending-inval"] = {
+        ...s.tabs["tab-pending-inval"],
+        session_binding_nonce: "nonce-2",
+        agent_session_id: "session-2",
+      };
+    });
+    await flush();
+    expect(h.host.querySelector('[data-testid="prompt-suggestion-overlay"]')).toBeNull();
   });
 });

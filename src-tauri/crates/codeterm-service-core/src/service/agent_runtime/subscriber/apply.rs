@@ -274,7 +274,21 @@ async fn publish_with_origin(
             if session.completions.lock().contains(&thread, &turn) {
                 run_completed = true;
                 if suggestable {
-                    completed_suggestion_turn = Some((thread, turn));
+                    if crate::service::prompt_suggestions::provider_supports_native_prompt_suggestions(
+                        session,
+                    ) {
+                        crate::service::prompt_suggestions::prepare_native_turn_completed(
+                            svc,
+                            &context.tab_id,
+                            session,
+                            &thread,
+                            &turn,
+                        );
+                    } else {
+                        completed_suggestion_turn = Some((thread, turn));
+                    }
+                } else {
+                    svc.clear_prompt_suggestion(&context.tab_id);
                 }
             }
         }
@@ -763,11 +777,29 @@ fn apply(
             mux_changed = true;
         }
         RuntimeEvent::CompactionUpdated { thread_id, item_id } if owned(&thread_id) => {
+            svc.clear_prompt_suggestion(&context.tab_id);
             let _ = super::compaction::schedule(svc, session, epoch, &thread_id, &item_id);
         }
-        RuntimeEvent::ThreadReverted { .. } => {}
+        RuntimeEvent::ThreadReverted { thread_id } if owned(&thread_id) => {
+            svc.clear_prompt_suggestion(&context.tab_id);
+        }
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
             apply_session_description(svc, &context.tab_id, &title);
+        }
+        RuntimeEvent::PromptSuggestionOffered {
+            thread_id,
+            turn_id,
+            suggestion,
+        } if owned(&thread_id) => {
+            crate::service::prompt_suggestions::on_native_runtime_suggestion(
+                svc,
+                &context.tab_id,
+                session,
+                &thread_id,
+                &turn_id,
+                &suggestion,
+                live,
+            );
         }
         _ => {}
     }

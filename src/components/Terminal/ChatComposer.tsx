@@ -74,7 +74,7 @@ import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
 import { LIVE_TRANSCRIPT_FILES, useLiveTranscriptHost, type LiveTranscriptFiles } from "./useLiveTranscriptPanel";
 import "./liveTranscriptComposer.css";
 import { tabActivity } from "../../lib/tabActivity";
-import { useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
+import { isPromptSuggestionEnabledForProvider, useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
 import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
 import { useTabSecureInput } from "../SecureInput/SecureInputContext";
 import { useComposerAutoFocus } from "./useComposerAutoFocus";
@@ -233,8 +233,9 @@ function ChatComposerImpl({
   queueEditable?: boolean;
 }) {
   recordComposerRender(tabId);
+  const provider = useAgentDescriptor(tabProvider);
   const transcript = useLiveTranscriptHost();
-  const { config } = useConfig(Boolean(transcript));
+  const { config } = useConfig(Boolean(transcript) || provider?.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true);
   const liveTranscriptDefaultMicTap = Boolean((config as { live_transcript?: { default_mic_tap?: boolean } } | null)?.live_transcript?.default_mic_tap);
   const transcriptOwner = transcript?.ownerId === tabId;
   const liveLocked = transcriptOwner && transcript?.locked === true;
@@ -351,7 +352,6 @@ function ChatComposerImpl({
     setComposerInvalid(true);
     showComposerError(message);
   }, [showComposerError]);
-  const provider = useAgentDescriptor(tabProvider);
   const muxStore = useMuxStateStore();
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
   const capsules = useComposerCapsules({ tabId, textareaRef, sinkRef: inlineAttachmentSink, onError: flagComposerError,
@@ -454,7 +454,7 @@ function ChatComposerImpl({
     composing: composing || compositionGate.active,
     voiceActive: dictation.phase !== "idle" || voiceComposerHidden || liveLocked,
     isActive,
-  }, Boolean(tabProvider));
+  }, isPromptSuggestionEnabledForProvider(tabProvider, provider, config), `${tabProvider ?? ""}:${dictationIdentity}`);
   const prevDraftContentRef = useRef({ tabId, hasDraftContent });
   useEffect(() => {
     const prev = prevDraftContentRef.current;

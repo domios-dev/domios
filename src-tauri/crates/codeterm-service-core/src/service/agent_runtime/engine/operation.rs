@@ -121,6 +121,7 @@ pub async fn run(
         operation,
         &AtomicBool::new(false),
         false,
+        false,
     )
     .await
 }
@@ -133,7 +134,7 @@ pub(crate) async fn run_submit(
     process: &Arc<Process>,
     operation: RuntimeOperation,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
-    run_submit_with_origin(svc, session, process, operation, false).await
+    run_submit_with_origin(svc, session, process, operation, false, false).await
 }
 
 pub(crate) async fn run_submit_with_origin(
@@ -142,6 +143,7 @@ pub(crate) async fn run_submit_with_origin(
     process: &Arc<Process>,
     operation: RuntimeOperation,
     direct_local_owner: bool,
+    interactive_user: bool,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
     let handed_off = AtomicBool::new(false);
     let result = run_tracked(
@@ -151,6 +153,7 @@ pub(crate) async fn run_submit_with_origin(
         operation,
         &handed_off,
         direct_local_owner,
+        interactive_user,
     )
     .await;
     (result, handed_off.load(Ordering::Acquire))
@@ -173,6 +176,7 @@ async fn run_tracked(
     operation: RuntimeOperation,
     handed_off: &AtomicBool,
     direct_local_owner: bool,
+    interactive_user: bool,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
@@ -186,6 +190,7 @@ async fn run_tracked(
                 &mut guard.0,
                 handed_off,
                 direct_local_owner,
+                interactive_user,
             ),
         )
         .await
@@ -203,6 +208,7 @@ async fn run_inner(
     operation: &mut RuntimeOperation,
     handed_off: &AtomicBool,
     direct_local_owner: bool,
+    interactive_user: bool,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let tab_id = session.context.lock().tab_id.clone();
     let transcript_handoff = match &*operation {
@@ -380,9 +386,10 @@ async fn run_inner(
         if capability.sdk_runtime.is_some() {
             if let RuntimeAction::Request { call } = &mut next.action {
                 if let Some(obj) = call.params.as_object_mut() {
-                    // Strip any plugin-authored origin/scope fields before host stamping.
+                    // Strip any plugin-authored origin/scope/suggestion fields before host stamping.
                     obj.remove("hostTurnOrigin");
                     obj.remove("expectedScope");
+                    obj.remove("promptSuggestions");
                     if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
@@ -399,6 +406,18 @@ async fn run_inner(
                         }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
+                        }
+                        let native_suggestions = interactive_user
+                            && capability
+                                .sdk_runtime
+                                .as_ref()
+                                .is_some_and(|sdk| sdk.native_prompt_suggestions)
+                            && crate::service::prompt_suggestions::is_native_sdk_turn_eligible(
+                                svc,
+                                &context.tab_id,
+                            );
+                        if native_suggestions {
+                            obj.insert("promptSuggestions".into(), Value::Bool(true));
                         }
                     }
                 }

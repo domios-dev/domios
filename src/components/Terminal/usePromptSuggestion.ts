@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { listen } from "../../lib/bridge";
 import { onResync } from "../../lib/resync";
+import type { AppConfig, ProviderDescriptor } from "../../lib/types";
 import { webFetch, webJson } from "../../lib/webApi";
 import {
   clearConsumedTurnKeysCache,
@@ -57,10 +58,24 @@ interface UsePromptSuggestionResult {
   consumeOnInput: () => void;
 }
 
+export function isPromptSuggestionEnabledForProvider(
+  tabProvider: string | null,
+  provider: ProviderDescriptor | null | undefined,
+  config: AppConfig | null | undefined,
+): boolean {
+  if (!tabProvider) return false;
+  if (config && config.prompt_suggestions_enabled === false) return false;
+  if (provider?.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true) {
+    return config?.agent?.native_prompt_suggestions === true;
+  }
+  return true;
+}
+
 export function usePromptSuggestion(
   tabId: string,
   blockers: PromptSuggestionBlockers,
   enabled = true,
+  sessionKey = "",
 ): UsePromptSuggestionResult {
   const [state, dispatch] = useReducer(
     promptSuggestionReducer,
@@ -71,12 +86,20 @@ export function usePromptSuggestion(
   const offered = enabled ? resolveOfferedPromptSuggestion(state, tabId, blockers) : null;
   const firstLine = offered ? formatPromptSuggestionFirstLine(offered.text) : "";
 
-  const latestRef = useRef({ tabId, state, offered });
-  latestRef.current = { tabId, state, offered };
+  const latestRef = useRef({ tabId, state, offered, enabled });
+  latestRef.current = { tabId, state, offered, enabled };
+  const pendingInputDismissedRef = useRef(false);
 
   useEffect(() => {
-    if (!tabId || !enabled) return;
+    if (blockers.agentBusy) {
+      pendingInputDismissedRef.current = false;
+    }
+  }, [blockers.agentBusy]);
+
+  useEffect(() => {
+    pendingInputDismissedRef.current = false;
     dispatch({ type: "reset", tabId, consumedTurnKeys: readConsumedTurnKeys(tabId) });
+    if (!tabId || !enabled) return;
 
     const client = clientForTest ?? defaultClient;
     let disposed = false;
@@ -101,6 +124,9 @@ export function usePromptSuggestion(
       if (payload.tab_id !== undefined && payload.tab_id !== tabId) return;
       requestGeneration += 1;
       requestController?.abort();
+      if (typeof payload.text === "string" && payload.text.trim().length > 0) {
+        pendingInputDismissedRef.current = false;
+      }
       dispatch({ type: "receive", payload });
     }).then((off) => {
       if (disposed) off();
@@ -115,7 +141,7 @@ export function usePromptSuggestion(
       requestController?.abort();
       unlisten?.();
     };
-  }, [tabId, enabled]);
+  }, [tabId, enabled, sessionKey]);
 
   const consumeTurn = useCallback((turnKey: string) => {
     recordConsumedTurnKey(latestRef.current.tabId, turnKey);
@@ -126,6 +152,9 @@ export function usePromptSuggestion(
     const current = latestRef.current.offered;
     if (!current) return null;
     consumeTurn(current.turnKey);
+    pendingInputDismissedRef.current = true;
+    const client = clientForTest ?? defaultClient;
+    void client.dismiss(latestRef.current.tabId).catch(() => {});
     return current.text;
   }, [consumeTurn]);
 
@@ -133,14 +162,21 @@ export function usePromptSuggestion(
     const current = latestRef.current.offered ?? latestRef.current.state.suggestion;
     if (!current) return;
     consumeTurn(current.turnKey);
+    pendingInputDismissedRef.current = true;
     const client = clientForTest ?? defaultClient;
     void client.dismiss(latestRef.current.tabId).catch(() => {});
   }, [consumeTurn]);
 
   const consumeOnInput = useCallback(() => {
-    const current = latestRef.current.state.suggestion;
-    if (!current) return;
-    consumeTurn(current.turnKey);
+    const { tabId: currentTabId, state: currentState, enabled: isEnabled } = latestRef.current;
+    if (currentState.suggestion) {
+      consumeTurn(currentState.suggestion.turnKey);
+    }
+    if (isEnabled && currentTabId && !pendingInputDismissedRef.current) {
+      pendingInputDismissedRef.current = true;
+      const client = clientForTest ?? defaultClient;
+      void client.dismiss(currentTabId).catch(() => {});
+    }
   }, [consumeTurn]);
 
   return { offered, firstLine, accept, dismiss, consumeOnInput };

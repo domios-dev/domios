@@ -884,6 +884,11 @@ pub enum AgentRuntimeEvent {
         thread_id: String,
         title: String,
     },
+    PromptSuggestion {
+        thread_id: String,
+        turn_id: String,
+        suggestion: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]

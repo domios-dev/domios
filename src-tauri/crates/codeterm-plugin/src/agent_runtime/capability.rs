@@ -210,6 +210,9 @@ pub struct RuntimeSdkHost {
     /// existing subscription sign-in without a separate distribution approval.
     #[serde(default, skip_serializing_if = "is_false")]
     pub native_local_owner_subscription: bool,
+    /// SDK runtime emits native per-turn prompt suggestions when explicitly opted in.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub native_prompt_suggestions: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

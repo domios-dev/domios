@@ -531,3 +531,221 @@ async fn runtime_thread_sample_sends_rpc_and_falls_back_on_error() {
     );
     server.await.unwrap();
 }
+
+#[test]
+fn native_prompt_suggestion_store_lifecycle_and_invalidation() {
+    let store = store::PromptSuggestionStore::default();
+    assert!(!store.commit_native_turn("tab-1", "thr:t1", "Unarmed".into()));
+
+    assert!(!store.begin_native_turn("tab-1", "thr:t1".into()));
+    assert!(!store.commit_native_turn("tab-1", "thr:other", "Stale".into()));
+    assert!(store.commit_native_turn("tab-1", "thr:t1", "Run unit tests".into()));
+    assert!(!store.commit_native_turn("tab-1", "thr:t1", "Duplicate".into()));
+    assert_eq!(
+        store.get("tab-1").map(|s| (s.turn_key, s.text)),
+        Some(("thr:t1".into(), "Run unit tests".into()))
+    );
+
+    assert!(store.begin_native_turn("tab-1", "thr:t2".into()));
+    assert!(store.get("tab-1").is_none());
+    assert!(!store.clear("tab-1"));
+    assert!(!store.commit_native_turn("tab-1", "thr:t2", "After clear".into()));
+
+    store.begin_native_turn("tab-1", "thr:t3".into());
+    assert!(store.commit_native_turn("tab-1", "thr:t3", "Inspect logs".into()));
+    store.begin_native_turn("tab-2", "thr:t9".into());
+    let cleared = store.clear_all();
+    assert_eq!(cleared, vec!["tab-1".to_string()]);
+    assert!(!store.commit_native_turn("tab-2", "thr:t9", "Cleared pending".into()));
+}
+
+#[test]
+fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
+    let (mut mux, claude_tab) = MultiplexerState::new();
+    let ws_id = mux.find_workspace_for_tab(&claude_tab).unwrap();
+    mux.get_tab_mut(&claude_tab).unwrap().agent_type = Some("claude".into());
+    let codex_tab = mux.create_tab(&ws_id).unwrap();
+    mux.get_tab_mut(&codex_tab).unwrap().agent_type = Some("codex".into());
+    let fixture = ServiceFixture::new(mux);
+
+    assert!(!fixture.service.configuration().agent.native_prompt_suggestions);
+    assert!(!is_native_sdk_turn_eligible(&fixture.service, &claude_tab));
+    assert!(is_tab_eligible(&fixture.service, &codex_tab));
+
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .agent
+        .native_prompt_suggestions = true;
+    assert!(is_native_sdk_turn_eligible(&fixture.service, &claude_tab));
+
+    let g1 = fixture
+        .service
+        .prompt_suggestion_store()
+        .begin_generation(&claude_tab);
+    assert!(fixture.service.prompt_suggestion_store().commit_if_current(
+        &claude_tab,
+        g1,
+        "c-1".into(),
+        "Check tests".into()
+    ));
+    let g2 = fixture
+        .service
+        .prompt_suggestion_store()
+        .begin_generation(&codex_tab);
+    assert!(fixture.service.prompt_suggestion_store().commit_if_current(
+        &codex_tab,
+        g2,
+        "x-1".into(),
+        "Inspect diff".into()
+    ));
+
+    fixture.service.clear_native_prompt_suggestions();
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&claude_tab),
+        PromptSuggestionPayload::empty(&claude_tab)
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&codex_tab),
+        PromptSuggestionPayload::active(&codex_tab, "x-1".into(), "Inspect diff".into())
+    );
+
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .prompt_suggestions_enabled = false;
+    assert!(!is_native_sdk_turn_eligible(&fixture.service, &claude_tab));
+    fixture.service.clear_all_prompt_suggestions();
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&codex_tab),
+        PromptSuggestionPayload::empty(&codex_tab)
+    );
+}
+
+#[tokio::test]
+async fn native_runtime_suggestion_filters_stale_non_live_and_skips_sampling() {
+    let (mut mux, tab_id) = MultiplexerState::new();
+    {
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some("claude".into());
+        tab.agent_session_id = Some("thr-native".into());
+        tab.session_binding_nonce = Some("nonce-native".into());
+    }
+    let tab_snapshot = mux.get_tab(&tab_id).unwrap().clone();
+    let fixture = ServiceFixture::new(mux);
+    let adapter = fixture
+        .service
+        .agent_registry
+        .native_fallback("claude")
+        .expect("native claude provider");
+    let _live = crate::service::agent_runtime::engine::test_support::loaded_runtime(
+        &tab_snapshot,
+        Some(adapter),
+    );
+    let session = crate::service::agent_runtime::engine::for_tab(&tab_id).unwrap();
+    assert!(provider_supports_native_prompt_suggestions(&session));
+
+    // Off by default: neither fallback sampling nor native suggestions emit.
+    crate::service::agent_runtime::engine::record_completed_turn(
+        &session,
+        "thr-native",
+        Some("t-off"),
+    );
+    on_runtime_turn_completed(&fixture.service, &tab_id, &session, "thr-native", "t-off");
+    prepare_native_turn_completed(&fixture.service, &tab_id, &session, "thr-native", "t-off");
+    on_native_runtime_suggestion(
+        &fixture.service,
+        &tab_id,
+        &session,
+        "thr-native",
+        "t-off",
+        "Run focused tests",
+        true,
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+
+    // Opted-in: non-live restore, filtered meta text, and stale turn_id drop; valid post-result hint commits once.
+    fixture
+        .service
+        .ext::<crate::config::ConfigState>()
+        .lock()
+        .agent
+        .native_prompt_suggestions = true;
+    crate::service::agent_runtime::engine::record_completed_turn(
+        &session,
+        "thr-native",
+        Some("t-1"),
+    );
+    prepare_native_turn_completed(&fixture.service, &tab_id, &session, "thr-native", "t-1");
+    on_native_runtime_suggestion(
+        &fixture.service,
+        &tab_id,
+        &session,
+        "thr-native",
+        "t-1",
+        "Run focused tests",
+        false,
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+    on_native_runtime_suggestion(
+        &fixture.service,
+        &tab_id,
+        &session,
+        "thr-native",
+        "t-1",
+        "looks good to me",
+        true,
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+    on_native_runtime_suggestion(
+        &fixture.service,
+        &tab_id,
+        &session,
+        "thr-native",
+        "t-stale",
+        "Run focused tests",
+        true,
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+    on_native_runtime_suggestion(
+        &fixture.service,
+        &tab_id,
+        &session,
+        "thr-native",
+        "t-1",
+        "Run focused tests",
+        true,
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::active(&tab_id, "thr-native:t-1".into(), "Run focused tests".into())
+    );
+    // Duplicate frame for the same turn cannot overwrite or re-emit.
+    on_native_runtime_suggestion(
+        &fixture.service,
+        &tab_id,
+        &session,
+        "thr-native",
+        "t-1",
+        "Check git status",
+        true,
+    );
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::active(&tab_id, "thr-native:t-1".into(), "Run focused tests".into())
+    );
+}

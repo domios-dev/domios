@@ -1100,6 +1100,87 @@ try {
     assert.equal(unconfirmedApi.allowedForInference, false);
   }
 
+  // 18. Native promptSuggestions lifecycle: default off, immediate turn/completed, at-most-one, foreign/duplicate/stale/EOF invalidation.
+  {
+    const defer = () => { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; };
+    const seenOpts: any[] = [], evs: any[] = [];
+    let onCompleted: (() => void) | null = null;
+    const sid = "33333333-4444-4555-8666-777777777777";
+    const scripts: Array<{ items: any[]; gate?: ReturnType<typeof defer>; onClose: ReturnType<typeof defer> }> = [];
+    const suggMgr = new ClaudeSdkSessionManager({
+      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+      nodeVersion: "v22.14.0",
+      emit: (msg: any) => { evs.push(msg); if (msg.method === "turn/completed") onCompleted?.(); },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt, options }: any) => {
+            seenOpts.push(options);
+            if (options.persistSession === false) return makeProbeQuery({ accountInfo: { email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" } });
+            const sc = scripts.shift()!;
+            let closed = false;
+            const gen: any = (async function* () {
+              const first = (await prompt[Symbol.asyncIterator]().next()).value;
+              yield { type: "system", subtype: "init", session_id: sid };
+              yield { type: "user", isReplay: true, uuid: first.uuid, session_id: sid, parent_tool_use_id: null, message: first.message };
+              yield { id: "a-s", text: "Done", session_id: sid };
+              yield { type: "result", subtype: "success", is_error: false, session_id: sid };
+              if (sc.gate) await sc.gate.promise;
+              for (const item of sc.items) { if (closed) break; yield item; }
+            })();
+            Object.assign(gen, { close: async () => { closed = true; sc.onClose.resolve(); }, interrupt: async () => {}, setModel: async () => {} });
+            return gen;
+          },
+        },
+      }),
+    });
+    await suggMgr.handle("initialize", { cwd: tmpDir });
+    await suggMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
+    assert.equal(seenOpts[0].promptSuggestions, undefined);
+    for (const extra of [{}, { promptSuggestions: false }]) {
+      const done = defer(); onCompleted = done.resolve;
+      scripts.push({ items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "No" }], onClose: defer() });
+      evs.length = 0;
+      await suggMgr.handle("turn/start", { prompt: "off", sendId: `s-off-${seenOpts.length}`, ...extra });
+      await done.promise;
+      assert.equal(seenOpts.at(-1).promptSuggestions, undefined);
+      assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
+    }
+    const gateB = defer(), closedB = defer(), doneB = defer();
+    onCompleted = doneB.resolve;
+    scripts.push({
+      gate: gateB, onClose: closedB,
+      items: [
+        { type: "prompt_suggestion", session_id: "99999999-9999-4999-8999-999999999999", suggestion: "Foreign" },
+        { type: "prompt_suggestion", session_id: sid, suggestion: "Run focused tests" },
+        { type: "prompt_suggestion", session_id: sid, suggestion: "Duplicate ignored" },
+      ],
+    });
+    evs.length = 0;
+    const turnB = await suggMgr.handle("turn/start", { prompt: "on", sendId: "s-on-1", promptSuggestions: true });
+    await doneB.promise;
+    assert.equal(seenOpts.at(-1).promptSuggestions, true);
+    assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
+    gateB.resolve();
+    await closedB.promise;
+    const hintsB = evs.filter((e) => e.method === "prompt/suggestion");
+    assert.equal(hintsB.length, 1);
+    assert.deepEqual(hintsB[0].params, { threadId: sid, turnId: turnB.turnId, suggestion: "Run focused tests" });
+    const gateC1 = defer(), closedC1 = defer(), doneC1 = defer(), closedC2 = defer();
+    onCompleted = doneC1.resolve;
+    scripts.push({ gate: gateC1, onClose: closedC1, items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "Stale" }] });
+    scripts.push({ onClose: closedC2, items: [] });
+    evs.length = 0;
+    await suggMgr.handle("turn/start", { prompt: "first", sendId: "s-c1", promptSuggestions: true });
+    await doneC1.promise;
+    onCompleted = null;
+    await suggMgr.handle("turn/start", { prompt: "second", sendId: "s-c2", promptSuggestions: true });
+    gateC1.resolve();
+    await Promise.all([closedC1.promise, closedC2.promise]);
+    assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
+    await suggMgr.close();
+  }
+
   console.log("sdk-host.test.ts: all assertions passed");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -602,6 +602,209 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
   }
 }
 
+export const DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS = 15_000;
+const SUGGESTION_TEARDOWN_TIMEOUT_MS = 2_000;
+const MAX_SUGGESTION_CHARS = 512;
+
+export function createSessionRecord(launchScope, {
+  sessionId,
+  cwd,
+  model = null,
+  effort = null,
+  permissionMode = "default",
+  allowDangerouslySkipPermissions = false,
+  allowedTools = [],
+  disallowedTools = [],
+  systemPrompt = "",
+  persisted = false,
+  identityPinned = false,
+  forkedFrom = null,
+  forkConsumed = false,
+}) {
+  return {
+    sessionId,
+    cwd,
+    model,
+    effort,
+    permissionMode,
+    allowDangerouslySkipPermissions,
+    allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
+    disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
+    systemPrompt,
+    persisted,
+    identityPinned,
+    forkedFrom,
+    forkConsumed,
+    knownChildren: new Map(),
+    childOrdinal: 0,
+    lastContextWindow: 0,
+    lastAutoCompactWindow: null,
+    scope: { ...launchScope },
+  };
+}
+
+export function resolveTurnOutcome(streamState, aborted) {
+  if (aborted) {
+    return { status: "interrupted", error: null };
+  }
+  if (streamState.resultOutcome === "failed") {
+    return { status: "failed", error: streamState.resultError || "Claude turn ended with an error" };
+  }
+  if (streamState.resultOutcome === "success") {
+    if (streamState.sawUserAccepted) {
+      return { status: "completed", error: null };
+    }
+    return { status: "failed", error: "Claude SDK finished without confirming user message delivery" };
+  }
+  return { status: "failed", error: "Claude SDK stream ended without a terminal result" };
+}
+
+export function emptyPromptStream(signal) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      if (signal?.aborted) return;
+      await new Promise((resolve) => {
+        if (!signal) {
+          resolve();
+          return;
+        }
+        signal.addEventListener("abort", resolve, { once: true });
+      });
+    },
+  };
+}
+
+export function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export function extractPromptSuggestionMessage(msg, threadId, secrets = []) {
+  if (!msg || typeof msg !== "object" || msg.type !== "prompt_suggestion") {
+    return null;
+  }
+  const msgSessionId = extractMsgSessionId(msg);
+  if (!threadId || msgSessionId !== threadId) {
+    return null;
+  }
+  if (typeof msg.suggestion !== "string") {
+    return null;
+  }
+  const trimmed = redactText(msg.suggestion, secrets).trim();
+  if (!trimmed) {
+    return null;
+  }
+  const uuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
+  return {
+    suggestion: trimmed.slice(0, MAX_SUGGESTION_CHARS),
+    uuid,
+  };
+}
+
+export async function teardownQueryHandle(iterator, queryHandle) {
+  const ops = [];
+  if (typeof iterator?.return === "function") {
+    ops.push(Promise.resolve().then(() => iterator.return()).catch(() => {}));
+  }
+  if (typeof queryHandle?.close === "function") {
+    ops.push(Promise.resolve().then(() => queryHandle.close()).catch(() => {}));
+  }
+  if (ops.length === 0) return;
+  await Promise.race([
+    Promise.allSettled(ops),
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, SUGGESTION_TEARDOWN_TIMEOUT_MS);
+      timer.unref?.();
+    }),
+  ]);
+}
+
+export function createSuggestionTailController({
+  emit,
+  getSecrets,
+  isCurrentSession,
+  isClosed,
+  hasActiveTurn,
+  timeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
+}) {
+  let active = null;
+  let seq = 0;
+
+  const cancel = () => {
+    seq += 1;
+    const prev = active;
+    active = null;
+    if (!prev) return Promise.resolve();
+    return prev.cleanup();
+  };
+
+  const start = ({ iterator, queryHandle, controller, releasePrompt, threadId, turnId, sessionRef }) => {
+    void cancel();
+    const mySeq = ++seq;
+    const cleanup = () => {
+      if (active?.seq === mySeq) {
+        active = null;
+      }
+      clearTimeout(tail.timer);
+      releasePrompt();
+      if (!controller.signal.aborted) {
+        controller.abort();
+      }
+      if (!tail.teardownPromise) {
+        tail.teardownPromise = teardownQueryHandle(iterator, queryHandle);
+      }
+      return tail.teardownPromise;
+    };
+    const tail = { seq: mySeq, timer: null, teardownPromise: null, cleanup };
+    tail.timer = setTimeout(() => {
+      if (active?.seq !== mySeq) return;
+      seq += 1;
+      void cleanup();
+    }, timeoutMs);
+    tail.timer.unref?.();
+    active = tail;
+
+    void (async () => {
+      try {
+        while (true) {
+          if (isClosed() || seq !== mySeq || active !== tail || !isCurrentSession(sessionRef) || hasActiveTurn()) {
+            break;
+          }
+          const step = await iterator.next();
+          if (step.done) break;
+          if (isClosed() || seq !== mySeq || active !== tail || !isCurrentSession(sessionRef) || hasActiveTurn()) {
+            break;
+          }
+          const extracted = extractPromptSuggestionMessage(step.value, threadId, getSecrets());
+          if (extracted) {
+            emit(makeRpcNotification("prompt/suggestion", {
+              threadId,
+              turnId,
+              suggestion: extracted.suggestion,
+              ...(extracted.uuid ? { uuid: extracted.uuid } : {}),
+            }));
+            break;
+          }
+        }
+      } catch {
+        // Bounded post-result tail ignores late iterator/close errors after turn completion.
+      } finally {
+        if (active === tail) {
+          seq += 1;
+        }
+        await cleanup();
+      }
+    })();
+  };
+
+  return { start, cancel, hasPending: () => active !== null };
+}
+
 export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   const { emit, session, secrets } = ctx;
   const msgSessionId = extractMsgSessionId(msg);
@@ -636,6 +839,9 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
         emit(makeRpcNotification("error", { threadId, turnId, message: `Claude rate limit reached.${resetText}` }));
       }
     }
+    return;
+  }
+  if (msg?.type === "prompt_suggestion") {
     return;
   }
   if (msg?.type === "result") {
