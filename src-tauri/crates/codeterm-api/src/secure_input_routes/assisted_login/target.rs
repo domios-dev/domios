@@ -14,8 +14,9 @@ use codeterm_service_core::service::secure_input::{
 use super::{
     build_owner_browser_start_login_request, provider_cli_login_methods,
     require_active_full_peer, trim_optional, validate_assisted_target_tab,
-    verify_expected_tab_scope, AssistedLoginCancelBody, AssistedLoginInitiateBody,
-    PeerStartProviderLoginBody, PeerStartProviderLoginReply, ALREADY_AUTHENTICATED_DETAIL,
+    verify_exact_owner_start_scope, verify_optional_helper_scope, AssistedLoginCancelBody,
+    AssistedLoginInitiateBody, PeerStartProviderLoginBody, PeerStartProviderLoginReply,
+    ALREADY_AUTHENTICATED_DETAIL,
 };
 use crate::{
     auth::{authenticated_request, AuthenticatedOrigin, CallerIdentity},
@@ -52,7 +53,7 @@ pub(in crate::secure_input_routes) async fn start_owner_authorized_provider_logi
 
     let (actual_account, actual_profile) =
         validate_assisted_target_tab(&state, None, &tab_id, &provider_id)?;
-    verify_expected_tab_scope(
+    let (authorized_account, authorized_profile) = verify_exact_owner_start_scope(
         &actual_account,
         actual_profile.as_deref(),
         expected_account.as_deref(),
@@ -67,19 +68,21 @@ pub(in crate::secure_input_routes) async fn start_owner_authorized_provider_logi
         &supported_methods,
     )?;
 
-    let result = codeterm_service_core::service::agent_runtime::login::operate(
+    let result = codeterm_service_core::service::agent_runtime::login::operate_for_exact_scope(
         &state.svc,
         &tab_id,
+        authorized_account,
+        authorized_profile,
         login_request,
     )
     .await
     .map_err(|reason| (StatusCode::CONFLICT, reason))?;
 
-    // Re-validate tab scope after completion so a drifted tab cannot bind across accounts/profiles.
+    // Re-validate tab scope against the owner-authorized scope on completion.
     let (post_account, post_profile) =
         codeterm_service_core::service::agent_runtime::login::tab_login_scope(&state.svc, &tab_id)
             .map_err(|reason| (StatusCode::CONFLICT, reason))?;
-    if post_account != actual_account || post_profile != actual_profile {
+    if post_account != authorized_account || post_profile.as_deref() != authorized_profile {
         return Err((
             StatusCode::CONFLICT,
             "Target tab account or profile binding changed during sign-in start".to_owned(),
@@ -101,7 +104,7 @@ pub(in crate::secure_input_routes) async fn start_owner_authorized_provider_logi
         &state.svc,
         &tab_id,
         Some(provider_id.as_str()),
-        Some(actual_account.as_str()),
+        Some(authorized_account),
         None,
         None,
         None,
@@ -226,7 +229,7 @@ pub(in crate::secure_input_routes) async fn initiate_assisted_login(
 
     let (actual_account, actual_profile) =
         validate_assisted_target_tab(&state, caller_tab.as_deref(), &tab_id, &provider_id)?;
-    verify_expected_tab_scope(
+    verify_optional_helper_scope(
         &actual_account,
         actual_profile.as_deref(),
         requested_account.as_deref(),

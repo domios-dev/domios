@@ -1,5 +1,5 @@
 use super::super::router;
-use super::{build_owner_browser_start_login_request, verify_expected_tab_scope};
+use super::{build_owner_browser_start_login_request, verify_exact_owner_start_scope};
 use crate::routes::AppState;
 use axum::{
     body::Body,
@@ -115,8 +115,11 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
         .expect("claude provider registered");
     let methods = claude.cli_login().expect("claude cli_login").methods;
 
-    // 1. Default account + owner selects "subscription" -> real browser LoginRequest with account=None.
-    verify_expected_tab_scope("default", None, Some("default"), None).unwrap();
+    // 1. Default account + default profile (None) + owner selects "subscription" -> allowed.
+    assert_eq!(
+        verify_exact_owner_start_scope("default", None, Some("default"), None).unwrap(),
+        ("default", None)
+    );
     let req_default = build_owner_browser_start_login_request("claude", "subscription", &methods)
         .expect("subscription must convert cleanly");
     assert_eq!(req_default.action.as_deref(), Some("start"));
@@ -126,8 +129,11 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
     assert_eq!(req_default.method_id.as_deref(), Some("subscription"));
     assert!(req_default.owner_confirmed);
 
-    // 2. Named account "work" + differing valid method "sso" -> no conflicting account/method error.
-    verify_expected_tab_scope("work", Some("corp"), Some("work"), Some("corp")).unwrap();
+    // 2. Named account "work" + matching named profile "corp" + valid method "sso" -> allowed.
+    assert_eq!(
+        verify_exact_owner_start_scope("work", Some("corp"), Some("work"), Some("corp")).unwrap(),
+        ("work", Some("corp"))
+    );
     let req_named = build_owner_browser_start_login_request("claude", "sso", &methods)
         .expect("sso must convert cleanly for named account");
     assert_eq!(req_named.account, None);
@@ -140,15 +146,40 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
         assert_eq!(err.0, StatusCode::BAD_REQUEST, "bad method '{bad}'");
     }
 
-    // 4. Mismatched account or profile fails closed with 409 CONFLICT.
+    // 4. Exact owner scope rejects missing expectedAccount (400), default->named profile drift
+    //    (None -> Some("corp")), named->default profile drift (Some("corp") -> None), and mismatched names.
     assert_eq!(
-        verify_expected_tab_scope("work", None, Some("default"), None)
+        verify_exact_owner_start_scope("default", None, None, None)
+            .unwrap_err()
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        verify_exact_owner_start_scope("default", None, Some(""), None)
+            .unwrap_err()
+            .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        verify_exact_owner_start_scope("default", Some("corp"), Some("default"), None)
             .unwrap_err()
             .0,
         StatusCode::CONFLICT
     );
     assert_eq!(
-        verify_expected_tab_scope("default", Some("alt"), Some("default"), Some("corp"))
+        verify_exact_owner_start_scope("default", None, Some("default"), Some("corp"))
+            .unwrap_err()
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        verify_exact_owner_start_scope("work", None, Some("default"), None)
+            .unwrap_err()
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        verify_exact_owner_start_scope("default", Some("alt"), Some("default"), Some("corp"))
             .unwrap_err()
             .0,
         StatusCode::CONFLICT
@@ -584,7 +615,23 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
-    // Unsupported method ("default") fails closed with 400 BAD_REQUEST without starting any login.
+    // Missing expectedAccount is rejected with 400 BAD_REQUEST before login.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/start",
+        &owner_peer_token,
+        Some(serde_json::json!({
+            "targetInstallationId": own_id,
+            "tabId": claude_tab,
+            "providerId": "claude",
+            "methodId": "subscription",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Named-to-default profile mismatch (expectedProfile="corp" while tab has None) -> 409 CONFLICT.
     let (status, _) = json_request(
         &app,
         "POST",
@@ -595,6 +642,50 @@ async fn no_pending_helper_flow_denies_agent_paid_method_guards_concurrent_click
             "tabId": claude_tab,
             "providerId": "claude",
             "expectedAccount": "work",
+            "expectedProfile": "corp",
+            "methodId": "subscription",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Default-to-named profile switch (tab switched to launchProfile="corp" while A sends expectedProfile=null) -> 409 CONFLICT.
+    state
+        .svc
+        .mux
+        .write()
+        .get_tab_mut(&claude_tab)
+        .unwrap()
+        .agent_runtime_config = Some(serde_json::json!({ "launchProfile": "corp" }));
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/start",
+        &owner_peer_token,
+        Some(serde_json::json!({
+            "targetInstallationId": own_id,
+            "tabId": claude_tab,
+            "providerId": "claude",
+            "expectedAccount": "work",
+            "expectedProfile": null,
+            "methodId": "subscription",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // Unsupported method ("default") with matching exact scope fails closed with 400 BAD_REQUEST without starting any login.
+    let (status, _) = json_request(
+        &app,
+        "POST",
+        "/api/secure-input/provider-login/start",
+        &owner_peer_token,
+        Some(serde_json::json!({
+            "targetInstallationId": own_id,
+            "tabId": claude_tab,
+            "providerId": "claude",
+            "expectedAccount": "work",
+            "expectedProfile": "corp",
             "methodId": "default",
         })),
     )

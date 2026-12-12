@@ -329,13 +329,15 @@ fn validate_assisted_target_tab(
     .map_err(|reason| (StatusCode::CONFLICT, reason))
 }
 
-fn verify_expected_tab_scope(
+/// Optional discovery filter for local helper initiation on B: if the helper passes an
+/// optional account/profile hint, it must match the tab's actual bound scope.
+fn verify_optional_helper_scope(
     actual_account: &str,
     actual_profile: Option<&str>,
-    expected_account: Option<&str>,
-    expected_profile: Option<&str>,
+    requested_account: Option<&str>,
+    requested_profile: Option<&str>,
 ) -> Result<(), (StatusCode, String)> {
-    if let Some(expected) = expected_account {
+    if let Some(expected) = requested_account {
         if expected != actual_account {
             return Err((
                 StatusCode::CONFLICT,
@@ -345,7 +347,7 @@ fn verify_expected_tab_scope(
             ));
         }
     }
-    if let Some(expected) = expected_profile {
+    if let Some(expected) = requested_profile {
         if actual_profile != Some(expected) {
             return Err((
                 StatusCode::CONFLICT,
@@ -354,6 +356,40 @@ fn verify_expected_tab_scope(
         }
     }
     Ok(())
+}
+
+/// Mandatory exact authorization check for owner-approved remote sign-in start on B.
+/// Requires an explicit non-empty `expected_account` and strict `Option<&str>` equality on
+/// `expected_profile` (including `None == None` for the default profile; never a wildcard).
+pub(super) fn verify_exact_owner_start_scope<'a>(
+    actual_account: &str,
+    actual_profile: Option<&str>,
+    expected_account: Option<&'a str>,
+    expected_profile: Option<&'a str>,
+) -> Result<(&'a str, Option<&'a str>), (StatusCode, String)> {
+    let Some(expected_account) = expected_account.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Owner-authorized provider sign-in start requires an explicit expectedAccount"
+                .to_owned(),
+        ));
+    };
+    let expected_profile = expected_profile.map(str::trim).filter(|s| !s.is_empty());
+    if actual_account != expected_account {
+        return Err((
+            StatusCode::CONFLICT,
+            format!(
+                "Target tab account binding '{actual_account}' does not match owner-authorized account '{expected_account}'"
+            ),
+        ));
+    }
+    if actual_profile != expected_profile {
+        return Err((
+            StatusCode::CONFLICT,
+            "Target tab profile binding does not match owner-authorized profile".to_owned(),
+        ));
+    }
+    Ok((expected_account, expected_profile))
 }
 
 /// Owner-side (machine A): accepts a status-only assisted-login request from Full-access peer B,
@@ -369,6 +405,7 @@ pub(super) async fn create_peer_assisted_login(
     let nonce = trim_optional(body.nonce);
     let method_id = trim_optional(body.method_id);
     let profile = trim_optional(body.profile);
+    let account = trim_optional(body.account);
     if body.awaiting_owner_start {
         if login_id.is_some() || nonce.is_some() || body.epoch.is_some() {
             return Err((
@@ -381,6 +418,13 @@ pub(super) async fn create_peer_assisted_login(
             return Err((
                 StatusCode::BAD_REQUEST,
                 "An unstarted assisted login request cannot pre-select a sign-in or billing method; the owner must choose on the trusted host"
+                    .to_owned(),
+            ));
+        }
+        if account.is_none() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "An unstarted assisted login request requires an explicit target account"
                     .to_owned(),
             ));
         }
@@ -403,7 +447,7 @@ pub(super) async fn create_peer_assisted_login(
     let consumer = SecureInputConsumer::ProviderLogin {
         tab_id: body.tab_id.trim().to_owned(),
         provider_id,
-        account: trim_optional(body.account),
+        account,
         login_id,
         session_id: trim_optional(body.session_id),
         nonce,
@@ -545,7 +589,7 @@ pub(super) async fn authorize_provider_login_start(
     let SecureInputConsumer::ProviderLogin {
         tab_id,
         provider_id: Some(provider_id),
-        account,
+        account: Some(expected_account),
         ..
     } = claimed.consumer.clone()
     else {
@@ -555,13 +599,14 @@ pub(super) async fn authorize_provider_login_start(
             .abort_claimed_provider_login_start_refused(
                 &id,
                 Some(&claimed.target_installation_id),
-                "Only scoped remote provider-login requests can be started",
+                "Only scoped remote provider-login requests with an explicit target account can be started",
                 secure_input::now_ms(),
             );
         secure_input::emit_requests_changed(&state.svc);
         return Err((
             StatusCode::BAD_REQUEST,
-            "Only scoped remote provider-login requests can be started".to_owned(),
+            "Only scoped remote provider-login requests with an explicit target account can be started"
+                .to_owned(),
         ));
     };
 
@@ -569,7 +614,7 @@ pub(super) async fn authorize_provider_login_start(
         "targetInstallationId": claimed.target_installation_id,
         "tabId": tab_id,
         "providerId": provider_id,
-        "expectedAccount": account,
+        "expectedAccount": expected_account,
         "expectedProfile": claimed.target_profile,
         "methodId": selected_method_id,
     });
@@ -696,9 +741,7 @@ pub(super) async fn authorize_provider_login_start(
     };
 
     if binding.provider_id != provider_id
-        || account
-            .as_deref()
-            .is_some_and(|expected| expected != binding.account)
+        || binding.account != expected_account
         || binding.method_id.as_deref() != Some(selected_method_id.as_str())
     {
         let _ = state

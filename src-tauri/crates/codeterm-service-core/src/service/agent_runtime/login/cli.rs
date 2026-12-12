@@ -24,6 +24,7 @@ type CodeSubmission = (
 mod authority;
 mod process;
 pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
+pub(super) use authority::probe_authenticated;
 use authority::{
     base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
     clear_billing_async, confirm_billing_async, extract_browser_action, probe_auth_observation,
@@ -258,37 +259,6 @@ pub(super) fn tab_scope(svc: &ServiceContext, tab: &str) -> Result<(String, Opti
     Ok((account, tab_profile(svc, tab)))
 }
 
-pub(super) async fn probe_authenticated(
-    svc: &ServiceContext,
-    tab: &str,
-    provider: Option<&str>,
-    expected_account: Option<&str>,
-    expected_profile: Option<&str>,
-) -> Result<bool, String> {
-    let (actual_account, actual_profile) = tab_scope(svc, tab)?;
-    if expected_account.is_some_and(|exp| exp != actual_account) {
-        return Err("Target tab account binding does not match requested account".into());
-    }
-    if expected_profile.is_some_and(|exp| actual_profile.as_deref() != Some(exp)) {
-        return Err("Target tab profile binding does not match requested profile".into());
-    }
-    let provider_arc = provider_for(svc, tab, provider)?;
-    let owner = svc.clone();
-    let target = tab.to_owned();
-    let requested = provider.map(str::to_owned);
-    let inv = codeterm_plugin::js_runtime::spawn_blocking(move || {
-        invocation(&owner, &target, requested.as_deref())
-    })
-    .await
-    .map_err(|err| err.to_string())??;
-    let obs =
-        codeterm_plugin::provider_account::scope(inv, probe_auth_observation(provider_arc)).await?;
-    if tab_scope(svc, tab)? != (actual_account, actual_profile) {
-        return Err("Sign-in tab binding changed during authentication probe".into());
-    }
-    Ok(obs.logged_in)
-}
-
 #[allow(clippy::too_many_arguments)]
 fn store_idle_job(
     svc: &ServiceContext,
@@ -516,11 +486,25 @@ fn require_challenge(
 pub(super) async fn operate(
     svc: &ServiceContext,
     tab: &str,
+    request: LoginRequest,
+) -> Result<Value, String> {
+    operate_scoped(svc, tab, request, None).await
+}
+
+pub(super) async fn operate_scoped(
+    svc: &ServiceContext,
+    tab: &str,
     mut request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     let provider = provider_for(svc, tab, request.provider_id.as_deref())?;
     let cap = provider.cli_login().ok_or("CLI sign-in unsupported")?;
     let (account, nonce, session_id) = tab_identity(svc, tab)?;
+    if let Some((exp_account, exp_profile)) = expected_scope {
+        if account != exp_account || tab_profile(svc, tab).as_deref() != exp_profile {
+            return Err("Target tab account or profile does not match owner-authorized scope".into());
+        }
+    }
     if request.action.as_deref() != Some("code") {
         if let Some(binding) = request.binding.as_ref() {
             let expected_epoch = JOBS.lock().get(tab).map(|job| job.epoch).unwrap_or(0);
@@ -901,6 +885,11 @@ pub(super) async fn operate(
         return Err("A sign-in process is still finishing for this account".into());
     }
     let profile = tab_profile(svc, tab);
+    if let Some((exp_account, exp_profile)) = expected_scope {
+        if tab_identity(svc, tab)?.0 != exp_account || profile.as_deref() != exp_profile {
+            return Err("Target tab account or profile does not match owner-authorized scope".into());
+        }
+    }
     let obs = probe_auth_observation(provider.clone()).await?;
     let signed_in = obs.logged_in;
     if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone())

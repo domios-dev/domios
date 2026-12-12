@@ -397,6 +397,7 @@ export function SecureInputRequestCard({
               <span>Destination: {browserAction.destinationHost}</span>
               <span>Target: {settled.targetMachineName}</span>
               {browserAction.accountLabel && <span>Account: {browserAction.accountLabel}</span>}
+              {settled.targetProfile && <span>Profile: {settled.targetProfile}</span>}
               {browserAction.billingMode && <span>Billing: {browserAction.billingMode}</span>}
               {browserAction.cliAuthState && <span>CLI: {browserAction.cliAuthState}</span>}
               {browserAction.sdkAuthState && <span>SDK: {browserAction.sdkAuthState}</span>}
@@ -431,6 +432,13 @@ export function SecureInputRequestCard({
         )}
         {awaitingOwnerStart && (
           <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" style={MUTED}>
+              <span>Target: {settled.targetMachineName}</span>
+              {settled.consumer.type === "provider_login" && settled.consumer.account && (
+                <span>Account: {settled.consumer.account}</span>
+              )}
+              {settled.targetProfile && <span>Profile: {settled.targetProfile}</span>}
+            </div>
             <p className="m-0 text-xs" style={{ color: "var(--ct-fg)" }}>
               Nothing has started on {settled.targetMachineName} yet. Choose a sign-in method to
               start on {settled.targetMachineName}, or refuse to leave its login state unchanged.

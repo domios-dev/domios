@@ -556,6 +556,7 @@ describe("SecureInputRequestCard", () => {
       isRemote: true,
       requesterPeerId: "inst-peer-b",
       requesterTabId: "helper-tab-b",
+      targetProfile: "corp",
       awaitingOwnerStart: true,
       ownerStartMethods: [
         { id: "subscription", label: "Subscription", paidBilling: false },
@@ -614,6 +615,8 @@ describe("SecureInputRequestCard", () => {
       expect(host.querySelector('input[type="password"]')).toBeNull();
       expect(host.textContent).not.toContain("Open sign-in page");
       expect(host.textContent).toContain("Nothing has started on peer-b yet");
+      expect(host.textContent).toContain("Account: default");
+      expect(host.textContent).toContain("Profile: corp");
       expect(host.textContent).toContain("Console (API billing)");
 
       const startBtn = Array.from(host.querySelectorAll("button")).find((b) =>

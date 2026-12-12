@@ -339,3 +339,34 @@ pub(super) fn base_cli_login_state(
             .collect::<Vec<_>>()
     })
 }
+
+pub(super) async fn probe_authenticated(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    provider: Option<&str>,
+    expected_account: Option<&str>,
+    expected_profile: Option<&str>,
+) -> Result<bool, String> {
+    let (actual_account, actual_profile) = super::tab_scope(svc, tab)?;
+    if expected_account.is_some_and(|exp| exp != actual_account) {
+        return Err("Target tab account binding does not match requested account".into());
+    }
+    if expected_profile.is_some_and(|exp| actual_profile.as_deref() != Some(exp)) {
+        return Err("Target tab profile binding does not match requested profile".into());
+    }
+    let provider_arc = super::provider_for(svc, tab, provider)?;
+    let owner = svc.clone();
+    let target = tab.to_owned();
+    let requested = provider.map(str::to_owned);
+    let inv = codeterm_plugin::js_runtime::spawn_blocking(move || {
+        super::invocation(&owner, &target, requested.as_deref())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    let obs =
+        codeterm_plugin::provider_account::scope(inv, probe_auth_observation(provider_arc)).await?;
+    if super::tab_scope(svc, tab)? != (actual_account, actual_profile) {
+        return Err("Sign-in tab binding changed during authentication probe".into());
+    }
+    Ok(obs.logged_in)
+}
