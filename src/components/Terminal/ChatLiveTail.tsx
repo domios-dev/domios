@@ -1,17 +1,13 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { ArrowUp } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatDuration } from "../../lib/timeLabels";
 import { usePrefersReducedMotion } from "../brand/usePrefersReducedMotion";
 import { ActivityDots } from "../shared/ActivityDots";
-import { chatLiveOperationFullLabel } from "./chatTranscriptActivity";
+import { chatLiveTailAriaLabel, chatLiveTailPresentation } from "./chatLiveTailLabel";
 
-/** What the call is for, in the agent's words when it gave them (ACP agents put a summary in the arguments). */
 export function liveTailSummary(message: NormalizedChatMessage): string | undefined {
-  const input = message.toolInput && typeof message.toolInput === "object" && !Array.isArray(message.toolInput)
-    ? message.toolInput as Record<string, unknown> : {};
-  const summary = typeof input.toolSummary === "string" ? input.toolSummary.trim() : "";
-  return summary && summary !== chatLiveOperationFullLabel(message) ? summary : undefined;
+  return chatLiveTailPresentation(message).summary;
 }
 
 function useNow(active: boolean): number {
@@ -32,13 +28,12 @@ export function ChatLiveTail({ message }: { message: NormalizedChatMessage }) {
   const reducedMotion = usePrefersReducedMotion();
   const started = message.toolStartedAtMs;
   const now = useNow(started !== undefined);
-  const label = chatLiveOperationFullLabel(message);
-  const summary = liveTailSummary(message);
+  const { label, summary } = useMemo(() => chatLiveTailPresentation(message), [message]);
   const reveal = () => document.querySelector(`[data-chat-window-row="${CSS.escape(message.id)}"]`)
     ?.scrollIntoView({ block: "center", behavior: reducedMotion ? "auto" : "smooth" });
   return (
     <div className="ct-command-inline ct-chat-live-tail" data-live="true" data-testid="chat-live-tail"
-      role="status" aria-label={`Still running ${label}`}>
+      role="status" aria-label={chatLiveTailAriaLabel(label)}>
       <div className="ct-command-inline__head flex min-w-0 items-center">
         <ActivityDots size="small" tone="accent" rhythm="work" active={!reducedMotion} />
         <span className="ct-chat-live-tail__label">{label}</span>

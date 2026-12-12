@@ -144,3 +144,71 @@ it("echoes a buried running call at the tail with its summary, elapsed time and 
   await act(async () => tail.querySelector<HTMLButtonElement>('button[aria-label="Show the running call"]')!.click());
   expect(card.scrollIntoView).toHaveBeenCalledOnce();
 });
+
+it("shows the running action instead of a wrapped WindowsApps shell path in the live tail", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(266_000);
+  host ??= document.body.appendChild(document.createElement("div"));
+  root ??= createRoot(host);
+  const pwsh = '"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe"';
+  const rawCommand = `${pwsh} -Command 'Set-Location C:/Developer/blender-agent-layer;$pad='"'C:/Users/User/.domios/pad'"'; $token="ghp_secret1234567890abcdef"; python scripts/render_valley.py --samples 64'`;
+  const wrapped: NormalizedChatMessage = {
+    id: "wrapped-cmd",
+    type: "tool_call",
+    content: "",
+    toolId: "wrapped-cmd",
+    toolKind: "command",
+    toolSummary: rawCommand,
+    toolDetail: rawCommand,
+    toolInput: { command: rawCommand },
+    toolStatus: "running",
+    toolStartedAtMs: 1_000,
+  };
+  await act(async () => root?.render(<><div data-chat-window-row="wrapped-cmd" /><ChatLiveTail message={wrapped} /></>));
+  const tail = host.querySelector<HTMLElement>('[data-testid="chat-live-tail"]')!;
+  expect(tail.getAttribute("role")).toBe("status");
+  expect(tail.getAttribute("aria-label")).toBe("Still running render_valley.py");
+  expect(tail.querySelector(".ct-chat-live-tail__label")?.textContent).toBe("Running render_valley.py");
+  expect(tail.querySelector(".ct-live-line")).toBeNull();
+  expect(tail.textContent).toContain("4m 25s");
+  expect(tail.textContent).not.toContain("WindowsApps");
+  expect(tail.textContent).not.toContain("pwsh.exe");
+  expect(tail.textContent).not.toContain("Set-Location");
+  expect(tail.textContent).not.toContain("$pad");
+  expect(tail.textContent).not.toContain("ghp_secret");
+  expect(wrapped.toolDetail).toBe(rawCommand);
+  const card = host.querySelector<HTMLElement>('[data-chat-window-row="wrapped-cmd"]')!;
+  card.scrollIntoView = vi.fn();
+  await act(async () => tail.querySelector<HTMLButtonElement>('button[aria-label="Show the running call"]')!.click());
+  expect(card.scrollIntoView).toHaveBeenCalledOnce();
+});
+
+it("prefers structured command actions and avoids duplicate summaries in the live tail", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(11_000);
+  host ??= document.body.appendChild(document.createElement("div"));
+  root ??= createRoot(host);
+  const rawCommand = '"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe" -Command \'rg -n camera_path src\'';
+  const search: NormalizedChatMessage = {
+    id: "search-cmd",
+    type: "tool_call",
+    content: "",
+    toolId: "search-cmd",
+    toolKind: "search",
+    toolTitle: "Search camera_path",
+    toolSummary: "camera_path",
+    toolDetail: rawCommand,
+    toolInput: {
+      command: rawCommand,
+      toolSummary: "Searching for camera_path in src",
+      commandActions: [{ type: "search", query: "camera_path", path: "src", command: "rg -n camera_path src" }],
+    },
+    toolStatus: "running",
+    toolStartedAtMs: 1_000,
+  };
+  await act(async () => root?.render(<><div data-chat-window-row="search-cmd" /><ChatLiveTail message={search} /></>));
+  const tail = host.querySelector<HTMLElement>('[data-testid="chat-live-tail"]')!;
+  expect(tail.getAttribute("aria-label")).toBe("Still searching for camera_path in src");
+  expect(tail.querySelector(".ct-chat-live-tail__label")?.textContent).toBe("Searching for camera_path in src");
+  expect(tail.querySelector(".ct-live-line")).toBeNull();
+  expect(tail.textContent).toContain("10s");
+  expect(tail.textContent).not.toContain("WindowsApps");
+});
