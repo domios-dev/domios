@@ -58,8 +58,6 @@ mod tests {
         !segment.is_empty()
             && segment.len() <= 128
             && !segment.starts_with('.')
-            && segment != "."
-            && segment != ".."
             && !segment.contains("..")
             && segment
                 .bytes()
@@ -102,7 +100,12 @@ mod tests {
                 entry.path().display()
             );
             let meta = std::fs::symlink_metadata(entry.path()).unwrap();
-            if !meta.file_type().is_symlink() && meta.is_dir() {
+            assert!(
+                !meta.file_type().is_symlink(),
+                "embedded plugin contains symlink entry: {}",
+                entry.path().display()
+            );
+            if meta.is_dir() {
                 assert_no_forbidden_sdk_platform_entries(&entry.path(), forbidden_prefix);
             }
         }

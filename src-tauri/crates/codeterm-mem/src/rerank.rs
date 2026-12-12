@@ -447,10 +447,9 @@ fn prepare_sdk_command(target: &SdkRerankTarget) -> Command {
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    if billing != Some("api") {
-        cmd.env_remove("ANTHROPIC_API_KEY")
-            .env_remove("ANTHROPIC_AUTH_TOKEN");
-    }
+    // Unconditionally strip inherited API credential overrides before injecting verified scope.
+    cmd.env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN");
     for (key, value) in &target.scoped_env {
         match value {
             Some(val) => {

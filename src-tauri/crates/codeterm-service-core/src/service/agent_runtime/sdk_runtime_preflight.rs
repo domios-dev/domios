@@ -381,25 +381,17 @@ pub(crate) fn validate_executable_header(
     Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SdkPackageIdentity<'a> {
-    scope: Option<&'a str>,
-    name: &'a str,
-}
-
 fn valid_package_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment.len() <= 128
         && !segment.starts_with('.')
-        && segment != "."
-        && segment != ".."
         && !segment.contains("..")
         && segment
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-fn parse_sdk_package_identity(package: &str) -> Result<SdkPackageIdentity<'_>, String> {
+fn parse_sdk_package_name(package: &str) -> Result<&str, String> {
     if package.is_empty() || package.len() > 128 || package.contains(['\\', '\0']) {
         return Err(format!("SDK package identifier '{package}' is invalid"));
     }
@@ -415,19 +407,12 @@ fn parse_sdk_package_identity(package: &str) -> Result<SdkPackageIdentity<'_>, S
         {
             return Err(format!("SDK package identifier '{package}' is invalid"));
         }
-        let scope = &package[..scope_name.len() + 1];
-        Ok(SdkPackageIdentity {
-            scope: Some(scope),
-            name: pkg_name,
-        })
+        Ok(pkg_name)
     } else {
         if package.contains('/') || !valid_package_segment(package) {
             return Err(format!("SDK package identifier '{package}' is invalid"));
         }
-        Ok(SdkPackageIdentity {
-            scope: None,
-            name: package,
-        })
+        Ok(package)
     }
 }
 
@@ -439,14 +424,14 @@ pub(crate) fn verify_packaged_sdk_vendor(
 ) -> Result<VerifiedSdkVendor, String> {
     let provider_name = adapter.display_name();
     let provider_id = adapter.id();
-    let identity = parse_sdk_package_identity(&sdk.sdk_package)?;
-    let vendor_manifest_file = format!("{}.manifest.json", identity.name);
+    let package_name = parse_sdk_package_name(&sdk.sdk_package)?;
+    let vendor_manifest_file = format!("{package_name}.manifest.json");
     if Path::new(&vendor_manifest_file).components().count() != 1 {
         return Err(format!(
             "Packaged {provider_name} SDK manifest name '{vendor_manifest_file}' is invalid"
         ));
     }
-    let forbidden_prefix = format!("{}-", identity.name);
+    let forbidden_prefix = format!("{package_name}-");
     let required_cli = sdk
         .required_cli_binary
         .as_deref()
@@ -503,21 +488,13 @@ pub(crate) fn verify_packaged_sdk_vendor(
     }
     reject_forbidden_platform_packages(
         &canonical_vendor,
+        &canonical_root,
         &forbidden_prefix,
         provider_name,
         required_cli,
     )?;
-    let node_modules_dir = canonical_root.join("node_modules");
-    if let Some(scope) = identity.scope {
-        reject_forbidden_platform_packages(
-            &node_modules_dir.join(scope),
-            &forbidden_prefix,
-            provider_name,
-            required_cli,
-        )?;
-    }
-    reject_forbidden_platform_packages(
-        &node_modules_dir,
+    inspect_optional_node_modules(
+        &canonical_root,
         &forbidden_prefix,
         provider_name,
         required_cli,
@@ -646,16 +623,76 @@ pub(crate) fn verify_packaged_sdk_vendor(
     })
 }
 
-fn reject_forbidden_platform_packages(
-    dir: &Path,
+fn inspect_optional_node_modules(
+    canonical_root: &Path,
     forbidden_prefix: &str,
     provider_name: &str,
     required_cli: Option<&str>,
 ) -> Result<(), String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(());
+    let node_modules_dir = canonical_root.join("node_modules");
+    let meta = match fs::symlink_metadata(&node_modules_dir) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "Packaged {provider_name} SDK optional directory {} could not be inspected: {error}",
+                node_modules_dir.display()
+            ));
+        }
     };
-    for entry in entries.flatten() {
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "Packaged {provider_name} SDK directory {} cannot be a symlink",
+            node_modules_dir.display()
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(format!(
+            "Packaged {provider_name} SDK path {} must be a regular directory",
+            node_modules_dir.display()
+        ));
+    }
+    let canonical_node_modules = fs::canonicalize(&node_modules_dir).map_err(|error| {
+        format!(
+            "Packaged {provider_name} SDK directory {} cannot be resolved: {error}",
+            node_modules_dir.display()
+        )
+    })?;
+    if !canonical_node_modules.starts_with(canonical_root) {
+        return Err(format!(
+            "Packaged {provider_name} SDK directory {} escapes plugin root",
+            node_modules_dir.display()
+        ));
+    }
+    reject_forbidden_platform_packages(
+        &canonical_node_modules,
+        canonical_root,
+        forbidden_prefix,
+        provider_name,
+        required_cli,
+    )
+}
+
+fn reject_forbidden_platform_packages(
+    dir: &Path,
+    canonical_root: &Path,
+    forbidden_prefix: &str,
+    provider_name: &str,
+    required_cli: Option<&str>,
+) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|error| {
+        format!(
+            "Packaged {provider_name} SDK directory {} could not be inspected: {error}",
+            dir.display()
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            format!(
+                "Packaged {provider_name} SDK directory {} entry could not be read: {error}",
+                dir.display()
+            )
+        })?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let path = entry.path();
@@ -669,15 +706,38 @@ fn reject_forbidden_platform_packages(
                 path.display()
             ));
         }
-        if let Ok(meta) = fs::symlink_metadata(&path) {
-            if !meta.file_type().is_symlink() && meta.is_dir() {
-                reject_forbidden_platform_packages(
-                    &path,
-                    forbidden_prefix,
-                    provider_name,
-                    required_cli,
-                )?;
+        let meta = fs::symlink_metadata(&path).map_err(|error| {
+            format!(
+                "Packaged {provider_name} SDK entry {} metadata could not be inspected: {error}",
+                path.display()
+            )
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "Packaged {provider_name} SDK entry {} cannot be a symlink",
+                path.display()
+            ));
+        }
+        if meta.is_dir() {
+            let canonical_child = fs::canonicalize(&path).map_err(|error| {
+                format!(
+                    "Packaged {provider_name} SDK directory {} cannot be resolved: {error}",
+                    path.display()
+                )
+            })?;
+            if !canonical_child.starts_with(canonical_root) {
+                return Err(format!(
+                    "Packaged {provider_name} SDK directory {} escapes plugin root",
+                    path.display()
+                ));
             }
+            reject_forbidden_platform_packages(
+                &canonical_child,
+                canonical_root,
+                forbidden_prefix,
+                provider_name,
+                required_cli,
+            )?;
         }
     }
     Ok(())

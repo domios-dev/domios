@@ -434,10 +434,35 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
     assert!(version_err.contains("mismatch"), "{version_err}");
     write_manifest("0.3.321", &expected_sha);
 
-    // Forbidden optional platform binary package directory fails closed (direct and nested).
-    for forbidden_dir in [
-        vendor_dir.join("runtime-sdk-win32-x64"),
-        vendor_dir.join("nested").join("runtime-sdk-linux-x64"),
+    // Forbidden optional platform binary package directory fails closed (direct, nested, and optional node_modules).
+    let node_modules_dir = bundle_dir.join("node_modules");
+    assert!(
+        !node_modules_dir.exists(),
+        "absent optional node_modules was accepted above"
+    );
+    let benign_nm = node_modules_dir.join("@fixture").join("benign-pkg");
+    std::fs::create_dir_all(&benign_nm).unwrap();
+    std::fs::write(benign_nm.join("index.js"), "export {};\n").unwrap();
+    super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap();
+
+    for (root_dir, forbidden_dir) in [
+        (&vendor_dir, vendor_dir.join("runtime-sdk-win32-x64")),
+        (
+            &vendor_dir,
+            vendor_dir.join("nested").join("runtime-sdk-linux-x64"),
+        ),
+        (
+            &node_modules_dir,
+            node_modules_dir
+                .join("@fixture")
+                .join("runtime-sdk-darwin-arm64"),
+        ),
     ] {
         std::fs::create_dir_all(&forbidden_dir).unwrap();
         let forbidden_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
@@ -454,10 +479,78 @@ fn sdk_runtime_vendor_verification_checks_digest_version_spaces_and_forbidden_pa
         std::fs::remove_dir_all(
             forbidden_dir
                 .ancestors()
-                .find(|p| p.parent() == Some(vendor_dir.as_path()))
+                .find(|p| p.parent() == Some(root_dir.as_path()))
                 .unwrap(),
         )
         .unwrap();
+    }
+    std::fs::remove_dir_all(&node_modules_dir).unwrap();
+
+    // Failed inspection of optional node_modules (non-directory file where directory expected) fails closed.
+    std::fs::write(&node_modules_dir, "not a directory").unwrap();
+    let bad_nm_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        &adapter,
+        &script_path,
+        &bundle_dir,
+        &sdk,
+    )
+    .unwrap_err();
+    assert!(
+        bad_nm_err.contains("must be a regular directory"),
+        "{bad_nm_err}"
+    );
+    std::fs::remove_file(&node_modules_dir).unwrap();
+
+    // Unsafe directory links and unreadable mandatory vendor subdirectories fail closed on Unix.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let outside = tempfile::tempdir().unwrap();
+        symlink(outside.path(), &node_modules_dir).unwrap();
+        let nm_link_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+            &adapter,
+            &script_path,
+            &bundle_dir,
+            &sdk,
+        )
+        .unwrap_err();
+        assert!(nm_link_err.contains("cannot be a symlink"), "{nm_link_err}");
+        std::fs::remove_file(&node_modules_dir).unwrap();
+
+        let vendor_link = vendor_dir.join("linked-dir");
+        symlink(outside.path(), &vendor_link).unwrap();
+        let vendor_link_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+            &adapter,
+            &script_path,
+            &bundle_dir,
+            &sdk,
+        )
+        .unwrap_err();
+        assert!(
+            vendor_link_err.contains("cannot be a symlink"),
+            "{vendor_link_err}"
+        );
+        std::fs::remove_file(&vendor_link).unwrap();
+
+        let unreadable = vendor_dir.join("unreadable");
+        std::fs::create_dir_all(&unreadable).unwrap();
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&unreadable).is_err() {
+            let unreadable_err = super::super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+                &adapter,
+                &script_path,
+                &bundle_dir,
+                &sdk,
+            )
+            .unwrap_err();
+            assert!(
+                unreadable_err.contains("could not be inspected"),
+                "{unreadable_err}"
+            );
+        }
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&unreadable).unwrap();
     }
 
     // Missing vendor directory fails with recovery hint.

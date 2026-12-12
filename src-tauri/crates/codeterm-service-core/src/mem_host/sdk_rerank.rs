@@ -65,15 +65,41 @@ fn get_scoped_env<'a>(map: &'a BTreeMap<String, Option<String>>, key: &str) -> O
         .filter(|val| !val.trim().is_empty())
 }
 
+fn declared_secret_keys<'a>(
+    runtime: &'a codeterm_plugin::agent_runtime::AgentRuntimeCapability,
+    account_cap: Option<&'a codeterm_plugin::provider_account::storage::AccountCapability>,
+) -> Vec<&'a str> {
+    let mut keys: Vec<&str> = Vec::new();
+    if let Some(cap) = account_cap {
+        keys.extend(cap.secret_environment.iter().map(String::as_str));
+    }
+    for profile in runtime
+        .launch_profiles
+        .iter()
+        .flat_map(|profiles| profiles.values())
+    {
+        keys.extend(
+            profile
+                .auth_env
+                .keys()
+                .chain(profile.secret_env.keys())
+                .map(String::as_str),
+        );
+    }
+    keys
+}
+
 pub(super) fn compose_scoped_env(
     runtime: &codeterm_plugin::agent_runtime::AgentRuntimeCapability,
     account_cap: Option<&codeterm_plugin::provider_account::storage::AccountCapability>,
     billing_method: &str,
     default_overlay: Option<&BTreeMap<String, Option<String>>>,
     invocation: Option<&codeterm_plugin::provider_account::InvocationContext>,
+    verified_secrets: Option<&BTreeMap<String, String>>,
 ) -> BTreeMap<String, Option<String>> {
-    // Build exact capability-driven store + credential overlay, clearing declared vars first.
+    // Clear every declared store, exclusion, home, and secret env var before applying verified scope.
     let mut scoped_env: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let secret_keys = declared_secret_keys(runtime, account_cap);
     for entry in &runtime.store_environment {
         set_scoped_env(&mut scoped_env, &entry.variable, None);
     }
@@ -85,11 +111,9 @@ pub(super) fn compose_scoped_env(
         for key in &cap.excluded_environment {
             set_scoped_env(&mut scoped_env, key, None);
         }
-        for key in &cap.secret_environment {
-            if billing_method != "api" || key.to_ascii_uppercase().contains("OAUTH") {
-                set_scoped_env(&mut scoped_env, key, None);
-            }
-        }
+    }
+    for key in &secret_keys {
+        set_scoped_env(&mut scoped_env, key, None);
     }
     if let Some(overlay) = default_overlay {
         for (key, value) in overlay.iter() {
@@ -97,7 +121,10 @@ pub(super) fn compose_scoped_env(
                 inv.environment_entries()
                     .any(|(inv_key, _)| env_key_matches(inv_key, key))
             });
-            if !owned_by_invocation {
+            let is_secret = secret_keys
+                .iter()
+                .any(|secret| env_key_matches(secret, key));
+            if !owned_by_invocation && !is_secret {
                 set_scoped_env(&mut scoped_env, key, value.clone());
             }
         }
@@ -107,10 +134,20 @@ pub(super) fn compose_scoped_env(
             set_scoped_env(&mut scoped_env, key, value.map(str::to_owned));
         }
     }
-    if let Some(cap) = account_cap {
-        for key in &cap.secret_environment {
-            if billing_method != "api" || key.to_ascii_uppercase().contains("OAUTH") {
-                set_scoped_env(&mut scoped_env, key, None);
+    // Re-strip all declared secrets before injecting only verified billing-compatible credentials.
+    for key in &secret_keys {
+        set_scoped_env(&mut scoped_env, key, None);
+    }
+    if billing_method == "api" {
+        if let Some(secrets) = verified_secrets {
+            for (key, value) in secrets {
+                let declared = secret_keys
+                    .iter()
+                    .any(|secret| env_key_matches(secret, key));
+                let is_oauth = key.to_ascii_uppercase().contains("OAUTH");
+                if declared && !is_oauth && !value.trim().is_empty() {
+                    set_scoped_env(&mut scoped_env, key, Some(value.clone()));
+                }
             }
         }
     }
@@ -197,6 +234,7 @@ pub(super) fn resolve_sdk_rerank(
         &billing_method,
         default_overlay.as_deref(),
         invocation.as_deref(),
+        None,
     );
     if account_id != IMPLICIT_ACCOUNT {
         let Some(cap) = account_cap.as_ref() else {

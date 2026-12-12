@@ -310,6 +310,10 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
             ),
             ("PROVIDER_OAUTH_TOKEN".into(), None),
             ("PROVIDER_RUNTIME_MARKER".into(), None),
+            (
+                "ANTHROPIC_API_KEY".into(),
+                Some("must-not-leak-in-subscription".into()),
+            ),
         ]),
         account_id: Some("work".into()),
         installation_id: Some("inst-1".into()),
@@ -355,6 +359,71 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
     assert_eq!(scoped_map.get("PROVIDER_RUNTIME_MARKER"), Some(&None));
     assert_eq!(scoped_map.get("ANTHROPIC_API_KEY"), Some(&None));
     assert_eq!(scoped_map.get("ANTHROPIC_AUTH_TOKEN"), Some(&None));
+
+    // 4. API billing without a verified scoped credential still strips ambient inherited API keys.
+    let api_unscoped = SdkRerankTarget {
+        billing_method: Some("api".into()),
+        scoped_env: BTreeMap::from([
+            (
+                "PROVIDER_CONFIG_DIR".into(),
+                Some("/isolated/api-account".into()),
+            ),
+            ("PROVIDER_OAUTH_TOKEN".into(), None),
+        ]),
+        ..scoped.clone()
+    };
+    let api_unscoped_map: HashMap<String, Option<String>> = prepare_sdk_command(&api_unscoped)
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|val| val.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        api_unscoped_map.get("DOMIOS_RUNTIME_BILLING_METHOD"),
+        Some(&Some("api".into()))
+    );
+    assert_eq!(
+        api_unscoped_map.get("PROVIDER_CONFIG_DIR"),
+        Some(&Some("/isolated/api-account".into()))
+    );
+    assert_eq!(api_unscoped_map.get("ANTHROPIC_API_KEY"), Some(&None));
+    assert_eq!(api_unscoped_map.get("ANTHROPIC_AUTH_TOKEN"), Some(&None));
+    assert_eq!(api_unscoped_map.get("PROVIDER_OAUTH_TOKEN"), Some(&None));
+
+    // 5. API billing with an explicit verified scoped credential injects only that verified value.
+    let api_verified = SdkRerankTarget {
+        billing_method: Some("api".into()),
+        scoped_env: BTreeMap::from([
+            (
+                "PROVIDER_CONFIG_DIR".into(),
+                Some("/isolated/api-account".into()),
+            ),
+            ("PROVIDER_OAUTH_TOKEN".into(), None),
+            (
+                "ANTHROPIC_API_KEY".into(),
+                Some("verified-scoped-api-key".into()),
+            ),
+        ]),
+        ..scoped
+    };
+    let api_verified_map: HashMap<String, Option<String>> = prepare_sdk_command(&api_verified)
+        .get_envs()
+        .map(|(k, v)| {
+            (
+                k.to_string_lossy().into_owned(),
+                v.map(|val| val.to_string_lossy().into_owned()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        api_verified_map.get("ANTHROPIC_API_KEY"),
+        Some(&Some("verified-scoped-api-key".into()))
+    );
+    assert_eq!(api_verified_map.get("ANTHROPIC_AUTH_TOKEN"), Some(&None));
+    assert_eq!(api_verified_map.get("PROVIDER_OAUTH_TOKEN"), Some(&None));
 }
 
 #[test]

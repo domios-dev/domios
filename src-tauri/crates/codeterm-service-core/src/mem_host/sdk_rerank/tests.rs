@@ -353,17 +353,32 @@ fn sdk_rerank_scoped_env_scrubs_declared_provider_secrets_and_exclusions_by_bill
         ),
         (
             "ANTHROPIC_API_KEY".to_owned(),
-            Some("leaked-key".to_owned()),
+            Some("leaked-overlay-key".to_owned()),
+        ),
+    ]);
+    let verified_api_secrets = BTreeMap::from([
+        (
+            "ANTHROPIC_API_KEY".to_owned(),
+            "verified-scoped-api-key".to_owned(),
+        ),
+        (
+            "FIXTURE_OAUTH_TOKEN".to_owned(),
+            "oauth-must-not-inject-in-api".to_owned(),
+        ),
+        (
+            "UNDECLARED_SECRET".to_owned(),
+            "undeclared-must-not-inject".to_owned(),
         ),
     ]);
 
-    // Subscription mode strips all declared secret/store/exclusion vars and keeps only verified store scope.
+    // 1. Subscription mode strips every declared secret/store/exclusion var even if secrets are supplied.
     let sub_env = compose_scoped_env(
         &runtime,
         account_cap.as_ref(),
         "subscription",
         Some(&overlay),
         None,
+        Some(&verified_api_secrets),
     );
     assert_eq!(
         sub_env.get("FIXTURE_CONFIG_DIR"),
@@ -384,22 +399,67 @@ fn sdk_rerank_scoped_env_scrubs_declared_provider_secrets_and_exclusions_by_bill
             "{stripped} must be stripped in subscription mode"
         );
     }
+    assert_eq!(sub_env.get("UNDECLARED_SECRET"), None);
 
-    // API mode still scrubs declared exclusions and OAuth tokens without clobbering implicit API keys.
-    let api_env = compose_scoped_env(&runtime, account_cap.as_ref(), "api", None, None);
+    // 2. API mode without verified scoped secrets still clears every declared inherited secret.
+    let api_unverified = compose_scoped_env(
+        &runtime,
+        account_cap.as_ref(),
+        "api",
+        Some(&overlay),
+        None,
+        None,
+    );
+    assert_eq!(
+        api_unverified.get("FIXTURE_CONFIG_DIR"),
+        Some(&Some("/verified/overlay-home".to_owned()))
+    );
     for stripped in [
-        "FIXTURE_CONFIG_DIR",
         "FIXTURE_RUNTIME_MARKER",
         "FIXTURE_SECURESTORAGE_DIR",
         "FIXTURE_EXCLUDED_DIR",
+        "ANTHROPIC_API_KEY",
+        "FIXTURE_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
         "FIXTURE_OAUTH_TOKEN",
     ] {
         assert_eq!(
-            api_env.get(stripped),
+            api_unverified.get(stripped),
             Some(&None),
-            "{stripped} must be stripped in api mode"
+            "{stripped} must be stripped in api mode without verified scoped credentials"
         );
     }
-    assert_eq!(api_env.get("ANTHROPIC_API_KEY"), None);
-    assert_eq!(api_env.get("FIXTURE_API_KEY"), None);
+
+    // 3. API mode with verified scoped credentials injects only declared non-OAuth verified secrets.
+    let api_verified = compose_scoped_env(
+        &runtime,
+        account_cap.as_ref(),
+        "api",
+        Some(&overlay),
+        None,
+        Some(&verified_api_secrets),
+    );
+    assert_eq!(
+        api_verified.get("FIXTURE_CONFIG_DIR"),
+        Some(&Some("/verified/overlay-home".to_owned()))
+    );
+    assert_eq!(
+        api_verified.get("ANTHROPIC_API_KEY"),
+        Some(&Some("verified-scoped-api-key".to_owned()))
+    );
+    for stripped in [
+        "FIXTURE_RUNTIME_MARKER",
+        "FIXTURE_SECURESTORAGE_DIR",
+        "FIXTURE_EXCLUDED_DIR",
+        "FIXTURE_API_KEY",
+        "ANTHROPIC_AUTH_TOKEN",
+        "FIXTURE_OAUTH_TOKEN",
+    ] {
+        assert_eq!(
+            api_verified.get(stripped),
+            Some(&None),
+            "{stripped} must remain stripped in verified api mode"
+        );
+    }
+    assert_eq!(api_verified.get("UNDECLARED_SECRET"), None);
 }
