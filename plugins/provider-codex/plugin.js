@@ -2795,9 +2795,10 @@ function backgroundResponse(op, reply) {
   const seen = /* @__PURE__ */ new Set();
   const processes = value.data.map((raw) => {
     const entry = object2(raw);
-    if (!identifier(entry.processId) || !identifier(entry.itemId) || !identifier(entry.cwd) || typeof entry.command !== "string" || entry.command.length > 65536 || entry.command.includes("\0") || entry.osPid !== null && (!Number.isInteger(entry.osPid) || Number(entry.osPid) < 1 || Number(entry.osPid) > 4294967295) || seen.has(entry.processId)) invalid("Invalid background process entry");
+    const osPid = entry.osPid === void 0 ? null : entry.osPid;
+    if (!identifier(entry.processId) || !identifier(entry.itemId) || !identifier(entry.cwd) || typeof entry.command !== "string" || entry.command.length > 65536 || entry.command.includes("\0") || osPid !== null && (!Number.isInteger(osPid) || Number(osPid) < 1 || Number(osPid) > 4294967295) || seen.has(entry.processId)) invalid("Invalid background process entry");
     seen.add(entry.processId);
-    return { processId: entry.processId, itemId: entry.itemId, command: entry.command, cwd: entry.cwd, osPid: entry.osPid };
+    return { processId: entry.processId, itemId: entry.itemId, command: entry.command, cwd: entry.cwd, osPid };
   });
   return { kind: "complete", result: { kind: "backgroundProcesses", threadId: op.threadId, processes, nextCursor: value.nextCursor } };
 }
@@ -3606,6 +3607,16 @@ function stamp(state, row3, params) {
   state.items[row3.id] = row3;
   return row3;
 }
+var MAX_STREAMED_TOOL_OUTPUT = 64 * 1024;
+var TERMINAL_ITEM_STATUSES = /* @__PURE__ */ new Set(["completed", "failed", "interrupted", "abandoned"]);
+function isClosedToolItem(previous) {
+  if (!previous || previous.type !== "tool_call") return false;
+  return previous.toolCompletedAtMs !== void 0 || previous.toolStatus === "completed" || previous.toolStatus === "failed" || previous.toolStatus === "abandoned";
+}
+function appendBoundedOutput(previous, delta) {
+  const combined = (previous ?? "") + delta;
+  return combined.length > MAX_STREAMED_TOOL_OUTPUT ? combined.slice(-MAX_STREAMED_TOOL_OUTPUT) : combined;
+}
 function mapItem(state, method, params) {
   const raw = object2(params.item);
   const id = text2(raw.id) ?? text2(params.itemId);
@@ -3613,13 +3624,16 @@ function mapItem(state, method, params) {
   const retired = isRetired(state, id);
   const previous = retired ? void 0 : state.items[id];
   if (method === "item/started" || method === "item/completed") {
+    if (method === "item/started" && previous?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(previous.toolStatus))) {
+      return void 0;
+    }
     if (method === "item/started") markOpen(state, id);
     else markClosed(state, id);
     const row4 = runtimeItem(raw, state.seq + 1, previous);
     return row4 ? stamp(state, stampToolLifecycle(row4, previous, method, params), params) : void 0;
   }
   const delta = text2(params.delta) ?? text2(params.message);
-  if (!delta || retired) return void 0;
+  if (!delta || retired || isClosedToolItem(previous)) return void 0;
   markOpen(state, id);
   const row3 = previous ? { ...previous } : { id, seq: state.seq + 1, type: "assistant", content: "" };
   switch (method) {
@@ -3639,7 +3653,7 @@ function mapItem(state, method, params) {
       row3.type = "tool_call";
       row3.toolKind = previous?.toolKind ?? (method === "item/commandExecution/outputDelta" ? "command" : "edit");
       row3.toolId = id;
-      row3.toolResult = (row3.toolResult ?? "") + delta;
+      row3.toolResult = appendBoundedOutput(row3.toolResult, delta);
       break;
     case "item/mcpToolCall/progress":
       row3.type = "tool_call";
@@ -3710,7 +3724,8 @@ function runtimeReduce(ctx, raw, frames) {
         state.childCompleted.push(`${threadId2}:${turnId2}`);
         if (state.childActive[threadId2] && state.childActive[threadId2] !== turnId2) continue;
         delete state.childActive[threadId2];
-        events.push({ kind: "turnState", threadId: threadId2, turnId: turnId2, parentThreadId: state.parents[threadId2], state: "idle", ...timing(params) });
+        const outcome2 = turnOutcome(params.turn);
+        events.push({ kind: "turnState", threadId: threadId2, turnId: turnId2, parentThreadId: state.parents[threadId2], state: "idle", ...outcome2 ? { detail: outcome2 } : {}, ...timing(params) });
       }
       continue;
     }
@@ -3829,6 +3844,14 @@ function runtimeReduce(ctx, raw, frames) {
       case "turn/plan/updated": {
         const row3 = runtimeItem({ id: `${turnId}:plan`, type: "planUpdate", plan: params.plan, explanation: params.explanation }, state.seq + 1);
         if (row3) events.push({ kind: "chatItem", threadId, item: stamp(state, row3, params) });
+        break;
+      }
+      case "thread/compacted": {
+        const itemId = text2(params.itemId) ?? `${turnId ?? "thread"}:compacted`;
+        if (!state.compacted.includes(itemId)) {
+          state.compacted.push(itemId);
+          events.push({ kind: "contextCompacted", threadId, itemId });
+        }
         break;
       }
       case "error": {
