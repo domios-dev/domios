@@ -413,4 +413,67 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(onboardingReadyForInference(bypass.state), true);
 }
 
+// 4. Structured auth authority detail carries typed fields only (no free text or URLs) and -32011 refuses before acceptance.
+{
+  const ev = accountAuthEvent({
+    account: {
+      targetInstallationId: "inst-1",
+      targetAccountId: "work",
+      accountLabel: "owner@example.test",
+      billingMode: "subscription",
+      cliAuth: "authenticated",
+      sdkAuth: "authorized",
+      entitlement: "blocked_unverified",
+      recoveryAction: "https://untrusted.invalid/should-not-pass",
+    },
+  });
+  assert.equal(ev.state, "signedIn");
+  assert.equal(ev.billingMode, "subscription");
+  const parsed = JSON.parse(ev.detail ?? "{}");
+  assert.equal(parsed.kind, "auth_authority");
+  assert.equal(parsed.version, 1);
+  assert.equal(parsed.entitlement, "blocked_unverified");
+  assert.equal(parsed.skipLogin, true);
+  assert.equal(parsed.allowedForInference, false);
+  assert.equal(parsed.recoveryAction, undefined);
+  assert.ok(!(ev.detail ?? "").includes("untrusted.invalid"));
+
+  const ctx = makeCtx({ threadId: "sess-blocked" });
+  const turnPlan = runtimePlan(ctx, {
+    kind: "submitTurn",
+    threadId: "sess-blocked",
+    sendId: "send-blocked",
+    input: { text: "hello", attachments: [] },
+    settings: { model: "haiku" },
+  });
+  const blocked = runtimeResponse(ctx, {
+    kind: "submitTurn",
+    threadId: "sess-blocked",
+    sendId: "send-blocked",
+    input: { text: "hello", attachments: [] },
+    settings: { model: "haiku" },
+  }, turnPlan.state, {
+    kind: "error",
+    error: { code: -32011, message: "raw upstream localized error text" },
+  });
+  assert.equal(blocked.kind, "refused");
+  assert.equal(blocked.beforeAcceptance, true);
+  assert.equal(blocked.reason.code, "authentication_required");
+  assert.ok(!blocked.reason.message.includes("raw upstream"));
+
+  const unrelated = runtimeResponse(ctx, {
+    kind: "submitTurn",
+    threadId: "sess-blocked",
+    sendId: "send-unrelated",
+    input: { text: "hello", attachments: [] },
+    settings: { model: "haiku" },
+  }, turnPlan.state, {
+    kind: "error",
+    error: { code: -32602, message: "Invalid turn parameter" },
+  });
+  assert.equal(unrelated.kind, "refused");
+  assert.equal(unrelated.beforeAcceptance, true);
+  assert.equal(unrelated.reason.code, "provider_refused");
+}
+
 console.log("runtime-bridge.test.ts: all assertions passed");

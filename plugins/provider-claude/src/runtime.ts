@@ -276,11 +276,18 @@ export function runtimeResponse(
   const state = asObject(rawState);
 
   if (reply.kind === "error") {
-    const code = reply.error.code === -32012
+    const errorData = asObject(reply.error.data);
+    const isEntitlementBlocked = reply.error.code === -32011;
+    const code: RuntimeFailure["code"] = reply.error.code === -32012
       ? "binding_mismatch"
-      : "provider_refused";
+      : isEntitlementBlocked && (op.kind === "submitTurn" || errorData.cliAuth === "signed_out")
+        ? "authentication_required"
+        : "provider_refused";
     const beforeAcceptance = op.kind === "submitTurn" && PREWRITE_RPC_ERROR_CODES.has(reply.error.code);
-    return refused(reply.error.message, code, beforeAcceptance);
+    const message = isEntitlementBlocked
+      ? "Account access is blocked pending verified billing or entitlement authority"
+      : reply.error.message;
+    return refused(message, code, beforeAcceptance);
   }
 
   const value = asObject(reply.value);

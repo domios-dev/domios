@@ -381,6 +381,22 @@ fn apply(
             ..
         } => {
             super::super::projections::billing(svc, session, billing_mode.unwrap_or_default(), at);
+            let authority = super::super::login::parse_runtime_auth_authority(
+                svc,
+                session,
+                &state,
+                billing_mode,
+                detail.as_deref(),
+            );
+            let authority_changed = {
+                let mut login = session.login.lock();
+                let changed = login.auth_authority != authority;
+                if authority.is_some() {
+                    login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
+                }
+                login.auth_authority = authority;
+                changed
+            };
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
             if matches!(state, RuntimeAuthState::SignedIn)
                 && matches!(previous, RuntimeAuthState::SignedOut)
@@ -397,14 +413,16 @@ fn apply(
                 }
                 engine::publish(svc, &context.tab_id, session);
                 mux_changed = true;
+            } else if authority_changed && !matches!(state, RuntimeAuthState::SignedOut) {
+                engine::publish(svc, &context.tab_id, session);
+                mux_changed = true;
             }
             if matches!(state, RuntimeAuthState::SignedOut) {
-                if let Some(detail) = detail {
-                    log::debug!(
-                        "[runtime-auth] tab={} sign-in pending: {detail}",
-                        context.tab_id
-                    );
-                }
+                log::debug!(
+                    "[runtime-auth] tab={} sign-in pending (authority_present={})",
+                    context.tab_id,
+                    session.login.lock().auth_authority.is_some()
+                );
                 session
                     .state
                     .lock()

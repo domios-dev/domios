@@ -3,13 +3,15 @@ import type { AgentEvent } from "@codeterm/plugin-sdk";
 export type AuthCheckState = "authenticated" | "signed_out" | "unknown";
 export type SdkAuthCheckState = "authorized" | "missing" | "unknown";
 export type EntitlementState = "verified" | "blocked_unverified" | "api_key_authorized" | "not_required" | "unknown";
-export type ClaudeBillingMode = "subscription" | "api" | "unknown";
+export type ClaudeBillingMode = "subscription" | "api" | "sso" | "unknown";
 
 export interface ClaudeAuthAuthorityView {
   targetInstallationId: string | null;
   targetAccountId: string | null;
   accountLabel: string | null;
   billingMode: ClaudeBillingMode;
+  confirmedBillingMethod: Exclude<ClaudeBillingMode, "unknown"> | null;
+  billingConfirmationRequired: boolean;
   cliAuth: AuthCheckState;
   sdkAuth: SdkAuthCheckState;
   entitlement: EntitlementState;
@@ -29,8 +31,13 @@ function asText(value: unknown): string | null {
 }
 
 function normalizeBillingMode(value: unknown): ClaudeBillingMode {
-  if (value === "subscription" || value === "api") return value;
+  if (value === "subscription" || value === "api" || value === "sso") return value;
   return "unknown";
+}
+
+function normalizeConfirmedBillingMethod(value: unknown): Exclude<ClaudeBillingMode, "unknown"> | null {
+  if (value === "subscription" || value === "api" || value === "sso") return value;
+  return null;
 }
 
 function normalizeCliAuth(value: unknown): AuthCheckState {
@@ -59,6 +66,7 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
   const root = asObject(value);
   const src = root.account && typeof root.account === "object" ? asObject(root.account) : root;
   const billingMode = normalizeBillingMode(src.billingMode);
+  const confirmedBillingMethod = normalizeConfirmedBillingMethod(src.confirmedBillingMethod);
   const cliAuth = normalizeCliAuth(src.cliAuth);
   const sdkAuth = normalizeSdkAuth(src.sdkAuth);
   let entitlement = normalizeEntitlement(src.entitlement);
@@ -69,9 +77,16 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
   }
 
   const skipLogin = cliAuth === "authenticated";
+  const billingConfirmationRequired =
+    src.billingConfirmationRequired === true
+    || (skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified");
   const allowedForInference =
-    (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized")
-    || (billingMode === "subscription" && sdkAuth === "authorized" && entitlement === "verified");
+    !billingConfirmationRequired
+    && (
+      (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized")
+      || (billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified")
+      || (billingMode === "subscription" && sdkAuth === "authorized" && entitlement === "verified")
+    );
 
   const recoveryAction = asText(src.recoveryAction) ?? (
     !allowedForInference
@@ -90,6 +105,8 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
     billingMode,
+    confirmedBillingMethod,
+    billingConfirmationRequired,
     cliAuth,
     sdkAuth,
     entitlement,
@@ -99,28 +116,48 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
   };
 }
 
+function structuredAuthAuthorityDetail(authority: ClaudeAuthAuthorityView): string {
+  return JSON.stringify({
+    kind: "auth_authority",
+    version: 1,
+    targetInstallationId: authority.targetInstallationId,
+    targetAccount: authority.targetAccountId,
+    accountLabel: authority.accountLabel,
+    billingMode: authority.billingMode,
+    confirmedBillingMethod: authority.confirmedBillingMethod,
+    billingConfirmationRequired: authority.billingConfirmationRequired,
+    cliAuth: authority.cliAuth,
+    sdkAuth: authority.sdkAuth,
+    entitlement: authority.entitlement,
+    skipLogin: authority.skipLogin,
+    allowedForInference: authority.allowedForInference,
+  });
+}
+
 export function accountAuthEvent(value: unknown): Extract<AgentEvent, { kind: "auth" }> {
   const authority = extractAuthAuthority(value);
+  const billingMode = authority.billingMode === "sso" ? "unknown" : authority.billingMode;
+  const detail = structuredAuthAuthorityDetail(authority);
   if (authority.cliAuth === "signed_out") {
     return {
       kind: "auth",
       state: "signedOut",
-      billingMode: authority.billingMode,
-      ...(authority.recoveryAction ? { detail: authority.recoveryAction } : {}),
+      billingMode,
+      detail,
     };
   }
   if (authority.cliAuth === "authenticated") {
     return {
       kind: "auth",
       state: "signedIn",
-      billingMode: authority.billingMode,
-      ...(authority.recoveryAction ? { detail: authority.recoveryAction } : {}),
+      billingMode,
+      detail,
     };
   }
   return {
     kind: "auth",
     state: "unknown",
-    billingMode: authority.billingMode,
-    ...(authority.recoveryAction ? { detail: authority.recoveryAction } : {}),
+    billingMode,
+    detail,
   };
 }

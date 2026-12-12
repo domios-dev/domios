@@ -3,7 +3,7 @@ import { useEffect,useRef,useState, type ReactNode } from "react";
 import { Check, Copy, KeyRound, Monitor, SquareTerminal } from "lucide-react";
 import { useRuntimeLogin, type RuntimeLoginReply } from "./useRuntimeLogin";
 import { nativeBridge } from "../../lib/nativeBridge";
-import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { spawnAiHelper, withAiHelperContext } from "../../lib/aiHelperSpawn";
 import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
 import { ProviderGlyph } from "../ProviderGlyph";
@@ -15,16 +15,7 @@ function runtimeSignedIn(state: AgentRuntimeState): boolean {
   return state.auth === "signedIn" || (state.auth !== "signedOut" && state.authentication?.state === "authenticated");
 }
 
-function runtimeAuthBlockedAfterSignIn(state: AgentRuntimeState): boolean {
-  const authority = state.authAuthority;
-  return Boolean(
-    authority
-    && authority.skipLogin
-    && (authority.billingConfirmationRequired
-      || authority.sdkAuth === "missing"
-      || authority.entitlement === "blocked_unverified"),
-  );
-}
+const VALID_PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 
 /**
  * Whether a tab must sign in before it can start: the agent said so (needs_auth), a sign-in is under way, the harness
@@ -50,6 +41,7 @@ const field = "min-w-0 flex-1 rounded-full border border-[var(--ct-border)] bg-[
  */
 interface RuntimeLoginActionsProps {
   providerId?: string; tabId: string; state: AgentRuntimeState; iconSvg?: string | null; onCheck?: () => void; variant?: "center" | "inline" | "dock";
+  isGeneralAgent?: boolean;
   title?: string;
   hint?: string;
   actions?: ReactNode;
@@ -70,10 +62,26 @@ export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
   return <RuntimeLoginContext key={contextKey} {...props} />;
 }
 
-function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, onLoginReply }: RuntimeLoginActionsProps) {
+function formatBillingModeLabel(mode?: NonNullable<AgentRuntimeState["authAuthority"]>["billingMode"]): string | null {
+  if (mode === "subscription") return "Subscription";
+  if (mode === "api") return "Console / API";
+  if (mode === "sso") return "SSO";
+  return null;
+}
+
+function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneralAgent, onCheck, onLoginReply }: RuntimeLoginActionsProps) {
   const authority = state.authAuthority!;
+  const summary = runtimeAuthBlockedSummary(state);
   const provider = state.loginProviderName ?? state.agentName ?? "Provider";
+  const remote = tabId.startsWith("mesh:");
   const { busy, error, operate } = useRuntimeLogin(tabId, providerId, state, onLoginReply);
+  const canOpenAccountSettings = !remote && Boolean(providerId && VALID_PROVIDER_ID.test(providerId));
+  const canOpenAgentSettings = !remote && Boolean(isGeneralAgent);
+  const canRecheck = Boolean(providerId || state.loginChoices?.length || onCheck);
+  const billingLabel = formatBillingModeLabel(authority.billingMode);
+  const nonDefaultProfile = authority.targetAccount && authority.targetAccount !== "default"
+    ? authority.targetAccount
+    : null;
   const confirmChoices = authority.billingConfirmationRequired
     ? (state.loginChoices?.length
         ? state.loginChoices
@@ -83,6 +91,16 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, onLoginRe
             { id: "sso", label: "SSO" },
           ])
     : [];
+  const openPanel = (panel: string) => {
+    window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel } }));
+  };
+  const recheck = () => {
+    if (providerId || state.loginChoices?.length) {
+      void operate({ action: "check" });
+    } else {
+      onCheck?.();
+    }
+  };
   return (
     <section
       role="status"
@@ -90,46 +108,90 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, onLoginRe
       className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3 text-[12px] text-[var(--ct-muted-fg)]"
     >
       <div className="font-semibold text-[var(--ct-fg)]">
-        {provider} CLI is already signed in — redundant sign-in skipped
+        {summary?.title ?? `${provider} is already signed in`}
       </div>
-      <div className="flex flex-wrap gap-x-3 gap-y-1">
-        {authority.targetInstallationId && <span>Target: {authority.targetInstallationId}</span>}
-        {authority.accountLabel && <span>Account: {authority.accountLabel}</span>}
-        {authority.billingMode && <span>Billing: {authority.billingMode}</span>}
-        {authority.confirmedBillingMethod && (
-          <span>Confirmed: {authority.confirmedBillingMethod}</span>
-        )}
-        <span>CLI: {authority.cliAuth}</span>
-        <span>SDK: {authority.sdkAuth}</span>
-        <span>Entitlement: {authority.entitlement}</span>
-      </div>
-      {authority.recoveryAction && (
-        <p className="m-0 text-[var(--ct-fg)]">{authority.recoveryAction}</p>
+      {summary?.detail && (
+        <p className="m-0 text-[var(--ct-fg)]">{summary.detail}</p>
       )}
-      {confirmChoices.length > 0 && (
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          {confirmChoices.map((choice) => (
-            <button
-              key={choice.id}
-              type="button"
-              className={primary}
-              disabled={busy}
-              onClick={() => {
-                void operate({
-                  action: "confirm_billing",
-                  account: choice.id,
-                  ownerConfirmed: true,
-                });
-              }}
-            >
-              Confirm {choice.label}
-            </button>
-          ))}
+      {(authority.accountLabel || nonDefaultProfile || billingLabel) && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {authority.accountLabel && <span>Account: {authority.accountLabel}</span>}
+          {nonDefaultProfile && <span>Profile: {nonDefaultProfile}</span>}
+          {billingLabel && <span>Billing: {billingLabel}</span>}
         </div>
       )}
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {confirmChoices.map((choice) => (
+          <button
+            key={choice.id}
+            type="button"
+            className={primary}
+            disabled={busy}
+            onClick={() => {
+              void operate({
+                action: "confirm_billing",
+                account: choice.id,
+                ownerConfirmed: true,
+              });
+            }}
+          >
+            Confirm {choice.label}
+          </button>
+        ))}
+        {canOpenAccountSettings && (
+          <button
+            type="button"
+            className={confirmChoices.length > 0 ? method : primary}
+            disabled={busy}
+            onClick={() => openPanel(`settings:accounts:${providerId}`)}
+          >
+            Account settings
+          </button>
+        )}
+        {canOpenAgentSettings && (
+          <button
+            type="button"
+            className={method}
+            disabled={busy}
+            onClick={() => openPanel("settings:agents")}
+          >
+            Agent settings
+          </button>
+        )}
+        {canRecheck && (
+          <button
+            type="button"
+            className={method}
+            disabled={busy}
+            onClick={recheck}
+          >
+            {busy ? "Checking…" : "Recheck access"}
+          </button>
+        )}
+      </div>
+      <details className="mt-0.5 text-[11px] text-[var(--ct-muted-fg)]">
+        <summary className="cursor-pointer select-none hover:text-[var(--ct-fg)]">
+          Technical details
+        </summary>
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px]">
+          {authority.targetInstallationId && <span>Target: {authority.targetInstallationId}</span>}
+          {authority.targetAccount && <span>Profile: {authority.targetAccount}</span>}
+          {authority.billingMode && <span>Billing: {authority.billingMode}</span>}
+          {authority.confirmedBillingMethod && (
+            <span>Confirmed: {authority.confirmedBillingMethod}</span>
+          )}
+          <span>CLI: {authority.cliAuth}</span>
+          <span>SDK: {authority.sdkAuth}</span>
+          <span>Entitlement: {authority.entitlement}</span>
+        </div>
+      </details>
       {error && (
         <div className="w-full text-left">
-          <InlineErrorNotice error={error} operation="confirming billing method" blocking />
+          <InlineErrorNotice
+            error={error}
+            operation={authority.billingConfirmationRequired ? "confirming billing method" : "checking account access"}
+            blocking
+          />
         </div>
       )}
     </section>

@@ -2,7 +2,7 @@ import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { useProviderPromptLifecycle } from "./useProviderPromptLifecycle";
 import { tabActivity } from "../../lib/tabActivity";
-
+import { isGeneralAgent } from "../../lib/roleKind";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useChatTabNameResolver } from "./useChatTabNameResolver";
 import { accountNoticeRows } from "./accountNoticeRows";
@@ -20,12 +20,12 @@ import { transientChatRows, TransientTabChatContext, useTransientChatSend } from
 import { useSessionIntent } from "./useComposerPresentation";
 import { ChatTranscriptNotices } from "./ChatTranscriptNotices";
 import { useRemoteChatNotice } from "./useRemoteChatNotice";
-import { runtimeSignInRequired } from "./RuntimeLoginActions";
+import { RuntimeLoginActions, runtimeSignInRequired } from "./RuntimeLoginActions";
 import { RecoveryDock, RecoveryScope } from "./recovery/RecoveryScope";
 import { ChatTabRecovery } from "./ChatTabRecovery";
 import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
-import { effectiveRestoreState, runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
 import { useAgentRuntimeState } from "./useAgentRuntimeState";
 import { liveRuntimePrompt, manualPendingPrompt, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
 
@@ -377,6 +377,8 @@ function TabSessionChatBody({
   const showRemoteState = Boolean(remoteChat.state && !tabLock.locked);
   const queueEditable = showChatComposer && !readOnly && !showRemoteState;
   const signInState = !showRemoteState && runtimeSignInRequired(runtime.state) ? runtime.state : null;
+  const authBlockedState = !showRemoteState && !signInState && runtimeAuthBlockedAfterSignIn(runtime.state) ? runtime.state : null;
+  const authBlockedSummary = runtimeAuthBlockedSummary(authBlockedState);
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -864,12 +866,12 @@ function TabSessionChatBody({
     retrySend: retryChatDelivery,
     forkFrom,
     revertTo,
-    onContinueTurn: readOnly ? undefined : continueTurn,
+    onContinueTurn: readOnly || authBlockedState ? undefined : continueTurn,
     onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
     onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, answerNotification, deleteSend, retryChatDelivery,
-    forkFrom, revertTo, continueTurn, readOnly, remoteChat.peerId, workspaceId, runCommand]);
+    forkFrom, revertTo, continueTurn, readOnly, authBlockedState, remoteChat.peerId, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {
     showLatest();
@@ -945,7 +947,7 @@ function TabSessionChatBody({
   const toolbarOnStop = canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined;
   const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
   const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;
-  const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder;
+  const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? null;
   const turnInProgress = agentActivity.active || agentActivity.kind === "waiting-on-user";
   const composerDock = useMemo(() => (
       <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress}
@@ -1146,6 +1148,8 @@ function TabSessionChatBody({
       </div>
       {signInState && !tabLock.locked && <AccountRuntimeLoginActions tab={tab} key={`${tabId}:${signInState.epoch}`} variant="dock" tabId={tabId} state={signInState}
         iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
+      {authBlockedState && !tabLock.locked && <RuntimeLoginActions key={`${tabId}:auth:${authBlockedState.epoch}`} variant="dock" tabId={tabId} state={authBlockedState}
+        isGeneralAgent={isGeneralAgent(tab)} iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
       {tab && !signInState && <AccountTransitionActions tab={tab} />}
       <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
         composerError={composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}

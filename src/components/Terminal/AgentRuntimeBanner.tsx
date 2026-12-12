@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { effectiveRestoreState, formatStoreMismatchDetails, runtimeStatusPresentation, type AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { effectiveRestoreState, formatStoreMismatchDetails, runtimeAuthBlockedAfterSignIn, runtimeStatusPresentation, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { describeRuntimeConnectionError, isMissingRuntimeConversation } from "../../lib/describeError";
 import { parseProviderNotInstalled } from "../../lib/providerNotInstalled";
 import { ProviderNotInstalledNotice } from "./ProviderNotInstalledNotice";
@@ -18,7 +18,11 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
   const [retrying, setRetrying] = useState(false);
   const restore = effectiveRestoreState(state);
   const presentation = runtimeStatusPresentation(state, startupOwned);
-  const actionable = presentation?.severity === "action_needed" && !runtimeSignInRequired(state) ? presentation : null;
+  const actionable = presentation?.severity === "action_needed"
+    && !runtimeSignInRequired(state)
+    && !runtimeAuthBlockedAfterSignIn(state)
+    ? presentation
+    : null;
   const previous = useRef(actionable);
   const view = retrying ? previous.current : actionable;
 

@@ -1056,6 +1056,50 @@ try {
     );
   }
 
+  // 17. Prewrite -32011 refusal re-emits account/updated authority before throwing and preserves billingConfirmationRequired.
+  {
+    const raceEvents: any[] = [];
+    const raceMgr = new ClaudeSdkSessionManager({
+      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner" },
+      nodeVersion: "v22.14.0",
+      emit: (msg: any) => raceEvents.push(msg),
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: () => makeProbeQuery({
+            accountInfo: { email: "sub@example.test", subscriptionType: "pro", tokenSource: "oauth" },
+          }),
+        },
+      }),
+    });
+    await raceMgr.handle("initialize", { cwd: tmpDir });
+    await raceMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
+    raceEvents.length = 0;
+    await assert.rejects(
+      () => raceMgr.handle("turn/start", { prompt: "blocked race" }),
+      (err: any) =>
+        err.rpcCode === RPC_ERROR.ENTITLEMENT_BLOCKED
+        && err.rpcData?.kind === "auth_authority"
+        && err.rpcData?.version === 1
+        && err.rpcData?.entitlement === "blocked_unverified"
+        && err.rpcData?.skipLogin === true
+        && err.rpcData?.billingConfirmationRequired === false,
+    );
+    assert.ok(
+      raceEvents.some((ev) => ev.method === "account/updated" && ev.params?.account?.entitlement === "blocked_unverified"),
+      "turn/start refusal must emit account/updated before failing -32011",
+    );
+
+    const unconfirmedApi = evaluateAuthAndEntitlement({
+      cliAuth: { status: "authenticated" },
+      sdkAuth: { status: "authorized" },
+      billingMode: "api",
+      selectedBillingMethod: null,
+    });
+    assert.equal(unconfirmedApi.billingConfirmationRequired, true);
+    assert.equal(unconfirmedApi.allowedForInference, false);
+  }
+
   console.log("sdk-host.test.ts: all assertions passed");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });

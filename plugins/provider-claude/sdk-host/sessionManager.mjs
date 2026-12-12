@@ -821,14 +821,26 @@ export class ClaudeSdkSessionManager {
     }
     const auth = this.authState || (await this.readAccount());
     if (!auth.allowedForInference) {
+      if (!this.closed) {
+        this.emit(makeRpcNotification("account/updated", { account: auth }));
+      }
       this.#fail(
         RPC_ERROR.ENTITLEMENT_BLOCKED,
         auth.recoveryAction || "Inference blocked until billing and entitlement authority are verified",
         {
+          kind: "auth_authority",
+          version: 1,
+          targetInstallationId: auth.targetInstallationId ?? null,
+          targetAccount: auth.targetAccountId ?? null,
+          accountLabel: auth.accountLabel ?? null,
           billingMode: auth.billingMode,
+          confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
+          billingConfirmationRequired: Boolean(auth.billingConfirmationRequired),
           cliAuth: auth.cliAuth,
           sdkAuth: auth.sdkAuth,
           entitlement: auth.entitlement,
+          skipLogin: Boolean(auth.skipLogin),
+          allowedForInference: false,
         },
       );
     }
@@ -1181,6 +1193,9 @@ export class ClaudeSdkSessionManager {
     }
     const auth = this.authState || (await this.readAccount());
     if (!auth.allowedForInference) {
+      if (!this.closed) {
+        this.emit(makeRpcNotification("account/updated", { account: auth }));
+      }
       this.#fail(RPC_ERROR.ENTITLEMENT_BLOCKED, auth.recoveryAction || "Compaction requires verified account authority");
     }
 

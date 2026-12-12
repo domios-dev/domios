@@ -452,7 +452,7 @@ pub(super) async fn run(
                     &pending,
                     reply_failure_detail(reason),
                     runtime_failure_metadata(reason),
-                    format!("Turn completion reply failed: {reason}"),
+                    super::capacity_retry::turn_reply_failure_message(reason),
                 )
                 .await;
             }
@@ -626,6 +626,17 @@ async fn await_reply(
     {
         if !pending.input_only {
             refusal::apply(svc, session, pending, &reply, reason, *before_acceptance).await?;
+        }
+        if let Some(blocked) = super::login::classify_prewrite_auth_refusal(
+            svc,
+            session,
+            &reply,
+            reason.code,
+            *before_acceptance,
+            pending.input_only,
+            pending.observed.load(Ordering::Acquire),
+        ) {
+            return Err(blocked);
         }
         return Err(RuntimeFailure::Refused(reason.message.clone()));
     }
@@ -862,7 +873,9 @@ fn non_empty_reason(value: &str) -> Option<String> {
 }
 
 fn runtime_failure_metadata(reason: &RuntimeFailure) -> (&'static str, Option<String>) {
+    let blocked = super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON;
     match reason {
+        RuntimeFailure::PrewriteRefused(c) if c == blocked => (blocked, None),
         RuntimeFailure::Refused(msg) => ("provider_refused", non_empty_reason(msg)),
         RuntimeFailure::ReplyRefused { status } => (
             "provider_refused",
@@ -963,6 +976,7 @@ async fn settle_failure(
             item: codeterm_types::agent::chat_types::ChatMsg {
                 id: format!("{thread_id}:turn-request-failure:{}", pending.send_id),
                 kind: "status".into(),
+                tool_flow_id: turn_id.clone(),
                 system_subtype: Some("turn_stop_reason".into()),
                 tool_input: Some(serde_json::Value::Object(stop_input)),
                 timestamp: host_prompt_timestamp(completed_at),
