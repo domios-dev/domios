@@ -479,7 +479,7 @@ function TabSessionChatBody({
     showLatest();
     rawFollowSentMessage();
   }, [tabId]);
-  const choiceHost = useTabChoiceHost(tabId, { messages: allMessages, addOptimistic, followSentMessage, observeChatSendStatus });
+  const { choiceHost, awaitingFirstRunChoice } = useTabChoiceHost(tabId, { messages: allMessages, addOptimistic, followSentMessage, observeChatSendStatus });
   const appEmbedHost = useTabAppEmbedHost({ tabId, teamId: tab?.team_id ?? null, workspaceId, isActive, userScrolling: gestureOwned, readOnly, scrollRef, addOptimistic, followSentMessage, observeChatSendStatus });
   const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: choiceHost, appEmbed: appEmbedHost }), [tabBlockHost, choiceHost, appEmbedHost]);
 
@@ -976,7 +976,7 @@ function TabSessionChatBody({
             {conciergeHint && <ConciergeChatHint friendship={conciergeHint.friendship_id} />}
             {showChatComposer && <ComposerToolbarProvider tab={tab} status={composerStatus} label={toolbarLabel} onStop={toolbarOnStop} queued={queuedSendCount}>
               <ChatComposer idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)} tabId={tabId} tabProvider={tabProvider}
-                isActive={isActive} pendingPrompt={pendingPrompt}
+                isActive={isActive} pendingPrompt={pendingPrompt} awaitingFirstRunChoice={awaitingFirstRunChoice}
                 promptDock={dockPrompt && !readOnly ? <ComposerApprovalDock prompt={dockPrompt} tabId={tabId} active={isActive} onRespond={handleRespondPrompt} /> : undefined}
                 attachments={attachments} addAttachments={addAttachments} removeAttachment={removeAttachment} clearAttachments={clearAttachments}
                 handlePasteEvent={pasteIntoComposer} inlineAttachmentSink={inlineSinkRef} pluginError={composerPluginError} sessionIntent={sessionIntent}
@@ -990,7 +990,7 @@ function TabSessionChatBody({
   ), [tabId, tab, tabLock, setupView, tabProvider, turnInProgress, isWatcherTab, watcherSpec, showChatComposer, composerStatus,
     remoteChatReconnecting, remoteChat.state, watcherModelBubble, sendFeedback.items, queueEditable, deliveryPlansSink, agentActivity,
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, queuedSendCount,
-    ptyComposerPlaceholder, signInState, isActive, pendingPrompt, dockPrompt, readOnly, handleRespondPrompt, attachments, addAttachments,
+    ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, handleRespondPrompt, attachments, addAttachments,
     removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,
     addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerUnavailableReason]);
 

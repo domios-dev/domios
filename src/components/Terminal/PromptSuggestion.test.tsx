@@ -28,6 +28,8 @@ import {
   usePromptSuggestion,
 } from "./usePromptSuggestion";
 import { defaultConfig } from "../../hooks/useConfig";
+import { fireResync } from "../../lib/resync";
+import type { PromptSuggestionClient } from "./usePromptSuggestion";
 import type { ProviderDescriptor } from "../../lib/types";
 
 const PROMPT_SUGGESTION_CSS_PATH = path.resolve(
@@ -109,6 +111,7 @@ function keydownEvent(
 }
 
 interface ComposerHarnessProps {
+  awaitingFirstRunChoice?: boolean;
   isActive?: boolean;
   attachments?: string[];
   pendingPrompt?: PendingPrompt | null;
@@ -257,6 +260,7 @@ async function mountComposer(
                 tabId={tabId}
                 tabProvider="claude"
                 isActive={props.isActive}
+                awaitingFirstRunChoice={props.awaitingFirstRunChoice}
                 pendingPrompt={props.pendingPrompt ?? null}
                 pluginError={props.pluginError ?? null}
                 attachments={props.attachments ?? []}
@@ -364,6 +368,7 @@ describe("promptSuggestionModel", () => {
       { hasAttachments: true },
       { hasCapsules: true },
       { hasReply: true },
+      { awaitingFirstRunChoice: true },
       { agentBusy: true },
       { hasPendingPrompt: true },
       { hasPluginError: true },
@@ -400,6 +405,38 @@ describe("promptSuggestionModel", () => {
 });
 
 describe("ChatComposer prompt suggestions", () => {
+  it.each([false, true])("keeps first-run waiting neutral for coarse pointer %s and permits typed work", async (coarse) => {
+    setCoarsePointerMatch(coarse);
+    const h = await mountComposer("tab-first-run");
+    const placeholder = h.el.placeholder;
+    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "intro", text: "opaque hint" });
+    const staleButton = h.host.querySelector<HTMLButtonElement>('[data-testid="prompt-suggestion-accept"]');
+    await h.updateProps({ awaitingFirstRunChoice: true });
+    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "intro-late", text: "opaque late hint" });
+    expect(h.el.placeholder).toBe(placeholder);
+    expect(h.el.getAttribute("aria-describedby")).toBeNull();
+    h.el.focus();
+    await act(async () => {
+      h.el.dispatchEvent(keydownEvent("Tab"));
+      staleButton?.click();
+    });
+    expect(h.el.value).toBe("");
+    expect(h.sends).toEqual([]);
+    await typeInto(h.el, "opaque direct work");
+    await act(async () => { h.el.dispatchEvent(keydownEvent("Enter")); });
+    await flush();
+    expect(h.sends).toEqual(["opaque direct work"]);
+    await h.updateProps({ awaitingFirstRunChoice: false });
+    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "intro-late", text: "opaque late hint" });
+    await act(async () => { h.el.dispatchEvent(keydownEvent("Tab")); });
+    expect(h.el.value).toBe("");
+    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "fresh", text: "opaque fresh hint" });
+    h.el.focus();
+    await act(async () => { h.el.dispatchEvent(keydownEvent("Tab")); });
+    expect(h.el.value).toBe("opaque fresh hint");
+    expect(h.sends).toEqual(["opaque direct work"]);
+  });
+
   it("1. renders only when every condition holds and hides on every blocker", async () => {
     setCoarsePointerMatch(false);
     const h = await mountComposer("tab-blockers", {
@@ -777,11 +814,13 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
   async function mountHook(
     initial: HookProps,
     serverState: { current: PromptSuggestionPayload | null },
+    fetchOverride?: PromptSuggestionClient["fetch"],
   ) {
     const dismissCalls: Array<{ tabId: string; turnKey?: string }> = [];
     const subscribers = new Set<(payload: PromptSuggestionPayload) => void>();
     __setPromptSuggestionClientForTest({
       async fetch() {
+        if (fetchOverride) return fetchOverride(initial.tabId);
         return serverState.current;
       },
       async dismiss(id, turnKey) {
@@ -837,6 +876,74 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
       },
     };
   }
+
+  it.each([false, true])("rejects loaded, waiting and delayed scopes and reopens for fresh advice (native %s)", async (native) => {
+    const pending: Array<(payload: PromptSuggestionPayload | null) => void> = [];
+    const h = await mountHook({
+      tabId: "tab-intro-race", blockers: unblocked(), enabled: true,
+      sessionKey: "session-1", invalidateOnInactive: native,
+    }, { current: null }, () => new Promise((resolve) => { pending.push(resolve); }));
+    const payload = (turn_key: string): PromptSuggestionPayload => ({ tab_id: "tab-intro-race", turn_key, text: "opaque advice" });
+    try {
+      const beforeWaiting = pending.shift();
+      if (!beforeWaiting) throw new Error("initial fetch did not start");
+      await h.emit(payload("loaded"));
+      const staleAccept = h.current.accept;
+      await h.update({ blockers: { ...unblocked(), awaitingFirstRunChoice: true } });
+      expect(staleAccept()).toBeNull();
+      expect(h.current.offered).toBeNull();
+      await act(async () => { fireResync(); });
+      await flush();
+      const duringWaiting = pending[pending.length - 1];
+      if (!duringWaiting) throw new Error("resync fetch did not start");
+      await h.emit(payload("waiting-event"));
+      await h.update({ blockers: unblocked() });
+      await act(async () => {
+        beforeWaiting(payload("before-waiting-fetch"));
+        duringWaiting(payload("waiting-fetch"));
+      });
+      await flush();
+      expect(h.current.offered).toBeNull();
+      for (const key of ["loaded", "waiting-event", "before-waiting-fetch", "waiting-fetch"]) {
+        await h.emit(payload(key));
+        expect(h.current.accept()).toBeNull();
+      }
+      await h.emit(payload("fresh-after-reply"));
+      expect(h.current.offered?.turnKey).toBe("fresh-after-reply");
+      await act(async () => { expect(staleAccept()).toBe("opaque advice"); });
+      await h.update({ blockers: { ...unblocked(), awaitingFirstRunChoice: true }, sessionKey: "session-2" });
+      await h.emit(payload("restored-waiting"));
+      expect(h.current.accept()).toBeNull();
+      await h.update({ tabId: "other-tab", sessionKey: "other-session", blockers: unblocked() });
+      await h.emit(payload("late-other-tab"));
+      expect(h.current.accept()).toBeNull();
+    } finally {
+      await h.unmount();
+    }
+  });
+
+  it("keeps a remounted unanswered introduction blocked and releases only fresh advice", async () => {
+    const initial: HookProps = {
+      tabId: "restored-intro", enabled: true, sessionKey: "restored-session", invalidateOnInactive: false,
+      blockers: { ...unblocked(), awaitingFirstRunChoice: true },
+    };
+    const server = { current: { tab_id: initial.tabId, turn_key: "restored-stale", text: "opaque advice" } as PromptSuggestionPayload | null };
+    const first = await mountHook(initial, server);
+    expect(first.current.accept()).toBeNull();
+    await first.unmount();
+    const restored = await mountHook(initial, server);
+    try {
+      expect(restored.current.accept()).toBeNull();
+      await restored.emit({ tab_id: initial.tabId, turn_key: "restored-late", text: "opaque late advice" });
+      await restored.update({ blockers: unblocked() });
+      await restored.emit({ tab_id: initial.tabId, turn_key: "restored-late", text: "opaque late advice" });
+      expect(restored.current.accept()).toBeNull();
+      await restored.emit({ tab_id: initial.tabId, turn_key: "restored-fresh", text: "opaque fresh advice" });
+      expect(restored.current.offered?.turnKey).toBe("restored-fresh");
+    } finally {
+      await restored.unmount();
+    }
+  });
 
   it("invalidates visible and pending native hints across switch-away-back and inactive mounts until a new eligible turn", async () => {
     const server = { current: { tab_id: "tab-vis", turn_key: "t-vis-1", text: "Check logs" } as PromptSuggestionPayload | null };

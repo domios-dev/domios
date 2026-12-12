@@ -191,6 +191,7 @@ function ChatComposerImpl({
   showComposerError,
   promptDock,
   idlePlaceholder,
+  awaitingFirstRunChoice = false,
   replacement,
   inlineAttachmentSink,
   pluginError,
@@ -222,6 +223,7 @@ function ChatComposerImpl({
   promptDock?: ReactNode;
   /** What the empty input says instead of "Message", e.g. while the agent waits for a sign-in. */
   idlePlaceholder?: string;
+  awaitingFirstRunChoice?: boolean;
   replacement?: ReactNode;
   /** Where pasted and dropped files land as capsules at the caret. */
   inlineAttachmentSink?: MutableRefObject<InlineAttachmentSink | null>;
@@ -447,6 +449,7 @@ function ChatComposerImpl({
     hasAttachments: attachments.length > 0,
     hasCapsules: hasCapsuleTokens(input) || capsules.uploads.uploads.length > 0,
     hasReply: reply.reply !== null,
+    awaitingFirstRunChoice,
     agentBusy,
     hasPendingPrompt: Boolean(pendingPrompt || promptDock || secureInput.composerPlaceholder),
     hasPluginError: Boolean(pluginError || composerInvalid),
@@ -1184,6 +1187,7 @@ export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   && a.replacement === b.replacement
   && a.promptDock === b.promptDock
   && a.idlePlaceholder === b.idlePlaceholder
+  && a.awaitingFirstRunChoice === b.awaitingFirstRunChoice
   && a.inlineAttachmentSink === b.inlineAttachmentSink
   && a.pluginError === b.pluginError
   && a.sessionIntent === b.sessionIntent
