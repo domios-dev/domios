@@ -162,7 +162,7 @@ it("asks for a sign-in when the harness reports one is needed", () => {
   expect(runtimeSignInRequired({state:"loaded",epoch:1,authentication:{state:"unknown",methods:[]}})).toBe(false);
 });
 
-it("suppresses the degraded Try again banner while signed-in authAuthority owns recovery", async () => {
+it.each([false, true])("suppresses competing recovery while access is blocked (restore exhausted: %s)", async (exhausted) => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const retry = vi.fn();
@@ -172,6 +172,9 @@ it("suppresses the degraded Try again banner while signed-in authAuthority owns 
       epoch: 2,
       auth: "signedIn",
       reason: "opaque blocked reason",
+      restoreState: exhausted
+        ? { kind: "budget_exhausted", attempts: 3, limit: 3, reason: "opaque transient error" }
+        : undefined,
       authAuthority: {
         billingMode: "subscription",
         cliAuth: "authenticated",

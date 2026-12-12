@@ -17,10 +17,11 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
   const fresh = useStartNewSession(tabId ?? "");
   const [retrying, setRetrying] = useState(false);
   const restore = effectiveRestoreState(state);
+  const accessBlocked = runtimeAuthBlockedAfterSignIn(state);
   const presentation = runtimeStatusPresentation(state, startupOwned);
   const actionable = presentation?.severity === "action_needed"
     && !runtimeSignInRequired(state)
-    && !runtimeAuthBlockedAfterSignIn(state)
+    && !accessBlocked
     ? presentation
     : null;
   const previous = useRef(actionable);
@@ -55,6 +56,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
       );
     }
     if (restore.kind === "budget_exhausted") {
+      if (accessBlocked) return null;
       return (
         <RecoveryNotice
           cause="runtime"
