@@ -1,5 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import type { NormalizedChatMessage } from "@codeterm/chat-core";
+import { ToolCallBubble } from "../ToolCallBubble";
 import { CommandCard } from "./CommandCard";
 import { act, assertThemeTokens, event, render } from "./cardTestSetup";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
@@ -203,6 +205,172 @@ try {
 } finally {
   await act(async () => timedRoot.unmount());
   timedHost.remove();
+}
+
+const retainedMixedFailure = `${Array.from({ length: 125 }, (_, index) => `LINE-${String(index + 1).padStart(3, "0")} Сборка проверка 🌍 👩🏽‍💻 ${"diagnostic ".repeat(8).trim()}`).join("\n")}\nFATAL-SOL-MIXED: ошибка завершения 🚨`;
+const retainedHost = document.createElement("div");
+document.body.append(retainedHost);
+const retainedRoot = createRoot(retainedHost);
+try {
+  const baseMessage: NormalizedChatMessage = {
+    id: "retained-cmd-mixed",
+    type: "tool_call",
+    content: "",
+    toolId: "retained-cmd-mixed",
+    toolKind: "command",
+    toolSummary: "fixture-command --redacted",
+    toolDetail: "fixture-command --redacted",
+    toolInput: { command: "fixture-command --redacted" },
+    toolStatus: "running",
+    toolStartedAtMs: Date.now() - 4000,
+    toolBackgroundTaskId: "term-ret-mixed",
+    toolResult: "working one\nworking two",
+  };
+  const renderRetained = async (message: NormalizedChatMessage, open: boolean) => {
+    await act(async () =>
+      retainedRoot.render(<ToolCallBubble message={message} expanded={open} onToggle={() => {}} />),
+    );
+  };
+  await renderRetained(baseMessage, true);
+  const initialCard = retainedHost.querySelector('[data-testid="chat-tool-call"]');
+  if (!retainedHost.querySelector('[role="timer"]')?.textContent?.includes("Running · ")) {
+    throw new Error("retained running command must show its header elapsed timer");
+  }
+  if (retainedHost.querySelector('[data-testid="toolcard-spinner"]')) {
+    throw new Error("retained timed running command must not duplicate Running in StreamedCommandDetail");
+  }
+  if (!retainedHost.querySelector('[data-testid="toolcard-background"]')) {
+    throw new Error("retained running command must keep its live background chip");
+  }
+  if (!retainedHost.querySelector('[data-testid="toolcard-result"]')?.textContent?.includes("working two")) {
+    throw new Error("retained running command must show live output");
+  }
+
+  const failedMessage: NormalizedChatMessage = {
+    ...baseMessage,
+    toolStatus: "failed",
+    toolError: true,
+    toolExitCode: 23,
+    toolResult: retainedMixedFailure,
+  };
+  await renderRetained(failedMessage, true);
+  if (retainedHost.querySelector('[data-testid="chat-tool-call"]') !== initialCard) {
+    throw new Error("retained running -> failed transition must keep the same card mounted");
+  }
+  if (retainedHost.querySelector('[data-testid="toolcard-exit-code"]')?.textContent !== "failed · exit 23") {
+    throw new Error("retained failed command must group failure and exit code once");
+  }
+  if (retainedHost.querySelector('[role="timer"]') || retainedHost.querySelector('[data-testid="toolcard-spinner"]')) {
+    throw new Error("retained failed command must clear running indicators");
+  }
+  if (retainedHost.querySelector('[data-testid="toolcard-background"]')) {
+    throw new Error("retained failed command must drop stale background chip");
+  }
+  const retainedPre = retainedHost.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
+  const retainedToggle = retainedHost.querySelector<HTMLButtonElement>('[data-testid="tool-output-earlier-toggle"]');
+  if (!retainedPre || retainedPre.getAttribute("data-output-view") !== "tail") {
+    throw new Error("retained failed command must open on its error tail through StreamedCommandDetail");
+  }
+  if (!retainedPre.textContent?.startsWith("LINE-") || !retainedPre.textContent.includes("FATAL-SOL-MIXED: ошибка завершения 🚨") || retainedPre.textContent.includes("LINE-001")) {
+    throw new Error("retained failed command tail must start on a whole line and expose the final mixed Unicode error immediately");
+  }
+  if (hasLoneSurrogate(retainedPre.textContent)) throw new Error("retained failed command tail split a UTF-16 surrogate pair");
+  if (!retainedToggle || retainedToggle.getAttribute("aria-expanded") !== "false" || Boolean(retainedToggle.style.background)) {
+    throw new Error("retained failed command must expose a quiet Show earlier output link");
+  }
+  await act(async () => retainedToggle.click());
+  if (retainedHost.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre')?.textContent !== retainedMixedFailure) {
+    throw new Error("retained failed command earlier output toggle must restore full verbatim output");
+  }
+  await renderRetained(failedMessage, false);
+  await renderRetained(failedMessage, true);
+  const reopenedPre = retainedHost.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
+  if (!reopenedPre || reopenedPre.getAttribute("data-output-view") !== "tail" || !reopenedPre.textContent?.includes("FATAL-SOL-MIXED: ошибка завершения 🚨")) {
+    throw new Error("reopening retained failed command must expose the error tail again");
+  }
+} finally {
+  await act(async () => retainedRoot.unmount());
+  retainedHost.remove();
+}
+
+const retainedAsciiFailure = `HEAD-${"ASCII_DIAGNOSTIC_".repeat(700)}FATAL-SOL-ASCII`;
+const retainedAsciiHost = document.createElement("div");
+document.body.append(retainedAsciiHost);
+const retainedAsciiRoot = createRoot(retainedAsciiHost);
+try {
+  const asciiStart: NormalizedChatMessage = {
+    id: "retained-cmd-ascii",
+    type: "tool_call",
+    content: "",
+    toolId: "retained-cmd-ascii",
+    toolKind: "command",
+    toolSummary: "fixture-command --ascii",
+    toolDetail: "fixture-command --ascii",
+    toolInput: { command: "fixture-command --ascii" },
+    toolStatus: "running",
+    toolStartedAtMs: Date.now() - 2000,
+  };
+  await act(async () =>
+    retainedAsciiRoot.render(<ToolCallBubble message={asciiStart} expanded={false} onToggle={() => {}} />),
+  );
+  const asciiFailed: NormalizedChatMessage = {
+    ...asciiStart,
+    toolStatus: "failed",
+    toolError: true,
+    toolExitCode: 91,
+    toolResult: retainedAsciiFailure,
+  };
+  await act(async () =>
+    retainedAsciiRoot.render(<ToolCallBubble message={asciiFailed} expanded onToggle={() => {}} />),
+  );
+  const asciiPre = retainedAsciiHost.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre');
+  const asciiToggle = retainedAsciiHost.querySelector<HTMLButtonElement>('[data-testid="tool-output-earlier-toggle"]');
+  if (!asciiPre || asciiPre.getAttribute("data-output-view") !== "tail" || !asciiPre.textContent?.startsWith("…") || !asciiPre.textContent.includes("FATAL-SOL-ASCII") || asciiPre.textContent.includes("HEAD-")) {
+    throw new Error("retained long ASCII failure must retain the single-line marker and expose final FATAL token on initial expand");
+  }
+  if (!asciiToggle) throw new Error("retained long ASCII failure must expose Show earlier output toggle");
+  await act(async () => asciiToggle.click());
+  if (retainedAsciiHost.querySelector<HTMLElement>('[data-testid="toolcard-result"] pre')?.textContent !== retainedAsciiFailure) {
+    throw new Error("retained long ASCII failure toggle must reveal full 11920-char output");
+  }
+} finally {
+  await act(async () => retainedAsciiRoot.unmount());
+  retainedAsciiHost.remove();
+}
+
+const untimedRetainedHost = document.createElement("div");
+document.body.append(untimedRetainedHost);
+const untimedRetainedRoot = createRoot(untimedRetainedHost);
+try {
+  await act(async () =>
+    untimedRetainedRoot.render(
+      <ToolCallBubble
+        message={{
+          id: "retained-untimed-run",
+          type: "tool_call",
+          content: "",
+          toolId: "retained-untimed-run",
+          toolKind: "command",
+          toolSummary: "fixture-running --untimed",
+          toolDetail: "fixture-running --untimed",
+          toolInput: { command: "fixture-running --untimed" },
+          toolStatus: "running",
+          toolResult: "working one\nworking two",
+        }}
+        expanded
+        onToggle={() => {}}
+      />,
+    ),
+  );
+  if (untimedRetainedHost.querySelector('[data-testid="toolcard-spinner"]')) {
+    throw new Error("retained running card must omit inner Running text and dot");
+  }
+  if (!untimedRetainedHost.querySelector('[data-testid="toolcard-result"]')?.textContent?.includes("working two")) {
+    throw new Error("untimed retained running card must keep live output visible");
+  }
+} finally {
+  await act(async () => untimedRetainedRoot.unmount());
+  untimedRetainedHost.remove();
 }
 
 console.log("command card tests: passed");

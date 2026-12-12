@@ -51,7 +51,7 @@ export function ToolCallBubble(props: ToolCallBubbleProps) {
     const primaryContent = shape.kind === "codeterm" && isSend(shape.invocation)
       ? <CodetermSentContent event={event} invocation={shape.invocation} embedded {...navigation} /> : undefined;
     return <CommandCard event={event} expanded={props.expanded} onToggle={() => props.onToggle(!props.expanded)} primaryContent={primaryContent}>
-      {props.expanded ? <StreamedCommandDetail event={event} {...navigation} /> : undefined}
+      <StreamedCommandDetail event={event} {...navigation} />
     </CommandCard>;
   }
   return <ToolCallBubbleContent {...props} event={event} />;

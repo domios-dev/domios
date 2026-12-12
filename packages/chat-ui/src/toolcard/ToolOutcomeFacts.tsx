@@ -46,8 +46,8 @@ const NOTABLE = new Set(["progress", "exit", "interrupted"]);
 
 export function ToolOutcomeFacts({ event }: { event: ToolEvent }) {
   const status = effectiveToolStatus(event);
-  const all = outcomeFacts(event);
   const { brief } = useCompactCard();
+  const all = outcomeFacts(event, brief);
   const facts = brief
     ? all.filter(fact => NOTABLE.has(String(fact.key)) && !(fact.key === "exit" && event.exitCode === 0 && status !== "error")).slice(0, 1)
     : all;
@@ -63,7 +63,7 @@ export function ToolOutcomeFacts({ event }: { event: ToolEvent }) {
   );
 }
 
-function outcomeFacts(event: ToolEvent): ReactElement[] {
+function outcomeFacts(event: ToolEvent, brief: boolean): ReactElement[] {
   const facts: ReactElement[] = [];
   const status = effectiveToolStatus(event);
   const stopKind = intentionalStopKind(event);
@@ -92,7 +92,7 @@ function outcomeFacts(event: ToolEvent): ReactElement[] {
         aria-label={`Failed, exit code ${event.exitCode}`}
         title={`Failed, exit code ${event.exitCode}`}
       >
-        failed · exit {event.exitCode}
+        {brief ? `exit ${event.exitCode}` : `failed · exit ${event.exitCode}`}
       </span>,
     );
   } else if (event.exitCode !== undefined) {
