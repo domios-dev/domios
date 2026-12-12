@@ -287,7 +287,10 @@ export function TabTopBar({
 
   const runMenuAction = (action: TabMenuAction) => {
     if (action.type === "openMcpServers") {
-      if (canInspectMcp && !mcpLocked) setMcpOpen(true);
+      if (canInspectMcp && !mcpLocked) {
+        actionsTriggerRef.current?.focus({ preventScroll: true });
+        setMcpOpen(true);
+      }
       return;
     }
     if (action.type === "openLiveTranscript") {

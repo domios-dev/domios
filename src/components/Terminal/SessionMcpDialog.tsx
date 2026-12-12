@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, type RefObject } from "react";
 import { X } from "lucide-react";
-import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { Button } from "../shared/Button";
+import { FormDialog } from "../shared/FormDialog";
 import { SessionMcpDetails } from "./SessionMcpDetails";
 
 export interface SessionMcpDialogProps {
@@ -20,50 +20,51 @@ function SessionMcpDialogBody({
 }: Omit<SessionMcpDialogProps, "open">) {
   const titleId = useId();
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
 
-  useEffect(() => {
-    closeButtonRef.current?.focus({ preventScroll: true });
-  }, []);
+  useEffect(() => () => {
+    if (!restoreFocusRef.current) return;
+    const target = anchorRef.current;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+    queueMicrotask(() => {
+      if (target?.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        target.focus({ preventScroll: true });
+      }
+    });
+  }, [anchorRef]);
 
   const dismiss = useCallback(() => {
+    restoreFocusRef.current = true;
     onClose();
-    anchorRef.current?.focus({ preventScroll: true });
-  }, [anchorRef, onClose]);
+  }, [onClose]);
 
   return (
-    <AnchoredPopover
-      open
-      anchor={anchorRef}
-      placement="bottom-end"
-      gap={4}
-      shift
-      onClose={onClose}
+    <FormDialog
+      titleId={titleId}
+      onCancel={dismiss}
+      onSubmit={(event) => event.preventDefault()}
+      className="max-w-md"
+      initialFocusRef={closeButtonRef}
+      data-testid="session-mcp-dialog"
     >
-      <div
-        role="dialog"
-        aria-labelledby={titleId}
-        data-testid="session-mcp-dialog"
-        className="w-[min(22rem,calc(100vw-1rem))] max-h-[min(26rem,calc(100dvh-4rem))] overflow-y-auto rounded-lg border border-[var(--ct-border)] bg-[var(--ct-surface)] p-3 text-[var(--ct-fg)] shadow-xl"
-      >
-        <SessionMcpDetails
-          key={sessionKey}
-          tabId={tabId}
-          titleId={titleId}
-          headerActions={(
-            <Button
-              ref={closeButtonRef}
-              variant="icon"
-              size="compact"
-              data-testid="session-mcp-close"
-              aria-label="Close MCP servers"
-              onClick={dismiss}
-            >
-              <X size={14} aria-hidden="true" />
-            </Button>
-          )}
-        />
-      </div>
-    </AnchoredPopover>
+      <SessionMcpDetails
+        key={sessionKey}
+        tabId={tabId}
+        titleId={titleId}
+        headerActions={(
+          <Button
+            ref={closeButtonRef}
+            variant="icon"
+            size="compact"
+            data-testid="session-mcp-close"
+            aria-label="Close MCP servers"
+            onClick={dismiss}
+          >
+            <X size={14} aria-hidden="true" />
+          </Button>
+        )}
+      />
+    </FormDialog>
   );
 }
 

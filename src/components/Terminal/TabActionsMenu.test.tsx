@@ -323,7 +323,10 @@ function TabActionsMcpHarness({
         onOpen={() => setOpen(false)}
         onAction={(action) => {
           onAction?.(action);
-          if (action.type === "openMcpServers") setOpen(true);
+          if (action.type === "openMcpServers") {
+            triggerRef.current?.focus({ preventScroll: true });
+            setOpen(true);
+          }
         }}
       />
       <SessionMcpDialog
@@ -418,6 +421,10 @@ test("MCP servers dialog opens only on demand from keyboard menu on desktop and 
     assert(mcpCalls.length === 1 && mcpCalls[0].request.action === "status", "opening dialog performs one status read and no mutation");
     const dialog = document.querySelector<HTMLElement>('[data-testid="session-mcp-dialog"]');
     assert(dialog?.getAttribute("role") === "dialog", "MCP dialog mounts with role=dialog");
+    assert(dialog.getAttribute("aria-modal") === "true", "MCP dialog mounts as a modal dialog");
+    assert(dialog.closest("[data-modal-dialog]") !== null, "MCP dialog renders inside shared modal backdrop");
+    assert(dialog.closest("[data-anchored-popover]") === null, "MCP dialog is a modal, not an anchored popover");
+    assert(dialog.contains(document.activeElement), "opening MCP modal moves focus inside the dialog");
 
     // Connected, failed (--ct-err), needs-auth (--ct-warn), disabled, comma-separated metadata without stray dot.
     const alphaStatus = document.querySelector<HTMLElement>('[data-testid="mcp-status-alpha-long-server-name"]');
@@ -478,12 +485,14 @@ test("MCP servers dialog opens only on demand from keyboard menu on desktop and 
     assert(!document.querySelector('[data-testid="mcp-server-beta"]'), "real refresh failure clears stale rows");
     assert(!dialog.textContent?.includes("secret.example") && !dialog.textContent?.includes("tok12345678"), "raw upstream error is never disclosed");
 
-    // Escape closes dialog and returns focus to trigger.
+    // Focus trap keeps Tab inside modal, and Escape closes modal returning focus to trigger.
     const closeBtn = byTestId("session-mcp-close");
     assert(closeBtn, "close button rendered");
     closeBtn.focus();
-    await key(closeBtn, "Escape");
-    assert(!document.querySelector('[data-testid="session-mcp-dialog"]'), "Escape dismisses MCP dialog");
+    await key(closeBtn, "Tab");
+    assert(dialog.contains(document.activeElement), "Tab stays trapped inside the modal dialog");
+    await key(document.activeElement as Element, "Escape");
+    assert(!document.querySelector('[data-testid="session-mcp-dialog"]'), "Escape dismisses MCP modal");
     assert(focusedTestId() === "tab-actions-trigger", `Escape returns focus to trigger, got ${focusedTestId()}`);
 
     // Desktop viewport: re-open and dismiss with Close button returning focus to trigger.
@@ -491,9 +500,9 @@ test("MCP servers dialog opens only on demand from keyboard menu on desktop and 
     await key(trigger, "Enter");
     await act(async () => { byTestId("tab-menu-mcp-servers")?.click(); });
     await act(async () => { await Promise.resolve(); });
-    assert(document.querySelector('[data-testid="session-mcp-dialog"]'), "dialog reopened on desktop");
+    assert(document.querySelector('[data-testid="session-mcp-dialog"]'), "modal reopened on desktop");
     await act(async () => { byTestId("session-mcp-close")?.click(); });
-    assert(!document.querySelector('[data-testid="session-mcp-dialog"]'), "Close button dismisses MCP dialog");
+    assert(!document.querySelector('[data-testid="session-mcp-dialog"]'), "Close button dismisses MCP modal");
     assert(focusedTestId() === "tab-actions-trigger", `Close returns focus to trigger, got ${focusedTestId()}`);
   } finally {
     testWindow?.happyDOM.setWindowSize({ width: 1280, height: 800 });
