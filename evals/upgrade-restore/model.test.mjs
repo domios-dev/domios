@@ -173,7 +173,7 @@ test('ordinary plugin chat requires exact host evidence and replays long history
       const {messages} = plugin.poll(session, null);
       assert.ok(Buffer.byteLength(JSON.stringify(messages)) < 256 * 1024);
       const rows = messages.length ? [marker(session, null), ...messages] : [];
-      return {messages: rows, count: rows.length, pending: false};
+      return {messages: rows.map((row, seq) => ({...row, seq})), count: rows.length, pending: false};
     };
     const older = (session, cursor) => {
       const page = plugin.historyPage(session, cursor, 100);
@@ -186,6 +186,9 @@ test('ordinary plugin chat requires exact host evidence and replays long history
     assert.ok(shape.reduce((bytes, row) => bytes + row.bytes, 0) > 28 * 1024 * 1024);
     const proof = await verifyPluginChatHistory(populated, shape, populatedChat, older);
     assert.deepEqual(proof, {history_items: 163, snapshot_items: 1, backend_pages: 80});
+    const wrongSequence = structuredClone(populatedChat);
+    wrongSequence.messages[1].seq = shape.length;
+    await assert.rejects(verifyPluginChatHistory(populated, shape, wrongSequence, older), /ordered own-session page/);
     assert.deepEqual(await verifyPluginChatHistory(empty, [], emptyChat, older),
       {history_items: 0, snapshot_items: 0, backend_pages: 1});
     const foreignCursor = plugin.historyPage(populated.activated_session, null, 100).cursor;
