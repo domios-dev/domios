@@ -37,8 +37,8 @@ export function SessionMcpDetails({
   const canMutate = !mcp.busy && Boolean(mcp.snapshot?.binding && mcp.snapshot.binding.generation > 0);
 
   return (
-    <div className="min-w-0 w-full space-y-2 text-xs text-[var(--ct-fg)]" data-testid="session-mcp-panel">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex min-h-0 min-w-0 w-full flex-col gap-2 text-xs text-[var(--ct-fg)]" data-testid="session-mcp-panel">
+      <div className="flex shrink-0 items-center justify-between gap-2">
         <span id={titleId} className="font-medium">MCP servers</span>
         <div className="flex items-center gap-1">
           <Button
@@ -79,7 +79,7 @@ export function SessionMcpDetails({
       )}
 
       {mcp.snapshot?.supported && mcp.snapshot.available && mcp.snapshot.servers.length > 0 && (
-        <ul role="list" aria-label="MCP servers" className="space-y-1.5">
+        <ul role="list" aria-label="MCP servers" className="min-h-0 space-y-1.5 overflow-y-auto overscroll-contain">
           {mcp.snapshot.servers.map((server) => {
             const isDisabled = server.status === "disabled";
             const meta = mcpServerMeta(server);

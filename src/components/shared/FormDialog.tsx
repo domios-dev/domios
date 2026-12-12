@@ -49,6 +49,7 @@ export function FormDialog({
   stacked = false,
   fullscreen = false,
   flush = false,
+  keepCentered = false,
   initialFocusRef,
   "data-testid": testId,
 }: {
@@ -63,6 +64,7 @@ export function FormDialog({
   stacked?: boolean;
   fullscreen?: boolean;
   flush?: boolean;
+  keepCentered?: boolean;
   initialFocusRef?: RefObject<HTMLElement | null>;
   "data-testid"?: string;
 }) {
@@ -71,7 +73,7 @@ export function FormDialog({
   cancel.current = onCancel;
   useBackDismissal(true, onCancel);
   const explicitlyAnchored = style?.bottom !== undefined || style?.top !== undefined;
-  const top = useStableTop(dialog, !fullscreen && !explicitlyAnchored);
+  const top = useStableTop(dialog, !fullscreen && !explicitlyAnchored && !keepCentered);
   const anchored = top === null ? style : { ...style, marginTop: top, maxHeight: `calc(100dvh - ${top}px - 2rem)` };
   const frameClass = fullscreen
     ? "h-[100dvh] overflow-hidden"
