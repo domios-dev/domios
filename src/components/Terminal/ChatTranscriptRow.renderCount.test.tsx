@@ -378,3 +378,74 @@ it("append-only streamed updates re-render only the new or changed row and never
     delete (window as { __bubbleRenderCounts?: Record<string, number> }).__bubbleRenderCounts;
   }
 });
+
+it("exposes the accessible Fork from here action only for non-streaming eligible rows with a cursor", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const cursorUuid = "22222222-2222-4222-8222-222222222222";
+  const forkFrom = vi.fn();
+  const msg: NormalizedChatMessage = {
+    id: "msg_b:text:0",
+    type: "assistant",
+    content: "Complete assistant boundary",
+    toolFlowId: cursorUuid,
+  };
+  const entry: EnrichedChatEntry = { msg, item: { kind: "message", message: msg }, origin: undefined };
+  const rowHandlers: MessageRowHandlers = {
+    ...handlers,
+    clipFor: (id) => (id === msg.id ? { id: msg.id, role: "assistant", author: "Claude", source: msg.content } : null),
+  };
+  const renderRow = (forkable: boolean, streaming: boolean) => (
+    <ChatTranscriptRow
+      entry={entry}
+      reports={[]}
+      asks={[]}
+      ariaLabel="Assistant message"
+      selected={false}
+      joinNext={false}
+      selecting={false}
+      cursor
+      streaming={streaming}
+      latestFailedToolCall={false}
+      forkable={forkable}
+      revertible={false}
+      context={{ ...context, handlers: rowHandlers, forkFrom }}
+    />
+  );
+
+  const openMenu = async () => {
+    const article = host.querySelector<HTMLElement>('[role="article"]')!;
+    await act(async () => { article.focus(); });
+    const dot = host.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]')!;
+    expect(dot).not.toBeNull();
+    if (dot.getAttribute("aria-expanded") !== "true") {
+      await act(async () => { dot.click(); });
+    }
+    expect(document.querySelector('[role="menu"][aria-label="Message actions"]')).not.toBeNull();
+  };
+
+  try {
+    // Streaming row never renders Fork from here even if forkable were true.
+    await act(async () => root.render(renderRow(true, true)));
+    await openMenu();
+    expect(document.querySelector('button[role="menuitem"][aria-label="Fork from here"]')).toBeNull();
+
+    // Non-eligible row never renders Fork from here.
+    await act(async () => root.render(renderRow(false, false)));
+    await openMenu();
+    expect(document.querySelector('button[role="menuitem"][aria-label="Fork from here"]')).toBeNull();
+
+    // Eligible complete row renders Fork from here and forwards the exact native UUID once.
+    await act(async () => root.render(renderRow(true, false)));
+    await openMenu();
+    const forkButton = document.querySelector<HTMLButtonElement>('button[role="menuitem"][aria-label="Fork from here"]');
+    expect(forkButton).not.toBeNull();
+    await act(async () => { forkButton!.click(); });
+    expect(forkFrom).toHaveBeenCalledExactlyOnceWith(cursorUuid);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

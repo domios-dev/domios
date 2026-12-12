@@ -167,7 +167,8 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
   const message = useMemo(() => context.promptAnswers ? msg : { ...msg, interactive: [] }, [msg, context.promptAnswers]);
   const turnId = messageTurnId(msg);
-  const fork = useCallback(() => { if (turnId) forkFrom(turnId); }, [forkFrom, turnId]);
+  const canForkRow = !streaming && forkable && Boolean(turnId);
+  const fork = useCallback(() => { if (canForkRow && turnId) forkFrom(turnId); }, [canForkRow, forkFrom, turnId]);
   const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
   if (msg.systemSubtype === "model_unavailable") {
@@ -190,7 +191,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
           sourceOrdinal={sourceOrdinal}
           ariaLabel={guideQuestion ? `Question from the Guide. ${guideQuestion}` : ariaLabel}
           onDelete={onRemove}
-          onForkFromHere={turnId && forkable ? fork : undefined}
+          onForkFromHere={canForkRow ? fork : undefined}
           onRevertToHere={turnId && revertible ? revert : undefined}
           selected={selected}
           joinNext={joinNext}

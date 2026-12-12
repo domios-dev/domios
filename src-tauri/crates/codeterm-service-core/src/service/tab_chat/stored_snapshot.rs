@@ -8,6 +8,9 @@ pub(super) fn read(
     if let Some(snapshot) = super::runtime_stored::messages(svc, tab_id, since)? {
         return Ok(snapshot);
     }
+    if let Some(snapshot) = super::fork_history::stored_inherited_messages(svc, tab_id, since)? {
+        return Ok(snapshot);
+    }
     let (backing, provider, session, cwd) = {
         let mux = svc.mux.read();
         let tab = mux.get_tab(tab_id).ok_or("Tab not found")?;
