@@ -292,6 +292,80 @@ function computeEligibleAssistantCursors(records: readonly StoredRecord[]): Map<
   return eligible;
 }
 
+export function extractVerifiedAssistantCursors(
+  sessionId: string,
+  records: string,
+): Map<string, string> {
+  const parsed: StoredRecord[] = [];
+  const lines = String(records || "").split("\n");
+  for (let row = 0; row < lines.length; row++) {
+    const trimmed = lines[row].trim();
+    if (!trimmed) continue;
+    try {
+      parsed.push({ row, value: JSON.parse(trimmed) });
+    } catch {
+      // Ignore malformed/partial lines at chunk boundaries.
+    }
+  }
+  for (const { value } of parsed) {
+    const raw = asObject(value);
+    const recordSid = asText(raw.sessionId) ?? asText(raw.session_id);
+    if (recordSid && recordSid !== sessionId) {
+      throw new Error("Stored Claude session identity differs");
+    }
+  }
+  const eligible = computeEligibleAssistantCursors(parsed);
+  const byMessageKey = new Map<string, string>();
+  const blockCursorByMsgId = new Map<string, number>();
+  const seenUuidBlockByMsgId = new Map<string, number>();
+  for (let idx = 0; idx < parsed.length; idx++) {
+    const { row, value } = parsed[idx];
+    const raw = asObject(value);
+    if (raw.type !== "assistant" || raw.isSidechain === true || raw.isMeta === true) continue;
+    const rawMsg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
+      ? asObject(raw.message)
+      : undefined;
+    const msg = rawMsg ?? raw;
+    const msgId = rawMsg ? asText(rawMsg.id) : undefined;
+    const rawUuid = asText(raw.uuid);
+    const baseId = rawUuid ?? `hist-${row}`;
+    const cursorInfo = eligible.get(idx);
+    if (typeof msg.content === "string") {
+      if (msg.content && cursorInfo) {
+        byMessageKey.set(msgId ? `${msgId}:text:0` : baseId, cursorInfo.uuid);
+      }
+      continue;
+    }
+    if (!Array.isArray(msg.content)) continue;
+    let singleBlockIdx: number | undefined;
+    if (msgId) {
+      if (msg.content.length === 1) {
+        const apiIdx = typeof raw.apiBlockIndex === "number"
+          && Number.isSafeInteger(raw.apiBlockIndex)
+          && raw.apiBlockIndex >= 0
+          ? raw.apiBlockIndex
+          : undefined;
+        const uuidKey = rawUuid ? `${msgId}:${rawUuid}` : undefined;
+        if (apiIdx !== undefined) singleBlockIdx = apiIdx;
+        else if (uuidKey && seenUuidBlockByMsgId.has(uuidKey)) singleBlockIdx = seenUuidBlockByMsgId.get(uuidKey);
+        else singleBlockIdx = blockCursorByMsgId.get(msgId) ?? 0;
+        if (uuidKey && singleBlockIdx !== undefined) seenUuidBlockByMsgId.set(uuidKey, singleBlockIdx);
+        blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, (singleBlockIdx ?? 0) + 1));
+      } else if (msg.content.length > 1) {
+        blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, msg.content.length));
+      }
+    }
+    if (!cursorInfo) continue;
+    const b = cursorInfo.lastTextBlockIndex;
+    const blockIdx = singleBlockIdx !== undefined ? singleBlockIdx : b;
+    const rowId = msgId
+      ? `${msgId}:text:${blockIdx}`
+      : (b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`);
+    byMessageKey.set(rowId, cursorInfo.uuid);
+  }
+  return byMessageKey;
+}
+
 function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[]): ChatMsg[] {
   const rows: ChatMsg[] = [];
   const toolRowsById = new Map<string, ChatMsg>();
@@ -307,7 +381,6 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       throw new Error("Stored Claude session identity differs");
     }
   }
-  const eligibleCursors = computeEligibleAssistantCursors(records);
 
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
@@ -433,7 +506,6 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       const msg = rawMsg ?? raw;
       const msgId = rawMsg ? asText(rawMsg.id) : undefined;
       const rawUuid = asText(raw.uuid);
-      const cursorInfo = eligibleCursors.get(idx);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
         rows.push({
@@ -441,7 +513,6 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           seq: ++seq,
           type: "assistant",
           content: msg.content,
-          ...(cursorInfo ? { toolFlowId: cursorInfo.uuid } : {}),
           ...(timestamp ? { timestamp } : {}),
         });
         continue;
@@ -495,7 +566,6 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             seq: ++seq,
             type: "assistant",
             content: block.text,
-            ...(cursorInfo && cursorInfo.lastTextBlockIndex === b ? { toolFlowId: cursorInfo.uuid } : {}),
             ...(timestamp ? { timestamp } : {}),
           });
         } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {

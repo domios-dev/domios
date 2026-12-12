@@ -5,11 +5,28 @@ pub(super) fn read(
     tab_id: &str,
     since: usize,
 ) -> Result<(Vec<ChatMsg>, usize), String> {
-    if let Some(snapshot) = super::runtime_stored::messages(svc, tab_id, since)? {
-        return Ok(snapshot);
-    }
-    if let Some(snapshot) = super::fork_history::stored_inherited_messages(svc, tab_id, since)? {
-        return Ok(snapshot);
+    match super::runtime_stored::messages(svc, tab_id, since) {
+        Ok(Some(snapshot)) => return Ok(snapshot),
+        Ok(None) => {
+            if let Some(snapshot) =
+                super::fork_history::stored_inherited_messages(svc, tab_id, since)?
+            {
+                return Ok(snapshot);
+            }
+        }
+        Err(error) => {
+            if matches!(
+                super::runtime_stored::StoredHistoryFailure::from_error(&error),
+                Some(super::runtime_stored::StoredHistoryFailure::Missing)
+            ) {
+                if let Some(snapshot) =
+                    super::fork_history::stored_inherited_messages(svc, tab_id, since)?
+                {
+                    return Ok(snapshot);
+                }
+            }
+            return Err(error);
+        }
     }
     let (backing, provider, session, cwd) = {
         let mux = svc.mux.read();

@@ -366,8 +366,9 @@ function TabSessionChatBody({
   const firstTurnReady = lazyFirstTurnComposerIsLive(tab) || (!snapshotReady && !tab?.frozen
     && !tab?.agent_booting && tab?.boot_stage !== "spawn_failed" && localFirstTurnSends.length > 0);
   const supportsExplicitTurnFork = descriptor?.agent_runtime?.threadHistory?.actions.includes("fork") === true;
-  const usesAssistantCursorFork = !supportsExplicitTurnFork && Boolean(descriptor?.agent_runtime?.sdkRuntime) && runtime.state?.sessionCapabilities?.fork === true;
-  const supportsMessageFork = supportsExplicitTurnFork || runtime.state?.sessionCapabilities?.fork === true;
+  const runtimeSessionCaps = runtime.state?.sessionCapabilities as (NonNullable<typeof runtime.state>["sessionCapabilities"] & { assistantCursorFork?: boolean }) | undefined;
+  const usesAssistantCursorFork = !supportsExplicitTurnFork && runtimeSessionCaps?.fork === true && runtimeSessionCaps?.assistantCursorFork === true;
+  const supportsMessageFork = supportsExplicitTurnFork || usesAssistantCursorFork || (!descriptor?.agent_runtime?.sdkRuntime && runtimeSessionCaps?.fork === true);
   const turnInProgress = agentActivity.active || agentActivity.kind === "waiting-on-user";
   const heldAuthority = readTranscriptWindow(transcriptWindowKey(tabId, agentSessionId)).transcript.authority;
   const hasHeldWindow = heldAuthority != null
@@ -499,14 +500,15 @@ function TabSessionChatBody({
     if (!threadId || !bindingNonce || !epoch) { showComposerError("Runtime thread binding is unavailable"); return; }
     if (action === "fork") {
       if (forkInFlightRef.current) return;
-      const refused = validateMessageForkRequest(allMessages, forkableMessages, turnId, {
-        mode: usesAssistantCursorFork ? "assistant-cursor" : "turn", expectedSessionId: threadId, turnActive: turnInProgress,
-        readOnly: readOnly || Boolean(remoteChat.peerId) || runtimeUnavailable || runtimeFailed,
-      });
+      const refused = validateMessageForkRequest(allMessages, forkableMessages, turnId, { mode: usesAssistantCursorFork ? "assistant-cursor" : "turn", expectedSessionId: threadId, turnActive: turnInProgress, readOnly: readOnly || Boolean(remoteChat.peerId) || runtimeUnavailable || runtimeFailed });
       if (refused) { showComposerError(refused); return; }
       forkInFlightRef.current = true;
     }
-    try { await invoke("agent_runtime_thread_history", { tabId, request: { action, turnId, confirmed, binding: { threadId, bindingNonce, epoch } } }); }
+    const accountId = runtime.state?.loginBinding?.account || tab?.account?.id || undefined;
+    const launchProfile = typeof tab?.agent_runtime_config?.launchProfile === "string" ? tab.agent_runtime_config.launchProfile || undefined : undefined;
+    const installationId = runtime.state?.loginBinding?.installationId || undefined;
+    const binding = { threadId, bindingNonce, epoch, ...(accountId && { accountId }), ...(launchProfile && { launchProfile }), ...(installationId && { installationId }) };
+    try { await invoke("agent_runtime_thread_history", { tabId, request: { action, turnId, confirmed, binding } }); }
     catch (error) { showComposerError(error instanceof Error ? error.message : String(error)); }
     finally { if (action === "fork") forkInFlightRef.current = false; }
   }, [tabId]);
@@ -890,12 +892,14 @@ function TabSessionChatBody({
     retrySend: retryChatDelivery,
     forkFrom,
     revertTo,
+    forkMode: usesAssistantCursorFork ? "assistant-cursor" : "turn",
+    expectedSessionId: agentSessionId,
     onContinueTurn: readOnly || authBlockedState ? undefined : continueTurn,
     onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
     onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, answerNotification, deleteSend, retryChatDelivery,
-    forkFrom, revertTo, continueTurn, readOnly, authBlockedState, remoteChat.peerId, workspaceId, runCommand]);
+    forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, continueTurn, readOnly, authBlockedState, remoteChat.peerId, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {
     showLatest();

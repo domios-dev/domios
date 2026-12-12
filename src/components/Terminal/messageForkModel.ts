@@ -5,6 +5,7 @@ export type ForkRow = {
   type?: string;
   content?: string;
   toolFlowId?: string | null;
+  forkCursor?: string | null;
   sourceSessionId?: string | null;
   inheritedFromSessionId?: string | null;
   systemSubtype?: string | null;
@@ -43,11 +44,11 @@ export function messageForkCursor(
   if (row.inheritedFromSessionId != null && row.inheritedFromSessionId !== "") return undefined;
   if (row.systemSubtype || row.isCompactSummary || row.parsePending) return undefined;
   if (typeof row.content !== "string" || row.content.length === 0) return undefined;
-  if (expectedSessionId !== undefined) {
-    if (typeof expectedSessionId !== "string" || !expectedSessionId.trim()) return undefined;
-    if (row.sourceSessionId != null && row.sourceSessionId !== expectedSessionId) return undefined;
-  }
-  return isNativeAssistantUuid(row.toolFlowId) ? row.toolFlowId : undefined;
+  // Assistant-cursor mode strictly requires exact own-session proof; missing sourceSessionId fails closed.
+  if (typeof expectedSessionId !== "string" || !expectedSessionId.trim()) return undefined;
+  if (row.sourceSessionId !== expectedSessionId) return undefined;
+  // Read only the dedicated verified forkCursor field; never guess from row.id or overload toolFlowId.
+  return isNativeAssistantUuid(row.forkCursor) ? row.forkCursor : undefined;
 }
 
 export function forkableTurnEnds(
@@ -61,14 +62,13 @@ export function forkableTurnEnds(
   const mode = options?.mode ?? "turn";
   if (mode === "assistant-cursor") {
     if (options?.turnActive) return result;
-    const hasExpectedSession = options != null && "expectedSessionId" in options;
-    const expectedSessionId = hasExpectedSession ? options.expectedSessionId : undefined;
-    if (hasExpectedSession && (!expectedSessionId || !expectedSessionId.trim())) return result;
+    const expectedSessionId = options?.expectedSessionId;
+    if (typeof expectedSessionId !== "string" || !expectedSessionId.trim()) return result;
 
     const cursorCounts = new Map<string, number>();
     for (const row of rows) {
-      if (isNativeAssistantUuid(row.toolFlowId)) {
-        cursorCounts.set(row.toolFlowId, (cursorCounts.get(row.toolFlowId) ?? 0) + 1);
+      if (isNativeAssistantUuid(row.forkCursor)) {
+        cursorCounts.set(row.forkCursor, (cursorCounts.get(row.forkCursor) ?? 0) + 1);
       }
     }
 
@@ -107,6 +107,9 @@ export function validateMessageForkRequest(
   if (options.readOnly) return "Forking is unavailable for this tab";
   if (options.mode !== "assistant-cursor") return null;
   if (options.turnActive) return "Wait for the current response to finish before branching";
+  if (typeof options.expectedSessionId !== "string" || !options.expectedSessionId.trim()) {
+    return "Session identity is unavailable for branching";
+  }
   if (!isNativeAssistantUuid(turnId)) return "Cannot branch without a verified assistant message cursor";
   const matches = rows.filter((row) => messageForkCursor(row, "assistant-cursor", options.expectedSessionId) === turnId);
   if (matches.length !== 1 || !forkableMessages.has(matches[0].id)) {

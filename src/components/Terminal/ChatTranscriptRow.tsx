@@ -16,7 +16,7 @@ import { isTranscriptionFailure, TranscriberSetupAction } from "./voice/Transcri
 import { isRemoteMessageAttachmentRefusal } from "../../lib/remoteChatState";
 import { canRetryChatSend, canDeleteChatSend, canEditChatSend, deliveryError, resendsWithCli, type DeliverySend, type DeliveryState } from "./chatDeliveryModel";
 import { editChatDelivery } from "./chatDeliveryComposer";
-import { messageTurnId } from "./messageForkModel";
+import { messageForkCursor, messageTurnId, type ForkCursorMode } from "./messageForkModel";
 import type { EnrichedChatEntry } from "./chatEnrichment";
 
 type MessageBubbleProps = React.ComponentProps<typeof MessageBubble>;
@@ -58,6 +58,8 @@ export interface ChatTranscriptRowContext {
   retrySend: (sendId: string) => void;
   forkFrom: (turnId: string) => void;
   revertTo: (turnId: string) => void;
+  forkMode?: ForkCursorMode;
+  expectedSessionId?: string | null;
   onContinueTurn?: () => void;
   onRunCommand?: (command: string) => void;
 }
@@ -167,8 +169,9 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const resendWithCli = Boolean(deliverySend && resendsWithCli(deliverySend));
   const message = useMemo(() => context.promptAnswers ? msg : { ...msg, interactive: [] }, [msg, context.promptAnswers]);
   const turnId = messageTurnId(msg);
-  const canForkRow = !streaming && forkable && Boolean(turnId);
-  const fork = useCallback(() => { if (canForkRow && turnId) forkFrom(turnId); }, [canForkRow, forkFrom, turnId]);
+  const forkCursor = messageForkCursor(msg, context.forkMode ?? "turn", context.expectedSessionId);
+  const canForkRow = !streaming && forkable && Boolean(forkCursor);
+  const fork = useCallback(() => { if (canForkRow && forkCursor) forkFrom(forkCursor); }, [canForkRow, forkFrom, forkCursor]);
   const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
   if (msg.systemSubtype === "model_unavailable") {

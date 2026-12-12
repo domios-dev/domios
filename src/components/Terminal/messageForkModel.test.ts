@@ -50,15 +50,15 @@ test("ACP turn-scoped row ids resolve inclusive turn ends without toolFlowId", (
   assert.deepEqual([...forkableTurnEnds(acpRows, false)], []);
 });
 
-test("assistant-cursor mode allows only complete assistant messages with verified native UUIDs on this session", () => {
+test("assistant-cursor mode allows only complete own-session assistant boundaries with dedicated forkCursor while preserving toolFlowId", () => {
   const claudeRows = [
     { id: "u-1", type: "user", content: "A prompt", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-1` },
-    { id: "msg_a:thinking:0", type: "thinking", content: "thought", sourceSessionId: SESSION_1, toolFlowId: UUID_A },
-    { id: "msg_a:text:1", type: "assistant", content: "A answer", sourceSessionId: SESSION_1, toolFlowId: UUID_A },
-    { id: "u-2", type: "user", content: "B prompt", sourceSessionId: SESSION_1 },
-    { id: "msg_b:text:0", type: "assistant", content: "B answer", sourceSessionId: SESSION_1, toolFlowId: UUID_B },
-    { id: "u-3", type: "user", content: "C prompt", sourceSessionId: SESSION_1 },
-    { id: "msg_c:text:0", type: "assistant", content: "C answer", sourceSessionId: SESSION_1, toolFlowId: UUID_C },
+    { id: "msg_a:thinking:0", type: "thinking", content: "thought", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-1`, forkCursor: UUID_A },
+    { id: "msg_a:text:1", type: "assistant", content: "A answer", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-1`, forkCursor: UUID_A },
+    { id: "u-2", type: "user", content: "B prompt", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-2` },
+    { id: "msg_b:text:0", type: "assistant", content: "B answer", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-2`, forkCursor: UUID_B },
+    { id: "u-3", type: "user", content: "C prompt", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-3` },
+    { id: "msg_c:text:0", type: "assistant", content: "C answer", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-3`, forkCursor: UUID_C },
   ];
   // UUID_A appears on both thinking and assistant rows -> ambiguous -> rejected; UUID_B and UUID_C are unambiguous.
   const eligible = forkableTurnEnds(claudeRows, true, false, {
@@ -67,15 +67,17 @@ test("assistant-cursor mode allows only complete assistant messages with verifie
   });
   assert.deepEqual([...eligible], ["msg_b:text:0", "msg_c:text:0"]);
 
-  // Clean thread where only the final assistant text block carries the native UUID makes all three boundaries eligible.
-  const cleanRows = claudeRows.map((row) => row.type === "thinking" ? { ...row, toolFlowId: undefined } : row);
+  // Clean thread where only the final assistant text block carries forkCursor makes all three boundaries eligible while keeping toolFlowId for turn correlation.
+  const cleanRows = claudeRows.map((row) => row.type === "thinking" ? { ...row, forkCursor: undefined } : row);
   assert.deepEqual(
     [...forkableTurnEnds(cleanRows, true, false, { mode: "assistant-cursor", expectedSessionId: SESSION_1 })],
     ["msg_a:text:1", "msg_b:text:0", "msg_c:text:0"],
   );
+  assert.equal(messageForkCursor(cleanRows[4], "assistant-cursor", SESSION_1), UUID_B);
+  assert.equal(messageForkCursor(cleanRows[4], "turn", SESSION_1), `${SESSION_1}:turn:send-2`);
 });
 
-test("assistant-cursor mode rejects synthetic, display-id, foreign-session, inherited, partial, streaming, active-turn, and read-only states", () => {
+test("assistant-cursor mode rejects missing sourceSessionId, foreign session, toolFlowId-only, display-id, synthetic, inherited, partial, streaming, active-turn, and read-only states", () => {
   assert.equal(isNativeAssistantUuid(UUID_B), true);
   assert.equal(isNativeAssistantUuid("latest"), false);
   assert.equal(isNativeAssistantUuid("turn:1"), false);
@@ -84,39 +86,62 @@ test("assistant-cursor mode rejects synthetic, display-id, foreign-session, inhe
   assert.equal(isNativeAssistantUuid(` ${UUID_B}`), false);
 
   const trickyRows = [
-    // Display id looks like a UUID, but toolFlowId is missing -> no display-id guessing.
+    // Display id looks like a UUID, forkCursor missing -> no display-id guessing.
     { id: UUID_A, type: "assistant", content: "no cursor", sourceSessionId: SESSION_1 },
-    // Synthetic turn id in toolFlowId.
-    { id: "msg_synth:text:0", type: "assistant", content: "synthetic", sourceSessionId: SESSION_1, toolFlowId: `${SESSION_1}:turn:send-1` },
+    // Valid UUID in toolFlowId only, forkCursor missing -> never overload toolFlowId.
+    { id: "msg_flow:text:0", type: "assistant", content: "flow only", sourceSessionId: SESSION_1, toolFlowId: UUID_A },
+    // Missing sourceSessionId -> must NEVER silently authorize potentially foreign data.
+    { id: "msg_no_sid:text:0", type: "assistant", content: "missing sid", forkCursor: UUID_A },
+    { id: "msg_null_sid:text:0", type: "assistant", content: "null sid", sourceSessionId: null, forkCursor: UUID_A },
+    // Synthetic turn id in forkCursor.
+    { id: "msg_synth:text:0", type: "assistant", content: "synthetic", sourceSessionId: SESSION_1, forkCursor: `${SESSION_1}:turn:send-1` },
     // Foreign session row.
-    { id: "msg_foreign:text:0", type: "assistant", content: "foreign", sourceSessionId: SESSION_OTHER, toolFlowId: UUID_A },
+    { id: "msg_foreign:text:0", type: "assistant", content: "foreign", sourceSessionId: SESSION_OTHER, forkCursor: UUID_A },
     // Inherited unmaterialized row.
-    { id: "msg_inherited:text:0", type: "assistant", content: "inherited", sourceSessionId: SESSION_1, inheritedFromSessionId: SESSION_OTHER, toolFlowId: UUID_B },
+    { id: "msg_inherited:text:0", type: "assistant", content: "inherited", sourceSessionId: SESSION_1, inheritedFromSessionId: SESSION_OTHER, forkCursor: UUID_B },
     // Empty / compact / system / parsePending rows.
-    { id: "msg_empty:text:0", type: "assistant", content: "", sourceSessionId: SESSION_1, toolFlowId: UUID_C },
-    { id: "msg_pending:text:0", type: "assistant", content: "raw", parsePending: true, sourceSessionId: SESSION_1, toolFlowId: UUID_C },
-    { id: "msg_compact:text:0", type: "assistant", content: "summary", isCompactSummary: true, sourceSessionId: SESSION_1, toolFlowId: UUID_C },
+    { id: "msg_empty:text:0", type: "assistant", content: "", sourceSessionId: SESSION_1, forkCursor: UUID_C },
+    { id: "msg_pending:text:0", type: "assistant", content: "raw", parsePending: true, sourceSessionId: SESSION_1, forkCursor: UUID_C },
+    { id: "msg_compact:text:0", type: "assistant", content: "summary", isCompactSummary: true, sourceSessionId: SESSION_1, forkCursor: UUID_C },
+    { id: "msg_sys:text:0", type: "assistant", content: "notice", systemSubtype: "api_error", sourceSessionId: SESSION_1, forkCursor: UUID_C },
   ];
   assert.deepEqual(
     [...forkableTurnEnds(trickyRows, true, false, { mode: "assistant-cursor", expectedSessionId: SESSION_1 })],
     [],
   );
 
-  const validRow = { id: "msg_b:text:0", type: "assistant", content: "B answer", sourceSessionId: SESSION_1, toolFlowId: UUID_B };
+  const validRow = {
+    id: "msg_b:text:0",
+    type: "assistant",
+    content: "B answer",
+    sourceSessionId: SESSION_1,
+    toolFlowId: `${SESSION_1}:turn:send-2`,
+    forkCursor: UUID_B,
+  };
   assert.equal(messageForkCursor(validRow, "assistant-cursor", SESSION_1), UUID_B);
   assert.equal(messageForkCursor(validRow, "assistant-cursor", SESSION_OTHER), undefined);
   assert.equal(messageForkCursor(validRow, "assistant-cursor", null), undefined);
+  assert.equal(messageForkCursor(validRow, "assistant-cursor", undefined), undefined);
+  assert.equal(messageForkCursor({ ...validRow, sourceSessionId: undefined }, "assistant-cursor", SESSION_1), undefined);
 
   // Streaming row, active turn, missing expectedSessionId, readOnly, or truncated tail all fail closed.
   assert.deepEqual([...forkableTurnEnds([validRow], true, false, { mode: "assistant-cursor", expectedSessionId: SESSION_1, streamingId: validRow.id })], []);
   assert.deepEqual([...forkableTurnEnds([validRow], true, false, { mode: "assistant-cursor", expectedSessionId: SESSION_1, turnActive: true })], []);
   assert.deepEqual([...forkableTurnEnds([validRow], true, false, { mode: "assistant-cursor", expectedSessionId: null })], []);
+  assert.deepEqual([...forkableTurnEnds([validRow], true, false, { mode: "assistant-cursor" })], []);
   assert.deepEqual([...forkableTurnEnds([validRow], true, false, { mode: "assistant-cursor", expectedSessionId: SESSION_1, readOnly: true })], []);
   assert.deepEqual([...forkableTurnEnds([validRow], true, true, { mode: "assistant-cursor", expectedSessionId: SESSION_1 })], []);
 });
 
-test("validateMessageForkRequest rejects stale, synthetic, active-turn, foreign, and read-only fork requests", () => {
-  const rowB = { id: "msg_b:text:0", type: "assistant", content: "B answer", sourceSessionId: SESSION_1, toolFlowId: UUID_B };
+test("validateMessageForkRequest rejects stale, missing-session, synthetic, active-turn, foreign, and read-only fork requests", () => {
+  const rowB = {
+    id: "msg_b:text:0",
+    type: "assistant",
+    content: "B answer",
+    sourceSessionId: SESSION_1,
+    toolFlowId: `${SESSION_1}:turn:send-2`,
+    forkCursor: UUID_B,
+  };
   const forkable = forkableTurnEnds([rowB], true, false, { mode: "assistant-cursor", expectedSessionId: SESSION_1 });
 
   assert.equal(
@@ -124,8 +149,11 @@ test("validateMessageForkRequest rejects stale, synthetic, active-turn, foreign,
     null,
   );
   assert.ok(validateMessageForkRequest([rowB], forkable, "latest", { mode: "assistant-cursor", expectedSessionId: SESSION_1 }));
+  assert.ok(validateMessageForkRequest([rowB], forkable, `${SESSION_1}:turn:send-2`, { mode: "assistant-cursor", expectedSessionId: SESSION_1 }));
   assert.ok(validateMessageForkRequest([rowB], forkable, UUID_C, { mode: "assistant-cursor", expectedSessionId: SESSION_1 }));
   assert.ok(validateMessageForkRequest([rowB], forkable, UUID_B, { mode: "assistant-cursor", expectedSessionId: SESSION_OTHER }));
+  assert.ok(validateMessageForkRequest([rowB], forkable, UUID_B, { mode: "assistant-cursor", expectedSessionId: null }));
+  assert.ok(validateMessageForkRequest([{ ...rowB, sourceSessionId: undefined }], forkable, UUID_B, { mode: "assistant-cursor", expectedSessionId: SESSION_1 }));
   assert.ok(validateMessageForkRequest([rowB], forkable, UUID_B, { mode: "assistant-cursor", expectedSessionId: SESSION_1, turnActive: true }));
   assert.ok(validateMessageForkRequest([rowB], forkable, UUID_B, { mode: "assistant-cursor", expectedSessionId: SESSION_1, readOnly: true }));
   assert.ok(validateMessageForkRequest([rowB], new Set(), UUID_B, { mode: "assistant-cursor", expectedSessionId: SESSION_1 }));

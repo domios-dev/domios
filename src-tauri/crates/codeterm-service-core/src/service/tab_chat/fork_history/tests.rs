@@ -559,389 +559,315 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
     assert_eq!(rows[4].content, "after runtime session");
 }
 
-struct ClaudeCursorStoredProvider;
+#[test]
+fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_no_display_id_fallback() {
+    const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
+    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
+    const UUID_C: &str = "33333333-3333-4333-8333-333333333333";
+    const UUID_MISSING: &str = "99999999-9999-4999-8999-999999999999";
 
-impl AgentProvider for ClaudeCursorStoredProvider {
-    fn id(&self) -> &str {
-        "claude-cursor-stored-fixture"
-    }
-    fn display_name(&self) -> &str {
-        "Claude cursor stored fixture"
-    }
-    fn build_launch_command(&self, _: &AgentLaunchParams) -> String {
-        String::new()
-    }
-    fn readiness_strategy(&self) -> ReadinessStrategy {
-        ReadinessStrategy::FixedDelay {
-            duration: Duration::ZERO,
+    let row = |id: &str, kind: &str, content: &str| ChatMsg {
+        id: id.into(),
+        kind: kind.into(),
+        content: content.into(),
+        tool_flow_id: Some("normal-turn-flow".into()),
+        ..Default::default()
+    };
+    let rows = vec![
+        row("u-a", "user", "Prompt A"),
+        row("msg_a:text:0", "assistant", "Reply A"),
+        row("u-b", "user", "Prompt B"),
+        row("msg_b:text:0", "assistant", "Reply B"),
+        row("u-c", "user", "Prompt C"),
+        row("msg_c:text:0", "assistant", "Reply C"),
+    ];
+    let explicit_cursor = |msg: &ChatMsg| -> Option<&str> {
+        match msg.id.as_str() {
+            "msg_a:text:0" => Some(UUID_A),
+            "msg_b:text:0" => Some(UUID_B),
+            "msg_c:text:0" => Some(UUID_C),
+            _ => None,
         }
-    }
-    fn task_delivery(&self) -> TaskDelivery {
-        TaskDelivery::PtyInput
-    }
-    fn detect_from_title(&self, _: &str) -> bool {
-        false
-    }
-    fn detect_from_output(&self, _: &str) -> bool {
-        false
-    }
-    fn session_file_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
-        Some(Path::new(cwd).join(format!("{session}.claude.jsonl")))
-    }
-    fn session_jsonl_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
-        self.session_file_path(cwd, session)
-    }
-    fn detect_session_id(&self, _: &str, _: &[String], _: Option<Duration>) -> Option<String> {
-        panic!("cursor fork history must never guess a session")
-    }
-    fn build_resume_command(&self, _: &str, _: bool) -> Option<String> {
-        None
-    }
-    fn parse_session_delta_bounded(&self, _: &Path, _: u64, _: u64) -> Option<SessionDelta> {
-        None
-    }
-    fn agent_runtime(&self) -> Option<AgentRuntimeCapability> {
-        Some(AgentRuntimeCapability {
-            sdk_runtime: None,
-            http_sse: None,
-            local_image_paths: false,
-            host_mcp: None,
-            envelope: None,
-            interrupt: None,
-            client_bridges: None,
-            launch_profiles: None,
-            registry_defaults: Default::default(),
-            restricted_cli: None,
-            runtime_modes: Vec::new(),
-            host_approvals: false,
-            service_tiers: Vec::new(),
-            background_processes: false,
-            infrastructure_processes: Vec::new(),
-            goals: None,
-            thread_history: None,
-            stored_history: true,
-            usage: false,
-            reset_credits_min_version: None,
-            runtime: AgentRuntimeProtocol::StdioJsonrpc,
-            command: AgentRuntimeCommand {
-                binary: "fixture".into(),
-                args: Vec::new(),
-            },
-            inherited_environment_exclusions: Vec::new(),
-            store_environment: Vec::new(),
-            login: None,
-            turn_scoped_requests: Vec::new(),
-            request_methods: Default::default(),
-            notification_methods: Vec::new(),
-        })
-    }
-    fn runtime_stored_history_available(&self, cwd: &str, session_id: &str) -> bool {
-        self.session_file_path(cwd, session_id)
-            .is_some_and(|path| path.is_file())
-    }
-    fn runtime_stored_history(
-        &self,
-        session_id: &str,
-        records: &str,
-    ) -> Result<Vec<crate::agent::chat_types::ChatMsg>, String> {
-        let mut out = Vec::new();
-        for (idx, line) in records.lines().enumerate() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let raw: serde_json::Value =
-                serde_json::from_str(trimmed).map_err(|error| error.to_string())?;
-            if let Some(sid) = raw.get("sessionId").and_then(serde_json::Value::as_str) {
-                if sid != session_id {
-                    return Err("Stored Claude session identity differs".into());
-                }
-            }
-            if raw.get("isSidechain").and_then(serde_json::Value::as_bool) == Some(true)
-                || raw.get("isMeta").and_then(serde_json::Value::as_bool) == Some(true)
-            {
-                continue;
-            }
-            let kind = raw
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            let uuid = raw
-                .get("uuid")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            if kind == "user" {
-                let text = raw["message"]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-                out.push(crate::agent::chat_types::ChatMsg {
-                    id: uuid.to_string(),
-                    seq: (idx + 1) as i64,
-                    kind: "user".into(),
-                    content: text,
-                    ..Default::default()
-                });
-            } else if kind == "assistant" {
-                let msg_id = raw["message"]["id"].as_str();
-                if let Some(blocks) = raw["message"]["content"].as_array() {
-                    for (b, block) in blocks.iter().enumerate() {
-                        if block["type"].as_str() == Some("text") {
-                            let text = block["text"].as_str().unwrap_or_default().to_string();
-                            let id = msg_id
-                                .map(|mid| format!("{mid}:text:{b}"))
-                                .unwrap_or_else(|| uuid.to_string());
-                            out.push(crate::agent::chat_types::ChatMsg {
-                                id,
-                                seq: (idx + 1) as i64,
-                                kind: "assistant".into(),
-                                content: text,
-                                tool_flow_id: is_native_uuid(uuid).then(|| uuid.to_string()),
-                                ..Default::default()
-                            });
-                        }
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-}
+    };
 
-fn jsonl_lines(records: &[serde_json::Value]) -> String {
-    records
+    // Valid inclusive prefix cut at B retains A/B and drops C while keeping tool_flow_id intact.
+    let prefix = slice_inherited_prefix_by_cursor(rows.clone(), UUID_B, explicit_cursor).unwrap();
+    assert_eq!(
+        prefix.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
+        ["Prompt A", "Reply A", "Prompt B", "Reply B"]
+    );
+    assert!(prefix
         .iter()
-        .map(|record| format!("{record}\n"))
-        .collect()
-}
+        .all(|m| m.tool_flow_id.as_deref() == Some("normal-turn-flow")));
 
-#[test]
-fn verifies_native_assistant_cursor_across_split_blocks_and_compaction_boundaries() {
-    const SESSION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const U_A: &str = "11111111-1111-4111-8111-000000000001";
-    const A_THINK: &str = "11111111-1111-4111-8111-000000000002";
-    const A_TEXT: &str = "11111111-1111-4111-8111-000000000003";
-    const COMPACT: &str = "11111111-1111-4111-8111-000000000004";
-    const SUMMARY: &str = "11111111-1111-4111-8111-000000000005";
-    const U_B: &str = "22222222-2222-4222-8222-000000000001";
-    const A_B: &str = "22222222-2222-4222-8222-000000000002";
-    const U_C: &str = "33333333-3333-4333-8333-000000000001";
-    const A_C: &str = "33333333-3333-4333-8333-000000000002";
-
-    let jsonl = jsonl_lines(&[
-        serde_json::json!({"sessionId": SESSION, "type": "user", "uuid": U_A, "parentUuid": null, "message": {"role": "user", "content": "Prompt A"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_THINK, "parentUuid": U_A, "message": {"id": "msg_a", "role": "assistant", "content": [{"type": "thinking", "thinking": "hmm"}], "stop_reason": null}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_TEXT, "parentUuid": A_THINK, "message": {"id": "msg_a", "role": "assistant", "content": [{"type": "text", "text": "Reply A"}], "stop_reason": "end_turn"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "system", "subtype": "compact_boundary", "uuid": COMPACT, "parentUuid": null, "logicalParentUuid": A_TEXT}),
-        serde_json::json!({"sessionId": SESSION, "type": "user", "isCompactSummary": true, "uuid": SUMMARY, "parentUuid": COMPACT, "message": {"role": "user", "content": "Summary"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "user", "uuid": U_B, "parentUuid": SUMMARY, "message": {"role": "user", "content": "Prompt B"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_B, "parentUuid": U_B, "message": {"id": "msg_b", "role": "assistant", "content": [{"type": "text", "text": "Reply B"}], "stop_reason": "end_turn"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "user", "uuid": U_C, "parentUuid": A_B, "message": {"role": "user", "content": "Prompt C"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_C, "parentUuid": U_C, "message": {"id": "msg_c", "role": "assistant", "content": [{"type": "text", "text": "Reply C"}], "stop_reason": "end_turn"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "custom-title", "uuid": "44444444-4444-4444-8444-000000000001", "customTitle": "Thread"}),
-    ]);
-
-    let verified_a = verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_TEXT).unwrap();
-    assert_eq!(verified_a.cursor_uuid, A_TEXT);
-    assert_eq!(verified_a.message_id.as_deref(), Some("msg_a"));
-
-    let verified_b = verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_B).unwrap();
-    assert_eq!(verified_b.cursor_uuid, A_B);
-    assert_eq!(verified_b.prefix_record_count, 7);
-
-    let verified_c = verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_C).unwrap();
-    assert_eq!(verified_c.cursor_uuid, A_C);
-
-    // Reject thinking-only block, user message, compaction boundary, and compaction summary.
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_THINK)
-        .unwrap_err()
-        .starts_with("cursor_partial_or_incomplete:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, U_B)
-        .unwrap_err()
-        .starts_with("cursor_not_assistant:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, COMPACT)
-        .unwrap_err()
-        .starts_with("cursor_not_assistant:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, SUMMARY)
-        .unwrap_err()
-        .starts_with("cursor_not_assistant:"));
-}
-
-#[test]
-fn rejects_missing_foreign_synthetic_partial_ambiguous_and_off_branch_cursors() {
-    const SESSION: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const FOREIGN: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-    const U1: &str = "10000000-0000-4000-8000-000000000001";
-    const A_SYNTH: &str = "10000000-0000-4000-8000-000000000002";
-    const A_SIDE: &str = "10000000-0000-4000-8000-000000000003";
-    const A_META: &str = "10000000-0000-4000-8000-000000000004";
-    const A_TOOL_TEXT: &str = "10000000-0000-4000-8000-000000000005";
-    const A_TOOL_USE: &str = "10000000-0000-4000-8000-000000000006";
-    const U_TOOL_RES: &str = "10000000-0000-4000-8000-000000000007";
-    const A_ORPHAN: &str = "10000000-0000-4000-8000-000000000008";
-    const A_FINAL: &str = "10000000-0000-4000-8000-000000000009";
-    const A_MISSING: &str = "99999999-9999-4999-8999-999999999999";
-
-    let jsonl = jsonl_lines(&[
-        serde_json::json!({"sessionId": SESSION, "type": "user", "uuid": U1, "parentUuid": null, "message": {"role": "user", "content": "Run tool"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_SYNTH, "parentUuid": U1, "message": {"id": "msg_synth", "model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "Synthetic"}]}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "isSidechain": true, "uuid": A_SIDE, "parentUuid": U1, "message": {"id": "msg_side", "role": "assistant", "content": [{"type": "text", "text": "Sidechain"}]}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "isMeta": true, "uuid": A_META, "parentUuid": U1, "message": {"id": "msg_meta", "role": "assistant", "content": [{"type": "text", "text": "Meta"}]}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_ORPHAN, "parentUuid": U1, "message": {"id": "msg_orphan", "role": "assistant", "content": [{"type": "text", "text": "Abandoned branch"}]}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_TOOL_TEXT, "parentUuid": U1, "message": {"id": "msg_tool", "role": "assistant", "content": [{"type": "text", "text": "Checking..."}], "stop_reason": null}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_TOOL_USE, "parentUuid": A_TOOL_TEXT, "message": {"id": "msg_tool", "role": "assistant", "content": [{"type": "tool_use", "id": "tu_1", "name": "Read", "input": {}}], "stop_reason": "tool_use"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "user", "uuid": U_TOOL_RES, "parentUuid": A_TOOL_USE, "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "tu_1", "content": "ok"}]}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_FINAL, "parentUuid": U_TOOL_RES, "message": {"id": "msg_final", "role": "assistant", "content": [{"type": "text", "text": "Done"}], "stop_reason": "end_turn"}}),
-    ]);
-
-    for bad in ["", "latest", "turn:1", "msg_final:text:0", "hist-1"] {
-        assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, bad)
+    // Invalid/synthetic cursors fail closed.
+    for bad in ["", "latest", "turn:1", "msg_b:text:0", "normal-turn-flow"] {
+        assert!(slice_inherited_prefix_by_cursor(rows.clone(), bad, explicit_cursor)
             .unwrap_err()
             .starts_with("invalid_cursor:"));
     }
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_MISSING)
-        .unwrap_err()
-        .starts_with("cursor_missing:"));
-    assert!(verify_native_assistant_cursor_jsonl(FOREIGN, &jsonl, A_FINAL)
-        .unwrap_err()
-        .starts_with("session_mismatch:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_SIDE)
-        .unwrap_err()
-        .starts_with("cursor_synthetic_or_meta:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_META)
-        .unwrap_err()
-        .starts_with("cursor_synthetic_or_meta:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_ORPHAN)
-        .unwrap_err()
-        .starts_with("cursor_stale_or_off_branch:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_SYNTH)
-        .unwrap_err()
-        .starts_with("cursor_stale_or_off_branch:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_TOOL_TEXT)
-        .unwrap_err()
-        .starts_with("cursor_partial_or_incomplete:"));
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_TOOL_USE)
-        .unwrap_err()
-        .starts_with("cursor_partial_or_incomplete:"));
-    assert_eq!(
-        verify_native_assistant_cursor_jsonl(SESSION, &jsonl, A_FINAL)
-            .unwrap()
-            .cursor_uuid,
-        A_FINAL
+    // Missing cursor fails closed.
+    assert!(
+        slice_inherited_prefix_by_cursor(rows.clone(), UUID_MISSING, explicit_cursor)
+            .unwrap_err()
+            .starts_with("cursor_missing:")
     );
-
-    // Duplicate UUID fails closed as ambiguous.
-    let dup = jsonl_lines(&[
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_FINAL, "message": {"id": "msg_1", "role": "assistant", "content": [{"type": "text", "text": "One"}]}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_FINAL, "message": {"id": "msg_2", "role": "assistant", "content": [{"type": "text", "text": "Two"}]}}),
-    ]);
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &dup, A_FINAL)
-        .unwrap_err()
-        .starts_with("cursor_ambiguous:"));
-
-    // Synthetic assistant model on the active chain fails closed as synthetic.
-    let synth_on_chain = jsonl_lines(&[
-        serde_json::json!({"sessionId": SESSION, "type": "user", "uuid": U1, "parentUuid": null, "message": {"role": "user", "content": "Hi"}}),
-        serde_json::json!({"sessionId": SESSION, "type": "assistant", "uuid": A_SYNTH, "parentUuid": U1, "message": {"id": "msg_synth", "model": "<synthetic>", "role": "assistant", "content": [{"type": "text", "text": "Synthetic"}]}}),
-    ]);
-    assert!(verify_native_assistant_cursor_jsonl(SESSION, &synth_on_chain, A_SYNTH)
-        .unwrap_err()
-        .starts_with("cursor_synthetic_or_meta:"));
+    // Display id equal to UUID must NEVER authorize a cut when verified cursor evidence is absent.
+    let display_id_only = vec![row(UUID_B, "assistant", "Reply B")];
+    assert!(
+        slice_inherited_prefix_by_cursor(display_id_only, UUID_B, verified_row_fork_cursor)
+            .unwrap_err()
+            .starts_with("cursor_missing:")
+    );
+    // Non-assistant, empty, system-subtype, and inherited rows cannot serve as assistant cursors.
+    for ineligible in [
+        row("u-b", "user", "Prompt B"),
+        row("msg_b:text:0", "assistant", ""),
+        ChatMsg {
+            system_subtype: Some("api_error".into()),
+            ..row("msg_b:text:0", "assistant", "err")
+        },
+        ChatMsg {
+            inherited_from_session_id: Some("parent".into()),
+            ..row("msg_b:text:0", "assistant", "Reply B")
+        },
+    ] {
+        assert!(
+            slice_inherited_prefix_by_cursor(vec![ineligible], UUID_B, |_| Some(UUID_B))
+                .unwrap_err()
+                .starts_with("cursor_not_assistant:")
+        );
+    }
+    // Duplicate/ambiguous cursor across rows fails closed.
+    assert!(slice_inherited_prefix_by_cursor(
+        vec![
+            row("msg_1:text:0", "assistant", "One"),
+            row("msg_2:text:0", "assistant", "Two"),
+        ],
+        UUID_B,
+        |_| Some(UUID_B),
+    )
+    .unwrap_err()
+    .starts_with("cursor_ambiguous:"));
 }
 
 #[test]
-fn stored_fork_snapshot_slices_prefix_inclusive_and_switches_to_child_history_without_mutating_parent() {
-    const SOURCE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    const CHILD: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
-    const U_A: &str = "11111111-1111-4111-8111-111111111111";
-    const A_A: &str = "11111111-1111-4111-8111-111111111112";
-    const U_B: &str = "22222222-2222-4222-8222-222222222221";
-    const A_B: &str = "22222222-2222-4222-8222-222222222222";
-    const U_C: &str = "33333333-3333-4333-8333-333333333331";
-    const A_C: &str = "33333333-3333-4333-8333-333333333332";
-    const U_D: &str = "44444444-4444-4444-8444-444444444441";
-    const A_D: &str = "44444444-4444-4444-8444-444444444442";
-
+fn stored_inherited_snapshot_uses_bounded_window_fails_closed_on_unverified_cursor_and_switches_to_own_file() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
-    let parent_path = root.path().join(format!("{SOURCE}.claude.jsonl"));
-    let parent_jsonl = jsonl_lines(&[
-        serde_json::json!({"sessionId": SOURCE, "type": "user", "uuid": U_A, "parentUuid": null, "message": {"role": "user", "content": "A prompt"}}),
-        serde_json::json!({"sessionId": SOURCE, "type": "assistant", "uuid": A_A, "parentUuid": U_A, "message": {"id": "msg_a", "role": "assistant", "content": [{"type": "text", "text": "A reply"}]}}),
-        serde_json::json!({"sessionId": SOURCE, "type": "user", "uuid": U_B, "parentUuid": A_A, "message": {"role": "user", "content": "B prompt"}}),
-        serde_json::json!({"sessionId": SOURCE, "type": "assistant", "uuid": A_B, "parentUuid": U_B, "message": {"id": "msg_b", "role": "assistant", "content": [{"type": "text", "text": "B reply"}]}}),
-        serde_json::json!({"sessionId": SOURCE, "type": "user", "uuid": U_C, "parentUuid": A_B, "message": {"role": "user", "content": "C prompt"}}),
-        serde_json::json!({"sessionId": SOURCE, "type": "assistant", "uuid": A_C, "parentUuid": U_C, "message": {"id": "msg_c", "role": "assistant", "content": [{"type": "text", "text": "C reply"}]}}),
-    ]);
-    std::fs::write(&parent_path, &parent_jsonl).unwrap();
+    let source_path = root.path().join("runtime-session.stored.jsonl");
+    write_stored_runtime_rows(&source_path, &[("u-a", "Prompt A"), ("u-b", "Prompt B")]);
 
     let (mut mux, tab_id) = MultiplexerState::new();
     {
         let tab = mux.get_tab_mut(&tab_id).unwrap();
-        tab.agent_type = Some("claude-cursor-stored-fixture".into());
-        tab.agent_session_id = Some(CHILD.into());
-        tab.fork_source_session_id = Some(SOURCE.into());
-        tab.agent_runtime_config = Some(serde_json::json!({ "forkCursor": A_B }));
+        tab.agent_type = Some("runtime-stored-fixture".into());
+        tab.agent_session_id = Some("child-session".into());
+        tab.fork_source_session_id = Some("runtime-session".into());
         tab.cwd = Some(cwd.clone());
         tab.backing = TabBacking::ChatBackend {
-            plugin_id: "claude-cursor-stored-fixture".into(),
-            session_id: CHILD.into(),
+            plugin_id: "runtime-stored-fixture".into(),
+            session_id: "child-session".into(),
         };
     }
     let fixture = ServiceFixture::new(mux);
     fixture
         .service
         .agent_registry
-        .register_provider(Box::new(ClaudeCursorStoredProvider));
+        .register_provider(Box::new(StoredRuntimeProvider));
 
-    // Before child transcript materializes, child snapshot retains ONLY prefix A/B inclusive (never C).
+    // Ordinary whole-session deferred fork reads bounded inherited history until own transcript exists.
     let (rows, total) = super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0).unwrap();
-    assert_eq!(total, 4);
+    assert_eq!(total, 2);
     assert_eq!(
         rows.iter().map(|r| r.content.as_str()).collect::<Vec<_>>(),
-        ["A prompt", "A reply", "B prompt", "B reply"]
+        ["Prompt A", "Prompt B"]
     );
     assert!(rows
         .iter()
-        .all(|r| r.inherited_from_session_id.as_deref() == Some(SOURCE)));
+        .all(|r| r.inherited_from_session_id.as_deref() == Some("runtime-session")));
 
-    // Missing cursor fails closed instead of leaking full parent transcript.
+    // With an explicit forkCursor present but unverified on projected rows, snapshot fails closed (never leaks full source).
     fixture
         .service
         .mux
         .write()
         .get_tab_mut(&tab_id)
         .unwrap()
-        .agent_runtime_config = Some(serde_json::json!({ "forkCursor": "99999999-9999-4999-8999-999999999999" }));
+        .agent_runtime_config =
+        Some(serde_json::json!({ "forkCursor": "22222222-2222-4222-8222-222222222222" }));
     assert!(super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0)
         .unwrap_err()
         .starts_with("cursor_missing:"));
 
-    // Restore valid cursor and materialize child A/B/D transcript; child reads only its own A/B/D and parent remains A/B/C.
-    fixture
-        .service
-        .mux
-        .write()
-        .get_tab_mut(&tab_id)
-        .unwrap()
-        .agent_runtime_config = Some(serde_json::json!({ "forkCursor": A_B }));
-    let child_path = root.path().join(format!("{CHILD}.claude.jsonl"));
-    let child_jsonl = jsonl_lines(&[
-        serde_json::json!({"sessionId": CHILD, "type": "user", "uuid": U_A, "parentUuid": null, "message": {"role": "user", "content": "A prompt"}}),
-        serde_json::json!({"sessionId": CHILD, "type": "assistant", "uuid": A_A, "parentUuid": U_A, "message": {"id": "msg_a", "role": "assistant", "content": [{"type": "text", "text": "A reply"}]}}),
-        serde_json::json!({"sessionId": CHILD, "type": "user", "uuid": U_B, "parentUuid": A_A, "message": {"role": "user", "content": "B prompt"}}),
-        serde_json::json!({"sessionId": CHILD, "type": "assistant", "uuid": A_B, "parentUuid": U_B, "message": {"id": "msg_b", "role": "assistant", "content": [{"type": "text", "text": "B reply"}]}}),
-        serde_json::json!({"sessionId": CHILD, "type": "user", "uuid": U_D, "parentUuid": A_B, "message": {"role": "user", "content": "D prompt"}}),
-        serde_json::json!({"sessionId": CHILD, "type": "assistant", "uuid": A_D, "parentUuid": U_D, "message": {"id": "msg_d", "role": "assistant", "content": [{"type": "text", "text": "D reply"}]}}),
-    ]);
-    std::fs::write(&child_path, &child_jsonl).unwrap();
+    // Once child's own transcript exists, inherited source is no longer consulted.
+    let child_path = root.path().join("child-session.stored.jsonl");
+    write_stored_runtime_rows(&child_path, &[("u-d", "Child own")]);
+    // StoredRuntimeProvider rejects session_id != "runtime-session", proving runtime_stored targeted child-session instead of source.
+    assert!(super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0).is_err());
+}
 
-    let (own_rows, own_total) = super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0).unwrap();
-    assert_eq!(own_total, 6);
-    assert_eq!(
-        own_rows.iter().map(|r| r.content.as_str()).collect::<Vec<_>>(),
-        ["A prompt", "A reply", "B prompt", "B reply", "D prompt", "D reply"]
-    );
-    assert!(own_rows.iter().all(|r| r.inherited_from_session_id.is_none()));
-    assert_eq!(std::fs::read_to_string(&parent_path).unwrap(), parent_jsonl);
+#[test]
+fn thread_history_scope_and_cursor_guards_reject_mismatched_identity_and_ambiguous_or_display_cursors() {
+    use crate::service::agent_runtime::thread_history::{
+        has_unique_complete_assistant_cursor, verify_fork_scope, LiveForkScope,
+        ThreadHistoryBinding,
+    };
+
+    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
+    let current = ThreadHistoryBinding {
+        thread_id: "sess-1".into(),
+        binding_nonce: "nonce-1".into(),
+        epoch: 7,
+        account_id: None,
+        launch_profile: None,
+        installation_id: None,
+    };
+    let live = LiveForkScope {
+        provider: "claude".into(),
+        account_id: "acct-1".into(),
+        tab_account_id: Some("acct-1".into()),
+        launch_profile: Some("work".into()),
+        installation_id: Some("inst-1".into()),
+        store_provider: Some("claude".into()),
+        store_profile: Some("work".into()),
+    };
+    let exact_request = ThreadHistoryBinding {
+        account_id: Some("acct-1".into()),
+        launch_profile: Some("work".into()),
+        installation_id: Some("inst-1".into()),
+        ..current.clone()
+    };
+
+    assert!(verify_fork_scope(&exact_request, &current, &live, true).is_ok());
+    // Non-assistant-cursor callers omit optional scope fields and still pass when live state is consistent.
+    assert!(verify_fork_scope(&current, &current, &live, false).is_ok());
+
+    // Assistant-cursor callers MUST provide explicit matching account, profile, and installation bindings.
+    assert!(verify_fork_scope(&current, &current, &live, true)
+        .unwrap_err()
+        .starts_with("account_mismatch:"));
+    assert!(verify_fork_scope(
+        &ThreadHistoryBinding {
+            launch_profile: None,
+            ..exact_request.clone()
+        },
+        &current,
+        &live,
+        true,
+    )
+    .unwrap_err()
+    .starts_with("profile_mismatch:"));
+    assert!(verify_fork_scope(
+        &ThreadHistoryBinding {
+            installation_id: None,
+            ..exact_request.clone()
+        },
+        &current,
+        &live,
+        true,
+    )
+    .unwrap_err()
+    .starts_with("installation_mismatch:"));
+
+    // Mismatched thread, nonce, epoch, account, profile, installation, or drifted tab/store state all fail closed.
+    for (bad_req, bad_live) in [
+        (
+            ThreadHistoryBinding {
+                thread_id: "sess-other".into(),
+                ..exact_request.clone()
+            },
+            live.clone(),
+        ),
+        (
+            ThreadHistoryBinding {
+                binding_nonce: "nonce-stale".into(),
+                ..exact_request.clone()
+            },
+            live.clone(),
+        ),
+        (
+            ThreadHistoryBinding {
+                epoch: 8,
+                ..exact_request.clone()
+            },
+            live.clone(),
+        ),
+        (
+            ThreadHistoryBinding {
+                account_id: Some("acct-other".into()),
+                ..exact_request.clone()
+            },
+            live.clone(),
+        ),
+        (
+            ThreadHistoryBinding {
+                launch_profile: Some("personal".into()),
+                ..exact_request.clone()
+            },
+            live.clone(),
+        ),
+        (
+            ThreadHistoryBinding {
+                installation_id: Some("inst-other".into()),
+                ..exact_request.clone()
+            },
+            live.clone(),
+        ),
+        (
+            exact_request.clone(),
+            LiveForkScope {
+                tab_account_id: Some("acct-drifted".into()),
+                ..live.clone()
+            },
+        ),
+        (
+            exact_request.clone(),
+            LiveForkScope {
+                store_provider: Some("foreign-provider".into()),
+                ..live.clone()
+            },
+        ),
+        (
+            exact_request.clone(),
+            LiveForkScope {
+                store_profile: Some("drifted-profile".into()),
+                ..live.clone()
+            },
+        ),
+    ] {
+        assert!(verify_fork_scope(&bad_req, &current, &bad_live, true).is_err());
+    }
+
+    let assistant_b = ChatMsg {
+        id: "msg_b:text:0".into(),
+        kind: "assistant".into(),
+        content: "Answer B".into(),
+        tool_flow_id: Some("sess-1:turn:send-2".into()),
+        ..Default::default()
+    };
+    assert!(has_unique_complete_assistant_cursor(
+        &[assistant_b.clone()],
+        UUID_B,
+        |row| (row.id == "msg_b:text:0").then_some(UUID_B),
+    ));
+    // Display id / prefix / "latest" / synthetic / ambiguous / unverified all fail closed.
+    assert!(!has_unique_complete_assistant_cursor(
+        &[ChatMsg {
+            id: UUID_B.into(),
+            ..assistant_b.clone()
+        }],
+        UUID_B,
+        verified_row_fork_cursor,
+    ));
+    assert!(!has_unique_complete_assistant_cursor(
+        &[assistant_b.clone()],
+        "latest",
+        |_| Some("latest"),
+    ));
+    assert!(!has_unique_complete_assistant_cursor(
+        &[assistant_b.clone(), assistant_b],
+        UUID_B,
+        |_| Some(UUID_B),
+    ));
 }

@@ -11,6 +11,23 @@ pub struct ThreadHistoryBinding {
     pub thread_id: String,
     pub binding_nonce: String,
     pub epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installation_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LiveForkScope {
+    pub provider: String,
+    pub account_id: String,
+    pub tab_account_id: Option<String>,
+    pub launch_profile: Option<String>,
+    pub installation_id: Option<String>,
+    pub store_provider: Option<String>,
+    pub store_profile: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -33,7 +50,138 @@ fn binding(
             .ok_or("Runtime thread unavailable")?,
         binding_nonce: context.binding_nonce.clone(),
         epoch: context.epoch,
+        account_id: None,
+        launch_profile: None,
+        installation_id: None,
     })
+}
+
+fn binding_identity_matches(
+    requested: &ThreadHistoryBinding,
+    current: &ThreadHistoryBinding,
+) -> bool {
+    requested.thread_id == current.thread_id
+        && requested.binding_nonce == current.binding_nonce
+        && requested.epoch == current.epoch
+}
+
+pub(crate) fn verify_fork_scope(
+    requested: &ThreadHistoryBinding,
+    current: &ThreadHistoryBinding,
+    live: &LiveForkScope,
+    require_explicit_scope: bool,
+) -> Result<(), String> {
+    if !binding_identity_matches(requested, current) {
+        return Err("Thread history binding changed; refresh and try again".into());
+    }
+    let live_account = if live.account_id.is_empty() {
+        "default"
+    } else {
+        live.account_id.as_str()
+    };
+    if let Some(tab_account) = live
+        .tab_account_id
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        if tab_account != live_account {
+            return Err("account_mismatch: live runtime account differs from tab account".into());
+        }
+    }
+    if let Some(store_provider) = live.store_provider.as_deref() {
+        if store_provider != live.provider {
+            return Err(
+                "profile_mismatch: session store provider differs from live runtime provider"
+                    .into(),
+            );
+        }
+    }
+    if let Some(store_profile) = live
+        .store_profile
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        if live.launch_profile.as_deref() != Some(store_profile) {
+            return Err(
+                "profile_mismatch: session store profile differs from live launch profile".into(),
+            );
+        }
+    }
+    match requested
+        .account_id
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        Some(expected) if expected != live_account => {
+            return Err(format!(
+                "account_mismatch: expected account '{expected}', live runtime belongs to '{live_account}'"
+            ));
+        }
+        None if require_explicit_scope => {
+            return Err(
+                "account_mismatch: verified cursor branch requires exact account binding".into(),
+            );
+        }
+        _ => {}
+    }
+    match requested
+        .launch_profile
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        Some(expected) if live.launch_profile.as_deref() != Some(expected) => {
+            return Err(format!(
+                "profile_mismatch: expected launch profile '{expected}', live profile differs"
+            ));
+        }
+        None if require_explicit_scope && live.launch_profile.is_some() => {
+            return Err(
+                "profile_mismatch: verified cursor branch requires exact launch profile binding"
+                    .into(),
+            );
+        }
+        _ => {}
+    }
+    match requested
+        .installation_id
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        Some(expected) if live.installation_id.as_deref() != Some(expected) => {
+            return Err(format!(
+                "installation_mismatch: expected installation '{expected}', host installation differs"
+            ));
+        }
+        None if require_explicit_scope && live.installation_id.is_some() => {
+            return Err(
+                "installation_mismatch: verified cursor branch requires exact installation binding"
+                    .into(),
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(crate) fn has_unique_complete_assistant_cursor(
+    items: &[crate::agent::chat_types::ChatMsg],
+    cursor_uuid: &str,
+    cursor_of: impl Fn(&crate::agent::chat_types::ChatMsg) -> Option<&str>,
+) -> bool {
+    if !crate::service::tab_chat::fork_history::is_native_uuid(cursor_uuid) {
+        return false;
+    }
+    let mut all_matches = 0usize;
+    let mut eligible_matches = 0usize;
+    for row in items {
+        if cursor_of(row) == Some(cursor_uuid) {
+            all_matches += 1;
+            if crate::service::tab_chat::fork_history::is_complete_own_assistant_row(row) {
+                eligible_matches += 1;
+            }
+        }
+    }
+    all_matches == 1 && eligible_matches == 1
 }
 
 fn authorize(
@@ -47,7 +195,11 @@ fn authorize(
     if request.turn_id.trim().is_empty() || request.turn_id.len() > 4096 {
         return Err("Invalid turn boundary".into());
     }
-    if request.binding.as_ref() != Some(current) {
+    if !request
+        .binding
+        .as_ref()
+        .is_some_and(|req| binding_identity_matches(req, current))
+    {
         return Err("Thread history binding changed; refresh and try again".into());
     }
     if request.action == RuntimeThreadHistoryAction::Revert && !request.confirmed {
@@ -102,6 +254,15 @@ pub async fn operate(
     tab_id: &str,
     request: ThreadHistoryRequest,
 ) -> Result<Value, String> {
+    operate_with_policy(svc, tab_id, request, false).await
+}
+
+async fn operate_with_policy(
+    svc: &ServiceContext,
+    tab_id: &str,
+    request: ThreadHistoryRequest,
+    allow_whole_session_latest: bool,
+) -> Result<Value, String> {
     let session = engine::ensure_addressed(svc, tab_id)
         .await
         .map_err(|error| error.to_string())?;
@@ -117,12 +278,17 @@ pub async fn operate(
     {
         return Err("An active source thread cannot be forked".into());
     }
-    let capability = session
+    let runtime_capability = session
         .adapter
         .lock()
         .as_ref()
-        .and_then(|provider| provider.agent_runtime())
-        .and_then(|capability| capability.thread_history);
+        .and_then(|provider| provider.agent_runtime());
+    let capability = runtime_capability
+        .as_ref()
+        .and_then(|cap| cap.thread_history.clone());
+    let is_sdk_runtime = runtime_capability
+        .as_ref()
+        .is_some_and(|cap| cap.sdk_runtime.is_some());
     let session_fork_advertised = request.action == RuntimeThreadHistoryAction::Fork
         && session
             .state
@@ -140,24 +306,16 @@ pub async fn operate(
         None => return Err("Thread history actions unsupported by provider".into()),
     };
     authorize(&request, &effective_capability, &current)?;
-    let turn_visible = {
-        let cache = session.cache.lock();
-        cache.has_turn(&request.turn_id)
-            || (session_fork_advertised
-                && (request.turn_id == "latest"
-                    || cache
-                        .snapshot()
-                        .iter()
-                        .any(|row| row.id.starts_with(&request.turn_id))))
-    };
-    if !turn_visible {
-        return Err("Selected turn is no longer in the visible transcript".into());
-    }
     let source = {
         let mux = svc.mux.read();
         let tab = mux.get_tab(tab_id).cloned().ok_or("Source tab not found")?;
         if !matches!(&tab.backing, TabBacking::ChatBackend { .. }) {
             return Err("Thread history requires a chat runtime tab".into());
+        }
+        if tab.agent_session_id.as_deref() != Some(current.thread_id.as_str())
+            || tab.session_binding_nonce.as_deref() != Some(current.binding_nonce.as_str())
+        {
+            return Err("Thread history binding changed; refresh and try again".into());
         }
         let workspace = mux
             .snapshot()
@@ -168,6 +326,73 @@ pub async fn operate(
             .ok_or("Source workspace unavailable")?;
         (tab, workspace)
     };
+    let assistant_cursor_mode = request.action == RuntimeThreadHistoryAction::Fork
+        && capability.is_none()
+        && session_fork_advertised
+        && is_sdk_runtime;
+    if request.action == RuntimeThreadHistoryAction::Fork {
+        let live_scope = LiveForkScope {
+            provider: session.provider.clone(),
+            account_id: session.account.lock().clone(),
+            tab_account_id: source.0.restorable_launch.account_id.clone(),
+            launch_profile: super::launch_profile::of_tab(&source.0),
+            installation_id: super::login::local_installation_id(svc),
+            store_provider: source
+                .0
+                .restorable_launch
+                .session_store
+                .as_ref()
+                .map(|store| store.provider.clone()),
+            store_profile: source
+                .0
+                .restorable_launch
+                .session_store
+                .as_ref()
+                .and_then(|store| store.profile.clone()),
+        };
+        let requested_binding = request
+            .binding
+            .as_ref()
+            .ok_or("Thread history binding changed; refresh and try again")?;
+        let require_explicit_scope = assistant_cursor_mode && !allow_whole_session_latest;
+        verify_fork_scope(requested_binding, &current, &live_scope, require_explicit_scope)?;
+    }
+    let turn_visible = {
+        let cache = session.cache.lock();
+        if capability.is_some() {
+            cache.has_turn(&request.turn_id)
+        } else if assistant_cursor_mode {
+            if allow_whole_session_latest && request.turn_id == "latest" {
+                true
+            } else {
+                // Assistant-cursor mode requires exact verified native assistant cursor proof, never "latest" or row.id prefix.
+                has_unique_complete_assistant_cursor(
+                    &cache.snapshot(),
+                    &request.turn_id,
+                    crate::service::tab_chat::fork_history::verified_row_fork_cursor,
+                )
+            }
+        } else if session_fork_advertised {
+            (allow_whole_session_latest && request.turn_id == "latest")
+                || cache.has_turn(&request.turn_id)
+                || cache.snapshot().iter().any(|row| {
+                    row.id == request.turn_id
+                        || row
+                            .id
+                            .strip_prefix(&request.turn_id)
+                            .is_some_and(|rest| rest.starts_with(':'))
+                })
+        } else {
+            false
+        }
+    };
+    if !turn_visible {
+        return Err(if assistant_cursor_mode {
+            "Selected assistant message cursor is unavailable or unverified".into()
+        } else {
+            "Selected turn is no longer in the visible transcript".into()
+        });
+    }
     match request.action {
         RuntimeThreadHistoryAction::Fork => {
             fork(
@@ -205,7 +430,7 @@ pub fn fork_live_session_blocking(
     let owner = svc.clone();
     let tab = tab_id.to_string();
     let value = super::blocking::task(async move {
-        operate(
+        operate_with_policy(
             &owner,
             &tab,
             ThreadHistoryRequest {
@@ -214,6 +439,7 @@ pub fn fork_live_session_blocking(
                 confirmed: false,
                 binding: Some(current),
             },
+            true,
         )
         .await
     })??;
@@ -453,6 +679,9 @@ mod tests {
             thread_id: "source-thread".into(),
             binding_nonce: "source-nonce".into(),
             epoch: 4,
+            account_id: None,
+            launch_profile: None,
+            installation_id: None,
         }
     }
 
@@ -582,6 +811,9 @@ module.exports = {
                     thread_id: source_context.thread_id.clone().unwrap(),
                     binding_nonce: source_context.binding_nonce.clone(),
                     epoch: source_context.epoch,
+                    account_id: None,
+                    launch_profile: None,
+                    installation_id: None,
                 }),
             },
         )
