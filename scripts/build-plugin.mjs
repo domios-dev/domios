@@ -16,6 +16,7 @@
 // the view route swaps per-load are preserved.
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import {
   writeFileSync,
   readFileSync,
@@ -24,7 +25,7 @@ import {
   readdirSync,
   unlinkSync,
 } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -123,5 +124,155 @@ async function buildUi() {
   );
 }
 
+const EXCLUDED_SDK_PLATFORM_PACKAGES = [
+  "@anthropic-ai/claude-agent-sdk-darwin-arm64",
+  "@anthropic-ai/claude-agent-sdk-darwin-x64",
+  "@anthropic-ai/claude-agent-sdk-linux-arm64",
+  "@anthropic-ai/claude-agent-sdk-linux-arm64-musl",
+  "@anthropic-ai/claude-agent-sdk-linux-x64",
+  "@anthropic-ai/claude-agent-sdk-linux-x64-musl",
+  "@anthropic-ai/claude-agent-sdk-win32-arm64",
+  "@anthropic-ai/claude-agent-sdk-win32-x64",
+];
+
+function normalizeLf(text) {
+  return text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+}
+
+function sha256Normalized(text) {
+  return createHash("sha256").update(Buffer.from(normalizeLf(text), "utf8")).digest("hex");
+}
+
+function assertNoForbiddenSdkPlatformPackages(pluginDir) {
+  for (const base of [pluginDir, repo]) {
+    const scopeDir = resolve(base, "node_modules", "@anthropic-ai");
+    if (!existsSync(scopeDir)) continue;
+    for (const entry of readdirSync(scopeDir)) {
+      if (entry.startsWith("claude-agent-sdk-")) {
+        throw new Error(`forbidden optional SDK platform package installed: ${resolve(scopeDir, entry)}`);
+      }
+    }
+  }
+}
+
+function resolvePackageJsonPath(pluginDir, pkgName, pluginRequire) {
+  const segments = pkgName.split("/");
+  for (const base of [pluginDir, repo]) {
+    const candidate = resolve(base, "node_modules", ...segments, "package.json");
+    if (existsSync(candidate)) return candidate;
+  }
+  return pluginRequire.resolve(`${pkgName}/package.json`);
+}
+
+async function buildSdkRuntime() {
+  const manifestPath = resolve(pluginDir, "plugin.json");
+  if (!existsSync(manifestPath)) return;
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const sdkRuntime = manifest?.capabilities?.agentRuntime?.sdkRuntime;
+  if (!sdkRuntime) return;
+
+  const pluginPkgPath = resolve(pluginDir, "package.json");
+  const pluginPkg = JSON.parse(readFileSync(pluginPkgPath, "utf8"));
+  const declaredDeps = pluginPkg.dependencies || {};
+  const sdkPackage = sdkRuntime.sdkPackage;
+  const expectedVersion = sdkRuntime.sdkVersion;
+  if (declaredDeps[sdkPackage] !== expectedVersion) {
+    throw new Error(
+      `${pluginPath}/package.json must exact-pin ${sdkPackage}@${expectedVersion} in dependencies (found ${declaredDeps[sdkPackage] ?? "absent"})`,
+    );
+  }
+  assertNoForbiddenSdkPlatformPackages(pluginDir);
+
+  const pluginRequire = createRequire(pluginPkgPath);
+  const sdkPkgJsonPath = resolvePackageJsonPath(pluginDir, sdkPackage, pluginRequire);
+  const sdkPkgJson = JSON.parse(readFileSync(sdkPkgJsonPath, "utf8"));
+  if (sdkPkgJson.version !== expectedVersion) {
+    throw new Error(
+      `Installed ${sdkPackage} version ${sdkPkgJson.version} does not match pinned ${expectedVersion}; run pnpm install`,
+    );
+  }
+
+  const peers = {};
+  for (const peerName of Object.keys(sdkPkgJson.peerDependencies || {}).sort()) {
+    if (sdkPkgJson.peerDependenciesMeta?.[peerName]?.optional === true) continue;
+    const declaredPeer = declaredDeps[peerName];
+    if (typeof declaredPeer !== "string" || !/^\d+\.\d+\.\d+$/.test(declaredPeer)) {
+      throw new Error(
+        `${pluginPath}/package.json must exact-pin peer dependency ${peerName} for ${sdkPackage} (found ${declaredPeer ?? "absent"})`,
+      );
+    }
+    const peerPkgJson = JSON.parse(
+      readFileSync(resolvePackageJsonPath(pluginDir, peerName, pluginRequire), "utf8"),
+    );
+    if (peerPkgJson.version !== declaredPeer) {
+      throw new Error(
+        `Installed peer ${peerName}@${peerPkgJson.version} differs from pinned ${declaredPeer}; run pnpm install`,
+      );
+    }
+    peers[peerName] = peerPkgJson.version;
+  }
+
+  const scriptDirRel = posix.dirname(sdkRuntime.bundleScript);
+  const vendorDir = resolve(pluginDir, scriptDirRel, "vendor");
+  const entryName = "claude-agent-sdk.mjs";
+  const outBundle = resolve(vendorDir, entryName);
+  const outManifest = resolve(vendorDir, "claude-agent-sdk.manifest.json");
+
+  const blockPlatformPackages = {
+    name: "block-claude-sdk-platform-binaries",
+    setup(pluginBuild) {
+      pluginBuild.onResolve({ filter: /^@anthropic-ai\/claude-agent-sdk-/ }, (args) => ({
+        path: args.path,
+        namespace: "domios-excluded-sdk-platform",
+      }));
+      pluginBuild.onLoad({ filter: /.*/, namespace: "domios-excluded-sdk-platform" }, (args) => ({
+        contents: `throw new Error(${JSON.stringify(`Excluded optional Claude SDK platform binary package ${args.path}; Domios requires an explicit installed claude executable.`)});`,
+        loader: "js",
+      }));
+    },
+  };
+
+  const result = await build({
+    stdin: {
+      contents: `export * from ${JSON.stringify(sdkPackage)};\n`,
+      resolveDir: pluginDir,
+      loader: "js",
+    },
+    bundle: true,
+    format: "esm",
+    platform: "node",
+    target: "node18",
+    minify: true,
+    sourcemap: false,
+    write: false,
+    logLevel: "warning",
+    banner: {
+      js: 'import { createRequire as __domiosCreateRequire } from "node:module"; if (typeof globalThis.require === "undefined") { globalThis.require = __domiosCreateRequire(import.meta.url); }',
+    },
+    plugins: [blockPlatformPackages],
+  });
+
+  const bundleText = normalizeLf(result.outputFiles.map((f) => f.text).join(""));
+  const digest = sha256Normalized(bundleText);
+  const vendorManifest = {
+    schema: 1,
+    package: sdkPackage,
+    version: expectedVersion,
+    entry: entryName,
+    sha256: digest,
+    minHostRuntimeVersion: sdkRuntime.minHostRuntimeVersion,
+    peers,
+    excludedPlatformPackages: EXCLUDED_SDK_PLATFORM_PACKAGES,
+  };
+
+  mkdirSync(vendorDir, { recursive: true });
+  writeGenerated(outBundle, bundleText);
+  writeGenerated(outManifest, `${JSON.stringify(vendorManifest, null, 2)}\n`);
+  console.log(
+    `built ${id} sdk runtime -> ${pluginPath}/${scriptDirRel}/vendor/${entryName} (${(bundleText.length / 1024).toFixed(1)} KB, sha256:${digest.slice(0, 12)})`,
+  );
+}
+
 await buildLogic();
 await buildUi();
+await buildSdkRuntime();

@@ -190,24 +190,91 @@ pub(super) fn resolve_sdk_rerank(
         }
     }
 
+    if let Err(err) =
+        crate::service::agent_runtime::sdk_runtime_preflight::verify_plugin_trust(provider.as_ref())
+    {
+        log::warn!("[mem.rerank] {err} — preserving local order");
+        return SdkRerankResolution::Unavailable;
+    }
+
     let Some(bundle_dir) = provider.bundle_dir() else {
+        log::warn!(
+            "[mem.rerank] {} SDK runtime bundle directory unavailable — preserving local order",
+            provider.display_name()
+        );
         return SdkRerankResolution::Unavailable;
     };
     let Ok(canonical_root) = std::fs::canonicalize(&bundle_dir) else {
         return SdkRerankResolution::Unavailable;
     };
-    let Ok(rerank_script) = std::fs::canonicalize(canonical_root.join(RERANK_SCRIPT_REL)) else {
+    let candidate_script = canonical_root.join(RERANK_SCRIPT_REL);
+    let Ok(script_meta) = std::fs::symlink_metadata(&candidate_script) else {
+        log::warn!(
+            "[mem.rerank] {} SDK rerank script missing at {} — preserving local order",
+            provider.display_name(),
+            candidate_script.display()
+        );
+        return SdkRerankResolution::Unavailable;
+    };
+    if script_meta.file_type().is_symlink() || !script_meta.is_file() {
+        log::warn!(
+            "[mem.rerank] {} SDK rerank script at {} is not a regular non-symlink file — preserving local order",
+            provider.display_name(),
+            candidate_script.display()
+        );
+        return SdkRerankResolution::Unavailable;
+    }
+    let Ok(rerank_script) = std::fs::canonicalize(&candidate_script) else {
         return SdkRerankResolution::Unavailable;
     };
     if !rerank_script.starts_with(&canonical_root) || !rerank_script.is_file() {
+        return SdkRerankResolution::Unavailable;
+    }
+    if let Err(err) =
+        crate::service::agent_runtime::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+            &rerank_script,
+            &bundle_dir,
+            &sdk,
+        )
+    {
+        log::warn!("[mem.rerank] {err} — preserving local order");
         return SdkRerankResolution::Unavailable;
     }
 
     let node_probe = provider.probe_cli_binary(&runtime.command.binary);
     let node_binary = match node_probe.resolution {
         codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
-        _ => return SdkRerankResolution::Unavailable,
+        _ => {
+            log::warn!(
+                "[mem.rerank] {} — preserving local order",
+                crate::service::agent_runtime::sdk_runtime_preflight::missing_host_runtime_diagnostic(
+                    provider.as_ref(),
+                    &runtime.command.binary,
+                    &sdk.min_host_runtime_version,
+                    &node_probe.searched,
+                )
+            );
+            return SdkRerankResolution::Unavailable;
+        }
     };
+    if let Err(err) =
+        crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
+            &node_binary,
+            "Host runtime",
+        )
+    {
+        log::warn!("[mem.rerank] {err} — preserving local order");
+        return SdkRerankResolution::Unavailable;
+    }
+    if let Err(err) =
+        crate::service::agent_runtime::sdk_runtime_preflight::probe_host_runtime_version(
+            &node_binary,
+            &sdk.min_host_runtime_version,
+        )
+    {
+        log::warn!("[mem.rerank] {err} — preserving local order");
+        return SdkRerankResolution::Unavailable;
+    }
 
     let Some(cli_name) = sdk
         .required_cli_binary
@@ -219,8 +286,30 @@ pub(super) fn resolve_sdk_rerank(
     let cli_probe = provider.probe_cli_binary(cli_name);
     let claude_executable = match cli_probe.resolution {
         codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
-        _ => return SdkRerankResolution::Unavailable,
+        _ => {
+            log::warn!(
+                "[mem.rerank] {} CLI binary '{cli_name}' not found — preserving local order",
+                provider.display_name()
+            );
+            return SdkRerankResolution::Unavailable;
+        }
     };
+    if let Err(err) =
+        crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
+            &claude_executable,
+            provider.display_name(),
+        )
+    {
+        log::warn!("[mem.rerank] {err} — preserving local order");
+        return SdkRerankResolution::Unavailable;
+    }
+
+    let rerank_script = std::path::PathBuf::from(codeterm_paths::strip_verbatim_prefix(
+        &rerank_script.to_string_lossy(),
+    ));
+    let claude_executable = std::path::PathBuf::from(codeterm_paths::strip_verbatim_prefix(
+        &claude_executable.to_string_lossy(),
+    ));
 
     SdkRerankResolution::Ready(ClaudeSdkRerankTarget {
         node_binary,

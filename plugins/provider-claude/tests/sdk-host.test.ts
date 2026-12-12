@@ -20,6 +20,13 @@ import {
 } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { runIsolatedRerank } from "../sdk-host/rerank.mjs";
+import {
+  VENDOR_BUNDLE_FILE,
+  VENDOR_MANIFEST_FILE,
+  createPackagedSdkLoader,
+  sha256Normalized,
+  verifyVendorSdkBundle,
+} from "../sdk-host/runtimeResolution.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,6 +44,10 @@ const fakeClaudeBin = path.join(tmpDir, process.platform === "win32" ? "claude.e
 const fakeShellBin = path.join(tmpDir, process.platform === "win32" ? "powershell.exe" : "bash");
 fs.writeFileSync(fakeClaudeBin, "#!/bin/sh\n");
 fs.writeFileSync(fakeShellBin, "#!/bin/sh\n");
+if (process.platform !== "win32") {
+  fs.chmodSync(fakeClaudeBin, 0o755);
+  fs.chmodSync(fakeShellBin, 0o755);
+}
 
 try {
   // 1. Node version gate & executable validation fail closed on unsupported/shell/missing inputs.
@@ -955,6 +966,92 @@ try {
     });
     assert.equal(rerankBlocked.ok, false);
     assert.equal(unverifiedCalls, 1);
+  }
+
+  // 15. P1/P2 packaged vendor SDK resolution: spaces in path, digest/version verification,
+  //     forbidden platform packages, no ambient node_modules fallback, and Unix execute bit checks.
+  {
+    if (process.platform !== "win32") {
+      const nonExec = path.join(tmpDir, "claude-noexec");
+      fs.writeFileSync(nonExec, "#!/bin/sh\n");
+      fs.chmodSync(nonExec, 0o644);
+      const res = validateExecutablePath(nonExec);
+      assert.equal(res.ok, false);
+      assert.match(String(res.reason), /execute permissions/i);
+    }
+
+    const spacedHostDir = path.join(tmpDir, "Plugin Dir With Spaces", "sdk-host");
+    const vendorDir = path.join(spacedHostDir, "vendor");
+    fs.mkdirSync(vendorDir, { recursive: true });
+    const bundlePath = path.join(vendorDir, VENDOR_BUNDLE_FILE);
+    const manifestPath = path.join(vendorDir, VENDOR_MANIFEST_FILE);
+    const bundleSrc = "export function query() { return 'packaged-ok'; }\r\n";
+    fs.writeFileSync(bundlePath, bundleSrc, "utf8");
+    const expectedSha = sha256Normalized(bundleSrc);
+    const writeManifest = (overrides: Record<string, unknown> = {}) => {
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          schema: 1,
+          package: "@anthropic-ai/claude-agent-sdk",
+          version: PINNED_SDK_VERSION,
+          entry: VENDOR_BUNDLE_FILE,
+          sha256: expectedSha,
+          minHostRuntimeVersion: MIN_NODE_VERSION,
+          ...overrides,
+        }),
+      );
+    };
+    writeManifest();
+
+    const verified = verifyVendorSdkBundle({ sdkHostDir: spacedHostDir });
+    assert.equal(verified.ok, true);
+    assert.equal(verified.manifest.sha256, expectedSha);
+
+    const loaded = await createPackagedSdkLoader({ sdkHostDir: spacedHostDir })();
+    assert.equal(loaded.version, PINNED_SDK_VERSION);
+    assert.equal(loaded.digest, expectedSha);
+    assert.equal(loaded.module.query(), "packaged-ok");
+
+    // Tampered vendor bytes fail digest verification before import.
+    fs.writeFileSync(bundlePath, "export function query() { return 'tampered'; }\n", "utf8");
+    const tampered = verifyVendorSdkBundle({ sdkHostDir: spacedHostDir });
+    assert.equal(tampered.ok, false);
+    assert.equal(tampered.code, "digest_mismatch");
+    assert.match(tampered.reason, /update-system claude/);
+    const rerankTampered = await runIsolatedRerank({
+      prompt: "Rank",
+      model: "haiku",
+      timeoutMs: 5000,
+      nodeVersion: "v22.14.0",
+      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+      sdkLoader: createPackagedSdkLoader({ sdkHostDir: spacedHostDir }),
+    });
+    assert.equal(rerankTampered.ok, false);
+    assert.match(String(rerankTampered.error), /integrity check failed/i);
+    fs.writeFileSync(bundlePath, bundleSrc, "utf8");
+
+    // Version mismatch fails closed.
+    writeManifest({ version: "0.2.0" });
+    const badVersion = verifyVendorSdkBundle({ sdkHostDir: spacedHostDir });
+    assert.equal(badVersion.ok, false);
+    assert.equal(badVersion.code, "version_mismatch");
+    writeManifest();
+
+    // Forbidden optional platform binary package directory fails closed.
+    const forbiddenPkgDir = path.join(vendorDir, "claude-agent-sdk-linux-x64");
+    fs.mkdirSync(forbiddenPkgDir, { recursive: true });
+    const forbidden = verifyVendorSdkBundle({ sdkHostDir: spacedHostDir });
+    assert.equal(forbidden.ok, false);
+    assert.equal(forbidden.code, "forbidden_platform_package");
+    fs.rmSync(forbiddenPkgDir, { recursive: true, force: true });
+
+    // Missing vendor directory fails closed without falling back to developer node_modules.
+    fs.rmSync(vendorDir, { recursive: true, force: true });
+    await assert.rejects(
+      () => createPackagedSdkLoader({ sdkHostDir: spacedHostDir })(),
+      (err: any) => err.sdkFailureCode === "vendor_missing" && /Developer node_modules/i.test(err.message),
+    );
   }
 
   console.log("sdk-host.test.ts: all assertions passed");

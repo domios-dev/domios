@@ -147,6 +147,7 @@ fn command_from_receipt(mut command: AgentRuntimeCommand) -> AgentRuntimeCommand
 
 fn runtime_binary_failure(
     adapter: &dyn AgentProvider,
+    capability: &AgentRuntimeCapability,
     binary: &str,
     error: codeterm_plugin::js_runtime::manifest::RuntimeManifestError,
 ) -> RuntimeFailure {
@@ -154,8 +155,18 @@ fn runtime_binary_failure(
         error,
         codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable
     ) {
-        let platform = crate::agent::provider::current_platform_tag();
         let probe = adapter.probe_cli_binary(binary);
+        if let Some(sdk) = capability.sdk_runtime.as_ref() {
+            return RuntimeFailure::SpawnFailed {
+                reason: super::sdk_runtime_preflight::missing_host_runtime_diagnostic(
+                    adapter,
+                    binary,
+                    &sdk.min_host_runtime_version,
+                    &probe.searched,
+                ),
+            };
+        }
+        let platform = crate::agent::provider::current_platform_tag();
         let preflight = crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable {
             provider_id: adapter.id().to_string(),
             display_name: adapter.display_name().to_string(),
@@ -170,79 +181,10 @@ fn runtime_binary_failure(
     RuntimeFailure::Refused(error.to_string())
 }
 
+#[cfg(test)]
 fn verify_min_runtime_version(raw_output: &str, min_version: &str) -> Result<String, RuntimeFailure> {
-    let required = semver::Version::parse(min_version).map_err(|_| {
-        RuntimeFailure::Refused(format!("Invalid minimum host runtime version '{min_version}'"))
-    })?;
-    let token = raw_output
-        .split_whitespace()
-        .find_map(|part| {
-            let trimmed = part.trim_start_matches(['v', 'V']);
-            semver::Version::parse(trimmed).ok()
-        })
-        .ok_or_else(|| RuntimeFailure::SpawnFailed {
-            reason: format!(
-                "Host runtime version could not be verified against required >= {min_version}"
-            ),
-        })?;
-    if token < required {
-        return Err(RuntimeFailure::SpawnFailed {
-            reason: format!(
-                "Host runtime version {token} is below required minimum {min_version}"
-            ),
-        });
-    }
-    Ok(token.to_string())
-}
-
-fn probe_host_runtime_version(
-    binary: &std::path::Path,
-    min_version: &str,
-) -> Result<String, RuntimeFailure> {
-    let mut command = codeterm_plugin::provider_command::command(binary)
-        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
-    #[cfg(windows)]
-    crate::process_util::no_window_std(&mut command);
-    command
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let mut child = command.spawn().map_err(|error| RuntimeFailure::SpawnFailed {
-        reason: format!("Host runtime version probe failed: {error}"),
-    })?;
-    let mut stdout = child.stdout.take();
-    let timeout = std::time::Duration::from_secs(5);
-    let status = match wait_timeout::ChildExt::wait_timeout(&mut child, timeout) {
-        Ok(Some(status)) => status,
-        Ok(None) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(RuntimeFailure::SpawnFailed {
-                reason: "Host runtime version probe timed out".into(),
-            });
-        }
-        Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(RuntimeFailure::SpawnFailed {
-                reason: format!("Host runtime version probe failed: {error}"),
-            });
-        }
-    };
-    let mut bytes = Vec::new();
-    if let Some(reader) = stdout.take() {
-        let _ = std::io::Read::read_to_end(&mut std::io::Read::take(reader, 4096), &mut bytes);
-    }
-    if !status.success() {
-        return Err(RuntimeFailure::SpawnFailed {
-            reason: format!(
-                "Host runtime version probe exited with code {:?}",
-                status.code()
-            ),
-        });
-    }
-    verify_min_runtime_version(&String::from_utf8_lossy(&bytes), min_version)
+    super::sdk_runtime_preflight::verify_min_runtime_version(raw_output, min_version)
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })
 }
 
 fn resolve_sdk_runtime(
@@ -255,6 +197,8 @@ fn resolve_sdk_runtime(
     let Some(sdk) = selected.capability.sdk_runtime.clone() else {
         return Ok(());
     };
+    super::sdk_runtime_preflight::verify_plugin_trust(adapter)
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let bundle_dir = adapter.bundle_dir().ok_or_else(|| RuntimeFailure::SpawnFailed {
         reason: format!(
             "{} SDK runtime bundle directory is unavailable",
@@ -270,7 +214,15 @@ fn resolve_sdk_runtime(
         .ok_or_else(|| RuntimeFailure::SpawnFailed {
             reason: format!("{} SDK runtime host script missing", adapter.display_name()),
         })?;
-    let host_version = probe_host_runtime_version(binary, &sdk.min_host_runtime_version)?;
+    let vendor = super::sdk_runtime_preflight::verify_packaged_sdk_vendor(&script, &bundle_dir, &sdk)
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    super::sdk_runtime_preflight::verify_executable_binary(binary, "Host runtime")
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    let host_version = super::sdk_runtime_preflight::probe_host_runtime_version(
+        binary,
+        &sdk.min_host_runtime_version,
+    )
+    .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let script_arg = codeterm_paths::strip_verbatim_prefix(&script.to_string_lossy());
     selected.capability.command.args.insert(0, script_arg);
     if let Some(cli_bin) = sdk.required_cli_binary.as_deref() {
@@ -299,6 +251,11 @@ fn resolve_sdk_runtime(
                 });
             }
         };
+        super::sdk_runtime_preflight::verify_executable_binary(
+            &resolved_cli,
+            adapter.display_name(),
+        )
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
         selected.env.insert(
             sdk.executable_env.clone(),
             codeterm_paths::strip_verbatim_prefix(&resolved_cli.to_string_lossy()),
@@ -313,6 +270,9 @@ fn resolve_sdk_runtime(
     selected
         .env
         .insert("DOMIOS_SDK_HOST_RUNTIME_VERSION".into(), host_version);
+    selected
+        .env
+        .insert("DOMIOS_SDK_VENDOR_SHA256".into(), vendor.sha256);
     if let Some(installation_id) = super::login::local_installation_id(svc) {
         selected
             .env
@@ -408,14 +368,24 @@ pub(super) fn resolve(
             adapter
                 .authorize_agent_runtime(authority, selected.profile.as_deref())
                 .map_err(|error| {
-                    runtime_binary_failure(adapter, &selected.capability.command.binary, error)
+                    runtime_binary_failure(
+                        adapter,
+                        &selected.capability,
+                        &selected.capability.command.binary,
+                        error,
+                    )
                 })?
         }
     } else {
         adapter
             .authorize_agent_runtime(authority, selected.profile.as_deref())
             .map_err(|error| {
-                runtime_binary_failure(adapter, &selected.capability.command.binary, error)
+                runtime_binary_failure(
+                    adapter,
+                    &selected.capability,
+                    &selected.capability.command.binary,
+                    error,
+                )
             })?
     };
     resolve_sdk_runtime(svc, tab, adapter, &binary, &mut selected)?;

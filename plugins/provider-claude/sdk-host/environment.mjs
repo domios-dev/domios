@@ -92,7 +92,7 @@ export function meetsMinVersion(actualRaw, minRaw) {
   return true;
 }
 
-export function validateExecutablePath(execPath, fsPort = fs) {
+export function validateExecutablePath(execPath, fsPort = fs, platform = process.platform) {
   if (typeof execPath !== "string" || !execPath.trim()) {
     return { ok: false, reason: "Claude executable path is missing" };
   }
@@ -100,7 +100,7 @@ export function validateExecutablePath(execPath, fsPort = fs) {
   if (!path.isAbsolute(normalized)) {
     return { ok: false, reason: "Claude executable path must be absolute" };
   }
-  const base = path.basename(normalized).toLowerCase().replace(/\.exe$/, "");
+  const base = path.basename(normalized).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, "");
   if (DISALLOWED_SHELLS.has(base)) {
     return { ok: false, reason: "Claude executable cannot be a shell wrapper" };
   }
@@ -108,6 +108,12 @@ export function validateExecutablePath(execPath, fsPort = fs) {
     const stat = fsPort.statSync(normalized);
     if (!stat.isFile()) {
       return { ok: false, reason: "Claude executable path is not a regular file" };
+    }
+    if (platform !== "win32" && typeof stat.mode === "number" && (stat.mode & 0o111) === 0) {
+      return {
+        ok: false,
+        reason: `Claude executable lacks execute permissions (${normalized}); run chmod +x or reinstall Claude Code`,
+      };
     }
   } catch {
     return { ok: false, reason: "Claude executable path does not exist or is unreadable" };
