@@ -531,7 +531,9 @@ async fn run_native_task_control(
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, &process))
     {
-        return Err("Live runtime session or process changed during background task control".into());
+        return Err(
+            "Live runtime session or process changed during background task control".into(),
+        );
     }
     engine::validate_binding(svc, &session).map_err(|reason| reason.to_string())?;
     let after_context = session.context.lock().clone();
@@ -544,7 +546,8 @@ async fn run_native_task_control(
     if !matches!(result, RuntimeResult::Done) {
         return Err("Background task control returned an unexpected result".into());
     }
-    captured.ok_or_else(|| "Background task control reply was not confirmed by the live runtime".into())
+    captured
+        .ok_or_else(|| "Background task control reply was not confirmed by the live runtime".into())
 }
 
 pub(crate) async fn stop_native_task(

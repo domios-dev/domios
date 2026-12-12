@@ -92,9 +92,7 @@ pub fn read_output_with_origin(
         };
         let data = crate::service::agent_runtime::blocking::task(async move {
             crate::service::agent_runtime::background::request_native_task_output(
-                &svc_owned,
-                &tab_owned,
-                request,
+                &svc_owned, &tab_owned, request,
             )
             .await
         })??;
@@ -205,9 +203,7 @@ pub fn ask_stop_with_origin(
         };
         return crate::service::agent_runtime::blocking::task(async move {
             crate::service::agent_runtime::background::stop_native_task(
-                &svc_owned,
-                &tab_owned,
-                request,
+                &svc_owned, &tab_owned, request,
             )
             .await
         })?;

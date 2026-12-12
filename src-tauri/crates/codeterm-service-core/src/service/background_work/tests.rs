@@ -516,7 +516,10 @@ async fn scoped_native_control_capture_isolates_overlapping_reads_cancellation_a
     )
     .await;
     let _ = r2_done_tx.send(());
-    assert_eq!(r2_reply, Some(NativeControlReply::TaskOutput("tail-two".into())));
+    assert_eq!(
+        r2_reply,
+        Some(NativeControlReply::TaskOutput("tail-two".into()))
+    );
     assert_eq!(
         r1.await.expect("r1 joined"),
         Some(NativeControlReply::TaskOutput("tail-one".into()))

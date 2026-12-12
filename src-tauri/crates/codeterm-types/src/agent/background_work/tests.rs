@@ -153,7 +153,10 @@ fn ended_states_remain_distinct_and_reuse_requires_fresh_tool_identity() {
         roster.ended_states.get("t-fail"),
         Some(&BackgroundWorkState::Failed)
     );
-    assert_eq!(roster.tool_use_ids.get("t-ok").map(String::as_str), Some("call-1"));
+    assert_eq!(
+        roster.tool_use_ids.get("t-ok").map(String::as_str),
+        Some("call-1")
+    );
 
     // Late replay with the same tool_use_id or without launch evidence cannot revive terminal work.
     roster.observe(&launch("t-stop", "call-2"), "");

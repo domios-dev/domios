@@ -1070,7 +1070,9 @@ async fn run_inner(
                         context.thread_id.as_deref(),
                         request_value.get("taskId").and_then(Value::as_str),
                         request_value.get("runToken").and_then(Value::as_str),
-                        request_value.get("expectedGeneration").and_then(Value::as_u64),
+                        request_value
+                            .get("expectedGeneration")
+                            .and_then(Value::as_u64),
                     ) {
                         let reply_matches = reply_value.get("threadId").and_then(Value::as_str)
                             == Some(thread_id)
