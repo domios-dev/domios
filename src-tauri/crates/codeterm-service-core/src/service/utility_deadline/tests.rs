@@ -203,7 +203,6 @@ fn bind_owner_notice_channel(
     super::super::agent_delivery_outbox::test_boundary::Boundary,
     mpsc::Receiver<String>,
 ) {
-    drop(fixture.bind_recorded_agent_recipient(owner, session, nonce));
     let (notice_sent, notice_received) = mpsc::channel();
     let boundary = super::super::agent_delivery_outbox::test_boundary::Boundary::install(
         owner,
@@ -214,6 +213,8 @@ fn bind_owner_notice_channel(
         }),
         Arc::new(|| {}),
     );
+    // Restored owners hold delivery until their launch has resumed and authenticated.
+    fixture.resume_recorded_agent_recipient(owner, session, nonce);
     (boundary, notice_received)
 }
 
