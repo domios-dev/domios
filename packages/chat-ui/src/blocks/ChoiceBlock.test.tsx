@@ -86,6 +86,29 @@ function fakeChoiceHost() {
   const status = (element: HTMLElement) => element.querySelector('[data-testid="chat-block-status"]')?.textContent;
   const TEXT = 'Deploy to production now?\n<ds-choice options="[&quot;Ship it&quot;,&quot;Hold&quot;,&quot;Ask me later&quot;]" />';
 
+  test("first_run_actions_keep_bound_delivery_typed_reply_and_errors", async () => {
+    const text = '<ds-choice variant="first-run" options=\'["Plan","Explain"]\' />';
+    const { host, sent, finish, reply } = fakeChoiceHost();
+    await withRender(text, { choice: host }, "actions", async element => {
+      assert(!element.querySelector("header, details, code"), "intro actions expose card chrome");
+      await act(async () => { option(element, "Plan").click(); option(element, "Explain").click(); });
+      assert(sent.length === 1 && sent[0] === "Plan", "intro actions sent duplicate replies");
+      await act(async () => finish());
+      assert(option(element, "Plan").getAttribute("aria-pressed") === "true", "chosen action missing");
+      assert(option(element, "Explain").disabled, "other action remains open");
+    });
+    await withRender(text, { choice: host }, "typed-actions", async element => {
+      await act(async () => reply("typed-actions", "A direct task"));
+      assert(option(element, "Plan").disabled && option(element, "Explain").disabled, "typed reply did not close actions");
+    });
+    const failing = { ...host, choose: async () => { throw new Error("Unavailable target"); } };
+    await withRender(text, { choice: failing }, "failed-actions", async element => {
+      await act(async () => option(element, "Plan").click());
+      assert(element.querySelector('[role="alert"]')?.textContent?.includes("Unavailable target"), "action failure missing");
+      assert(!option(element, "Plan").disabled, "failed action cannot be retried");
+    });
+  });
+
   test("first_run_tiles_keep_the_same_single_reply_authority", async () => {
     const { host, sent, finish, reply } = fakeChoiceHost();
     const text = '<ds-choice variant="first-run" options=\'["3D","Development","Media","Other"]\' />';

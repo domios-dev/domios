@@ -4,6 +4,9 @@ use std::sync::Arc;
 
 mod actions;
 mod context;
+pub(crate) use context::system_locale;
+#[cfg(test)]
+pub(crate) use context::validated_locale;
 mod hardware;
 mod lifecycle;
 pub(crate) mod update_confirm;

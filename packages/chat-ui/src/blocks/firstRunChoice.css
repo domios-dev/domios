@@ -11,7 +11,34 @@
   gap: 8px;
 }
 
+.ct-first-run-choice-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ct-first-run-choice-action {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ct-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ct-fg) 3%, var(--ct-bg));
+  color: var(--ct-fg);
+  font: inherit;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
 @container (min-width: 30rem) {
+  .ct-first-run-choice-actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
   .ct-first-run-choice-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -43,23 +70,28 @@
   overflow-wrap: anywhere;
 }
 
-.ct-first-run-choice-tile:focus-visible {
+.ct-first-run-choice-tile:focus-visible,
+.ct-first-run-choice-action:focus-visible {
   outline: 2px solid var(--ct-accent);
   outline-offset: -2px;
 }
 
 .ct-first-run-choice-tile:hover:not(:disabled),
-.ct-first-run-choice-tile[data-picked] {
+.ct-first-run-choice-tile[data-picked],
+.ct-first-run-choice-action:hover:not(:disabled),
+.ct-first-run-choice-action[data-picked] {
   border-color: color-mix(in srgb, var(--ct-accent) 50%, var(--ct-border));
   background: color-mix(in srgb, var(--ct-accent) 10%, var(--ct-bg));
   color: var(--ct-accent);
 }
 
-.ct-first-run-choice-tile:disabled {
+.ct-first-run-choice-tile:disabled,
+.ct-first-run-choice-action:disabled {
   cursor: default;
 }
 
-.ct-first-run-choice-tile:disabled:not([data-picked]) {
+.ct-first-run-choice-tile:disabled:not([data-picked]),
+.ct-first-run-choice-action:disabled:not([data-picked]) {
   opacity: 0.4;
 }
 

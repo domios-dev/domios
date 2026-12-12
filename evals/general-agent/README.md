@@ -41,6 +41,12 @@ handling and ordering: useful help, deleting `bootstrap.md`, then
 `bootstrap:setup-complete`, then a single `bootstrap:post-setup-supporter`.
 Identity files are unnecessary. A finished flow must not repeat onboarding after
 reload or a provider switch. No expectation asserts the announcement's prose.
+The host supplies a bounded validated locale using its existing OS locale reader;
+the bootstrap never runs shell-based language detection or preliminary tool calls.
+General introduces itself by name and uses natural conjunctions in area labels.
+Two introductory actions use the same first-run variant as the four-area choice,
+rendered as calm pills without ordinary card chrome. Available tools must be
+verified before they are offered.
 
 The bootstrap is delivered alongside the General Agent instructions. Evaluating
 only `bootstrap_instructions.md` against the existing machine-control cases
@@ -127,6 +133,10 @@ and controls inside file previews.
 Manual far-end proof on a named dev instance with a fresh first-run profile:
 verify its build first; observe one short localized streamed greeting and a
 standalone native choice for 3D/animation, development, video/audio or other.
+Verify no locale command or preparation narration before the greeting. After an
+area tap, observe a short question and exactly two introductory action pills,
+full width on a narrow phone, without a header, hint, status dot or Details.
+Confirm typed input and failure/retry preserve the native choice behavior.
 Check Welcome wide and narrow, keyboard selection and explicit Start, consent
 decline/retry, and the unchanged install path. Only the selected local launch's
 verified authentication may replace Installed with Signed in. Installed-only,
@@ -145,4 +155,4 @@ with the wide/narrow screenshots and Iris review of that same build.
 This checks the real first-run journey beyond the sandbox bench and DOM harness.
 Never reset the production profile or use Playwright for this check.
 
-<!-- revision: 5 -->
+<!-- revision: 6 -->

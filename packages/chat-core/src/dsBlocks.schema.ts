@@ -208,7 +208,7 @@ export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | nu
     }
     case "choice": {
       const options = stringArray(a.options)?.map((label) => label.replace(/\s+/g, " ").trim());
-      if (a.variant !== undefined && (a.variant !== "first-run" || options?.length !== 4)) return null;
+      if (a.variant !== undefined && (a.variant !== "first-run" || !options || ![2, 4].includes(options.length))) return null;
       return options && options.length >= 2 && options.length <= 8 && options.every((label) => label.length > 0 && label.length <= 80)
         && new Set(options.map((label) => label.toLowerCase())).size === options.length ? { kind, options, ...(a.variant ? { variant: "first-run" as const } : {}) } : null;
     }

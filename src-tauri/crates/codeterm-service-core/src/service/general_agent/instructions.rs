@@ -424,8 +424,17 @@ pub(crate) fn render_wake_up_section(
 }
 
 pub(super) fn render_bootstrap_instructions() -> String {
-    crate::prompts::BOOTSTRAP_INSTRUCTIONS_TEMPLATE
-        .replace("{general_dir}", &general_dir().to_string_lossy())
+    render_bootstrap_template(
+        crate::prompts::BOOTSTRAP_INSTRUCTIONS_TEMPLATE,
+        &general_dir().to_string_lossy(),
+        &crate::service::analytics::system_locale(),
+    )
+}
+
+fn render_bootstrap_template(template: &str, directory: &str, locale: &str) -> String {
+    template
+        .replace("{general_dir}", directory)
+        .replace("{bootstrap_locale}", locale)
 }
 
 pub(super) fn ensure_bootstrap_instructions() -> Result<(), String> {

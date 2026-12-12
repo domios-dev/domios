@@ -53,10 +53,11 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
   };
 
   const picked = outcome.kind === "chosen" || outcome.kind === "sending" ? outcome.label : null;
-  if (variant === "first-run" && options.length === 4) {
+  if (variant === "first-run" && (options.length === 2 || options.length === 4)) {
+    const tiles = options.length === 4;
     return (
       <section data-chat-block="choice" aria-label="Choose a reply" className="ct-first-run-choice">
-        <div role="group" aria-label="Answers" className="ct-first-run-choice-grid">
+        <div role="group" aria-label="Answers" className={tiles ? "ct-first-run-choice-grid" : "ct-first-run-choice-actions"}>
           {options.map((label, index) => {
             const Icon = FIRST_RUN_ICONS[index];
             const isPicked = label === picked;
@@ -68,11 +69,11 @@ export function ChoiceBlock({ options, source, variant }: { options: string[]; s
                 aria-pressed={isPicked}
                 disabled={!open}
                 onClick={() => void choose(label)}
-                className="ct-first-run-choice-tile"
+                className={tiles ? "ct-first-run-choice-tile" : "ct-first-run-choice-action"}
                 data-picked={isPicked || undefined}
               >
-                <Icon size={20} aria-hidden="true" />
-                {isPicked && <Check size={14} aria-hidden="true" className="ct-first-run-choice-check" />}
+                {tiles && <Icon size={20} aria-hidden="true" />}
+                {isPicked && <Check size={14} aria-hidden="true" className={tiles ? "ct-first-run-choice-check" : undefined} />}
                 <span>{label}</span>
               </button>
             );
