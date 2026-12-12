@@ -677,10 +677,18 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
 
   const stopCalls: unknown[] = [];
   let rejectMessage: string | null = null;
+  let deferredStopReject: ((err: Error) => void) | null = null;
+  let deferNextStop = false;
   const { __setInvokeForTest } = await import("../../lib/bridge");
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
     if (command === "agent_provider_ask_stop_background_work") {
       stopCalls.push(args);
+      if (deferNextStop) {
+        deferNextStop = false;
+        return await new Promise<T>((_resolve, reject) => {
+          deferredStopReject = reject;
+        });
+      }
       if (rejectMessage) throw new Error(rejectMessage);
       return "written" as T;
     }
@@ -713,26 +721,29 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
     removeListener: vi.fn(),
     dispatchEvent: vi.fn(),
   })) as unknown as typeof window.matchMedia;
+  const renderScene = (msgs: NormalizedChatMessage[]) => root.render(
+    <div data-testid="tab-session-chat">
+      <div data-testid="tab-session-chat-messages">
+        <div data-message-id="toolu_sh1" ref={(node) => { if (node) node.scrollIntoView = scrollIntoView; }} />
+      </div>
+      <MuxStateStoreContext.Provider value={store}>
+        <AgentInspectionProvider onInspect={vi.fn()}>
+          <ComposerBackgroundWorkProvider tabId="tab-a" messages={msgs}>
+            <ComposerContextHeader
+              tabId="tab-a" workspaceId={null} delayed={[]} adapter={adapter}
+              onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined}
+            />
+          </ComposerBackgroundWorkProvider>
+        </AgentInspectionProvider>
+      </MuxStateStoreContext.Provider>
+    </div>,
+  );
+  const withShellFlags = (flags: Record<string, unknown>): NormalizedChatMessage[] => [
+    { ...claudeMessages[0], toolInput: { ...(claudeMessages[0].toolInput as Record<string, unknown>), ...flags } },
+    claudeMessages[1],
+  ];
   try {
-    await act(async () => {
-      root.render(
-        <div data-testid="tab-session-chat">
-          <div data-testid="tab-session-chat-messages">
-            <div data-message-id="toolu_sh1" ref={(node) => { if (node) node.scrollIntoView = scrollIntoView; }} />
-          </div>
-          <MuxStateStoreContext.Provider value={store}>
-            <AgentInspectionProvider onInspect={vi.fn()}>
-              <ComposerBackgroundWorkProvider tabId="tab-a" messages={claudeMessages}>
-                <ComposerContextHeader
-                  tabId="tab-a" workspaceId={null} delayed={[]} adapter={adapter}
-                  onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined}
-                />
-              </ComposerBackgroundWorkProvider>
-            </AgentInspectionProvider>
-          </MuxStateStoreContext.Provider>
-        </div>,
-      );
-    });
+    await act(async () => renderScene(claudeMessages));
     const chip = host.querySelector<HTMLButtonElement>('button[aria-label="1 background command, 1 sub-agent"]');
     expect(chip).not.toBeNull();
     expect(chip?.querySelectorAll(".ct-bg-chip__pair")).toHaveLength(2);
@@ -764,19 +775,32 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
       },
     ]);
 
-    // Proven refusal surfaces amber row state + muted safe reason inside expanded row (no red alert box),
-    // allows retry on proven refusal, and disables retry once outcome is uncertain (timeout).
-    rejectMessage = "Task is no longer running";
-    await act(async () => stopShell.click());
+    // Proven SDK refusal after prior stopping state transitions immediately to amber "stop not confirmed" +
+    // muted safe reason (no red alert box), re-enables Stop for explicit manual retry once host clears stopping,
+    // and removes retry control once outcome is uncertain.
+    deferNextStop = true;
+    await act(async () => {
+      panel.querySelector<HTMLButtonElement>('button[aria-label="Stop npm run"]')!.click();
+    });
+    await act(async () => renderScene(withShellFlags({ background_stopping: true, background_can_stop: false })));
+    expect(panel.querySelector('.ct-bg-row__state[data-state="stopping"]')?.textContent).toBe("stopping…");
+    expect(panel.querySelector<HTMLButtonElement>('button[aria-label="Stop npm run"]')?.disabled).toBe(true);
+    await act(async () => {
+      deferredStopReject!(new Error("Stop task request was refused by the live runtime: Task busy"));
+    });
     expect(panel.querySelector('.ct-bg-row__state[data-state="unconfirmed"]')?.textContent).toBe("stop not confirmed");
     expect(panel.querySelector('[role="alert"]')).toBeNull();
-    expect(panel.querySelector('[role="region"] [role="status"]')?.textContent).toContain("Stop refused: Task is no longer running.");
-    expect(panel.querySelector('button[aria-label="Stop npm run"]')).not.toBeNull();
+    expect(panel.querySelector('[role="region"] [role="status"]')?.textContent).toBe("Stop refused: Task busy.");
+    await act(async () => renderScene(withShellFlags({ background_stopping: false, background_can_stop: true })));
+    const retryBtn = panel.querySelector<HTMLButtonElement>('button[aria-label="Stop npm run"]');
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn?.disabled).toBe(false);
     expect(panel.querySelector('button[aria-label="Stop Audit auth flow"]')).not.toBeNull();
 
-    // Timeout / uncertain failure removes retry control while preserving sibling.
-    rejectMessage = "Stop task request timed out";
-    await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="Stop npm run"]')!.click());
+    // Generic / timeout failure removes retry control while preserving sibling.
+    rejectMessage = "Stop task request timed out; outcome is unconfirmed";
+    await act(async () => retryBtn!.click());
+    await act(async () => renderScene(withShellFlags({ background_stopping: false, background_stop_unconfirmed: true, background_can_stop: false })));
     expect(panel.querySelector('button[aria-label="Stop npm run"]')).toBeNull();
     expect(panel.querySelector('[role="region"] [role="status"]')?.textContent).toContain("Stop could not be confirmed.");
     expect(panel.querySelector('button[aria-label="Stop Audit auth flow"]')).not.toBeNull();
