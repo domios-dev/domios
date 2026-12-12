@@ -548,24 +548,10 @@
     },
     {
       "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
-      "token": "build_claude_cli",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
       "token": "build_codex_cli",
       "count": 2,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
-      "token": "call_claude_cli",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
     },
     {
       "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
@@ -576,50 +562,15 @@
     },
     {
       "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
-      "token": "claude",
-      "count": 10,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
-      "token": "Claude",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
-      "token": "claude_headless_args",
-      "count": 1,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
-      "token": "claude-cli",
-      "count": 2,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
-      "token": "ClaudeCliReranker",
-      "count": 3,
-      "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
       "token": "codex",
-      "count": 9,
+      "count": 5,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
     },
     {
       "file": "src-tauri/crates/codeterm-mem/src/rerank.rs",
       "token": "Codex",
-      "count": 4,
+      "count": 1,
       "justification": "Existing develop provider coupling; temporary exact file/token count pending plugin extraction.",
       "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
     },
@@ -10411,24 +10362,10 @@
     },
     {
       "file": "src-tauri/crates/codeterm-mem/src/rerank/tests.rs",
-      "token": "build_claude_cli_falls_back_when_missing",
-      "count": 1,
-      "justification": "Existing next provider-specific test fixture; exact test-only allowance.",
-      "removalSlice": "Remaining provider boundary extraction"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank/tests.rs",
       "token": "build_codex_without_key_falls_back",
       "count": 1,
       "justification": "Existing next provider-specific test fixture; exact test-only allowance.",
       "removalSlice": "Codex Chat-only runtime extraction (task_w9btoo)"
-    },
-    {
-      "file": "src-tauri/crates/codeterm-mem/src/rerank/tests.rs",
-      "token": "claude-cli",
-      "count": 1,
-      "justification": "Existing next provider-specific test fixture; exact test-only allowance.",
-      "removalSlice": "Remaining provider boundary extraction"
     },
     {
       "file": "src-tauri/crates/codeterm-mem/src/rerank/tests.rs",
