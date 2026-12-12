@@ -1079,6 +1079,8 @@ try {
       () => raceMgr.handle("turn/start", { prompt: "blocked race" }),
       (err: any) =>
         err.rpcCode === RPC_ERROR.ENTITLEMENT_BLOCKED
+        && err.rpcData?.kind === "auth_authority"
+        && err.rpcData?.version === 1
         && err.rpcData?.entitlement === "blocked_unverified"
         && err.rpcData?.skipLogin === true
         && err.rpcData?.billingConfirmationRequired === false,

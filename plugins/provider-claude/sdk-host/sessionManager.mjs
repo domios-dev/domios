@@ -828,6 +828,11 @@ export class ClaudeSdkSessionManager {
         RPC_ERROR.ENTITLEMENT_BLOCKED,
         auth.recoveryAction || "Inference blocked until billing and entitlement authority are verified",
         {
+          kind: "auth_authority",
+          version: 1,
+          targetInstallationId: auth.targetInstallationId ?? null,
+          targetAccount: auth.targetAccountId ?? null,
+          accountLabel: auth.accountLabel ?? null,
           billingMode: auth.billingMode,
           confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
           billingConfirmationRequired: Boolean(auth.billingConfirmationRequired),

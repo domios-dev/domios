@@ -89,20 +89,20 @@ export function runtimeAuthBlockedSummary(
   if (authority.billingMode === "subscription" && authority.entitlement === "blocked_unverified") {
     return {
       title: "Subscription access is unavailable here",
-      detail: "You are already signed in with a subscription account, which is not authorized for SDK chat here yet. Choose an eligible account or switch providers, then recheck access.",
-      composerReason: "Subscription access is unavailable here. Choose eligible access and recheck.",
+      detail: "You are already signed in with a subscription account, which is not authorized for SDK chat here yet. Choose an eligible account in Account settings, or change the agent in Agent settings, then recheck access.",
+      composerReason: "Subscription access is unavailable here. Update account access and recheck.",
     };
   }
   if (authority.sdkAuth === "missing") {
     return {
       title: "SDK access could not be verified",
-      detail: "You are already signed in, but SDK runtime access is not ready for this account. Update account setup or switch providers, then recheck access.",
+      detail: "You are already signed in, but SDK runtime access is not ready for this account. Update account setup in Account settings, then recheck access.",
       composerReason: "SDK access is not ready for this account. Update setup and recheck.",
     };
   }
   return {
     title: "Account access needs attention",
-    detail: "You are already signed in, but this account's billing authority does not allow sending here. Update account setup or switch providers, then recheck access.",
+    detail: "You are already signed in, but this account's billing authority does not allow sending here. Update account setup in Account settings, then recheck access.",
     composerReason: "Account access is blocked. Update account setup and recheck.",
   };
 }

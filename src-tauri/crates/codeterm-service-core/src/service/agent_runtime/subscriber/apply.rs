@@ -390,12 +390,12 @@ fn apply(
             );
             let authority_changed = {
                 let mut login = session.login.lock();
-                if login.auth_authority != authority {
-                    login.auth_authority = authority;
-                    true
-                } else {
-                    false
+                let changed = login.auth_authority != authority;
+                if authority.is_some() {
+                    login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
                 }
+                login.auth_authority = authority;
+                changed
             };
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
             if matches!(state, RuntimeAuthState::SignedIn)
@@ -418,14 +418,11 @@ fn apply(
                 mux_changed = true;
             }
             if matches!(state, RuntimeAuthState::SignedOut) {
-                if session.login.lock().auth_authority.is_none() {
-                    if let Some(detail) = detail {
-                        log::debug!(
-                            "[runtime-auth] tab={} sign-in pending: {detail}",
-                            context.tab_id
-                        );
-                    }
-                }
+                log::debug!(
+                    "[runtime-auth] tab={} sign-in pending (authority_present={})",
+                    context.tab_id,
+                    session.login.lock().auth_authority.is_some()
+                );
                 session
                     .state
                     .lock()

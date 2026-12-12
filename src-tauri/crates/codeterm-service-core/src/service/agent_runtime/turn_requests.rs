@@ -627,16 +627,16 @@ async fn await_reply(
         if !pending.input_only {
             refusal::apply(svc, session, pending, &reply, reason, *before_acceptance).await?;
         }
-        if super::login::is_prewrite_auth_blocked(
+        if let Some(blocked) = super::login::classify_prewrite_auth_refusal(
+            svc,
             session,
+            &reply,
+            reason.code,
             *before_acceptance,
             pending.input_only,
             pending.observed.load(Ordering::Acquire),
-            pending.had_predecessor,
         ) {
-            return Err(RuntimeFailure::PrewriteRefused(
-                super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON.into(),
-            ));
+            return Err(blocked);
         }
         return Err(RuntimeFailure::Refused(reason.message.clone()));
     }

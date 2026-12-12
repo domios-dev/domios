@@ -438,6 +438,28 @@ pub(in crate::service::agent_runtime) fn parse_runtime_auth_authority(
         return None;
     }
     let parsed: UntrustedAuthAuthorityDetail = serde_json::from_str(raw).ok()?;
+    validate_untrusted_auth_authority(svc, session, auth_state, billing_mode_event, parsed)
+}
+
+fn parse_runtime_auth_authority_value(
+    svc: &crate::service::ServiceContext,
+    session: &crate::service::agent_runtime::engine::Session,
+    auth_state: &codeterm_plugin::agent_runtime::RuntimeAuthState,
+    billing_mode_event: Option<codeterm_usage::contract::BillingMode>,
+    value: Option<&Value>,
+) -> Option<Value> {
+    let raw = value?;
+    let parsed: UntrustedAuthAuthorityDetail = serde_json::from_value(raw.clone()).ok()?;
+    validate_untrusted_auth_authority(svc, session, auth_state, billing_mode_event, parsed)
+}
+
+fn validate_untrusted_auth_authority(
+    svc: &crate::service::ServiceContext,
+    session: &crate::service::agent_runtime::engine::Session,
+    auth_state: &codeterm_plugin::agent_runtime::RuntimeAuthState,
+    billing_mode_event: Option<codeterm_usage::contract::BillingMode>,
+    parsed: UntrustedAuthAuthorityDetail,
+) -> Option<Value> {
     if parsed.kind != "auth_authority" || parsed.version != 1 {
         return None;
     }
@@ -467,7 +489,8 @@ pub(in crate::service::agent_runtime) fn parse_runtime_auth_authority(
     }
     let observed_cli_auth = parse_strict_cli_auth(parsed.cli_auth.as_deref())?;
     let observed_sdk_auth = parse_strict_sdk_auth(parsed.sdk_auth.as_deref())?;
-    let billing_mode = parse_strict_billing_mode(parsed.billing_mode.as_deref(), billing_mode_event)?;
+    let billing_mode =
+        parse_strict_billing_mode(parsed.billing_mode.as_deref(), billing_mode_event)?;
     // Validate optional entitlement/billing fields are well-formed enums; never grant authority from them.
     if let Some(ent) = parsed.entitlement.as_deref() {
         if !matches!(
@@ -552,6 +575,63 @@ pub(in crate::service::agent_runtime) fn auth_authority_blocks_inference(
         || auth.get("entitlement").and_then(Value::as_str) == Some("blocked_unverified")
 }
 
+/// Classifies a pre-acceptance refusal strictly from the exact typed `RpcReply::Error` and
+/// `RuntimeFailureCode::AuthenticationRequired` — independent of mutable session state or
+/// notification order. Publishes the host-validated authority immediately when blocked.
+pub(in crate::service::agent_runtime) fn classify_prewrite_auth_refusal(
+    svc: &crate::service::ServiceContext,
+    session: &crate::service::agent_runtime::engine::Session,
+    reply: &codeterm_plugin::agent_runtime::RpcReply,
+    code: codeterm_plugin::agent_runtime::RuntimeFailureCode,
+    before_acceptance: bool,
+    input_only: bool,
+    observed: bool,
+) -> Option<crate::service::agent_runtime::model::RuntimeFailure> {
+    if !before_acceptance
+        || input_only
+        || observed
+        || code != codeterm_plugin::agent_runtime::RuntimeFailureCode::AuthenticationRequired
+    {
+        return None;
+    }
+    let codeterm_plugin::agent_runtime::RpcReply::Error { error } = reply else {
+        return None;
+    };
+    let authority = parse_runtime_auth_authority_value(
+        svc,
+        session,
+        &codeterm_plugin::agent_runtime::RuntimeAuthState::SignedIn,
+        None,
+        error.data.as_ref(),
+    )?;
+    if !auth_authority_blocks_inference(Some(&authority)) {
+        return None;
+    }
+    let tab_id = session.context.lock().tab_id.clone();
+    {
+        let mut login = session.login.lock();
+        login.auth_authority = Some(authority);
+        login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
+    }
+    crate::service::agent_runtime::engine::publish(svc, &tab_id, session);
+    Some(
+        crate::service::agent_runtime::model::RuntimeFailure::PrewriteRefused(
+            crate::service::agent_runtime::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON
+                .into(),
+        ),
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::service::agent_runtime) struct LiveRefreshScope<'a> {
+    pub tab: &'a str,
+    pub provider: &'a str,
+    pub account: &'a str,
+    pub profile: Option<&'a str>,
+    pub nonce: Option<&'a str>,
+    pub expected_epoch: u64,
+}
+
 pub(super) fn live_session_for_tab(
     tab: &str,
     provider: &str,
@@ -565,80 +645,194 @@ pub(super) fn live_session_for_tab(
     matches.then_some(session)
 }
 
-/// Refreshes a live runtime session's auth authority in place without sending any prompt.
-pub(super) async fn refresh_live_session_authority(
+fn verify_live_scope(
     svc: &crate::service::ServiceContext,
-    tab: &str,
     session: &std::sync::Arc<crate::service::agent_runtime::engine::Session>,
-    cli_authority: &Value,
-    force_respawn: bool,
-) -> Option<Value> {
-    let busy = session.context.lock().active_turn_id.is_some()
-        || !session.turn_requests.lock().is_empty();
-    if !busy {
-        let confirmed_changed = session
-            .login
-            .lock()
-            .auth_authority
-            .as_ref()
-            .and_then(|auth| auth.get("confirmedBillingMethod"))
-            != cli_authority.get("confirmedBillingMethod");
-        let should_respawn = force_respawn
-            || confirmed_changed
-            || crate::service::agent_runtime::engine::credentials_changed(svc, session).await;
-        if should_respawn {
-            if let Ok(Ok(permit)) = tokio::time::timeout(
-                std::time::Duration::from_secs(30),
-                session.gate.acquire(),
-            )
-            .await
-            {
-                let old_process = session.process.lock().take();
-                if let Some(process) = old_process {
-                    let _ = crate::service::agent_runtime::client_bridge::cancel_all(
-                        svc, session, &process, true,
-                    )
-                    .await;
-                    let _ = process.finish().await;
-                }
-                *session.hook_state.lock() = Value::Null;
-                session.initialization.reset();
-                drop(permit);
-                let _ = crate::service::agent_runtime::engine::ensure(svc, tab).await;
-            }
-        } else if let Ok(Ok(_permit)) = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            session.gate.acquire(),
-        )
-        .await
-        {
-            let process = session.process.lock().clone();
-            let thread_id = session.context.lock().thread_id.clone();
-            if let Some(process) = process.filter(|p| p.ended.borrow().is_none()) {
-                let _ = crate::service::agent_runtime::engine::run(
-                    svc,
-                    &session.provider,
-                    session,
-                    &process,
-                    codeterm_plugin::agent_runtime::RuntimeOperation::Control {
-                        thread_id,
-                        action: "auth".into(),
-                        value: Value::Null,
-                    },
-                )
-                .await;
-            }
+    scope: &LiveRefreshScope<'_>,
+    require_exact_epoch: bool,
+) -> Result<(), String> {
+    if let Some(current) = crate::service::agent_runtime::engine::for_tab(scope.tab) {
+        if !std::sync::Arc::ptr_eq(&current, session) {
+            return Err("Runtime session was replaced during recheck; try again.".into());
         }
     }
-    let live_authority = {
-        let mut login = session.login.lock();
-        if login.auth_authority.is_none() {
-            login.auth_authority = Some(cli_authority.clone());
-        }
-        login.auth_authority.clone()
+    crate::service::agent_runtime::engine::validate_binding(svc, session)
+        .map_err(|_| "Tab runtime binding changed during recheck; try again.".to_owned())?;
+    let context = session.context.lock().clone();
+    let account = session.account.lock().clone();
+    let profile = svc
+        .mux
+        .read()
+        .get_tab(scope.tab)
+        .and_then(crate::service::agent_runtime::launch_profile::of_tab);
+    if session.provider != scope.provider
+        || account != scope.account
+        || profile.as_deref() != scope.profile
+        || Some(context.binding_nonce.as_str()) != scope.nonce
+        || (require_exact_epoch && context.epoch != scope.expected_epoch)
+    {
+        return Err("Tab session scope changed during recheck; try again.".into());
+    }
+    Ok(())
+}
+
+/// Refreshes a live runtime session's auth authority in place without sending any prompt.
+/// Validates exact session/process/epoch/account/profile before and after awaits, rechecks idle
+/// under the session gate, propagates busy/failure errors, and requires fresh authority evidence.
+pub(in crate::service::agent_runtime) async fn refresh_live_session_authority(
+    svc: &crate::service::ServiceContext,
+    session: &std::sync::Arc<crate::service::agent_runtime::engine::Session>,
+    scope: &LiveRefreshScope<'_>,
+    cli_authority: &Value,
+    force_respawn: bool,
+) -> Result<(u64, Value), String> {
+    verify_live_scope(svc, session, scope, true)?;
+    let initial_process = session.process.lock().clone();
+    let creds_changed =
+        crate::service::agent_runtime::engine::credentials_changed(svc, session).await;
+    verify_live_scope(svc, session, scope, true)?;
+    let permit = tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
+        .await
+        .map_err(|_| "Agent is busy; wait for the current operation to finish and recheck again.")?
+        .map_err(|_| "Runtime session closed during recheck; try again.")?;
+    verify_live_scope(svc, session, scope, true)?;
+    let process_matches = match (&initial_process, session.process.lock().as_ref()) {
+        (Some(expected), Some(current)) => std::sync::Arc::ptr_eq(expected, current),
+        (None, None) => true,
+        _ => false,
     };
-    crate::service::agent_runtime::engine::publish(svc, tab, session);
-    live_authority
+    if !process_matches {
+        return Err("Runtime process changed during recheck; try again.".into());
+    }
+    let busy = session.context.lock().active_turn_id.is_some()
+        || !session.turn_requests.lock().is_empty();
+    if busy {
+        return Err(
+            "Cannot recheck access while a turn is active; wait for it to finish and try again."
+                .into(),
+        );
+    }
+    let confirmed_changed = session
+        .login
+        .lock()
+        .auth_authority
+        .as_ref()
+        .and_then(|auth| auth.get("confirmedBillingMethod"))
+        != cli_authority.get("confirmedBillingMethod");
+    let process_live = session
+        .process
+        .lock()
+        .as_ref()
+        .is_some_and(|p| p.ended.borrow().is_none());
+    let should_respawn = force_respawn || confirmed_changed || creds_changed || !process_live;
+    if should_respawn {
+        let old_process = session.process.lock().take();
+        if let Some(process) = old_process {
+            let _ = crate::service::agent_runtime::client_bridge::cancel_all(
+                svc, session, &process, true,
+            )
+            .await;
+            let _ = process.finish().await;
+        }
+        *session.hook_state.lock() = Value::Null;
+        {
+            let mut login = session.login.lock();
+            login.auth_authority = None;
+            login.auth_authority_seq = 0;
+        }
+        session.initialization.reset();
+        drop(permit);
+        match crate::service::agent_runtime::engine::ensure(svc, scope.tab).await {
+            Ok(ensured) => {
+                if !std::sync::Arc::ptr_eq(&ensured, session) {
+                    return Err("Runtime session was replaced during recheck; try again.".into());
+                }
+                verify_live_scope(svc, session, scope, false)?;
+                let epoch = session.context.lock().epoch;
+                if epoch <= scope.expected_epoch {
+                    return Err(
+                        "Runtime did not advance to a fresh session during recheck; try again."
+                            .into(),
+                    );
+                }
+                let (seq, fresh) = {
+                    let login = session.login.lock();
+                    (login.auth_authority_seq, login.auth_authority.clone())
+                };
+                if seq == 0 {
+                    return Err(
+                        "Runtime restarted without fresh account authority; try rechecking again."
+                            .into(),
+                    );
+                }
+                let fresh = fresh.ok_or_else(|| {
+                    "Runtime restarted without verified account authority; try rechecking again."
+                        .to_owned()
+                })?;
+                Ok((epoch, fresh))
+            }
+            Err(crate::service::agent_runtime::model::RuntimeFailure::SignInRequired)
+                if cli_authority.get("cliAuth").and_then(Value::as_str) == Some("signed_out") =>
+            {
+                verify_live_scope(svc, session, scope, false)?;
+                let epoch = session.context.lock().epoch;
+                {
+                    let mut login = session.login.lock();
+                    login.auth_authority = Some(cli_authority.clone());
+                    login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
+                }
+                crate::service::agent_runtime::engine::publish(svc, scope.tab, session);
+                Ok((epoch, cli_authority.clone()))
+            }
+            Err(err) => Err(format!("Could not refresh runtime to verify access: {err}")),
+        }
+    } else {
+        let process = session
+            .process
+            .lock()
+            .clone()
+            .filter(|p| p.ended.borrow().is_none())
+            .ok_or_else(|| "Runtime process ended during recheck; try again.".to_owned())?;
+        let thread_id = session.context.lock().thread_id.clone();
+        let seq_before = session.login.lock().auth_authority_seq;
+        crate::service::agent_runtime::engine::run(
+            svc,
+            &session.provider,
+            session,
+            &process,
+            codeterm_plugin::agent_runtime::RuntimeOperation::Control {
+                thread_id,
+                action: "auth".into(),
+                value: Value::Null,
+            },
+        )
+        .await
+        .map_err(|err| format!("Could not verify SDK access: {err}"))?;
+        verify_live_scope(svc, session, scope, true)?;
+        if !session
+            .process
+            .lock()
+            .as_ref()
+            .is_some_and(|cur| std::sync::Arc::ptr_eq(cur, &process))
+        {
+            return Err("Runtime process changed during recheck; try again.".into());
+        }
+        let (seq_after, fresh) = {
+            let login = session.login.lock();
+            (login.auth_authority_seq, login.auth_authority.clone())
+        };
+        if seq_after <= seq_before {
+            return Err(
+                "Runtime did not report fresh account authority; try rechecking again.".into(),
+            );
+        }
+        let fresh = fresh.ok_or_else(|| {
+            "Runtime did not report verified account authority; try rechecking again.".to_owned()
+        })?;
+        drop(permit);
+        crate::service::agent_runtime::engine::publish(svc, scope.tab, session);
+        Ok((scope.expected_epoch, fresh))
+    }
 }
 
 pub(super) fn expected_non_code_binding(
@@ -673,21 +867,73 @@ pub(super) fn expected_non_code_binding(
     )
 }
 
+pub(super) fn mark_login_expired(state: &mut Value) {
+    if let Some(login) = state.get_mut("login").and_then(Value::as_object_mut) {
+        login.insert("status".into(), json!("failed"));
+        login.insert(
+            "error".into(),
+            json!("Sign-in expired. Cancel it and try again."),
+        );
+        for field in ["url", "userCode", "instructions", "codeInput"] {
+            login.remove(field);
+        }
+    }
+}
+
 pub(super) fn project_job_state(state: &Value, expires_at_ms: Option<u64>, now: u64) -> Value {
     let mut snapshot = state.clone();
     if state["login"]["status"] == "pending" && expires_at_ms.is_some_and(|expiry| expiry <= now) {
-        if let Some(login) = snapshot.get_mut("login").and_then(Value::as_object_mut) {
-            login.insert("status".into(), json!("failed"));
-            login.insert(
-                "error".into(),
-                json!("Sign-in expired. Cancel it and try again."),
-            );
-            for field in ["url", "userCode", "instructions", "codeInput"] {
-                login.remove(field);
-            }
-        }
+        mark_login_expired(&mut snapshot);
     }
     snapshot
+}
+
+pub(super) fn validate_code_submission_status(
+    record: Option<&crate::service::agent_runtime::login::CodeSubmissionRecord>,
+) -> Result<(), String> {
+    use crate::service::agent_runtime::login::CodeSubmissionStatus;
+    match record.map(|entry| &entry.status) {
+        None => Ok(()),
+        Some(CodeSubmissionStatus::Uncertain) => Err(
+            "Previous sign-in code delivery is uncertain and cannot be replayed. Cancel and start a new sign-in."
+                .into(),
+        ),
+        Some(
+            CodeSubmissionStatus::Submitted
+            | CodeSubmissionStatus::Accepted
+            | CodeSubmissionStatus::Completed,
+        ) => Err(
+            "A sign-in code was already submitted for this flow. Wait for completion or cancel and start a new sign-in."
+                .into(),
+        ),
+        Some(CodeSubmissionStatus::Failed) => {
+            Err("This sign-in flow failed. Cancel and start a new sign-in.".into())
+        }
+    }
+}
+
+pub(super) fn empty_cli_login_show(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    provider: &dyn codeterm_plugin::provider::AgentProvider,
+    cap: &codeterm_plugin::provider::CliLoginCapability,
+    account: &str,
+    nonce: Option<&str>,
+    session_id: Option<&str>,
+) -> Value {
+    let binding = crate::service::agent_runtime::login::build_login_binding(
+        svc,
+        tab,
+        provider.id(),
+        Some(account),
+        session_id,
+        nonce.unwrap_or(""),
+        0,
+    );
+    let mut snapshot = base_cli_login_state(provider, cap, false, 0);
+    snapshot["auth"] = json!("unknown");
+    snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
+    json!({"login": null, "state": snapshot, "loginBinding": binding})
 }
 
 pub(super) async fn probe_auth_observation(

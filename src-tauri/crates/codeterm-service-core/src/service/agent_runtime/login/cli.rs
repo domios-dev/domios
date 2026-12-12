@@ -25,20 +25,29 @@ mod authority;
 mod completion;
 mod process;
 pub(super) use authority::{
-    auth_authority_blocks_inference, parse_runtime_auth_authority, probe_authenticated,
+    classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
+};
+#[cfg(test)]
+use authority::auth_authority_blocks_inference;
+#[cfg(test)]
+pub(in crate::service::agent_runtime) use authority::{
+    refresh_live_session_authority as refresh_live_session_authority_for_test, LiveRefreshScope,
 };
 use authority::{
     base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
-    clear_billing_async, confirm_billing_async, expected_non_code_binding, extract_browser_action,
-    live_session_for_tab, probe_auth_observation, project_job_state,
-    refresh_live_session_authority, validate_confirm_billing_choice, CliAuthObservation,
+    clear_billing_async, confirm_billing_async, empty_cli_login_show, expected_non_code_binding,
+    extract_browser_action, live_session_for_tab, mark_login_expired, probe_auth_observation,
+    project_job_state, refresh_live_session_authority, validate_code_submission_status,
+    validate_confirm_billing_choice, CliAuthObservation,
 };
 pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
 use completion::finish;
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
+static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
 
 struct Job {
+    job_id: u64,
     installation_id: Option<String>,
     provider: String,
     account: String,
@@ -280,12 +289,13 @@ fn store_idle_job(
     nonce: Option<String>,
     obs: &CliAuthObservation,
     confirmed_billing: Option<&str>,
-) -> Value {
+) -> (u64, u64, Value) {
     let live_session = live_session_for_tab(tab, provider.id(), &account, nonce.as_deref());
     let epoch = live_session
         .as_ref()
         .map(|session| session.context.lock().epoch)
         .unwrap_or_else(|| NEXT_EPOCH.fetch_add(1, Ordering::Relaxed));
+    let job_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
     let binding = build_login_binding(
         svc,
         tab,
@@ -309,6 +319,7 @@ fn store_idle_job(
     JOBS.lock().insert(
         tab.into(),
         Job {
+            job_id,
             installation_id,
             provider: provider.id().into(),
             account,
@@ -325,8 +336,10 @@ fn store_idle_job(
             input: None,
         },
     );
-    publish(svc, tab);
-    authority
+    if live_session.is_none() {
+        publish(svc, tab);
+    }
+    (job_id, epoch, authority)
 }
 
 fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
@@ -491,19 +504,15 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
         let provider = provider_for(svc, tab, None)?;
         let cap = provider.cli_login().ok_or("CLI sign-in unsupported")?;
         let (account, nonce, session_id) = tab_identity(svc, tab)?;
-        let binding = build_login_binding(
+        return Ok(empty_cli_login_show(
             svc,
             tab,
-            provider.id(),
-            Some(account.as_str()),
+            provider.as_ref(),
+            &cap,
+            &account,
+            nonce.as_deref(),
             session_id.as_deref(),
-            nonce.as_deref().unwrap_or(""),
-            0,
-        );
-        let mut snapshot = state(provider.as_ref(), &cap, false, 0);
-        snapshot["auth"] = json!("unknown");
-        snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-        return Ok(json!({"login":null,"state":snapshot,"loginBinding":binding}));
+        ));
     };
     if svc
         .mux
@@ -526,29 +535,125 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     Ok(payload)
 }
 
+fn apply_live_refresh_to_job(
+    svc: &ServiceContext,
+    scope: &authority::LiveRefreshScope<'_>,
+    expected_job_id: u64,
+    new_epoch: u64,
+    live_auth: Value,
+) -> Result<(), String> {
+    let mut jobs = JOBS.lock();
+    let Some(job) = jobs.get_mut(scope.tab) else {
+        return Err("Sign-in state changed during recheck; try again.".into());
+    };
+    if job.job_id != expected_job_id
+        || job.provider != scope.provider
+        || job.account != scope.account
+        || job.profile.as_deref() != scope.profile
+        || job.nonce.as_deref() != scope.nonce
+        || svc
+            .mux
+            .read()
+            .get_tab(scope.tab)
+            .is_none_or(|target| !matches_tab(job, target))
+    {
+        return Err("Sign-in state was replaced during recheck; try again.".into());
+    }
+    job.epoch = new_epoch;
+    job.state["epoch"] = json!(new_epoch);
+    job.state["authAuthority"] = live_auth;
+    if let Some(b) = job.state.get_mut("loginBinding").and_then(Value::as_object_mut) {
+        b.insert("epoch".into(), json!(new_epoch));
+    }
+    Ok(())
+}
+
 async fn sync_live_session(
     svc: &ServiceContext,
     tab: &str,
     provider: &str,
     account: &str,
+    profile: Option<&str>,
     nonce: Option<&str>,
-    cli_authority: &Value,
-    force_respawn: bool,
+    refresh: (u64, u64, &Value, bool),
+) -> Result<(), String> {
+    let (expected_job_id, expected_epoch, cli_authority, force_respawn) = refresh;
+    let scope = authority::LiveRefreshScope {
+        tab,
+        provider,
+        account,
+        profile,
+        nonce,
+        expected_epoch,
+    };
+    let Some(session) = live_session_for_tab(tab, provider, account, nonce) else {
+        return Ok(());
+    };
+    let (new_epoch, live_auth) =
+        refresh_live_session_authority(svc, &session, &scope, cli_authority, force_respawn).await?;
+    apply_live_refresh_to_job(svc, &scope, expected_job_id, new_epoch, live_auth)
+}
+
+fn set_code_submission(
+    tab: &str,
+    login_id: &str,
+    status: CodeSubmissionStatus,
+    reason: Option<String>,
 ) {
-    let Some(session) = live_session_for_tab(tab, provider, account, nonce) else { return };
-    if let Some(live_auth) =
-        refresh_live_session_authority(svc, tab, &session, cli_authority, force_respawn).await
+    let mut jobs = JOBS.lock();
+    if let Some(job) = jobs
+        .get_mut(tab)
+        .filter(|job| job.state["login"]["loginId"].as_str() == Some(login_id))
     {
-        let epoch = session.context.lock().epoch;
-        if let Some(job) = JOBS.lock().get_mut(tab) {
-            job.epoch = epoch;
-            job.state["epoch"] = json!(epoch);
-            job.state["authAuthority"] = live_auth;
-            if let Some(b) = job.state.get_mut("loginBinding").and_then(Value::as_object_mut) {
-                b.insert("epoch".into(), json!(epoch));
-            }
-        }
+        let record = CodeSubmissionRecord {
+            status,
+            login_id: login_id.to_owned(),
+            reason,
+        };
+        job.code_submission = Some(record.clone());
+        job.state["codeSubmission"] = serde_json::to_value(&record).unwrap_or(Value::Null);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn finish_idle_cli_action(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &dyn AgentProvider,
+    cap: &CliLoginCapability,
+    installation_id: Option<String>,
+    account: String,
+    profile: Option<String>,
+    session_id: Option<String>,
+    nonce: Option<String>,
+    obs: &CliAuthObservation,
+    confirmed_billing: Option<&str>,
+    force_respawn: bool,
+) -> Result<Value, String> {
+    let (job_id, expected_epoch, cli_authority) = store_idle_job(
+        svc,
+        tab,
+        provider,
+        cap,
+        installation_id,
+        account.clone(),
+        profile.clone(),
+        session_id,
+        nonce.clone(),
+        obs,
+        confirmed_billing,
+    );
+    sync_live_session(
+        svc,
+        tab,
+        provider.id(),
+        &account,
+        profile.as_deref(),
+        nonce.as_deref(),
+        (job_id, expected_epoch, &cli_authority, force_respawn),
+    )
+    .await?;
+    show(svc, tab)
 }
 
 fn require_challenge(
@@ -653,44 +758,12 @@ pub(super) async fn operate_scoped(
                 }
                 if job.expires_at_ms.is_some_and(|expiry| expiry <= now_ms()) {
                     job.input = None;
-                    if let Some(login) = job.state.get_mut("login").and_then(Value::as_object_mut) {
-                        login.insert("status".into(), json!("failed"));
-                        login.insert(
-                            "error".into(),
-                            json!("Sign-in expired. Cancel it and try again."),
-                        );
-                        for field in ["url", "userCode", "instructions", "codeInput"] {
-                            login.remove(field);
-                        }
-                    }
+                    mark_login_expired(&mut job.state);
                     drop(jobs);
                     publish(svc, tab);
                     return Err("Sign-in expired. Cancel it and try again.".into());
                 }
-                match job.code_submission.as_ref().map(|record| &record.status) {
-                    None => {}
-                    Some(CodeSubmissionStatus::Uncertain) => {
-                        return Err(
-                            "Previous sign-in code delivery is uncertain and cannot be replayed. Cancel and start a new sign-in."
-                                .into(),
-                        );
-                    }
-                    Some(
-                        CodeSubmissionStatus::Submitted
-                        | CodeSubmissionStatus::Accepted
-                        | CodeSubmissionStatus::Completed,
-                    ) => {
-                        return Err(
-                            "A sign-in code was already submitted for this flow. Wait for completion or cancel and start a new sign-in."
-                                .into(),
-                        );
-                    }
-                    Some(CodeSubmissionStatus::Failed) => {
-                        return Err(
-                            "This sign-in flow failed. Cancel and start a new sign-in.".into()
-                        );
-                    }
-                }
+                validate_code_submission_status(job.code_submission.as_ref())?;
                 let input = job.input.take().ok_or("No sign-in accepts a code")?;
                 let login_id = job.state["login"]["loginId"]
                     .as_str()
@@ -709,22 +782,7 @@ pub(super) async fn operate_scoped(
             let (sent, receipt) = oneshot::channel();
             if input.try_send((code.into_zeroizing(), sent)).is_err() {
                 let reason = "Sign-in code input is unavailable".to_owned();
-                {
-                    let mut jobs = JOBS.lock();
-                    if let Some(job) = jobs
-                        .get_mut(tab)
-                        .filter(|job| job.state["login"]["loginId"].as_str() == Some(&login_id))
-                    {
-                        let record = CodeSubmissionRecord {
-                            status: CodeSubmissionStatus::Failed,
-                            login_id: login_id.clone(),
-                            reason: Some(reason.clone()),
-                        };
-                        job.code_submission = Some(record.clone());
-                        job.state["codeSubmission"] =
-                            serde_json::to_value(&record).unwrap_or(Value::Null);
-                    }
-                }
+                set_code_submission(tab, &login_id, CodeSubmissionStatus::Failed, Some(reason.clone()));
                 publish(svc, tab);
                 return Err(reason);
             }
@@ -739,28 +797,15 @@ pub(super) async fn operate_scoped(
             };
             match write_outcome {
                 process::CodeWriteOutcome::Written => {
-                    let outcome = {
-                        let mut jobs = JOBS.lock();
-                        if let Some(job) = jobs
-                            .get_mut(tab)
-                            .filter(|job| job.state["login"]["loginId"].as_str() == Some(&login_id))
-                        {
-                            if job.state["auth"] == "signedIn" {
-                                "completed"
-                            } else {
-                                let record = CodeSubmissionRecord {
-                                    status: CodeSubmissionStatus::Accepted,
-                                    login_id: login_id.clone(),
-                                    reason: None,
-                                };
-                                job.code_submission = Some(record.clone());
-                                job.state["codeSubmission"] =
-                                    serde_json::to_value(&record).unwrap_or(Value::Null);
-                                "accepted"
-                            }
-                        } else {
-                            "accepted"
-                        }
+                    let signed_in = JOBS.lock().get(tab).is_some_and(|job| {
+                        job.state["login"]["loginId"].as_str() == Some(&login_id)
+                            && job.state["auth"] == "signedIn"
+                    });
+                    let outcome = if signed_in {
+                        "completed"
+                    } else {
+                        set_code_submission(tab, &login_id, CodeSubmissionStatus::Accepted, None);
+                        "accepted"
                     };
                     publish(svc, tab);
                     let mut response = show(svc, tab)?;
@@ -768,42 +813,12 @@ pub(super) async fn operate_scoped(
                     return Ok(response);
                 }
                 process::CodeWriteOutcome::FailedBeforeWrite(reason) => {
-                    {
-                        let mut jobs = JOBS.lock();
-                        if let Some(job) = jobs
-                            .get_mut(tab)
-                            .filter(|job| job.state["login"]["loginId"].as_str() == Some(&login_id))
-                        {
-                            let record = CodeSubmissionRecord {
-                                status: CodeSubmissionStatus::Failed,
-                                login_id: login_id.clone(),
-                                reason: Some(reason.clone()),
-                            };
-                            job.code_submission = Some(record.clone());
-                            job.state["codeSubmission"] =
-                                serde_json::to_value(&record).unwrap_or(Value::Null);
-                        }
-                    }
+                    set_code_submission(tab, &login_id, CodeSubmissionStatus::Failed, Some(reason.clone()));
                     publish(svc, tab);
                     return Err(reason);
                 }
                 process::CodeWriteOutcome::Uncertain(reason) => {
-                    {
-                        let mut jobs = JOBS.lock();
-                        if let Some(job) = jobs
-                            .get_mut(tab)
-                            .filter(|job| job.state["login"]["loginId"].as_str() == Some(&login_id))
-                        {
-                            let record = CodeSubmissionRecord {
-                                status: CodeSubmissionStatus::Uncertain,
-                                login_id: login_id.clone(),
-                                reason: Some(reason.clone()),
-                            };
-                            job.code_submission = Some(record.clone());
-                            job.state["codeSubmission"] =
-                                serde_json::to_value(&record).unwrap_or(Value::Null);
-                        }
-                    }
+                    set_code_submission(tab, &login_id, CodeSubmissionStatus::Uncertain, Some(reason.clone()));
                     publish(svc, tab);
                     let mut response = show(svc, tab)?;
                     response["outcome"] = json!("uncertain");
@@ -894,21 +909,11 @@ pub(super) async fn operate_scoped(
                 &account,
                 profile.as_deref(),
             );
-            let cli_authority = store_idle_job(
-                svc,
-                tab,
-                provider.as_ref(),
-                &cap,
-                installation_id,
-                account.clone(),
-                profile,
-                session_id,
-                nonce.clone(),
-                &obs,
-                confirmed_billing.as_deref(),
-            );
-            sync_live_session(svc, tab, provider.id(), &account, nonce.as_deref(), &cli_authority, true).await;
-            return show(svc, tab);
+            return finish_idle_cli_action(
+                svc, tab, provider.as_ref(), &cap, installation_id, account, profile, session_id,
+                nonce, &obs, confirmed_billing.as_deref(), true,
+            )
+            .await;
         }
         Some("confirm_billing") => {
             let choice = validate_confirm_billing_choice(&request)?.to_owned();
@@ -942,21 +947,11 @@ pub(super) async fn operate_scoped(
                 expected_generation,
             )
             .await?;
-            let cli_authority = store_idle_job(
-                svc,
-                tab,
-                provider.as_ref(),
-                &cap,
-                installation_id,
-                account.clone(),
-                profile,
-                session_id,
-                nonce.clone(),
-                &obs,
-                Some(committed.as_str()),
-            );
-            sync_live_session(svc, tab, provider.id(), &account, nonce.as_deref(), &cli_authority, true).await;
-            return show(svc, tab);
+            return finish_idle_cli_action(
+                svc, tab, provider.as_ref(), &cap, installation_id, account, profile, session_id,
+                nonce, &obs, Some(committed.as_str()), true,
+            )
+            .await;
         }
         None | Some("start" | "check") => {}
         _ => return Err("Unsupported CLI sign-in action".into()),
@@ -1004,23 +999,17 @@ pub(super) async fn operate_scoped(
         &account,
         profile.as_deref(),
     );
-    let cli_authority = store_idle_job(
-        svc,
-        tab,
-        provider.as_ref(),
-        &cap,
-        installation_id.clone(),
-        account.clone(),
-        profile.clone(),
-        session_id.clone(),
-        nonce.clone(),
-        &obs,
-        confirmed_billing.as_deref(),
-    );
     if signed_in || request.action.as_deref() == Some("check") {
-        sync_live_session(svc, tab, provider.id(), &account, nonce.as_deref(), &cli_authority, false).await;
-        return show(svc, tab);
+        return finish_idle_cli_action(
+            svc, tab, provider.as_ref(), &cap, installation_id, account, profile, session_id,
+            nonce, &obs, confirmed_billing.as_deref(), false,
+        )
+        .await;
     }
+    let _ = store_idle_job(
+        svc, tab, provider.as_ref(), &cap, installation_id.clone(), account.clone(),
+        profile.clone(), session_id.clone(), nonce.clone(), &obs, confirmed_billing.as_deref(),
+    );
     if request.account.is_some()
         && request.method_id.is_some()
         && request.account != request.method_id

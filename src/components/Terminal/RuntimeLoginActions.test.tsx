@@ -465,9 +465,10 @@ it("preserves uncertain and refused code reasons when a remote card merges updat
   }
 });
 
-it("skips redundant sign-in when CLI is authenticated and surfaces actionable SDK/entitlement recovery", async () => {
+it("skips redundant sign-in when CLI is authenticated and surfaces honest recovery controls with collapsed technical details", async () => {
   bridge.invoke.mockReset();
-  bridge.invoke.mockResolvedValue({ ok: true });
+  bridge.invoke.mockResolvedValueOnce({ ok: true });
+  bridge.invoke.mockRejectedValueOnce(new Error("Cannot recheck access while a turn is active; wait for it to finish and try again."));
   const openedPanels: string[] = [];
   const onOpenPanel = (event: Event) => {
     openedPanels.push((event as CustomEvent<{ panel?: string }>).detail?.panel ?? "");
@@ -506,20 +507,37 @@ it("skips redundant sign-in when CLI is authenticated and surfaces actionable SD
     },
   };
   try {
+    // Non-General tab: offers Account settings + Recheck access (no misleading Switch provider or Agent settings).
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
+    const nonGeneralButtons = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim());
+    expect(nonGeneralButtons).toEqual(["Account settings", "Recheck access"]);
+
+    // General Agent tab: offers Account settings, Agent settings (for confirmed handoff), and Recheck access.
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" isGeneralAgent state={state} />));
     const status = host.querySelector('[role="status"][aria-label="Claude Code authorization status"]');
     expect(status).not.toBeNull();
-    expect(status!.textContent).toContain("inst-local-1");
-    expect(status!.textContent).toContain("owner@example.test");
-    expect(status!.textContent).toContain("subscription");
-    expect(status!.textContent).toContain("CLI: authenticated");
-    expect(status!.textContent).toContain("SDK: missing");
-    expect(status!.textContent).toContain("Entitlement: blocked_unverified");
     expect(status!.textContent).not.toContain("untrusted.invalid");
+    expect(status!.textContent).not.toContain("Switch provider");
+
+    // Technical metadata lives under a collapsed <details>, not dumped inline in the main summary.
+    const details = status!.querySelector("details");
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    expect(details!.textContent).toContain("inst-local-1");
+    expect(details!.textContent).toContain("CLI: authenticated");
+    expect(details!.textContent).toContain("SDK: missing");
+    expect(details!.textContent).toContain("Entitlement: blocked_unverified");
+    const visibleClone = status!.cloneNode(true) as HTMLElement;
+    visibleClone.querySelector("details")?.remove();
+    expect(visibleClone.textContent).toContain("owner@example.test");
+    expect(visibleClone.textContent).toContain("Billing: Subscription");
+    expect(visibleClone.textContent).not.toContain("inst-local-1");
+    expect(visibleClone.textContent).not.toContain("blocked_unverified");
+
     const buttons = Array.from(host.querySelectorAll("button"));
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
       "Account settings",
-      "Switch provider",
+      "Agent settings",
       "Recheck access",
     ]);
     expect(bridge.invoke).not.toHaveBeenCalled();
@@ -538,6 +556,11 @@ it("skips redundant sign-in when CLI is authenticated and surfaces actionable SD
         binding: state.loginBinding,
       }),
     });
+
+    // Failed/busy recheck surfaces an error notice rather than claiming silent success.
+    await act(async () => { buttons[2].click(); });
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("turn is active");
   } finally {
     window.removeEventListener("codeterm:open-panel", onOpenPanel);
     await act(async () => root.unmount());

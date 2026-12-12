@@ -12,6 +12,7 @@ fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
     let fixture = ServiceFixture::new(mux);
     let (stop, stopping) = watch::channel(false);
     JOBS.lock().insert(tab.clone(), Job {
+        job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
         installation_id: None,
         provider: "fixture".into(),
         account: "default".into(),
@@ -371,6 +372,7 @@ fn pending_with_code_channel(
     JOBS.lock().insert(
         tab.clone(),
         Job {
+            job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
             installation_id: Some("inst-target".into()),
             provider: "fixture".into(),
             account: "default".into(),
@@ -1076,4 +1078,40 @@ fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks
     assert_eq!(allowed_api["entitlement"], "api_key_authorized");
     assert_eq!(allowed_api["allowedForInference"], true);
     assert!(!auth_authority_blocks_inference(Some(&allowed_api)));
+}
+
+#[test]
+fn stale_job_replacement_is_rejected_without_overwriting_newer_job() {
+    let (fixture, tab, _stopping) = pending();
+    let old_job_id = JOBS.lock().get(&tab).unwrap().job_id;
+    let replacement_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut jobs = JOBS.lock();
+        let current = jobs.get_mut(&tab).unwrap();
+        current.job_id = replacement_id;
+        current.state["authAuthority"] = json!({"entitlement": "api_key_authorized"});
+    }
+    let scope = authority::LiveRefreshScope {
+        tab: &tab,
+        provider: "fixture",
+        account: "default",
+        profile: None,
+        nonce: Some("own-nonce"),
+        expected_epoch: 1,
+    };
+    let err = apply_live_refresh_to_job(
+        &fixture.service,
+        &scope,
+        old_job_id,
+        2,
+        json!({"entitlement": "blocked_unverified"}),
+    )
+    .unwrap_err();
+    assert!(err.contains("replaced"));
+    let jobs = JOBS.lock();
+    let kept = jobs.get(&tab).unwrap();
+    assert_eq!(kept.job_id, replacement_id);
+    assert_eq!(kept.state["authAuthority"]["entitlement"], "api_key_authorized");
+    drop(jobs);
+    close(&tab);
 }

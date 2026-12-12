@@ -458,8 +458,22 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   });
   assert.equal(blocked.kind, "refused");
   assert.equal(blocked.beforeAcceptance, true);
-  assert.equal(blocked.reason.code, "provider_refused");
+  assert.equal(blocked.reason.code, "authentication_required");
   assert.ok(!blocked.reason.message.includes("raw upstream"));
+
+  const unrelated = runtimeResponse(ctx, {
+    kind: "submitTurn",
+    threadId: "sess-blocked",
+    sendId: "send-unrelated",
+    input: { text: "hello", attachments: [] },
+    settings: { model: "haiku" },
+  }, turnPlan.state, {
+    kind: "error",
+    error: { code: -32602, message: "Invalid turn parameter" },
+  });
+  assert.equal(unrelated.kind, "refused");
+  assert.equal(unrelated.beforeAcceptance, true);
+  assert.equal(unrelated.reason.code, "provider_refused");
 }
 
 console.log("runtime-bridge.test.ts: all assertions passed");
