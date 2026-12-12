@@ -87,7 +87,11 @@ export const toolOutcomeVisual: Record<ToolEvent["status"], ToolKindVisual> = {
 };
 
 export function toolEventVisual(event: ToolEvent): ToolKindVisual {
-  let visual = toolKindVisual[event.kind];
+  // Persisted tool events can contain kinds outside the current display vocabulary.
+  const kind: string = event.kind;
+  let visual = Object.prototype.hasOwnProperty.call(toolKindVisual, kind)
+    ? toolKindVisual[event.kind]
+    : kind === "execute" ? toolKindVisual.command : toolKindVisual.generic;
   if (event.kind === "command" || event.kind === "codeterm") {
     const command = toolCommand(event);
     const shape = commandShape(command.command, command.argv);

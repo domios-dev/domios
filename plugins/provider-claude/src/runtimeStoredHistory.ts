@@ -43,13 +43,13 @@ function toClaudeEntry(raw: Record<string, unknown>, messageContent?: string): C
 
 function summarizeTool(toolName: string, input: unknown): { toolKind: string; toolArgs?: string } {
   const lower = toolName.toLowerCase();
-  let toolKind = "other";
+  let toolKind = "generic";
   if (["read", "glob", "grep", "ls", "webfetch", "websearch", "notebookread"].includes(lower)) {
     toolKind = "read";
   } else if (["edit", "write", "multiedit", "notebookedit"].includes(lower)) {
     toolKind = "edit";
   } else if (["bash", "bashoutput", "killshell"].includes(lower)) {
-    toolKind = "execute";
+    toolKind = "command";
   } else if (["agent", "task"].includes(lower)) {
     toolKind = "agent";
   }

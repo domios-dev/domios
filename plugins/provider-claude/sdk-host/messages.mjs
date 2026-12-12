@@ -196,7 +196,7 @@ export function summarizeToolCall(toolName, input) {
   const obj = input && typeof input === "object" && !Array.isArray(input) ? input : {};
   const lower = name.toLowerCase();
 
-  let toolKind = "other";
+  let toolKind = "generic";
   let permissionAction = "other";
   if (["read", "glob", "grep", "ls", "webfetch", "websearch", "notebookread"].includes(lower)) {
     toolKind = "read";
@@ -205,7 +205,7 @@ export function summarizeToolCall(toolName, input) {
     toolKind = "edit";
     permissionAction = "write";
   } else if (["bash", "bashoutput", "killshell"].includes(lower)) {
-    toolKind = "execute";
+    toolKind = "command";
     permissionAction = "command";
   } else if (["agent", "task"].includes(lower)) {
     toolKind = "agent";

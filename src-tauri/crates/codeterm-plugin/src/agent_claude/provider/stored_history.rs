@@ -26,9 +26,9 @@ fn summarize_tool(name: &str, input: &Value) -> (String, Option<String>) {
     let kind = match lower.as_str() {
         "read" | "glob" | "grep" | "ls" | "webfetch" | "websearch" | "notebookread" => "read",
         "edit" | "write" | "multiedit" | "notebookedit" => "edit",
-        "bash" | "bashoutput" | "killshell" => "execute",
+        "bash" | "bashoutput" | "killshell" => "command",
         "agent" | "task" => "agent",
-        _ => "other",
+        _ => "generic",
     };
     let raw_arg = non_empty_str(input.get("command"))
         .or_else(|| non_empty_str(input.get("file_path")))
