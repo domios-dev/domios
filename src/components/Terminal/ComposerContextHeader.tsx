@@ -261,6 +261,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   }, [open, backgroundWork.setPanelOpen]);
 
   const hasPluginError = removedChatPluginId(pluginError ?? null) !== null;
+  const hasNarrowActiveControls = kinds.includes("background") || kinds.includes("delayed") || Boolean(backgroundWork.stopWarning);
   const hasContext = hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0 || queueItems.length > 0;
   if (!hasContext && !backgroundWork.stopWarning) return null;
 
@@ -406,7 +407,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
       <div className="ct-ctx__reveal" data-open={open !== null || undefined}>
         <div className="ct-ctx__reveal-inner">
           <div className="ct-ctx__strip" data-kind={open} role={open === "goal" ? "dialog" : "group"} aria-label={KIND_LABEL[open]}
-            tabIndex={0} style={{ boxSizing: "border-box", maxHeight: 200, overflowY: "auto", overscrollBehaviorY: "contain", touchAction: "pan-y" }}>
+            tabIndex={0} style={{ boxSizing: "border-box", maxHeight: "var(--ct-ctx-strip-max-height, 200px)", overflowY: "auto", overscrollBehaviorY: "contain", touchAction: "pan-y" }}>
             {strip[open]()}
           </div>
         </div>
@@ -494,7 +495,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   );
 
   return (
-    <div className="ct-ctx" data-testid="composer-context-header" data-open-kind={open ?? undefined} data-phone={phone || undefined}>
+    <div className="ct-ctx" data-testid="composer-context-header" data-open-kind={open ?? undefined} data-phone={phone || undefined} data-narrow-active={hasNarrowActiveControls || undefined}>
       {hasContext && <div className="ct-ctx__head ct-ctx__compact">
         {queueItems.length > 0 && !(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0)
           ? null
