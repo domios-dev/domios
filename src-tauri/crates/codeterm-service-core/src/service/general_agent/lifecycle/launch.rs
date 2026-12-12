@@ -377,7 +377,7 @@ pub(super) fn start(
             .with_provider(provider_name, |provider| provider.system_prompt_delivery())
             .unwrap_or(crate::agent::provider::SystemPromptDelivery::External);
         let bootstrap_message = (ownership.bootstrap() && allow_bootstrap)
-            .then(|| compose_startup_message(&svc.mem, &general_dir().join("bootstrap.md")))
+            .then(|| compose_startup_message(&svc.mem, &general_dir()))
             .flatten();
         bootstrap_included = bootstrap_message.is_some();
         let launch_instructions =
