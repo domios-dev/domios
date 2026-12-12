@@ -141,7 +141,7 @@ fn filter_rejects_empty_meta_errors_labels_and_formatting() {
         "Предложение: проверь тесты",
         "refactor",
         "случайное",
-        "line one\r\nline two",
+        "line one\nline two",
         "run **all** tests",
         "check *everything*",
         "First sentence. Second sentence",
@@ -433,7 +433,7 @@ async fn local_fallback_generates_and_emits_suggestion_and_stays_silent_when_una
         .expect("warm loopback model must resolve");
     let suggestion = local_fallback::request_suggestion(
         &endpoint,
-        "User: Add the filter module\r\nAssistant: Added filter.rs with all rules.",
+        "User: Add the filter module\nAssistant: Added filter.rs with all rules.",
     )
     .await
     .expect("mock local endpoint should return accepted suggestion");
@@ -476,7 +476,7 @@ async fn local_fallback_generates_and_emits_suggestion_and_stays_silent_when_una
         model: "qwen-local".into(),
     };
     assert_eq!(
-        local_fallback::request_suggestion(&dead_endpoint, "User: hi\r\nAssistant: hello").await,
+        local_fallback::request_suggestion(&dead_endpoint, "User: hi\nAssistant: hello").await,
         None
     );
 }
@@ -504,7 +504,7 @@ async fn runtime_thread_sample_sends_rpc_and_falls_back_on_error() {
             "result": { "text": "run the integration suite" }
         });
         server_out
-            .write_all(format!("{resp1}\r\n").as_bytes())
+            .write_all(format!("{resp1}\n").as_bytes())
             .await
             .unwrap();
 
@@ -516,7 +516,7 @@ async fn runtime_thread_sample_sends_rpc_and_falls_back_on_error() {
             "error": { "code": -32601, "message": "Method not found" }
         });
         server_out
-            .write_all(format!("{resp2}\r\n").as_bytes())
+            .write_all(format!("{resp2}\n").as_bytes())
             .await
             .unwrap();
     });
