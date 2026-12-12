@@ -7,6 +7,7 @@ import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
 import { runtimePlan, runtimeResponse } from "../src/runtime";
+import { runtimeStoredHistory } from "../src/runtimeStoredHistory";
 
 const SOURCE_SID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CHILD_SID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -23,6 +24,8 @@ const UUID_MISSING = "99999999-9999-4999-8999-999999999999";
 const UUID_TOOL_A = "40000000-0000-4000-8000-000000000001";
 const UUID_TOOL_RES = "40000000-0000-4000-8000-000000000002";
 const UUID_COMPACT = "50000000-0000-4000-8000-000000000001";
+const UUID_META_A = "50000000-0000-4000-8000-000000000002";
+const UUID_NO_SID_A = "50000000-0000-4000-8000-000000000003";
 
 function makeProbeQuery(accountInfo: Record<string, unknown>) {
   const gen: any = (async function* () {})();
@@ -86,6 +89,16 @@ async function run() {
         type: "user", uuid: UUID_TOOL_RES, session_id: SOURCE_SID, parent_tool_use_id: null,
         message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-1", content: "/tmp" }] },
       },
+      {
+        // Real SDK 0.3.321 projection of isVisibleInTranscriptOnly: true -> snake_case is_meta: true only.
+        type: "assistant", uuid: UUID_META_A, session_id: SOURCE_SID, parent_tool_use_id: null, is_meta: true,
+        message: { id: "msg_meta", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "transcript only" }] },
+      },
+      {
+        // Missing session_id must never receive a forkCursor.
+        type: "assistant", uuid: UUID_NO_SID_A, parent_tool_use_id: null,
+        message: { id: "msg_no_sid", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "unowned reply" }] },
+      },
     ];
     const mappedRoot = mapHistoryMessages(historyMixed, { isSubagent: false, expectedSessionId: SOURCE_SID });
     const cursorsById = new Map(mappedRoot.filter((r: any) => r.forkCursor).map((r: any) => [r.id, r.forkCursor]));
@@ -96,6 +109,33 @@ async function run() {
     ]);
     assert.equal(mappedRoot.find((r: any) => r.id === "msg_b:thinking:0")?.forkCursor, undefined);
     assert.equal(mappedRoot.find((r: any) => r.id === "msg_tool:text:0")?.forkCursor, undefined);
+    assert.equal(mappedRoot.find((r: any) => r.id === "msg_meta:text:0")?.forkCursor, undefined);
+    assert.equal(mappedRoot.find((r: any) => r.id === "msg_no_sid:text:0")?.forkCursor, undefined);
+    // Stored history raw/projected metadata parity: rejects isVisibleInTranscriptOnly, is_meta, and missing sessionId.
+    const storedRecordsJsonl = [
+      ...makeSessionMessagesABC().map((entry) => JSON.stringify(entry)),
+      JSON.stringify({
+        type: "assistant", uuid: UUID_META_A, sessionId: SOURCE_SID, parent_tool_use_id: null, isVisibleInTranscriptOnly: true,
+        message: { id: "msg_raw_tx", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "raw transcript only" }] },
+      }),
+      JSON.stringify({
+        type: "assistant", uuid: "50000000-0000-4000-8000-000000000004", session_id: SOURCE_SID, parent_tool_use_id: null, is_meta: true,
+        message: { id: "msg_snake_meta", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "snake meta" }] },
+      }),
+      JSON.stringify({
+        type: "assistant", uuid: UUID_NO_SID_A, parent_tool_use_id: null,
+        message: { id: "msg_stored_no_sid", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "missing sid" }] },
+      }),
+    ].join("\n");
+    const storedRows = runtimeStoredHistory(SOURCE_SID, storedRecordsJsonl);
+    const storedCursors = new Map(storedRows.filter((r: any) => r.forkCursor).map((r: any) => [r.id, r.forkCursor]));
+    assert.deepEqual([...storedCursors.entries()], [
+      ["msg_a:text:0", UUID_A_A],
+      ["msg_b:text:1", UUID_A_B],
+      ["msg_c:text:0", UUID_A_C],
+    ]);
+    assert.equal(storedRows.find((r: any) => r.id === "msg_raw_tx:text:0")?.forkCursor, undefined);
+    assert.equal(storedRows.find((r: any) => r.id === "msg_stored_no_sid:text:0")?.forkCursor, undefined);
     // Subagent history never exposes forkCursor.
     const mappedSub = mapHistoryMessages(makeSessionMessagesABC(), { isSubagent: true, expectedSessionId: SOURCE_SID });
     assert.equal(mappedSub.some((r: any) => Boolean(r.forkCursor)), false);
@@ -136,7 +176,7 @@ async function run() {
     const queryCalls: Array<{ options: any }> = [];
     const liveNotifications: Array<{ method: string; params: any }> = [];
     let getSessionMessagesCalls = 0;
-    let childForkBehavior: "prefix" | "leaked_c" | "truncated" | "same_id" | "foreign_sid" | "dup_uuid" = "prefix";
+    let childForkBehavior: "prefix" | "leaked_c" | "truncated" | "same_id" | "foreign_sid" | "missing_child_sid" | "dup_uuid" = "prefix";
 
     const configDir = path.join(tmpDir, "acct-owner-config");
     const foreignConfigDir = path.join(tmpDir, "acct-b-config");
@@ -173,6 +213,7 @@ async function run() {
           }
           const childMsgs = remapChildMessages(sliced, CHILD_SID);
           if (childForkBehavior === "foreign_sid") childMsgs[0].session_id = FOREIGN_SID;
+          if (childForkBehavior === "missing_child_sid") delete (childMsgs[0] as any).session_id;
           if (childForkBehavior === "dup_uuid" && childMsgs.length >= 2) childMsgs[1].uuid = childMsgs[0].uuid;
           storeA.set(CHILD_SID, childMsgs);
           return { sessionId: CHILD_SID };
@@ -390,6 +431,10 @@ async function run() {
         message: { id: "msg_loop", role: "assistant", content: [{ type: "text", text: "Checking" }] },
       },
       {
+        type: "assistant", uuid: UUID_META_A, session_id: SOURCE_SID, parent_tool_use_id: null, is_meta: true,
+        message: { id: "msg_meta_mid", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "transcript only" }] },
+      },
+      {
         type: "user", uuid: UUID_TOOL_RES, session_id: SOURCE_SID, parent_tool_use_id: null,
         message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-9", content: "out" }] },
       },
@@ -403,17 +448,52 @@ async function run() {
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
     await assert.rejects(
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_META_A, cwd: tmpDir, ...ownerScope }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+    await assert.rejects(
       () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_COMPACT, cwd: tmpDir, ...ownerScope }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
+    // Standalone real-SDK snake_case is_meta assistant (matching session_id, native UUID, end_turn, ordinary text) rejects before fork.
+    storeA.set(SOURCE_SID, [
+      ...makeSessionMessagesABC().slice(0, 2),
+      {
+        type: "assistant", uuid: UUID_META_A, session_id: SOURCE_SID, parent_tool_use_id: null, is_meta: true,
+        message: { id: "msg_meta_only", role: "assistant", model: "claude-haiku-4-5", stop_reason: "end_turn", content: [{ type: "text", text: "transcript only" }] },
+      },
+    ]);
+    await assert.rejects(
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_META_A, cwd: tmpDir, ...ownerScope }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+    // Missing session_id on all source entries (or on target entry) fails closed with ACCOUNT_MISMATCH before forkSession.
+    storeA.set(
+      SOURCE_SID,
+      makeSessionMessagesABC().map(({ session_id: _omitted, ...rest }) => rest),
+    );
+    await assert.rejects(
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, ...ownerScope }),
+      (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
+    );
+    const missingOneSid = makeSessionMessagesABC().map((entry) => ({ ...entry }));
+    delete (missingOneSid[3] as any).session_id;
+    storeA.set(SOURCE_SID, missingOneSid);
+    await assert.rejects(
+      () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, ...ownerScope }),
+      (e: any) => e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH,
+    );
     assert.equal(forkCalls.length, 0);
 
-    // Restore clean A/B/C source; verify misbehaving child outputs (leaked C, truncated, same ID, foreign SID, dup UUID) are rejected.
+    // Restore clean A/B/C source; verify misbehaving child outputs (leaked C, truncated, same ID, foreign/missing SID, dup UUID) are rejected.
     storeA.set(SOURCE_SID, makeSessionMessagesABC());
-    for (const mode of ["leaked_c", "truncated", "same_id", "foreign_sid", "dup_uuid"] as const) {
+    for (const mode of ["leaked_c", "truncated", "same_id", "foreign_sid", "missing_child_sid", "dup_uuid"] as const) {
       childForkBehavior = mode;
       await assert.rejects(
         () => eagerMgr.handle("session/fork", { sourceThreadId: SOURCE_SID, upToMessageId: UUID_A_B, cwd: tmpDir, ...ownerScope }),
+        (e: any) => mode === "missing_child_sid" || mode === "foreign_sid"
+          ? e.rpcCode === RPC_ERROR.ACCOUNT_MISMATCH
+          : Boolean(e),
       );
       assert.equal(eagerMgr.session, null, `failed child verification (${mode}) must not bind session`);
     }
@@ -474,10 +554,10 @@ async function run() {
     assert.equal(storeA.get(SOURCE_SID)!.length, 6);
     assert.equal(storeA.get(SOURCE_SID)![5].message.content[0].text, "Reply C");
 
-    // Compaction before cursor B still allows branching at B (preserving exact prefix across compaction) while excluding C.
+    // Compaction before cursor B (with real SDK is_meta: true + isCompactSummary: true) still allows branching at B while excluding C.
     storeA.set(SOURCE_SID, [
       ...makeSessionMessagesABC().slice(0, 2),
-      { type: "user", uuid: UUID_COMPACT, session_id: SOURCE_SID, parent_tool_use_id: null, isCompactSummary: true, message: { role: "user", content: "Compacted summary" } },
+      { type: "user", uuid: UUID_COMPACT, session_id: SOURCE_SID, parent_tool_use_id: null, isCompactSummary: true, is_meta: true, message: { role: "user", content: "Compacted summary" } },
       ...makeSessionMessagesABC().slice(2),
     ]);
     const compactedFork = await eagerMgr.handle("session/fork", {

@@ -28,6 +28,26 @@ function toJson(value: unknown): JsonValue {
   return JSON.parse(JSON.stringify(value ?? {})) as JsonValue;
 }
 
+function isSidechainRecord(raw: Record<string, unknown>): boolean {
+  return raw.isSidechain === true || raw.is_sidechain === true;
+}
+
+function isMetaRecord(raw: Record<string, unknown>): boolean {
+  return raw.isMeta === true || raw.is_meta === true;
+}
+
+function isTranscriptOnlyRecord(raw: Record<string, unknown>): boolean {
+  return raw.isVisibleInTranscriptOnly === true || raw.is_visible_in_transcript_only === true;
+}
+
+function isCompactSummaryRecord(raw: Record<string, unknown>): boolean {
+  return raw.isCompactSummary === true || raw.is_compact_summary === true;
+}
+
+function isApiErrorRecord(raw: Record<string, unknown>): boolean {
+  return raw.isApiErrorMessage === true || raw.is_api_error_message === true;
+}
+
 function toClaudeEntry(raw: Record<string, unknown>, messageContent?: string): ClaudeEntry {
   const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
     ? asObject(raw.message)
@@ -39,9 +59,16 @@ function toClaudeEntry(raw: Record<string, unknown>, messageContent?: string): C
       : typeof raw.content === "string"
         ? raw.content
         : undefined;
+  const metaFlag = isMetaRecord(raw)
+    ? true
+    : typeof raw.isMeta === "boolean"
+      ? raw.isMeta
+      : typeof raw.is_meta === "boolean"
+        ? raw.is_meta
+        : undefined;
   return {
     ...(typeof raw.type === "string" ? { type: raw.type } : {}),
-    ...(typeof raw.isMeta === "boolean" ? { isMeta: raw.isMeta } : {}),
+    ...(metaFlag !== undefined ? { isMeta: metaFlag } : {}),
     ...(content !== undefined ? { message: { content } } : {}),
   };
 }
@@ -148,7 +175,7 @@ export function runtimeStoredRecords(
 }
 
 function isToolResultOnlyUserRecord(raw: Record<string, unknown>): boolean {
-  if (raw.type !== "user" || raw.isCompactSummary === true) return false;
+  if (raw.type !== "user" || isCompactSummaryRecord(raw)) return false;
   const msg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message)
     ? asObject(raw.message)
     : raw;
@@ -182,7 +209,9 @@ function assistantContentStats(raw: Record<string, unknown>): {
   const msg = rawMsg ?? raw;
   const msgId = rawMsg ? asText(rawMsg.id) : undefined;
   const syntheticModel = rawMsg?.model === "<synthetic>";
-  const toolUseStopReason = rawMsg?.stop_reason === "tool_use";
+  const toolUseStopReason = rawMsg?.stop_reason === "tool_use"
+    || rawMsg?.stop_reason === "pause_turn"
+    || rawMsg?.stop_reason === "refusal";
   if (typeof msg.content === "string") {
     return {
       hasText: msg.content.length > 0,
@@ -232,7 +261,7 @@ function computeEligibleAssistantCursors(
 
   for (let idx = 0; idx < records.length; idx++) {
     const raw = asObject(records[idx].value);
-    if (raw.isSidechain === true) continue;
+    if (isSidechainRecord(raw)) continue;
     const uuid = asText(raw.uuid);
     if (uuid) {
       uuidCounts.set(uuid, (uuidCounts.get(uuid) ?? 0) + 1);
@@ -249,7 +278,15 @@ function computeEligibleAssistantCursors(
         }
       }
     }
-    if (raw.type === "assistant" && raw.isMeta !== true && raw.parent_tool_use_id == null) {
+    if (
+      raw.type === "assistant"
+      && !isMetaRecord(raw)
+      && !isTranscriptOnlyRecord(raw)
+      && !isCompactSummaryRecord(raw)
+      && !isApiErrorRecord(raw)
+      && raw.parent_tool_use_id == null
+      && !raw.parent_agent_id
+    ) {
       const stats = assistantContentStats(raw);
       if (stats.msgId) {
         if (stats.hasToolUse || stats.toolUseStopReason) msgIdsWithToolUse.add(stats.msgId);
@@ -275,17 +312,18 @@ function computeEligibleAssistantCursors(
     const raw = asObject(records[idx].value);
     if (
       raw.type !== "assistant"
-      || raw.isSidechain === true
-      || raw.isMeta === true
-      || raw.isCompactSummary === true
-      || raw.isVisibleInTranscriptOnly === true
-      || raw.isApiErrorMessage === true
+      || isSidechainRecord(raw)
+      || isMetaRecord(raw)
+      || isCompactSummaryRecord(raw)
+      || isTranscriptOnlyRecord(raw)
+      || isApiErrorRecord(raw)
       || raw.parent_tool_use_id != null
+      || Boolean(raw.parent_agent_id)
     ) {
       continue;
     }
     const recordSid = asText(raw.sessionId) ?? asText(raw.session_id);
-    if (recordSid && recordSid !== sessionId) continue;
+    if (!recordSid || recordSid !== sessionId) continue;
     const rawUuid = asText(raw.uuid);
     if (!isNativeClaudeAssistantUuid(rawUuid)) continue;
     if (uuidCounts.get(rawUuid) !== 1) continue;
@@ -297,7 +335,14 @@ function computeEligibleAssistantCursors(
     let followedByToolResult = false;
     for (let next = idx + 1; next < records.length; next++) {
       const candidate = asObject(records[next].value);
-      if (candidate.isSidechain === true || candidate.isMeta === true || candidate.type === "progress" || candidate.type === "system") {
+      if (
+        isSidechainRecord(candidate)
+        || isMetaRecord(candidate)
+        || isTranscriptOnlyRecord(candidate)
+        || isCompactSummaryRecord(candidate)
+        || candidate.type === "progress"
+        || candidate.type === "system"
+      ) {
         continue;
       }
       if (isToolResultOnlyUserRecord(candidate)) followedByToolResult = true;
@@ -343,7 +388,11 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
     const raw = asObject(value);
-    if (raw.isSidechain === true || isImageDisplayMetadata(toClaudeEntry(raw)) || raw.isMeta === true) continue;
+    if (
+      isSidechainRecord(raw)
+      || isImageDisplayMetadata(toClaudeEntry(raw))
+      || (isMetaRecord(raw) && !isCompactSummaryRecord(raw))
+    ) continue;
 
     const baseId = asText(raw.uuid) ?? `hist-${row}`;
     const timestamp = asText(raw.timestamp);
@@ -383,7 +432,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
 
     if (raw.type === "user") {
       const msg = raw.message && typeof raw.message === "object" ? asObject(raw.message) : raw;
-      if (raw.isCompactSummary === true) {
+      if (isCompactSummaryRecord(raw)) {
         const text = typeof msg.content === "string" ? msg.content : "";
         if (text.trim()) {
           rows.push({
