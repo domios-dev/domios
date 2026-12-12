@@ -36,9 +36,11 @@ import {
   buildQueryCompatibilityFingerprint,
   buildTurnQueryOptions,
   createCanUseToolHandler,
+  executeLiveMcpControl,
   isQuerySettingChange,
   normalizeRuntimeModeToSdk,
   normalizeSdkModeToRuntime,
+  probeQueryAccountAndCommands,
   resolveNextSettings,
   validateRequestedModel,
 } from "./controls.mjs";
@@ -116,6 +118,8 @@ export class ClaudeSdkSessionManager {
     this.pendingControls = new Map();
     this.closed = false;
     this.reusableQuery = null;
+    this.sessionGeneration = 0;
+    this.liveHandleMeta = new WeakMap();
   }
 
   #fail(code, message, data) {
@@ -182,32 +186,22 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude SDK runtime is closed");
     }
     switch (method) {
-      case "initialize":
-        return this.initialize(params);
-      case "account/read":
-        return this.readAccount();
-      case "commands/list":
-        return this.listCommands();
-      case "session/start":
-        return this.startSession(params);
-      case "session/resume":
-        return this.resumeSession(params);
-      case "session/fork":
-        return this.forkSession(params);
-      case "session/history":
-        return this.readHistory(params);
-      case "turn/start":
-        return this.startTurn(params);
-      case "turn/interrupt":
-        return this.interruptTurn(params);
-      case "session/setModel":
-        return this.setModel(params);
-      case "session/setSettings":
-        return this.setSettings(params);
-      case "session/compact":
-        return this.compactSession(params);
-      case "session/close":
-        return this.close();
+      case "initialize": return this.initialize(params);
+      case "account/read": return this.readAccount();
+      case "commands/list": return this.listCommands();
+      case "session/start": return this.startSession(params);
+      case "session/resume": return this.resumeSession(params);
+      case "session/fork": return this.forkSession(params);
+      case "session/history": return this.readHistory(params);
+      case "turn/start": return this.startTurn(params);
+      case "turn/interrupt": return this.interruptTurn(params);
+      case "session/setModel": return this.setModel(params);
+      case "session/setSettings": return this.setSettings(params);
+      case "session/mcpStatus": return this.#handleMcpControl("status", params);
+      case "session/mcpReconnect": return this.#handleMcpControl("reconnect", params);
+      case "session/mcpToggle": return this.#handleMcpControl("toggle", params);
+      case "session/compact": return this.compactSession(params);
+      case "session/close": return this.close();
       default:
         this.#fail(RPC_ERROR.METHOD_NOT_FOUND, `Unsupported Claude SDK method: ${method}`);
     }
@@ -313,79 +307,26 @@ export class ClaudeSdkSessionManager {
   }
 
   async #probeQueryAccountAndCommands() {
-    if (this.activeTurn?.query) {
-      const activeQuery = this.activeTurn.query;
-      const info = typeof activeQuery.accountInfo === "function"
-        ? await withTimeout(activeQuery.accountInfo(), CONTROL_PROBE_TIMEOUT_MS, "Query.accountInfo")
-        : null;
-      if (typeof activeQuery.supportedCommands === "function") {
-        try {
-          const cmds = await withTimeout(activeQuery.supportedCommands(), CONTROL_PROBE_TIMEOUT_MS, "Query.supportedCommands");
-          const normalized = normalizeCommandsList(cmds);
-          if (normalized.length > 0) this.cachedCommands = normalized;
-        } catch {
-          // Keep previously cached commands.
-        }
-      }
-      return info;
-    }
-
-    const controller = new AbortController();
-    const probeQuery = this.sdk.query({
-      prompt: emptyPromptStream(controller.signal),
-      options: {
-        cwd: this.session?.cwd || this.launchScope.cwd,
-        persistSession: false,
-        pathToClaudeCodeExecutable: this.executablePath,
-        env: buildScopedSdkEnv(this.env, this.launchScope),
-        abortController: controller,
-      },
+    const activeQuery = this.activeTurn?.query || null;
+    return probeQueryAccountAndCommands({
+      sdk: this.sdk,
+      activeQuery,
+      cwd: this.session?.cwd || this.launchScope.cwd,
+      executablePath: this.executablePath,
+      scopedEnv: buildScopedSdkEnv(this.env, this.launchScope),
+      timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
+      withTimeout,
+      normalizeCommandsList,
+      emptyPromptStream,
+      hasCachedCommands: () => this.cachedCommands.length > 0,
+      setCommands: (cmds) => { this.cachedCommands = cmds; },
     });
-    try {
-      if (typeof probeQuery?.initializationResult === "function") {
-        const init = await withTimeout(
-          probeQuery.initializationResult(),
-          CONTROL_PROBE_TIMEOUT_MS,
-          "Query.initializationResult",
-        );
-        const normalized = normalizeCommandsList(init?.commands);
-        if (normalized.length > 0) this.cachedCommands = normalized;
-      }
-      if (typeof probeQuery?.supportedCommands === "function" && this.cachedCommands.length === 0) {
-        try {
-          const cmds = await withTimeout(
-            probeQuery.supportedCommands(),
-            CONTROL_PROBE_TIMEOUT_MS,
-            "Query.supportedCommands",
-          );
-          const normalized = normalizeCommandsList(cmds);
-          if (normalized.length > 0) this.cachedCommands = normalized;
-        } catch {
-          // Non-fatal; commands remain empty.
-        }
-      }
-      if (typeof probeQuery?.accountInfo === "function") {
-        return await withTimeout(
-          probeQuery.accountInfo(),
-          CONTROL_PROBE_TIMEOUT_MS,
-          "Query.accountInfo",
-        );
-      }
-      return null;
-    } finally {
-      controller.abort();
-      if (typeof probeQuery?.close === "function") {
-        try {
-          await probeQuery.close();
-        } catch {
-          // Bounded probe teardown ignores late close errors.
-        }
-      }
-    }
   }
 
   async readAccount() {
     this.#requireInitialized();
+    const sessionBefore = this.session;
+    const reusableBefore = this.reusableQuery;
     let info = null;
     let probeVerified = false;
     try {
@@ -396,30 +337,22 @@ export class ClaudeSdkSessionManager {
       probeVerified = false;
     }
 
-    const {
-      billingMode,
-      ambiguousBilling,
-      accountLabel,
-      cliStatus,
-      sdkStatus,
-    } = classifyAccountProbe(info, probeVerified);
-
+    const { billingMode, ambiguousBilling, accountLabel, cliStatus, sdkStatus } = classifyAccountProbe(info, probeVerified);
     this.authState = evaluateAuthAndEntitlement({
-      cliAuth: { status: cliStatus },
-      sdkAuth: { status: sdkStatus },
-      billingMode,
-      selectedBillingMethod: this.launchScope.selectedBillingMethod,
+      cliAuth: { status: cliStatus }, sdkAuth: { status: sdkStatus },
+      billingMode, selectedBillingMethod: this.launchScope.selectedBillingMethod,
       subscriberApproval: this.launchScope.subscriberApproval,
       subscriptionScope: this.launchScope.subscriptionScope,
       configDirConflict: this.launchScope.configDirConflict,
       endpointConflict: this.launchScope.endpointConflict,
       ambientSecretConflict: this.launchScope.ambientSecretConflict,
-      ambiguousBilling,
-      targetInstallationId: this.launchScope.installationId,
-      targetAccountId: this.launchScope.accountId,
-      accountLabel,
+      ambiguousBilling, targetInstallationId: this.launchScope.installationId,
+      targetAccountId: this.launchScope.accountId, accountLabel,
     });
 
+    if (!this.authState.allowedForInference && this.session === sessionBefore && this.reusableQuery === reusableBefore && reusableBefore !== null) {
+      await this.#cancelSuggestionTail("authority_lost");
+    }
     this.emit(makeRpcNotification("account/updated", { account: this.authState }));
     return this.authState;
   }
@@ -450,6 +383,7 @@ export class ClaudeSdkSessionManager {
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
     this.#cancelSuggestionTail();
+    this.sessionGeneration += 1;
     const sessionId = this.allocateSessionId();
     this.session = this.#createSessionRecord({
       sessionId,
@@ -523,6 +457,7 @@ export class ClaudeSdkSessionManager {
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
     this.#cancelSuggestionTail();
+    this.sessionGeneration += 1;
     this.session = this.#createSessionRecord({
       sessionId: threadId,
       cwd,
@@ -555,6 +490,7 @@ export class ClaudeSdkSessionManager {
     const cwd = (typeof params.cwd === "string" && params.cwd.trim()) || this.session?.cwd || this.launchScope.cwd;
     const sdkMode = normalizeRuntimeModeToSdk(params.mode ?? params.permissionMode ?? this.session?.permissionMode ?? "default") || "default";
     this.#cancelSuggestionTail();
+    this.sessionGeneration += 1;
 
     if (typeof this.sdk.forkSession === "function") {
       const forked = await this.sdk.forkSession(sourceThreadId, { dir: cwd });
@@ -727,8 +663,9 @@ export class ClaudeSdkSessionManager {
     const isDeferredForkTurn = Boolean(this.session.forkedFrom && !this.session.forkConsumed);
     const forkSourceId = isDeferredForkTurn ? this.session.forkedFrom : null;
     const resumedHistory = Boolean(this.session.persisted);
-    const promptSuggestionsEnabled = params.promptSuggestions === true
-      && params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
+    const isDirectLocalOwner = params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
+    const promptSuggestionsEnabled = params.promptSuggestions === true && isDirectLocalOwner;
+    const retainLiveQuery = isDirectLocalOwner;
     const suggestionDiagnosticsEnabled = params.hostSuggestionDiagnostics === true;
     const fingerprint = buildQueryCompatibilityFingerprint({
       session: this.session,
@@ -739,7 +676,7 @@ export class ClaudeSdkSessionManager {
       scopedEnv,
     });
 
-    const reuseCheck = !promptSuggestionsEnabled
+    const reuseCheck = !retainLiveQuery
       ? { ok: false, reason: "disabled" }
       : isDeferredForkTurn
         ? { ok: false, reason: "deferred_fork" }
@@ -787,15 +724,26 @@ export class ClaudeSdkSessionManager {
         const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
         this.#fail(RPC_ERROR.INTERNAL_ERROR, message || "Claude SDK query failed to start");
       }
+      const handleGeneration = ++this.sessionGeneration;
+      this.liveHandleMeta.set(queryHandle, {
+        generation: handleGeneration,
+        directLocalOwner: isDirectLocalOwner,
+        sessionRef: this.session,
+      });
       reusable = createReusableQuerySession({
         queryHandle, channel, queryController, fingerprint,
         optionPassed: queryOptions.promptSuggestions === true,
         emit: this.emit, getSecrets: () => this.secrets,
         isCurrentSession: (ref) => this.session === ref, isClosed: () => this.closed,
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
-        onDead: () => { if (this.reusableQuery === reusable) this.reusableQuery = null; },
+        onDead: () => {
+          if (this.reusableQuery === reusable) {
+            this.reusableQuery = null;
+            this.sessionGeneration += 1;
+          }
+        },
       });
-      if (promptSuggestionsEnabled) this.reusableQuery = reusable;
+      if (retainLiveQuery) this.reusableQuery = reusable;
     }
 
     reusable.activeToolHandler = this.#buildCanUseTool(turnId, turnController);
@@ -805,7 +753,8 @@ export class ClaudeSdkSessionManager {
     };
     const outcome = await this.#drainTurn(turnId, reusable, {
       userMessage, expectedUserUuid: userMessageUuid, sendId, userText: promptText,
-      attachments: sanitizedAttachments, controller: turnController, promptSuggestionsEnabled,
+      attachments: sanitizedAttachments, controller: turnController,
+      retainLiveQuery, promptSuggestionsEnabled,
       requestedPromptSuggestions: params.promptSuggestions === true,
       suggestionDiagnosticsEnabled, resumedHistory, queryReused,
       reuseReject: reuseCheck.reason, isDeferredForkTurn, forkSourceId,
@@ -854,12 +803,13 @@ export class ClaudeSdkSessionManager {
     const prev = this.reusableQuery;
     this.reusableQuery = null;
     if (!prev) return Promise.resolve();
+    this.sessionGeneration += 1;
     return prev.close(reason);
   }
 
   async #drainTurn(turnId, reusable, {
     userMessage, expectedUserUuid, sendId, userText, attachments, controller,
-    promptSuggestionsEnabled = false, requestedPromptSuggestions = false,
+    retainLiveQuery = false, promptSuggestionsEnabled = false, requestedPromptSuggestions = false,
     suggestionDiagnosticsEnabled = false, resumedHistory = false, queryReused = false,
     reuseReject = "none", isDeferredForkTurn = false, forkSourceId = null,
   }) {
@@ -901,7 +851,7 @@ export class ClaudeSdkSessionManager {
             }
             processTurnMessage(ctx, threadId, turnId, msg, streamState);
             if (streamState.sawResult) {
-              if (promptSuggestionsEnabled) settle();
+              if (retainLiveQuery) settle();
               else reusable.channel.close();
             }
           },
@@ -952,35 +902,31 @@ export class ClaudeSdkSessionManager {
           ...(error ? { error } : {}),
         }));
       }
-      if (promptSuggestionsEnabled) {
-        if (
-          !sawStreamEof
-          && !reusable.isDead()
-          && !this.closed
-          && status === "completed"
-          && streamState.sawUserAccepted
-          && this.session?.sessionId
-          && !controller?.signal?.aborted
-        ) {
-          keepAlive = true;
-          armSuggestion = {
-            threadId: this.session.sessionId,
-            turnId,
-            diagnosticsEnabled: suggestionDiagnosticsEnabled,
-          };
-        } else {
-          emitSuggestionDiagnostic(this.emit, suggestionDiagnosticsEnabled, {
-            stage: "sdk_tail",
-            outcome: sawStreamEof || reusable.isDead() ? "not_started_eof" : "not_started_status",
-            mismatchCount: 0,
-            stageAtEnd: "drain_ended",
-            idleSysState: 0,
-            idleOther: 0,
-            lastIdleKind: "none",
-            preResultSuggestions: streamState.preResultSuggestionCount,
-            initAck: reusable.getInitAck(),
-          });
+      const canKeepLiveQuery = retainLiveQuery
+        && !sawStreamEof
+        && !reusable.isDead()
+        && !this.closed
+        && status === "completed"
+        && streamState.sawUserAccepted
+        && Boolean(this.session?.sessionId)
+        && !controller?.signal?.aborted;
+      if (canKeepLiveQuery) {
+        keepAlive = true;
+        if (promptSuggestionsEnabled) {
+          armSuggestion = { threadId: this.session.sessionId, turnId, diagnosticsEnabled: suggestionDiagnosticsEnabled };
         }
+      } else if (promptSuggestionsEnabled) {
+        emitSuggestionDiagnostic(this.emit, suggestionDiagnosticsEnabled, {
+          stage: "sdk_tail",
+          outcome: sawStreamEof || reusable.isDead() ? "not_started_eof" : "not_started_status",
+          mismatchCount: 0,
+          stageAtEnd: "drain_ended",
+          idleSysState: 0,
+          idleOther: 0,
+          lastIdleKind: "none",
+          preResultSuggestions: streamState.preResultSuggestionCount,
+          initAck: reusable.getInitAck(),
+        });
       }
       return { status, error, userAccepted: streamState.sawUserAccepted };
     } catch (error) {
@@ -1003,8 +949,11 @@ export class ClaudeSdkSessionManager {
       if (!keepAlive && this.reusableQuery === reusable) {
         this.reusableQuery = null;
       }
-    const keepReusable = keepAlive && this.reusableQuery === reusable;
-    void reusable.finishTurn({ keepAlive: keepReusable, armSuggestion: keepReusable ? armSuggestion : null });
+      const keepReusable = keepAlive && this.reusableQuery === reusable;
+      if (!keepReusable) {
+        this.sessionGeneration += 1;
+      }
+      void reusable.finishTurn({ keepAlive: keepReusable, armSuggestion: keepReusable ? armSuggestion : null });
     }
   }
 
@@ -1160,26 +1109,74 @@ export class ClaudeSdkSessionManager {
     }
   }
 
+  #getDirectOwnedLiveHandle() {
+    if (this.closed || !this.session) return null;
+    const queryHandle = this.activeTurn?.query
+      || (this.reusableQuery && !this.reusableQuery.isDead() ? this.reusableQuery.queryHandle : null);
+    if (!queryHandle) return null;
+    const meta = this.liveHandleMeta.get(queryHandle);
+    if (!meta || meta.directLocalOwner !== true || meta.sessionRef !== this.session) return null;
+    return {
+      queryHandle,
+      generation: meta.generation,
+      directLocalOwner: true,
+      sessionRef: meta.sessionRef,
+    };
+  }
+
+  #handleMcpControl(action, params = {}) {
+    return executeLiveMcpControl({
+      action,
+      params,
+      getState: () => ({
+        closed: this.closed,
+        initialized: this.initialized,
+        session: this.session,
+        liveHandle: this.#getDirectOwnedLiveHandle(),
+        reusableQuery: this.reusableQuery,
+        generation: this.sessionGeneration,
+        secrets: this.secrets,
+      }),
+      assertAuthority: async (authParams) => {
+        const auth = this.authState || (await this.readAccount());
+        this.#assertTurnScopeAndAuthority(authParams, auth, "MCP controls require verified session authority");
+      },
+      onAuthorityLoss: async (anchor) => {
+        if (this.closed || this.session !== anchor?.sessionRef) return;
+        const currentReusable = this.reusableQuery;
+        if (!currentReusable) return;
+        const sameHandle = anchor.queryHandle
+          ? currentReusable.queryHandle === anchor.queryHandle
+          : this.liveHandleMeta.get(currentReusable.queryHandle)?.sessionRef === anchor.sessionRef;
+        if (sameHandle) {
+          await this.#cancelSuggestionTail("authority_lost");
+        }
+      },
+      onDeadReusable: (deadHandle) => {
+        if (this.reusableQuery?.queryHandle === deadHandle) {
+          this.reusableQuery = null;
+          this.sessionGeneration += 1;
+        }
+      },
+      withTimeout,
+      timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
+      fail: (code, message, data) => this.#fail(code, message, data),
+    });
+  }
+
   async close() {
     if (this.closed) return { closed: true };
     this.closed = true;
+    this.sessionGeneration += 1;
     await this.#cancelSuggestionTail();
     this.#cancelPendingControls("Session closed");
     if (this.activeTurn) {
       this.activeTurn.controller.abort();
       if (typeof this.activeTurn.query?.interrupt === "function") {
-        try {
-          await this.activeTurn.query.interrupt();
-        } catch {
-          // Bounded close ignores late query errors.
-        }
+        try { await this.activeTurn.query.interrupt(); } catch {}
       }
       if (typeof this.activeTurn.query?.close === "function") {
-        try {
-          await this.activeTurn.query.close();
-        } catch {
-          // Bounded close ignores late query close errors.
-        }
+        try { await this.activeTurn.query.close(); } catch {}
       }
       this.activeTurn = null;
     }

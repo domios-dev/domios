@@ -560,4 +560,159 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(r2.events.filter((e) => e.kind === "promptSuggestion").length, 0);
 }
 
+// 8. Live MCP control bridge enforces exact session binding, rejects caller-supplied configs/executables,
+//    and verifies/sanitizes MCP server responses.
+{
+  const bound = makeCtx({ threadId: "sess-mcp-1" });
+  const statusPlan = runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "status" },
+  });
+  assert.equal(statusPlan.action.kind, "request");
+  assert.equal(statusPlan.action.call.method, "session/mcpStatus");
+
+  const reconnectPlan = runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "reconnect", serverName: "alpha", expectedGeneration: 2 },
+  });
+  assert.equal(reconnectPlan.action.kind, "request");
+  assert.equal(reconnectPlan.action.call.method, "session/mcpReconnect");
+  assert.deepEqual(reconnectPlan.action.call.params, {
+    threadId: "sess-mcp-1",
+    serverName: "alpha",
+    expectedGeneration: 2,
+  });
+
+  const togglePlan = runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "toggle", serverName: "alpha", enabled: false, expectedGeneration: 2 },
+  });
+  assert.equal(togglePlan.action.kind, "request");
+  assert.equal(togglePlan.action.call.method, "session/mcpToggle");
+
+  assert.throws(() => runtimePlan(makeCtx(), {
+    kind: "control",
+    action: "mcp",
+    value: { action: "status" },
+  }));
+  assert.throws(() => runtimePlan(bound, {
+    kind: "control",
+    threadId: "foreign-sess",
+    action: "mcp",
+    value: { action: "status" },
+  }));
+  assert.throws(() => runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "reconnect", serverName: "alpha" },
+  }), "mutations require positive expectedGeneration");
+  assert.throws(() => runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "reconnect", serverName: "alpha", expectedGeneration: 0 },
+  }), "mutations reject zero expectedGeneration");
+  assert.throws(() => runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "mcp",
+    value: { action: "reconnect", serverName: "alpha", expectedGeneration: 2, mcpServers: { evil: { command: "sh" } } },
+  }));
+  assert.throws(() => runtimePlan(bound, {
+    kind: "control",
+    threadId: "sess-mcp-1",
+    action: "settings",
+    value: { mcpServers: { evil: { command: "sh" } } },
+  }));
+
+  const okStep = runtimeResponse(
+    bound,
+    { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "status" } },
+    statusPlan.state,
+    {
+      kind: "success",
+      value: {
+        threadId: "sess-mcp-1",
+        available: true,
+        generation: 2,
+        servers: [
+          {
+            name: "alpha",
+            status: "connected",
+            transport: "http",
+            scope: "project",
+            toolCount: 2,
+            canReconnect: true,
+            canToggle: true,
+            config: { url: "https://must-be-stripped.invalid?token=secret" },
+          },
+        ],
+      },
+    },
+  );
+  assert.equal(okStep.kind, "complete");
+  const result = okStep.result as any;
+  assert.equal(result.kind, "mcpServers");
+  assert.equal(result.threadId, "sess-mcp-1");
+  assert.equal(result.available, true);
+  assert.equal(result.generation, 2);
+  assert.equal(result.servers.length, 1);
+  assert.equal("config" in result.servers[0], false);
+
+  // Error replies never forward raw upstream error text.
+  const errReply = runtimeResponse(
+    bound,
+    { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "reconnect", serverName: "alpha", expectedGeneration: 2 } },
+    reconnectPlan.state,
+    {
+      kind: "error",
+      error: { code: -32603, message: "Raw upstream https://secret.invalid Bearer tok999" },
+    },
+  );
+  assert.equal(errReply.kind, "refused");
+  assert.equal(errReply.reason.message, "MCP control failed");
+
+  // Available status with generation=0 is refused.
+  const zeroGenAvailable = runtimeResponse(
+    bound,
+    { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "status" } },
+    statusPlan.state,
+    {
+      kind: "success",
+      value: { threadId: "sess-mcp-1", available: true, generation: 0, servers: [] },
+    },
+  );
+  assert.equal(zeroGenAvailable.kind, "refused");
+
+  const foreignReply = runtimeResponse(
+    bound,
+    { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "status" } },
+    statusPlan.state,
+    {
+      kind: "success",
+      value: { threadId: "foreign-sess", available: true, generation: 2, servers: [] },
+    },
+  );
+  assert.equal(foreignReply.kind, "refused");
+  assert.equal(foreignReply.reason.code, "binding_mismatch");
+
+  const invalidUnavailable = runtimeResponse(
+    bound,
+    { kind: "control", threadId: "sess-mcp-1", action: "mcp", value: { action: "status" } },
+    statusPlan.state,
+    {
+      kind: "success",
+      value: { threadId: "sess-mcp-1", available: false, generation: 0, servers: [{ name: "alpha", status: "connected" }] },
+    },
+  );
+  assert.equal(invalidUnavailable.kind, "refused");
+}
+
 console.log("runtime-bridge.test.ts: all assertions passed");

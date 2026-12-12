@@ -1,4 +1,5 @@
 import { SessionGoalDetails } from "./SessionGoalDetails";
+import { SessionMcpDetails } from "./SessionMcpDetails";
 import { ComposerContextChip } from "./ComposerContextChip";
 import { RemovedChatPlugin } from "./RemovedChatPlugin";
 import { removedChatPluginId } from "./removedChatPluginError";
@@ -6,7 +7,7 @@ import { SYSTEM_ORIGIN_LABEL, type ChatSessionIntent } from "@codeterm/chat-core
 import { useRuntimeStatusPopover } from "./useRuntimeStatusPopover";
 import { InlineErrorNotice } from "../shared/ErrorNotice";
 import { memo, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { Activity, Bot, ChevronUp, CircleCheck, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
+import { Activity, Bot, ChevronUp, CircleCheck, Clock3, HeartPulse, TriangleAlert, Infinity as InfinityIcon, Map, Plus, Server, SquareTerminal, Timer, Target, Workflow, X } from "lucide-react";
 import type { AutomationGraphAdapter } from "../Automation/types";
 import { JobConfirmationDialog } from "../Jobs/JobConfirmationDialog";
 import { deleteJobConfirmation, deleteMergedJob, stopMergedJob, type JobsActionAdapter } from "../Jobs/jobActions";
@@ -22,6 +23,7 @@ import { usePhoneViewport } from "../../hooks/useSidebarViewport";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 import { goalVisible } from "./goalModel";
+import { liveMcpVisible } from "./mcpModel";
 import { ComposerBackgroundWorkPanel } from "./ComposerBackgroundWorkPanel";
 import { useComposerBackgroundWorkStatus } from "./ComposerBackgroundWorkContext";
 import { useBackgroundProcessChipVisibility } from "./useBackgroundProcessChipVisibility";
@@ -31,7 +33,7 @@ import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { ComposerQueueTray } from "./ComposerQueueTray";
 import type { QueuedSendItem } from "./composerQueueModel";
 
-export type ContextKind = "blueprints" | "crons" | "delayed" | "goal" | "background";
+export type ContextKind = "blueprints" | "crons" | "delayed" | "goal" | "background" | "mcp";
 
 interface ComposerContextHeaderProps {
   pluginError?: string | null;
@@ -55,17 +57,17 @@ interface ComposerContextHeaderProps {
 
 type OwnedBlueprint = ReturnType<typeof useTabJobs>["blueprints"][number];
 
-const KIND_ICON = { blueprints: Workflow, crons: Clock3, delayed: Timer, goal: Target, background: Activity } as const;
-const KIND_LABEL = { blueprints: "Blueprints", crons: "Crons", delayed: "Delayed messages", goal: "Session goal", background: "Background work" } as const;
-const KIND_SHORT_LABEL = { blueprints: "Blueprints", crons: "Crons", delayed: "Delayed", goal: "Goal", background: "Background" } as const;
-const KIND_NOUN: Record<Exclude<ContextKind, "goal">, [string, string]> = {
+const KIND_ICON = { blueprints: Workflow, crons: Clock3, delayed: Timer, goal: Target, background: Activity, mcp: Server } as const;
+const KIND_LABEL = { blueprints: "Blueprints", crons: "Crons", delayed: "Delayed messages", goal: "Session goal", background: "Background work", mcp: "MCP servers" } as const;
+const KIND_SHORT_LABEL = { blueprints: "Blueprints", crons: "Crons", delayed: "Delayed", goal: "Goal", background: "Background", mcp: "MCP" } as const;
+const KIND_NOUN: Record<Exclude<ContextKind, "goal" | "mcp">, [string, string]> = {
   blueprints: ["blueprint", "blueprints"],
   crons: ["cron", "crons"],
   delayed: ["delayed message", "delayed messages"],
   background: ["background work", "background work"],
 };
 
-function kindCount(kind: Exclude<ContextKind, "goal">, count: number): string {
+function kindCount(kind: Exclude<ContextKind, "goal" | "mcp">, count: number): string {
   const [one, many] = KIND_NOUN[kind];
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -172,6 +174,11 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     const tab = state.tabs[tabId];
     return tab?.agent_type ?? (tab?.backing?.kind === "chat_backend" ? tab.backing.plugin_id : null);
   });
+  const remotePeerId = useMuxSelector(state => state.tabs[tabId]?.remote_peer_id ?? null);
+  const mcpSessionKey = useMuxSelector(state => {
+    const tab = state.tabs[tabId];
+    return `${tabId}:${tab?.agent_session_id ?? ""}:${tab?.session_binding_nonce ?? ""}`;
+  });
   const descriptor = useAgentDescriptor(providerId);
   const backgroundWork = useComposerBackgroundWorkStatus();
   const reportedBackground = composerBackgroundWorkBubble(backgroundWork.items);
@@ -197,9 +204,11 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const { chips, byKey, authorityByKey, remoteTarget, blueprints, context, refresh } = useTabJobs(tabId, workspaceId, adapter, jobActionAdapter);
   const [requested, setRequested] = useState<ContextKind | null>(null);
   const goalTriggerRef = useRef<HTMLButtonElement>(null);
+  const mcpTriggerRef = useRef<HTMLButtonElement>(null);
   const [unavailableGoal, setUnavailableGoal] = useState<string | null>(null);
   const goalKey = JSON.stringify([tabId, providerId, sessionIntent?.goal]);
   const hasGoal = goalVisible(descriptor?.agent_runtime, sessionIntent) && unavailableGoal !== goalKey;
+  const hasMcp = liveMcpVisible(descriptor?.agent_runtime, { remote_peer_id: remotePeerId });
   const [confirming, setConfirming] = useState<MergedJob | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -208,11 +217,12 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   const [unfolded, setUnfolded] = useState(false);
 
   useEffect(() => {
-    if (requested !== "goal") return;
+    if (requested !== "goal" && requested !== "mcp") return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.code !== "Escape" || event.defaultPrevented) return;
+      const trigger = requested === "mcp" ? mcpTriggerRef.current : goalTriggerRef.current;
       setRequested(null);
-      goalTriggerRef.current?.focus();
+      trigger?.focus();
     };
     document.addEventListener("keydown", dismiss);
     return () => document.removeEventListener("keydown", dismiss);
@@ -232,6 +242,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     delayed: delayedModel.count + heartbeats.length,
     goal: Number(hasGoal),
     background: backgroundBubble?.count ?? 0,
+    mcp: Number(hasMcp),
   };
   const alerts: Record<ContextKind, boolean> = {
     blueprints: blueprintChips.some((chip) => chip.state === "waiting on you"),
@@ -239,12 +250,13 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     delayed: delayedModel.alert,
     goal: false,
     background: false,
+    mcp: false,
   };
   const kinds = (Object.keys(counts) as ContextKind[]).filter((kind) => counts[kind] > 0 || (kind === "delayed" && heartbeats.length > 0));
   const open = requested && kinds.includes(requested) ? requested : null;
 
   const hasPluginError = removedChatPluginId(pluginError ?? null) !== null;
-  const hasContext = hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0 || queueItems.length > 0;
+  const hasContext = hasGoal || hasMcp || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0 || queueItems.length > 0;
   if (!hasContext && !backgroundWork.stopWarning) return null;
 
   const toggle = (kind: ContextKind) => {
@@ -345,6 +357,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     background: () => <ComposerBackgroundWorkPanel items={backgroundItems} onStop={backgroundWork.stop}
       onViewOutput={backgroundWork.viewOutput} onAskStop={backgroundWork.askStop} agentName={backgroundWork.agentName}
       internalAgentLabel={subagentLabel} />,
+    mcp: () => <SessionMcpDetails key={mcpSessionKey} tabId={tabId} />,
   };
 
   const fallbackTitle = () => {
@@ -387,7 +400,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
     <>
       <div className="ct-ctx__reveal" data-open={open !== null || undefined}>
         <div className="ct-ctx__reveal-inner">
-          <div className="ct-ctx__strip" data-kind={open} role={open === "goal" ? "dialog" : "group"} aria-label={KIND_LABEL[open]}
+          <div className="ct-ctx__strip" data-kind={open} role={open === "goal" || open === "mcp" ? "dialog" : "group"} aria-label={KIND_LABEL[open]}
             tabIndex={0} style={{ boxSizing: "border-box", maxHeight: 200, overflowY: "auto", overscrollBehaviorY: "contain", touchAction: "pan-y" }}>
             {strip[open]()}
           </div>
@@ -397,28 +410,28 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   );
 
   const linkedChips = (
-    (hasGoal || hasPluginError || kinds.length > 0 || heartbeats.length > 0) && (
+    (hasGoal || hasMcp || hasPluginError || kinds.length > 0 || heartbeats.length > 0) && (
       <div id={linkedGroupId} hidden={phone && !unfolded} className="ct-ctx__kinds" role="group" aria-label="Linked to this tab">
         {hasPluginError && pluginError && <RemovedPluginBubble error={pluginError} />}
         {kinds.map((kind) => {
           const Icon = kind === "background" && onlySubagents ? Bot
             : kind === "background" && onlyProcesses ? SquareTerminal : KIND_ICON[kind];
           const processChip = kind === "background" && Boolean(processLabel);
-          const label = kind === "background" ? processLabel ?? subagentChip : kind === "delayed" ? KIND_SHORT_LABEL[kind] : null;
+          const label = kind === "background" ? processLabel ?? subagentChip : kind === "delayed" || kind === "mcp" ? KIND_SHORT_LABEL[kind] : null;
           return (
             <ComposerContextChip
               key={kind}
-              ref={kind === "goal" ? goalTriggerRef : undefined}
+              ref={kind === "goal" ? goalTriggerRef : kind === "mcp" ? mcpTriggerRef : undefined}
               kind={kind}
               open={open === kind}
               aria-pressed={open === kind}
-              aria-label={processChip ? processLabel : kind === "goal" ? KIND_LABEL.goal : `${kindCount(kind, counts[kind])}${kind === "delayed" && heartbeats.length > 0 ? ", system reminder" : ""}${alerts[kind] ? ", one needs you" : ""}${kind === "background" && backgroundLabel ? `, ${backgroundLabel}` : ""}`}
+              aria-label={processChip ? processLabel : kind === "goal" ? KIND_LABEL.goal : kind === "mcp" ? KIND_LABEL.mcp : `${kindCount(kind, counts[kind])}${kind === "delayed" && heartbeats.length > 0 ? ", system reminder" : ""}${alerts[kind] ? ", one needs you" : ""}${kind === "background" && backgroundLabel ? `, ${backgroundLabel}` : ""}`}
               title={kind === "background" && backgroundLabel ? `${KIND_LABEL[kind]} · ${backgroundLabel}` : KIND_LABEL[kind]}
               onClick={() => toggle(kind)}
             >
               <Icon size={13} aria-hidden="true" />
               {!phone && label && <span className="ct-ctx-kind__label">{label}</span>}
-              {(phone || kind === "delayed" || !label && (kind === "background" || counts[kind] > 1)) && <span className="ct-ctx-kind__count">{counts[kind]}</span>}
+              {(phone || kind === "delayed" || !label && (kind === "background" || counts[kind] > 1)) && kind !== "mcp" && <span className="ct-ctx-kind__count">{counts[kind]}</span>}
               {alerts[kind] && <span className="ct-ctx-kind__alert" aria-hidden="true" />}
             </ComposerContextChip>
           );
@@ -430,7 +443,7 @@ function ContextHeaderBody({ pluginError, sessionIntent, tabId, workspaceId, del
   return (
     <div className="ct-ctx" data-testid="composer-context-header" data-open-kind={open ?? undefined} data-phone={phone || undefined}>
       {hasContext && <div className="ct-ctx__head ct-ctx__compact">
-        {queueItems.length > 0 && !(hasGoal || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0)
+        {queueItems.length > 0 && !(hasGoal || hasMcp || hasPluginError || plan !== null || kinds.length > 0 || heartbeats.length > 0)
           ? null
           : phone ? pill : plan ? <PlanTitle plan={plan} /> : fallbackTitle()}
         {!phone && linkedChips}

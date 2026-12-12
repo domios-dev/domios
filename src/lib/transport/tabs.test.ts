@@ -242,6 +242,7 @@ const simple = [
   ["sleep_tab", "POST", "/api/tabs/tab/sleep"],
   ["agent_runtime_answer_question", "POST", "/api/tabs/tab/agent/runtime/questions/question/answer"],
   ["agent_runtime_goal", "POST", "/api/tabs/tab/agent/runtime/goal"],
+  ["agent_runtime_mcp", "POST", "/api/tabs/tab/agent/runtime/mcp"],
   ["agent_runtime_thread_history", "POST", "/api/tabs/tab/agent/runtime/thread-history"],
   ["agent_runtime_reset_credits", "POST", "/api/tabs/tab/agent/runtime/reset-credits"],
   ["agent_runtime_login", "POST", "/api/tabs/tab/agent/runtime/login"],

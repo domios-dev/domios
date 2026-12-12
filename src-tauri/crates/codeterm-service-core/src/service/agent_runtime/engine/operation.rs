@@ -385,10 +385,41 @@ async fn run_inner(
                 if let Some(obj) = call.params.as_object_mut() {
                     // Strip any plugin-authored origin/scope/suggestion fields before host stamping.
                     obj.remove("hostTurnOrigin");
+                    obj.remove("hostControlOrigin");
                     obj.remove("expectedScope");
                     obj.remove("promptSuggestions");
                     obj.remove("hostSuggestionDiagnostics");
-                    if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
+                    if matches!(operation, RuntimeOperation::Control { action, .. } if action == "mcp")
+                    {
+                        if !capability
+                            .sdk_runtime
+                            .as_ref()
+                            .is_some_and(|sdk| sdk.live_mcp_controls)
+                        {
+                            return Err(RuntimeFailure::Refused(
+                                "Live MCP controls are unsupported by this provider".into(),
+                            ));
+                        }
+                        if !direct_local_owner {
+                            return Err(RuntimeFailure::Refused(
+                                "Live MCP controls require local owner authority".into(),
+                            ));
+                        }
+                        let expected_scope = super::super::login::verify_send_auth_authority_sync(
+                            svc,
+                            session,
+                            direct_local_owner,
+                        )?;
+                        obj.insert(
+                            "hostControlOrigin".into(),
+                            Value::String(
+                                super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
+                            ),
+                        );
+                        if let Some(scope) = expected_scope {
+                            obj.insert("expectedScope".into(), scope);
+                        }
+                    } else if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
@@ -499,6 +530,10 @@ async fn run_inner(
                 });
                 let captured_read = matches!(operation, RuntimeOperation::ReadHistory { .. })
                     .then(|| operation.clone());
+                let captured_mcp = matches!(
+                    operation,
+                    RuntimeOperation::Control { action, .. } if action == "mcp"
+                );
                 let captured_login = super::super::login::declared_operation_witness(operation);
                 let captured_switch = switch_guard.clone();
                 let captured_claim = switch_authority.clone();
@@ -525,6 +560,14 @@ async fn run_inner(
                             .map_err(RuntimeFailure::Refused)?;
                         if let Some(read) = &captured_read {
                             super::model::validate_operation_thread(&runtime.context.lock(), read)?;
+                        }
+                        if captured_mcp {
+                            super::super::login::verify_send_auth_authority_sync(
+                                &owner,
+                                &runtime,
+                                direct_local_owner,
+                            )
+                            .map(|_| ())?;
                         }
                         if let Some(send) = &captured_send {
                             if runtime.compaction.lock().held(epoch) {
