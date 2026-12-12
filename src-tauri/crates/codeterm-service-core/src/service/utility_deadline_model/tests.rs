@@ -505,3 +505,168 @@ fn lost_command_report_records_non_opt_in_reissue_uncertainty_and_refusal_honest
     );
     assert!(skipped.contains("already_reissued"));
 }
+
+#[test]
+fn delayed_running_writer_cannot_overwrite_completed_reissued_or_replacement_attempt() {
+    let running_req = ResumeEvidenceWriteRequest {
+        attempt_id: "util_resume_a",
+        status: LostCommandResumeStatus::Running,
+        timeout_bound: false,
+    };
+
+    // Delayed Running after live Completed -> SkipStale.
+    assert_eq!(
+        decide_resume_evidence_write(
+            &running_req,
+            Some(&LiveResumeState {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Completed,
+                timeout_bound: false,
+            }),
+            &DurableResumeEvidenceState::Present {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Completed,
+                timeout_bound: false,
+            },
+        ),
+        ResumeEvidenceWritePlan::SkipStale
+    );
+
+    // Delayed Running after live Reissued -> SkipStale.
+    assert_eq!(
+        decide_resume_evidence_write(
+            &running_req,
+            Some(&LiveResumeState {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Reissued,
+                timeout_bound: false,
+            }),
+            &DurableResumeEvidenceState::Present {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Reissued,
+                timeout_bound: false,
+            },
+        ),
+        ResumeEvidenceWritePlan::SkipStale
+    );
+
+    // Delayed Running after slot reuse with replacement attempt -> SkipStale.
+    assert_eq!(
+        decide_resume_evidence_write(
+            &running_req,
+            Some(&LiveResumeState {
+                attempt_id: "util_resume_b",
+                status: LostCommandResumeStatus::Running,
+                timeout_bound: true,
+            }),
+            &DurableResumeEvidenceState::Present {
+                attempt_id: "util_resume_b",
+                status: LostCommandResumeStatus::Running,
+                timeout_bound: true,
+            },
+        ),
+        ResumeEvidenceWritePlan::SkipStale
+    );
+
+    // Delayed Running after tab close or non-opt-in reuse -> SkipStale.
+    assert_eq!(
+        decide_resume_evidence_write(
+            &running_req,
+            None,
+            &DurableResumeEvidenceState::Missing,
+        ),
+        ResumeEvidenceWritePlan::SkipStale
+    );
+
+    // Delayed Running with stale timeout_bound=false uses live timeout_bound=true.
+    assert_eq!(
+        decide_resume_evidence_write(
+            &running_req,
+            Some(&LiveResumeState {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Running,
+                timeout_bound: true,
+            }),
+            &DurableResumeEvidenceState::Missing,
+        ),
+        ResumeEvidenceWritePlan::Write {
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: true,
+        }
+    );
+
+    // Already current on disk -> AlreadyPersisted (no redundant downgrade).
+    assert_eq!(
+        decide_resume_evidence_write(
+            &running_req,
+            Some(&LiveResumeState {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Running,
+                timeout_bound: true,
+            }),
+            &DurableResumeEvidenceState::Present {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Running,
+                timeout_bound: true,
+            },
+        ),
+        ResumeEvidenceWritePlan::AlreadyPersisted
+    );
+
+    // Completed after tab close still removes stale Running record for the same attempt.
+    let completed_req = ResumeEvidenceWriteRequest {
+        attempt_id: "util_resume_a",
+        status: LostCommandResumeStatus::Completed,
+        timeout_bound: false,
+    };
+    assert_eq!(
+        decide_resume_evidence_write(
+            &completed_req,
+            None,
+            &DurableResumeEvidenceState::Present {
+                attempt_id: "util_resume_a",
+                status: LostCommandResumeStatus::Running,
+                timeout_bound: false,
+            },
+        ),
+        ResumeEvidenceWritePlan::RemoveStale
+    );
+
+    // Delayed remove keeps live running attempt but cleans stale previous occupant.
+    assert!(!decide_resume_evidence_remove(
+        Some(&LiveResumeState {
+            attempt_id: "util_resume_b",
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: true,
+        }),
+        &DurableResumeEvidenceState::Present {
+            attempt_id: "util_resume_b",
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: true,
+        },
+    ));
+    assert!(decide_resume_evidence_remove(
+        Some(&LiveResumeState {
+            attempt_id: "util_resume_b",
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: true,
+        }),
+        &DurableResumeEvidenceState::Present {
+            attempt_id: "util_resume_a",
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: false,
+        },
+    ));
+    assert!(decide_resume_evidence_remove(
+        Some(&LiveResumeState {
+            attempt_id: "util_resume_b",
+            status: LostCommandResumeStatus::PendingStart,
+            timeout_bound: false,
+        }),
+        &DurableResumeEvidenceState::Present {
+            attempt_id: "util_resume_a",
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: false,
+        },
+    ));
+}

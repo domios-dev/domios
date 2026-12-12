@@ -467,5 +467,150 @@ pub(crate) fn format_lost_command_report(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResumeEvidenceWriteRequest<'a> {
+    pub(crate) attempt_id: &'a str,
+    pub(crate) status: LostCommandResumeStatus,
+    pub(crate) timeout_bound: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiveResumeState<'a> {
+    pub(crate) attempt_id: &'a str,
+    pub(crate) status: LostCommandResumeStatus,
+    pub(crate) timeout_bound: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResumeEvidenceWritePlan {
+    Write {
+        status: LostCommandResumeStatus,
+        timeout_bound: bool,
+    },
+    RemoveStale,
+    AlreadyPersisted,
+    SkipStale,
+}
+
+pub(crate) fn decide_resume_evidence_write(
+    request: &ResumeEvidenceWriteRequest<'_>,
+    live: Option<&LiveResumeState<'_>>,
+    on_disk: &DurableResumeEvidenceState<'_>,
+) -> ResumeEvidenceWritePlan {
+    if request.status == LostCommandResumeStatus::PendingStart {
+        return ResumeEvidenceWritePlan::SkipStale;
+    }
+    let Some(live) = live else {
+        return match request.status {
+            LostCommandResumeStatus::Completed | LostCommandResumeStatus::Reissued
+                if matches!(
+                    on_disk,
+                    DurableResumeEvidenceState::Present {
+                        attempt_id,
+                        status: LostCommandResumeStatus::Running,
+                        ..
+                    } if *attempt_id == request.attempt_id
+                ) =>
+            {
+                ResumeEvidenceWritePlan::RemoveStale
+            }
+            _ => ResumeEvidenceWritePlan::SkipStale,
+        };
+    };
+    if live.attempt_id != request.attempt_id {
+        return ResumeEvidenceWritePlan::SkipStale;
+    }
+    match request.status {
+        LostCommandResumeStatus::PendingStart => ResumeEvidenceWritePlan::SkipStale,
+        LostCommandResumeStatus::Running => {
+            if live.status != LostCommandResumeStatus::Running {
+                return ResumeEvidenceWritePlan::SkipStale;
+            }
+            if matches!(
+                on_disk,
+                DurableResumeEvidenceState::Present {
+                    attempt_id,
+                    status: LostCommandResumeStatus::Completed | LostCommandResumeStatus::Reissued,
+                    ..
+                } if *attempt_id == request.attempt_id
+            ) {
+                return ResumeEvidenceWritePlan::SkipStale;
+            }
+            if matches!(
+                on_disk,
+                DurableResumeEvidenceState::Present {
+                    attempt_id,
+                    status: LostCommandResumeStatus::Running,
+                    timeout_bound,
+                } if *attempt_id == request.attempt_id && *timeout_bound == live.timeout_bound
+            ) {
+                return ResumeEvidenceWritePlan::AlreadyPersisted;
+            }
+            ResumeEvidenceWritePlan::Write {
+                status: LostCommandResumeStatus::Running,
+                timeout_bound: live.timeout_bound,
+            }
+        }
+        LostCommandResumeStatus::Completed => {
+            if live.status != LostCommandResumeStatus::Completed {
+                return ResumeEvidenceWritePlan::SkipStale;
+            }
+            if matches!(
+                on_disk,
+                DurableResumeEvidenceState::Present {
+                    attempt_id,
+                    status: LostCommandResumeStatus::Completed,
+                    timeout_bound,
+                } if *attempt_id == request.attempt_id && *timeout_bound == live.timeout_bound
+            ) {
+                return ResumeEvidenceWritePlan::AlreadyPersisted;
+            }
+            ResumeEvidenceWritePlan::Write {
+                status: LostCommandResumeStatus::Completed,
+                timeout_bound: live.timeout_bound,
+            }
+        }
+        LostCommandResumeStatus::Reissued => {
+            if live.status != LostCommandResumeStatus::Reissued {
+                return ResumeEvidenceWritePlan::SkipStale;
+            }
+            let timeout_bound = live.timeout_bound || request.timeout_bound;
+            if matches!(
+                on_disk,
+                DurableResumeEvidenceState::Present {
+                    attempt_id,
+                    status: LostCommandResumeStatus::Reissued,
+                    timeout_bound: disk_timeout_bound,
+                } if *attempt_id == request.attempt_id && *disk_timeout_bound == timeout_bound
+            ) {
+                return ResumeEvidenceWritePlan::AlreadyPersisted;
+            }
+            ResumeEvidenceWritePlan::Write {
+                status: LostCommandResumeStatus::Reissued,
+                timeout_bound,
+            }
+        }
+    }
+}
+
+pub(crate) fn decide_resume_evidence_remove(
+    live: Option<&LiveResumeState<'_>>,
+    on_disk: &DurableResumeEvidenceState<'_>,
+) -> bool {
+    if matches!(on_disk, DurableResumeEvidenceState::Missing) {
+        return false;
+    }
+    let Some(live) = live else {
+        return true;
+    };
+    if live.status == LostCommandResumeStatus::PendingStart {
+        return true;
+    }
+    matches!(
+        on_disk,
+        DurableResumeEvidenceState::Present { attempt_id, .. } if *attempt_id != live.attempt_id
+    )
+}
+
 #[cfg(test)]
 mod tests;

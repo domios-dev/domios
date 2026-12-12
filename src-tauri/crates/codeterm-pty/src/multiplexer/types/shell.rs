@@ -15,8 +15,7 @@ pub enum LostCommandResumeStatus {
 pub struct LostCommandResume {
     pub attempt_id: String,
     pub status: LostCommandResumeStatus,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[ts(optional)]
+    #[serde(default)]
     pub timeout_bound: bool,
 }
 
@@ -159,5 +158,18 @@ mod tests {
         assert_eq!(resume.status, LostCommandResumeStatus::Reissued);
         assert!(resume.timeout_bound);
         assert!(restored.claim_rerun().is_err());
+
+        let untimed = LostCommandResume {
+            attempt_id: "util_resume_untimed".into(),
+            status: LostCommandResumeStatus::Running,
+            timeout_bound: false,
+        };
+        let encoded = serde_json::to_value(&untimed).unwrap();
+        assert_eq!(encoded["timeout_bound"], serde_json::json!(false));
+        let legacy: LostCommandResume = serde_json::from_str(
+            r#"{"attempt_id":"util_resume_legacy","status":"running"}"#,
+        )
+        .unwrap();
+        assert!(!legacy.timeout_bound);
     }
 }

@@ -5,11 +5,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+mod resume_evidence;
+
+use resume_evidence::{
+    load_resume_evidence, persist_reissue_claim, persist_resume_status,
+    remove_resume_evidence_checked,
+};
+#[cfg(test)]
+use resume_evidence::resume_evidence_path;
 use super::utility_deadline_model::{
     decide_lost_command_restore, elapsed_seconds, format_lost_command_report, parse_timeout,
-    restore_input_for_tab, DeadlineModel, DurableResumeEvidence, LoadedResumeEvidence,
-    LostCommandReissueReport, LostCommandRestoreDecision, LostCommandSkipReason,
-    OwnedDeadlineEvidence,
+    restore_input_for_tab, DeadlineModel, LoadedResumeEvidence, LostCommandReissueReport,
+    LostCommandRestoreDecision, LostCommandSkipReason, OwnedDeadlineEvidence,
 };
 use super::ServiceContext;
 use crate::multiplexer::types::{LostCommandResumeStatus, ShellActivity, ShellPurpose, Tab};
@@ -77,56 +84,6 @@ fn path(service: &ServiceContext, tab_id: &str) -> std::path::PathBuf {
         .join(format!("{tab_id}.json"))
 }
 
-fn resume_evidence_path(service: &ServiceContext, tab_id: &str) -> std::path::PathBuf {
-    service
-        .agent_pad_data_dir
-        .join("utility-resume")
-        .join(format!("{tab_id}.json"))
-}
-
-fn persist_resume_status(
-    service: &ServiceContext,
-    tab_id: &str,
-    attempt_id: &str,
-    status: LostCommandResumeStatus,
-    timeout_bound: bool,
-) -> Result<(), String> {
-    let evidence = DurableResumeEvidence {
-        tab_id: tab_id.to_string(),
-        attempt_id: attempt_id.to_string(),
-        status,
-        timeout_bound,
-    };
-    let path = resume_evidence_path(service, &evidence.tab_id);
-    std::fs::create_dir_all(path.parent().ok_or("resume evidence directory missing")?)
-        .map_err(|e| e.to_string())?;
-    let bytes = serde_json::to_vec(&evidence).map_err(|e| e.to_string())?;
-    codeterm_util::atomic_write::write_atomic(&path, &bytes).map_err(|e| e.to_string())
-}
-
-fn remove_resume_evidence_file(service: &ServiceContext, tab_id: &str) {
-    match std::fs::remove_file(resume_evidence_path(service, tab_id)) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => log::warn!("[utility-restore] failed to remove resume evidence: {error}"),
-    }
-}
-
-fn load_resume_evidence(service: &ServiceContext, tab_id: &str) -> LoadedResumeEvidence {
-    let path = resume_evidence_path(service, tab_id);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return LoadedResumeEvidence::Missing;
-        }
-        Err(_) => return LoadedResumeEvidence::Unreadable,
-    };
-    match serde_json::from_slice::<DurableResumeEvidence>(&bytes) {
-        Ok(record) if record.tab_id == tab_id => LoadedResumeEvidence::Present(record),
-        _ => LoadedResumeEvidence::Unreadable,
-    }
-}
-
 impl ServiceContext {
     pub(crate) fn running_utility_command(&self, tab_id: &str) -> Option<String> {
         COMMANDS
@@ -165,7 +122,7 @@ impl ServiceContext {
     }
 
     pub(super) fn remove_opt_in_resume_evidence(&self, tab_id: &str) {
-        remove_resume_evidence_file(self, tab_id);
+        remove_resume_evidence_checked(self, tab_id);
     }
 
     pub(super) fn confirm_opt_in_utility_launch_started(&self, tab_id: &str, pty_id: &str) {
@@ -363,9 +320,12 @@ impl ServiceContext {
     }
 
     pub(crate) fn cancel_utility_timeout(&self, tab_id: &str) -> Result<(), String> {
-        let mut armed = ARMED.lock();
-        remove_resume_evidence_file(self, tab_id);
-        remove_deadline(self, tab_id, &mut armed)
+        let result = {
+            let mut armed = ARMED.lock();
+            remove_deadline(self, tab_id, &mut armed)
+        };
+        remove_resume_evidence_checked(self, tab_id);
+        result
     }
 
     pub(crate) fn utility_command_started(
@@ -667,13 +627,15 @@ fn reconcile_stale_completed_status(service: &ServiceContext, tab_id: &str) {
             })
     };
     if let Some((attempt_id, timeout_bound)) = reconciled {
-        let _ = persist_resume_status(
+        if let Err(error) = persist_resume_status(
             service,
             tab_id,
             &attempt_id,
             LostCommandResumeStatus::Completed,
             timeout_bound,
-        );
+        ) {
+            log::error!("[utility-restore] stale completion reconcile persist failed: {error}");
+        }
         service.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
     }
 }
@@ -760,7 +722,7 @@ fn collect_restore_work(service: &ServiceContext) -> Vec<PendingLostCommandReiss
                                 deadline.command.as_deref().unwrap_or("unknown")
                             ),
                         );
-                        remove_resume_evidence_file(service, &deadline.tab_id);
+                        remove_resume_evidence_checked(service, &deadline.tab_id);
                         return remove_deadline(service, &deadline.tab_id, &mut ARMED.lock());
                     };
                     if !tab.is_utility_shell() || tab.purpose == ShellPurpose::Dev {
@@ -1078,14 +1040,8 @@ fn reissue_lost_command(
     };
 
     // Persist the consumed one-shot claim in both durable evidence and desk snapshot before writing.
-    if let Err(error) = persist_resume_status(
-        service,
-        &item.tab_id,
-        &attempt_id,
-        LostCommandResumeStatus::Reissued,
-        requires_timeout,
-    )
-    .and_then(|()| persist_claim(service))
+    if let Err(error) = persist_reissue_claim(service, &item.tab_id, &attempt_id, requires_timeout)
+        .and_then(|()| persist_claim(service))
     {
         drop(pty_claim);
         service.emit_state_changed(crate::service::MuxEmitCause::TabLifecycle);
