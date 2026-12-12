@@ -455,7 +455,7 @@ export class ClaudeSdkSessionManager {
     );
     const cliStatus = hasAccountProof
       ? "authenticated"
-      : info?.loggedIn === false
+      : (info?.loggedIn === false || probeVerified)
         ? "signed_out"
         : "unknown";
     const sdkStatus = hasAccountProof && billingMode !== "unknown" && !ambiguousBilling

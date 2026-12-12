@@ -418,6 +418,34 @@ try {
     assert.equal(rerank.ok, false);
     assert.equal(rerankQueries, 1);
   }
+
+  // 4. Signed-out CLI probe (empty account object or loggedIn=false) reports cliAuth="signed_out"
+  //    so the shared AccountRuntimeLoginActions / RuntimeLoginActions flow prompts explicit choices.
+  {
+    for (const signedOutInfo of [{}, { loggedIn: false }]) {
+      const signedOutMgr = new ClaudeSdkSessionManager({
+        nodeVersion: "v22.14.0",
+        env: {
+          HOME: tmpDir,
+          DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+          DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+          DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+          DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+          DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        },
+        emit: () => {},
+        sdkLoader: async () => ({
+          version: PINNED_SDK_VERSION,
+          module: { query: () => makeProbeQuery(signedOutInfo) },
+        }),
+      });
+      const init = await signedOutMgr.initialize({ cwd: tmpDir });
+      assert.equal(init.account.cliAuth, "signed_out");
+      assert.equal(init.account.skipLogin, false);
+      assert.equal(init.account.allowedForInference, false);
+      await signedOutMgr.close();
+    }
+  }
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

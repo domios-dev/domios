@@ -27,7 +27,7 @@ export function runtimeSignInRequired(state: AgentRuntimeState | null | undefine
   if (state.state === "loginPending" || state.login?.status === "pending") return true;
   if (state.authentication?.state === "needs_auth") return true;
   if (state.requiredSecrets?.length) return true;
-  return state.auth === "signedOut" && Boolean(state.loginMethods?.length);
+  return state.auth === "signedOut" && Boolean(state.loginMethods?.length || state.loginChoices?.length);
 }
 
 const method = "inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3.5 py-1.5 text-[13px] text-[var(--ct-fg)] transition-colors hover:bg-[var(--ct-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ct-border-focus)] disabled:opacity-50";
