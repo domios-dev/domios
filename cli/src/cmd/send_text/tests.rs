@@ -591,3 +591,78 @@ fn compact_control_success_receipt_is_classified_as_sent() {
         SendTextOutcome::Success("OK (sent)".into())
     );
 }
+
+#[test]
+fn submit_unconfirmed_failure_and_pending_surface_indeterminate_check_before_retry_guidance() {
+    let receipts = [
+        serde_json::json!({
+            "ok": false,
+            "send_id": "send-42",
+            "error": { "code": "submit_unconfirmed", "bytes_written": true }
+        }),
+        serde_json::json!({
+            "ok": false,
+            "error": "submit_unconfirmed: awaiting own-session evidence"
+        }),
+    ];
+    for receipt in receipts {
+        let SendTextOutcome::Error { msg, exit_code } = analyze_send_text_response(&receipt) else {
+            panic!("submit_unconfirmed failure must exit nonzero");
+        };
+        assert_eq!(exit_code, crate::cmd::print::CLI_ERROR_EXIT_CODE);
+
+        let mut human_out = Vec::new();
+        let mut human_err = Vec::new();
+        super::write_send_text_failure(false, &receipt, &msg, &mut human_out, &mut human_err);
+        assert!(human_out.is_empty());
+        let human_err = String::from_utf8(human_err).unwrap();
+        assert!(human_err.contains("indeterminate"), "{human_err}");
+        assert!(human_err.contains("receipt/logs"), "{human_err}");
+        assert!(human_err.contains("before retrying"), "{human_err}");
+        assert!(human_err.contains("never auto-resend"), "{human_err}");
+
+        let mut json_out = Vec::new();
+        let mut json_err = Vec::new();
+        super::write_send_text_failure(true, &receipt, &msg, &mut json_out, &mut json_err);
+        let value: serde_json::Value = serde_json::from_slice(&json_out).unwrap();
+        assert_eq!(value["ok"], false);
+        let hint = value["error"]["hint"].as_str().unwrap_or_default();
+        assert!(hint.contains("indeterminate"), "{value}");
+        assert!(hint.contains("receipt/logs"), "{value}");
+        assert!(hint.contains("never auto-resend"), "{value}");
+    }
+
+    let pending = serde_json::json!({
+        "ok": true,
+        "delivery": "pending",
+        "bytes_written": true,
+        "send_id": "send-42"
+    });
+    let mut err = Vec::new();
+    super::write_pending_written_hints(&pending, &mut err);
+    let err = String::from_utf8(err).unwrap();
+    assert!(err.contains("indeterminate"), "{err}");
+    assert!(err.contains("receipt/logs"), "{err}");
+    assert!(err.contains("never auto-resend"), "{err}");
+    assert!(err.contains("domios tab send-status send-42"), "{err}");
+
+    let pending_no_id = serde_json::json!({
+        "ok": true, "delivery": "pending", "bytes_written": true, "send_id": "   "
+    });
+    let mut err_no_id = Vec::new();
+    super::write_pending_written_hints(&pending_no_id, &mut err_no_id);
+    let err_no_id = String::from_utf8(err_no_id).unwrap();
+    assert!(err_no_id.contains("indeterminate"), "{err_no_id}");
+    assert!(!err_no_id.contains("send-status"), "{err_no_id}");
+
+    let mut multi_unconfirmed = Vec::new();
+    super::write_multi_tab_unconfirmed_hint(false, &["tab-a".into()], false, &mut multi_unconfirmed);
+    assert!(
+        String::from_utf8(multi_unconfirmed)
+            .unwrap()
+            .contains("indeterminate")
+    );
+    let mut multi_clean = Vec::new();
+    super::write_multi_tab_unconfirmed_hint(false, &[], false, &mut multi_clean);
+    assert!(multi_clean.is_empty());
+}

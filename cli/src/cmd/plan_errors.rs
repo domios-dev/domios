@@ -1,8 +1,25 @@
 use crate::client::SocketCallError;
-use crate::cmd::print::rpc_explanation;
+use crate::cmd::print::{is_cli_refusal, refusal_message, rpc_explanation, CliError};
 use serde_json::Value;
 
 pub(crate) const CROSS_DAEMON_HINT: &str = "hint: if this plan lives on the dev daemon but this Tab is in prod, rerun with the dev daemon selected:\n  env -u CODETERM_API_TOKEN CODETERM_API_PORT=7686 domios ...";
+
+pub(crate) fn ensure_dispatch_not_refused(val: &Value) -> Result<(), CliError> {
+    if !is_cli_refusal(val) {
+        return Ok(());
+    }
+    let mut message = refusal_message(val)
+        .unwrap_or("task dispatch refused")
+        .to_string();
+    if let Some(failure) = codeterm_types::launch_failure::render_launch_failure(val) {
+        message = format!("{message}\n{failure}");
+    }
+    Err(CliError {
+        message,
+        code: None,
+        data: Some(val.clone()),
+    })
+}
 
 pub(crate) fn render_plan_call_error(err: SocketCallError, params: &Value) -> String {
     match err {

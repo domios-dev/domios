@@ -790,3 +790,28 @@ fn plan_task_dispatch_forwards_launch_profile_without_changing_model() {
     assert_eq!(params["launch_profile"], "gemini-cli");
     assert!(params.get("model").is_none());
 }
+
+#[test]
+fn run_dispatch_turns_domain_refusal_payload_into_error_in_human_and_json_modes() {
+    let refusal_payload = json!({
+        "ok": false,
+        "error": "placement refused",
+        "launch_failure": {
+            "cause": "model, placement and launch options: placement refused",
+            "attempt": "not_created",
+            "recovery": "domios plan task dispatch plan_a task_a --execution-intent mutating"
+        }
+    });
+    for json_mode in [false, true] {
+        let mut client = FakeRpc::scripted([owner_epoch_task(), refusal_payload.clone()]);
+        let err = run_dispatch(&mut client, json_mode, dispatch_action("checkout"), None)
+            .expect_err("refusal payload must never return Ok(None) and exit 0");
+        assert!(err.message.contains("placement refused"), "{err:?}");
+        assert!(
+            err.message
+                .contains("recovery: domios plan task dispatch plan_a task_a --execution-intent mutating"),
+            "{err:?}"
+        );
+        assert_eq!(err.data.as_ref(), Some(&refusal_payload));
+    }
+}
