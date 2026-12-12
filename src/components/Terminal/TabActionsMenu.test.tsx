@@ -403,7 +403,8 @@ test("MCP servers dialog opens only on demand from keyboard menu on desktop and 
     // 390px narrow viewport: menu trigger reachable by keyboard, zero auto-read before explicit open.
     testWindow?.happyDOM.setWindowSize({ width: 390, height: 844 });
     await renderHarness(mcpInput, "tab-1:sess-1");
-    assert(mcpCalls.length === 0, "rendering menu does not auto-read MCP status");
+    const requestCount = () => mcpCalls.length;
+    assert(requestCount() === 0, "rendering menu does not auto-read MCP status");
     assert(!byTestId("session-mcp-dialog"), "MCP dialog does not mount before explicit open");
 
     const trigger = byTestId("tab-actions-trigger");
@@ -411,14 +412,14 @@ test("MCP servers dialog opens only on demand from keyboard menu on desktop and 
     trigger.focus();
     await key(trigger, "Enter");
     assert(byTestId("tab-actions-menu"), "tab actions menu opened by keyboard at 390px");
-    assert(mcpCalls.length === 0, "opening menu alone does not fetch MCP status");
+    assert(requestCount() === 0, "opening menu alone does not fetch MCP status");
 
     const mcpMenuItem = byTestId("tab-menu-mcp-servers");
     assert(mcpMenuItem?.getAttribute("role") === "menuitem", "MCP servers menu item is present");
     await act(async () => { mcpMenuItem.click(); });
     await act(async () => { await Promise.resolve(); });
 
-    assert(mcpCalls.length === 1 && mcpCalls[0].request.action === "status", "opening dialog performs one status read and no mutation");
+    assert(requestCount() === 1 && mcpCalls[0].request.action === "status", "opening dialog performs one status read and no mutation");
     const dialog = document.querySelector<HTMLElement>('[data-testid="session-mcp-dialog"]');
     assert(dialog?.getAttribute("role") === "dialog", "MCP dialog mounts with role=dialog");
     assert(dialog.getAttribute("aria-modal") === "true", "MCP dialog mounts as a modal dialog");
