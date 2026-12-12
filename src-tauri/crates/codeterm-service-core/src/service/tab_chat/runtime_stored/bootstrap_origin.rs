@@ -52,10 +52,14 @@ fn plain(row: &ChatMsg) -> bool {
 }
 
 pub(crate) fn register(tab: &str, send: &str, wire: &str) {
+    *WITNESS.lock() = registered(tab, send, wire);
+}
+
+fn registered(tab: &str, send: &str, wire: &str) -> Option<Witness> {
     let row = crate::service::messenger::Messenger::restore_framed_delivery(wire)
         .ok()
         .and_then(|frame| frame.chat_message(send.into()));
-    *WITNESS.lock() = row.and_then(|row| {
+    row.and_then(|row| {
         Some(Witness {
             tab: tab.into(),
             send: send.into(),
@@ -65,7 +69,7 @@ pub(crate) fn register(tab: &str, send: &str, wire: &str) {
             binding: None,
             origin: None,
         })
-    });
+    })
 }
 
 impl Origin {
@@ -96,13 +100,29 @@ impl Origin {
     }
 
     fn save(&self) -> std::io::Result<()> {
+        self.write(&self.path())
+    }
+
+    fn write(&self, path: &std::path::Path) -> std::io::Result<()> {
         let bytes = serde_json::to_vec(self)?;
         if bytes.len() as u64 > MAX_RECORD_BYTES {
             return Err(std::io::Error::other(
                 "Bootstrap witness exceeds its size bound",
             ));
         }
-        private_file::write_atomic(&self.path(), &bytes)
+        private_file::write_atomic(path, &bytes)
+    }
+
+    fn allows_projection(
+        &self,
+        row: &ChatMsg,
+        evidence: &std::collections::HashSet<(String, Option<String>)>,
+    ) -> bool {
+        !(self.identifies(row) || evidence.contains(&(self.send.clone(), Some(row.id.clone()))))
+            || self.source.as_deref() == Some(row.id.as_str())
+                && plain(row)
+                && digest(&row.content) == self.wire
+                && row.segments.is_none()
     }
 }
 
@@ -113,8 +133,15 @@ pub(crate) fn clear(row: &mut ChatMsg) {
 }
 
 fn current(context: &RuntimeContext, provider: &str) -> Option<Origin> {
-    let witness = WITNESS.lock();
-    let witness = witness.as_ref()?;
+    current_from(WITNESS.lock().as_ref(), context, provider)
+}
+
+fn current_from(
+    witness: Option<&Witness>,
+    context: &RuntimeContext,
+    provider: &str,
+) -> Option<Origin> {
+    let witness = witness?;
     if witness.binding.as_ref() != Some(&(context.binding_nonce.clone(), context.epoch)) {
         return None;
     }
@@ -130,9 +157,16 @@ fn current(context: &RuntimeContext, provider: &str) -> Option<Origin> {
 }
 
 fn candidate(context: &RuntimeContext, provider: &str) -> Option<Origin> {
-    current(context, provider).or_else(|| {
-        let witness = WITNESS.lock();
-        let witness = witness.as_ref()?;
+    candidate_from(WITNESS.lock().as_ref(), context, provider)
+}
+
+fn candidate_from(
+    witness: Option<&Witness>,
+    context: &RuntimeContext,
+    provider: &str,
+) -> Option<Origin> {
+    current_from(witness, context, provider).or_else(|| {
+        let witness = witness?;
         if witness.origin.is_some()
             || witness.tab != context.tab_id
             || witness
@@ -170,13 +204,23 @@ pub(crate) fn written(
     wire: &str,
     row: &mut ChatMsg,
 ) {
+    written_from(WITNESS.lock().as_mut(), context, provider, send, wire, row);
+}
+
+fn written_from(
+    witness: Option<&mut Witness>,
+    context: &RuntimeContext,
+    provider: &str,
+    send: &str,
+    wire: &str,
+    row: &mut ChatMsg,
+) {
     clear(row);
     let Some(session) = context.thread_id.as_deref() else {
         return;
     };
     {
-        let mut witness = WITNESS.lock();
-        let Some(witness) = witness.as_mut() else {
+        let Some(witness) = witness else {
             return;
         };
         if witness.tab != context.tab_id
@@ -186,6 +230,9 @@ pub(crate) fn written(
             || witness.body != digest(&row.content)
             || segment_digest(row).as_deref() != Some(witness.segments.as_str())
             || !plain(row)
+            || witness.origin.as_ref().is_some_and(|origin| {
+                !origin.owns(&context.tab_id, provider, session, &context.cwd)
+            })
             || witness
                 .binding
                 .as_ref()
@@ -228,49 +275,15 @@ pub(crate) async fn observe(
     provider: &str,
     events: &[AgentRuntimeEvent],
 ) {
-    let Some(mut origin) = candidate(context, provider) else {
+    let Some(origin) = candidate(context, provider) else {
         return;
     };
     if origin.source.is_some() {
         return;
     }
-    let evidence =
-        crate::service::agent_runtime::model::validated_evidence(&context.claimed_sends, events);
-    let mut candidates = evidence.iter().filter(|(send, _)| send == &origin.send);
-    let Some((_, Some(id))) = candidates.next() else {
+    let Some(origin) = evidenced(origin, context, events) else {
         return;
     };
-    if candidates.next().is_some() {
-        return;
-    }
-    let mut rows = events.iter().filter_map(|event| match event {
-        AgentRuntimeEvent::ChatItem { thread_id, item }
-            if thread_id == &origin.session && &item.id == id =>
-        {
-            Some(item)
-        }
-        _ => None,
-    });
-    let Some(item) = rows.next() else { return };
-    if rows.next().is_some()
-        || !plain(item)
-        || digest(&item.content) != origin.wire
-        || item.segments.is_some()
-    {
-        return;
-    }
-    if codeterm_plugin::agent_runtime::validate_runtime_reduction(
-        context,
-        &codeterm_plugin::agent_runtime::RuntimeReduction {
-            state: serde_json::Value::Null,
-            events: events.to_vec(),
-        },
-    )
-    .is_err()
-    {
-        return;
-    }
-    origin.source = Some(id.clone());
     if persist(origin.clone()).await {
         if let Some(witness) = WITNESS.lock().as_mut().filter(|witness| {
             witness.tab == context.tab_id
@@ -283,6 +296,51 @@ pub(crate) async fn observe(
             witness.origin = Some(origin);
         }
     }
+}
+
+fn evidenced(
+    mut origin: Origin,
+    context: &RuntimeContext,
+    events: &[AgentRuntimeEvent],
+) -> Option<Origin> {
+    let evidence =
+        crate::service::agent_runtime::model::validated_evidence(&context.claimed_sends, events);
+    let mut candidates = evidence.iter().filter(|(send, _)| send == &origin.send);
+    let Some((_, Some(id))) = candidates.next() else {
+        return None;
+    };
+    if candidates.next().is_some() {
+        return None;
+    }
+    let mut rows = events.iter().filter_map(|event| match event {
+        AgentRuntimeEvent::ChatItem { thread_id, item }
+            if thread_id == &origin.session && &item.id == id =>
+        {
+            Some(item)
+        }
+        _ => None,
+    });
+    let Some(item) = rows.next() else { return None };
+    if rows.next().is_some()
+        || !plain(item)
+        || digest(&item.content) != origin.wire
+        || item.segments.is_some()
+    {
+        return None;
+    }
+    if codeterm_plugin::agent_runtime::validate_runtime_reduction(
+        context,
+        &codeterm_plugin::agent_runtime::RuntimeReduction {
+            state: serde_json::Value::Null,
+            events: events.to_vec(),
+        },
+    )
+    .is_err()
+    {
+        return None;
+    }
+    origin.source = Some(id.clone());
+    Some(origin)
 }
 
 pub(crate) fn defer_response_projection(
@@ -299,18 +357,16 @@ pub(crate) fn allows_projection(
     row: &ChatMsg,
     evidence: &std::collections::HashSet<(String, Option<String>)>,
 ) -> bool {
-    candidate(context, provider).is_none_or(|origin| {
-        !(origin.identifies(row) || evidence.contains(&(origin.send, Some(row.id.clone()))))
-            || origin.source.as_deref() == Some(row.id.as_str())
-                && plain(row)
-                && digest(&row.content) == origin.wire
-                && row.segments.is_none()
-    })
+    candidate(context, provider).is_none_or(|origin| origin.allows_projection(row, evidence))
 }
 
 pub(crate) fn mark(context: &RuntimeContext, provider: &str, row: &mut ChatMsg) {
+    mark_from(current(context, provider).as_ref(), row);
+}
+
+fn mark_from(origin: Option<&Origin>, row: &mut ChatMsg) {
     clear(row);
-    if current(context, provider).is_some_and(|origin| origin.matches(row)) {
+    if origin.is_some_and(|origin| origin.matches(row)) {
         row.system_subtype = Some(SUBTYPE.into());
     }
 }
@@ -332,16 +388,20 @@ pub(crate) fn hydrate(context: &RuntimeContext, provider: &str, rows: &mut [Chat
             .as_ref()
             .is_none_or(|witness| witness.origin.is_some())
         {
-            *witness = Some(Witness {
-                tab: origin.tab.clone(),
-                send: origin.send.clone(),
-                wire: origin.wire.clone(),
-                body: origin.body.clone(),
-                segments: origin.segments.clone(),
-                binding: Some((context.binding_nonce.clone(), context.epoch)),
-                origin: Some(origin),
-            });
+            *witness = Some(rebound(origin, context));
         }
+    }
+}
+
+fn rebound(origin: Origin, context: &RuntimeContext) -> Witness {
+    Witness {
+        tab: origin.tab.clone(),
+        send: origin.send.clone(),
+        wire: origin.wire.clone(),
+        body: origin.body.clone(),
+        segments: origin.segments.clone(),
+        binding: Some((context.binding_nonce.clone(), context.epoch)),
+        origin: Some(origin),
     }
 }
 
@@ -352,12 +412,23 @@ fn restore_origin(
     cwd: &str,
     rows: &mut [ChatMsg],
 ) -> Option<Origin> {
+    let path = super::super::chatbackend_history::archive_path(provider, session)
+        .with_extension("bootstrap.json");
+    restore_at(&path, tab, provider, session, cwd, rows)
+}
+
+fn restore_at(
+    path: &std::path::Path,
+    tab: &str,
+    provider: &str,
+    session: &str,
+    cwd: &str,
+    rows: &mut [ChatMsg],
+) -> Option<Origin> {
     for row in rows.iter_mut() {
         clear(row);
     }
-    let path = super::super::chatbackend_history::archive_path(provider, session)
-        .with_extension("bootstrap.json");
-    let origin = private_file::open_owner_only(&path, MAX_RECORD_BYTES)
+    let origin = private_file::open_owner_only(path, MAX_RECORD_BYTES)
         .and_then(|file| serde_json::from_reader::<_, Origin>(file).map_err(std::io::Error::other));
     let origin = origin.ok()?;
     if !origin.owns(tab, provider, session, cwd)
@@ -365,11 +436,14 @@ fn restore_origin(
     {
         return None;
     }
-    let mut matching = rows.iter_mut().filter(|row| origin.matches(row));
+    let mut matching = rows.iter_mut().filter(|row| origin.identifies(row));
     let row = matching.next()?;
-    if matching.next().is_none() {
+    if matching.next().is_none() && origin.matches(row) {
         row.system_subtype = Some(SUBTYPE.into());
         return Some(origin);
     }
     None
 }
+
+#[cfg(test)]
+mod tests;
