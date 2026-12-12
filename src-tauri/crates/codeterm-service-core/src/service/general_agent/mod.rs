@@ -1,7 +1,7 @@
 //! General Agent — always-on system agent lifecycle management.
 //!
 //! Layout:
-//!   - [`instructions`] — AGENT.md / CLAUDE.md / AGENTS.md / bootstrap.md generation
+//!   - [`instructions`] — General instruction files and the in-memory first-run prompt
 //!     plus the `sync_identity_to_mem` helper.
 //!   - [`workspace`] — General workspace + protected tab setup.
 //!   - [`lifecycle`] — start / restart of the GA PTY + launch flow.

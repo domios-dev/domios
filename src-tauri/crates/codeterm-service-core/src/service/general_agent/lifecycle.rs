@@ -156,7 +156,11 @@ fn compose_startup_message(
     mem: &crate::mem::MemManager,
     general_dir: &std::path::Path,
 ) -> Option<String> {
-    compose_startup_message_with(mem, general_dir, instructions::render_bootstrap_instructions)
+    compose_startup_message_with(
+        mem,
+        general_dir,
+        instructions::render_bootstrap_instructions,
+    )
 }
 
 fn compose_startup_message_with(
