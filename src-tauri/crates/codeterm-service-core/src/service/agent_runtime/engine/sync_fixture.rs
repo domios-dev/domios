@@ -306,14 +306,11 @@ pub fn sdk_subscription_general_fixture(
     });
     {
         let mut guard = fixture.service.mux.write();
-        guard
-            .get_tab_mut(&tab_id)
-            .unwrap()
-            .agent_runtime_state = Some(json!({
-                "state": "loaded",
-                "auth": "signedIn",
-                "authAuthority": auth.clone(),
-            }));
+        guard.get_tab_mut(&tab_id).unwrap().agent_runtime_state = Some(json!({
+            "state": "loaded",
+            "auth": "signedIn",
+            "authAuthority": auth.clone(),
+        }));
     }
     for_tab(&tab_id)
         .expect("attached session")

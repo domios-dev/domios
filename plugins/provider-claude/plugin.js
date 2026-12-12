@@ -2066,13 +2066,13 @@ function toClaudeEntry2(raw, messageContent) {
 }
 function summarizeTool(toolName, input) {
   const lower = toolName.toLowerCase();
-  let toolKind = "other";
+  let toolKind = "generic";
   if (["read", "glob", "grep", "ls", "webfetch", "websearch", "notebookread"].includes(lower)) {
     toolKind = "read";
   } else if (["edit", "write", "multiedit", "notebookedit"].includes(lower)) {
     toolKind = "edit";
   } else if (["bash", "bashoutput", "killshell"].includes(lower)) {
-    toolKind = "execute";
+    toolKind = "command";
   } else if (["agent", "task"].includes(lower)) {
     toolKind = "agent";
   }

@@ -85,7 +85,10 @@ fn chat_send_route_preserves_direct_local_owner_origin_through_chat_backend_runt
 
     let frame = block_on(reader).expect("runtime reader task");
     assert_eq!(frame["method"], "fixture/submit");
-    assert_eq!(frame["params"]["input"]["text"], "opaque direct general turn");
+    assert_eq!(
+        frame["params"]["input"]["text"],
+        "opaque direct general turn"
+    );
     assert_eq!(frame["params"]["hostTurnOrigin"], "direct_local_owner");
     assert_eq!(
         frame["params"]["expectedScope"]["subscriptionScope"],
