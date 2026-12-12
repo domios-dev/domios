@@ -220,13 +220,8 @@ pub(crate) fn resolve_secure_input_peer(
 ) -> Result<(String, String), (StatusCode, String)> {
     let cloud_machines = state.svc.cloud_machines();
     let mesh = state.mesh.lock();
-    let (_, peer_id, peer_name, _) = resolve_relay_target_route(
-        &mesh,
-        &cloud_machines,
-        false,
-        selector,
-    )
-    .map_err(|(status, message)| {
+    let route = resolve_relay_target_route(&mesh, &cloud_machines, false, selector);
+    let (_, peer_id, peer_name, _) = route.map_err(|(status, message)| {
         if status == StatusCode::CONFLICT {
             (status, message)
         } else {

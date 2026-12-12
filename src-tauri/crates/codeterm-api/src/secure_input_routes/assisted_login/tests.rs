@@ -142,7 +142,9 @@ fn production_conversion_separates_account_from_method_for_default_and_named_acc
 
     // 3. Account names ("default", "work") and blank values are rejected as method IDs.
     for bad in ["", "default", "work", "unknown"] {
-        let err = build_owner_browser_start_login_request("claude", bad, &methods).unwrap_err();
+        let Err(err) = build_owner_browser_start_login_request("claude", bad, &methods) else {
+            panic!("Accepted invalid sign-in method '{bad}'");
+        };
         assert_eq!(err.0, StatusCode::BAD_REQUEST, "bad method '{bad}'");
     }
 
