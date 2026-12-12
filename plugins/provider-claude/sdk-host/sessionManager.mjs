@@ -67,6 +67,7 @@ import {
   validateAndBindRootSession,
   withTimeout,
 } from "./stream.mjs";
+import { executeForkSession } from "./forkCursor.mjs";
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
 const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
@@ -303,6 +304,8 @@ export class ClaudeSdkSessionManager {
         compact: true,
         compactCommand: "compact",
         fork: true,
+        assistantCursorFork: typeof this.sdk.getSessionMessages === "function"
+          && (typeof this.sdk.forkSession === "function" || typeof this.sdk.query === "function"),
         list: true,
         close: true,
       },
@@ -488,64 +491,21 @@ export class ClaudeSdkSessionManager {
 
   async forkSession(params = {}) {
     this.#requireInitialized();
-    const rawSource = params.sessionId ?? params.sourceThreadId;
-    const sourceThreadId = typeof rawSource === "string" && rawSource.trim() ? rawSource.trim() : null;
-    if (!sourceThreadId) this.#fail(RPC_ERROR.INVALID_PARAMS, "Fork requires sessionId/sourceThreadId");
-    const cwd = (typeof params.cwd === "string" && params.cwd.trim()) || this.session?.cwd || this.launchScope.cwd;
-    const sdkMode = normalizeRuntimeModeToSdk(params.mode ?? params.permissionMode ?? this.session?.permissionMode ?? "default") || "default";
-    this.#cancelSuggestionTail();
-    this.sessionGeneration += 1;
-
-    if (typeof this.sdk.forkSession === "function") {
-      const forked = await this.sdk.forkSession(sourceThreadId, { dir: cwd });
-      const nextId = typeof forked?.sessionId === "string" && forked.sessionId.trim()
-        ? forked.sessionId.trim()
-        : null;
-      if (!nextId || nextId === sourceThreadId) {
-        this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK forkSession did not return a distinct session id");
-      }
-      this.session = this.#createSessionRecord({
-        sessionId: nextId,
-        cwd,
-        model: params.model || this.session?.model || null,
-        effort: params.effort || this.session?.effort || null,
-        permissionMode: sdkMode,
-        allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
-        allowedTools: params.allowedTools ?? this.session?.allowedTools ?? [],
-        disallowedTools: params.disallowedTools ?? this.session?.disallowedTools ?? [],
-        systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
-        persisted: true,
-        identityPinned: true,
-        forkedFrom: null,
-        forkConsumed: true,
-      });
-      return {
-        sourceThreadId,
-        threadId: nextId,
-        turnId: params.turnId || "",
-      };
+    if (this.activeTurn) {
+      this.#fail(RPC_ERROR.BACKPRESSURE, "Cannot fork while a turn is active");
     }
-
-    const nextId = this.allocateSessionId();
-    this.session = this.#createSessionRecord({
-      sessionId: nextId,
-      cwd,
-      model: params.model || this.session?.model || null,
-      effort: params.effort || this.session?.effort || null,
-      permissionMode: sdkMode,
-      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
-      allowedTools: params.allowedTools ?? this.session?.allowedTools ?? [],
-      disallowedTools: params.disallowedTools ?? this.session?.disallowedTools ?? [],
-      systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
-      persisted: false,
-      forkedFrom: sourceThreadId,
-      forkConsumed: false,
+    return executeForkSession({
+      sdk: this.sdk,
+      launchScope: this.launchScope,
+      currentSession: this.session,
+      params,
+      allocateSessionId: () => this.allocateSessionId(),
+      createSessionRecord: (opts) => this.#createSessionRecord(opts),
+      cancelSuggestionTail: () => this.#cancelSuggestionTail(),
+      nextSessionGeneration: () => { this.sessionGeneration += 1; },
+      bindSession: (record) => { this.session = record; },
+      fail: (code, message, data) => this.#fail(code, message, data),
     });
-    return {
-      sourceThreadId,
-      threadId: nextId,
-      turnId: params.turnId || "",
-    };
   }
 
   async readHistory(params = {}) {
@@ -579,7 +539,11 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK history reader returned an invalid transcript");
     }
 
-    const mapped = mapHistoryMessages(rawMessages, { isSubagent: isKnownChild, secrets: this.secrets });
+    const mapped = mapHistoryMessages(rawMessages, {
+      isSubagent: isKnownChild,
+      secrets: this.secrets,
+      expectedSessionId: isRoot ? threadId : null,
+    });
     const paged = paginateHistoryItems(mapped, params, HISTORY_PAGE_LIMIT);
     if (!paged.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, paged.reason);
     return { threadId, items: paged.items, nextCursor: paged.nextCursor };
@@ -666,6 +630,7 @@ export class ClaudeSdkSessionManager {
     });
     const isDeferredForkTurn = Boolean(this.session.forkedFrom && !this.session.forkConsumed);
     const forkSourceId = isDeferredForkTurn ? this.session.forkedFrom : null;
+    const deferredResumeAt = isDeferredForkTurn ? (this.session.resumeSessionAt || null) : null;
     const resumedHistory = Boolean(this.session.persisted);
     const isDirectLocalOwner = params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
     const promptSuggestionsEnabled = params.promptSuggestions === true && isDirectLocalOwner;
@@ -698,8 +663,12 @@ export class ClaudeSdkSessionManager {
       if (isDeferredForkTurn) {
         sessionBindingOptions.resume = forkSourceId;
         sessionBindingOptions.forkSession = true;
+        if (deferredResumeAt) {
+          sessionBindingOptions.resumeSessionAt = deferredResumeAt;
+        }
         this.session.forkConsumed = true;
         this.session.forkedFrom = null;
+        this.session.resumeSessionAt = null;
       } else if (this.session.persisted) {
         sessionBindingOptions.resume = this.session.sessionId;
       } else {

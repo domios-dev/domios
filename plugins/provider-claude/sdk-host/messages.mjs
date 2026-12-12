@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { RPC_ERROR, redactText } from "./protocol.mjs";
+import { computeHistoryEligibleAssistantCursors } from "./forkCursor.mjs";
 
 const ALLOWED_IMAGE_MIMES = new Set([
   "image/png",
@@ -509,8 +510,15 @@ export function mapRateLimitEvent(info) {
   };
 }
 
-export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = [] } = {}) {
+export function mapHistoryMessages(
+  rawMessages,
+  { isSubagent = false, secrets = [], expectedSessionId = null } = {},
+) {
   if (!Array.isArray(rawMessages)) return [];
+  const eligibleCursors = computeHistoryEligibleAssistantCursors(rawMessages, {
+    isSubagent,
+    expectedSessionId,
+  });
   const rows = [];
   const toolRowsById = new Map();
   const blockCursorByMsgId = new Map();
@@ -631,6 +639,7 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
       const msg = rawMsg || raw;
       const msgId = typeof rawMsg?.id === "string" && rawMsg.id.trim() ? rawMsg.id.trim() : null;
       const rawUuid = typeof raw.uuid === "string" && raw.uuid.trim() ? raw.uuid.trim() : null;
+      const cursorInfo = eligibleCursors.get(i);
       if (typeof msg.content === "string") {
         if (!msg.content) continue;
         rows.push({
@@ -638,6 +647,7 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
           seq: ++seq,
           type: "assistant",
           content: msg.content,
+          ...(cursorInfo ? { forkCursor: cursorInfo.uuid } : {}),
           ...(timestamp ? { timestamp } : {}),
         });
         continue;
@@ -681,6 +691,7 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
             ...(timestamp ? { timestamp } : {}),
           });
         } else if (block.type === "text" && typeof block.text === "string" && block.text) {
+          const forkCursor = cursorInfo && cursorInfo.lastTextBlockIndex === b ? cursorInfo.uuid : undefined;
           rows.push({
             id: msgId
               ? `${msgId}:text:${blockIdx}`
@@ -688,6 +699,7 @@ export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = 
             seq: ++seq,
             type: "assistant",
             content: block.text,
+            ...(forkCursor ? { forkCursor } : {}),
             ...(timestamp ? { timestamp } : {}),
           });
         } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {

@@ -13,6 +13,7 @@ import type {
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
 import { buildRuntimeAnswerReply } from "./runtimePrompts";
+import { isNativeClaudeAssistantUuid } from "./runtimeStoredHistory";
 import {
   applyOnboardingDecision,
   createClaudeOnboardingState,
@@ -375,16 +376,23 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         mode: op.settings.mode ?? "approval-required",
         systemPrompt: op.instructions,
       });
-    case "forkThread":
+    case "forkThread": {
       if (ctx.threadId || ctx.activeTurnId) {
         fail("binding_mismatch", "Fork requires an unbound child runtime");
+      }
+      const rawTurnId = asText(op.turnId);
+      const isWholeSession = !rawTurnId || rawTurnId === "latest";
+      if (!isWholeSession && !isNativeClaudeAssistantUuid(rawTurnId)) {
+        fail("invalid_schema", "Claude message branch requires a verified native assistant UUID cursor");
       }
       return rpcRequest("session/fork", {
         sessionId: op.sourceThreadId,
         sourceThreadId: op.sourceThreadId,
-        turnId: op.turnId,
+        turnId: rawTurnId ?? "",
+        ...(isWholeSession ? {} : { upToMessageId: rawTurnId }),
         cwd: ctx.cwd,
       });
+    }
     case "readHistory":
       if (!ctx.threadId) {
         fail("binding_mismatch", "History requires a bound Claude SDK session");
@@ -604,9 +612,10 @@ export function runtimeResponse(
             compact: caps.compact === true,
             ...(asText(caps.compactCommand) ? { compactCommand: asText(caps.compactCommand) } : {}),
             fork: caps.fork === true,
+            ...(caps.assistantCursorFork === true ? { assistantCursorFork: true } : {}),
             list: caps.list === true,
             close: caps.close === true,
-          },
+          } as unknown as NonNullable<Extract<OperationResult, { kind: "initialized" }>["sessionCapabilities"]>,
         },
         events: [accountAuthEvent(value.account)],
       };
@@ -634,8 +643,18 @@ export function runtimeResponse(
     }
     case "forkThread": {
       const threadId = asText(value.threadId);
+      const sourceThreadId = asText(value.sourceThreadId);
+      const expectedTurnId = asText(op.turnId);
+      const isCursorFork = Boolean(expectedTurnId && expectedTurnId !== "latest");
+      const responseTurnId = asText(value.turnId);
       if (!threadId || threadId === op.sourceThreadId) {
         return refused("Forked Claude SDK session identity unverified");
+      }
+      if (sourceThreadId && sourceThreadId !== op.sourceThreadId) {
+        return refused("Forked Claude SDK source session mismatch", "binding_mismatch");
+      }
+      if (isCursorFork && responseTurnId !== expectedTurnId) {
+        return refused("Forked Claude SDK assistant cursor mismatch", "binding_mismatch");
       }
       return {
         kind: "complete",
