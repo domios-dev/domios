@@ -3,15 +3,15 @@ use std::path::{Path, PathBuf};
 use super::{session_window, ChatMsg};
 use crate::service::ServiceContext;
 
-pub fn is_native_uuid(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() != 36 {
-        return false;
-    }
-    bytes.iter().enumerate().all(|(idx, byte)| match idx {
-        8 | 13 | 18 | 23 => *byte == b'-',
-        _ => byte.is_ascii_hexdigit(),
-    })
+const MAX_OPAQUE_FORK_CURSOR_BYTES: usize = 256;
+
+pub fn is_valid_opaque_cursor(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_OPAQUE_FORK_CURSOR_BYTES
+        && value != "latest"
+        && !value
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
 }
 
 pub fn is_complete_own_assistant_row(row: &ChatMsg) -> bool {
@@ -21,25 +21,39 @@ pub fn is_complete_own_assistant_row(row: &ChatMsg) -> bool {
         && !row.content.is_empty()
 }
 
-pub fn verified_row_fork_cursor(_row: &ChatMsg) -> Option<&str> {
-    // Dedicated verified cursor requires ChatMsg.fork_cursor; never guess from row.id or overload tool_flow_id.
-    None
+pub fn is_valid_fork_cursor_for_row(row: &ChatMsg, cursor: &str) -> bool {
+    is_complete_own_assistant_row(row) && is_valid_opaque_cursor(cursor)
+}
+
+pub fn sanitize_row_fork_cursor(row: &mut ChatMsg) {
+    let invalid = match row.fork_cursor.as_deref() {
+        Some(cursor) => !is_valid_fork_cursor_for_row(row, cursor),
+        None => false,
+    };
+    if invalid {
+        row.fork_cursor = None;
+    }
+}
+
+pub fn verified_row_fork_cursor(row: &ChatMsg) -> Option<&str> {
+    row.fork_cursor
+        .as_deref()
+        .filter(|cursor| is_valid_fork_cursor_for_row(row, cursor))
 }
 
 pub fn slice_inherited_prefix_by_cursor(
     mut messages: Vec<ChatMsg>,
-    cursor_uuid: &str,
-    cursor_of: impl Fn(&ChatMsg) -> Option<&str>,
+    cursor: &str,
 ) -> Result<Vec<ChatMsg>, String> {
-    if !is_native_uuid(cursor_uuid) {
+    if !is_valid_opaque_cursor(cursor) {
         return Err(format!(
-            "invalid_cursor: '{cursor_uuid}' is not a verified native assistant UUID"
+            "invalid_cursor: '{cursor}' is not a valid opaque assistant fork cursor"
         ));
     }
     let mut all_cursor_matches = 0usize;
     let mut assistant_matches = Vec::new();
     for (idx, row) in messages.iter().enumerate() {
-        if cursor_of(row) == Some(cursor_uuid) {
+        if row.fork_cursor.as_deref() == Some(cursor) {
             all_cursor_matches += 1;
             if is_complete_own_assistant_row(row) {
                 assistant_matches.push(idx);
@@ -48,17 +62,17 @@ pub fn slice_inherited_prefix_by_cursor(
     }
     if all_cursor_matches == 0 {
         return Err(format!(
-            "cursor_missing: native assistant UUID '{cursor_uuid}' is absent from bounded history"
+            "cursor_missing: verified assistant fork cursor '{cursor}' is absent from bounded history"
         ));
     }
     if all_cursor_matches > 1 || assistant_matches.len() > 1 {
         return Err(format!(
-            "cursor_ambiguous: native assistant UUID '{cursor_uuid}' matched multiple rows"
+            "cursor_ambiguous: verified assistant fork cursor '{cursor}' matched multiple rows"
         ));
     }
     let [idx] = assistant_matches.as_slice() else {
         return Err(format!(
-            "cursor_not_assistant: native UUID '{cursor_uuid}' is not a complete own assistant boundary"
+            "cursor_not_assistant: fork cursor '{cursor}' is not a complete own assistant boundary"
         ));
     };
     messages.truncate(*idx + 1);
@@ -227,9 +241,7 @@ pub(super) fn stored_inherited_messages(
             };
         };
         let scoped = match fork_cursor.as_deref() {
-            Some(cursor) => {
-                slice_inherited_prefix_by_cursor(projected, cursor, verified_row_fork_cursor)?
-            }
+            Some(cursor) => slice_inherited_prefix_by_cursor(projected, cursor)?,
             None => projected,
         };
         Ok(Some(mark_inherited(scoped, source_session)))

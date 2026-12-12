@@ -366,9 +366,8 @@ function TabSessionChatBody({
   const firstTurnReady = lazyFirstTurnComposerIsLive(tab) || (!snapshotReady && !tab?.frozen
     && !tab?.agent_booting && tab?.boot_stage !== "spawn_failed" && localFirstTurnSends.length > 0);
   const supportsExplicitTurnFork = descriptor?.agent_runtime?.threadHistory?.actions.includes("fork") === true;
-  const runtimeSessionCaps = runtime.state?.sessionCapabilities as (NonNullable<typeof runtime.state>["sessionCapabilities"] & { assistantCursorFork?: boolean }) | undefined;
-  const usesAssistantCursorFork = !supportsExplicitTurnFork && runtimeSessionCaps?.fork === true && runtimeSessionCaps?.assistantCursorFork === true;
-  const supportsMessageFork = supportsExplicitTurnFork || usesAssistantCursorFork || (!descriptor?.agent_runtime?.sdkRuntime && runtimeSessionCaps?.fork === true);
+  const usesAssistantCursorFork = !supportsExplicitTurnFork && runtime.state?.sessionCapabilities?.fork === true && runtime.state?.sessionCapabilities?.assistantCursorFork === true;
+  const supportsMessageFork = supportsExplicitTurnFork || runtime.state?.sessionCapabilities?.fork === true;
   const turnInProgress = agentActivity.active || agentActivity.kind === "waiting-on-user";
   const heldAuthority = readTranscriptWindow(transcriptWindowKey(tabId, agentSessionId)).transcript.authority;
   const hasHeldWindow = heldAuthority != null

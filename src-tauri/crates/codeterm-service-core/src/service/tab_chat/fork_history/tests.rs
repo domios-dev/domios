@@ -560,38 +560,71 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
 }
 
 #[test]
+fn fork_cursor_wire_contract_and_session_capability_have_non_claiming_defaults() {
+    use codeterm_plugin::agent_runtime::RuntimeSessionCapabilities;
+
+    let default_msg = ChatMsg::default();
+    assert_eq!(default_msg.fork_cursor, None);
+    let default_json = serde_json::to_value(&default_msg).unwrap();
+    assert!(default_json.get("forkCursor").is_none());
+
+    let with_cursor = ChatMsg {
+        id: "msg_b:text:0".into(),
+        kind: "assistant".into(),
+        content: "Answer B".into(),
+        fork_cursor: Some("22222222-2222-4222-8222-222222222222".into()),
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&with_cursor).unwrap();
+    assert_eq!(
+        wire.get("forkCursor").and_then(serde_json::Value::as_str),
+        Some("22222222-2222-4222-8222-222222222222")
+    );
+    let roundtrip: ChatMsg = serde_json::from_value(wire).unwrap();
+    assert_eq!(roundtrip.fork_cursor, with_cursor.fork_cursor);
+
+    let empty_caps = RuntimeSessionCapabilities::default();
+    assert!(empty_caps.is_empty());
+    assert!(!empty_caps.assistant_cursor_fork);
+    assert_eq!(serde_json::to_value(&empty_caps).unwrap(), serde_json::json!({}));
+
+    let cursor_only: RuntimeSessionCapabilities =
+        serde_json::from_value(serde_json::json!({"assistantCursorFork": true})).unwrap();
+    assert!(!cursor_only.is_empty());
+    assert!(cursor_only.assistant_cursor_fork);
+    assert!(!cursor_only.fork);
+    assert_eq!(
+        serde_json::to_value(&cursor_only).unwrap(),
+        serde_json::json!({"assistantCursorFork": true})
+    );
+}
+
+#[test]
 fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_no_display_id_fallback() {
     const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
     const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
     const UUID_C: &str = "33333333-3333-4333-8333-333333333333";
     const UUID_MISSING: &str = "99999999-9999-4999-8999-999999999999";
 
-    let row = |id: &str, kind: &str, content: &str| ChatMsg {
+    let row = |id: &str, kind: &str, content: &str, cursor: Option<&str>| ChatMsg {
         id: id.into(),
         kind: kind.into(),
         content: content.into(),
         tool_flow_id: Some("normal-turn-flow".into()),
+        fork_cursor: cursor.map(str::to_owned),
         ..Default::default()
     };
     let rows = vec![
-        row("u-a", "user", "Prompt A"),
-        row("msg_a:text:0", "assistant", "Reply A"),
-        row("u-b", "user", "Prompt B"),
-        row("msg_b:text:0", "assistant", "Reply B"),
-        row("u-c", "user", "Prompt C"),
-        row("msg_c:text:0", "assistant", "Reply C"),
+        row("u-a", "user", "Prompt A", None),
+        row("msg_a:text:0", "assistant", "Reply A", Some(UUID_A)),
+        row("u-b", "user", "Prompt B", None),
+        row("msg_b:text:0", "assistant", "Reply B", Some(UUID_B)),
+        row("u-c", "user", "Prompt C", None),
+        row("msg_c:text:0", "assistant", "Reply C", Some(UUID_C)),
     ];
-    let explicit_cursor = |msg: &ChatMsg| -> Option<&str> {
-        match msg.id.as_str() {
-            "msg_a:text:0" => Some(UUID_A),
-            "msg_b:text:0" => Some(UUID_B),
-            "msg_c:text:0" => Some(UUID_C),
-            _ => None,
-        }
-    };
 
     // Valid inclusive prefix cut at B retains A/B and drops C while keeping tool_flow_id intact.
-    let prefix = slice_inherited_prefix_by_cursor(rows.clone(), UUID_B, explicit_cursor).unwrap();
+    let prefix = slice_inherited_prefix_by_cursor(rows.clone(), UUID_B).unwrap();
     assert_eq!(
         prefix.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
         ["Prompt A", "Reply A", "Prompt B", "Reply B"]
@@ -600,63 +633,113 @@ fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_n
         .iter()
         .all(|m| m.tool_flow_id.as_deref() == Some("normal-turn-flow")));
 
-    // Invalid/synthetic cursors fail closed.
-    for bad in ["", "latest", "turn:1", "msg_b:text:0", "normal-turn-flow"] {
-        assert!(slice_inherited_prefix_by_cursor(rows.clone(), bad, explicit_cursor)
+    // Invalid opaque cursors ("latest", empty, whitespace, control, >256 bytes) fail closed.
+    let oversized = "x".repeat(257);
+    for bad in ["", "latest", "bad cursor", "bad\ncursor", oversized.as_str()] {
+        assert!(slice_inherited_prefix_by_cursor(rows.clone(), bad)
             .unwrap_err()
             .starts_with("invalid_cursor:"));
     }
-    // Missing cursor fails closed.
-    assert!(
-        slice_inherited_prefix_by_cursor(rows.clone(), UUID_MISSING, explicit_cursor)
+    // Missing cursor (and tool_flow_id / synthetic turn ids) fail closed.
+    for absent in [UUID_MISSING, "normal-turn-flow", "msg_b:text:0", "turn:1"] {
+        assert!(slice_inherited_prefix_by_cursor(rows.clone(), absent)
             .unwrap_err()
-            .starts_with("cursor_missing:")
-    );
-    // Display id equal to UUID must NEVER authorize a cut when verified cursor evidence is absent.
-    let display_id_only = vec![row(UUID_B, "assistant", "Reply B")];
-    assert!(
-        slice_inherited_prefix_by_cursor(display_id_only, UUID_B, verified_row_fork_cursor)
-            .unwrap_err()
-            .starts_with("cursor_missing:")
-    );
+            .starts_with("cursor_missing:"));
+    }
+    // Display id or tool_flow_id equal to cursor must NEVER authorize a cut when fork_cursor is absent.
+    let display_and_flow_only = vec![ChatMsg {
+        id: UUID_B.into(),
+        kind: "assistant".into(),
+        content: "Reply B".into(),
+        tool_flow_id: Some(UUID_B.into()),
+        fork_cursor: None,
+        ..Default::default()
+    }];
+    assert!(slice_inherited_prefix_by_cursor(display_and_flow_only, UUID_B)
+        .unwrap_err()
+        .starts_with("cursor_missing:"));
     // Non-assistant, empty, system-subtype, and inherited rows cannot serve as assistant cursors.
     for ineligible in [
-        row("u-b", "user", "Prompt B"),
-        row("msg_b:text:0", "assistant", ""),
+        row("u-b", "user", "Prompt B", Some(UUID_B)),
+        row("msg_b:text:0", "assistant", "", Some(UUID_B)),
         ChatMsg {
             system_subtype: Some("api_error".into()),
-            ..row("msg_b:text:0", "assistant", "err")
+            ..row("msg_b:text:0", "assistant", "err", Some(UUID_B))
         },
         ChatMsg {
             inherited_from_session_id: Some("parent".into()),
-            ..row("msg_b:text:0", "assistant", "Reply B")
+            ..row("msg_b:text:0", "assistant", "Reply B", Some(UUID_B))
         },
     ] {
-        assert!(
-            slice_inherited_prefix_by_cursor(vec![ineligible], UUID_B, |_| Some(UUID_B))
-                .unwrap_err()
-                .starts_with("cursor_not_assistant:")
-        );
+        assert!(slice_inherited_prefix_by_cursor(vec![ineligible], UUID_B)
+            .unwrap_err()
+            .starts_with("cursor_not_assistant:"));
     }
-    // Duplicate/ambiguous cursor across rows fails closed.
+    // Duplicate/ambiguous cursor across assistant or mixed thinking+assistant rows fails closed.
     assert!(slice_inherited_prefix_by_cursor(
         vec![
-            row("msg_1:text:0", "assistant", "One"),
-            row("msg_2:text:0", "assistant", "Two"),
+            row("msg_1:thinking:0", "thinking", "Thought", Some(UUID_B)),
+            row("msg_1:text:1", "assistant", "Answer", Some(UUID_B)),
         ],
         UUID_B,
-        |_| Some(UUID_B),
     )
     .unwrap_err()
     .starts_with("cursor_ambiguous:"));
 }
 
 #[test]
-fn stored_inherited_snapshot_uses_bounded_window_fails_closed_on_unverified_cursor_and_switches_to_own_file() {
+fn stored_inherited_snapshot_uses_bounded_window_slices_verified_cursor_fails_closed_when_absent_and_switches_to_own_file() {
+    const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
+    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
+    const UUID_MISSING: &str = "99999999-9999-4999-8999-999999999999";
+
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().to_string_lossy().into_owned();
     let source_path = root.path().join("runtime-session.stored.jsonl");
-    write_stored_runtime_rows(&source_path, &[("u-a", "Prompt A"), ("u-b", "Prompt B")]);
+    let source_rows = [
+        ChatMsg {
+            id: "u-a".into(),
+            kind: "user".into(),
+            content: "Prompt A".into(),
+            seq: 1,
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "a-a".into(),
+            kind: "assistant".into(),
+            content: "Reply A".into(),
+            seq: 2,
+            fork_cursor: Some(UUID_A.into()),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "u-b".into(),
+            kind: "user".into(),
+            content: "Prompt B".into(),
+            seq: 3,
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "a-b".into(),
+            kind: "assistant".into(),
+            content: "Reply B".into(),
+            seq: 4,
+            fork_cursor: Some(UUID_B.into()),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "u-c".into(),
+            kind: "user".into(),
+            content: "Prompt C".into(),
+            seq: 5,
+            ..Default::default()
+        },
+    ];
+    let serialized: String = source_rows
+        .iter()
+        .map(|row| format!("{}\n", serde_json::to_string(row).unwrap()))
+        .collect();
+    std::fs::write(&source_path, serialized).unwrap();
 
     let (mut mux, tab_id) = MultiplexerState::new();
     {
@@ -678,24 +761,34 @@ fn stored_inherited_snapshot_uses_bounded_window_fails_closed_on_unverified_curs
 
     // Ordinary whole-session deferred fork reads bounded inherited history until own transcript exists.
     let (rows, total) = super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0).unwrap();
-    assert_eq!(total, 2);
-    assert_eq!(
-        rows.iter().map(|r| r.content.as_str()).collect::<Vec<_>>(),
-        ["Prompt A", "Prompt B"]
-    );
+    assert_eq!(total, 5);
     assert!(rows
         .iter()
         .all(|r| r.inherited_from_session_id.as_deref() == Some("runtime-session")));
 
-    // With an explicit forkCursor present but unverified on projected rows, snapshot fails closed (never leaks full source).
+    // Verified forkCursor slices exact inclusive prefix A..B and excludes later prompt C.
     fixture
         .service
         .mux
         .write()
         .get_tab_mut(&tab_id)
         .unwrap()
-        .agent_runtime_config =
-        Some(serde_json::json!({ "forkCursor": "22222222-2222-4222-8222-222222222222" }));
+        .agent_runtime_config = Some(serde_json::json!({ "forkCursor": UUID_B }));
+    let (prefix, prefix_total) = super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0).unwrap();
+    assert_eq!(prefix_total, 4);
+    assert_eq!(
+        prefix.iter().map(|r| r.content.as_str()).collect::<Vec<_>>(),
+        ["Prompt A", "Reply A", "Prompt B", "Reply B"]
+    );
+
+    // Missing/unverified forkCursor fails closed (never leaks full source).
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_runtime_config = Some(serde_json::json!({ "forkCursor": UUID_MISSING }));
     assert!(super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0)
         .unwrap_err()
         .starts_with("cursor_missing:"));
@@ -705,6 +798,56 @@ fn stored_inherited_snapshot_uses_bounded_window_fails_closed_on_unverified_curs
     write_stored_runtime_rows(&child_path, &[("u-d", "Child own")]);
     // StoredRuntimeProvider rejects session_id != "runtime-session", proving runtime_stored targeted child-session instead of source.
     assert!(super::super::tab_chat_snapshot(&fixture.service, &tab_id, 0).is_err());
+}
+
+#[test]
+fn item_cache_preserves_valid_fork_cursor_and_drops_stale_or_ineligible_cursors() {
+    use crate::service::agent_runtime::model::ItemCache;
+
+    const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
+    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
+    let mut cache = ItemCache::default();
+
+    // Backfill preserves valid complete assistant fork_cursor and strips ineligible user/empty cursors.
+    cache.reconcile_backfill(vec![
+        ChatMsg {
+            id: "u-a".into(),
+            kind: "user".into(),
+            content: "Prompt A".into(),
+            fork_cursor: Some(UUID_A.into()),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "a-b".into(),
+            kind: "assistant".into(),
+            content: "Reply B".into(),
+            fork_cursor: Some(UUID_B.into()),
+            ..Default::default()
+        },
+        ChatMsg {
+            id: "a-empty".into(),
+            kind: "assistant".into(),
+            content: String::new(),
+            fork_cursor: Some(UUID_A.into()),
+            ..Default::default()
+        },
+    ]);
+    assert_eq!(cache.get("u-a").unwrap().fork_cursor, None);
+    assert_eq!(cache.get("a-empty").unwrap().fork_cursor, None);
+    assert_eq!(cache.get("a-b").unwrap().fork_cursor.as_deref(), Some(UUID_B));
+
+    // Replacing a row with changed content and no cursor never lets the prior cursor survive.
+    cache.reconcile_live(
+        ChatMsg {
+            id: "a-b".into(),
+            kind: "assistant".into(),
+            content: "Reply B revised".into(),
+            fork_cursor: None,
+            ..Default::default()
+        },
+        100,
+    );
+    assert_eq!(cache.get("a-b").unwrap().fork_cursor, None);
 }
 
 #[test]
@@ -844,30 +987,32 @@ fn thread_history_scope_and_cursor_guards_reject_mismatched_identity_and_ambiguo
         kind: "assistant".into(),
         content: "Answer B".into(),
         tool_flow_id: Some("sess-1:turn:send-2".into()),
+        fork_cursor: Some(UUID_B.into()),
         ..Default::default()
     };
     assert!(has_unique_complete_assistant_cursor(
         &[assistant_b.clone()],
         UUID_B,
-        |row| (row.id == "msg_b:text:0").then_some(UUID_B),
     ));
-    // Display id / prefix / "latest" / synthetic / ambiguous / unverified all fail closed.
+    // Display id / tool_flow_id / "latest" / ambiguous / unverified all fail closed.
     assert!(!has_unique_complete_assistant_cursor(
         &[ChatMsg {
             id: UUID_B.into(),
+            tool_flow_id: Some(UUID_B.into()),
+            fork_cursor: None,
             ..assistant_b.clone()
         }],
         UUID_B,
-        verified_row_fork_cursor,
     ));
     assert!(!has_unique_complete_assistant_cursor(
-        &[assistant_b.clone()],
+        &[ChatMsg {
+            fork_cursor: Some("latest".into()),
+            ..assistant_b.clone()
+        }],
         "latest",
-        |_| Some("latest"),
     ));
     assert!(!has_unique_complete_assistant_cursor(
         &[assistant_b.clone(), assistant_b],
         UUID_B,
-        |_| Some(UUID_B),
     ));
 }

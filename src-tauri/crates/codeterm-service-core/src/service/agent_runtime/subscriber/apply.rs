@@ -87,10 +87,14 @@ async fn publish_with_origin(
         let mut runtime = if append {
             let mut maps = session.maps.lock();
             maps.ensure_epoch(epoch);
-            let Some(runtime) = events::translate_with_items(&event.event, &mut maps, loading)
+            let Some(mut runtime) = events::translate_with_items(&event.event, &mut maps, loading)
             else {
                 continue;
             };
+            // Streaming content appends or patches mutate the row, so any prior fork_cursor is stale.
+            if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
+                item.fork_cursor = None;
+            }
             events::fold(&mut maps, epoch, &runtime);
             runtime
         } else {
@@ -98,6 +102,7 @@ async fn publish_with_origin(
         };
         if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
             item.runtime_source_item_id = None;
+            crate::service::tab_chat::fork_history::sanitize_row_fork_cursor(item);
             bootstrap_origin::clear(item);
             super::super::model::omit_user_image_data(item);
         }

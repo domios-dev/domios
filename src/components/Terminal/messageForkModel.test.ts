@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   forkableTurnEnds,
-  isNativeAssistantUuid,
+  isValidOpaqueForkCursor,
   messageForkCursor,
   validateMessageForkRequest,
 } from "./messageForkModel";
@@ -77,24 +77,28 @@ test("assistant-cursor mode allows only complete own-session assistant boundarie
   assert.equal(messageForkCursor(cleanRows[4], "turn", SESSION_1), `${SESSION_1}:turn:send-2`);
 });
 
-test("assistant-cursor mode rejects missing sourceSessionId, foreign session, toolFlowId-only, display-id, synthetic, inherited, partial, streaming, active-turn, and read-only states", () => {
-  assert.equal(isNativeAssistantUuid(UUID_B), true);
-  assert.equal(isNativeAssistantUuid("latest"), false);
-  assert.equal(isNativeAssistantUuid("turn:1"), false);
-  assert.equal(isNativeAssistantUuid(`${SESSION_1}:turn:send-1`), false);
-  assert.equal(isNativeAssistantUuid("msg_01:text:0"), false);
-  assert.equal(isNativeAssistantUuid(` ${UUID_B}`), false);
+test("assistant-cursor mode rejects missing sourceSessionId, foreign session, toolFlowId-only, display-id, invalid opaque cursor, inherited, partial, streaming, active-turn, and read-only states", () => {
+  assert.equal(isValidOpaqueForkCursor(UUID_B), true);
+  assert.equal(isValidOpaqueForkCursor("opaque-cursor-1"), true);
+  assert.equal(isValidOpaqueForkCursor(""), false);
+  assert.equal(isValidOpaqueForkCursor("latest"), false);
+  assert.equal(isValidOpaqueForkCursor(` ${UUID_B}`), false);
+  assert.equal(isValidOpaqueForkCursor(`${UUID_B}\n`), false);
+  assert.equal(isValidOpaqueForkCursor("x".repeat(257)), false);
 
   const trickyRows = [
     // Display id looks like a UUID, forkCursor missing -> no display-id guessing.
     { id: UUID_A, type: "assistant", content: "no cursor", sourceSessionId: SESSION_1 },
-    // Valid UUID in toolFlowId only, forkCursor missing -> never overload toolFlowId.
+    // Valid cursor in toolFlowId only, forkCursor missing -> never overload toolFlowId.
     { id: "msg_flow:text:0", type: "assistant", content: "flow only", sourceSessionId: SESSION_1, toolFlowId: UUID_A },
     // Missing sourceSessionId -> must NEVER silently authorize potentially foreign data.
     { id: "msg_no_sid:text:0", type: "assistant", content: "missing sid", forkCursor: UUID_A },
     { id: "msg_null_sid:text:0", type: "assistant", content: "null sid", sourceSessionId: null, forkCursor: UUID_A },
-    // Synthetic turn id in forkCursor.
-    { id: "msg_synth:text:0", type: "assistant", content: "synthetic", sourceSessionId: SESSION_1, forkCursor: `${SESSION_1}:turn:send-1` },
+    // Reserved "latest" / blank / whitespace / control / oversized cursor.
+    { id: "msg_latest:text:0", type: "assistant", content: "latest", sourceSessionId: SESSION_1, forkCursor: "latest" },
+    { id: "msg_ws:text:0", type: "assistant", content: "whitespace", sourceSessionId: SESSION_1, forkCursor: "bad cursor" },
+    { id: "msg_ctrl:text:0", type: "assistant", content: "control", sourceSessionId: SESSION_1, forkCursor: "bad\u0000cursor" },
+    { id: "msg_long:text:0", type: "assistant", content: "oversized", sourceSessionId: SESSION_1, forkCursor: "x".repeat(257) },
     // Foreign session row.
     { id: "msg_foreign:text:0", type: "assistant", content: "foreign", sourceSessionId: SESSION_OTHER, forkCursor: UUID_A },
     // Inherited unmaterialized row.

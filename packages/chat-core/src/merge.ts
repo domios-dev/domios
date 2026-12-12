@@ -99,13 +99,20 @@ export function reconcileRow<T extends NormalizedChatMessage>(
     && previous.content.startsWith(incoming.content)
     && isProvablyStaleDelta(previous, incoming)
   ) {
-    return {
+    const previousForkCursor = (previous as { forkCursor?: string }).forkCursor;
+    const settled: T = {
       ...base,
       content: previous.content,
       timestamp: previous.timestamp,
       ...(previous.seq !== undefined ? { seq: previous.seq } : {}),
       ...(previous.segments !== undefined ? { segments: previous.segments } : {}),
     };
+    if (previousForkCursor !== undefined) {
+      (settled as { forkCursor?: string }).forkCursor = previousForkCursor;
+    } else {
+      delete (settled as { forkCursor?: string }).forkCursor;
+    }
+    return settled;
   }
   if (sameAuthority && isRunningToolCall(previous) && isRunningToolCall(incoming)) {
     const keepResult = mode === "delta"

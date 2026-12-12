@@ -165,16 +165,15 @@ pub(crate) fn verify_fork_scope(
 
 pub(crate) fn has_unique_complete_assistant_cursor(
     items: &[crate::agent::chat_types::ChatMsg],
-    cursor_uuid: &str,
-    cursor_of: impl Fn(&crate::agent::chat_types::ChatMsg) -> Option<&str>,
+    cursor: &str,
 ) -> bool {
-    if !crate::service::tab_chat::fork_history::is_native_uuid(cursor_uuid) {
+    if !crate::service::tab_chat::fork_history::is_valid_opaque_cursor(cursor) {
         return false;
     }
     let mut all_matches = 0usize;
     let mut eligible_matches = 0usize;
     for row in items {
-        if cursor_of(row) == Some(cursor_uuid) {
+        if row.fork_cursor.as_deref() == Some(cursor) {
             all_matches += 1;
             if crate::service::tab_chat::fork_history::is_complete_own_assistant_row(row) {
                 eligible_matches += 1;
@@ -278,24 +277,22 @@ async fn operate_with_policy(
     {
         return Err("An active source thread cannot be forked".into());
     }
-    let runtime_capability = session
+    let capability = session
         .adapter
         .lock()
         .as_ref()
-        .and_then(|provider| provider.agent_runtime());
-    let capability = runtime_capability
-        .as_ref()
-        .and_then(|cap| cap.thread_history.clone());
-    let is_sdk_runtime = runtime_capability
-        .as_ref()
-        .is_some_and(|cap| cap.sdk_runtime.is_some());
-    let session_fork_advertised = request.action == RuntimeThreadHistoryAction::Fork
-        && session
-            .state
-            .lock()
-            .session_capabilities
-            .as_ref()
-            .is_some_and(|caps| caps.fork);
+        .and_then(|provider| provider.agent_runtime())
+        .and_then(|cap| cap.thread_history);
+    let (session_fork_advertised, assistant_cursor_fork_advertised) = {
+        let state = session.state.lock();
+        let caps = state.session_capabilities.as_ref();
+        (
+            request.action == RuntimeThreadHistoryAction::Fork
+                && caps.is_some_and(|caps| caps.fork),
+            request.action == RuntimeThreadHistoryAction::Fork
+                && caps.is_some_and(|caps| caps.fork && caps.assistant_cursor_fork),
+        )
+    };
     let effective_capability = match capability.clone() {
         Some(cap) => cap,
         None if session_fork_advertised => {
@@ -312,7 +309,8 @@ async fn operate_with_policy(
         if !matches!(&tab.backing, TabBacking::ChatBackend { .. }) {
             return Err("Thread history requires a chat runtime tab".into());
         }
-        if tab.agent_session_id.as_deref() != Some(current.thread_id.as_str())
+        if tab.agent_type.as_deref() != Some(session.provider.as_str())
+            || tab.agent_session_id.as_deref() != Some(current.thread_id.as_str())
             || tab.session_binding_nonce.as_deref() != Some(current.binding_nonce.as_str())
         {
             return Err("Thread history binding changed; refresh and try again".into());
@@ -326,10 +324,7 @@ async fn operate_with_policy(
             .ok_or("Source workspace unavailable")?;
         (tab, workspace)
     };
-    let assistant_cursor_mode = request.action == RuntimeThreadHistoryAction::Fork
-        && capability.is_none()
-        && session_fork_advertised
-        && is_sdk_runtime;
+    let assistant_cursor_mode = capability.is_none() && assistant_cursor_fork_advertised;
     if request.action == RuntimeThreadHistoryAction::Fork {
         let live_scope = LiveForkScope {
             provider: session.provider.clone(),
@@ -365,12 +360,8 @@ async fn operate_with_policy(
             if allow_whole_session_latest && request.turn_id == "latest" {
                 true
             } else {
-                // Assistant-cursor mode requires exact verified native assistant cursor proof, never "latest" or row.id prefix.
-                has_unique_complete_assistant_cursor(
-                    &cache.snapshot(),
-                    &request.turn_id,
-                    crate::service::tab_chat::fork_history::verified_row_fork_cursor,
-                )
+                // Assistant-cursor mode requires exact verified assistant fork_cursor proof, never "latest" or row.id prefix.
+                has_unique_complete_assistant_cursor(&cache.snapshot(), &request.turn_id)
             }
         } else if session_fork_advertised {
             (allow_whole_session_latest && request.turn_id == "latest")

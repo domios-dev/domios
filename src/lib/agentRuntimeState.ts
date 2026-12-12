@@ -158,7 +158,7 @@ export interface AgentRuntimeState {
   history?: RuntimeHistoryState;
   historyPages?: number;
   historyError?: string;
-  sessionCapabilities?: { compact?: boolean; compactCommand?: string; fork?: boolean; list?: boolean; close?: boolean };
+  sessionCapabilities?: { compact?: boolean; compactCommand?: string; fork?: boolean; assistantCursorFork?: boolean; list?: boolean; close?: boolean };
   pendingPromptDetail?: {
     requestId?: string;
     fileDiffs?: readonly import("@codeterm/chat-core").FileDiff[];

@@ -23,10 +23,15 @@ export interface ForkableTurnOptions {
 }
 
 const ACP_TURN_ID = /^(.+:turn:\d+)(?::|$)/;
-const NATIVE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_OPAQUE_FORK_CURSOR_LEN = 256;
+const CONTROL_OR_WHITESPACE_RE = /[\s\u0000-\u001f\u007f]/;
 
-export function isNativeAssistantUuid(value: string | null | undefined): value is string {
-  return typeof value === "string" && value.length === 36 && NATIVE_UUID_RE.test(value);
+export function isValidOpaqueForkCursor(value: string | null | undefined): value is string {
+  return typeof value === "string"
+    && value.length > 0
+    && value.length <= MAX_OPAQUE_FORK_CURSOR_LEN
+    && value !== "latest"
+    && !CONTROL_OR_WHITESPACE_RE.test(value);
 }
 
 export function messageTurnId(row: ForkRow): string | undefined {
@@ -48,7 +53,7 @@ export function messageForkCursor(
   if (typeof expectedSessionId !== "string" || !expectedSessionId.trim()) return undefined;
   if (row.sourceSessionId !== expectedSessionId) return undefined;
   // Read only the dedicated verified forkCursor field; never guess from row.id or overload toolFlowId.
-  return isNativeAssistantUuid(row.forkCursor) ? row.forkCursor : undefined;
+  return isValidOpaqueForkCursor(row.forkCursor) ? row.forkCursor : undefined;
 }
 
 export function forkableTurnEnds(
@@ -67,7 +72,7 @@ export function forkableTurnEnds(
 
     const cursorCounts = new Map<string, number>();
     for (const row of rows) {
-      if (isNativeAssistantUuid(row.forkCursor)) {
+      if (isValidOpaqueForkCursor(row.forkCursor)) {
         cursorCounts.set(row.forkCursor, (cursorCounts.get(row.forkCursor) ?? 0) + 1);
       }
     }
@@ -110,7 +115,7 @@ export function validateMessageForkRequest(
   if (typeof options.expectedSessionId !== "string" || !options.expectedSessionId.trim()) {
     return "Session identity is unavailable for branching";
   }
-  if (!isNativeAssistantUuid(turnId)) return "Cannot branch without a verified assistant message cursor";
+  if (!isValidOpaqueForkCursor(turnId)) return "Cannot branch without a verified assistant message cursor";
   const matches = rows.filter((row) => messageForkCursor(row, "assistant-cursor", options.expectedSessionId) === turnId);
   if (matches.length !== 1 || !forkableMessages.has(matches[0].id)) {
     return "Selected message cursor is no longer eligible to branch";
