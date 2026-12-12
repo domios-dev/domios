@@ -30,6 +30,23 @@ function sampleRequest(
   };
 }
 
+function makeDeliveredSubmit(
+  request: SecureInputRequestView,
+  overrides: Partial<SecureInputRequestView> = {},
+) {
+  return vi.fn(
+    async (
+      _requestId: string,
+      _value: string,
+      _expectedInstallationId: string,
+    ): Promise<SecureInputRequestView> => ({
+      ...request,
+      status: "delivered",
+      ...overrides,
+    }),
+  );
+}
+
 function setInputValue(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   setter?.call(input, value);
@@ -384,7 +401,7 @@ describe("SecureInputRequestCard", () => {
         root.render(
           <SecureInputRequestCard
             request={req}
-            onSubmit={vi.fn(async () => ({ ...req, status: "delivered", browserAction: null }))}
+            onSubmit={makeDeliveredSubmit(req, { browserAction: null })}
             onRefuse={vi.fn(async () => {})}
           />,
         );
@@ -432,7 +449,7 @@ describe("SecureInputRequestCard", () => {
         root.render(
           <SecureInputRequestCard
             request={req}
-            onSubmit={vi.fn(async () => ({ ...req, status: "delivered" }))}
+            onSubmit={makeDeliveredSubmit(req)}
             onRefuse={vi.fn(async () => {})}
           />,
         );
@@ -454,7 +471,7 @@ describe("SecureInputRequestCard", () => {
                 callbackSupported: false,
               },
             }}
-            onSubmit={vi.fn(async () => ({ ...req, status: "delivered" }))}
+            onSubmit={makeDeliveredSubmit(req)}
             onRefuse={vi.fn(async () => {})}
           />,
         );
@@ -509,7 +526,7 @@ describe("SecureInputRequestCard", () => {
         root.render(
           <SecureInputRequestCard
             request={baseReq}
-            onSubmit={vi.fn(async () => ({ ...baseReq, status: "delivered" }))}
+            onSubmit={makeDeliveredSubmit(baseReq)}
             onRefuse={vi.fn(async () => {})}
             onRefreshBrowserAction={onRefresh}
           />,
@@ -535,7 +552,7 @@ describe("SecureInputRequestCard", () => {
         root.render(
           <SecureInputRequestCard
             request={{ ...baseReq, browserAction: null }}
-            onSubmit={vi.fn(async () => ({ ...baseReq, status: "delivered" }))}
+            onSubmit={makeDeliveredSubmit(baseReq)}
             onRefuse={vi.fn(async () => {})}
             onRefreshBrowserAction={onRefresh}
           />,
@@ -604,7 +621,7 @@ describe("SecureInputRequestCard", () => {
         root.render(
           <SecureInputRequestCard
             request={baseReq}
-            onSubmit={vi.fn(async () => ({ ...baseReq, status: "delivered" }))}
+            onSubmit={makeDeliveredSubmit(baseReq)}
             onRefuse={onRefuse}
             onAuthorizeProviderLoginStart={onAuthorizeStart}
           />,
