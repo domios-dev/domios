@@ -1,0 +1,636 @@
+import fs from "node:fs";
+import path from "node:path";
+import { RPC_ERROR, redactText } from "./protocol.mjs";
+
+const ALLOWED_IMAGE_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+]);
+
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_TOOL_RESULT_CHARS = 32_768;
+const COMPACTION_BUFFER_TOKENS = 33_000;
+const IMAGE_DISPLAY_METADATA_RE = /^\[Image:\s*original\s+\d+x\d+,\s*displayed\s+at\s+\d+x\d+\.(?:\s*Multiply\s+coordinates\s+by\s+[0-9.]+\s+to\s+map\s+to\s+original\s+image\.)?\]$/;
+
+function fail(code, message) {
+  const err = new Error(message);
+  err.rpcCode = code;
+  throw err;
+}
+
+export function isImageDisplayMetadata(text) {
+  return typeof text === "string" && IMAGE_DISPLAY_METADATA_RE.test(text.trim());
+}
+
+export function sanitizeUserAttachmentsForHistory(attachments) {
+  if (!Array.isArray(attachments) || !attachments.length) return [];
+  const out = [];
+  for (let i = 0; i < attachments.length && out.length < 32; i++) {
+    const item = attachments[i];
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : `att-${i + 1}`;
+    const mimeType = typeof item.mimeType === "string" && item.mimeType.trim()
+      ? item.mimeType.trim()
+      : "application/octet-stream";
+    const entry = { id, mimeType };
+    if (typeof item.path === "string" && item.path.trim()) entry.path = item.path.trim();
+    if (typeof item.url === "string" && item.url.trim()) entry.url = item.url.trim();
+    if (typeof item.filename === "string" && item.filename.trim()) entry.filename = item.filename.trim();
+    if (typeof item.size === "number" && Number.isFinite(item.size) && item.size >= 0) entry.size = item.size;
+    out.push(entry);
+  }
+  return out;
+}
+
+function readAttachmentBytes(attachment, fsPort, maxBytes) {
+  if (typeof attachment.data === "string" && attachment.data.length > 0) {
+    const raw = attachment.data.replace(/^data:[^;]+;base64,/i, "");
+    const buf = Buffer.from(raw, "base64");
+    if (buf.length > maxBytes) {
+      fail(RPC_ERROR.INVALID_PARAMS, `Attachment '${attachment.id || "file"}' exceeds byte limit`);
+    }
+    return { base64: buf.toString("base64"), bytes: buf.length };
+  }
+  if (typeof attachment.path === "string" && attachment.path.trim()) {
+    const filePath = attachment.path.trim();
+    let stat;
+    try {
+      stat = fsPort.statSync(filePath);
+    } catch {
+      fail(RPC_ERROR.INVALID_PARAMS, `Attachment file is unreadable: ${path.basename(filePath)}`);
+    }
+    if (!stat.isFile()) {
+      fail(RPC_ERROR.INVALID_PARAMS, `Attachment path is not a regular file: ${path.basename(filePath)}`);
+    }
+    if (stat.size > maxBytes) {
+      fail(RPC_ERROR.INVALID_PARAMS, `Attachment '${path.basename(filePath)}' exceeds byte limit`);
+    }
+    const buf = fsPort.readFileSync(filePath);
+    return { base64: buf.toString("base64"), bytes: buf.length };
+  }
+  return null;
+}
+
+export function buildTurnUserPrompt(text, attachments = [], sessionId = "", fsPort = fs) {
+  const promptText = typeof text === "string" ? text : "";
+  const list = Array.isArray(attachments) ? attachments : [];
+  if (list.length === 0) {
+    return promptText;
+  }
+
+  const content = [];
+  const fileRefs = [];
+  let totalBytes = 0;
+
+  for (const attachment of list) {
+    if (!attachment || typeof attachment !== "object") {
+      fail(RPC_ERROR.INVALID_PARAMS, "Invalid attachment descriptor");
+    }
+    const mime = typeof attachment.mimeType === "string" ? attachment.mimeType.trim().toLowerCase() : "";
+    if (mime.startsWith("image/")) {
+      if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+        fail(RPC_ERROR.INVALID_PARAMS, `Unsupported image MIME type: ${mime}`);
+      }
+      const loaded = readAttachmentBytes(attachment, fsPort, MAX_IMAGE_BYTES);
+      if (!loaded) {
+        fail(RPC_ERROR.INVALID_PARAMS, "Image attachment has neither data nor readable local path");
+      }
+      totalBytes += loaded.bytes;
+      if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+        fail(RPC_ERROR.INVALID_PARAMS, "Total attachment payload exceeds size budget");
+      }
+      content.push({
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: mime,
+          data: loaded.base64,
+        },
+      });
+    } else if (mime === "application/pdf") {
+      const loaded = readAttachmentBytes(attachment, fsPort, MAX_DOCUMENT_BYTES);
+      if (loaded && totalBytes + loaded.bytes <= MAX_TOTAL_ATTACHMENT_BYTES) {
+        totalBytes += loaded.bytes;
+        content.push({
+          type: "document",
+          source: {
+            type: "base64",
+            media_type: "application/pdf",
+            data: loaded.base64,
+          },
+        });
+      } else if (typeof attachment.path === "string" && attachment.path.trim()) {
+        fileRefs.push(attachment.path.trim());
+      } else {
+        fail(RPC_ERROR.INVALID_PARAMS, "PDF attachment exceeds budget or lacks local path");
+      }
+    } else if (typeof attachment.path === "string" && attachment.path.trim()) {
+      fileRefs.push(attachment.path.trim());
+    } else if (typeof attachment.url === "string" && attachment.url.trim()) {
+      fileRefs.push(attachment.url.trim());
+    } else {
+      fail(RPC_ERROR.INVALID_PARAMS, `Unsupported attachment kind: ${mime || "unknown"}`);
+    }
+  }
+
+  const finalText = [
+    promptText,
+    ...fileRefs.map((ref) => `Attached file: ${ref}`),
+  ].filter(Boolean).join("\n");
+
+  if (finalText) {
+    content.unshift({ type: "text", text: finalText });
+  }
+  if (content.length === 0) {
+    return promptText;
+  }
+
+  const userMessage = {
+    type: "user",
+    session_id: sessionId || "",
+    parent_tool_use_id: null,
+    message: {
+      role: "user",
+      content,
+    },
+  };
+
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield userMessage;
+    },
+  };
+}
+
+export function summarizeToolCall(toolName, input) {
+  const name = typeof toolName === "string" ? toolName : "tool";
+  const obj = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const lower = name.toLowerCase();
+
+  let toolKind = "other";
+  let permissionAction = "other";
+  if (["read", "glob", "grep", "ls", "webfetch", "websearch", "notebookread"].includes(lower)) {
+    toolKind = "read";
+    permissionAction = "read";
+  } else if (["edit", "write", "multiedit", "notebookedit"].includes(lower)) {
+    toolKind = "edit";
+    permissionAction = "write";
+  } else if (["bash", "bashoutput", "killshell"].includes(lower)) {
+    toolKind = "execute";
+    permissionAction = "command";
+  } else if (["agent", "task"].includes(lower)) {
+    toolKind = "agent";
+    permissionAction = "other";
+  }
+
+  const argCandidate =
+    typeof obj.command === "string" ? obj.command
+    : typeof obj.file_path === "string" ? obj.file_path
+    : typeof obj.path === "string" ? obj.path
+    : typeof obj.pattern === "string" ? obj.pattern
+    : typeof obj.url === "string" ? obj.url
+    : typeof obj.query === "string" ? obj.query
+    : typeof obj.description === "string" ? obj.description
+    : "";
+
+  const toolArgs = argCandidate ? argCandidate.slice(0, 512) : undefined;
+  return { toolKind, permissionAction, toolArgs };
+}
+
+function buildDiffFromPair(filePath, oldText, newText, kind) {
+  const oldLines = oldText === "" ? [] : String(oldText).replace(/\r\n/g, "\n").split("\n");
+  const newLines = newText === "" ? [] : String(newText).replace(/\r\n/g, "\n").split("\n");
+  const lines = [
+    ...oldLines.map((line) => `-${line}`),
+    ...newLines.map((line) => `+${line}`),
+  ];
+  return {
+    path: filePath,
+    kind,
+    additions: newLines.length,
+    deletions: oldLines.length,
+    hunks: lines.length
+      ? [{
+          oldStart: 1,
+          oldLines: oldLines.length,
+          newStart: 1,
+          newLines: newLines.length,
+          lines,
+        }]
+      : [],
+  };
+}
+
+export function computeToolDiffs(toolName, input, toolUseResult) {
+  const obj = input && typeof input === "object" && !Array.isArray(input) ? input : {};
+  const resultObj = toolUseResult && typeof toolUseResult === "object" && !Array.isArray(toolUseResult)
+    ? toolUseResult
+    : null;
+  const filePath =
+    (typeof resultObj?.filePath === "string" && resultObj.filePath)
+    || (typeof obj.file_path === "string" && obj.file_path)
+    || (typeof obj.path === "string" && obj.path)
+    || "";
+
+  if (resultObj && Array.isArray(resultObj.structuredPatch) && resultObj.structuredPatch.length > 0 && filePath) {
+    let additions = 0;
+    let deletions = 0;
+    const hunks = resultObj.structuredPatch.map((hunk) => {
+      const hunkLines = Array.isArray(hunk?.lines) ? hunk.lines.map(String) : [];
+      for (const line of hunkLines) {
+        if (line.startsWith("+")) additions++;
+        else if (line.startsWith("-")) deletions++;
+      }
+      return {
+        oldStart: Number(hunk?.oldStart) || 1,
+        oldLines: Number(hunk?.oldLines) || 0,
+        newStart: Number(hunk?.newStart) || 1,
+        newLines: Number(hunk?.newLines) || 0,
+        lines: hunkLines,
+      };
+    });
+    const kind = resultObj.type === "create" ? "add" : "modify";
+    return [{ path: filePath, kind, additions, deletions, hunks }];
+  }
+
+  if (!filePath) return undefined;
+  const lower = String(toolName || "").toLowerCase();
+  if (lower === "edit" && (typeof obj.old_string === "string" || typeof obj.new_string === "string")) {
+    return [buildDiffFromPair(filePath, obj.old_string ?? "", obj.new_string ?? "", "modify")];
+  }
+  if (lower === "write" && typeof obj.content === "string") {
+    return [buildDiffFromPair(filePath, "", obj.content, "add")];
+  }
+  if (lower === "multiedit" && Array.isArray(obj.edits) && obj.edits.length > 0) {
+    const hunks = [];
+    let additions = 0;
+    let deletions = 0;
+    for (const edit of obj.edits) {
+      if (!edit || typeof edit !== "object") continue;
+      const oldLines = edit.old_string ? String(edit.old_string).replace(/\r\n/g, "\n").split("\n") : [];
+      const newLines = edit.new_string ? String(edit.new_string).replace(/\r\n/g, "\n").split("\n") : [];
+      deletions += oldLines.length;
+      additions += newLines.length;
+      hunks.push({
+        oldStart: 1,
+        oldLines: oldLines.length,
+        newStart: 1,
+        newLines: newLines.length,
+        lines: [...oldLines.map((l) => `-${l}`), ...newLines.map((l) => `+${l}`)],
+      });
+    }
+    if (hunks.length > 0) {
+      return [{ path: filePath, kind: "modify", additions, deletions, hunks }];
+    }
+  }
+  return undefined;
+}
+
+export function extractToolResultText(content, secrets = []) {
+  if (typeof content === "string") {
+    return redactText(content, secrets).slice(0, MAX_TOOL_RESULT_CHARS);
+  }
+  if (Array.isArray(content)) {
+    const parts = [];
+    for (const block of content) {
+      if (!block || typeof block !== "object") continue;
+      if (block.type === "text" && typeof block.text === "string" && !isImageDisplayMetadata(block.text)) {
+        parts.push(block.text);
+      }
+    }
+    return redactText(parts.join("\n"), secrets).slice(0, MAX_TOOL_RESULT_CHARS);
+  }
+  if (content && typeof content === "object") {
+    try {
+      return redactText(JSON.stringify(content), secrets).slice(0, MAX_TOOL_RESULT_CHARS);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+export function extractContextTokens(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  const input = typeof usage.input_tokens === "number" && Number.isFinite(usage.input_tokens) ? usage.input_tokens : 0;
+  const cacheCreate = typeof usage.cache_creation_input_tokens === "number" && Number.isFinite(usage.cache_creation_input_tokens)
+    ? usage.cache_creation_input_tokens
+    : 0;
+  const cacheRead = typeof usage.cache_read_input_tokens === "number" && Number.isFinite(usage.cache_read_input_tokens)
+    ? usage.cache_read_input_tokens
+    : 0;
+  return Math.max(0, Math.round(input + cacheCreate + cacheRead));
+}
+
+export function extractModelUsageTotals(modelUsage, fallbackUsage, totalCostUsd) {
+  const byModel = modelUsage && typeof modelUsage === "object" && !Array.isArray(modelUsage)
+    ? Object.entries(modelUsage)
+    : [];
+  let rawInput = 0;
+  let output = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let modelCost = 0;
+  let sawModelCost = false;
+  let windowTokens = 0;
+
+  if (byModel.length > 0) {
+    for (const [, entry] of byModel) {
+      if (!entry || typeof entry !== "object") continue;
+      rawInput += Number(entry.inputTokens) || 0;
+      output += Number(entry.outputTokens) || 0;
+      cacheRead += Number(entry.cacheReadInputTokens) || 0;
+      cacheWrite += Number(entry.cacheCreationInputTokens) || 0;
+      if (typeof entry.costUSD === "number" && Number.isFinite(entry.costUSD) && entry.costUSD >= 0) {
+        modelCost += entry.costUSD;
+        sawModelCost = true;
+      }
+      if (typeof entry.contextWindow === "number" && Number.isFinite(entry.contextWindow) && entry.contextWindow > windowTokens) {
+        windowTokens = Math.round(entry.contextWindow);
+      }
+    }
+  } else if (fallbackUsage && typeof fallbackUsage === "object") {
+    rawInput = Number(fallbackUsage.input_tokens) || 0;
+    output = Number(fallbackUsage.output_tokens) || 0;
+    cacheRead = Number(fallbackUsage.cache_read_input_tokens) || 0;
+    cacheWrite = Number(fallbackUsage.cache_creation_input_tokens) || 0;
+  } else {
+    return null;
+  }
+
+  const totalInput = Math.max(0, Math.round(rawInput + cacheRead + cacheWrite));
+  const costUsd = typeof totalCostUsd === "number" && Number.isFinite(totalCostUsd) && totalCostUsd >= 0
+    ? totalCostUsd
+    : sawModelCost
+      ? modelCost
+      : undefined;
+
+  return {
+    input_tokens: totalInput,
+    output_tokens: Math.max(0, Math.round(output)),
+    cache_read_tokens: Math.max(0, Math.round(cacheRead)),
+    cache_write_tokens: Math.max(0, Math.round(cacheWrite)),
+    ...(costUsd !== undefined ? { cost_micros: Math.round(costUsd * 1e6) } : {}),
+    ...(windowTokens > 0 ? { window_tokens: windowTokens } : {}),
+  };
+}
+
+export function compactionThresholdFromWindow(autoCompactWindow, windowTokens) {
+  const autoWin = Number(autoCompactWindow);
+  if (!Number.isFinite(autoWin) || autoWin <= COMPACTION_BUFFER_TOKENS) return undefined;
+  const threshold = Math.round(autoWin - COMPACTION_BUFFER_TOKENS);
+  if (windowTokens > 0 && threshold >= windowTokens) return undefined;
+  return threshold;
+}
+
+export function mapRateLimitEvent(info) {
+  if (!info || typeof info !== "object") return null;
+  const type = typeof info.rateLimitType === "string" ? info.rateLimitType : "";
+  const rawUtil = typeof info.utilization === "number" && Number.isFinite(info.utilization)
+    ? info.utilization
+    : null;
+  const status = typeof info.status === "string" ? info.status : "unknown";
+  const resetsAtSec = typeof info.resetsAt === "number" && Number.isFinite(info.resetsAt) && info.resetsAt > 0
+    ? info.resetsAt
+    : null;
+  const resetsAt = resetsAtSec !== null
+    ? (resetsAtSec > 1e12 ? Math.round(resetsAtSec) : Math.round(resetsAtSec * 1000))
+    : undefined;
+
+  let window = null;
+  let windowMinutes;
+  if (type === "five_hour") {
+    window = "primary";
+    windowMinutes = 300;
+  } else if (type === "seven_day" || type === "seven_day_opus" || type === "seven_day_sonnet") {
+    window = "secondary";
+    windowMinutes = 10080;
+  } else if (type) {
+    window = type.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
+  }
+
+  const usedPercent = rawUtil !== null
+    ? Math.max(0, Math.min(100, rawUtil <= 1 ? rawUtil * 100 : rawUtil))
+    : status === "rejected"
+      ? 100
+      : null;
+
+  const rateLimits = window && usedPercent !== null
+    ? [{
+        window,
+        usedPercent,
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
+        ...(windowMinutes !== undefined ? { windowMinutes } : {}),
+      }]
+    : [];
+
+  return {
+    rateLimits,
+    status,
+    resetsAt,
+    rateLimitType: type || null,
+  };
+}
+
+export function mapHistoryMessages(rawMessages, { isSubagent = false, secrets = [] } = {}) {
+  if (!Array.isArray(rawMessages)) return [];
+  const rows = [];
+  const toolRowsById = new Map();
+  let seq = 0;
+  let childOrdinal = 0;
+
+  for (let i = 0; i < rawMessages.length; i++) {
+    const raw = rawMessages[i];
+    if (!raw || typeof raw !== "object") continue;
+    const baseId = typeof raw.uuid === "string" && raw.uuid ? raw.uuid : `hist-${i + 1}`;
+    const timestamp = typeof raw.timestamp === "string" ? raw.timestamp : undefined;
+
+    if (raw.type === "system") {
+      if (raw.subtype === "compact_boundary") {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "system",
+          systemSubtype: "compact_boundary",
+          content: "Context compacted",
+          ...(timestamp ? { timestamp } : {}),
+        });
+      } else if (raw.subtype === "api_error" && typeof raw.error === "string") {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "system",
+          systemSubtype: "api_error",
+          content: redactText(raw.error, secrets),
+          ...(timestamp ? { timestamp } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (raw.type === "user") {
+      const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
+      if (raw.isCompactSummary === true) {
+        const text = typeof msg.content === "string" ? msg.content : "";
+        if (text.trim()) {
+          rows.push({
+            id: baseId,
+            seq: ++seq,
+            type: "system",
+            systemSubtype: "compact_summary",
+            content: redactText(text, secrets),
+            collapsed: true,
+            ...(timestamp ? { timestamp } : {}),
+          });
+        }
+        continue;
+      }
+
+      if (typeof msg.content === "string") {
+        if (!msg.content || isImageDisplayMetadata(msg.content)) continue;
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "user",
+          content: msg.content,
+          ...(timestamp ? { timestamp } : {}),
+        });
+        continue;
+      }
+
+      if (!Array.isArray(msg.content)) continue;
+      const textParts = [];
+      const attachments = [];
+      let imageIndex = 0;
+
+      for (const block of msg.content) {
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+          const target = toolRowsById.get(block.tool_use_id);
+          if (target) {
+            const resultText = extractToolResultText(block.content, secrets);
+            target.toolResult = resultText;
+            target.toolError = block.is_error === true;
+            target.toolStatus = block.is_error === true ? "error" : "completed";
+            target.toolPairing = "paired";
+            const diffs = computeToolDiffs(target.toolName, target.toolInput, raw.tool_use_result ?? raw.toolUseResult);
+            if (diffs?.length) target.fileDiffs = diffs;
+          }
+          continue;
+        }
+        if (block.type === "text" && typeof block.text === "string") {
+          if (!isImageDisplayMetadata(block.text)) textParts.push(block.text);
+        } else if (block.type === "image") {
+          imageIndex++;
+          const mimeType = typeof block.source?.media_type === "string" ? block.source.media_type : "image/png";
+          attachments.push({ id: `${baseId}:img:${imageIndex}`, mimeType });
+        } else if (block.type === "document") {
+          imageIndex++;
+          const mimeType = typeof block.source?.media_type === "string" ? block.source.media_type : "application/pdf";
+          attachments.push({ id: `${baseId}:doc:${imageIndex}`, mimeType });
+        }
+      }
+
+      const content = textParts.join("\n").trim();
+      if (content || attachments.length > 0) {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "user",
+          content,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          ...(timestamp ? { timestamp } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (raw.type === "assistant") {
+      const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
+      if (typeof msg.content === "string") {
+        if (!msg.content) continue;
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "assistant",
+          content: msg.content,
+          ...(timestamp ? { timestamp } : {}),
+        });
+        continue;
+      }
+      if (!Array.isArray(msg.content)) continue;
+      for (let b = 0; b < msg.content.length; b++) {
+        const block = msg.content[b];
+        if (!block || typeof block !== "object") continue;
+        if (block.type === "thinking") {
+          const thought = typeof block.thinking === "string" ? block.thinking : (typeof block.text === "string" ? block.text : "");
+          if (!thought) continue;
+          rows.push({
+            id: `${baseId}:thinking:${b}`,
+            seq: ++seq,
+            type: "thinking",
+            content: thought,
+            collapsed: true,
+            ...(timestamp ? { timestamp } : {}),
+          });
+        } else if (block.type === "text" && typeof block.text === "string" && block.text) {
+          rows.push({
+            id: b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
+            seq: ++seq,
+            type: "assistant",
+            content: block.text,
+            ...(timestamp ? { timestamp } : {}),
+          });
+        } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+          const { toolKind, toolArgs } = summarizeToolCall(block.name, block.input);
+          const isAgent = toolKind === "agent" && !isSubagent;
+          const diffs = computeToolDiffs(block.name, block.input, null);
+          const inputObj = block.input && typeof block.input === "object" ? block.input : {};
+          const row = isAgent
+            ? {
+                id: block.id,
+                seq: ++seq,
+                type: "tool_call",
+                content: "",
+                toolId: block.id,
+                toolKind: "agent",
+                toolName: "agent_activity",
+                toolStatus: "completed",
+                ...(toolArgs ? { toolArgs } : {}),
+                // Historical child rows never carry live binding markers so replay cannot invent active work.
+                toolInput: {
+                  agent_ordinal: ++childOrdinal,
+                  agent_state: "completed",
+                  ...(typeof inputObj.description === "string" ? { agent_description: inputObj.description } : {}),
+                  ...(typeof inputObj.model === "string" ? { agent_model: inputObj.model } : {}),
+                },
+                collapsed: true,
+                ...(timestamp ? { timestamp } : {}),
+              }
+            : {
+                id: block.id,
+                seq: ++seq,
+                type: "tool_call",
+                content: "",
+                toolId: block.id,
+                toolKind,
+                toolName: block.name,
+                toolStatus: "completed",
+                ...(toolArgs ? { toolArgs } : {}),
+                toolInput: inputObj,
+                ...(diffs?.length ? { fileDiffs: diffs } : {}),
+                collapsed: true,
+                ...(timestamp ? { timestamp } : {}),
+              };
+          toolRowsById.set(block.id, row);
+          rows.push(row);
+        }
+      }
+    }
+  }
+  return rows;
+}

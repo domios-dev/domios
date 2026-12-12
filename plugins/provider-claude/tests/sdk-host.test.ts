@@ -373,6 +373,7 @@ try {
   // 11. Secret redaction & bounded transport framing.
   const secrets = collectSecrets({ ANTHROPIC_API_KEY: "sk-ant-secret-99999" });
   assert.equal(redactText("Error with sk-ant-secret-99999 inside", secrets), "Error with <redacted> inside");
+  assert.ok(!redactText("Visit https://claude.ai/oauth/authorize?code=secret123&state=xyz", secrets).includes("secret123"));
   const input = new PassThrough();
   const output = new PassThrough();
   const lines: string[] = [];
@@ -391,6 +392,239 @@ try {
   assert.equal(parsed[1].error.code, RPC_ERROR.FRAME_TOO_LARGE);
   assert.equal(parsed[2].id, 1);
   input.end();
+
+  // 12. I1–I6: attachments/images, same-turn AskUserQuestion, scoped permissions + deny precedence,
+  //     live setSettings/compact, streaming partial/final dedupe + diffs + subagent + history + usage/rate limits.
+  const imgFile = path.join(tmpDir, "sample.png");
+  fs.writeFileSync(imgFile, Buffer.from("89504e470d0a1a0a", "hex"));
+  const iFrames: any[] = [];
+  let sawPromptBlocks: any[] = [];
+  let sawQuestionDecision: any = null;
+  let sawPermDecision: any = null;
+  let sawDeniedToolDecision: any = null;
+  let sawCompactCall = false;
+  let mgrRef: ClaudeSdkSessionManager | null = null;
+  const fullMgr = new ClaudeSdkSessionManager({
+    env: {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      HOME: "/home/owner",
+      DOMIOS_RUNTIME_BILLING_METHOD: "api",
+    },
+    nodeVersion: "v22.14.0",
+    controlTimeoutMs: 5000,
+    emit: (frame: any) => {
+      iFrames.push(frame);
+      // Respond to server-to-client JSON-RPC requests immediately (and test duplicate reply no-op).
+      if (frame.id && frame.method === "question/request" && mgrRef) {
+        queueMicrotask(() => {
+          assert.equal(
+            mgrRef!.handleClientResponse(frame.id, {
+              action: "answer",
+              answers: { "q-1": ["Option A", "Custom note"], "q-2": "Exact token 42" },
+            }),
+            true,
+          );
+          assert.equal(mgrRef!.handleClientResponse(frame.id, { action: "cancel" }), false);
+        });
+      }
+      if (frame.id && frame.method === "permission/request" && mgrRef) {
+        queueMicrotask(() => {
+          assert.equal(mgrRef!.handleClientResponse(frame.id, { decision: "allow_once" }), true);
+          assert.equal(mgrRef!.handleClientResponse(frame.id, { decision: "reject_once" }), false);
+        });
+      }
+    },
+    sdkLoader: async () => ({
+      version: PINNED_SDK_VERSION,
+      module: {
+        getSessionMessages: async () => [
+          {
+            type: "user",
+            uuid: "u-img",
+            message: {
+              content: [
+                { type: "text", text: "Inspect image" },
+                { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } },
+              ],
+            },
+          },
+          {
+            type: "assistant",
+            uuid: "a-tool",
+            message: {
+              content: [
+                { type: "thinking", thinking: "Checking file" },
+                { type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
+                { type: "tool_use", id: "tu-agent", name: "Agent", input: { description: "Run check", model: "haiku" } },
+                { type: "text", text: "Done." },
+              ],
+            },
+          },
+          {
+            type: "user",
+            uuid: "u-res",
+            tool_use_result: {
+              filePath: "a.ts",
+              structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }],
+            },
+            message: {
+              content: [{ type: "tool_result", tool_use_id: "tu-1", content: "updated", is_error: false }],
+            },
+          },
+        ],
+        getSubagentMessages: async (_sessionId: string, subId: string) =>
+          subId === "child-sub-1"
+            ? [{ type: "assistant", uuid: "c-1", message: { content: [{ type: "text", text: "subagent ok" }] } }]
+            : [],
+        query: ({ prompt, options }: any) => {
+          if (typeof prompt !== "string" && options.persistSession === false) {
+            return makeProbeQuery({
+              accountInfo: { email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" },
+              commands: [{ name: "compact", description: "Compact conversation" }, { name: "review", description: "Review changes" }],
+            });
+          }
+          if (prompt === "/compact") {
+            sawCompactCall = true;
+            const cgen: any = (async function* () {
+              yield { type: "system", subtype: "compact_boundary", uuid: "cmp-1", compact_metadata: { post_tokens: 1200 } };
+            })();
+            cgen.close = async () => {};
+            return cgen;
+          }
+          const gen: any = (async function* () {
+            if (typeof prompt !== "string" && Symbol.asyncIterator in prompt) {
+              for await (const item of prompt) {
+                sawPromptBlocks = item.message.content;
+              }
+            }
+            yield { type: "system", subtype: "init", session_id: providerCorrelatedId, model: "claude-haiku-4-5", permissionMode: "default" };
+            // AskUserQuestion in same turn
+            sawQuestionDecision = await options.canUseTool("AskUserQuestion", {
+              questions: [
+                { id: "q-1", header: "Features", question: "Which features?", options: [{ label: "Option A" }, { label: "Option B" }], multiSelect: true },
+                { id: "q-2", header: "Token", question: "Secret token?", options: [], multiSelect: false },
+              ],
+            }, { toolUseID: "tu-q-1" });
+            // Denied tool hits deny precedence without prompting
+            sawDeniedToolDecision = await options.canUseTool("Bash", { command: "rm -rf /tmp/x" }, { toolUseID: "tu-deny-1" });
+            // Allowed via interactive permission request with diff preview
+            sawPermDecision = await options.canUseTool("Edit", { file_path: "a.ts", old_string: "x=1", new_string: "x=2" }, { toolUseID: "tu-edit-1" });
+            // Streaming partial deltas + reconciled final assistant message (must not duplicate!)
+            yield { type: "stream_event", event: { type: "message_start", message: { id: "msg-1", model: "claude-haiku-4-5", usage: { input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 10 } } } };
+            yield { type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "" } } };
+            yield { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Step 1" } } };
+            yield { type: "stream_event", event: { type: "content_block_start", index: 1, content_block: { type: "text", text: "" } } };
+            yield { type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Answer: " } } };
+            yield { type: "stream_event", event: { type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "Exact token 42" } } };
+            yield {
+              type: "assistant",
+              message: {
+                id: "msg-1",
+                model: "claude-haiku-4-5",
+                usage: { input_tokens: 100, cache_read_input_tokens: 20, cache_creation_input_tokens: 10, output_tokens: 55 },
+                content: [
+                  { type: "thinking", thinking: "Step 1" },
+                  { type: "text", text: "Answer: Exact token 42" },
+                  { type: "tool_use", id: "tu-edit-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
+                ],
+              },
+            };
+            yield {
+              type: "user",
+              tool_use_result: { filePath: "a.ts", structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }] },
+              message: { content: [{ type: "tool_result", tool_use_id: "tu-edit-1", content: "ok", is_error: false }] },
+            };
+            yield { type: "system", subtype: "task_started", agent_id: "child-sub-1", description: "Check tests", model: "haiku" };
+            yield { type: "system", subtype: "task_notification", agent_id: "child-sub-1", status: "completed", summary: "All good" };
+            yield { type: "rate_limit_event", rate_limit_info: { rateLimitType: "five_hour", utilization: 0.42, resetsAt: 1800000000, status: "allowed" } };
+            yield {
+              type: "result",
+              session_id: providerCorrelatedId,
+              usage: { input_tokens: 100, output_tokens: 55, cache_read_input_tokens: 20, cache_creation_input_tokens: 10 },
+              modelUsage: { "claude-haiku-4-5": { inputTokens: 100, outputTokens: 55, cacheReadInputTokens: 20, cacheCreationInputTokens: 10, costUSD: 0.0012, contextWindow: 200000 } },
+              total_cost_usd: 0.0012,
+            };
+          })();
+          gen.setModel = async () => {};
+          gen.setPermissionMode = async () => {};
+          gen.interrupt = async () => {};
+          gen.close = async () => {};
+          return gen;
+        },
+      },
+    }),
+  });
+  mgrRef = fullMgr;
+  await fullMgr.handle("initialize", { cwd: tmpDir });
+  const iStart = await fullMgr.handle("session/start", {
+    cwd: tmpDir,
+    model: "sonnet",
+    mode: "approval-required",
+    disallowedTools: ["Bash(rm *)"],
+  });
+  assert.equal(iStart.commands.length, 2);
+  // Switch model/effort/mode before first send on bound empty session; reject unsupported model without mutating.
+  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "not-a-claude-model" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+  const switched = await fullMgr.handle("session/setSettings", { model: "haiku", effort: "high", mode: "auto-accept-edits" });
+  assert.equal(switched.model, "haiku");
+  assert.equal(switched.effort, "high");
+  assert.equal(switched.mode, "auto-accept-edits");
+
+  // Prewrite rejection for unsupported image MIME.
+  await assert.rejects(
+    () => fullMgr.handle("turn/start", { prompt: "bad", attachments: [{ id: "bad", mimeType: "image/svg+xml", data: "PHN2Zz4=" }] }),
+    (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+  );
+
+  await fullMgr.handle("turn/start", {
+    turnId: `${iStart.threadId}:turn:s-img`,
+    sendId: "s-img",
+    prompt: "Describe attached PNG",
+    attachments: [{ id: "att-1", mimeType: "image/png", path: imgFile }],
+  });
+
+  // I1: Image block sent cleanly alongside text.
+  assert.equal(sawPromptBlocks.length, 2);
+  assert.equal(sawPromptBlocks[0].type, "text");
+  assert.equal(sawPromptBlocks[1].type, "image");
+  assert.equal(sawPromptBlocks[1].source.media_type, "image/png");
+  // I2: Multi-select + custom text returned in same turn keyed by q.question.
+  assert.equal(sawQuestionDecision.behavior, "allow");
+  assert.deepEqual(sawQuestionDecision.updatedInput.answers, {
+    "Which features?": "Option A, Custom note",
+    "Secret token?": "Exact token 42",
+  });
+  // I3: Deny precedence blocked Bash(rm *) without prompting; Edit prompt included fileDiffs and allowed once.
+  assert.equal(sawDeniedToolDecision.behavior, "deny");
+  assert.equal(sawPermDecision.behavior, "allow");
+  const permReqFrame = iFrames.find((f) => f.method === "permission/request");
+  assert.ok(permReqFrame?.id);
+  assert.equal(permReqFrame.params.action, "write");
+  assert.equal(permReqFrame.params.fileDiffs[0].path, "a.ts");
+  // I5 & I6: Streaming, subagent, context (input+cache excluding output), usage, rateLimits, history reload + subagent history.
+  const ctxFrames = iFrames.filter((f) => f.method === "context/updated");
+  assert.ok(ctxFrames.some((f) => f.params.used_tokens === 130 && f.params.window_tokens === 200000));
+  const usageFrame = iFrames.find((f) => f.method === "usage/updated");
+  assert.equal(usageFrame.params.usage.input_tokens, 130);
+  assert.equal(usageFrame.params.usage.output_tokens, 55);
+  assert.equal(usageFrame.params.usage.cache_read_tokens, 20);
+  const rlFrame = iFrames.find((f) => f.method === "rateLimits/updated");
+  assert.equal(rlFrame.params.rateLimits[0].window, "primary");
+  assert.equal(rlFrame.params.rateLimits[0].usedPercent, 42);
+  const histReload = await fullMgr.handle("session/history", { threadId: providerCorrelatedId });
+  assert.ok(histReload.items.some((r: any) => r.type === "user" && r.attachments?.length === 1));
+  assert.ok(histReload.items.some((r: any) => r.type === "thinking"));
+  assert.ok(histReload.items.some((r: any) => r.type === "tool_call" && r.toolPairing === "paired" && r.fileDiffs?.length === 1));
+  const histChild = histReload.items.find((r: any) => r.toolKind === "agent");
+  assert.equal(histChild.toolInput.agent_binding_nonce, undefined);
+  const subHist = await fullMgr.handle("session/history", { threadId: "child-sub-1" });
+  assert.equal(subHist.items[0].content, "subagent ok");
+  // I4: Real compaction emits compact_boundary + post-compaction context reset.
+  const compacted = await fullMgr.handle("session/compact");
+  assert.equal(compacted.compacted, true);
+  assert.equal(sawCompactCall, true);
+  assert.ok(iFrames.some((f) => f.method === "compaction/completed"));
+  await fullMgr.handle("session/close");
 
   console.log("sdk-host.test.ts: all assertions passed");
 } finally {

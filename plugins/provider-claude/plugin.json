@@ -481,6 +481,12 @@
           "kind": "directory"
         }
       ],
+      "interrupt": {
+        "beforeFirstTurn": true
+      },
+      "turnScopedRequests": [
+        "submitTurn"
+      ],
       "requestMethods": {
         "initialize": [
           "initialize"
@@ -503,15 +509,13 @@
         "interrupt": [
           "turn/interrupt"
         ],
-        "answer": [
-          "permission/respond"
-        ],
-        "answerQuestion": [
-          "question/respond"
-        ],
+        "answer": [],
+        "answerQuestion": [],
         "control": [
           "account/read",
+          "commands/list",
           "session/setModel",
+          "session/setSettings",
           "session/compact",
           "session/close"
         ]
@@ -524,32 +528,30 @@
         "item/started",
         "item/delta",
         "item/completed",
+        "subagent/updated",
+        "compaction/completed",
+        "context/updated",
         "usage/updated",
         "rateLimits/updated",
-        "permission/request",
-        "question/request",
+        "request/resolved",
         "error"
       ],
       "runtimeModes": [
         {
-          "id": "default",
-          "displayName": "Default"
+          "id": "approval-required",
+          "displayName": "Approval required"
         },
         {
-          "id": "acceptEdits",
-          "displayName": "Accept edits"
+          "id": "auto-accept-edits",
+          "displayName": "Auto accept edits"
         },
         {
-          "id": "plan",
-          "displayName": "Plan"
+          "id": "auto",
+          "displayName": "Auto"
         },
         {
-          "id": "dontAsk",
-          "displayName": "Don't ask"
-        },
-        {
-          "id": "bypassPermissions",
-          "displayName": "Bypass permissions"
+          "id": "full-access",
+          "displayName": "Full access"
         }
       ]
     },

@@ -26,6 +26,14 @@ transport.onMessage(async (frame) => {
   const id = hasId ? frame.id : null;
   const method = typeof frame.method === "string" ? frame.method : null;
   if (!method) {
+    const isClientReply = hasId && (
+      Object.prototype.hasOwnProperty.call(frame, "result")
+      || Object.prototype.hasOwnProperty.call(frame, "error")
+    );
+    if (isClientReply) {
+      manager.handleClientResponse(id, frame.result, frame.error);
+      return;
+    }
     if (hasId) {
       transport.send(makeRpcError(id, RPC_ERROR.INVALID_REQUEST, "Missing JSON-RPC method", undefined, secrets));
     }

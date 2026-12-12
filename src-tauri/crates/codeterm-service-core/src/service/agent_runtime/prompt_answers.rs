@@ -19,6 +19,7 @@ struct Entry {
     thread: Option<String>,
     prompt: PendingPrompt,
     kind: PromptKind,
+    detail: Option<serde_json::Value>,
     claimed: bool,
 }
 
@@ -64,7 +65,8 @@ pub fn publish_with_detail(
     super::client_bridge::approvals::remember(&context, &request);
     let token = request_token(&context, &request);
     prompt.request_id = Some(token.clone());
-    let detail = if file_diffs.is_some() || elicitation.is_some() {
+    let has_elicitation = elicitation.is_some();
+    let detail = if file_diffs.is_some() || has_elicitation {
         Some(serde_json::json!({
             "requestId": token,
             "fileDiffs": file_diffs,
@@ -73,7 +75,7 @@ pub fn publish_with_detail(
     } else {
         None
     };
-    let changed = {
+    let (changed, head_detail, notify_permission) = {
         let mut prompts = PROMPTS.lock();
         if !session.prompts.lock().contains_key(&request) {
             return;
@@ -85,6 +87,7 @@ pub fn publish_with_detail(
         else {
             return;
         };
+        let tab_title = tab.title.clone();
         let kind = if tab.is_chat_backend() {
             kind
         } else {
@@ -92,29 +95,80 @@ pub fn publish_with_detail(
         };
         let queue = prompts.entry(context.tab_id.clone()).or_default();
         queue.retain(|entry| entry.belongs_to(&context));
+        let mut newly_inserted = false;
         if let Some(entry) = queue.iter_mut().find(|entry| entry.request == request) {
-            entry.prompt = prompt;
+            entry.prompt = prompt.clone();
             entry.kind = kind;
+            entry.detail = detail.clone();
         } else {
+            newly_inserted = true;
             queue.push_back(Entry {
                 request,
                 epoch: context.epoch,
-                binding: context.binding_nonce,
+                binding: context.binding_nonce.clone(),
                 thread: context.thread_id.clone(),
-                prompt,
+                prompt: prompt.clone(),
                 kind,
+                detail: detail.clone(),
                 claimed: false,
             });
         }
-        set_visible(tab, queue.front())
+        let notify = (newly_inserted
+            && kind == PromptKind::Permission
+            && !has_elicitation
+            && prompt.multi_select != Some(true)
+            && !prompt.options.is_empty())
+        .then(|| (tab_title, prompt.clone(), PromptIdentity::new(kind, &prompt)));
+        let head_detail = queue.front().and_then(|entry| entry.detail.clone());
+        (set_visible(tab, queue.front()), head_detail, notify)
     };
-    if detail.is_some() {
-        session.state.lock().pending_prompt_detail = detail;
-        engine::publish_controls(svc, &context.tab_id, session);
+    {
+        let mut state = session.state.lock();
+        if state.pending_prompt_detail != head_detail {
+            state.pending_prompt_detail = head_detail;
+            drop(state);
+            engine::publish_controls(svc, &context.tab_id, session);
+        }
     }
     emit_visible(svc, &context.tab_id, changed);
+    if let Some((tab_title, prompt, identity)) = notify_permission {
+        emit_permission_notification(svc, &context.tab_id, &tab_title, &token, &prompt, &identity);
+    }
     svc.mark_agent_waiting(&context.tab_id);
     auto_confirm_bridge(svc, &context.tab_id);
+}
+
+fn emit_permission_notification(
+    svc: &ServiceContext,
+    tab_id: &str,
+    tab_title: &str,
+    token: &str,
+    prompt: &PendingPrompt,
+    identity: &PromptIdentity,
+) {
+    use codeterm_notification_core::contract::NotificationAction;
+    let actions = prompt
+        .options
+        .iter()
+        .map(|option| NotificationAction::RespondPromptOption {
+            label: option.label.clone(),
+            value: option.value.clone(),
+            identity: identity.clone(),
+        })
+        .collect();
+    let _ = svc.create_notification_actions_reported(
+        format!("{tab_title} needs permission"),
+        Some(prompt.question.clone()),
+        Some("warning"),
+        crate::notification::store::Ask::offering(Some(actions)),
+        Some(true),
+        crate::service::notification::NotificationOrigin::local_tab(tab_id.into()),
+        crate::service::notification::PushIntent {
+            level: Some(crate::notification::push::NotifyLevel::ActionNeeded),
+            event_key: Some(format!("runtime-permission:{token}")),
+        },
+        None,
+    );
 }
 
 pub fn resolve(svc: &ServiceContext, session: &Session, request: &RpcId) {
@@ -165,7 +219,7 @@ fn emit_visible(
 
 fn remove(svc: &ServiceContext, context: &RuntimeContext, request: Option<&RpcId>) {
     super::client_bridge::approvals::forget(context, request);
-    let (removed, changed) = {
+    let (removed_identities, next_detail, changed) = {
         let mut prompts = PROMPTS.lock();
         let Some(queue) = prompts.get_mut(&context.tab_id) else {
             return;
@@ -174,10 +228,17 @@ fn remove(svc: &ServiceContext, context: &RuntimeContext, request: Option<&RpcId
             .front()
             .filter(|entry| entry.belongs_to(context))
             .map(Entry::identity);
+        let mut removed_identities = Vec::new();
         queue.retain(|entry| {
-            !(entry.belongs_to(context) && request.is_none_or(|request| &entry.request == request))
+            let matches = entry.belongs_to(context)
+                && request.is_none_or(|request| &entry.request == request);
+            if matches {
+                removed_identities.push(entry.identity());
+            }
+            !matches
         });
         let next = queue.front().filter(|entry| entry.belongs_to(context));
+        let next_detail = next.and_then(|entry| entry.detail.clone());
         let changed = if before.is_some() && before != next.map(Entry::identity) {
             let mut mux = svc.mux.write();
             mux.get_tab_mut(&context.tab_id)
@@ -189,15 +250,20 @@ fn remove(svc: &ServiceContext, context: &RuntimeContext, request: Option<&RpcId
         if queue.is_empty() {
             prompts.remove(&context.tab_id);
         }
-        (before.filter(|_| changed.is_some()), changed)
+        (removed_identities, next_detail, changed)
     };
-    if let Some(identity) = removed {
+    if !removed_identities.is_empty() || changed.is_some() {
         if let Some(session) = engine::for_tab(&context.tab_id) {
-            if session.state.lock().pending_prompt_detail.take().is_some() {
+            let mut state = session.state.lock();
+            if state.pending_prompt_detail != next_detail {
+                state.pending_prompt_detail = next_detail;
+                drop(state);
                 engine::publish_controls(svc, &context.tab_id, &session);
             }
         }
-        svc.resolve_prompt_notifications(&context.tab_id, &identity);
+        for identity in &removed_identities {
+            svc.resolve_prompt_notifications(&context.tab_id, identity);
+        }
         emit_visible(svc, &context.tab_id, changed);
         auto_confirm_bridge(svc, &context.tab_id);
     }
@@ -216,12 +282,13 @@ fn current_prompt_matches(
     tab: &str,
     context: &RuntimeContext,
     expected: &PromptIdentity,
+    must_match_displayed: bool,
 ) -> bool {
     svc.mux.read().get_tab(tab).is_some_and(|tab| {
         tab.session_binding_nonce.as_deref() == Some(context.binding_nonce.as_str())
             && tab.reported_session_binding_nonce.as_deref() == Some(context.binding_nonce.as_str())
             && tab.agent_session_id == context.thread_id
-            && tab.prompt_identity().as_ref() == Some(expected)
+            && (!must_match_displayed || tab.prompt_identity().as_ref() == Some(expected))
     })
 }
 
@@ -372,23 +439,42 @@ async fn respond_inner(
                 return Ok(RespondPromptOutcome::StalePrompt);
             };
             let captured = session.context.lock().clone();
-            let entry = PROMPTS
-                .lock()
-                .get(tab)
-                .and_then(|queue| queue.front().cloned());
+            let explicit_expected = expected.is_some();
+            let entry = PROMPTS.lock().get(tab).and_then(|queue| {
+                if let Some(expected) = expected {
+                    queue
+                        .iter()
+                        .find(|entry| matching_entry(entry, &captured, expected))
+                        .cloned()
+                } else {
+                    queue.front().cloned()
+                }
+            });
             let Some(entry) = entry else {
                 return Ok(RespondPromptOutcome::StalePrompt);
             };
             let snapshot_identity = entry.identity();
             let expected = expected.unwrap_or(&snapshot_identity);
             if !matching_entry(&entry, &captured, expected)
-                || !current_prompt_matches(svc, tab, &captured, expected)
+                || !current_prompt_matches(svc, tab, &captured, expected, !explicit_expected)
             {
                 return Ok(RespondPromptOutcome::StalePrompt);
             }
             let answer = match answer(&entry.prompt, value) {
                 Ok(answer) => answer,
                 Err(_) => return Ok(RespondPromptOutcome::InvalidOption),
+            };
+            let chosen_option_index = if entry.kind == PromptKind::Permission {
+                match &answer {
+                    PromptAnswer::Choice { values } if values.len() == 1 => entry
+                        .prompt
+                        .options
+                        .iter()
+                        .position(|option| option.value == values[0]),
+                    _ => None,
+                }
+            } else {
+                None
             };
             let _permit =
                 tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
@@ -403,7 +489,7 @@ async fn respond_inner(
                 return Ok(RespondPromptOutcome::StalePrompt);
             }
             if !matching_entry(&entry, &current, expected)
-                || !current_prompt_matches(svc, tab, &current, expected)
+                || !current_prompt_matches(svc, tab, &current, expected, !explicit_expected)
                 || engine::validate_binding(svc, &session).is_err()
                 || !session.prompts.lock().contains_key(&entry.request)
             {
@@ -416,7 +502,10 @@ async fn respond_inner(
                 .ok_or("Runtime process unavailable")?;
             {
                 let mut prompts = PROMPTS.lock();
-                let Some(live) = prompts.get_mut(tab).and_then(|queue| queue.front_mut()) else {
+                let Some(live) = prompts
+                    .get_mut(tab)
+                    .and_then(|queue| queue.iter_mut().find(|item| item.request == entry.request))
+                else {
                     return Ok(RespondPromptOutcome::StalePrompt);
                 };
                 if !matching_entry(live, &current, expected) {
@@ -429,6 +518,9 @@ async fn respond_inner(
                     .await
                     .map_err(|error| error.to_string())?;
             if bridged {
+                if let Some(index) = chosen_option_index {
+                    svc.answer_prompt_notifications(tab, &snapshot_identity, index, "tab_respond");
+                }
                 return Ok(RespondPromptOutcome::Structured);
             }
             log::debug!(
@@ -447,6 +539,11 @@ async fn respond_inner(
                 },
             )
             .await;
+            if result.is_ok() {
+                if let Some(index) = chosen_option_index {
+                    svc.answer_prompt_notifications(tab, &snapshot_identity, index, "tab_respond");
+                }
+            }
             if !session.prompts.lock().contains_key(&entry.request) {
                 remove(svc, &captured, Some(&entry.request));
             }

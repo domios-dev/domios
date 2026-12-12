@@ -20,9 +20,23 @@ export interface PromptElicitationField {
   default?: unknown;
 }
 
+export interface PromptQuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface PromptQuestionItem {
+  id: string;
+  header: string;
+  question: string;
+  options: readonly PromptQuestionOption[];
+  multiSelect?: boolean;
+}
+
 export type PromptElicitation =
   | { mode: "form"; message: string; fields: readonly PromptElicitationField[]; required?: readonly string[] }
-  | { mode: "url"; message: string; url: string; host: string };
+  | { mode: "url"; message: string; url: string; host: string }
+  | { mode: "questions"; message: string; questions: readonly PromptQuestionItem[] };
 
 export type PendingPrompt = import("../../gen/PendingPrompt").PendingPrompt & {
   file_diffs?: readonly import("@codeterm/chat-core").FileDiff[];

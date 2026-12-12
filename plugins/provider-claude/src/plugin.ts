@@ -29,7 +29,7 @@ import { accountIdentity, authStatusProbe, parseAuthStatus, parseSessionObservat
 import { runtimePlan, runtimeReduce, runtimeResponse, runtimeStoredHistoryAvailable } from "./runtime";
 import { parseBackgroundToolCalls, parseBackgroundWork } from "./backgroundWork";
 import { detectClaudeLaunchSession } from "./launchSession";
-import { fetchClaudeUsage, parseFetchedClaudeUsage, usageBlockIsComplete, usageNormalize, usageParseBlock } from "./usage";
+import { parseFetchedClaudeUsage, usageBlockIsComplete, usageNormalize, usageParseBlock } from "./usage";
 import { ClaudeEntry, aiTitleFromEntry, ClaudeToolUseResult, claudeSessionFilePath, editedTextFilePath, extractSetModelFamily, familyFromModelId, isValidClaudeSessionMessage, validateEntry } from "./session";
 import { discoverAnthropicModels, manifestModels } from "./models";
 
@@ -141,6 +141,7 @@ function retainForeignCommands(entry: HookEntry, owned: (hook: NonNullable<HookE
 
 const plugin = {
   usageAccounting: () => "transcript" as const,
+  runtimeUsageAccounting: () => "runtime_turn" as const,
   parseUsageRecord,
   ...runPromptSteps(() => host.agentRun),
   sessionResume: () => ({ exact: true }),
@@ -449,10 +450,6 @@ const plugin = {
       weekly_resets_at_ms: weekly.resetsMs,
       raw_text: raw,
     };
-  },
-
-  *fetchUsage(): HostIoSteps<unknown> {
-    return (yield* fetchClaudeUsage(host));
   },
 
   // Duplicated by design across provider bundles (QuickJS, no imports) — parity guarded by provider-helper-parity.test.ts. Change both or the test fails.

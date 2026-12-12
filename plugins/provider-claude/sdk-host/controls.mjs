@@ -1,0 +1,319 @@
+import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
+import { redactText } from "./protocol.mjs";
+
+const RUNTIME_TO_SDK_MODE = Object.freeze({
+  "approval-required": "default",
+  "auto-accept-edits": "acceptEdits",
+  "auto": "dontAsk",
+  "full-access": "bypassPermissions",
+  "default": "default",
+  "acceptEdits": "acceptEdits",
+  "dontAsk": "dontAsk",
+  "bypassPermissions": "bypassPermissions",
+  "plan": "plan",
+});
+
+const SDK_TO_RUNTIME_MODE = Object.freeze({
+  "default": "approval-required",
+  "acceptEdits": "auto-accept-edits",
+  "dontAsk": "auto",
+  "bypassPermissions": "full-access",
+  "plan": "approval-required",
+});
+
+const KNOWN_MODEL_PREFIXES = [
+  "opus",
+  "sonnet",
+  "haiku",
+  "fable",
+  "best",
+  "opusplan",
+  "claude-",
+];
+
+export function normalizeRuntimeModeToSdk(mode) {
+  if (typeof mode !== "string" || !mode.trim()) return "default";
+  return RUNTIME_TO_SDK_MODE[mode.trim()] ?? null;
+}
+
+export function normalizeSdkModeToRuntime(mode) {
+  if (typeof mode !== "string" || !mode.trim()) return "approval-required";
+  return SDK_TO_RUNTIME_MODE[mode.trim()] ?? "approval-required";
+}
+
+export function validateRequestedModel(model) {
+  if (typeof model !== "string") return { ok: false, reason: "Model id must be a string" };
+  const trimmed = model.trim();
+  if (!trimmed || trimmed.length > 128 || /[\s\r\n\0]/.test(trimmed)) {
+    return { ok: false, reason: "Model id is invalid" };
+  }
+  const lower = trimmed.toLowerCase();
+  const known = KNOWN_MODEL_PREFIXES.some((prefix) =>
+    prefix.endsWith("-") ? lower.startsWith(prefix) : lower === prefix || lower === `${prefix}[1m]`,
+  );
+  if (!known) {
+    return { ok: false, reason: `Unsupported Claude model '${trimmed}'` };
+  }
+  return { ok: true, model: trimmed };
+}
+
+function matchesToolRule(rule, toolName, input) {
+  if (typeof rule !== "string" || !rule.trim()) return false;
+  const trimmed = rule.trim();
+  if (trimmed === "*" || trimmed === toolName) return true;
+  const scoped = /^([A-Za-z0-9_:-]+)\((.*)\)$/.exec(trimmed);
+  if (!scoped) return false;
+  const [, ruleTool, pattern] = scoped;
+  if (ruleTool !== toolName) return false;
+  const cmd = typeof input?.command === "string"
+    ? input.command
+    : typeof input?.file_path === "string"
+      ? input.file_path
+      : typeof input?.path === "string"
+        ? input.path
+        : "";
+  if (pattern === "*" || pattern === ":*") return true;
+  if (pattern.endsWith(":*") || pattern.endsWith("*")) {
+    const prefix = pattern.replace(/:?\*$/, "");
+    return cmd.startsWith(prefix);
+  }
+  return cmd === pattern;
+}
+
+export function evaluateToolPermissionPolicy({ toolName, input, session, toolUseID }) {
+  const disallowed = Array.isArray(session?.disallowedTools) ? session.disallowedTools : [];
+  // Deny precedence always wins over allow rules and permission modes.
+  for (const rule of disallowed) {
+    if (matchesToolRule(rule, toolName, input)) {
+      return {
+        behavior: "deny",
+        message: `Tool '${toolName}' is denied by session policy.`,
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    }
+  }
+
+  if (toolName === "ExitPlanMode") {
+    return {
+      behavior: "deny",
+      message: "Plan exit requires explicit owner confirmation.",
+      ...(toolUseID ? { toolUseID } : {}),
+    };
+  }
+
+  const allowed = Array.isArray(session?.allowedTools) ? session.allowedTools : [];
+  for (const rule of allowed) {
+    if (matchesToolRule(rule, toolName, input)) {
+      return {
+        behavior: "allow",
+        updatedInput: input && typeof input === "object" ? input : {},
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    }
+  }
+
+  if (session?.permissionMode === "bypassPermissions" && session?.allowDangerouslySkipPermissions === true) {
+    return {
+      behavior: "allow",
+      updatedInput: input && typeof input === "object" ? input : {},
+      ...(toolUseID ? { toolUseID } : {}),
+    };
+  }
+
+  return null;
+}
+
+export function buildPermissionRequestParams({
+  threadId,
+  turnId,
+  requestId,
+  toolName,
+  input,
+  options,
+  secrets = [],
+}) {
+  const { permissionAction, toolArgs } = summarizeToolCall(toolName, input);
+  const fileDiffs = computeToolDiffs(toolName, input, null);
+  const suggestions = Array.isArray(options?.suggestions) ? options.suggestions : [];
+  const redactedArgs = toolArgs ? redactText(toolArgs, secrets) : "";
+  const summary = redactedArgs ? `${toolName}: ${redactedArgs}` : `Allow ${toolName}?`;
+  return {
+    threadId,
+    turnId,
+    requestId,
+    ...(typeof options?.toolUseID === "string" ? { toolUseId: options.toolUseID } : {}),
+    toolName,
+    action: permissionAction,
+    summary: summary.slice(0, 2000),
+    allowAlways: suggestions.length > 0,
+    ...(fileDiffs?.length ? { fileDiffs } : {}),
+    input: input && typeof input === "object" ? input : {},
+  };
+}
+
+export function parsePermissionReply(result, error, { input, toolUseID, suggestions, toolName, session }) {
+  if (error || !result || typeof result !== "object") {
+    return {
+      behavior: "deny",
+      message: "Permission request was cancelled or refused.",
+      ...(toolUseID ? { toolUseID } : {}),
+    };
+  }
+  const decision = typeof result.decision === "string" ? result.decision : "";
+  const updatedInput = input && typeof input === "object" ? input : {};
+  const denyMessage = typeof result.message === "string" && result.message.trim()
+    ? result.message.trim().slice(0, 512)
+    : "Denied by owner.";
+
+  switch (decision) {
+    case "allow_once":
+      return {
+        behavior: "allow",
+        updatedInput,
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    case "allow_always":
+      if (session && Array.isArray(session.allowedTools) && (!suggestions || !suggestions.length)) {
+        if (!session.allowedTools.includes(toolName)) session.allowedTools.push(toolName);
+      }
+      return {
+        behavior: "allow",
+        updatedInput,
+        ...(toolUseID ? { toolUseID } : {}),
+        ...(Array.isArray(suggestions) && suggestions.length > 0 ? { updatedPermissions: suggestions } : {}),
+      };
+    case "reject_always":
+      if (session && Array.isArray(session.disallowedTools) && !session.disallowedTools.includes(toolName)) {
+        session.disallowedTools.push(toolName);
+      }
+      return {
+        behavior: "deny",
+        message: denyMessage,
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    case "reject_once":
+    default:
+      return {
+        behavior: "deny",
+        message: denyMessage,
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+  }
+}
+
+export function normalizeAskUserQuestions(input) {
+  const raw = Array.isArray(input?.questions) ? input.questions : [];
+  const questions = [];
+  for (let i = 0; i < raw.length && questions.length < 16; i++) {
+    const q = raw[i];
+    if (!q || typeof q !== "object") continue;
+    const questionText = typeof q.question === "string" && q.question.trim()
+      ? q.question.trim()
+      : null;
+    if (!questionText) continue;
+    const id = typeof q.id === "string" && q.id.trim() ? q.id.trim() : `q-${i + 1}`;
+    const header = typeof q.header === "string" && q.header.trim() ? q.header.trim() : `Question ${i + 1}`;
+    const rawOpts = Array.isArray(q.options) ? q.options : [];
+    const options = [];
+    const seen = new Set();
+    for (const opt of rawOpts) {
+      if (typeof opt === "string" && opt.trim()) {
+        const label = opt.trim();
+        if (seen.has(label)) continue;
+        seen.add(label);
+        options.push({ label, description: "" });
+      } else if (opt && typeof opt === "object" && typeof opt.label === "string" && opt.label.trim()) {
+        const label = opt.label.trim();
+        if (seen.has(label)) continue;
+        seen.add(label);
+        options.push({
+          label,
+          description: typeof opt.description === "string" ? opt.description.trim() : "",
+        });
+      }
+    }
+    questions.push({
+      id,
+      header,
+      question: questionText,
+      options,
+      multiSelect: q.multiSelect === true,
+    });
+  }
+  return questions;
+}
+
+export function buildQuestionRequestParams({ threadId, turnId, requestId, input, toolUseID }) {
+  const questions = normalizeAskUserQuestions(input);
+  return {
+    threadId,
+    turnId,
+    requestId,
+    ...(toolUseID ? { toolUseId: toolUseID } : {}),
+    questions,
+  };
+}
+
+export function parseQuestionReply(result, error, { input, questions, toolUseID }) {
+  if (error || !result || typeof result !== "object" || result.action === "cancel") {
+    return {
+      behavior: "deny",
+      message: "User cancelled tool execution.",
+      ...(toolUseID ? { toolUseID } : {}),
+    };
+  }
+  if (result.action !== "answer" || !result.answers || typeof result.answers !== "object" || Array.isArray(result.answers)) {
+    return {
+      behavior: "deny",
+      message: "Invalid question response payload.",
+      ...(toolUseID ? { toolUseID } : {}),
+    };
+  }
+
+  const provided = result.answers;
+  const normalizedAnswers = {};
+  const validIds = new Set(questions.map((q) => q.id));
+  const validTexts = new Set(questions.map((q) => q.question));
+  for (const key of Object.keys(provided)) {
+    if (!validIds.has(key) && !validTexts.has(key)) {
+      return {
+        behavior: "deny",
+        message: "Question response included an unknown question identifier.",
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    }
+  }
+
+  for (const q of questions) {
+    const rawVal = Object.prototype.hasOwnProperty.call(provided, q.id)
+      ? provided[q.id]
+      : provided[q.question];
+    let answerString = "";
+    if (Array.isArray(rawVal)) {
+      const cleaned = rawVal
+        .map((v) => (typeof v === "string" ? v.trim() : ""))
+        .filter(Boolean);
+      answerString = cleaned.join(", ");
+    } else if (typeof rawVal === "string") {
+      answerString = rawVal.trim();
+    }
+    if (!answerString) {
+      return {
+        behavior: "deny",
+        message: `Missing answer for question '${q.header}'.`,
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    }
+    // Claude Code's AskUserQuestion tool contract keys `updatedInput.answers` by `q.question`.
+    normalizedAnswers[q.question] = answerString;
+  }
+
+  return {
+    behavior: "allow",
+    updatedInput: {
+      questions: Array.isArray(input?.questions) ? input.questions : questions,
+      answers: normalizedAnswers,
+    },
+    ...(toolUseID ? { toolUseID } : {}),
+  };
+}

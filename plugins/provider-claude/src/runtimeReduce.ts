@@ -2,12 +2,16 @@ import type {
   AgentEvent,
   ChatMsg,
   JsonValue,
+  RuntimeCommand,
   RuntimeContext,
   RuntimeFrame,
+  RuntimeRateLimit,
   RuntimeReduction,
   TokenUsage,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import { isImageDisplayMetadata } from "./imageMetadata";
+import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 
 interface ClaudeReduceState {
   epoch: number;
@@ -18,6 +22,7 @@ interface ClaudeReduceState {
   items: Record<string, ChatMsg>;
   completedTurns: string[];
   evidencedSends: string[];
+  children: Record<string, { parentThreadId: string; ordinal: number }>;
 }
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -28,6 +33,12 @@ function asObject(value: unknown): Record<string, unknown> {
 
 function asText(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function asNonNegInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.round(value)
+    : undefined;
 }
 
 function toJson(value: unknown): JsonValue {
@@ -46,6 +57,14 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     for (const [id, item] of Object.entries(prevItems)) {
       items[id] = { ...(item as ChatMsg) };
     }
+    const children: Record<string, { parentThreadId: string; ordinal: number }> = Object.create(null);
+    const prevChildren = asObject(prev.children);
+    for (const [id, child] of Object.entries(prevChildren)) {
+      const c = asObject(child);
+      if (typeof c.parentThreadId === "string" && typeof c.ordinal === "number") {
+        children[id] = { parentThreadId: c.parentThreadId, ordinal: c.ordinal };
+      }
+    }
     return {
       epoch: ctx.epoch,
       bindingNonce: ctx.bindingNonce,
@@ -55,6 +74,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
       items,
       completedTurns: Array.isArray(prev.completedTurns) ? [...(prev.completedTurns as string[])] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...(prev.evidencedSends as string[])] : [],
+      children,
     };
   }
   return {
@@ -66,6 +86,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     items: Object.create(null),
     completedTurns: [],
     evidencedSends: [],
+    children: Object.create(null),
   };
 }
 
@@ -80,24 +101,76 @@ function stamp(state: ClaudeReduceState, row: ChatMsg, turnId?: string): ChatMsg
   return stamped;
 }
 
-function parseUsage(params: Record<string, unknown>): TokenUsage | undefined {
+function normalizeCommands(raw: unknown): RuntimeCommand[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: RuntimeCommand[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (out.length >= 128) break;
+    const obj = asObject(entry);
+    const name = asText(obj.name);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const description = typeof obj.description === "string" ? obj.description.trim().slice(0, 256) : "";
+    const argumentHint = asText(obj.argumentHint);
+    out.push({ name, description, ...(argumentHint ? { argumentHint } : {}) });
+  }
+  return out;
+}
+
+function parseUsage(params: Record<string, unknown>, threadId: string, turnId?: string): TokenUsage | undefined {
   const u = asObject(params.usage);
-  const inputTokens = typeof u.input_tokens === "number" ? u.input_tokens : undefined;
-  const outputTokens = typeof u.output_tokens === "number" ? u.output_tokens : undefined;
+  const inputTokens = asNonNegInt(u.input_tokens);
+  const outputTokens = asNonNegInt(u.output_tokens);
   if (inputTokens === undefined || outputTokens === undefined) return undefined;
-  const costUsd = typeof params.totalCostUsd === "number" && Number.isFinite(params.totalCostUsd) && params.totalCostUsd >= 0
-    ? params.totalCostUsd
-    : undefined;
+  const cacheRead = asNonNegInt(u.cache_read_tokens ?? u.cache_read_input_tokens);
+  const cacheWrite = asNonNegInt(u.cache_write_tokens ?? u.cache_creation_input_tokens);
+  const costMicros = asNonNegInt(u.cost_micros) ?? (
+    typeof params.totalCostUsd === "number" && Number.isFinite(params.totalCostUsd) && params.totalCostUsd >= 0
+      ? Math.round(params.totalCostUsd * 1e6)
+      : undefined
+  );
+  const responseId = asText(params.responseId) ?? (turnId ? `${threadId}:${turnId}` : undefined);
+  const usedTokens = asNonNegInt(params.used_tokens ?? u.used_tokens);
+  const windowTokens = asNonNegInt(params.window_tokens ?? u.window_tokens);
+  const threshold = asNonNegInt(params.compaction_threshold_tokens ?? u.compaction_threshold_tokens);
   return {
+    ...(responseId ? { response_id: responseId } : {}),
     input_tokens: inputTokens,
     output_tokens: outputTokens,
-    ...(costUsd !== undefined ? { cost_micros: Math.round(costUsd * 1e6) } : {}),
-    ...(typeof u.cache_read_input_tokens === "number" ? { cache_read_tokens: u.cache_read_input_tokens } : {}),
-    ...(typeof u.cache_creation_input_tokens === "number" ? { cache_write_tokens: u.cache_creation_input_tokens } : {}),
+    ...(costMicros !== undefined ? { cost_micros: costMicros } : {}),
+    ...(cacheRead !== undefined ? { cache_read_tokens: cacheRead } : {}),
+    ...(cacheWrite !== undefined ? { cache_write_tokens: cacheWrite } : {}),
+    ...(usedTokens !== undefined ? { used_tokens: usedTokens } : {}),
+    ...(windowTokens !== undefined ? { window_tokens: windowTokens } : {}),
+    ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
   };
 }
 
-function extractDeltaText(message: Record<string, unknown>): string {
+function parseRateLimits(raw: unknown): RuntimeRateLimit[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RuntimeRateLimit[] = [];
+  for (const item of raw) {
+    if (out.length >= 4) break;
+    const obj = asObject(item);
+    const window = asText(obj.window);
+    const usedPercent = typeof obj.usedPercent === "number" && Number.isFinite(obj.usedPercent)
+      ? Math.max(0, Math.min(100, obj.usedPercent))
+      : undefined;
+    if (!window || usedPercent === undefined) continue;
+    const resetsAt = asNonNegInt(obj.resetsAt);
+    const windowMinutes = asNonNegInt(obj.windowMinutes);
+    out.push({
+      window,
+      usedPercent,
+      ...(resetsAt !== undefined && resetsAt > 0 ? { resetsAt } : {}),
+      ...(windowMinutes !== undefined && windowMinutes > 0 ? { windowMinutes } : {}),
+    });
+  }
+  return out;
+}
+
+function extractLegacyDeltaText(message: Record<string, unknown>): string {
   if (typeof message.text === "string") return message.text;
   if (typeof message.delta === "string") return message.delta;
   const nested = asObject(message.message);
@@ -113,6 +186,22 @@ function extractDeltaText(message: Record<string, unknown>): string {
   return "";
 }
 
+function normalizeIncomingItem(raw: Record<string, unknown>, state: ClaudeReduceState): ChatMsg | null {
+  const id = asText(raw.id);
+  const type = asText(raw.type);
+  if (!id || !type) return null;
+  const content = typeof raw.content === "string" ? raw.content : "";
+  if (type === "user" && isImageDisplayMetadata(content)) return null;
+  const row: ChatMsg = {
+    ...(raw as unknown as ChatMsg),
+    id,
+    type,
+    content,
+    seq: state.items[id]?.seq ?? state.seq + 1,
+  };
+  return row;
+}
+
 export function runtimeReduce(
   ctx: RuntimeContext,
   raw: JsonValue,
@@ -123,6 +212,7 @@ export function runtimeReduce(
 
   for (const frame of frames) {
     const params = asObject(frame.params);
+
     if (frame.kind === "notification" && frame.method === "account/updated") {
       events.push(accountAuthEvent(params));
       continue;
@@ -135,12 +225,22 @@ export function runtimeReduce(
     const threadId = ctx.threadId;
     const turnId = asText(params.turnId);
 
+    if (frame.kind === "request") {
+      if (frame.method === "permission/request") {
+        events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
+      } else if (frame.method === "question/request") {
+        events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
+      }
+      continue;
+    }
+
     switch (frame.method) {
       case "session/updated": {
         const model = asText(params.model);
         const effort = asText(params.effort);
-        const mode = asText(params.permissionMode);
-        if (model || effort || mode) {
+        const mode = asText(params.mode);
+        const commands = normalizeCommands(params.commands);
+        if (model || effort || mode || commands) {
           events.push({
             kind: "controlsConfirmed",
             threadId,
@@ -148,6 +248,7 @@ export function runtimeReduce(
               ...(model ? { model } : {}),
               ...(effort ? { effort } : {}),
               ...(mode ? { mode } : {}),
+              ...(commands ? { commands } : {}),
             },
           });
         }
@@ -161,7 +262,20 @@ export function runtimeReduce(
           const claim = ctx.claimedSends.find((c) => c.sendId === sendId && c.threadId === threadId);
           if (claim) {
             state.evidencedSends.push(sendId);
-            events.push({ kind: "sendEvidence", threadId, sendId, turnId });
+            const userItemId = asText(params.userItemId) ?? `${threadId}:user:${sendId}`;
+            const userRow = stamp(state, {
+              id: userItemId,
+              seq: state.seq + 1,
+              type: "user",
+              content: claim.input.text,
+              ...(claim.input.attachments.length > 0
+                ? { attachments: [...claim.input.attachments] }
+                : {}),
+            }, turnId);
+            events.push(
+              { kind: "chatItem", threadId, item: userRow },
+              { kind: "sendEvidence", threadId, sendId, turnId, itemId: userItemId },
+            );
           }
         }
         events.push({ kind: "turnState", threadId, turnId, state: "working" });
@@ -195,10 +309,62 @@ export function runtimeReduce(
         });
         break;
       }
+      case "item/started":
+      case "item/completed": {
+        const rawItem = asObject(params.item);
+        const parsed = normalizeIncomingItem(rawItem, state);
+        if (!parsed) break;
+        const prev = state.items[parsed.id];
+        if (
+          prev
+          && prev.type === parsed.type
+          && prev.content === parsed.content
+          && prev.toolStatus === parsed.toolStatus
+          && prev.toolResult === parsed.toolResult
+          && prev.toolError === parsed.toolError
+          && JSON.stringify(prev.fileDiffs ?? null) === JSON.stringify(parsed.fileDiffs ?? null)
+        ) {
+          break;
+        }
+        const row = stamp(state, parsed, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
       case "item/delta": {
+        const structuredItemId = asText(params.itemId);
+        const deltaText = typeof params.delta === "string" ? params.delta : undefined;
+        if (structuredItemId && deltaText) {
+          const prev = state.items[structuredItemId];
+          const itemType = asText(params.itemType) ?? prev?.type ?? "assistant";
+          if (!prev) {
+            const row = stamp(state, {
+              id: structuredItemId,
+              seq: state.seq + 1,
+              type: itemType,
+              content: deltaText,
+              ...(itemType === "thinking" ? { collapsed: true } : {}),
+            }, turnId);
+            events.push({ kind: "chatItem", threadId, item: row });
+          } else {
+            const expectedOffset = prev.content.length;
+            const reportedOffset = typeof params.offset === "number" ? params.offset : expectedOffset;
+            if (reportedOffset === expectedOffset) {
+              prev.content += deltaText;
+              events.push({
+                kind: "chatItemAppend",
+                threadId,
+                itemId: structuredItemId,
+                content: deltaText,
+                offset: expectedOffset,
+              });
+            }
+          }
+          break;
+        }
+
         const msg = asObject(params.message);
-        const text = extractDeltaText(msg);
-        if (!text) break;
+        const text = extractLegacyDeltaText(msg);
+        if (!text || isImageDisplayMetadata(text)) break;
         const itemId = asText(msg.id) ?? `${turnId ?? "turn"}:assistant`;
         const prev = state.items[itemId];
         const row = stamp(state, {
@@ -208,86 +374,101 @@ export function runtimeReduce(
         events.push({ kind: "chatItem", threadId, item: row });
         break;
       }
+      case "subagent/updated": {
+        const agentId = asText(params.agentId);
+        const parentThreadId = asText(params.parentThreadId) ?? threadId;
+        const ordinal = asNonNegInt(params.ordinal);
+        if (!agentId || agentId === threadId || agentId === parentThreadId || !ordinal || ordinal > 64) {
+          break;
+        }
+        const existing = state.children[agentId];
+        if (existing && existing.parentThreadId !== parentThreadId) {
+          break;
+        }
+        if (!existing && Object.keys(state.children).length >= 64) {
+          break;
+        }
+        state.children[agentId] = { parentThreadId, ordinal };
+        const agentState = asText(params.state) ?? "running";
+        const description = asText(params.description);
+        const model = asText(params.model);
+        const summary = asText(params.summary);
+        const item = stamp(state, {
+          id: `agent:${agentId}`,
+          seq: state.seq + 1,
+          type: "tool_call",
+          content: "",
+          toolId: agentId,
+          toolKind: "agent",
+          toolName: "agent_activity",
+          toolStatus: agentState === "running" ? "running" : agentState === "failed" ? "error" : "completed",
+          ...(summary ? { toolResult: summary } : {}),
+          toolInput: {
+            agent_id: agentId,
+            agent_parent_thread_id: parentThreadId,
+            agent_ordinal: ordinal,
+            agent_state: agentState,
+            agent_binding_nonce: ctx.bindingNonce,
+            agent_runtime_epoch: ctx.epoch,
+            ...(description ? { agent_description: description } : {}),
+            ...(model ? { agent_model: model } : {}),
+          },
+          collapsed: true,
+        }, turnId);
+        events.push(
+          { kind: "chatItem", threadId, item },
+          {
+            kind: "turnState",
+            threadId: agentId,
+            parentThreadId,
+            state: agentState === "running" ? "working" : "idle",
+            ...(agentState === "failed" ? { detail: "failed" } : {}),
+          },
+        );
+        break;
+      }
+      case "compaction/completed": {
+        const itemId = asText(params.itemId);
+        if (itemId) {
+          events.push({ kind: "contextCompacted", threadId, itemId });
+        }
+        break;
+      }
+      case "context/updated": {
+        const used = asNonNegInt(params.used_tokens);
+        const windowTokens = asNonNegInt(params.window_tokens) ?? 0;
+        if (used === undefined) break;
+        const threshold = asNonNegInt(params.compaction_threshold_tokens);
+        const costMicros = asNonNegInt(params.cost_micros);
+        events.push({
+          kind: "context",
+          threadId,
+          used_tokens: used,
+          window_tokens: windowTokens,
+          ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
+          ...(costMicros !== undefined ? { cost_micros: costMicros } : {}),
+        });
+        break;
+      }
       case "usage/updated": {
-        const usage = parseUsage(params);
+        const usage = parseUsage(params, threadId, turnId);
         if (usage) {
           events.push({ kind: "usage", threadId, usage });
         }
         break;
       }
-      case "permission/request": {
-        const requestId = asText(params.requestId) ?? (frame.kind === "request" ? frame.requestId : undefined);
-        const toolName = asText(params.toolName) ?? "tool";
-        if (requestId === undefined) break;
-        events.push(
-          {
-            kind: "prompt",
-            threadId,
-            requestId,
-            prompt: {
-              question: `Allow ${toolName}?`,
-              options: [
-                ["Allow", "allow"],
-                ["Deny", "deny"],
-              ],
-            },
-            permission: {
-              action: "other",
-              options: [
-                { id: "allow", kind: "allow_once", label: "Allow" },
-                { id: "deny", kind: "reject_once", label: "Deny" },
-              ],
-            },
-          },
-          {
-            kind: "turnState",
-            threadId,
-            ...(turnId ? { turnId } : {}),
-            state: "needs_input",
-            detail: "awaitingApproval",
-          },
-        );
+      case "rateLimits/updated": {
+        const rateLimits = parseRateLimits(params.rateLimits);
+        if (rateLimits.length > 0) {
+          events.push({ kind: "rateLimits", threadId, rateLimits });
+        }
         break;
       }
-      case "question/request": {
-        const requestId = asText(params.requestId) ?? (frame.kind === "request" ? frame.requestId : undefined);
-        if (requestId === undefined) break;
-        const input = asObject(params.input);
-        const rawQuestions = Array.isArray(input.questions) ? input.questions : [];
-        const questions = rawQuestions.map((q, idx) => {
-          const item = asObject(q);
-          const opts = Array.isArray(item.options)
-            ? item.options.map((opt) => {
-                const o = asObject(opt);
-                const label = asText(o.label) ?? asText(opt) ?? "Option";
-                return { label, description: asText(o.description) ?? "" };
-              })
-            : [];
-          return {
-            id: asText(item.id) ?? `q-${idx + 1}`,
-            header: asText(item.header) ?? "Question",
-            question: asText(item.question) ?? "Provide input",
-            options: opts,
-            multiSelect: item.multiSelect === true,
-            allowFreeText: true,
-          };
-        });
-        events.push(
-          {
-            kind: "question",
-            threadId,
-            itemId: String(requestId),
-            questions,
-            response: "message",
-          },
-          {
-            kind: "turnState",
-            threadId,
-            ...(turnId ? { turnId } : {}),
-            state: "needs_input",
-            detail: "awaitingInput",
-          },
-        );
+      case "request/resolved": {
+        const requestId = params.requestId;
+        if (typeof requestId === "string" || typeof requestId === "number") {
+          events.push({ kind: "promptResolved", threadId, requestId });
+        }
         break;
       }
       case "error": {

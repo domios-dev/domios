@@ -13,10 +13,39 @@ import {
   normalizeBillingMethod,
   validateExecutablePath,
 } from "./environment.mjs";
-import { MAX_PENDING_REQUESTS, RPC_ERROR, makeRpcNotification } from "./protocol.mjs";
+import {
+  MAX_PENDING_REQUESTS,
+  RPC_ERROR,
+  collectSecrets,
+  makeRpcNotification,
+  makeRpcRequest,
+  redactText,
+} from "./protocol.mjs";
+import {
+  buildTurnUserPrompt,
+  mapHistoryMessages,
+  sanitizeUserAttachmentsForHistory,
+} from "./messages.mjs";
+import {
+  buildPermissionRequestParams,
+  buildQuestionRequestParams,
+  evaluateToolPermissionPolicy,
+  normalizeRuntimeModeToSdk,
+  normalizeSdkModeToRuntime,
+  parsePermissionReply,
+  parseQuestionReply,
+  validateRequestedModel,
+} from "./controls.mjs";
+import {
+  createTurnStreamState,
+  handleSystemMessage,
+  normalizeCommandsList,
+  processTurnMessage,
+} from "./stream.mjs";
 
 const require = createRequire(import.meta.url);
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
+const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
 const HISTORY_PAGE_LIMIT = 200;
 
 export function defaultSdkLoader(packageName = PINNED_SDK_PACKAGE) {
@@ -58,34 +87,6 @@ function withTimeout(promise, ms, label) {
   ]).finally(() => clearTimeout(timer));
 }
 
-function mapSessionMessageToChatMsg(raw, seq) {
-  if (!raw || typeof raw !== "object") return null;
-  const rawType = raw.type === "user" || raw.type === "assistant" ? raw.type : null;
-  if (!rawType) return null;
-  const msg = raw.message && typeof raw.message === "object" ? raw.message : raw;
-  let content = "";
-  if (typeof msg.content === "string") {
-    content = msg.content;
-  } else if (Array.isArray(msg.content)) {
-    content = msg.content
-      .map((block) => {
-        if (!block || typeof block !== "object") return "";
-        if (block.type === "text" && typeof block.text === "string") return block.text;
-        return "";
-      })
-      .filter(Boolean)
-      .join("\n");
-  }
-  if (!content) return null;
-  return {
-    id: typeof raw.uuid === "string" && raw.uuid ? raw.uuid : `hist-${seq}`,
-    seq,
-    type: rawType,
-    content,
-    ...(typeof raw.timestamp === "string" ? { timestamp: raw.timestamp } : {}),
-  };
-}
-
 export class ClaudeSdkSessionManager {
   constructor({
     env = process.env,
@@ -94,13 +95,16 @@ export class ClaudeSdkSessionManager {
     sdkLoader = null,
     allocateSessionId = () => crypto.randomUUID(),
     emit = () => {},
+    controlTimeoutMs = DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
   } = {}) {
     this.env = env;
+    this.secrets = collectSecrets(env);
     this.nodeVersion = nodeVersion;
     this.fsPort = fsPort;
     this.sdkLoader = sdkLoader || defaultSdkLoader(env.DOMIOS_SDK_PACKAGE || PINNED_SDK_PACKAGE);
     this.allocateSessionId = allocateSessionId;
     this.emit = emit;
+    this.controlTimeoutMs = controlTimeoutMs;
 
     this.initialized = false;
     this.sdk = null;
@@ -116,7 +120,7 @@ export class ClaudeSdkSessionManager {
   }
 
   #fail(code, message, data) {
-    const err = new Error(message);
+    const err = new Error(redactText(message, this.secrets));
     err.rpcCode = code;
     if (data !== undefined) err.rpcData = data;
     throw err;
@@ -128,6 +132,79 @@ export class ClaudeSdkSessionManager {
     }
     if (!this.initialized) {
       this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude SDK runtime is not initialized");
+    }
+  }
+
+  #emitSessionUpdated() {
+    if (!this.session || this.closed) return;
+    this.emit(makeRpcNotification("session/updated", {
+      sessionId: this.session.sessionId,
+      model: this.session.model,
+      effort: this.session.effort,
+      mode: normalizeSdkModeToRuntime(this.session.permissionMode),
+      permissionMode: this.session.permissionMode,
+      ...(this.cachedCommands.length > 0 ? { commands: this.cachedCommands } : {}),
+    }));
+  }
+
+  #createSessionRecord({
+    sessionId,
+    cwd,
+    model = null,
+    effort = null,
+    permissionMode = "default",
+    allowDangerouslySkipPermissions = false,
+    allowedTools = [],
+    disallowedTools = [],
+    systemPrompt = "",
+    persisted = false,
+    forkedFrom = null,
+    forkConsumed = false,
+  }) {
+    return {
+      sessionId,
+      cwd,
+      model,
+      effort,
+      permissionMode,
+      allowDangerouslySkipPermissions,
+      allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
+      disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
+      systemPrompt,
+      persisted,
+      forkedFrom,
+      forkConsumed,
+      knownChildren: new Map(),
+      childOrdinal: 0,
+      lastContextWindow: 0,
+      lastAutoCompactWindow: null,
+      scope: { ...this.launchScope },
+    };
+  }
+
+  handleClientResponse(id, result, error) {
+    const key = String(id ?? "");
+    const pending = this.pendingControls.get(key);
+    if (!pending) return false;
+    this.pendingControls.delete(key);
+    clearTimeout(pending.timer);
+    pending.settleFromClient(result, error);
+    return true;
+  }
+
+  #cancelPendingControls(reason = "Turn cancelled") {
+    const entries = [...this.pendingControls.entries()];
+    this.pendingControls.clear();
+    for (const [requestId, pending] of entries) {
+      clearTimeout(pending.timer);
+      pending.cancel(reason);
+      if (!this.closed && this.session) {
+        this.emit(makeRpcNotification("request/resolved", {
+          threadId: this.session.sessionId,
+          requestId,
+          reason,
+        }));
+      }
     }
   }
 
@@ -156,12 +233,10 @@ export class ClaudeSdkSessionManager {
         return this.interruptTurn(params);
       case "session/setModel":
         return this.setModel(params);
+      case "session/setSettings":
+        return this.setSettings(params);
       case "session/compact":
         return this.compactSession(params);
-      case "permission/respond":
-        return this.resolvePendingControl("permission", params);
-      case "question/respond":
-        return this.resolvePendingControl("question", params);
       case "session/close":
         return this.close();
       default:
@@ -179,8 +254,6 @@ export class ClaudeSdkSessionManager {
 
     const expectedSdkVersion = this.env.DOMIOS_SDK_PINNED_VERSION || PINNED_SDK_VERSION;
     const expectedPackage = this.env.DOMIOS_SDK_PACKAGE || PINNED_SDK_PACKAGE;
-    // Executable, installation, account, profile, billing choice and subscriber approval
-    // are strictly host-bound via trusted process environment, never untrusted RPC params.
     const execPath = this.env.DOMIOS_CLAUDE_EXECUTABLE || "";
     const execCheck = validateExecutablePath(execPath, this.fsPort);
     if (!execCheck.ok) {
@@ -249,6 +322,7 @@ export class ClaudeSdkSessionManager {
       midTurnInput: false,
       sessionCapabilities: {
         compact: true,
+        compactCommand: "/compact",
         fork: true,
         list: true,
         close: true,
@@ -257,10 +331,6 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  /**
-   * Probes real `Query.initializationResult()` and `Query.accountInfo()` without sending any
-   * user prompt (zero inference). Never treats ambient env vars as verified SDK authorization.
-   */
   async #probeQueryAccountAndCommands() {
     if (this.activeTurn?.query) {
       const activeQuery = this.activeTurn.query;
@@ -270,7 +340,8 @@ export class ClaudeSdkSessionManager {
       if (typeof activeQuery.supportedCommands === "function") {
         try {
           const cmds = await withTimeout(activeQuery.supportedCommands(), CONTROL_PROBE_TIMEOUT_MS, "Query.supportedCommands");
-          if (Array.isArray(cmds)) this.cachedCommands = cmds;
+          const normalized = normalizeCommandsList(cmds);
+          if (normalized.length > 0) this.cachedCommands = normalized;
         } catch {
           // Keep previously cached commands.
         }
@@ -296,9 +367,8 @@ export class ClaudeSdkSessionManager {
           CONTROL_PROBE_TIMEOUT_MS,
           "Query.initializationResult",
         );
-        if (Array.isArray(init?.commands)) {
-          this.cachedCommands = init.commands;
-        }
+        const normalized = normalizeCommandsList(init?.commands);
+        if (normalized.length > 0) this.cachedCommands = normalized;
       }
       if (typeof probeQuery?.supportedCommands === "function" && this.cachedCommands.length === 0) {
         try {
@@ -307,7 +377,8 @@ export class ClaudeSdkSessionManager {
             CONTROL_PROBE_TIMEOUT_MS,
             "Query.supportedCommands",
           );
-          if (Array.isArray(cmds)) this.cachedCommands = cmds;
+          const normalized = normalizeCommandsList(cmds);
+          if (normalized.length > 0) this.cachedCommands = normalized;
         } catch {
           // Non-fatal; commands remain empty.
         }
@@ -381,9 +452,8 @@ export class ClaudeSdkSessionManager {
     this.#requireInitialized();
     if (this.activeTurn?.query && typeof this.activeTurn.query.supportedCommands === "function") {
       const commands = await this.activeTurn.query.supportedCommands();
-      if (Array.isArray(commands)) {
-        this.cachedCommands = commands;
-      }
+      const normalized = normalizeCommandsList(commands);
+      if (normalized.length > 0) this.cachedCommands = normalized;
     }
     return { commands: this.cachedCommands };
   }
@@ -392,30 +462,37 @@ export class ClaudeSdkSessionManager {
     this.#requireInitialized();
     const cwd = typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : null;
     if (!cwd) this.#fail(RPC_ERROR.INVALID_PARAMS, "Session cwd is required");
+
+    let model = null;
+    if (params.model !== undefined && params.model !== null && params.model !== "") {
+      const checked = validateRequestedModel(params.model);
+      if (!checked.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, checked.reason);
+      model = checked.model;
+    }
+    const rawMode = params.mode ?? params.permissionMode ?? "approval-required";
+    const sdkMode = normalizeRuntimeModeToSdk(rawMode);
+    if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
+
     const sessionId = this.allocateSessionId();
-    this.session = {
+    this.session = this.#createSessionRecord({
       sessionId,
       cwd,
-      model: params.model || null,
-      effort: params.effort || null,
-      permissionMode: params.permissionMode || "default",
+      model,
+      effort: typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : null,
+      permissionMode: sdkMode,
+      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+      allowedTools: params.allowedTools,
+      disallowedTools: params.disallowedTools,
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",
       persisted: false,
-      forkedFrom: null,
-      forkConsumed: false,
-      scope: { ...this.launchScope },
-    };
-    this.emit(makeRpcNotification("session/updated", {
-      sessionId,
-      model: this.session.model,
-      effort: this.session.effort,
-      permissionMode: this.session.permissionMode,
-    }));
+    });
+    this.#emitSessionUpdated();
     return {
       threadId: sessionId,
       model: this.session.model,
       effort: this.session.effort,
-      mode: this.session.permissionMode,
+      mode: normalizeSdkModeToRuntime(this.session.permissionMode),
+      commands: this.cachedCommands,
       account: this.authState,
     };
   }
@@ -436,7 +513,6 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "Cross-profile session resume is forbidden");
     }
 
-    // Prove the persisted session transcript exists before binding a resumed session.
     if (typeof this.sdk.getSessionMessages !== "function") {
       this.#fail(
         RPC_ERROR.RUNTIME_UNAVAILABLE,
@@ -459,40 +535,46 @@ export class ClaudeSdkSessionManager {
       );
     }
 
-    this.session = {
+    let model = null;
+    if (params.model !== undefined && params.model !== null && params.model !== "") {
+      const checked = validateRequestedModel(params.model);
+      if (!checked.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, checked.reason);
+      model = checked.model;
+    }
+    const rawMode = params.mode ?? params.permissionMode ?? "approval-required";
+    const sdkMode = normalizeRuntimeModeToSdk(rawMode);
+    if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
+
+    this.session = this.#createSessionRecord({
       sessionId: threadId,
       cwd,
-      model: params.model || null,
-      effort: params.effort || null,
-      permissionMode: params.permissionMode || "default",
+      model,
+      effort: typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : null,
+      permissionMode: sdkMode,
+      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+      allowedTools: params.allowedTools,
+      disallowedTools: params.disallowedTools,
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",
       persisted: true,
-      forkedFrom: null,
-      forkConsumed: false,
-      scope: { ...this.launchScope },
-    };
-    this.emit(makeRpcNotification("session/updated", {
-      sessionId: threadId,
-      model: this.session.model,
-      effort: this.session.effort,
-      permissionMode: this.session.permissionMode,
-    }));
+    });
+    this.#emitSessionUpdated();
     return {
       threadId,
       model: this.session.model,
       effort: this.session.effort,
-      mode: this.session.permissionMode,
+      mode: normalizeSdkModeToRuntime(this.session.permissionMode),
+      commands: this.cachedCommands,
       account: this.authState,
     };
   }
 
   async forkSession(params = {}) {
     this.#requireInitialized();
-    const sourceThreadId = typeof params.sourceThreadId === "string" && params.sourceThreadId.trim()
-      ? params.sourceThreadId.trim()
-      : null;
-    if (!sourceThreadId) this.#fail(RPC_ERROR.INVALID_PARAMS, "Fork requires sourceThreadId");
+    const rawSource = params.sessionId ?? params.sourceThreadId;
+    const sourceThreadId = typeof rawSource === "string" && rawSource.trim() ? rawSource.trim() : null;
+    if (!sourceThreadId) this.#fail(RPC_ERROR.INVALID_PARAMS, "Fork requires sessionId/sourceThreadId");
     const cwd = (typeof params.cwd === "string" && params.cwd.trim()) || this.session?.cwd || this.launchScope.cwd;
+    const sdkMode = normalizeRuntimeModeToSdk(params.mode ?? params.permissionMode ?? this.session?.permissionMode ?? "default") || "default";
 
     if (typeof this.sdk.forkSession === "function") {
       const forked = await this.sdk.forkSession(sourceThreadId, { dir: cwd });
@@ -502,18 +584,18 @@ export class ClaudeSdkSessionManager {
       if (!nextId || nextId === sourceThreadId) {
         this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK forkSession did not return a distinct session id");
       }
-      this.session = {
+      this.session = this.#createSessionRecord({
         sessionId: nextId,
         cwd,
         model: params.model || this.session?.model || null,
         effort: params.effort || this.session?.effort || null,
-        permissionMode: params.permissionMode || this.session?.permissionMode || "default",
+        permissionMode: sdkMode,
+        allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
         systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
         persisted: true,
         forkedFrom: null,
         forkConsumed: true,
-        scope: { ...this.launchScope },
-      };
+      });
       return {
         sourceThreadId,
         threadId: nextId,
@@ -522,18 +604,18 @@ export class ClaudeSdkSessionManager {
     }
 
     const nextId = this.allocateSessionId();
-    this.session = {
+    this.session = this.#createSessionRecord({
       sessionId: nextId,
       cwd,
       model: params.model || this.session?.model || null,
       effort: params.effort || this.session?.effort || null,
-      permissionMode: params.permissionMode || this.session?.permissionMode || "default",
+      permissionMode: sdkMode,
+      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
       persisted: false,
       forkedFrom: sourceThreadId,
       forkConsumed: false,
-      scope: { ...this.launchScope },
-    };
+    });
     return {
       sourceThreadId,
       threadId: nextId,
@@ -544,28 +626,35 @@ export class ClaudeSdkSessionManager {
   async readHistory(params = {}) {
     this.#requireInitialized();
     const threadId = typeof params.threadId === "string" && params.threadId.trim() ? params.threadId.trim() : null;
-    if (!this.session || !threadId || threadId !== this.session.sessionId) {
+    if (!this.session || !threadId) {
       this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "History read requires the exact bound Claude session");
     }
-    if (!this.session.persisted) {
-      return {
-        threadId,
-        items: [],
-        nextCursor: null,
-      };
+    const isRoot = threadId === this.session.sessionId;
+    const isKnownChild = !isRoot && this.session.knownChildren.has(threadId);
+    if (!isRoot && !isKnownChild) {
+      this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "History read requires the exact bound Claude session or a proven child");
     }
-    if (typeof this.sdk.getSessionMessages !== "function") {
-      this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "SDK getSessionMessages() is unavailable");
+    if (isRoot && !this.session.persisted) {
+      return { threadId, items: [], nextCursor: null };
     }
-    const rawMessages = await this.sdk.getSessionMessages(threadId, { dir: this.session.cwd });
+
+    let rawMessages;
+    if (isKnownChild) {
+      if (typeof this.sdk.getSubagentMessages !== "function") {
+        return { threadId, items: [], nextCursor: null };
+      }
+      rawMessages = await this.sdk.getSubagentMessages(this.session.sessionId, threadId, { dir: this.session.cwd });
+    } else {
+      if (typeof this.sdk.getSessionMessages !== "function") {
+        this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "SDK getSessionMessages() is unavailable");
+      }
+      rawMessages = await this.sdk.getSessionMessages(threadId, { dir: this.session.cwd });
+    }
     if (!Array.isArray(rawMessages)) {
-      this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK getSessionMessages() returned an invalid transcript");
+      this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK history reader returned an invalid transcript");
     }
-    const mapped = [];
-    for (let i = 0; i < rawMessages.length; i++) {
-      const row = mapSessionMessageToChatMsg(rawMessages[i], i + 1);
-      if (row) mapped.push(row);
-    }
+
+    const mapped = mapHistoryMessages(rawMessages, { isSubagent: isKnownChild, secrets: this.secrets });
     const ordered = params.order === "desc" ? [...mapped].reverse() : mapped;
     const offset = params.cursor ? Number.parseInt(String(params.cursor), 10) : 0;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > ordered.length) {
@@ -577,6 +666,131 @@ export class ClaudeSdkSessionManager {
       threadId,
       items: page,
       nextCursor: nextOffset < ordered.length ? String(nextOffset) : null,
+    };
+  }
+
+  #buildCanUseTool(turnId, controller) {
+    return async (toolName, input, options) => {
+      const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
+      if (toolName !== "AskUserQuestion") {
+        const immediate = evaluateToolPermissionPolicy({
+          toolName,
+          input,
+          session: this.session,
+          toolUseID,
+        });
+        if (immediate) return immediate;
+      }
+
+      if (this.pendingControls.size >= MAX_PENDING_REQUESTS) {
+        return {
+          behavior: "deny",
+          message: "Too many pending interactive tool requests",
+          ...(toolUseID ? { toolUseID } : {}),
+        };
+      }
+
+      const isQuestion = toolName === "AskUserQuestion";
+      const requestId = `${isQuestion ? "q" : "perm"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const threadId = this.session?.sessionId || "";
+
+      const requestParams = isQuestion
+        ? buildQuestionRequestParams({ threadId, turnId, requestId, input, toolUseID })
+        : buildPermissionRequestParams({
+            threadId,
+            turnId,
+            requestId,
+            toolName,
+            input,
+            options,
+            secrets: this.secrets,
+          });
+
+      if (isQuestion && requestParams.questions.length === 0) {
+        return {
+          behavior: "deny",
+          message: "AskUserQuestion contained no valid questions.",
+          ...(toolUseID ? { toolUseID } : {}),
+        };
+      }
+
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (decision) => {
+          if (settled) return;
+          settled = true;
+          controller.signal.removeEventListener("abort", onAbort);
+          options?.signal?.removeEventListener("abort", onAbort);
+          clearTimeout(timer);
+          this.pendingControls.delete(requestId);
+          resolve(decision);
+        };
+
+        const emitResolved = (reason) => {
+          if (!this.closed && this.session) {
+            this.emit(makeRpcNotification("request/resolved", {
+              threadId: this.session.sessionId,
+              requestId,
+              reason,
+            }));
+          }
+        };
+
+        const onAbort = () => {
+          emitResolved("aborted");
+          finish({
+            behavior: "deny",
+            message: isQuestion ? "User cancelled tool execution." : "Turn aborted before decision",
+            ...(toolUseID ? { toolUseID } : {}),
+          });
+        };
+
+        const timer = setTimeout(() => {
+          emitResolved("expired");
+          finish({
+            behavior: "deny",
+            message: isQuestion ? "Question timed out before answer." : "Permission request expired.",
+            ...(toolUseID ? { toolUseID } : {}),
+          });
+        }, this.controlTimeoutMs);
+
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+        options?.signal?.addEventListener("abort", onAbort, { once: true });
+
+        this.pendingControls.set(requestId, {
+          kind: isQuestion ? "question" : "permission",
+          timer,
+          settleFromClient: (result, error) => {
+            const decision = isQuestion
+              ? parseQuestionReply(result, error, {
+                  input,
+                  questions: requestParams.questions,
+                  toolUseID,
+                })
+              : parsePermissionReply(result, error, {
+                  input,
+                  toolUseID,
+                  suggestions: options?.suggestions,
+                  toolName,
+                  session: this.session,
+                });
+            finish(decision);
+          },
+          cancel: (reason) => {
+            finish({
+              behavior: "deny",
+              message: reason,
+              ...(toolUseID ? { toolUseID } : {}),
+            });
+          },
+        });
+
+        this.emit(makeRpcRequest(
+          requestId,
+          isQuestion ? "question/request" : "permission/request",
+          requestParams,
+        ));
+      });
     };
   }
 
@@ -601,46 +815,35 @@ export class ClaudeSdkSessionManager {
         },
       );
     }
-    const prompt = typeof params.prompt === "string" ? params.prompt : "";
-    const turnId = `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+    const promptText = typeof params.prompt === "string" ? params.prompt : "";
+    const attachments = Array.isArray(params.attachments) ? params.attachments : [];
+    const sdkPrompt = buildTurnUserPrompt(promptText, attachments, this.session.sessionId, this.fsPort);
+
+    if (params.model !== undefined && params.model !== null && params.model !== "") {
+      const checked = validateRequestedModel(params.model);
+      if (!checked.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, checked.reason);
+      this.session.model = checked.model;
+    }
+    if (typeof params.effort === "string" && params.effort.trim()) {
+      this.session.effort = params.effort.trim();
+    }
+    if (params.mode !== undefined || params.permissionMode !== undefined) {
+      const sdkMode = normalizeRuntimeModeToSdk(params.mode ?? params.permissionMode);
+      if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, "Unsupported permission mode");
+      this.session.permissionMode = sdkMode;
+      this.session.allowDangerouslySkipPermissions = sdkMode === "bypassPermissions";
+    }
+
+    const turnId = typeof params.turnId === "string" && params.turnId.trim()
+      ? params.turnId.trim()
+      : `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const sendId = typeof params.sendId === "string" ? params.sendId : "";
+    const userItemId = sendId ? `${this.session.sessionId}:user:${sendId}` : `${turnId}:user`;
     const controller = new AbortController();
     const scopedEnv = buildScopedSdkEnv(this.env, this.launchScope);
+    const canUseTool = this.#buildCanUseTool(turnId, controller);
 
-    const canUseTool = async (toolName, input, options) => {
-      if (this.pendingControls.size >= MAX_PENDING_REQUESTS) {
-        return { behavior: "deny", message: "Too many pending interactive tool requests" };
-      }
-      const requestId = `ctrl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      const isQuestion = toolName === "AskUserQuestion";
-      this.emit(makeRpcNotification(isQuestion ? "question/request" : "permission/request", {
-        threadId: this.session.sessionId,
-        turnId,
-        requestId,
-        toolName,
-        input,
-      }));
-      return new Promise((resolve) => {
-        const onAbort = () => {
-          this.pendingControls.delete(requestId);
-          resolve({ behavior: "deny", message: "Turn aborted before decision" });
-        };
-        controller.signal.addEventListener("abort", onAbort, { once: true });
-        if (options?.signal) {
-          options.signal.addEventListener("abort", onAbort, { once: true });
-        }
-        this.pendingControls.set(requestId, {
-          kind: isQuestion ? "question" : "permission",
-          resolve: (decision) => {
-            controller.signal.removeEventListener("abort", onAbort);
-            this.pendingControls.delete(requestId);
-            resolve(decision);
-          },
-        });
-      });
-    };
-
-    // Fresh session passes `sessionId` (never `resume`); resumed session passes `resume`;
-    // deferred fork passes `{ resume: source, forkSession: true }` exactly once.
     const sessionBindingOptions = {};
     if (this.session.forkedFrom && !this.session.forkConsumed) {
       sessionBindingOptions.resume = this.session.forkedFrom;
@@ -653,98 +856,109 @@ export class ClaudeSdkSessionManager {
       sessionBindingOptions.sessionId = this.session.sessionId;
     }
 
+    const queryOptions = {
+      cwd: this.session.cwd,
+      model: this.session.model || undefined,
+      effort: this.session.effort || undefined,
+      permissionMode: this.session.permissionMode || "default",
+      ...(this.session.allowDangerouslySkipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
+      systemPrompt: this.session.systemPrompt || undefined,
+      ...sessionBindingOptions,
+      persistSession: true,
+      includePartialMessages: true,
+      thinking: { type: "adaptive", display: "summarized" },
+      settings: { showThinkingSummaries: true },
+      pathToClaudeCodeExecutable: this.executablePath,
+      env: scopedEnv,
+      abortController: controller,
+      canUseTool,
+    };
+
     const queryHandle = this.sdk.query({
-      prompt,
-      options: {
-        cwd: this.session.cwd,
-        model: params.model || this.session.model || undefined,
-        effort: params.effort || this.session.effort || undefined,
-        permissionMode: params.permissionMode || this.session.permissionMode || "default",
-        systemPrompt: this.session.systemPrompt || undefined,
-        ...sessionBindingOptions,
-        persistSession: true,
-        pathToClaudeCodeExecutable: this.executablePath,
-        env: scopedEnv,
-        abortController: controller,
-        canUseTool,
-      },
+      prompt: sdkPrompt,
+      options: queryOptions,
     });
 
     this.activeTurn = { turnId, controller, query: queryHandle };
     this.emit(makeRpcNotification("turn/started", {
       threadId: this.session.sessionId,
       turnId,
-      sendId: params.sendId || null,
+      sendId: sendId || null,
+      userItemId,
+      userText: promptText,
+      attachments: sanitizeUserAttachmentsForHistory(attachments),
     }));
 
-    void this.#drainTurn(turnId, queryHandle);
+    const outcome = await this.#drainTurn(turnId, queryHandle);
     return {
       threadId: this.session.sessionId,
       turnId,
-      sendId: params.sendId || "",
+      sendId,
+      status: outcome.status,
+    };
+  }
+
+  #correlateSessionId(msg) {
+    if (typeof msg?.session_id === "string" && msg.session_id.trim()) {
+      const providerId = msg.session_id.trim();
+      const changed = this.session && this.session.sessionId !== providerId;
+      if (this.session) {
+        this.session.sessionId = providerId;
+        this.session.persisted = true;
+      }
+      if (changed) this.#emitSessionUpdated();
+    }
+  }
+
+  #streamContext() {
+    return {
+      emit: this.emit,
+      session: this.session,
+      secrets: this.secrets,
+      setCommands: (cmds) => { this.cachedCommands = cmds; },
+      onSessionUpdated: () => this.#emitSessionUpdated(),
     };
   }
 
   async #drainTurn(turnId, queryHandle) {
     let observedMessage = false;
+    const streamState = createTurnStreamState();
+    const ctx = this.#streamContext();
+
     try {
       for await (const msg of queryHandle) {
         if (this.closed) break;
         observedMessage = true;
-        if (typeof msg?.session_id === "string" && msg.session_id.trim()) {
-          const providerId = msg.session_id.trim();
-          const changed = this.session && this.session.sessionId !== providerId;
-          if (this.session) {
-            this.session.sessionId = providerId;
-            this.session.persisted = true;
-          }
-          if (changed) {
-            this.emit(makeRpcNotification("session/updated", {
-              sessionId: providerId,
-              model: this.session.model,
-              effort: this.session.effort,
-              permissionMode: this.session.permissionMode,
-            }));
-          }
-        }
-        const threadId = this.session?.sessionId || "";
-        if (msg?.type === "result") {
-          if (this.session) this.session.persisted = true;
-          this.emit(makeRpcNotification("usage/updated", {
-            threadId,
-            turnId,
-            modelUsage: msg.modelUsage || null,
-            usage: msg.usage || null,
-            totalCostUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : null,
-          }));
-        } else {
-          this.emit(makeRpcNotification("item/delta", {
-            threadId,
-            turnId,
-            message: msg,
-          }));
-        }
+        this.#correlateSessionId(msg);
+        processTurnMessage(ctx, this.session?.sessionId || "", turnId, msg, streamState);
       }
+
       if (observedMessage && this.session) {
         this.session.persisted = true;
       }
+      const status = this.activeTurn?.controller.signal.aborted ? "interrupted" : "completed";
       if (!this.closed) {
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",
           turnId,
-          status: this.activeTurn?.controller.signal.aborted ? "interrupted" : "completed",
+          status,
         }));
       }
+      return { status };
     } catch (error) {
+      const status = this.activeTurn?.controller.signal.aborted ? "interrupted" : "failed";
+      const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
       if (!this.closed) {
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",
           turnId,
-          status: this.activeTurn?.controller.signal.aborted ? "interrupted" : "failed",
-          error: error instanceof Error ? error.message : String(error),
+          status,
+          error: message,
         }));
       }
+      return { status, error: message };
     } finally {
+      this.#cancelPendingControls("Turn ended before decision");
       if (this.activeTurn?.turnId === turnId) {
         this.activeTurn = null;
       }
@@ -753,6 +967,7 @@ export class ClaudeSdkSessionManager {
 
   async interruptTurn() {
     this.#requireInitialized();
+    this.#cancelPendingControls("Turn interrupted by owner");
     if (!this.activeTurn) {
       return { interrupted: false };
     }
@@ -770,40 +985,133 @@ export class ClaudeSdkSessionManager {
 
   async setModel(params = {}) {
     this.#requireInitialized();
-    const model = typeof params.model === "string" && params.model.trim() ? params.model.trim() : null;
-    if (!model) this.#fail(RPC_ERROR.INVALID_PARAMS, "Model id is required");
+    const checked = validateRequestedModel(params.model);
+    if (!checked.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, checked.reason);
     if (this.activeTurn?.query && typeof this.activeTurn.query.setModel === "function") {
-      await this.activeTurn.query.setModel(model);
+      await this.activeTurn.query.setModel(checked.model);
     }
     if (this.session) {
-      this.session.model = model;
+      this.session.model = checked.model;
+      this.#emitSessionUpdated();
     }
-    return { model };
+    return { model: checked.model };
+  }
+
+  async setSettings(params = {}) {
+    this.#requireInitialized();
+    if (!this.session) {
+      this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
+    }
+    let nextModel = this.session.model;
+    let nextEffort = this.session.effort;
+    let nextSdkMode = this.session.permissionMode;
+
+    if (params.model !== undefined && params.model !== null && params.model !== "") {
+      const checked = validateRequestedModel(params.model);
+      if (!checked.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, checked.reason);
+      nextModel = checked.model;
+    }
+    if (params.effort !== undefined) {
+      if (params.effort === null || params.effort === "") {
+        nextEffort = null;
+      } else if (typeof params.effort === "string") {
+        nextEffort = params.effort.trim();
+      } else {
+        this.#fail(RPC_ERROR.INVALID_PARAMS, "Effort must be a string");
+      }
+    }
+    if (params.mode !== undefined && params.mode !== null && params.mode !== "") {
+      const mapped = normalizeRuntimeModeToSdk(params.mode);
+      if (!mapped) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${params.mode}'`);
+      nextSdkMode = mapped;
+    }
+
+    if (nextModel && nextModel !== this.session.model && this.activeTurn?.query?.setModel) {
+      await this.activeTurn.query.setModel(nextModel);
+    }
+    if (nextSdkMode !== this.session.permissionMode && this.activeTurn?.query?.setPermissionMode) {
+      await this.activeTurn.query.setPermissionMode(nextSdkMode);
+    }
+
+    this.session.model = nextModel;
+    this.session.effort = nextEffort;
+    this.session.permissionMode = nextSdkMode;
+    this.session.allowDangerouslySkipPermissions = nextSdkMode === "bypassPermissions";
+    this.#emitSessionUpdated();
+
+    return {
+      model: this.session.model,
+      effort: this.session.effort,
+      mode: normalizeSdkModeToRuntime(this.session.permissionMode),
+      commands: this.cachedCommands,
+    };
   }
 
   async compactSession() {
     this.#requireInitialized();
-    return { ok: true };
-  }
-
-  async resolvePendingControl(expectedKind, params = {}) {
-    this.#requireInitialized();
-    const requestId = typeof params.requestId === "string" ? params.requestId : "";
-    const entry = this.pendingControls.get(requestId);
-    if (!entry || entry.kind !== expectedKind) {
-      this.#fail(RPC_ERROR.INVALID_PARAMS, `No pending ${expectedKind} request '${requestId}'`);
+    if (!this.session) {
+      this.#fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
     }
-    entry.resolve(params.decision ?? { behavior: "deny", message: "No decision supplied" });
-    return { ok: true, requestId };
+    if (this.activeTurn) {
+      this.#fail(RPC_ERROR.BACKPRESSURE, "Compaction requires an idle session");
+    }
+    if (!this.session.persisted) {
+      this.#fail(RPC_ERROR.INVALID_PARAMS, "Cannot compact a session before its first turn");
+    }
+    const auth = this.authState || (await this.readAccount());
+    if (!auth.allowedForInference) {
+      this.#fail(RPC_ERROR.ENTITLEMENT_BLOCKED, auth.recoveryAction || "Compaction requires verified account authority");
+    }
+
+    const controller = new AbortController();
+    const scopedEnv = buildScopedSdkEnv(this.env, this.launchScope);
+    const compactTurnId = `compact-${Date.now().toString(36)}`;
+    const compactQuery = this.sdk.query({
+      prompt: "/compact",
+      options: {
+        cwd: this.session.cwd,
+        model: this.session.model || undefined,
+        resume: this.session.sessionId,
+        persistSession: true,
+        pathToClaudeCodeExecutable: this.executablePath,
+        env: scopedEnv,
+        abortController: controller,
+      },
+    });
+
+    let sawBoundary = false;
+    try {
+      for await (const msg of compactQuery) {
+        if (this.closed) break;
+        this.#correlateSessionId(msg);
+        const threadId = this.session.sessionId;
+        if (msg?.type === "system" && msg.subtype === "compact_boundary") {
+          sawBoundary = true;
+          handleSystemMessage(this.#streamContext(), threadId, compactTurnId, msg);
+        }
+      }
+      if (!sawBoundary && !this.closed) {
+        this.emit(makeRpcNotification("compaction/completed", {
+          threadId: this.session.sessionId,
+          itemId: `${compactTurnId}:compact`,
+        }));
+      }
+      return { ok: true, compacted: true };
+    } finally {
+      if (typeof compactQuery?.close === "function") {
+        try {
+          await compactQuery.close();
+        } catch {
+          // Ignore teardown close error.
+        }
+      }
+    }
   }
 
   async close() {
     if (this.closed) return { closed: true };
     this.closed = true;
-    for (const [, pending] of this.pendingControls) {
-      pending.resolve({ behavior: "deny", message: "Session closed" });
-    }
-    this.pendingControls.clear();
+    this.#cancelPendingControls("Session closed");
     if (this.activeTurn) {
       this.activeTurn.controller.abort();
       if (typeof this.activeTurn.query?.interrupt === "function") {

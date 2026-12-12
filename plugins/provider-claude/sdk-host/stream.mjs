@@ -1,0 +1,486 @@
+import { makeRpcNotification, redactText } from "./protocol.mjs";
+import {
+  compactionThresholdFromWindow,
+  computeToolDiffs,
+  extractContextTokens,
+  extractModelUsageTotals,
+  extractToolResultText,
+  isImageDisplayMetadata,
+  mapRateLimitEvent,
+  summarizeToolCall,
+} from "./messages.mjs";
+
+export function normalizeCommandsList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    if (out.length >= 128) break;
+    if (typeof entry === "string" && entry.trim()) {
+      const name = entry.trim().replace(/^\/+/, "");
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      out.push({ name });
+      continue;
+    }
+    if (!entry || typeof entry !== "object") continue;
+    const rawName = typeof entry.name === "string" ? entry.name.trim().replace(/^\/+/, "") : "";
+    if (!rawName || seen.has(rawName)) continue;
+    seen.add(rawName);
+    const cmd = { name: rawName };
+    if (typeof entry.description === "string" && entry.description.trim()) {
+      cmd.description = entry.description.trim().slice(0, 256);
+    }
+    if (typeof entry.argumentHint === "string" && entry.argumentHint.trim()) {
+      cmd.argumentHint = entry.argumentHint.trim().slice(0, 128);
+    }
+    out.push(cmd);
+  }
+  return out;
+}
+
+export function createTurnStreamState() {
+  return {
+    msgOrdinal: 0,
+    currentMessageId: null,
+    blocksByIndex: new Map(),
+    streamedItemIds: new Set(),
+    toolsById: new Map(),
+    latestContextTokens: null,
+    emittedResultUsage: false,
+  };
+}
+
+function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
+  if (!event || typeof event !== "object") return;
+  const { emit, session, onSessionUpdated } = ctx;
+  if (event.type === "message_start") {
+    const msg = event.message && typeof event.message === "object" ? event.message : {};
+    streamState.currentMessageId = typeof msg.id === "string" && msg.id
+      ? msg.id
+      : `${turnId}:msg:${++streamState.msgOrdinal}`;
+    streamState.blocksByIndex.clear();
+    if (typeof msg.model === "string" && msg.model && session && msg.model !== session.model) {
+      session.model = msg.model;
+      onSessionUpdated();
+    }
+    if (msg.usage) {
+      const used = extractContextTokens(msg.usage);
+      if (used !== null) {
+        streamState.latestContextTokens = used;
+        emit(makeRpcNotification("context/updated", {
+          threadId,
+          used_tokens: used,
+          window_tokens: session?.lastContextWindow || 0,
+          ...(session?.lastAutoCompactWindow
+            ? { compaction_threshold_tokens: compactionThresholdFromWindow(session.lastAutoCompactWindow, session.lastContextWindow) }
+            : {}),
+        }));
+      }
+    }
+    return;
+  }
+
+  if (event.type === "content_block_start") {
+    const index = Number(event.index);
+    const block = event.content_block && typeof event.content_block === "object" ? event.content_block : {};
+    const msgId = streamState.currentMessageId || `${turnId}:msg:0`;
+    if (block.type === "text") {
+      const itemId = `${msgId}:text:${index}`;
+      const rec = { itemId, kind: "assistant", text: typeof block.text === "string" ? block.text : "" };
+      streamState.blocksByIndex.set(index, rec);
+      streamState.streamedItemIds.add(itemId);
+      emit(makeRpcNotification("item/started", {
+        threadId,
+        turnId,
+        item: { id: itemId, type: "assistant", content: rec.text },
+      }));
+    } else if (block.type === "thinking") {
+      const itemId = `${msgId}:thinking:${index}`;
+      const rec = { itemId, kind: "thinking", text: typeof block.thinking === "string" ? block.thinking : "" };
+      streamState.blocksByIndex.set(index, rec);
+      streamState.streamedItemIds.add(itemId);
+      emit(makeRpcNotification("item/started", {
+        threadId,
+        turnId,
+        item: { id: itemId, type: "thinking", content: rec.text, collapsed: true },
+      }));
+    } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+      const { toolKind, toolArgs } = summarizeToolCall(block.name, block.input);
+      const rec = {
+        itemId: block.id,
+        kind: "tool_call",
+        toolName: block.name,
+        toolKind,
+        inputJson: "",
+        input: block.input && typeof block.input === "object" ? block.input : {},
+      };
+      streamState.blocksByIndex.set(index, rec);
+      streamState.streamedItemIds.add(block.id);
+      streamState.toolsById.set(block.id, rec);
+      emit(makeRpcNotification("item/started", {
+        threadId,
+        turnId,
+        item: {
+          id: block.id,
+          type: "tool_call",
+          content: "",
+          toolId: block.id,
+          toolName: block.name,
+          toolKind,
+          toolStatus: "running",
+          ...(toolArgs ? { toolArgs } : {}),
+          toolInput: rec.input,
+          collapsed: true,
+        },
+      }));
+    }
+    return;
+  }
+
+  if (event.type === "content_block_delta") {
+    const index = Number(event.index);
+    const rec = streamState.blocksByIndex.get(index);
+    const delta = event.delta && typeof event.delta === "object" ? event.delta : {};
+    if (!rec) return;
+    if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text) {
+      const offset = rec.text.length;
+      rec.text += delta.text;
+      emit(makeRpcNotification("item/delta", {
+        threadId,
+        turnId,
+        itemId: rec.itemId,
+        itemType: rec.kind,
+        delta: delta.text,
+        offset,
+      }));
+    } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking) {
+      const offset = rec.text.length;
+      rec.text += delta.thinking;
+      emit(makeRpcNotification("item/delta", {
+        threadId,
+        turnId,
+        itemId: rec.itemId,
+        itemType: "thinking",
+        delta: delta.thinking,
+        offset,
+      }));
+    } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
+      rec.inputJson += delta.partial_json;
+    }
+    return;
+  }
+
+  if (event.type === "content_block_stop") {
+    const index = Number(event.index);
+    const rec = streamState.blocksByIndex.get(index);
+    if (!rec || rec.kind !== "tool_call" || !rec.inputJson) return;
+    try {
+      const parsed = JSON.parse(rec.inputJson);
+      if (parsed && typeof parsed === "object") {
+        rec.input = parsed;
+        const { toolKind, toolArgs } = summarizeToolCall(rec.toolName, parsed);
+        const diffs = computeToolDiffs(rec.toolName, parsed, null);
+        emit(makeRpcNotification("item/completed", {
+          threadId,
+          turnId,
+          item: {
+            id: rec.itemId,
+            type: "tool_call",
+            content: "",
+            toolId: rec.itemId,
+            toolName: rec.toolName,
+            toolKind,
+            toolStatus: "running",
+            ...(toolArgs ? { toolArgs } : {}),
+            toolInput: parsed,
+            ...(diffs?.length ? { fileDiffs: diffs } : {}),
+            collapsed: true,
+          },
+        }));
+      }
+    } catch {
+      // Final assistant block will supply the complete parsed input.
+    }
+  }
+}
+
+function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
+  const { emit, session, onSessionUpdated } = ctx;
+  const isSubagentMessage = Boolean(msg.parent_tool_use_id);
+  const inner = msg.message && typeof msg.message === "object" ? msg.message : {};
+  const msgId = typeof inner.id === "string" && inner.id
+    ? inner.id
+    : streamState.currentMessageId || `${turnId}:msg:${++streamState.msgOrdinal}`;
+
+  if (!isSubagentMessage && typeof inner.model === "string" && inner.model && inner.model !== "<synthetic>") {
+    if (session && session.model !== inner.model) {
+      session.model = inner.model;
+      onSessionUpdated();
+    }
+  }
+
+  if (!isSubagentMessage && inner.usage) {
+    const used = extractContextTokens(inner.usage);
+    if (used !== null) {
+      streamState.latestContextTokens = used;
+      emit(makeRpcNotification("context/updated", {
+        threadId,
+        used_tokens: used,
+        window_tokens: session?.lastContextWindow || 0,
+        ...(session?.lastAutoCompactWindow
+          ? { compaction_threshold_tokens: compactionThresholdFromWindow(session.lastAutoCompactWindow, session.lastContextWindow) }
+          : {}),
+      }));
+    }
+  }
+
+  if (isSubagentMessage) return;
+
+  const blocks = Array.isArray(inner.content) ? inner.content : [];
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
+    if (!block || typeof block !== "object") continue;
+    if (block.type === "thinking") {
+      const thought = typeof block.thinking === "string" ? block.thinking : "";
+      if (!thought) continue;
+      emit(makeRpcNotification("item/completed", {
+        threadId,
+        turnId,
+        item: { id: `${msgId}:thinking:${i}`, type: "thinking", content: thought, collapsed: true },
+      }));
+    } else if (block.type === "text" && typeof block.text === "string" && block.text) {
+      emit(makeRpcNotification("item/completed", {
+        threadId,
+        turnId,
+        item: { id: `${msgId}:text:${i}`, type: "assistant", content: block.text },
+      }));
+    } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+      const inputObj = block.input && typeof block.input === "object" ? block.input : {};
+      const { toolKind, toolArgs } = summarizeToolCall(block.name, inputObj);
+      const diffs = computeToolDiffs(block.name, inputObj, null);
+      streamState.toolsById.set(block.id, {
+        itemId: block.id,
+        toolName: block.name,
+        toolKind,
+        input: inputObj,
+      });
+      emit(makeRpcNotification("item/completed", {
+        threadId,
+        turnId,
+        item: {
+          id: block.id,
+          type: "tool_call",
+          content: "",
+          toolId: block.id,
+          toolName: block.name,
+          toolKind,
+          toolStatus: "running",
+          ...(toolArgs ? { toolArgs } : {}),
+          toolInput: inputObj,
+          ...(diffs?.length ? { fileDiffs: diffs } : {}),
+          collapsed: true,
+        },
+      }));
+    }
+  }
+}
+
+function handleUserToolResults(ctx, threadId, turnId, msg, streamState) {
+  const { emit, secrets } = ctx;
+  const inner = msg.message && typeof msg.message === "object" ? msg.message : {};
+  if (!Array.isArray(inner.content)) return;
+  for (const block of inner.content) {
+    if (!block || typeof block !== "object" || block.type !== "tool_result") continue;
+    const toolUseId = typeof block.tool_use_id === "string" ? block.tool_use_id : null;
+    if (!toolUseId) continue;
+    const known = streamState.toolsById.get(toolUseId);
+    if (!known) continue;
+    const resultText = extractToolResultText(block.content, secrets);
+    const isError = block.is_error === true;
+    const diffs = computeToolDiffs(known.toolName, known.input, msg.tool_use_result ?? msg.toolUseResult);
+    const { toolArgs } = summarizeToolCall(known.toolName, known.input);
+    emit(makeRpcNotification("item/completed", {
+      threadId,
+      turnId,
+      item: {
+        id: toolUseId,
+        type: "tool_call",
+        content: "",
+        toolId: toolUseId,
+        toolName: known.toolName,
+        toolKind: known.toolKind,
+        toolStatus: isError ? "error" : "completed",
+        toolResult: resultText,
+        toolError: isError,
+        toolPairing: "paired",
+        ...(toolArgs ? { toolArgs } : {}),
+        toolInput: known.input,
+        ...(diffs?.length ? { fileDiffs: diffs } : {}),
+        collapsed: true,
+      },
+    }));
+  }
+}
+
+export function handleSystemMessage(ctx, threadId, turnId, msg) {
+  const { emit, session, secrets, setCommands, onSessionUpdated } = ctx;
+  const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
+  if (subtype === "init") {
+    const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
+    if (cmds.length > 0) setCommands(cmds);
+    if (typeof msg.model === "string" && msg.model && session) {
+      session.model = msg.model;
+    }
+    if (typeof msg.permissionMode === "string" && session) {
+      session.permissionMode = msg.permissionMode;
+    }
+    onSessionUpdated();
+    return;
+  }
+
+  if (subtype === "compact_boundary") {
+    const itemId = typeof msg.uuid === "string" && msg.uuid ? msg.uuid : `${turnId}:compact`;
+    const meta = msg.compact_metadata && typeof msg.compact_metadata === "object" ? msg.compact_metadata : {};
+    const postTokens = typeof meta.post_tokens === "number" && Number.isFinite(meta.post_tokens)
+      ? Math.max(0, Math.round(meta.post_tokens))
+      : 0;
+    emit(makeRpcNotification("compaction/completed", { threadId, itemId }));
+    emit(makeRpcNotification("context/updated", {
+      threadId,
+      used_tokens: postTokens,
+      window_tokens: session?.lastContextWindow || 0,
+    }));
+    return;
+  }
+
+  if (subtype === "api_retry" || subtype === "api_error") {
+    const rawErr = typeof msg.error === "string"
+      ? msg.error
+      : typeof msg.message === "string"
+        ? msg.message
+        : null;
+    if (rawErr) {
+      emit(makeRpcNotification("error", {
+        threadId,
+        turnId,
+        message: redactText(rawErr, secrets),
+      }));
+    }
+    return;
+  }
+
+  if (subtype === "task_started" || subtype === "task_progress" || subtype === "task_notification") {
+    const rawChildId = msg.agent_id ?? msg.task_id ?? msg.subagent_id;
+    const childId = typeof rawChildId === "string" && rawChildId.trim() ? rawChildId.trim() : null;
+    if (!childId || !session || childId === threadId) return;
+    let child = session.knownChildren.get(childId);
+    if (!child) {
+      if (session.knownChildren.size >= 64) return;
+      child = {
+        agentId: childId,
+        parentThreadId: threadId,
+        ordinal: ++session.childOrdinal,
+        description: typeof msg.description === "string" ? msg.description.slice(0, 1024) : "",
+        model: typeof msg.model === "string" ? msg.model : undefined,
+      };
+      session.knownChildren.set(childId, child);
+    }
+    const state = subtype === "task_notification"
+      ? (msg.status === "failed" || msg.status === "error" ? "failed" : "completed")
+      : "running";
+    emit(makeRpcNotification("subagent/updated", {
+      threadId,
+      turnId,
+      agentId: child.agentId,
+      parentThreadId: child.parentThreadId,
+      ordinal: child.ordinal,
+      state,
+      ...(child.description ? { description: child.description } : {}),
+      ...(child.model ? { model: child.model } : {}),
+      ...(typeof msg.summary === "string" && msg.summary.trim() ? { summary: redactText(msg.summary, secrets).slice(0, 2048) } : {}),
+    }));
+  }
+}
+
+export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
+  const { emit, session, secrets } = ctx;
+  if (msg?.type === "stream_event") {
+    handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
+    return;
+  }
+  if (msg?.type === "assistant") {
+    handleAssistantMessage(ctx, threadId, turnId, msg, streamState);
+    return;
+  }
+  if (msg?.type === "user") {
+    handleUserToolResults(ctx, threadId, turnId, msg, streamState);
+    return;
+  }
+  if (msg?.type === "system") {
+    handleSystemMessage(ctx, threadId, turnId, msg);
+    return;
+  }
+  if (msg?.type === "rate_limit_event") {
+    const mapped = mapRateLimitEvent(msg.rate_limit_info);
+    if (mapped) {
+      if (mapped.rateLimits.length > 0) {
+        emit(makeRpcNotification("rateLimits/updated", { threadId, rateLimits: mapped.rateLimits }));
+      }
+      if (mapped.status === "rejected") {
+        const resetText = mapped.resetsAt ? ` Resets at ${new Date(mapped.resetsAt).toISOString()}.` : "";
+        emit(makeRpcNotification("error", { threadId, turnId, message: `Claude rate limit reached.${resetText}` }));
+      }
+    }
+    return;
+  }
+  if (msg?.type === "result") {
+    if (session) session.persisted = true;
+    const totals = extractModelUsageTotals(msg.modelUsage, msg.usage, msg.total_cost_usd);
+    if (totals && !streamState.emittedResultUsage) {
+      streamState.emittedResultUsage = true;
+      if (totals.window_tokens && session) {
+        session.lastContextWindow = totals.window_tokens;
+      }
+      const usedTokens = streamState.latestContextTokens ?? extractContextTokens(msg.usage);
+      const windowTokens = totals.window_tokens || session?.lastContextWindow || 0;
+      const threshold = session?.lastAutoCompactWindow
+        ? compactionThresholdFromWindow(session.lastAutoCompactWindow, windowTokens)
+        : undefined;
+      if (usedTokens !== null) {
+        emit(makeRpcNotification("context/updated", {
+          threadId,
+          used_tokens: usedTokens,
+          window_tokens: windowTokens,
+          ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
+          ...(totals.cost_micros !== undefined ? { cost_micros: totals.cost_micros } : {}),
+        }));
+      }
+      emit(makeRpcNotification("usage/updated", {
+        threadId,
+        turnId,
+        responseId: `${threadId}:${turnId}`,
+        usage: totals,
+        ...(usedTokens !== null ? { used_tokens: usedTokens } : {}),
+        ...(windowTokens > 0 ? { window_tokens: windowTokens } : {}),
+        ...(threshold !== undefined ? { compaction_threshold_tokens: threshold } : {}),
+        totalCostUsd: typeof msg.total_cost_usd === "number" ? msg.total_cost_usd : null,
+      }));
+    }
+    if (msg.is_error === true) {
+      const detail = Array.isArray(msg.errors) && msg.errors.length
+        ? msg.errors.map(String).join("; ")
+        : typeof msg.result === "string"
+          ? msg.result
+          : "Claude turn ended with an error";
+      emit(makeRpcNotification("error", { threadId, turnId, message: redactText(detail, secrets) }));
+    }
+    return;
+  }
+
+  if (msg && typeof msg === "object" && (typeof msg.text === "string" || typeof msg.delta === "string")) {
+    if (!isImageDisplayMetadata(msg.text || msg.delta)) {
+      emit(makeRpcNotification("item/delta", { threadId, turnId, message: msg }));
+    }
+  }
+}

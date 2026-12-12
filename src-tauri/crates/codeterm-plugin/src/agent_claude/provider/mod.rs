@@ -369,6 +369,13 @@ impl AgentProvider for ClaudeProvider {
         crate::token_usage::UsageAccounting::Transcript
     }
 
+    fn runtime_usage_accounting(
+        &self,
+        _context: &crate::agent_runtime::RuntimeContext,
+    ) -> crate::token_usage::UsageAccounting {
+        crate::token_usage::UsageAccounting::RuntimeTurn
+    }
+
     fn parse_usage_record(
         &self,
         record: &serde_json::Value,
