@@ -922,6 +922,37 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
     }
   });
 
+  it.each([false, true])("ignores a blocked response after session replacement, including a return to the same key (native %s)", async (native) => {
+    const pending: Array<(payload: PromptSuggestionPayload | null) => void> = [];
+    const h = await mountHook({
+      tabId: "replacement-tab", enabled: true, sessionKey: "session-a", invalidateOnInactive: native,
+      blockers: unblocked(),
+    }, { current: null }, () => new Promise((resolve) => { pending.push(resolve); }));
+    try {
+      const beforeWaiting = pending.shift();
+      if (!beforeWaiting) throw new Error("initial fetch did not start");
+      await h.update({ blockers: { ...unblocked(), awaitingFirstRunChoice: true } });
+      const duringWaiting = pending.pop();
+      if (!duringWaiting) throw new Error("waiting fetch did not start");
+      await h.update({ sessionKey: "session-b", blockers: unblocked() });
+      await h.update({ sessionKey: "session-a" });
+      const replacement = { tab_id: "replacement-tab", turn_key: "reused-key", text: "replacement advice" };
+      await h.emit(replacement);
+      expect(h.current.offered?.text).toBe(replacement.text);
+      const dismissalsBeforeLateResponse = h.dismissCalls.length;
+      await act(async () => {
+        beforeWaiting({ ...replacement, text: "retired pre-waiting advice" });
+        duringWaiting({ ...replacement, text: "retired waiting advice" });
+      });
+      await flush();
+      expect(h.current.offered?.text).toBe(replacement.text);
+      expect(h.dismissCalls).toHaveLength(dismissalsBeforeLateResponse);
+      await act(async () => { expect(h.current.accept()).toBe(replacement.text); });
+    } finally {
+      await h.unmount();
+    }
+  });
+
   it("keeps a remounted unanswered introduction blocked and releases only fresh advice", async () => {
     const initial: HookProps = {
       tabId: "restored-intro", enabled: true, sessionKey: "restored-session", invalidateOnInactive: false,

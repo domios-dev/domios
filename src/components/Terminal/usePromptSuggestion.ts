@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { listen } from "../../lib/bridge";
 import { onResync } from "../../lib/resync";
 import type { AppConfig, ProviderDescriptor } from "../../lib/types";
@@ -87,7 +87,14 @@ export function usePromptSuggestion(
   );
 
   const awaitingFirstRunChoice = blockers.awaitingFirstRunChoice === true;
-  const scope = useMemo(() => ({ tabId, sessionKey, blocked: awaitingFirstRunChoice }), [tabId, sessionKey, awaitingFirstRunChoice]);
+  const scopeRef = useRef({ tabId, sessionKey, awaitingFirstRunChoice, identity: {} });
+  const previousScope = scopeRef.current;
+  const identityChanged = previousScope.tabId !== tabId || previousScope.sessionKey !== sessionKey;
+  if (identityChanged || previousScope.awaitingFirstRunChoice !== awaitingFirstRunChoice) {
+    scopeRef.current = { tabId, sessionKey, awaitingFirstRunChoice, identity: identityChanged ? {} : previousScope.identity };
+  }
+  const scope = scopeRef.current;
+  const blockedScopesRef = useRef(new WeakSet<object>());
   const previousScopeRef = useRef(scope);
   const receivedScopeRef = useRef<typeof scope | null>(null);
   const dismissalRef = useRef<Promise<void>>(Promise.resolve());
@@ -137,16 +144,19 @@ export function usePromptSuggestion(
   }, []);
 
   useLayoutEffect(() => {
+    const scope = latestRef.current.scope;
     const previous = previousScopeRef.current;
     previousScopeRef.current = scope;
+    if (previous.identity !== scope.identity) dismissalRef.current = Promise.resolve();
     if (!awaitingFirstRunChoice) return;
-    if (previous.tabId === tabId && previous.sessionKey === sessionKey) previous.blocked = true;
+    blockedScopesRef.current.add(scope);
+    if (previous.identity === scope.identity) blockedScopesRef.current.add(previous);
     const current = latestRef.current.state.suggestion;
-    if (current && latestRef.current.state.tabId === tabId) consumeTurn(current.turnKey);
+    if (current && receivedScopeRef.current?.identity === scope.identity) consumeTurn(current.turnKey);
     if (enabled && tabId) {
       dismissalRef.current = (clientForTest ?? defaultClient).dismiss(tabId).catch(() => {});
     }
-  }, [scope, awaitingFirstRunChoice, enabled, tabId, consumeTurn]);
+  }, [tabId, sessionKey, awaitingFirstRunChoice, enabled, consumeTurn]);
 
   useEffect(() => {
     const prev = prevBusyRef.current;
@@ -200,6 +210,7 @@ export function usePromptSuggestion(
   }, [tabId, sessionKey, blockers.isActive, enabled, invalidateOnInactive, consumeTurn]);
 
   useEffect(() => {
+    const scope = latestRef.current.scope;
     const prevId = prevIdentityRef.current;
     const identityChanged = prevId.tabId !== tabId || prevId.sessionKey !== sessionKey;
     prevIdentityRef.current = { tabId, sessionKey };
@@ -225,14 +236,14 @@ export function usePromptSuggestion(
     let requestGeneration = 0;
 
     const handleIncoming = (payload: PromptSuggestionPayload | null | undefined) => {
+      const currentScope = latestRef.current.scope;
+      if (currentScope.identity !== scope.identity || !latestRef.current.enabled) return;
+      if (payload?.tab_id !== undefined && payload.tab_id !== tabId) return;
       const parsed = normalizePromptSuggestion(payload);
-      if (scope.blocked) {
+      if (blockedScopesRef.current.has(scope)) {
         if (parsed) {
           recordConsumedTurnKey(tabId, parsed.turnKey);
-          const currentScope = latestRef.current.scope;
-          if (currentScope.tabId === tabId && currentScope.sessionKey === sessionKey) {
-            dispatch({ type: "consume", turnKey: parsed.turnKey });
-          }
+          dispatch({ type: "consume", turnKey: parsed.turnKey });
           void client.dismiss(tabId, parsed.turnKey).catch(() => {});
         }
         return;
@@ -261,7 +272,7 @@ export function usePromptSuggestion(
         if (disposed || controller.signal.aborted) return null;
         return client.fetch(tabId, controller.signal);
       }).then((payload) => {
-        if (!scope.blocked && generation !== requestGeneration) return;
+        if (!blockedScopesRef.current.has(scope) && generation !== requestGeneration) return;
         handleIncoming(payload);
       }).catch(() => {});
     };
@@ -286,7 +297,7 @@ export function usePromptSuggestion(
       requestController?.abort();
       unlisten?.();
     };
-  }, [tabId, enabled, sessionKey, consumeTurn, scope, awaitingFirstRunChoice]);
+  }, [tabId, enabled, sessionKey, consumeTurn, awaitingFirstRunChoice]);
 
   const accept = useCallback((): string | null => {
     const current = latestRef.current.offered;
