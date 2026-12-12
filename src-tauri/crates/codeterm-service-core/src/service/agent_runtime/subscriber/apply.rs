@@ -1,6 +1,7 @@
 use super::super::engine::{self, Session};
 use super::super::events::{self, RuntimeEvent};
 use super::super::model::{RuntimeFailure, RuntimePhase};
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
@@ -42,6 +43,7 @@ async fn publish_with_origin(
     super::super::turn_requests::publish_written_inputs(svc, session, epoch).await?;
     session.maps.lock().sync_active_turn(&context);
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
+    bootstrap_origin::observe(&context, &session.provider, &events).await;
     let enriched = events
         .into_iter()
         .map(|event| HostAgentRuntimeEvent { at, event })
@@ -96,25 +98,45 @@ async fn publish_with_origin(
         };
         if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
             item.runtime_source_item_id = None;
+            bootstrap_origin::clear(item);
             super::super::model::omit_user_image_data(item);
         }
-        let written = session
-            .maps
-            .lock()
-            .project_written_item(&runtime, &evidence);
+        let project_bootstrap = match &runtime {
+            RuntimeEvent::ItemUpdated { item, .. } => {
+                bootstrap_origin::allows_projection(&context, &session.provider, item, &evidence)
+            }
+            _ => true,
+        };
+        let written = project_bootstrap
+            .then(|| {
+                session
+                    .maps
+                    .lock()
+                    .project_written_item(&runtime, &evidence)
+            })
+            .flatten();
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
             continue;
         }
         if !append {
             events::fold(&mut session.maps.lock(), epoch, &runtime);
         }
-        session
-            .maps
-            .lock()
-            .project_routed_item(&mut runtime, &evidence);
+        if project_bootstrap {
+            session
+                .maps
+                .lock()
+                .project_routed_item(&mut runtime, &evidence);
+        }
         if let Some(written) = written {
             runtime = written;
             events::fold(&mut session.maps.lock(), epoch, &runtime);
+        }
+        if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
+            if project_bootstrap {
+                bootstrap_origin::mark(&context, &session.provider, item);
+            } else {
+                bootstrap_origin::clear(item);
+            }
         }
         if let RuntimeEvent::RequestUpdated {
             thread_id,

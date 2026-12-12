@@ -4,6 +4,7 @@ use super::{
     model::{ItemCache, RuntimeFailure, REREADABLE_CACHE_ROWS},
 };
 use crate::service::tab_chat::chatbackend_history::{self, ChatBackendHistory};
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use codeterm_plugin::agent_runtime::{AgentRuntimeCapability, RuntimeContext};
 use codeterm_types::agent::chat_types::ChatMsg;
 use parking_lot::Mutex;
@@ -386,7 +387,8 @@ pub(crate) async fn restore(session: &Arc<Session>) -> Result<(), RuntimeFailure
             return Ok(());
         };
         let path = chatbackend_history::runtime_path(&worker.provider, thread);
-        let rows = worker.transcript_io.read_rows(&path, &context.tab_id);
+        let mut rows = worker.transcript_io.read_rows(&path, &context.tab_id);
+        bootstrap_origin::hydrate(&context, &worker.provider, &mut rows);
         let current = {
             let current = worker.context.lock();
             same_binding(&current, &context)

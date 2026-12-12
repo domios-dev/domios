@@ -4,6 +4,7 @@ use super::{
     process::Process,
     rpc, subscriber,
 };
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use std::sync::{
@@ -265,6 +266,13 @@ pub(super) async fn publish_written_inputs(
                 if item.timestamp.is_none() {
                     item.timestamp = host_prompt_timestamp(pending.started_at);
                 }
+                bootstrap_origin::written(
+                    &pending.context,
+                    &session.provider,
+                    &pending.send_id,
+                    &claim.input.text,
+                    &mut item,
+                );
                 super::model::omit_user_image_data(&mut item);
                 let item = session
                     .cache
@@ -656,6 +664,7 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
+    bootstrap_origin::observe(&current, &session.provider, &events).await;
     if let Some(claim) = current.claimed_sends.iter().find(|claim| {
         claim.send_id == pending.send_id
             && Some(&claim.thread_id) == pending.context.thread_id.as_ref()
@@ -665,6 +674,11 @@ async fn await_reply(
             if let AgentRuntimeEvent::ChatItem { thread_id, item } = event {
                 if thread_id == &claim.thread_id
                     && item.kind == "user"
+                    && !bootstrap_origin::defer_response_projection(
+                        &current,
+                        &session.provider,
+                        &pending.send_id,
+                    )
                     && item.content == claim.input.text
                     && item.attachments.as_deref().unwrap_or_default()
                         == claim.input.attachments.as_slice()

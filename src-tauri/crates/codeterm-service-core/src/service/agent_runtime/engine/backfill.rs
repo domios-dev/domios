@@ -1,4 +1,5 @@
 use super::{RuntimePhase, Session};
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::{agent_runtime::model::HistoryBackfill, ServiceContext};
 use codeterm_plugin::agent_runtime::*;
 use codeterm_types::agent::chat_types::ChatMsg;
@@ -181,6 +182,17 @@ impl Replay {
         }
         for row in &mut rows {
             super::super::subscriber::reconcile_finished_item(session, &self.thread, row);
+        }
+        let context = session.context.lock().clone();
+        let provider = session.provider.clone();
+        rows = tokio::task::spawn_blocking(move || {
+            bootstrap_origin::hydrate(&context, &provider, &mut rows);
+            rows
+        })
+        .await
+        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?;
+        if !self.current(session, ready) {
+            return Err(RuntimeFailure::Superseded);
         }
         session.cache.lock().note_history_page();
         if self.descending {
