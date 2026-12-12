@@ -45,14 +45,66 @@ export interface RuntimeAuthAuthority {
   targetInstallationId?: string | null;
   targetAccount?: string | null;
   accountLabel?: string | null;
-  billingMode?: "subscription" | "api" | "unknown";
+  billingMode?: "subscription" | "api" | "sso" | "unknown";
   confirmedBillingMethod?: "subscription" | "api" | "sso" | null;
   billingConfirmationRequired?: boolean;
   cliAuth: "authenticated" | "signed_out" | "unknown";
   sdkAuth: "authorized" | "missing" | "unknown";
   entitlement: "verified" | "blocked_unverified" | "api_key_authorized" | "not_required" | "unknown";
   skipLogin: boolean;
+  allowedForInference?: boolean;
   recoveryAction?: string | null;
+}
+
+export function runtimeAuthBlockedAfterSignIn(state: AgentRuntimeState | null | undefined): boolean {
+  const authority = state?.authAuthority;
+  if (!authority?.skipLogin) return false;
+  if (authority.allowedForInference === true) return false;
+  if (authority.allowedForInference === false) return true;
+  return Boolean(
+    authority.billingConfirmationRequired
+    || authority.sdkAuth === "missing"
+    || authority.entitlement === "blocked_unverified",
+  );
+}
+
+export interface RuntimeAuthBlockedSummary {
+  title: string;
+  detail: string;
+  composerReason: string;
+}
+
+export function runtimeAuthBlockedSummary(
+  state: AgentRuntimeState | null | undefined,
+): RuntimeAuthBlockedSummary | null {
+  if (!runtimeAuthBlockedAfterSignIn(state)) return null;
+  const authority = state!.authAuthority!;
+  if (authority.billingConfirmationRequired) {
+    return {
+      title: "Confirm how this account is billed",
+      detail: "You are already signed in. Confirm the billing mode for this account to continue without signing in again.",
+      composerReason: "Confirm account billing to send messages.",
+    };
+  }
+  if (authority.billingMode === "subscription" && authority.entitlement === "blocked_unverified") {
+    return {
+      title: "Subscription access is unavailable here",
+      detail: "You are already signed in with a subscription account, which is not authorized for SDK chat here yet. Choose an eligible account or switch providers, then recheck access.",
+      composerReason: "Subscription access is unavailable here. Choose eligible access and recheck.",
+    };
+  }
+  if (authority.sdkAuth === "missing") {
+    return {
+      title: "SDK access could not be verified",
+      detail: "You are already signed in, but SDK runtime access is not ready for this account. Update account setup or switch providers, then recheck access.",
+      composerReason: "SDK access is not ready for this account. Update setup and recheck.",
+    };
+  }
+  return {
+    title: "Account access needs attention",
+    detail: "You are already signed in, but this account's billing authority does not allow sending here. Update account setup or switch providers, then recheck access.",
+    composerReason: "Account access is blocked. Update account setup and recheck.",
+  };
 }
 
 export interface AgentRuntimeState {
@@ -199,6 +251,9 @@ export function runtimeStateFromSnapshot(
   if (current && next.epoch < current.epoch) return current;
   if (current?.epoch === next.epoch) {
     if (current.notice && next.notice === undefined) next = { ...next, notice: current.notice };
+    if (current.authAuthority !== undefined && next.authAuthority === undefined) {
+      next = { ...next, authAuthority: current.authAuthority };
+    }
     if (current.history === "complete" && next.history !== "complete") {
       next = { ...next, history: current.history, historyPages: current.historyPages, historyError: undefined };
     }

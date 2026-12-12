@@ -24,11 +24,14 @@ type CodeSubmission = (
 mod authority;
 mod completion;
 mod process;
-pub(super) use authority::probe_authenticated;
+pub(super) use authority::{
+    auth_authority_blocks_inference, parse_runtime_auth_authority, probe_authenticated,
+};
 use authority::{
     base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
-    clear_billing_async, confirm_billing_async, extract_browser_action, probe_auth_observation,
-    project_job_state, validate_confirm_billing_choice, CliAuthObservation,
+    clear_billing_async, confirm_billing_async, expected_non_code_binding, extract_browser_action,
+    live_session_for_tab, probe_auth_observation, project_job_state,
+    refresh_live_session_authority, validate_confirm_billing_choice, CliAuthObservation,
 };
 pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
 use completion::finish;
@@ -277,8 +280,12 @@ fn store_idle_job(
     nonce: Option<String>,
     obs: &CliAuthObservation,
     confirmed_billing: Option<&str>,
-) {
-    let epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
+) -> Value {
+    let live_session = live_session_for_tab(tab, provider.id(), &account, nonce.as_deref());
+    let epoch = live_session
+        .as_ref()
+        .map(|session| session.context.lock().epoch)
+        .unwrap_or_else(|| NEXT_EPOCH.fetch_add(1, Ordering::Relaxed));
     let binding = build_login_binding(
         svc,
         tab,
@@ -290,7 +297,7 @@ fn store_idle_job(
     );
     let mut snapshot = state(provider, cap, obs.logged_in, epoch);
     snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-    snapshot["authAuthority"] = classify_auth_authority(
+    let authority = classify_auth_authority(
         obs,
         installation_id.as_deref(),
         &account,
@@ -298,6 +305,7 @@ fn store_idle_job(
         false,
         false,
     );
+    snapshot["authAuthority"] = authority.clone();
     JOBS.lock().insert(
         tab.into(),
         Job {
@@ -318,6 +326,7 @@ fn store_idle_job(
         },
     );
     publish(svc, tab);
+    authority
 }
 
 fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
@@ -442,6 +451,22 @@ fn publish(svc: &ServiceContext, tab: &str) {
     let Some(job) = jobs.get(tab) else {
         return;
     };
+    let live_idle_session = (job.state["login"]["status"] != "pending")
+        .then(|| live_session_for_tab(tab, &job.provider, &job.account, job.nonce.as_deref()))
+        .flatten();
+    if let Some(session) = live_idle_session {
+        let authority = job.state.get("authAuthority").cloned();
+        drop(jobs);
+        if let Some(authority) = authority {
+            let mut login = session.login.lock();
+            if login.auth_authority.is_none() {
+                login.auth_authority = Some(authority);
+            }
+        }
+        super::engine::publish(svc, tab, &session);
+        super::notify_provider_login_browser_action_changed(svc, tab);
+        return;
+    }
     let mut mux = svc.mux.write();
     let Some(target) = mux
         .get_tab_mut(tab)
@@ -501,6 +526,31 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     Ok(payload)
 }
 
+async fn sync_live_session(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    account: &str,
+    nonce: Option<&str>,
+    cli_authority: &Value,
+    force_respawn: bool,
+) {
+    let Some(session) = live_session_for_tab(tab, provider, account, nonce) else { return };
+    if let Some(live_auth) =
+        refresh_live_session_authority(svc, tab, &session, cli_authority, force_respawn).await
+    {
+        let epoch = session.context.lock().epoch;
+        if let Some(job) = JOBS.lock().get_mut(tab) {
+            job.epoch = epoch;
+            job.state["epoch"] = json!(epoch);
+            job.state["authAuthority"] = live_auth;
+            if let Some(b) = job.state.get_mut("loginBinding").and_then(Value::as_object_mut) {
+                b.insert("epoch".into(), json!(epoch));
+            }
+        }
+    }
+}
+
 fn require_challenge(
     svc: &ServiceContext,
     tab: &str,
@@ -545,15 +595,22 @@ pub(super) async fn operate_scoped(
     }
     if request.action.as_deref() != Some("code") {
         if let Some(binding) = request.binding.as_ref() {
-            let expected_epoch = JOBS.lock().get(tab).map(|job| job.epoch).unwrap_or(0);
-            let expected = build_login_binding(
+            let (pending_binding, idle_binding) = {
+                let jobs = JOBS.lock();
+                let job = jobs.get(tab);
+                (
+                    job.filter(|j| j.state["login"]["status"] == "pending").map(|j| job_binding(j, tab)),
+                    job.map(|j| job_binding(j, tab)),
+                )
+            };
+            let expected = expected_non_code_binding(
                 svc,
                 tab,
                 provider.id(),
-                Some(account.as_str()),
+                &account,
                 session_id.as_deref(),
-                nonce.as_deref().unwrap_or(""),
-                expected_epoch,
+                nonce.as_deref(),
+                (pending_binding, idle_binding),
             );
             validate_binding_fields(&expected, binding, false)?;
         }
@@ -837,19 +894,20 @@ pub(super) async fn operate_scoped(
                 &account,
                 profile.as_deref(),
             );
-            store_idle_job(
+            let cli_authority = store_idle_job(
                 svc,
                 tab,
                 provider.as_ref(),
                 &cap,
                 installation_id,
-                account,
+                account.clone(),
                 profile,
                 session_id,
-                nonce,
+                nonce.clone(),
                 &obs,
                 confirmed_billing.as_deref(),
             );
+            sync_live_session(svc, tab, provider.id(), &account, nonce.as_deref(), &cli_authority, true).await;
             return show(svc, tab);
         }
         Some("confirm_billing") => {
@@ -884,19 +942,20 @@ pub(super) async fn operate_scoped(
                 expected_generation,
             )
             .await?;
-            store_idle_job(
+            let cli_authority = store_idle_job(
                 svc,
                 tab,
                 provider.as_ref(),
                 &cap,
                 installation_id,
-                account,
+                account.clone(),
                 profile,
                 session_id,
-                nonce,
+                nonce.clone(),
                 &obs,
                 Some(committed.as_str()),
             );
+            sync_live_session(svc, tab, provider.id(), &account, nonce.as_deref(), &cli_authority, true).await;
             return show(svc, tab);
         }
         None | Some("start" | "check") => {}
@@ -945,7 +1004,7 @@ pub(super) async fn operate_scoped(
         &account,
         profile.as_deref(),
     );
-    store_idle_job(
+    let cli_authority = store_idle_job(
         svc,
         tab,
         provider.as_ref(),
@@ -959,6 +1018,7 @@ pub(super) async fn operate_scoped(
         confirmed_billing.as_deref(),
     );
     if signed_in || request.action.as_deref() == Some("check") {
+        sync_live_session(svc, tab, provider.id(), &account, nonce.as_deref(), &cli_authority, false).await;
         return show(svc, tab);
     }
     if request.account.is_some()

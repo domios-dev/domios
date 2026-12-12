@@ -1039,3 +1039,41 @@ async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_author
     );
     close(&tab);
 }
+
+#[test]
+fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks_billing_mismatch() {
+    let sub_obs = signed_in_observation();
+    let unconfirmed_sub =
+        classify_auth_authority(&sub_obs, Some("inst-a"), "default", None, true, false);
+    assert_eq!(unconfirmed_sub["billingMode"], "subscription");
+    assert_eq!(unconfirmed_sub["billingConfirmationRequired"], false);
+    assert_eq!(unconfirmed_sub["entitlement"], "blocked_unverified");
+    assert_eq!(unconfirmed_sub["allowedForInference"], false);
+    assert_eq!(unconfirmed_sub["skipLogin"], true);
+    assert!(auth_authority_blocks_inference(Some(&unconfirmed_sub)));
+
+    let api_obs = CliAuthObservation {
+        logged_in: true,
+        account_label: Some("api@example.test".into()),
+        auth_method: Some("console".into()),
+        subscription_type: None,
+        config_directory: None,
+    };
+    let mismatched = classify_auth_authority(
+        &api_obs,
+        Some("inst-a"),
+        "default",
+        Some("subscription"),
+        true,
+        false,
+    );
+    assert_eq!(mismatched["entitlement"], "blocked_unverified");
+    assert_eq!(mismatched["allowedForInference"], false);
+    assert!(auth_authority_blocks_inference(Some(&mismatched)));
+
+    let allowed_api =
+        classify_auth_authority(&api_obs, Some("inst-a"), "default", Some("api"), true, false);
+    assert_eq!(allowed_api["entitlement"], "api_key_authorized");
+    assert_eq!(allowed_api["allowedForInference"], true);
+    assert!(!auth_authority_blocks_inference(Some(&allowed_api)));
+}

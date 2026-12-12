@@ -173,6 +173,32 @@ pub(super) struct LoginState {
     declared: Option<declared::Claim>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_submission: Option<CodeSubmissionRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_authority: Option<Value>,
+}
+
+pub(super) fn parse_runtime_auth_authority(
+    svc: &ServiceContext,
+    session: &Session,
+    auth_state: &RuntimeAuthState,
+    billing_mode: Option<codeterm_usage::contract::BillingMode>,
+    detail: Option<&str>,
+) -> Option<Value> {
+    cli::parse_runtime_auth_authority(svc, session, auth_state, billing_mode, detail)
+}
+
+pub(super) fn is_prewrite_auth_blocked(
+    session: &Session,
+    before_acceptance: bool,
+    input_only: bool,
+    observed: bool,
+    had_predecessor: bool,
+) -> bool {
+    before_acceptance
+        && !input_only
+        && !observed
+        && !had_predecessor
+        && cli::auth_authority_blocks_inference(session.login.lock().auth_authority.as_ref())
 }
 
 pub(crate) fn local_installation_id(svc: &ServiceContext) -> Option<String> {

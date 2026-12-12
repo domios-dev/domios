@@ -297,8 +297,165 @@ async fn output_limit_runtime_completion_continues_once_and_notifies_parent_once
     }
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0]["parent_tab_id"], "orchestrator");
+    assert_eq!(notices[0]["recovery"], format!("domios send --tab {tab} \"continue\""));
+}
+
+#[tokio::test]
+async fn runtime_auth_authority_publishes_host_verified_block_and_suppresses_false_retry() {
+    let scene = fixtures::scene();
+    let tab = scene.session.context.lock().tab_id.clone();
+    let epoch = scene.session.context.lock().epoch;
+    let mut events = scene.fixture.service.events.subscribe();
+
+    // Untrusted plugin detail claiming verified subscriber entitlement still fails closed on host.
+    let untrusted_detail = json!({
+        "kind": "auth_authority",
+        "version": 1,
+        "targetAccount": "default",
+        "accountLabel": "owner@example.test",
+        "billingMode": "subscription",
+        "cliAuth": "authenticated",
+        "sdkAuth": "authorized",
+        "entitlement": "verified",
+        "skipLogin": true,
+        "allowedForInference": true
+    })
+    .to_string();
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: Some(codeterm_usage::contract::BillingMode::Subscription),
+            detail: Some(untrusted_detail),
+        }],
+        10,
+    )
+    .await
+    .unwrap();
+
+    let published = scene
+        .fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .agent_runtime_state
+        .clone()
+        .expect("published runtime state");
+    assert_eq!(published["auth"], "signedIn");
     assert_eq!(
-        notices[0]["recovery"],
-        format!("domios send --tab {tab} \"continue\"")
+        published["authAuthority"]["entitlement"],
+        "blocked_unverified"
     );
+    assert_eq!(published["authAuthority"]["allowedForInference"], false);
+    assert_eq!(published["authAuthority"]["skipLogin"], true);
+    assert_eq!(
+        published["authAuthority"]["billingConfirmationRequired"],
+        false
+    );
+
+    // Prewrite auth authority refusal must not emit Automatic recovery stopped or schedule continue.
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![
+            AgentRuntimeEvent::ChatItem {
+                thread_id: "thread".into(),
+                item: ChatMsg {
+                    id: "thread:turn-request-failure:s1".into(),
+                    kind: "status".into(),
+                    tool_flow_id: Some("blocked-turn".into()),
+                    system_subtype: Some("turn_stop_reason".into()),
+                    tool_input: Some(json!({"stopReason": "auth_authority_blocked"})),
+                    content: "Message was not sent because account access is currently blocked."
+                        .into(),
+                    ..Default::default()
+                },
+            },
+            finished("blocked-turn", Some(RuntimeTurnDetail::Failed)),
+        ],
+        20,
+    )
+    .await
+    .unwrap();
+
+    let queue = scene.fixture.service.ext::<DelayedSendQueue>();
+    assert!(queue.list(Some(&tab)).is_empty());
+    assert!(
+        !scene
+            .session
+            .cache
+            .lock()
+            .snapshot()
+            .iter()
+            .any(|item| item.system_subtype.as_deref()
+                == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE)),
+        "blocked prewrite refusal must not emit recovery_stopped"
+    );
+    let mut stopped_events = 0;
+    let mut blocked_events = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let codeterm_events::SystemEvent::Generic { event_type, data } = event.event {
+            if event_type == "automatic-recovery-stopped" {
+                stopped_events += 1;
+            } else if event_type == "auth-authority-blocked" {
+                blocked_events.push(data);
+            }
+        }
+    }
+    assert_eq!(stopped_events, 0);
+    assert_eq!(blocked_events.len(), 1);
+    assert!(blocked_events[0]["recovery"].is_null());
+
+    // Ordinary transient failures on a subsequent turn remain recoverable.
+    fail(&scene, "transient-turn", transient(), 30).await;
+    assert_eq!(queue.list(Some(&tab)).len(), 1);
+}
+
+#[tokio::test]
+async fn runtime_auth_authority_rejects_foreign_account_and_plain_text_details() {
+    let scene = fixtures::scene();
+    let epoch = scene.session.context.lock().epoch;
+    let foreign = json!({
+        "kind": "auth_authority",
+        "version": 1,
+        "targetAccount": "other-account",
+        "billingMode": "subscription",
+        "cliAuth": "authenticated",
+        "sdkAuth": "authorized"
+    })
+    .to_string();
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: Some(codeterm_usage::contract::BillingMode::Subscription),
+            detail: Some(foreign),
+        }],
+        10,
+    )
+    .await
+    .unwrap();
+    assert!(scene.session.login.lock().auth_authority.is_none());
+
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: None,
+            detail: Some("plain diagnostic https://untrusted.invalid".into()),
+        }],
+        11,
+    )
+    .await
+    .unwrap();
+    assert!(scene.session.login.lock().auth_authority.is_none());
 }

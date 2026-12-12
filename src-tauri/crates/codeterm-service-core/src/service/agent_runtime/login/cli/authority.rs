@@ -256,12 +256,45 @@ pub(super) fn classify_auth_authority(
     } else {
         "missing"
     };
-    let billing_confirmation_required = obs.logged_in && confirmed_billing_method.is_none();
-    let entitlement = if billing_confirmation_required {
+    build_host_auth_authority(
+        obs.logged_in,
+        obs.account_label.as_deref(),
+        billing_mode,
+        cli_auth,
+        sdk_auth,
+        target_installation_id,
+        target_account,
+        confirmed_billing_method,
+        subscriber_approved,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_host_auth_authority(
+    logged_in: bool,
+    account_label: Option<&str>,
+    billing_mode: &'static str,
+    cli_auth: &'static str,
+    sdk_auth: &'static str,
+    target_installation_id: Option<&str>,
+    target_account: &str,
+    confirmed_billing_method: Option<&str>,
+    subscriber_approved: bool,
+    plugin_reported_blocked: bool,
+) -> Value {
+    let subscriber_unapproved = billing_mode == "subscription" && !subscriber_approved;
+    let billing_confirmation_required =
+        logged_in && confirmed_billing_method.is_none() && !subscriber_unapproved;
+    let billing_mismatch = logged_in
+        && billing_mode != "unknown"
+        && confirmed_billing_method.is_some_and(|confirmed| confirmed != billing_mode);
+    let entitlement = if billing_confirmation_required || billing_mismatch || plugin_reported_blocked
+    {
         "blocked_unverified"
-    } else if billing_mode == "api" && obs.logged_in && confirmed_billing_method == Some("api") {
+    } else if billing_mode == "api" && logged_in && confirmed_billing_method == Some("api") {
         "api_key_authorized"
-    } else if billing_mode == "sso" && obs.logged_in && confirmed_billing_method == Some("sso") {
+    } else if billing_mode == "sso" && logged_in && confirmed_billing_method == Some("sso") {
         "verified"
     } else if billing_mode == "subscription" {
         if subscriber_approved && confirmed_billing_method == Some("subscription") {
@@ -272,15 +305,27 @@ pub(super) fn classify_auth_authority(
     } else {
         "unknown"
     };
+    let allowed_for_inference = logged_in
+        && !billing_confirmation_required
+        && !billing_mismatch
+        && !plugin_reported_blocked
+        && sdk_auth == "authorized"
+        && ((billing_mode == "api" && entitlement == "api_key_authorized")
+            || (billing_mode == "sso" && entitlement == "verified")
+            || (billing_mode == "subscription"
+                && subscriber_approved
+                && entitlement == "verified"));
     // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
-    let skip_login = obs.logged_in;
+    let skip_login = logged_in;
     let recovery_action: Option<&'static str> = if billing_confirmation_required {
         Some("CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in.")
-    } else if obs.logged_in && entitlement == "blocked_unverified" {
+    } else if logged_in && billing_mismatch {
+        Some("Selected billing method does not match the active account; update account setup or billing selection without repeating sign-in.")
+    } else if logged_in && entitlement == "blocked_unverified" {
         Some("Subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.")
-    } else if obs.logged_in && sdk_auth == "missing" {
+    } else if logged_in && sdk_auth == "missing" {
         Some("CLI sign-in is already active for this installation; configure SDK access without repeating sign-in.")
-    } else if !obs.logged_in {
+    } else if !logged_in {
         Some("Sign in through the approved provider flow.")
     } else {
         None
@@ -288,7 +333,7 @@ pub(super) fn classify_auth_authority(
     json!({
         "targetInstallationId": target_installation_id,
         "targetAccount": target_account,
-        "accountLabel": obs.account_label,
+        "accountLabel": account_label,
         "billingMode": billing_mode,
         "confirmedBillingMethod": confirmed_billing_method,
         "billingConfirmationRequired": billing_confirmation_required,
@@ -296,8 +341,336 @@ pub(super) fn classify_auth_authority(
         "sdkAuth": sdk_auth,
         "entitlement": entitlement,
         "skipLogin": skip_login,
+        "allowedForInference": allowed_for_inference,
         "recoveryAction": recovery_action,
     })
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UntrustedAuthAuthorityDetail {
+    kind: String,
+    version: u8,
+    #[serde(default)]
+    target_installation_id: Option<String>,
+    #[serde(default)]
+    target_account: Option<String>,
+    #[serde(default)]
+    account_label: Option<String>,
+    #[serde(default)]
+    billing_mode: Option<String>,
+    #[serde(default)]
+    confirmed_billing_method: Option<String>,
+    #[serde(default)]
+    billing_confirmation_required: Option<bool>,
+    #[serde(default)]
+    cli_auth: Option<String>,
+    #[serde(default)]
+    sdk_auth: Option<String>,
+    #[serde(default)]
+    entitlement: Option<String>,
+    #[serde(default)]
+    skip_login: Option<bool>,
+    #[serde(default)]
+    allowed_for_inference: Option<bool>,
+}
+
+fn sanitize_account_label(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || trimmed.contains("://")
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '<' | '>' | '/' | '\\'))
+    {
+        return None;
+    }
+    Some(trimmed.to_owned())
+}
+
+fn parse_strict_billing_mode(
+    raw: Option<&str>,
+    fallback: Option<codeterm_usage::contract::BillingMode>,
+) -> Option<&'static str> {
+    match raw {
+        Some("subscription") => Some("subscription"),
+        Some("api") => Some("api"),
+        Some("sso") => Some("sso"),
+        Some("unknown") | None => Some(match fallback {
+            Some(codeterm_usage::contract::BillingMode::Subscription) => "subscription",
+            Some(codeterm_usage::contract::BillingMode::Api) => "api",
+            Some(codeterm_usage::contract::BillingMode::Unknown) | None => "unknown",
+        }),
+        Some(_) => None,
+    }
+}
+
+fn parse_strict_cli_auth(raw: Option<&str>) -> Option<&'static str> {
+    match raw {
+        Some("authenticated") => Some("authenticated"),
+        Some("signed_out") => Some("signed_out"),
+        Some("unknown") | None => Some("unknown"),
+        Some(_) => None,
+    }
+}
+
+fn parse_strict_sdk_auth(raw: Option<&str>) -> Option<&'static str> {
+    match raw {
+        Some("authorized") => Some("authorized"),
+        Some("missing") => Some("missing"),
+        Some("unknown") | None => Some("unknown"),
+        Some(_) => None,
+    }
+}
+
+/// Validates an untrusted runtime `Auth.detail` payload against the tab's exact host session
+/// identity and recomputes authority strictly from host-owned billing confirmation and approval.
+pub(in crate::service::agent_runtime) fn parse_runtime_auth_authority(
+    svc: &crate::service::ServiceContext,
+    session: &crate::service::agent_runtime::engine::Session,
+    auth_state: &codeterm_plugin::agent_runtime::RuntimeAuthState,
+    billing_mode_event: Option<codeterm_usage::contract::BillingMode>,
+    detail: Option<&str>,
+) -> Option<Value> {
+    let raw = detail?.trim();
+    if !raw.starts_with('{') || raw.len() > 4096 {
+        return None;
+    }
+    let parsed: UntrustedAuthAuthorityDetail = serde_json::from_str(raw).ok()?;
+    if parsed.kind != "auth_authority" || parsed.version != 1 {
+        return None;
+    }
+    let context = session.context.lock().clone();
+    let account = session.account.lock().clone();
+    let profile = {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(&context.tab_id)?;
+        if target.agent_type.as_deref() != Some(session.provider.as_str())
+            || target.session_binding_nonce.as_deref() != Some(context.binding_nonce.as_str())
+            || crate::service::provider_accounts::selected_account(target) != account
+        {
+            return None;
+        }
+        crate::service::agent_runtime::launch_profile::of_tab(target)
+    };
+    let installation_id = crate::service::agent_runtime::login::local_installation_id(svc);
+    if let Some(reported_inst) = parsed.target_installation_id.as_deref() {
+        if installation_id.as_deref() != Some(reported_inst) {
+            return None;
+        }
+    }
+    if let Some(reported_account) = parsed.target_account.as_deref() {
+        if reported_account != account {
+            return None;
+        }
+    }
+    let observed_cli_auth = parse_strict_cli_auth(parsed.cli_auth.as_deref())?;
+    let observed_sdk_auth = parse_strict_sdk_auth(parsed.sdk_auth.as_deref())?;
+    let billing_mode = parse_strict_billing_mode(parsed.billing_mode.as_deref(), billing_mode_event)?;
+    // Validate optional entitlement/billing fields are well-formed enums; never grant authority from them.
+    if let Some(ent) = parsed.entitlement.as_deref() {
+        if !matches!(
+            ent,
+            "verified" | "blocked_unverified" | "api_key_authorized" | "not_required" | "unknown"
+        ) {
+            return None;
+        }
+    }
+    if let Some(conf) = parsed.confirmed_billing_method.as_deref() {
+        if !matches!(conf, "subscription" | "api" | "sso") {
+            return None;
+        }
+    }
+    let _ = (parsed.billing_confirmation_required, parsed.skip_login);
+    let logged_in = matches!(
+        auth_state,
+        codeterm_plugin::agent_runtime::RuntimeAuthState::SignedIn
+    ) && observed_cli_auth == "authenticated";
+    let cli_auth = if logged_in {
+        "authenticated"
+    } else if matches!(
+        auth_state,
+        codeterm_plugin::agent_runtime::RuntimeAuthState::SignedOut
+    ) || observed_cli_auth == "signed_out"
+    {
+        "signed_out"
+    } else {
+        "unknown"
+    };
+    // Preserve independent SDK readiness: never elevate SDK readiness from CLI sign-in alone.
+    let sdk_auth = if observed_sdk_auth == "authorized" {
+        "authorized"
+    } else {
+        "missing"
+    };
+    let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
+        svc,
+        installation_id.as_deref(),
+        &session.provider,
+        &account,
+        profile.as_deref(),
+    );
+    let account_label = sanitize_account_label(parsed.account_label.as_deref());
+    // Fail closed if the runtime reported a restriction; never allow a plugin to grant approval.
+    let plugin_reported_blocked = parsed.allowed_for_inference == Some(false)
+        || parsed.entitlement.as_deref() == Some("blocked_unverified");
+    Some(build_host_auth_authority(
+        logged_in,
+        account_label.as_deref(),
+        billing_mode,
+        cli_auth,
+        sdk_auth,
+        installation_id.as_deref(),
+        &account,
+        confirmed_billing.as_deref(),
+        false,
+        plugin_reported_blocked,
+    ))
+}
+
+pub(in crate::service::agent_runtime) fn auth_authority_blocks_inference(
+    authority: Option<&Value>,
+) -> bool {
+    let Some(auth) = authority else {
+        return false;
+    };
+    if !auth
+        .get("skipLogin")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    if auth.get("allowedForInference").and_then(Value::as_bool) == Some(false) {
+        return true;
+    }
+    auth.get("billingConfirmationRequired")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || auth.get("sdkAuth").and_then(Value::as_str) == Some("missing")
+        || auth.get("entitlement").and_then(Value::as_str) == Some("blocked_unverified")
+}
+
+pub(super) fn live_session_for_tab(
+    tab: &str,
+    provider: &str,
+    account: &str,
+    nonce: Option<&str>,
+) -> Option<std::sync::Arc<crate::service::agent_runtime::engine::Session>> {
+    let session = crate::service::agent_runtime::engine::for_tab(tab)?;
+    let matches = session.provider == provider
+        && *session.account.lock() == account
+        && Some(session.context.lock().binding_nonce.as_str()) == nonce;
+    matches.then_some(session)
+}
+
+/// Refreshes a live runtime session's auth authority in place without sending any prompt.
+pub(super) async fn refresh_live_session_authority(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    session: &std::sync::Arc<crate::service::agent_runtime::engine::Session>,
+    cli_authority: &Value,
+    force_respawn: bool,
+) -> Option<Value> {
+    let busy = session.context.lock().active_turn_id.is_some()
+        || !session.turn_requests.lock().is_empty();
+    if !busy {
+        let confirmed_changed = session
+            .login
+            .lock()
+            .auth_authority
+            .as_ref()
+            .and_then(|auth| auth.get("confirmedBillingMethod"))
+            != cli_authority.get("confirmedBillingMethod");
+        let should_respawn = force_respawn
+            || confirmed_changed
+            || crate::service::agent_runtime::engine::credentials_changed(svc, session).await;
+        if should_respawn {
+            if let Ok(Ok(permit)) = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                session.gate.acquire(),
+            )
+            .await
+            {
+                let old_process = session.process.lock().take();
+                if let Some(process) = old_process {
+                    let _ = crate::service::agent_runtime::client_bridge::cancel_all(
+                        svc, session, &process, true,
+                    )
+                    .await;
+                    let _ = process.finish().await;
+                }
+                *session.hook_state.lock() = Value::Null;
+                session.initialization.reset();
+                drop(permit);
+                let _ = crate::service::agent_runtime::engine::ensure(svc, tab).await;
+            }
+        } else if let Ok(Ok(_permit)) = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            session.gate.acquire(),
+        )
+        .await
+        {
+            let process = session.process.lock().clone();
+            let thread_id = session.context.lock().thread_id.clone();
+            if let Some(process) = process.filter(|p| p.ended.borrow().is_none()) {
+                let _ = crate::service::agent_runtime::engine::run(
+                    svc,
+                    &session.provider,
+                    session,
+                    &process,
+                    codeterm_plugin::agent_runtime::RuntimeOperation::Control {
+                        thread_id,
+                        action: "auth".into(),
+                        value: Value::Null,
+                    },
+                )
+                .await;
+            }
+        }
+    }
+    let live_authority = {
+        let mut login = session.login.lock();
+        if login.auth_authority.is_none() {
+            login.auth_authority = Some(cli_authority.clone());
+        }
+        login.auth_authority.clone()
+    };
+    crate::service::agent_runtime::engine::publish(svc, tab, session);
+    live_authority
+}
+
+pub(super) fn expected_non_code_binding(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    provider_id: &str,
+    account: &str,
+    session_id: Option<&str>,
+    nonce: Option<&str>,
+    job_bindings: (
+        Option<crate::service::agent_runtime::login::LoginBinding>,
+        Option<crate::service::agent_runtime::login::LoginBinding>,
+    ),
+) -> crate::service::agent_runtime::login::LoginBinding {
+    if let Some(pending) = job_bindings.0 {
+        return pending;
+    }
+    if let Some(session) = live_session_for_tab(tab, provider_id, account, nonce) {
+        return crate::service::agent_runtime::login::session_login_binding(svc, tab, &session);
+    }
+    if let Some(job) = job_bindings.1 {
+        return job;
+    }
+    crate::service::agent_runtime::login::build_login_binding(
+        svc,
+        tab,
+        provider_id,
+        Some(account),
+        session_id,
+        nonce.unwrap_or(""),
+        0,
+    )
 }
 
 pub(super) fn project_job_state(state: &Value, expires_at_ms: Option<u64>, now: u64) -> Value {

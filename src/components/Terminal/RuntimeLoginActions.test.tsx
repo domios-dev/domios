@@ -465,8 +465,14 @@ it("preserves uncertain and refused code reasons when a remote card merges updat
   }
 });
 
-it("skips redundant sign-in when CLI is authenticated and surfaces independent SDK/entitlement recovery", async () => {
+it("skips redundant sign-in when CLI is authenticated and surfaces actionable SDK/entitlement recovery", async () => {
   bridge.invoke.mockReset();
+  bridge.invoke.mockResolvedValue({ ok: true });
+  const openedPanels: string[] = [];
+  const onOpenPanel = (event: Event) => {
+    openedPanels.push((event as CustomEvent<{ panel?: string }>).detail?.panel ?? "");
+  };
+  window.addEventListener("codeterm:open-panel", onOpenPanel);
   const host = document.createElement("div");
   const root = createRoot(host);
   const state: AgentRuntimeState = {
@@ -474,6 +480,14 @@ it("skips redundant sign-in when CLI is authenticated and surfaces independent S
     epoch: 2,
     auth: "signedIn",
     loginProviderName: "Claude Code",
+    loginBinding: {
+      installationId: "inst-local-1",
+      tabId: "owned",
+      providerId: "claude",
+      account: "default",
+      nonce: "n-sub-1",
+      epoch: 2,
+    },
     loginChoices: [
       { id: "subscription", label: "Subscription" },
       { id: "console", label: "Console" },
@@ -487,7 +501,8 @@ it("skips redundant sign-in when CLI is authenticated and surfaces independent S
       sdkAuth: "missing",
       entitlement: "blocked_unverified",
       skipLogin: true,
-      recoveryAction: "Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.",
+      allowedForInference: false,
+      recoveryAction: "https://untrusted.invalid/should-not-render",
     },
   };
   try {
@@ -500,8 +515,60 @@ it("skips redundant sign-in when CLI is authenticated and surfaces independent S
     expect(status!.textContent).toContain("CLI: authenticated");
     expect(status!.textContent).toContain("SDK: missing");
     expect(status!.textContent).toContain("Entitlement: blocked_unverified");
-    expect(status!.textContent).toContain("unverified");
-    expect(host.querySelectorAll("button").length).toBe(0);
+    expect(status!.textContent).not.toContain("untrusted.invalid");
+    const buttons = Array.from(host.querySelectorAll("button"));
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([
+      "Account settings",
+      "Switch provider",
+      "Recheck access",
+    ]);
+    expect(bridge.invoke).not.toHaveBeenCalled();
+
+    await act(async () => { buttons[0].click(); });
+    await act(async () => { buttons[1].click(); });
+    expect(openedPanels).toEqual(["settings:accounts:claude", "settings:agents"]);
+
+    await act(async () => { buttons[2].click(); });
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login", {
+      tabId: "owned",
+      request: expect.objectContaining({
+        action: "check",
+        providerId: "claude",
+        binding: state.loginBinding,
+      }),
+    });
+  } finally {
+    window.removeEventListener("codeterm:open-panel", onOpenPanel);
+    await act(async () => root.unmount());
+  }
+});
+
+it("renders nothing when signed-in authority is verified and allowed for inference", async () => {
+  bridge.invoke.mockReset();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const state: AgentRuntimeState = {
+    state: "loaded",
+    epoch: 3,
+    auth: "signedIn",
+    loginProviderName: "Claude Code",
+    authAuthority: {
+      targetInstallationId: "inst-local-1",
+      targetAccount: "default",
+      billingMode: "api",
+      confirmedBillingMethod: "api",
+      billingConfirmationRequired: false,
+      cliAuth: "authenticated",
+      sdkAuth: "authorized",
+      entitlement: "api_key_authorized",
+      skipLogin: true,
+      allowedForInference: true,
+    },
+  };
+  try {
+    await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
+    expect(host.innerHTML).toBe("");
     expect(bridge.invoke).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());

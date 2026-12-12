@@ -280,7 +280,10 @@ export function runtimeResponse(
       ? "binding_mismatch"
       : "provider_refused";
     const beforeAcceptance = op.kind === "submitTurn" && PREWRITE_RPC_ERROR_CODES.has(reply.error.code);
-    return refused(reply.error.message, code, beforeAcceptance);
+    const message = reply.error.code === -32011
+      ? "Account access is blocked pending verified billing or entitlement authority"
+      : reply.error.message;
+    return refused(message, code, beforeAcceptance);
   }
 
   const value = asObject(reply.value);
