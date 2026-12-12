@@ -20,6 +20,18 @@ function defer<T = void>() {
   return { promise, resolve };
 }
 
+// Production expiry timers are unreferenced. Keep the fixture alive only until its event or deadline.
+async function expectEvent(event: Promise<unknown>, name: string) {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([event, new Promise<never>((_, reject) => {
+      deadline = setTimeout(() => reject(new Error(`Missing SDK event: ${name}`)), 5_000);
+    })]);
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
 interface FakeQueryHandle {
   options: any;
   receivedUsers: any[];
@@ -181,11 +193,11 @@ try {
     const idleDeny = await harness.queries[0].options.canUseTool("Bash", { command: "idle" }, {});
     assert.equal(idleDeny.behavior, "deny");
     harness.queries[0].pushIdle({ type: "system", subtype: "session_state_changed", state: "idle", session_id: sid });
-    await waitTimeoutDiag.promise;
+    await expectEvent(waitTimeoutDiag.promise, "suggestion window expired");
 
     // Late frame arriving after timeout is dropped and recorded as rejected_late / idle_late.
     harness.queries[0].pushIdle({ type: "prompt_suggestion", session_id: sid, suggestion: "Too late for t1" });
-    await waitDiagLate.promise;
+    await expectEvent(waitDiagLate.promise, "late suggestion rejected");
     assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
 
     // No-op control calls (original alias OR CLI-resolved model ID) must NOT close the reusable query.
@@ -214,7 +226,7 @@ try {
     harness.queries[0].pushIdle({ type: "prompt_suggestion", session_id: "99999999-9999-4999-8999-999999999999", suggestion: "Foreign" });
     harness.queries[0].pushIdle({ type: "prompt_suggestion", session_id: sid, suggestion: "Run focused suite" });
     harness.queries[0].pushIdle({ type: "prompt_suggestion", session_id: sid, suggestion: "Duplicate dropped" });
-    await waitHint.promise;
+    await expectEvent(waitHint.promise, "suggestion received");
     const hints = evs.filter((e) => e.method === "prompt/suggestion");
     assert.equal(hints.length, 1);
     assert.deepEqual(hints[0].params, { threadId: sid, turnId: t2.turnId, suggestion: "Run focused suite" });
@@ -305,7 +317,7 @@ try {
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
       hostSuggestionDiagnostics: true,
     });
-    await waitPreDiag.promise;
+    await expectEvent(waitPreDiag.promise, "pre-result suggestion diagnostic");
     assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
     const tail = evs.find((e) => e.method === "prompt/suggestionDiagnostic" && e.params?.stage === "sdk_tail");
     assert.equal(tail.params.preResultSuggestions, 1);
@@ -332,7 +344,7 @@ try {
     await ttlMgr.handle("initialize", { cwd: tmpDir });
     await ttlMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
     await ttlMgr.handle("turn/start", { prompt: "idle test", sendId: "s-ttl", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
-    await harness.queries[0].onClose.promise;
+    await expectEvent(harness.queries[0].onClose.promise, "idle query closed");
     assert.equal(harness.queries[0].closed, true);
     await ttlMgr.close();
   }
@@ -340,12 +352,11 @@ try {
   // 5. Interrupt aborts active turn, calls query.interrupt(), and never reuses the interrupted query.
   {
     const blockTurn1 = defer();
-    const turn1Started = defer();
+    const turn1Delivered = defer();
     const harness = createInteractiveQueryHarness({
       sid,
       onTurn: async (turnIdx, _user, { emit, queryIndex }) => {
         if (queryIndex === 0) {
-          turn1Started.resolve();
           await blockTurn1.promise;
           emit({ type: "result", subtype: "error_during_execution", is_error: true, session_id: sid });
           return;
@@ -355,6 +366,9 @@ try {
       },
     });
     const intMgr = new ClaudeSdkSessionManager({
+      emit: (msg: any) => {
+        if (msg.method === "user/delivered" && msg.params.sendId === "s-int-1") turn1Delivered.resolve();
+      },
       env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
       nodeVersion: "v22.14.0",
       sdkLoader: harness.sdkLoader,
@@ -362,7 +376,7 @@ try {
     await intMgr.handle("initialize", { cwd: tmpDir });
     await intMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
     const pendingTurn = intMgr.handle("turn/start", { prompt: "slow", sendId: "s-int-1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
-    await turn1Started.promise;
+    await expectEvent(turn1Delivered.promise, "first user message delivered before interrupt");
     const intRes = await intMgr.handle("turn/interrupt", {});
     assert.equal(intRes.interrupted, true);
     blockTurn1.resolve();
