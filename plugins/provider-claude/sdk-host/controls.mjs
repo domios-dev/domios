@@ -1,5 +1,10 @@
 import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
-import { redactText } from "./protocol.mjs";
+import {
+  MAX_PENDING_REQUESTS,
+  makeRpcNotification,
+  makeRpcRequest,
+  redactText,
+} from "./protocol.mjs";
 
 // Preserve exact Claude SDK PermissionMode semantics: "auto" is Claude's classifier-assisted mode,
 // distinct from "dontAsk" (headless deny-by-default). Never conflate them.
@@ -319,5 +324,140 @@ export function parseQuestionReply(result, error, { input, questions, toolUseID 
       answers: normalizedAnswers,
     },
     ...(toolUseID ? { toolUseID } : {}),
+  };
+}
+
+export function createCanUseToolHandler({
+  turnId,
+  controller,
+  getSession,
+  isClosed,
+  pendingControls,
+  secrets,
+  controlTimeoutMs,
+  emit,
+}) {
+  return async (toolName, input, options) => {
+    const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
+    if (toolName !== "AskUserQuestion") {
+      const immediate = evaluateToolPermissionPolicy({
+        toolName,
+        input,
+        session: getSession(),
+        toolUseID,
+      });
+      if (immediate) return immediate;
+    }
+
+    if (pendingControls.size >= MAX_PENDING_REQUESTS) {
+      return {
+        behavior: "deny",
+        message: "Too many pending interactive tool requests",
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    }
+
+    const isQuestion = toolName === "AskUserQuestion";
+    const requestId = `${isQuestion ? "q" : "perm"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const threadId = getSession()?.sessionId || "";
+
+    const requestParams = isQuestion
+      ? buildQuestionRequestParams({ threadId, turnId, requestId, input, toolUseID })
+      : buildPermissionRequestParams({
+          threadId,
+          turnId,
+          requestId,
+          toolName,
+          input,
+          options,
+          secrets,
+        });
+
+    if (isQuestion && requestParams.questions.length === 0) {
+      return {
+        behavior: "deny",
+        message: "AskUserQuestion contained no valid questions.",
+        ...(toolUseID ? { toolUseID } : {}),
+      };
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (decision) => {
+        if (settled) return;
+        settled = true;
+        controller.signal.removeEventListener("abort", onAbort);
+        options?.signal?.removeEventListener("abort", onAbort);
+        clearTimeout(timer);
+        pendingControls.delete(requestId);
+        resolve(decision);
+      };
+
+      const emitResolved = (reason) => {
+        const session = getSession();
+        if (!isClosed() && session) {
+          emit(makeRpcNotification("request/resolved", {
+            threadId: session.sessionId,
+            requestId,
+            reason,
+          }));
+        }
+      };
+
+      const onAbort = () => {
+        emitResolved("aborted");
+        finish({
+          behavior: "deny",
+          message: isQuestion ? "User cancelled tool execution." : "Turn aborted before decision",
+          ...(toolUseID ? { toolUseID } : {}),
+        });
+      };
+
+      const timer = setTimeout(() => {
+        emitResolved("expired");
+        finish({
+          behavior: "deny",
+          message: isQuestion ? "Question timed out before answer." : "Permission request expired.",
+          ...(toolUseID ? { toolUseID } : {}),
+        });
+      }, controlTimeoutMs);
+
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+      options?.signal?.addEventListener("abort", onAbort, { once: true });
+
+      pendingControls.set(requestId, {
+        kind: isQuestion ? "question" : "permission",
+        timer,
+        settleFromClient: (result, error) => {
+          const decision = isQuestion
+            ? parseQuestionReply(result, error, {
+                input,
+                questions: requestParams.questions,
+                toolUseID,
+              })
+            : parsePermissionReply(result, error, {
+                input,
+                toolUseID,
+                suggestions: options?.suggestions,
+                toolName,
+                session: getSession(),
+              });
+          finish(decision);
+        },
+        cancel: (reason) => {
+          finish({
+            behavior: "deny",
+            message: reason,
+            ...(toolUseID ? { toolUseID } : {}),
+          });
+        },
+      });
+
+      emit(makeRpcRequest(
+        requestId,
+        isQuestion ? "question/request" : "permission/request",
+        requestParams,
+      ));
+    });
   };
 }

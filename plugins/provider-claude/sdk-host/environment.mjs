@@ -181,15 +181,54 @@ export function hasConflictingAmbientSecrets(hostEnv = {}) {
   return false;
 }
 
+const ACCOUNT_ABSENCE_SENTINELS = new Set([
+  "",
+  "none",
+  "null",
+  "undefined",
+  "unauthenticated",
+  "signed_out",
+]);
+
+const ACCOUNT_UNKNOWN_SENTINELS = new Set(["unknown"]);
+
+/** Normalizes SDK account metadata strings, treating absence and unknown sentinels as empty. */
+export function normalizeAccountField(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (ACCOUNT_ABSENCE_SENTINELS.has(lower) || ACCOUNT_UNKNOWN_SENTINELS.has(lower)) {
+    return "";
+  }
+  return trimmed;
+}
+
+export function hasUnknownAccountSentinel(accountInfo = null) {
+  if (!accountInfo || typeof accountInfo !== "object") return false;
+  for (const field of [
+    accountInfo.apiKeySource,
+    accountInfo.tokenSource,
+    accountInfo.authMethod,
+    accountInfo.subscriptionType,
+    accountInfo.organization,
+    accountInfo.email,
+  ]) {
+    if (typeof field === "string" && ACCOUNT_UNKNOWN_SENTINELS.has(field.trim().toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function hasAmbiguousBillingSignals(accountInfo = null) {
   if (!accountInfo || typeof accountInfo !== "object") return false;
-  const apiKeySource = String(accountInfo.apiKeySource ?? "").trim().toLowerCase();
-  const tokenSource = String(accountInfo.tokenSource ?? "").trim().toLowerCase();
-  const authMethod = String(accountInfo.authMethod ?? "").trim().toLowerCase();
-  const subscriptionType = String(accountInfo.subscriptionType ?? "").trim();
+  const apiKeySource = normalizeAccountField(accountInfo.apiKeySource).toLowerCase();
+  const tokenSource = normalizeAccountField(accountInfo.tokenSource).toLowerCase();
+  const authMethod = normalizeAccountField(accountInfo.authMethod).toLowerCase();
+  const subscriptionType = normalizeAccountField(accountInfo.subscriptionType);
 
   const hasApi = Boolean(
-    (apiKeySource && apiKeySource !== "none")
+    apiKeySource
     || tokenSource === "api_key"
     || tokenSource === "console"
     || tokenSource === "anthropic_api_key"
@@ -212,6 +251,41 @@ export function hasAmbiguousBillingSignals(accountInfo = null) {
     || authMethod === "subscription",
   );
   return Number(hasApi) + Number(hasSso) + Number(hasSub) > 1;
+}
+
+/**
+ * Classifies a `Query.accountInfo()` probe result into normalized CLI/SDK auth
+ * and billing signals. Absence sentinels (e.g. `apiKeySource: "none"`) never count
+ * as authentication proof, while unknown or failed probes remain `"unknown"`.
+ */
+export function classifyAccountProbe(info, probeVerified) {
+  const verified = Boolean(probeVerified && info && typeof info === "object");
+  const billingMode = verified ? classifyBillingMode(info) : "unknown";
+  const ambiguousBilling = verified && hasAmbiguousBillingSignals(info);
+  const unknownSentinel = verified && hasUnknownAccountSentinel(info);
+  const accountLabel =
+    verified && typeof info.email === "string" && info.email.trim().includes("@")
+      ? info.email.trim()
+      : null;
+  const normalizedOrg = verified ? normalizeAccountField(info.organization) : "";
+  const normalizedApiKeySource = verified ? normalizeAccountField(info.apiKeySource) : "";
+  const normalizedTokenSource = verified ? normalizeAccountField(info.tokenSource) : "";
+  const hasAccountProof = Boolean(
+    verified
+    && info.loggedIn !== false
+    && (accountLabel || billingMode !== "unknown" || normalizedOrg || normalizedApiKeySource || normalizedTokenSource),
+  );
+  const cliStatus = hasAccountProof
+    ? "authenticated"
+    : verified && info.loggedIn === false
+      ? "signed_out"
+      : (verified && !unknownSentinel && info.loggedIn !== true)
+        ? "signed_out"
+        : "unknown";
+  const sdkStatus = hasAccountProof && billingMode !== "unknown" && !ambiguousBilling
+    ? "authorized"
+    : "missing";
+  return { billingMode, ambiguousBilling, accountLabel, hasAccountProof, cliStatus, sdkStatus };
 }
 
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
@@ -267,13 +341,13 @@ export function classifyBillingMode(accountInfo = null) {
   if (!accountInfo || typeof accountInfo !== "object") {
     return "unknown";
   }
-  const apiKeySource = String(accountInfo.apiKeySource ?? "").trim().toLowerCase();
-  const tokenSource = String(accountInfo.tokenSource ?? "").trim().toLowerCase();
-  const authMethod = String(accountInfo.authMethod ?? "").trim().toLowerCase();
-  const subscriptionType = String(accountInfo.subscriptionType ?? "").trim();
+  const apiKeySource = normalizeAccountField(accountInfo.apiKeySource).toLowerCase();
+  const tokenSource = normalizeAccountField(accountInfo.tokenSource).toLowerCase();
+  const authMethod = normalizeAccountField(accountInfo.authMethod).toLowerCase();
+  const subscriptionType = normalizeAccountField(accountInfo.subscriptionType);
 
   if (
-    (apiKeySource && apiKeySource !== "none")
+    apiKeySource
     || tokenSource === "api_key"
     || tokenSource === "console"
     || tokenSource === "anthropic_api_key"
@@ -555,4 +629,111 @@ export function evaluateAuthAndEntitlement({
       ? "Account authentication is present, but verified SDK billing authority could not be confirmed. Confirm account billing mode before starting a turn."
       : "Sign in through an approved provider flow on this target installation.",
   };
+}
+
+export function buildAuthAuthorityErrorData(auth, blockedOverride = false) {
+  return {
+    kind: "auth_authority",
+    version: 1,
+    targetInstallationId: auth.targetInstallationId ?? null,
+    targetAccount: auth.targetAccountId ?? null,
+    accountLabel: auth.accountLabel ?? null,
+    billingMode: auth.billingMode,
+    confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
+    billingConfirmationRequired: Boolean(auth.billingConfirmationRequired),
+    cliAuth: auth.cliAuth,
+    sdkAuth: auth.sdkAuth,
+    entitlement: blockedOverride ? "blocked_unverified" : auth.entitlement,
+    skipLogin: Boolean(auth.skipLogin),
+    allowedForInference: false,
+  };
+}
+
+const SESSION_SCOPE_KEYS = [
+  "installationId",
+  "accountId",
+  "launchProfile",
+  "configDir",
+  "endpoint",
+  "ambientSecretConflict",
+  "selectedBillingMethod",
+  "subscriptionScope",
+  "subscriberApproval",
+];
+
+const EXPECTED_SCOPE_KEYS = [
+  "installationId",
+  "accountId",
+  "launchProfile",
+  "selectedBillingMethod",
+  "subscriptionScope",
+];
+
+export function validateTurnScopeAndAuthority({
+  launchScope,
+  sessionScope,
+  params = {},
+  auth,
+  fallbackReason,
+}) {
+  if (!sessionScope || SESSION_SCOPE_KEYS.some((key) => sessionScope[key] !== launchScope[key])) {
+    return {
+      ok: false,
+      emitAccountUpdate: false,
+      message: "Session scope no longer matches the launch authority; refusing inference.",
+      data: buildAuthAuthorityErrorData(auth, true),
+    };
+  }
+  if (params.expectedScope !== undefined && params.expectedScope !== null) {
+    if (typeof params.expectedScope !== "object" || Array.isArray(params.expectedScope)) {
+      return {
+        ok: false,
+        emitAccountUpdate: false,
+        message: "Invalid turn scope verification payload; refusing inference.",
+        data: buildAuthAuthorityErrorData(auth, true),
+      };
+    }
+    const expected = params.expectedScope;
+    for (const key of EXPECTED_SCOPE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(expected, key) && (expected[key] ?? null) !== (launchScope[key] ?? null)) {
+        return {
+          ok: false,
+          emitAccountUpdate: false,
+          message: `Turn scope mismatch on ${key}; refusing inference.`,
+          data: buildAuthAuthorityErrorData(auth, true),
+        };
+      }
+    }
+  }
+  if (!auth.allowedForInference) {
+    return {
+      ok: false,
+      emitAccountUpdate: true,
+      message: auth.recoveryAction || fallbackReason,
+      data: buildAuthAuthorityErrorData(auth, false),
+    };
+  }
+  if (auth.billingMode === "subscription" && launchScope.subscriberApproval !== "approved_verified") {
+    const billingAllowed =
+      launchScope.selectedBillingMethod === null || launchScope.selectedBillingMethod === "subscription";
+    if (
+      launchScope.subscriptionScope !== LOCAL_OWNER_GENERAL_SCOPE
+      || !billingAllowed
+      || (launchScope.selectedBillingMethod === null && launchScope.ambientSecretConflict)
+      || launchScope.configDirConflict
+      || launchScope.endpointConflict
+      || auth.cliAuth !== "authenticated"
+      || auth.sdkAuth !== "authorized"
+      || auth.entitlement !== "not_required"
+      || params.hostTurnOrigin !== DIRECT_LOCAL_OWNER_ORIGIN
+    ) {
+      return {
+        ok: false,
+        emitAccountUpdate: false,
+        message: "Native Claude subscription turns require direct local owner General scope.",
+        data: buildAuthAuthorityErrorData(auth, true),
+      };
+    }
+  }
+  return { ok: true };
 }

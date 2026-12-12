@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { runtimeAuthBlockedAfterSignIn, type AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { runtimeSignInRequired } from "./RuntimeLoginActions";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { shouldRestoreRefusedDraft } from "./useComposerPrewriteRefusal";
 import { isProvenAdmissionRefusal } from "./chatSendStatus";
@@ -106,6 +107,19 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       },
     };
     expect(runtimeAuthBlockedAfterSignIn(seamlessNull)).toBe(false);
+    expect(runtimeSignInRequired(seamlessNull)).toBe(false);
+
+    const signedOutWithChoices: AgentRuntimeState = {
+      state: "loaded",
+      auth: "signedOut",
+      loginChoices: [
+        { id: "subscription", label: "Subscription" },
+        { id: "console", label: "Console" },
+        { id: "sso", label: "SSO" },
+      ],
+    };
+    expect(runtimeSignInRequired(signedOutWithChoices)).toBe(true);
+    expect(runtimeAuthBlockedAfterSignIn(signedOutWithChoices)).toBe(false);
 
     const ready: AgentRuntimeState = {
       state: "loaded",
