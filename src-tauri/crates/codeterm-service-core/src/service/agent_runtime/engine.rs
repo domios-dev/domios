@@ -1127,7 +1127,9 @@ pub async fn ensure_locked(
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
-pub(crate) use operation::{run_submit, run_submit_with_origin};
+#[cfg(test)]
+pub(crate) use operation::run_submit;
+pub(crate) use operation::run_submit_with_origin;
 
 pub(crate) fn record_completed_turn(session: &Session, thread: &str, turn: Option<&str>) {
     if let Some(turn) = turn {

@@ -744,7 +744,7 @@ fn subscription_scope_is_local_owner_general_only_and_keeps_distribution_approva
     let mut guard = fixture.service.mux.write();
     let target = guard.get_tab_mut(&tab).unwrap();
     target.agent_type = Some(provider_id);
-    crate::service::general_agent::apply_general_agent_kind(target);
+    crate::service::general_agent::identity::apply_general_agent_kind(target);
     assert_eq!(
         super::super::login::subscription_scope_for_tab(&fixture.service, target),
         "local_owner_general"

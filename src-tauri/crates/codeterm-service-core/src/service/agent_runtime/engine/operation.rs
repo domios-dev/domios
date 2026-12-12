@@ -126,6 +126,7 @@ pub async fn run(
 }
 
 /// Also reports whether any frame reached the runtime writer, so a failure before it is a proven zero-write.
+#[cfg(test)]
 pub(crate) async fn run_submit(
     svc: &ServiceContext,
     session: &Arc<Session>,

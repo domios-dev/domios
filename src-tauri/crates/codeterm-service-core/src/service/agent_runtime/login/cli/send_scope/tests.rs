@@ -39,7 +39,7 @@ fn setup_local_general_fixture() -> (ServiceFixture, String, String) {
         let mut guard = fixture.service.mux.write();
         let target = guard.get_tab_mut(&tab).unwrap();
         target.agent_type = Some(provider_id.clone());
-        crate::service::general_agent::apply_general_agent_kind(target);
+        crate::service::general_agent::identity::apply_general_agent_kind(target);
     }
     (fixture, tab, provider_id)
 }
@@ -315,7 +315,7 @@ fn direct_local_owner_flag_is_never_persisted_or_deserialized_from_user_send_sto
         pty_id: None,
         binding_nonce: "nonce-1".into(),
         pty_session_generation: None,
-        provider_id: "claude".into(),
+        provider_id: "fixture".into(),
         session_id: Some("thread-1".into()),
         observed_session_id: Some("thread-1".into()),
         prelaunch: false,

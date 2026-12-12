@@ -130,6 +130,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
 
   it("unblocks local-owner General subscription with entitlement=not_required (including null persisted confirmation) while keeping blocked states blocked", () => {
     const seamlessNull: AgentRuntimeState = {
+      epoch: 1,
       state: "loaded",
       auth: "signedIn",
       authAuthority: {
@@ -147,6 +148,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(runtimeSignInRequired(seamlessNull)).toBe(false);
 
     const signedOutWithChoices: AgentRuntimeState = {
+      epoch: 1,
       state: "loaded",
       auth: "signedOut",
       loginChoices: [
@@ -159,6 +161,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(runtimeAuthBlockedAfterSignIn(signedOutWithChoices)).toBe(false);
 
     const ready: AgentRuntimeState = {
+      epoch: 1,
       state: "loaded",
       auth: "signedIn",
       authAuthority: {
@@ -175,6 +178,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(runtimeAuthBlockedAfterSignIn(ready)).toBe(false);
 
     const blocked: AgentRuntimeState = {
+      epoch: 1,
       state: "loaded",
       auth: "signedIn",
       authAuthority: {

@@ -478,7 +478,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   // Local-owner General subscription readiness (`not_required`) preserves both confirmed
   // subscription and seamless null persisted confirmation without forging `verified`, while
   // conflicting persisted billing (`api`) or missing SDK readiness still blocks inference.
-  const localGeneralReady = runtimeAuthEventFromAccount({
+  const localGeneralReady = accountAuthEvent({
     account: {
       targetInstallationId: "inst-local",
       targetAccountId: "default",
@@ -496,7 +496,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(readyDetail.confirmedBillingMethod, "subscription");
   assert.equal(readyDetail.allowedForInference, true);
 
-  const seamlessNullReady = runtimeAuthEventFromAccount({
+  const seamlessNullReady = accountAuthEvent({
     account: {
       targetInstallationId: "inst-local",
       targetAccountId: "default",
@@ -516,7 +516,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(seamlessDetail.billingConfirmationRequired, false);
   assert.equal(seamlessDetail.allowedForInference, true);
 
-  const conflictingPersisted = runtimeAuthEventFromAccount({
+  const conflictingPersisted = accountAuthEvent({
     account: {
       targetInstallationId: "inst-local",
       targetAccountId: "default",

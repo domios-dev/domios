@@ -240,7 +240,7 @@ pub fn sdk_subscription_general_fixture(
             plugin_id: PROVIDER.into(),
             session_id: "own-thread".into(),
         };
-        crate::service::general_agent::apply_general_agent_kind(tab);
+        crate::service::general_agent::identity::apply_general_agent_kind(tab);
     }
     let fixture = ServiceFixture::new(mux);
     let root = fixture.temp.path().join("accounts");

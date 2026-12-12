@@ -83,16 +83,17 @@ try {
               const q: any = (async function* () {
                 const iter = prompt[Symbol.asyncIterator]();
                 const first = await iter.next();
-                const userUuid = first.value?.uuid || "u-1";
-                yield { type: "system", subtype: "init", session_id: "sess-gen-1" };
-                yield { type: "user", session_id: "sess-gen-1", uuid: userUuid, message: { role: "user", content: "hello" } };
+                const { uuid: userUuid, session_id: sessionId } = first.value;
+                assert.ok(userUuid && sessionId);
+                yield { type: "system", subtype: "init", session_id: sessionId };
+                yield { type: "user", session_id: sessionId, uuid: userUuid, message: { role: "user", content: "hello" } };
                 yield {
                   type: "assistant",
-                  session_id: "sess-gen-1",
+                  session_id: sessionId,
                   uuid: "a-1",
                   message: { role: "assistant", content: [{ type: "text", text: "Hello from Claude." }] },
                 };
-                yield { type: "result", subtype: "success", session_id: "sess-gen-1", result: "Hello from Claude." };
+                yield { type: "result", subtype: "success", session_id: sessionId, result: "Hello from Claude." };
               })();
               q.close = async () => {};
               q.accountInfo = async () => subAccount;
@@ -258,16 +259,17 @@ try {
             const q: any = (async function* () {
               const iter = prompt[Symbol.asyncIterator]();
               const first = await iter.next();
-              const userUuid = first.value?.uuid || "u-seamless";
-              yield { type: "system", subtype: "init", session_id: "sess-seamless-1" };
-              yield { type: "user", session_id: "sess-seamless-1", uuid: userUuid, message: { role: "user", content: "hi" } };
+              const { uuid: userUuid, session_id: sessionId } = first.value;
+              assert.ok(userUuid && sessionId);
+              yield { type: "system", subtype: "init", session_id: sessionId };
+              yield { type: "user", session_id: sessionId, uuid: userUuid, message: { role: "user", content: "hi" } };
               yield {
                 type: "assistant",
-                session_id: "sess-seamless-1",
+                session_id: sessionId,
                 uuid: "a-seamless",
                 message: { role: "assistant", content: [{ type: "text", text: "Seamless reply." }] },
               };
-              yield { type: "result", subtype: "success", session_id: "sess-seamless-1", result: "Seamless reply." };
+              yield { type: "result", subtype: "success", session_id: sessionId, result: "Seamless reply." };
             })();
             q.close = async () => {};
             q.accountInfo = async () => subAccount;
