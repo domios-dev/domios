@@ -16,25 +16,12 @@ export type ProviderBackgroundWorkTarget = {
   sessionId: string;
   bindingNonce: string;
   taskId: string;
-  runToken?: string;
-  handleGeneration?: number;
 };
 
 export type BackgroundStopRequestStatus = "pending" | "unconfirmed" | "written";
 
-export function providerBackgroundOutputSuffix({
-  sessionId,
-  bindingNonce,
-  taskId,
-  runToken,
-  handleGeneration,
-}: ProviderBackgroundWorkTarget): string {
-  const query = new URLSearchParams({ sessionId, bindingNonce, taskId });
-  if (runToken) query.set("runToken", runToken);
-  if (typeof handleGeneration === "number" && Number.isSafeInteger(handleGeneration) && handleGeneration > 0) {
-    query.set("handleGeneration", String(handleGeneration));
-  }
-  return `/agent/background-work?${query}`;
+export function providerBackgroundOutputSuffix({ sessionId, bindingNonce, taskId }: ProviderBackgroundWorkTarget): string {
+  return `/agent/background-work?${new URLSearchParams({ sessionId, bindingNonce, taskId })}`;
 }
 
 export type BackgroundStopResult =

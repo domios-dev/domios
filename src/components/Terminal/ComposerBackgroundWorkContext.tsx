@@ -7,12 +7,9 @@ import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
 type BackgroundWork = ReturnType<typeof useComposerBackgroundWork>;
 const ComposerBackgroundWorkContext = createContext<BackgroundWork>({
   items: [],
-  bindingKey: "",
   stop: async () => {},
   viewOutput: async () => undefined,
   askStop: async () => "pending",
-  dismissUnknown: () => {},
-  setPanelOpen: () => {},
   agentName: undefined,
   stopWarning: undefined,
   dismissStopWarning: () => {},

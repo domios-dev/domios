@@ -94,29 +94,26 @@ it("views provider process output and asks the bound agent to stop it until comp
   const view = harness([command, result], vi.fn(), { running: { "opaque-shell": "" }, kinds: { "opaque-shell": "shell" } });
   try {
     await act(async () => view.render());
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · fixture.mjs"]');
     expect(chip).not.toBeNull();
     await act(async () => chip!.click());
-    // Preview and details stay detached until the row is explicitly expanded.
-    expect(view.host.querySelector("pre")).toBeNull();
-    expect(view.host.querySelector("code")).toBeNull();
-    expect(calls).toEqual([]);
+    // Secondary actions live behind the chevron, not in an always-visible row under the pill.
+    expect(view.host.querySelector('button[aria-label="View output for fixture.mjs"]')).toBeNull();
     const chevron = view.host.querySelector<HTMLButtonElement>('button[aria-label="Details for fixture.mjs"]')!;
     expect(chevron).not.toBeNull();
     await act(async () => chevron.click());
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     expect(view.host.querySelector("code")?.textContent).toBe("node fixture.mjs");
     expect(view.host.textContent).toContain("Stop unavailable");
+    const output = view.host.querySelector<HTMLButtonElement>('button[aria-label="View output for fixture.mjs"]')!;
+    await act(async () => output.click());
     expect(view.host.querySelector("pre")?.textContent).toBe("fixture output");
     const ask = Array.from(view.host.querySelectorAll("button")).find(button => button.textContent === "Ask FixtureAgent to stop it");
     expect(ask).toBeDefined();
     await act(async () => { ask!.click(); ask!.click(); });
     expect(view.host.textContent).toContain("Stop request written");
     expect(view.host.contains(chip)).toBe(true);
-    // Collapse detaches the preview region cleanly.
-    await act(async () => chevron.click());
-    expect(view.host.querySelector("pre")).toBeNull();
     const bound = { tabId: "tab-a", request: { sessionId: "root", bindingNonce: "nonce", taskId: "opaque-shell" } };
     expect(calls).toEqual([
       ["agent_provider_background_output", bound],
@@ -163,7 +160,7 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
   try {
     await act(async () => { view.render(); });
     await act(async () => { await Promise.resolve(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const linked = view.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
     const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · build.mjs"]');
     expect(linked).not.toBeNull();
@@ -177,7 +174,6 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
     expect(panelStyle.touchAction).toBe("pan-y");
     expect(panel?.tabIndex).toBe(0);
     expect(panel?.querySelector("code,pre")).toBeNull();
-    expect(panel?.querySelector(".ct-work-state__dot")).toBeNull();
     expect(view.host.querySelector('button[aria-label="Choose fixture model"]')).not.toBeNull();
     expect(view.host.querySelector('[data-testid="agent-state"]')?.textContent).not.toContain(process.command);
     const details = panel!.querySelector<HTMLButtonElement>('button[aria-label="Details for build.mjs"]')!;
@@ -185,7 +181,7 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
     await act(async () => details.click());
     expect(details.getAttribute("aria-expanded")).toBe("true");
     expect(panel?.querySelector('[role="region"] code')?.textContent).toBe(process.command);
-    expect(panel?.querySelector('[role="region"] pre')?.textContent).toBe("build output");
+    expect(view.host.querySelectorAll('button[aria-label="View output for build.mjs"]')).toHaveLength(1);
     await act(async () => details.click());
     expect(panel?.querySelector('[role="region"]')).toBeNull();
     const stop = panel?.querySelector<HTMLButtonElement>('button[aria-label="Stop build.mjs"]');
@@ -219,21 +215,19 @@ it("omits a short-lived terminal chip and reveals one that remains in the roster
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await act(async () => view.render());
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_900); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
     expect(chip()).toBeNull();
     await act(async () => view.setProcesses([]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(chip()).toBeNull();
     await act(async () => view.setProcesses([{ ...process, processId: "persistent" }]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_900); });
-    expect(chip()).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     expect(chip()).not.toBeNull();
     await act(async () => view.setProcesses([]));
     expect(chip()).toBeNull();
     await act(async () => view.setProcesses([{ ...process, processId: "replacement" }]));
     expect(chip()).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(19_999); });
     expect(chip()).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(chip()).not.toBeNull();
@@ -264,24 +258,21 @@ it("counts provider-declared subagents in the shared bubble and inspects every c
   const shown = harness(messages, inspect);
   try {
     await act(async () => { shown.render(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const linked = shown.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
-    const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label="Sub-agent · Inspect the launch path"]');
+    const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label="1 background work, Sub-agent of Fixture Harness"]');
     expect(bubble).not.toBeNull();
     expect(shown.host.querySelectorAll('button[aria-label^="Open transcript for "]')).toHaveLength(0);
     await act(async () => { bubble?.click(); });
     const panel = shown.host.querySelector('[role="group"][aria-label="Background work"]');
     const list = panel?.querySelector('ul[aria-label="Subagents"]');
-    const rows = Array.from(list?.querySelectorAll("li.ct-bg-row") ?? []);
-    expect(rows).toHaveLength(4);
-    for (const row of rows) {
-      const trigger = row.querySelector<HTMLButtonElement>('button[aria-label^="Details for "]')!;
-      await act(async () => { trigger.click(); });
-      // Single-row accordion: at most one detail region open at a time.
-      expect(panel?.querySelectorAll('[role="region"]')).toHaveLength(1);
-      const transcript = row.querySelector<HTMLButtonElement>('button[aria-label^="Open transcript for "]')!;
-      expect(transcript).not.toBeNull();
+    expect(list?.querySelectorAll("li")).toHaveLength(4);
+    const transcripts = Array.from(list?.querySelectorAll<HTMLButtonElement>('button[aria-label^="Open transcript for "]') ?? []);
+    expect(transcripts).toHaveLength(4);
+    expect(shown.host.querySelectorAll('button[aria-label^="Open transcript for "]')).toHaveLength(4);
+    for (const transcript of transcripts) {
       expect(transcript.getAttribute("aria-label")).toContain("Sub-agent of Fixture Harness");
+      expect(transcript.title).toContain("Sub-agent of Fixture Harness");
       expect(transcript.disabled).toBe(false);
       await act(async () => { transcript.click(); });
     }
@@ -304,17 +295,13 @@ it("keeps mixed background work distinct from provider sub-agents", async () => 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await act(async () => { view.render(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · mixed.mjs"]');
     expect(bubble).not.toBeNull();
     expect(bubble!.title).toContain("Background process · mixed.mjs");
     await act(async () => { bubble!.click(); });
     const panel = view.host.querySelector('[role="group"][aria-label="Background work"]');
     expect(panel?.querySelector('button[aria-label="Details for mixed.mjs"]')).not.toBeNull();
-    expect(panel?.querySelector('[role="separator"].ct-bg-divider')).not.toBeNull();
-    const childDetails = panel?.querySelector<HTMLButtonElement>('button[aria-label="Details for Child task"]');
-    expect(childDetails).not.toBeNull();
-    await act(async () => { childDetails!.click(); });
     const transcript = panel?.querySelector<HTMLButtonElement>('button[aria-label="Open transcript for Child task, Sub-agent of Fixture Harness"]');
     expect(transcript).not.toBeNull();
     await act(async () => { transcript!.click(); });
@@ -325,52 +312,40 @@ it("keeps mixed background work distinct from provider sub-agents", async () => 
   }
 });
 
-it("shows Outcome unknown chip with zero running count and lets user remove unknown rows", async () => {
+it("shows no background row when nothing is running, even with dropped or ended tasks", async () => {
   configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
   setAgentDescriptors([{ id: "codex", display_name: "Fixture Harness" }] as ProviderDescriptor[]);
   const view = harness([], vi.fn(), { running: {}, unknown: { dropped: "Dropped task" }, ended: { completed: "Ended task" }, kinds: { bm76h90j0: "subagent", a2: "subagent", dropped: "subagent" } });
   try {
     await act(async () => { view.render(); });
     expect(view.host.querySelector('button[aria-label^="0 background work"]')).toBeNull();
-    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background work, outcome unknown"]');
-    expect(chip).not.toBeNull();
-    expect(chip?.textContent).toContain("Outcome unknown");
-    await act(async () => { chip!.click(); });
-    const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
-    expect(panel.textContent).not.toContain("Ended task");
-    expect(panel.querySelector('button[aria-label^="Stop "]')).toBeNull();
-    const details = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for Dropped task"]')!;
-    await act(async () => { details.click(); });
-    const remove = Array.from(panel.querySelectorAll("button")).find(btn => btn.textContent === "Remove from list");
-    expect(remove).toBeDefined();
-    await act(async () => { remove!.click(); });
-    expect(view.host.querySelector('button[aria-label="Background work, outcome unknown"]')).toBeNull();
+    expect(view.host.querySelector('[aria-label="Background work"]')).toBeNull();
   } finally {
     await act(async () => view.root.unmount());
   }
 });
 
-it("renders each live task in a flat Iris row without decorative dots and with readable names", async () => {
+it("renders each live task as one bubble with its state inside and a readable name", async () => {
   configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
   setAgentDescriptors([{ id: "codex", display_name: "Fixture Harness" }] as ProviderDescriptor[]);
   const view = harness([], vi.fn(), { running: { bm76h90j0: "", a2: "Run the release gate" }, unknown: { dropped: "Dropped task" }, ended: { completed: "Ended task" }, kinds: { bm76h90j0: "subagent", a2: "subagent", dropped: "subagent" } });
   try {
     await act(async () => { view.render(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="2 sub-agents"]');
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="2 background work, Sub-agent of Fixture Harness"]');
     expect(chip).not.toBeNull();
     await act(async () => { chip!.click(); });
     const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
-    expect(panel.querySelector(".ct-work-state__dot")).toBeNull();
-    const states = Array.from(panel.querySelectorAll<HTMLElement>(".ct-bg-row__state"));
-    expect(states.map((node) => node.getAttribute("data-state"))).toEqual(["running", "running", "unknown"]);
-    const internal = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for Sub-agent 1"]')!;
-    expect(internal).not.toBeNull();
+    const bubbles = Array.from(panel.querySelectorAll<HTMLButtonElement>('button[aria-label^="Open transcript for "]'));
+    expect(bubbles.map((bubble) => bubble.querySelector(".ct-work-state")?.getAttribute("data-state"))).toEqual(["running", "running", "unknown"]);
+    expect(bubbles.every((bubble) => bubble.closest("li")?.querySelectorAll(".ct-ctx-bubble").length === 1)).toBe(true);
+    const internal = bubbles.find((bubble) => bubble.getAttribute("aria-label")?.startsWith("Open transcript for Sub-agent"))!;
     expect(internal.textContent).not.toContain("bm76h90j0");
-    expect(internal.getAttribute("aria-description")).toContain("Sub-agent 1, running");
+    expect(internal.querySelector(".ct-work-bubble__ordinal")?.textContent).toBe("1");
+    expect(internal.getAttribute("aria-description")).toContain("Task Sub-agent 1, running");
     expect(internal.getAttribute("aria-description")).toContain("id bm76h90j0");
     expect(panel.textContent).toContain("Run the release gate");
-    expect(panel.querySelector('.ct-bg-row__state[data-state="unknown"]')?.textContent).toBe("outcome unknown");
+    expect(panel.querySelector('.ct-work-state[data-state="unknown"]')?.getAttribute("title")).toBe("No live evidence");
     expect(panel.textContent).not.toContain("Ended task");
   } finally {
     await act(async () => view.root.unmount());
@@ -391,7 +366,7 @@ it("surfaces OS-observed runtime background commands above the composer on an id
   const view = harness([], vi.fn(), undefined, [process]);
   try {
     await act(async () => view.render());
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const linked = view.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
     const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label^="Background process ·"]');
     expect(bubble).not.toBeNull();
@@ -436,14 +411,14 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
   const view = harness([], vi.fn(), undefined, [grouped]);
   try {
     await act(async () => view.render());
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · build.sh check"]');
     expect(chip).not.toBeNull();
     await act(async () => chip!.click());
     let panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
-    const cards = panel.querySelectorAll('li.ct-bg-row[data-kind="terminal"]');
+    const cards = panel.querySelectorAll("li.ct-background-command");
     expect(cards).toHaveLength(1);
-    const title = panel.querySelector(".ct-bg-row__name");
+    const title = panel.querySelector(".ct-ctx-bubble__title");
     expect(title?.textContent).toBe("build.sh check");
     const badge = panel.querySelector<HTMLElement>('.ct-work-bubble__ordinal[aria-label="3 helper processes"]');
     expect(badge?.textContent).toBe("+3");
@@ -458,10 +433,11 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     expect(rows[2].textContent).toContain("helper · pid 41209");
     expect(rows[3].textContent).toContain("helper · pid 40977");
     expect(panel.textContent).toContain("Stop ends all 4");
+    expect(panel.querySelector('button[aria-label="View output for build.sh check"]')).not.toBeNull();
 
     // Clicking Stop enters muted stopping state and disables stop without spinner.
     await act(async () => { stopBtn.click(); });
-    expect(panel.querySelector('.ct-bg-row__state[data-state="stopping"]')?.textContent).toBe("stopping…");
+    expect(panel.querySelector('.ct-work-state[data-state="stopping"]')?.textContent).toBe("stopping…");
     expect(stopBtn.disabled).toBe(true);
     await act(async () => { resolveStop({ status: "stopped", snapshot: snapshot([]) }); });
 
@@ -479,7 +455,7 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
       osPid: 50000,
     };
     await act(async () => view.setProcesses([manyHelpers, secondGroup]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     expect(view.host.querySelector('button[aria-label="2 background processes"]')).not.toBeNull();
     const replacementDetails = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for build.sh check"]');
@@ -487,7 +463,7 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     await act(async () => replacementDetails!.click());
     expect(panel.querySelector(".ct-background-command__proc--more")?.textContent).toBe("+2 more");
 
-    // Unknown shell item riding beside a live command explains restart uncertainty and offers removal.
+    // Unknown shell item riding beside a live command shows "No live evidence for this process." inside details.
     await act(async () => view.setProviderRoster({
       running: {}, unknown: { "stale-shell": "cargo check" }, ended: {}, kinds: { "stale-shell": "shell" },
       overflow: false, history_incomplete: false, history_initialized: true,
@@ -495,7 +471,7 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     const staleChevron = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for cargo check"]')!;
     expect(staleChevron).not.toBeNull();
     await act(async () => staleChevron.click());
-    expect(panel.textContent).toContain("The agent restarted while this was running.");
+    expect(panel.textContent).toContain("No live evidence for this process.");
   } finally {
     await act(async () => view.root.unmount());
     __setInvokeForTest(null);
@@ -511,12 +487,12 @@ it("labels provider shell cards from roster commands and uses a neutral label in
   });
   try {
     await act(async () => view.render());
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="2 background processes"]')!;
     expect(chip).not.toBeNull();
     await act(async () => chip.click());
     let panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
-    const titles = Array.from(panel.querySelectorAll(".ct-bg-row__name")).map(node => node.textContent);
+    const titles = Array.from(panel.querySelectorAll(".ct-ctx-bubble__title")).map(node => node.textContent);
     expect(titles).toEqual(["sleep 900", "node"]);
     expect(panel.textContent).not.toContain("opaque-raw-1");
     expect(panel.textContent).not.toContain("opaque-raw-2");
@@ -533,321 +509,13 @@ it("labels provider shell cards from roster commands and uses a neutral label in
       history_incomplete: false,
       history_initialized: true,
     }));
-    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
     panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     const neutralChip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process"]');
     expect(neutralChip).not.toBeNull();
     expect(view.host.textContent).not.toContain("opaque-raw-unlabelled");
-    expect(panel.querySelector(".ct-bg-row__name")?.textContent).toBe("Background process");
+    expect(panel.querySelector(".ct-ctx-bubble__title")?.textContent).toBe("Background process");
   } finally {
     await act(async () => view.root.unmount());
-  }
-});
-
-it("keeps short churn hidden next to an eligible job, reconciles elapsed time on return, and keeps Delayed independent", async () => {
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date("2026-10-17T12:00:00.000Z"));
-  configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
-  setAgentDescriptors([{ id: "codex", agent_runtime: { backgroundProcesses: true } }] as ProviderDescriptor[]);
-  const longProc = { threadId: "root", processId: "p-long", itemId: "i-long", command: "node long.mjs", cwd: "/work", osPid: 101 };
-  const shortProc = { threadId: "root", processId: "p-short", itemId: "i-short", command: "echo quick", cwd: "/work", osPid: 102 };
-  const returnProc = { threadId: "root", processId: "p-return", itemId: "i-return", command: "node return.mjs", cwd: "/work", osPid: 103 };
-  let state = {
-    workspaces: [],
-    tabs: { "tab-a": { title: "FixtureAgent", agent_type: "codex", agent_session_id: authority.rootThreadId, session_binding_nonce: authority.bindingNonce, agent_runtime_state: { state: "loaded", epoch: authority.epoch, backgroundProcesses: snapshot([longProc]) } } },
-    teams: [], active_workspace_id: null, focused_tab_id: null, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 0, pendingCloses: [],
-  } as unknown as ExtendedState;
-  const store = createMuxStateStore(() => state);
-  const host = document.createElement("div");
-  const root = createRoot(host);
-  const delayed = [{ id: "d-1", text: "Follow up later", scheduledAtMs: Date.now() + 60_000, state: "pending" as const }];
-  const setProcs = (procs: BackgroundProcessSnapshot["processes"]) => {
-    state = { ...state, tabs: { "tab-a": { ...state.tabs["tab-a"], agent_runtime_state: { state: "loaded" as const, epoch: authority.epoch, backgroundProcesses: snapshot(procs) } } } };
-    store.notify();
-  };
-  try {
-    await act(async () => {
-      root.render(
-        <MuxStateStoreContext.Provider value={store}>
-          <AgentInspectionProvider onInspect={vi.fn()}>
-            <ComposerBackgroundWorkProvider tabId="tab-a" messages={[]}>
-              <ComposerContextHeader
-                tabId="tab-a" workspaceId={null} delayed={delayed} adapter={adapter}
-                onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined}
-              />
-            </ComposerBackgroundWorkProvider>
-          </AgentInspectionProvider>
-        </MuxStateStoreContext.Provider>,
-      );
-    });
-    // Delayed chip renders immediately in the plan row even while background work is under 5s.
-    expect(host.querySelector('button[aria-label="1 delayed message"]')).not.toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_900); });
-    expect(host.querySelector('button[aria-label^="Background process"]')).toBeNull();
-    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-    expect(host.querySelector('button[aria-label="Background process · long.mjs"]')).not.toBeNull();
-
-    // Short sibling churning for 4.5s beside an eligible job never counts or flashes.
-    await act(async () => setProcs([shortProc, longProc]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(4_500); });
-    expect(host.querySelector('button[aria-label="Background process · long.mjs"]')).not.toBeNull();
-    expect(host.querySelector('button[aria-label="2 background processes"]')).toBeNull();
-    await act(async () => setProcs([longProc]));
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-    expect(host.querySelector('button[aria-label="Background process · long.mjs"]')).not.toBeNull();
-
-    // Returning to the tab reconciles elapsed time against Date.now() immediately via visibilitychange.
-    await act(async () => setProcs([longProc, returnProc]));
-    expect(host.querySelector('button[aria-label="2 background processes"]')).toBeNull();
-    vi.setSystemTime(Date.now() + 6_000);
-    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
-    expect(host.querySelector('button[aria-label="2 background processes"]')).not.toBeNull();
-    expect(host.querySelector('button[aria-label="1 delayed message"]')).not.toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    vi.useRealTimers();
-  }
-});
-
-it("stops one native Claude task explicitly, shows separate counts, jumps to chat source with reduced motion, and surfaces refusals", async () => {
-  configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
-  setAgentDescriptors([{ id: "claude", display_name: "Claude", supports_subagent_visibility: true }] as ProviderDescriptor[]);
-  const nowMs = Date.now();
-  const claudeMessages: NormalizedChatMessage[] = [
-    {
-      id: "bg:task:task-sh-1",
-      type: "custom",
-      content: "",
-      timestamp: new Date(nowMs - 10_000).toISOString(),
-      sourceSessionId: "root",
-      toolName: "background_task",
-      toolInput: {
-        background_task_id: "task-sh-1",
-        background_native_task_id: "task-sh-1",
-        background_run_token: "bg_host1_2_1",
-        background_handle_generation: 2,
-        background_tool_use_id: "toolu_sh1",
-        background_kind: "shell",
-        background_status: "running",
-        background_is_backgrounded: true,
-        background_command: "npm run test:watch",
-        background_progress: "14/20 passing",
-        background_can_stop: true,
-        background_started_at_ms: nowMs - 10_000,
-        background_binding_nonce: authority.bindingNonce,
-        background_runtime_epoch: authority.epoch,
-      },
-    },
-    {
-      id: "bg:task:task-ag-1",
-      type: "custom",
-      content: "",
-      timestamp: new Date(nowMs - 8_000).toISOString(),
-      sourceSessionId: "root",
-      toolName: "background_task",
-      toolInput: {
-        background_task_id: "task-ag-1",
-        background_native_task_id: "task-ag-1",
-        background_run_token: "bg_host1_2_2",
-        background_handle_generation: 2,
-        background_agent_id: "agent-abc",
-        background_tool_use_id: "toolu_ag1",
-        background_kind: "subagent",
-        background_status: "running",
-        background_is_backgrounded: true,
-        background_description: "Audit auth flow",
-        background_recent_steps: ["Reading src/auth.ts"],
-        background_can_stop: true,
-        background_started_at_ms: nowMs - 8_000,
-        background_binding_nonce: authority.bindingNonce,
-        background_runtime_epoch: authority.epoch,
-      },
-    },
-  ];
-
-  const stopCalls: unknown[] = [];
-  let shouldReject = false;
-  const { __setInvokeForTest } = await import("../../lib/bridge");
-  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
-    if (command === "agent_provider_ask_stop_background_work") {
-      stopCalls.push(args);
-      if (shouldReject) throw new Error("Task is no longer running");
-      return "written" as T;
-    }
-    if (command === "agent_provider_background_output") {
-      return { data: "14 passing" } as T;
-    }
-    throw new Error(`unexpected invoke: ${command}`);
-  });
-
-  const state = {
-    workspaces: [],
-    tabs: { "tab-a": { title: "ClaudeTab", agent_type: "claude", agent_session_id: authority.rootThreadId, session_binding_nonce: authority.bindingNonce, agent_runtime_state: { state: "loaded", epoch: authority.epoch } } },
-    teams: [], active_workspace_id: null, focused_tab_id: null, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 0, pendingCloses: [],
-  } as unknown as ExtendedState;
-  const store = createMuxStateStore(() => state);
-  const host = document.createElement("div");
-  const root = createRoot(host);
-  const scrollIntoView = vi.fn();
-  const prevCss = (globalThis as { CSS?: { escape?: (s: string) => string } }).CSS;
-  if (!prevCss?.escape) {
-    (globalThis as { CSS?: { escape: (s: string) => string } }).CSS = { escape: (s: string) => s };
-  }
-  const prevMatchMedia = window.matchMedia;
-  window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
-  try {
-    await act(async () => {
-      root.render(
-        <div data-testid="tab-session-chat">
-          <div data-testid="tab-session-chat-messages">
-            <div data-message-id="toolu_sh1" ref={(node) => { if (node) node.scrollIntoView = scrollIntoView; }} />
-          </div>
-          <MuxStateStoreContext.Provider value={store}>
-            <AgentInspectionProvider onInspect={vi.fn()}>
-              <ComposerBackgroundWorkProvider tabId="tab-a" messages={claudeMessages}>
-                <ComposerContextHeader
-                  tabId="tab-a" workspaceId={null} delayed={[]} adapter={adapter}
-                  onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined}
-                />
-              </ComposerBackgroundWorkProvider>
-            </AgentInspectionProvider>
-          </MuxStateStoreContext.Provider>
-        </div>,
-      );
-    });
-    const chip = host.querySelector<HTMLButtonElement>('button[aria-label="1 background command, 1 sub-agent"]');
-    expect(chip).not.toBeNull();
-    expect(chip?.querySelectorAll(".ct-bg-chip__pair")).toHaveLength(2);
-    await act(async () => chip!.click());
-    const panel = host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
-    expect(panel.querySelector('ul[aria-label="Background commands"]')).not.toBeNull();
-    expect(panel.querySelector('ul[aria-label="Subagents"]')).not.toBeNull();
-
-    // Expand command row and verify Show in chat jumps with behavior: auto under reduced motion.
-    await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="Details for npm run"]')!.click());
-    const showInChat = Array.from(panel.querySelectorAll("button")).find(btn => btn.textContent === "Show in chat");
-    expect(showInChat).toBeDefined();
-    await act(async () => showInChat!.click());
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "auto" });
-
-    // Stop only the shell task by its exact native task_id + runToken + handleGeneration; sibling stays untouched.
-    const stopShell = panel.querySelector<HTMLButtonElement>('button[aria-label="Stop npm run"]')!;
-    await act(async () => stopShell.click());
-    expect(stopCalls).toEqual([
-      {
-        tabId: "tab-a",
-        request: {
-          sessionId: "root",
-          bindingNonce: "nonce",
-          taskId: "task-sh-1",
-          runToken: "bg_host1_2_1",
-          handleGeneration: 2,
-        },
-      },
-    ]);
-
-    // Refusal surfaces error + stop not confirmed on target row while sibling remains running.
-    shouldReject = true;
-    await act(async () => stopShell.click());
-    expect(panel.querySelector('.ct-bg-row__state[data-state="unconfirmed"]')?.textContent).toBe("stop not confirmed");
-    expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Task is no longer running");
-    expect(panel.querySelector('button[aria-label="Stop Audit auth flow"]')).not.toBeNull();
-  } finally {
-    await act(async () => root.unmount());
-    window.matchMedia = prevMatchMedia;
-    if (!prevCss?.escape) {
-      (globalThis as { CSS?: unknown }).CSS = prevCss;
-    }
-    __setInvokeForTest(null);
-  }
-});
-
-it("isolates ExpandedOutputPreview across same-id replacement and replaces longer fetched output with a shorter newer tail", async () => {
-  configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
-  setAgentDescriptors([{ id: "claude", display_name: "Claude", supports_subagent_visibility: true }] as ProviderDescriptor[]);
-  const nowMs = Date.now();
-  const makeShellMsg = (runToken: string, outputTail?: string, outputSeq?: number): NormalizedChatMessage => ({
-    id: "bg:task:task-same",
-    type: "custom",
-    content: "",
-    timestamp: new Date(nowMs - 10_000).toISOString(),
-    sourceSessionId: "root",
-    toolName: "background_task",
-    toolInput: {
-      background_task_id: "task-same",
-      background_native_task_id: "task-same",
-      background_run_token: runToken,
-      background_handle_generation: 2,
-      background_kind: "shell",
-      background_status: "running",
-      background_is_backgrounded: true,
-      background_command: "node watch.mjs",
-      background_can_stop: true,
-      background_started_at_ms: nowMs - 10_000,
-      background_binding_nonce: authority.bindingNonce,
-      background_runtime_epoch: authority.epoch,
-      ...(outputTail !== undefined ? { background_output_tail: outputTail } : {}),
-      ...(outputSeq !== undefined ? { background_output_seq: outputSeq } : {}),
-    },
-  });
-
-  let resolveRunAOutput!: (v: { data: string; media_type: string }) => void;
-  const outputCalls: Array<{ runToken?: string }> = [];
-  const { __setInvokeForTest } = await import("../../lib/bridge");
-  __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
-    if (command === "agent_provider_background_output") {
-      const req = args?.request as { runToken?: string };
-      outputCalls.push({ runToken: req?.runToken });
-      if (req?.runToken === "bg_host1_2_A") {
-        return await new Promise((resolve) => { resolveRunAOutput = resolve; }) as T;
-      }
-      return { data: "very long initial output for run B exceeding short tail", media_type: "text/plain" } as T;
-    }
-    throw new Error(`unexpected invoke: ${command}`);
-  });
-
-  const state = {
-    workspaces: [],
-    tabs: { "tab-a": { title: "ClaudeTab", agent_type: "claude", agent_session_id: authority.rootThreadId, session_binding_nonce: authority.bindingNonce, agent_runtime_state: { state: "loaded", epoch: authority.epoch } } },
-    teams: [], active_workspace_id: null, focused_tab_id: null, notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 0, pendingCloses: [],
-  } as unknown as ExtendedState;
-  const store = createMuxStateStore(() => state);
-  const host = document.createElement("div");
-  const root = createRoot(host);
-  const renderWith = (msgs: NormalizedChatMessage[]) => root.render(
-    <MuxStateStoreContext.Provider value={store}>
-      <AgentInspectionProvider onInspect={vi.fn()}>
-        <ComposerBackgroundWorkProvider tabId="tab-a" messages={msgs}>
-          <ComposerContextHeader
-            tabId="tab-a" workspaceId={null} delayed={[]} adapter={adapter}
-            onEditDelayed={() => undefined} onDeleteDelayed={() => undefined} onScheduleDelayed={() => undefined}
-          />
-        </ComposerBackgroundWorkProvider>
-      </AgentInspectionProvider>
-    </MuxStateStoreContext.Provider>,
-  );
-
-  try {
-    await act(async () => renderWith([makeShellMsg("bg_host1_2_A")]));
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Background process · watch.mjs"]')!.click());
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Details for watch.mjs"]')!.click());
-    expect(outputCalls).toEqual([{ runToken: "bg_host1_2_A" }]);
-
-    // Replace Run A with Run B (same task_id, new runToken) while Run A's output fetch is still pending.
-    await act(async () => renderWith([makeShellMsg("bg_host1_2_B")]));
-    // Run A's detail region collapses automatically on replacement; late Run A output cannot leak.
-    expect(host.querySelector('[role="region"]')).toBeNull();
-    await act(async () => { resolveRunAOutput({ data: "stale-A-output", media_type: "text/plain" }); });
-    expect(host.textContent).not.toContain("stale-A-output");
-
-    // Expand Run B -> fetches Run B's long output, then a shorter newer live tail (higher outputSeq) replaces it.
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Details for watch.mjs"]')!.click());
-    expect(host.querySelector("pre")?.textContent).toBe("very long initial output for run B exceeding short tail");
-    await act(async () => renderWith([makeShellMsg("bg_host1_2_B", "short tail", 2)]));
-    expect(host.querySelector("pre")?.textContent).toBe("short tail");
-  } finally {
-    await act(async () => root.unmount());
-    __setInvokeForTest(null);
   }
 });

@@ -47,13 +47,12 @@ export function backgroundResponse(op:BackgroundOperation, reply:RpcReply):Runti
   const seen = new Set<string>();
   const processes:RuntimeBackgroundProcess[] = value.data.map(raw=>{
     const entry = object(raw);
-    const osPid = entry.osPid === undefined ? null : entry.osPid;
     if (!identifier(entry.processId) || !identifier(entry.itemId) || !identifier(entry.cwd)
       || typeof entry.command !== "string" || entry.command.length > 65536 || entry.command.includes("\0")
-      || (osPid !== null && (!Number.isInteger(osPid) || Number(osPid) < 1 || Number(osPid) > 4294967295))
+      || (entry.osPid !== null && (!Number.isInteger(entry.osPid) || Number(entry.osPid) < 1 || Number(entry.osPid) > 4294967295))
       || seen.has(entry.processId)) invalid("Invalid background process entry");
     seen.add(entry.processId);
-    return {processId:entry.processId,itemId:entry.itemId,command:entry.command,cwd:entry.cwd,osPid:osPid as number|null};
+    return {processId:entry.processId,itemId:entry.itemId,command:entry.command,cwd:entry.cwd,osPid:entry.osPid as number|null};
   });
   return {kind:"complete",result:{kind:"backgroundProcesses",threadId:op.threadId,processes,nextCursor:value.nextCursor as string|null}};
 }

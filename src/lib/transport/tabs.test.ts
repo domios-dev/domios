@@ -547,39 +547,3 @@ it("hydrates hoisted runtime_assets on local and relayed /api/mux/state reads", 
   const peerMux = await transport.mesh_peer_mux_state({ peerId: "peer-a" }) as { tabs: Record<string, { agent_runtime_state?: { iconSvg?: string } }> };
   expect(peerMux.tabs.owned.agent_runtime_state?.iconSvg).toBe("<svg/>");
 });
-
-it("forwards runToken and handleGeneration for native background actions while keeping PTY targets unchanged", async () => {
-  const { transport, calls } = fixture([
-    { data: "live tail", media_type: "text/plain" },
-    "pending",
-    { data: "pty tail", media_type: "text/plain" },
-  ]);
-  const nativeReq = {
-    sessionId: "sess-1",
-    bindingNonce: "nonce-1",
-    taskId: "task-1",
-    runToken: "bg_host1_2_5",
-    handleGeneration: 2,
-  };
-  await transport.agent_provider_background_output({ tabId: "tab-1", request: nativeReq });
-  await transport.agent_provider_ask_stop_background_work({ tabId: "tab-1", request: nativeReq });
-  await transport.agent_provider_background_output({
-    tabId: "tab-1",
-    request: { sessionId: "sess-1", bindingNonce: "nonce-1", taskId: "pty-1" },
-  });
-  expect(calls).toEqual([
-    expect.objectContaining({
-      method: "GET",
-      path: "/api/tabs/tab-1/agent/background-work?sessionId=sess-1&bindingNonce=nonce-1&taskId=task-1&runToken=bg_host1_2_5&handleGeneration=2",
-    }),
-    expect.objectContaining({
-      method: "POST",
-      path: "/api/tabs/tab-1/agent/background-work",
-      body: nativeReq,
-    }),
-    expect.objectContaining({
-      method: "GET",
-      path: "/api/tabs/tab-1/agent/background-work?sessionId=sess-1&bindingNonce=nonce-1&taskId=pty-1",
-    }),
-  ]);
-});

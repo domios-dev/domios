@@ -52,24 +52,4 @@ const launch = rows.at(-4) as Record<string, unknown>;
 assert.deepEqual(parseBackgroundWork({ ...launch, sessionId: "foreign" }), [{ id: "opaque-stopped", state: "running", kind: "shell", tool_use_id: "opaque-start" }]);
 assert.deepEqual(parseBackgroundWork({ type: "user", message: { content: "<task-notification><task-id>live</task-id><status>completed</status></task-notification>" } }), []);
 assert.deepEqual(parseBackgroundWork({ type: "user", origin: { kind: "human" }, message: { content: "<task-notification><task-id>live</task-id><status>completed</status></task-notification>" } }), []);
-assert.deepEqual(parseBackgroundWork({
-  type: "system", subtype: "task_started", sessionId: "own",
-  task_id: "fg-shell", tool_use_id: "tu-fg", task_type: "local_bash", command: "sleep 30", is_backgrounded: false,
-}), []);
-assert.deepEqual(parseBackgroundWork({
-  type: "system", subtype: "task_updated", sessionId: "own",
-  task_id: "fg-shell", tool_use_id: "tu-fg", task_type: "local_bash",
-  patch: { is_backgrounded: true, command: "sleep 30", output_file: "/tmp/claude/proj/own/tasks/fg-shell.output" },
-}), [{
-  id: "fg-shell", state: "running", kind: "shell", label: "sleep 30",
-  tool_use_id: "tu-fg", output_path: "/tmp/claude/proj/own/tasks/fg-shell.output",
-}]);
-assert.deepEqual(parseBackgroundWork({ type: "system", subtype: "task_progress", task_id: "fg-shell", summary: "tick" }), []);
-assert.deepEqual(parseBackgroundWork({
-  type: "system", subtype: "task_notification", task_id: "fg-shell", task_type: "local_bash", status: "stopped",
-}), [{ id: "fg-shell", state: "killed", kind: "shell" }]);
-assert.deepEqual(parseBackgroundWork({
-  type: "system", subtype: "task_started", task_id: "task-sub-1", agent_id: "agent-sub-1",
-  task_type: "local_agent", description: "Audit tests", is_backgrounded: true,
-}), [{ id: "task-sub-1", state: "running", kind: "subagent", label: "Audit tests" }]);
-console.log("31 passed, 0 failed");
+console.log("26 passed, 0 failed");

@@ -1811,88 +1811,6 @@ function toClaudeEntry(raw, messageContent) {
     ...content !== void 0 ? { message: { content } } : {}
   };
 }
-var BG_TASK_PREFIX = "bg:task:";
-var TERMINAL_BG_STATES = /* @__PURE__ */ new Set(["completed", "failed", "stopped"]);
-function isTerminalBgState(value) {
-  return typeof value === "string" && TERMINAL_BG_STATES.has(value);
-}
-function projectBackgroundTaskRow(ctx, state, rawTask, turnId) {
-  const taskId = asText3(rawTask.taskId);
-  if (!taskId) return null;
-  const rowId = `${BG_TASK_PREFIX}${taskId}`;
-  const prev = state.items[rowId];
-  const prevInput = asObject3(prev?.toolInput);
-  const incomingStatus = asText3(rawTask.status) ?? "running";
-  const incomingRunToken = asText3(rawTask.runToken);
-  const prevRunToken = asText3(prevInput.background_run_token);
-  const sameRun = prevRunToken && incomingRunToken ? prevRunToken === incomingRunToken : !prevRunToken && !incomingRunToken;
-  if (sameRun && isTerminalBgState(prevInput.background_status) && incomingStatus === "running" && (rawTask.toolUseId === void 0 || rawTask.toolUseId === prevInput.background_tool_use_id) && rawTask.startedAtMs === prevInput.background_started_at_ms) {
-    return null;
-  }
-  const kind = rawTask.kind === "shell" || rawTask.kind === "subagent" ? rawTask.kind : "unknown";
-  const nativeTaskId = asText3(rawTask.nativeTaskId);
-  const agentId = asText3(rawTask.agentId);
-  const toolUseId = asText3(rawTask.toolUseId) ?? (sameRun ? asText3(prevInput.background_tool_use_id) : void 0);
-  const handleGeneration = asNonNegInt(rawTask.handleGeneration) ?? 0;
-  const startedAtMs = asNonNegInt(rawTask.startedAtMs) ?? (sameRun ? asNonNegInt(prevInput.background_started_at_ms) : void 0);
-  const completedAtMs = asNonNegInt(rawTask.completedAtMs);
-  const recentSteps = Array.isArray(rawTask.recentSteps) ? rawTask.recentSteps.filter((step) => typeof step === "string" && Boolean(step.trim())).slice(-12) : sameRun && Array.isArray(prevInput.background_recent_steps) ? prevInput.background_recent_steps : void 0;
-  const incomingOutputSeq = asNonNegInt(rawTask.outputSeq);
-  const prevOutputSeq = sameRun ? asNonNegInt(prevInput.background_output_seq) : void 0;
-  let outputTail;
-  let outputSeq;
-  if (typeof rawTask.outputTail === "string") {
-    if (prevOutputSeq !== void 0 && incomingOutputSeq !== void 0 && incomingOutputSeq < prevOutputSeq) {
-      outputTail = typeof prevInput.background_output_tail === "string" ? prevInput.background_output_tail : rawTask.outputTail;
-      outputSeq = prevOutputSeq;
-    } else {
-      outputTail = rawTask.outputTail;
-      outputSeq = incomingOutputSeq ?? (prevOutputSeq !== void 0 ? prevOutputSeq + 1 : 1);
-    }
-  } else if (sameRun && typeof prevInput.background_output_tail === "string") {
-    outputTail = prevInput.background_output_tail;
-    outputSeq = prevOutputSeq;
-  }
-  const nextInput = {
-    background_task_id: taskId,
-    ...nativeTaskId ? { background_native_task_id: nativeTaskId } : {},
-    ...incomingRunToken ? { background_run_token: incomingRunToken } : {},
-    ...agentId ? { background_agent_id: agentId } : {},
-    ...toolUseId ? { background_tool_use_id: toolUseId } : {},
-    background_kind: kind,
-    background_status: incomingStatus,
-    background_is_backgrounded: rawTask.isBackgrounded === true,
-    background_can_stop: rawTask.canStop === true && incomingStatus === "running" && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0),
-    background_stopping: rawTask.stopping === true && incomingStatus === "running",
-    ...rawTask.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {},
-    ...asText3(rawTask.label) ? { background_label: asText3(rawTask.label) } : {},
-    ...asText3(rawTask.command) ? { background_command: asText3(rawTask.command) } : {},
-    ...asText3(rawTask.description) ? { background_description: asText3(rawTask.description) } : {},
-    ...asText3(rawTask.progress) ? { background_progress: asText3(rawTask.progress) } : {},
-    ...asText3(rawTask.summary) ? { background_summary: asText3(rawTask.summary) } : {},
-    ...asText3(rawTask.model) ? { background_model: asText3(rawTask.model) } : {},
-    ...typeof rawTask.exitCode === "number" && Number.isSafeInteger(rawTask.exitCode) ? { background_exit_code: rawTask.exitCode } : {},
-    ...startedAtMs !== void 0 ? { background_started_at_ms: startedAtMs } : {},
-    ...completedAtMs !== void 0 ? { background_completed_at_ms: completedAtMs } : {},
-    ...asText3(rawTask.outputPath) ? { background_output_path: asText3(rawTask.outputPath) } : {},
-    ...outputTail !== void 0 ? { background_output_tail: outputTail } : {},
-    ...outputSeq !== void 0 ? { background_output_seq: outputSeq } : {},
-    ...recentSteps?.length ? { background_recent_steps: recentSteps } : {},
-    background_handle_generation: handleGeneration,
-    background_binding_nonce: ctx.bindingNonce,
-    background_runtime_epoch: ctx.epoch
-  };
-  return stamp(state, {
-    id: rowId,
-    seq: prev?.seq ?? state.seq + 1,
-    type: "custom",
-    content: "",
-    ...startedAtMs !== void 0 ? { timestamp: new Date(startedAtMs).toISOString() } : {},
-    toolName: "background_task",
-    toolBackgroundTaskId: taskId,
-    toolInput: nextInput
-  }, turnId);
-}
 function normalizeIncomingItem(raw, state) {
   const id = asText3(raw.id) ?? asText3(raw.uuid);
   const type = asText3(raw.type);
@@ -2208,39 +2126,19 @@ function runtimeReduce(ctx, raw, frames) {
           break;
         }
         state.children[agentId] = { parentThreadId, ordinal };
-        const prevRow = state.items[`agent:${agentId}`];
-        const prevInput = asObject3(prevRow?.toolInput);
         const agentState = asText3(params.state) ?? "running";
-        const incomingRunToken = asText3(params.runToken);
-        const prevRunToken = asText3(prevInput.background_run_token);
-        const sameRun = prevRunToken && incomingRunToken ? prevRunToken === incomingRunToken : !prevRunToken && !incomingRunToken;
-        const prevStarted = asNonNegInt(prevInput.background_started_at_ms);
-        const incomingStarted = asNonNegInt(params.startedAtMs);
-        if (sameRun && isTerminalBgState(prevInput.agent_state) && agentState === "running" && incomingStarted === prevStarted) {
-          break;
-        }
-        const description = asText3(params.description) ?? (sameRun ? asText3(prevInput.agent_description) : void 0);
-        const model = asText3(params.model) ?? (sameRun ? asText3(prevInput.agent_model) : void 0);
+        const description = asText3(params.description);
+        const model = asText3(params.model);
         const summary = asText3(params.summary);
-        const nativeTaskId = asText3(params.taskId) ?? (sameRun ? asText3(prevInput.background_task_id) : void 0);
-        const toolUseId = asText3(params.toolUseId) ?? (sameRun ? asText3(prevInput.background_tool_use_id) : void 0);
-        const handleGeneration = asNonNegInt(params.handleGeneration) ?? 0;
-        const progress = asText3(params.progress);
-        const recentSteps = Array.isArray(params.recentSteps) ? params.recentSteps.filter((step) => typeof step === "string" && Boolean(step.trim())).slice(-12) : void 0;
-        const startedAtMs = incomingStarted ?? (sameRun ? prevStarted : void 0);
-        const completedAtMs = asNonNegInt(params.completedAtMs);
-        const toolStatus = agentState === "running" ? "running" : agentState === "failed" ? "error" : agentState === "stopped" ? "interrupted" : "completed";
-        const canStopAgent = params.canStop === true && agentState === "running" && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0);
         const item = stamp(state, {
           id: `agent:${agentId}`,
           seq: state.seq + 1,
           type: "tool_call",
           content: "",
-          ...startedAtMs !== void 0 ? { timestamp: new Date(startedAtMs).toISOString() } : {},
           toolId: agentId,
           toolKind: "agent",
           toolName: "agent_activity",
-          toolStatus,
+          toolStatus: agentState === "running" ? "running" : agentState === "failed" ? "error" : "completed",
           ...summary ? { toolResult: summary } : {},
           toolInput: {
             agent_id: agentId,
@@ -2250,19 +2148,7 @@ function runtimeReduce(ctx, raw, frames) {
             agent_binding_nonce: ctx.bindingNonce,
             agent_runtime_epoch: ctx.epoch,
             ...description ? { agent_description: description } : {},
-            ...model ? { agent_model: model } : {},
-            ...nativeTaskId ? { background_task_id: nativeTaskId } : {},
-            ...incomingRunToken ? { background_run_token: incomingRunToken } : {},
-            ...handleGeneration > 0 ? { background_handle_generation: handleGeneration } : {},
-            ...toolUseId ? { background_tool_use_id: toolUseId } : {},
-            ...typeof params.isBackgrounded === "boolean" ? { background_is_backgrounded: params.isBackgrounded } : {},
-            ...canStopAgent ? { background_can_stop: true } : {},
-            ...params.stopping === true && agentState === "running" ? { background_stopping: true } : {},
-            ...params.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {},
-            ...progress ? { background_progress: progress } : {},
-            ...startedAtMs !== void 0 ? { background_started_at_ms: startedAtMs } : {},
-            ...completedAtMs !== void 0 ? { background_completed_at_ms: completedAtMs } : {},
-            ...recentSteps?.length ? { agent_actions: recentSteps.map((step, index) => ({ id: `${agentId}:step:${index}`, kind: "generic", summary: step, status: index === recentSteps.length - 1 && agentState === "running" ? "pending" : "success" })) } : {}
+            ...model ? { agent_model: model } : {}
           },
           collapsed: true
         }, turnId);
@@ -2273,64 +2159,13 @@ function runtimeReduce(ctx, raw, frames) {
             threadId: agentId,
             parentThreadId,
             state: agentState === "running" ? "working" : "idle",
-            ...agentState === "failed" ? { detail: "failed" } : agentState === "stopped" ? { detail: "interrupted" } : {}
+            ...agentState === "failed" ? { detail: "failed" } : {}
           }
         );
         break;
       }
-      case "background/taskUpdated": {
-        const rawTask = asObject3(params.task);
-        const row = projectBackgroundTaskRow(ctx, state, rawTask, turnId);
-        if (row) {
-          events.push({ kind: "chatItem", threadId, item: row });
-        }
-        break;
-      }
-      case "background/tasksChanged": {
-        const list = Array.isArray(params.tasks) ? params.tasks : [];
-        const presentRowIds = /* @__PURE__ */ new Set();
-        for (const entry of list) {
-          const rawTask = asObject3(entry);
-          const row = projectBackgroundTaskRow(ctx, state, rawTask, turnId);
-          if (row) {
-            presentRowIds.add(row.id);
-            events.push({ kind: "chatItem", threadId, item: row });
-          }
-        }
-        for (const [id, existingRow] of Object.entries(state.items)) {
-          if (!id.startsWith(BG_TASK_PREFIX) || presentRowIds.has(id)) continue;
-          const prevInput = asObject3(existingRow.toolInput);
-          if (prevInput.background_status !== "running") continue;
-          const updated = stamp(state, {
-            ...existingRow,
-            toolInput: {
-              ...prevInput,
-              background_status: "unknown",
-              background_can_stop: false,
-              background_stopping: false
-            }
-          }, turnId);
-          events.push({ kind: "chatItem", threadId, item: updated });
-        }
-        break;
-      }
       case "compaction/completed": {
         delete state.lastSuccessfulTurnId;
-        for (const [id, existingRow] of Object.entries(state.items)) {
-          if (!id.startsWith(BG_TASK_PREFIX)) continue;
-          const prevInput = asObject3(existingRow.toolInput);
-          if (prevInput.background_status !== "running") continue;
-          const updated = stamp(state, {
-            ...existingRow,
-            toolInput: {
-              ...prevInput,
-              background_status: "unknown",
-              background_can_stop: false,
-              background_stopping: false
-            }
-          }, turnId);
-          events.push({ kind: "chatItem", threadId, item: updated });
-        }
         const itemId = asText3(params.itemId);
         if (itemId) {
           events.push({ kind: "contextCompacted", threadId, itemId });
@@ -2952,41 +2787,6 @@ function planMcpControl(ctx, op) {
   }
   fail2("invalid_schema", "Unsupported MCP control action");
 }
-var TASK_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
-var RUN_TOKEN_RE = /^[A-Za-z0-9_-]{8,160}$/;
-var VALID_STOP_TASK_STATUSES = /* @__PURE__ */ new Set(["pending", "stopped", "completed", "failed"]);
-function planBackgroundTaskControl(ctx, op, method) {
-  const threadId = op.threadId ?? ctx.threadId;
-  if (!threadId) {
-    fail2("binding_mismatch", "Background task control requires a bound Claude SDK session");
-  }
-  if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
-    fail2("invalid_schema", "Background task control requires an object payload");
-  }
-  const next = asObject5(op.value);
-  for (const key of Object.keys(next)) {
-    if (!["taskId", "runToken", "expectedGeneration"].includes(key)) {
-      fail2("invalid_schema", "Unexpected background task control field");
-    }
-  }
-  const taskId = asText5(next.taskId);
-  if (!taskId || !TASK_ID_RE.test(taskId)) {
-    fail2("invalid_schema", "Background task control requires a valid native taskId");
-  }
-  const runToken = asText5(next.runToken);
-  if (!runToken || !RUN_TOKEN_RE.test(runToken)) {
-    fail2("invalid_schema", "Background task control requires an exact runToken");
-  }
-  const expectedGeneration = next.expectedGeneration;
-  if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
-    fail2("invalid_schema", "Background task control requires a positive expectedGeneration");
-  }
-  return rpcRequest(
-    method,
-    { threadId, taskId, runToken, expectedGeneration },
-    { stage: method, threadId, taskId, runToken, expectedGeneration }
-  );
-}
 function ownsOrDescends(ctx, threadId) {
   if (ctx.threadId === threadId) return true;
   return ctx.threadParents.some((parent) => parent.threadId === threadId);
@@ -3132,12 +2932,6 @@ function runtimePlan(ctx, op) {
       if (op.action === "mcp") {
         return planMcpControl(ctx, op);
       }
-      if (op.action === "stopTask") {
-        return planBackgroundTaskControl(ctx, op, "session/stopTask");
-      }
-      if (op.action === "taskOutput") {
-        return planBackgroundTaskControl(ctx, op, "session/taskOutput");
-      }
       if (op.action === "settings") {
         const next = asObject5(op.value);
         for (const key of Object.keys(next)) {
@@ -3196,26 +2990,6 @@ function runtimeResponse(ctx, op, rawState, reply) {
         return refused("MCP control request was refused by session policy", "provider_refused", false);
       }
       return refused("MCP control failed", "provider_refused", false);
-    }
-    if (op.kind === "control" && (op.action === "stopTask" || op.action === "taskOutput")) {
-      if (reply.error.code === -32011) {
-        const errorData2 = asObject5(reply.error.data);
-        const code2 = errorData2.cliAuth === "signed_out" ? "authentication_required" : "provider_refused";
-        return refused("Account access is blocked pending verified billing or entitlement authority", code2, false);
-      }
-      if (reply.error.code === -32012) {
-        return refused("Live session handle or task run changed or mismatched", "binding_mismatch", false);
-      }
-      if (reply.error.code === -32010) {
-        return refused("Live session handle is unavailable", "provider_refused", false);
-      }
-      if (reply.error.code === -32601) {
-        return refused("Background task action is unsupported by this runtime", "provider_refused", false);
-      }
-      if (reply.error.code === -32602) {
-        return refused(reply.error.message || "Background task request was refused", "provider_refused", false);
-      }
-      return refused(reply.error.message || "Background task request failed", "provider_refused", false);
     }
     const errorData = asObject5(reply.error.data);
     const isEntitlementBlocked = reply.error.code === -32011;
@@ -3386,33 +3160,6 @@ function runtimeResponse(ctx, op, rawState, reply) {
           }
         };
       }
-      if (state.stage === "session/stopTask" || state.stage === "session/taskOutput") {
-        const expectedThreadId = asText5(state.threadId) ?? op.threadId ?? ctx.threadId;
-        const responseThreadId = asText5(value.threadId);
-        const expectedTaskId = asText5(state.taskId);
-        const responseTaskId = asText5(value.taskId);
-        const expectedRunToken = asText5(state.runToken);
-        const responseRunToken = asText5(value.runToken);
-        const expectedGeneration = typeof state.expectedGeneration === "number" ? state.expectedGeneration : 0;
-        const responseGeneration = typeof value.generation === "number" && Number.isSafeInteger(value.generation) ? value.generation : 0;
-        if (!expectedThreadId || responseThreadId !== expectedThreadId || !expectedTaskId || responseTaskId !== expectedTaskId || !expectedRunToken || responseRunToken !== expectedRunToken || expectedGeneration <= 0 || responseGeneration !== expectedGeneration) {
-          return refused("Claude SDK background task reply identity mismatch", "binding_mismatch");
-        }
-        if (state.stage === "session/stopTask") {
-          const status = asText5(value.status);
-          if (!status || !VALID_STOP_TASK_STATUSES.has(status)) {
-            return refused("Claude SDK stopTask reply status unverified", "invalid_schema");
-          }
-        } else {
-          if (typeof value.output !== "string") {
-            return refused("Claude SDK taskOutput reply lacked output payload", "invalid_schema");
-          }
-          if (typeof value.outputSeq !== "number" || !Number.isSafeInteger(value.outputSeq) || value.outputSeq <= 0) {
-            return refused("Claude SDK taskOutput reply lacked valid outputSeq", "invalid_schema");
-          }
-        }
-        return { kind: "complete", result: { kind: "done" } };
-      }
       if (state.stage === "commands") {
         const threadId = op.threadId ?? ctx.threadId;
         const commands = normalizeCommands2(value.commands);
@@ -3434,19 +3181,10 @@ var TASK_ID = /^[A-Za-z0-9_-]{1,256}$/;
 function notificationEndState(status) {
   if (status === "completed" || status === "killed" || status === "failed") return status;
   if (status === "stopped") return "killed";
-  if (status === "error") return "failed";
   return void 0;
 }
 function object4(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
-}
-function validId(value) {
-  return typeof value === "string" && TASK_ID.test(value) ? value : void 0;
-}
-function validShellOutputPath(path, session, id) {
-  if (typeof path !== "string" || typeof session !== "string") return void 0;
-  const [root, key, owner, directory, filename] = path.split(/[\\/]/).slice(-5);
-  return /^claude(?:-[0-9]+)?$/.test(root ?? "") && key && owner === session && directory === "tasks" && filename === `${id}.output` ? path : void 0;
 }
 function shellOutputPath(content, session, id) {
   if (!Array.isArray(content) || typeof session !== "string") return;
@@ -3457,26 +3195,10 @@ function shellOutputPath(content, session, id) {
     if (!block.content.startsWith(prefix)) continue;
     const end = block.content.indexOf(". You will be notified", prefix.length);
     if (end < 0) continue;
-    return validShellOutputPath(block.content.slice(prefix.length, end), session, id);
+    const path = block.content.slice(prefix.length, end);
+    const [root, key, owner, directory, filename] = path.split(/[\\/]/).slice(-5);
+    return /^claude(?:-[0-9]+)?$/.test(root ?? "") && key && owner === session && directory === "tasks" && filename === `${id}.output` ? path : void 0;
   }
-}
-function classifyTaskKind(taskType, hasAgentId) {
-  const normalized = typeof taskType === "string" ? taskType.trim().toLowerCase() : "";
-  if (normalized === "local_bash" || normalized === "bash" || normalized === "shell" || normalized === "command" || normalized === "monitor") {
-    return "shell";
-  }
-  if (normalized === "local_agent" || normalized === "remote_agent" || normalized === "in_process_teammate" || normalized === "subagent" || normalized === "agent") {
-    return "subagent";
-  }
-  return !normalized && hasAgentId ? "subagent" : void 0;
-}
-function systemTaskId(row, patch, kind) {
-  const direct = validId(row.task_id) ?? validId(patch?.task_id);
-  if (direct) return direct;
-  if (kind === "subagent") {
-    return validId(row.agent_id) ?? validId(row.subagent_id) ?? validId(patch?.agent_id);
-  }
-  return void 0;
 }
 function boundedLabel(value) {
   if (typeof value !== "string") return void 0;
@@ -3503,7 +3225,7 @@ function parseBackgroundToolCalls(value) {
     const name = typeof block.name === "string" ? block.name.trim() : "";
     const lower = name.toLowerCase();
     const input = object4(block.input);
-    if (lower === "bash" || lower === "shell" || lower === "exec" || lower === "powershell" || lower === "pwsh") {
+    if (lower === "bash" || lower === "shell" || lower === "exec") {
       const command = boundedLabel(input?.command);
       if (command) calls.push({ id: block.id, label: command, kind: "shell" });
     } else if ((name === "Agent" || name === "Task") && typeof input?.prompt === "string") {
@@ -3518,78 +3240,6 @@ function parseBackgroundWork(value) {
   if (!row) return [];
   if (row.type === "summary" || row.isCompactSummary === true || row.type === "system" && ["compact_boundary", "init", "resume"].includes(String(row.subtype))) {
     return [{ id: "", state: "session_boundary" }];
-  }
-  if (row.type === "system") {
-    const subtype = typeof row.subtype === "string" ? row.subtype : "";
-    const session = row.sessionId ?? row.session_id;
-    if (subtype === "task_started") {
-      if (row.is_backgrounded === false) return [];
-      const kind = classifyTaskKind(row.task_type, Boolean(validId(row.agent_id) || validId(row.subagent_id)));
-      const id = systemTaskId(row, null, kind);
-      if (!id) return [];
-      const label = kind === "shell" ? boundedLabel(row.command ?? row.description) : boundedLabel(row.description ?? row.command);
-      const toolUseId = validId(row.tool_use_id);
-      const outputPath = kind === "shell" ? validShellOutputPath(row.output_file ?? row.output_path, session, id) : void 0;
-      return [{
-        id,
-        state: "running",
-        ...kind && { kind },
-        ...label && { label },
-        ...toolUseId && { tool_use_id: toolUseId },
-        ...outputPath && { output_path: outputPath }
-      }];
-    }
-    if (subtype === "task_updated") {
-      const patch = object4(row.patch);
-      if (!patch) return [];
-      const kind = classifyTaskKind(
-        patch.task_type ?? row.task_type,
-        Boolean(validId(row.agent_id) || validId(row.subagent_id) || validId(patch.agent_id))
-      );
-      const id = systemTaskId(row, patch, kind);
-      if (!id) return [];
-      const toolUseId = validId(row.tool_use_id ?? patch.tool_use_id);
-      const label = kind === "shell" ? boundedLabel(patch.command ?? row.command ?? patch.description ?? row.description) : boundedLabel(patch.description ?? row.description ?? patch.command ?? row.command);
-      const endState = notificationEndState(typeof patch.status === "string" ? patch.status : void 0);
-      if (endState) {
-        return [{
-          id,
-          state: endState,
-          ...kind && { kind },
-          ...label && { label },
-          ...toolUseId && { tool_use_id: toolUseId }
-        }];
-      }
-      if (patch.is_backgrounded === true) {
-        const outputPath = kind === "shell" ? validShellOutputPath(patch.output_file ?? patch.output_path ?? row.output_file ?? row.output_path, session, id) : void 0;
-        return [{
-          id,
-          state: "running",
-          ...kind && { kind },
-          ...label && { label },
-          ...toolUseId && { tool_use_id: toolUseId },
-          ...outputPath && { output_path: outputPath }
-        }];
-      }
-      return [];
-    }
-    if (subtype === "task_notification") {
-      const endState = notificationEndState(typeof row.status === "string" ? row.status : void 0);
-      if (!endState) return [];
-      const kind = classifyTaskKind(row.task_type, Boolean(validId(row.agent_id) || validId(row.subagent_id)));
-      const id = systemTaskId(row, null, kind);
-      if (!id) return [];
-      const toolUseId = validId(row.tool_use_id);
-      const label = boundedLabel(row.description ?? row.command);
-      return [{
-        id,
-        state: endState,
-        ...kind && { kind },
-        ...label && { label },
-        ...toolUseId && { tool_use_id: toolUseId }
-      }];
-    }
-    return [];
   }
   const result = object4(row.toolUseResult);
   const content = object4(row.message)?.content;

@@ -56,12 +56,6 @@ for (const [name,hooks] of [["source",{runtimePlan,runtimeResponse}],["bundle",b
     const result=hooks.runtimeResponse(context,operation,null,{kind:"error",error:{code:-32600,message:"thread not found: foreign"}});
     assert.equal(result.kind,"refused");
     assert.equal(hooks.runtimeResponse(context,operation,null,{kind:"error",error:{code:-32603,message:`thread not found: ${operation.threadId}`}}).kind,"refused");
-    const omittedPid = plain(respond({data:[{processId:"p-null",itemId:"i-null",command:"sleep 10",cwd:"/work"}],nextCursor:null}));
-    assert.equal(omittedPid.kind,"complete");
-    if (omittedPid.kind === "complete" && omittedPid.result.kind === "backgroundProcesses") {
-      assert.equal(omittedPid.result.processes[0].osPid, null);
-    }
-    assert.throws(()=>respond({data:[{processId:"p-bad",itemId:"i-bad",command:"sleep 10",cwd:"/work",osPid:0}],nextCursor:null}));
   });
 }
 

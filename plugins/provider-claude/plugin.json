@@ -526,8 +526,6 @@
           "session/mcpStatus",
           "session/mcpReconnect",
           "session/mcpToggle",
-          "session/stopTask",
-          "session/taskOutput",
           "session/compact",
           "session/close"
         ]
@@ -542,8 +540,6 @@
         "item/delta",
         "item/completed",
         "subagent/updated",
-        "background/taskUpdated",
-        "background/tasksChanged",
         "compaction/completed",
         "context/updated",
         "usage/updated",

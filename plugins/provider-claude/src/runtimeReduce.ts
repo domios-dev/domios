@@ -295,111 +295,6 @@ function toClaudeEntry(raw: Record<string, unknown>, messageContent?: string): C
   };
 }
 
-const BG_TASK_PREFIX = "bg:task:";
-const TERMINAL_BG_STATES = new Set(["completed", "failed", "stopped"]);
-
-function isTerminalBgState(value: unknown): boolean {
-  return typeof value === "string" && TERMINAL_BG_STATES.has(value);
-}
-
-function projectBackgroundTaskRow(
-  ctx: RuntimeContext,
-  state: ClaudeReduceState,
-  rawTask: Record<string, unknown>,
-  turnId?: string,
-): ChatMsg | null {
-  const taskId = asText(rawTask.taskId);
-  if (!taskId) return null;
-  const rowId = `${BG_TASK_PREFIX}${taskId}`;
-  const prev = state.items[rowId];
-  const prevInput = asObject(prev?.toolInput);
-  const incomingStatus = asText(rawTask.status) ?? "running";
-  const incomingRunToken = asText(rawTask.runToken);
-  const prevRunToken = asText(prevInput.background_run_token);
-  const sameRun = prevRunToken && incomingRunToken
-    ? prevRunToken === incomingRunToken
-    : !prevRunToken && !incomingRunToken;
-  // Late non-terminal progress must not revive a terminal background task for the same run.
-  if (
-    sameRun
-    && isTerminalBgState(prevInput.background_status)
-    && incomingStatus === "running"
-    && (rawTask.toolUseId === undefined || rawTask.toolUseId === prevInput.background_tool_use_id)
-    && rawTask.startedAtMs === prevInput.background_started_at_ms
-  ) {
-    return null;
-  }
-  const kind = rawTask.kind === "shell" || rawTask.kind === "subagent" ? rawTask.kind : "unknown";
-  const nativeTaskId = asText(rawTask.nativeTaskId);
-  const agentId = asText(rawTask.agentId);
-  const toolUseId = asText(rawTask.toolUseId) ?? (sameRun ? asText(prevInput.background_tool_use_id) : undefined);
-  const handleGeneration = asNonNegInt(rawTask.handleGeneration) ?? 0;
-  const startedAtMs = asNonNegInt(rawTask.startedAtMs) ?? (sameRun ? asNonNegInt(prevInput.background_started_at_ms) : undefined);
-  const completedAtMs = asNonNegInt(rawTask.completedAtMs);
-  const recentSteps = Array.isArray(rawTask.recentSteps)
-    ? rawTask.recentSteps.filter((step): step is string => typeof step === "string" && Boolean(step.trim())).slice(-12)
-    : sameRun && Array.isArray(prevInput.background_recent_steps)
-      ? prevInput.background_recent_steps
-      : undefined;
-  const incomingOutputSeq = asNonNegInt(rawTask.outputSeq);
-  const prevOutputSeq = sameRun ? asNonNegInt(prevInput.background_output_seq) : undefined;
-  let outputTail: string | undefined;
-  let outputSeq: number | undefined;
-  if (typeof rawTask.outputTail === "string") {
-    if (prevOutputSeq !== undefined && incomingOutputSeq !== undefined && incomingOutputSeq < prevOutputSeq) {
-      outputTail = typeof prevInput.background_output_tail === "string" ? prevInput.background_output_tail : rawTask.outputTail;
-      outputSeq = prevOutputSeq;
-    } else {
-      outputTail = rawTask.outputTail;
-      outputSeq = incomingOutputSeq ?? (prevOutputSeq !== undefined ? prevOutputSeq + 1 : 1);
-    }
-  } else if (sameRun && typeof prevInput.background_output_tail === "string") {
-    outputTail = prevInput.background_output_tail;
-    outputSeq = prevOutputSeq;
-  }
-  const nextInput: Record<string, unknown> = {
-    background_task_id: taskId,
-    ...(nativeTaskId ? { background_native_task_id: nativeTaskId } : {}),
-    ...(incomingRunToken ? { background_run_token: incomingRunToken } : {}),
-    ...(agentId ? { background_agent_id: agentId } : {}),
-    ...(toolUseId ? { background_tool_use_id: toolUseId } : {}),
-    background_kind: kind,
-    background_status: incomingStatus,
-    background_is_backgrounded: rawTask.isBackgrounded === true,
-    background_can_stop: rawTask.canStop === true
-      && incomingStatus === "running"
-      && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0),
-    background_stopping: rawTask.stopping === true && incomingStatus === "running",
-    ...(rawTask.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {}),
-    ...(asText(rawTask.label) ? { background_label: asText(rawTask.label) } : {}),
-    ...(asText(rawTask.command) ? { background_command: asText(rawTask.command) } : {}),
-    ...(asText(rawTask.description) ? { background_description: asText(rawTask.description) } : {}),
-    ...(asText(rawTask.progress) ? { background_progress: asText(rawTask.progress) } : {}),
-    ...(asText(rawTask.summary) ? { background_summary: asText(rawTask.summary) } : {}),
-    ...(asText(rawTask.model) ? { background_model: asText(rawTask.model) } : {}),
-    ...(typeof rawTask.exitCode === "number" && Number.isSafeInteger(rawTask.exitCode) ? { background_exit_code: rawTask.exitCode } : {}),
-    ...(startedAtMs !== undefined ? { background_started_at_ms: startedAtMs } : {}),
-    ...(completedAtMs !== undefined ? { background_completed_at_ms: completedAtMs } : {}),
-    ...(asText(rawTask.outputPath) ? { background_output_path: asText(rawTask.outputPath) } : {}),
-    ...(outputTail !== undefined ? { background_output_tail: outputTail } : {}),
-    ...(outputSeq !== undefined ? { background_output_seq: outputSeq } : {}),
-    ...(recentSteps?.length ? { background_recent_steps: recentSteps } : {}),
-    background_handle_generation: handleGeneration,
-    background_binding_nonce: ctx.bindingNonce,
-    background_runtime_epoch: ctx.epoch,
-  };
-  return stamp(state, {
-    id: rowId,
-    seq: prev?.seq ?? state.seq + 1,
-    type: "custom",
-    content: "",
-    ...(startedAtMs !== undefined ? { timestamp: new Date(startedAtMs).toISOString() } : {}),
-    toolName: "background_task",
-    toolBackgroundTaskId: taskId,
-    toolInput: nextInput,
-  }, turnId);
-}
-
 function normalizeIncomingItem(raw: Record<string, unknown>, state: ClaudeReduceState): ChatMsg | null {
   const id = asText(raw.id) ?? asText(raw.uuid);
   const type = asText(raw.type);
@@ -757,56 +652,19 @@ export function runtimeReduce(
           break;
         }
         state.children[agentId] = { parentThreadId, ordinal };
-        const prevRow = state.items[`agent:${agentId}`];
-        const prevInput = asObject(prevRow?.toolInput);
         const agentState = asText(params.state) ?? "running";
-        const incomingRunToken = asText(params.runToken);
-        const prevRunToken = asText(prevInput.background_run_token);
-        const sameRun = prevRunToken && incomingRunToken
-          ? prevRunToken === incomingRunToken
-          : !prevRunToken && !incomingRunToken;
-        const prevStarted = asNonNegInt(prevInput.background_started_at_ms);
-        const incomingStarted = asNonNegInt(params.startedAtMs);
-        if (
-          sameRun
-          && isTerminalBgState(prevInput.agent_state)
-          && agentState === "running"
-          && incomingStarted === prevStarted
-        ) {
-          break;
-        }
-        const description = asText(params.description) ?? (sameRun ? asText(prevInput.agent_description) : undefined);
-        const model = asText(params.model) ?? (sameRun ? asText(prevInput.agent_model) : undefined);
+        const description = asText(params.description);
+        const model = asText(params.model);
         const summary = asText(params.summary);
-        const nativeTaskId = asText(params.taskId) ?? (sameRun ? asText(prevInput.background_task_id) : undefined);
-        const toolUseId = asText(params.toolUseId) ?? (sameRun ? asText(prevInput.background_tool_use_id) : undefined);
-        const handleGeneration = asNonNegInt(params.handleGeneration) ?? 0;
-        const progress = asText(params.progress);
-        const recentSteps = Array.isArray(params.recentSteps)
-          ? params.recentSteps.filter((step): step is string => typeof step === "string" && Boolean(step.trim())).slice(-12)
-          : undefined;
-        const startedAtMs = incomingStarted ?? (sameRun ? prevStarted : undefined);
-        const completedAtMs = asNonNegInt(params.completedAtMs);
-        const toolStatus = agentState === "running"
-          ? "running"
-          : agentState === "failed"
-            ? "error"
-            : agentState === "stopped"
-              ? "interrupted"
-              : "completed";
-        const canStopAgent = params.canStop === true
-          && agentState === "running"
-          && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0);
         const item = stamp(state, {
           id: `agent:${agentId}`,
           seq: state.seq + 1,
           type: "tool_call",
           content: "",
-          ...(startedAtMs !== undefined ? { timestamp: new Date(startedAtMs).toISOString() } : {}),
           toolId: agentId,
           toolKind: "agent",
           toolName: "agent_activity",
-          toolStatus,
+          toolStatus: agentState === "running" ? "running" : agentState === "failed" ? "error" : "completed",
           ...(summary ? { toolResult: summary } : {}),
           toolInput: {
             agent_id: agentId,
@@ -817,18 +675,6 @@ export function runtimeReduce(
             agent_runtime_epoch: ctx.epoch,
             ...(description ? { agent_description: description } : {}),
             ...(model ? { agent_model: model } : {}),
-            ...(nativeTaskId ? { background_task_id: nativeTaskId } : {}),
-            ...(incomingRunToken ? { background_run_token: incomingRunToken } : {}),
-            ...(handleGeneration > 0 ? { background_handle_generation: handleGeneration } : {}),
-            ...(toolUseId ? { background_tool_use_id: toolUseId } : {}),
-            ...(typeof params.isBackgrounded === "boolean" ? { background_is_backgrounded: params.isBackgrounded } : {}),
-            ...(canStopAgent ? { background_can_stop: true } : {}),
-            ...(params.stopping === true && agentState === "running" ? { background_stopping: true } : {}),
-            ...(params.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {}),
-            ...(progress ? { background_progress: progress } : {}),
-            ...(startedAtMs !== undefined ? { background_started_at_ms: startedAtMs } : {}),
-            ...(completedAtMs !== undefined ? { background_completed_at_ms: completedAtMs } : {}),
-            ...(recentSteps?.length ? { agent_actions: recentSteps.map((step, index) => ({ id: `${agentId}:step:${index}`, kind: "generic", summary: step, status: index === recentSteps.length - 1 && agentState === "running" ? "pending" : "success" })) } : {}),
           },
           collapsed: true,
         }, turnId);
@@ -839,64 +685,13 @@ export function runtimeReduce(
             threadId: agentId,
             parentThreadId,
             state: agentState === "running" ? "working" : "idle",
-            ...(agentState === "failed" ? { detail: "failed" } : agentState === "stopped" ? { detail: "interrupted" } : {}),
+            ...(agentState === "failed" ? { detail: "failed" } : {}),
           },
         );
         break;
       }
-      case "background/taskUpdated": {
-        const rawTask = asObject(params.task);
-        const row = projectBackgroundTaskRow(ctx, state, rawTask, turnId);
-        if (row) {
-          events.push({ kind: "chatItem", threadId, item: row });
-        }
-        break;
-      }
-      case "background/tasksChanged": {
-        const list = Array.isArray(params.tasks) ? params.tasks : [];
-        const presentRowIds = new Set<string>();
-        for (const entry of list) {
-          const rawTask = asObject(entry);
-          const row = projectBackgroundTaskRow(ctx, state, rawTask, turnId);
-          if (row) {
-            presentRowIds.add(row.id);
-            events.push({ kind: "chatItem", threadId, item: row });
-          }
-        }
-        for (const [id, existingRow] of Object.entries(state.items)) {
-          if (!id.startsWith(BG_TASK_PREFIX) || presentRowIds.has(id)) continue;
-          const prevInput = asObject(existingRow.toolInput);
-          if (prevInput.background_status !== "running") continue;
-          const updated = stamp(state, {
-            ...existingRow,
-            toolInput: {
-              ...prevInput,
-              background_status: "unknown",
-              background_can_stop: false,
-              background_stopping: false,
-            },
-          }, turnId);
-          events.push({ kind: "chatItem", threadId, item: updated });
-        }
-        break;
-      }
       case "compaction/completed": {
         delete state.lastSuccessfulTurnId;
-        for (const [id, existingRow] of Object.entries(state.items)) {
-          if (!id.startsWith(BG_TASK_PREFIX)) continue;
-          const prevInput = asObject(existingRow.toolInput);
-          if (prevInput.background_status !== "running") continue;
-          const updated = stamp(state, {
-            ...existingRow,
-            toolInput: {
-              ...prevInput,
-              background_status: "unknown",
-              background_can_stop: false,
-              background_stopping: false,
-            },
-          }, turnId);
-          events.push({ kind: "chatItem", threadId, item: updated });
-        }
         const itemId = asText(params.itemId);
         if (itemId) {
           events.push({ kind: "contextCompacted", threadId, itemId });
