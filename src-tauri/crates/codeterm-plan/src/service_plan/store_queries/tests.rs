@@ -335,6 +335,182 @@ fn delete_checked_refuses_atomically_inside_writer_for_live_worker_and_in_flight
     assert!(store.get(&plan.id).is_none());
 }
 
+#[test]
+fn retention_skips_stale_plans_with_open_attempts_or_reservations_and_prunes_stale_idle_plans() {
+    use crate::plan::TaskExecutionAttempt;
+    use crate::service_plan::retention::PLAN_RETENTION_MS;
+
+    let now_ms = PLAN_RETENTION_MS + 10_000;
+    let stale_at = 100;
+    let cutoff = now_ms - PLAN_RETENTION_MS;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = PlanStore::new_for_test(dir.path());
+
+    // 1. Stale plan with an open attempt must survive automatic retention.
+    let active_plan = store
+        .create_plan(
+            "Stale active".into(),
+            dir.path().display().to_string(),
+            OrchestratorRef::from_tab("owner"),
+            vec![],
+            stale_at,
+        )
+        .unwrap();
+    let active_task = store
+        .add_task(
+            &active_plan.id,
+            NewTask {
+                name: "Open attempt".into(),
+                ..Default::default()
+            },
+            stale_at,
+        )
+        .unwrap();
+    store
+        .edit_plan_fixture(&active_plan.id, stale_at, |plan| {
+            let task = plan
+                .tasks
+                .iter_mut()
+                .find(|task| task.id == active_task)
+                .unwrap();
+            task.status = TaskStatus::InProgress;
+            task.assigned_tab_id = Some("tab_active".into());
+            task.execution_attempts.push(TaskExecutionAttempt {
+                id: "att_open".into(),
+                executor_tab_id: "tab_active".into(),
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+
+    // 2. Stale plan with closed attempt but an active dispatch reservation must survive.
+    let reserved_plan = store
+        .create_plan(
+            "Stale reserved".into(),
+            dir.path().display().to_string(),
+            OrchestratorRef::from_tab("owner"),
+            vec![],
+            stale_at,
+        )
+        .unwrap();
+    let reserved_task = store
+        .add_task(
+            &reserved_plan.id,
+            NewTask {
+                name: "Reserved dispatch".into(),
+                ..Default::default()
+            },
+            stale_at,
+        )
+        .unwrap();
+    let reservation = store
+        .reserve_task_dispatch_startup(
+            &reserved_plan.id,
+            &reserved_task,
+            "att_reserved",
+            "tab_reserved",
+            None,
+            false,
+        )
+        .unwrap();
+
+    // 3. Stale idle plan (closed attempt, no reservation) is eligible and pruned.
+    let idle_plan = store
+        .create_plan(
+            "Stale idle".into(),
+            dir.path().display().to_string(),
+            OrchestratorRef::from_tab("owner"),
+            vec![],
+            stale_at,
+        )
+        .unwrap();
+    let idle_task = store
+        .add_task(
+            &idle_plan.id,
+            NewTask {
+                name: "Closed work".into(),
+                ..Default::default()
+            },
+            stale_at,
+        )
+        .unwrap();
+    store
+        .edit_plan_fixture(&idle_plan.id, stale_at, |plan| {
+            let task = plan
+                .tasks
+                .iter_mut()
+                .find(|task| task.id == idle_task)
+                .unwrap();
+            task.status = TaskStatus::Done;
+            task.execution_attempts.push(TaskExecutionAttempt {
+                id: "att_done".into(),
+                executor_tab_id: "tab_done".into(),
+                closed_at: Some(stale_at),
+                retired_at: Some(stale_at),
+                ..Default::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+
+    // 4. Storage error during the guard must fail closed rather than permit pruning.
+    let corrupt_plan = store
+        .create_plan(
+            "Stale corrupt".into(),
+            dir.path().display().to_string(),
+            OrchestratorRef::from_tab("owner"),
+            vec![],
+            stale_at,
+        )
+        .unwrap();
+    store
+        .add_task(
+            &corrupt_plan.id,
+            NewTask {
+                name: "Corrupt row".into(),
+                ..Default::default()
+            },
+            stale_at,
+        )
+        .unwrap();
+    let connection = rusqlite::Connection::open(store.database_path_for_test()).unwrap();
+    connection
+        .execute(
+            "UPDATE plan_tasks SET row_json = json_set(row_json, '$.lane.tab_id', 42) \
+             WHERE plan_id = ?1",
+            [&corrupt_plan.id],
+        )
+        .unwrap();
+    assert!(store
+        .delete_if_untouched_since(&corrupt_plan.id, cutoff)
+        .is_err());
+
+    let pruned = store.prune_stale_plans(now_ms);
+    assert_eq!(pruned.len(), 1);
+    assert_eq!(pruned[0].id, idle_plan.id);
+    assert!(store.get(&idle_plan.id).is_none());
+    assert!(store.get(&active_plan.id).is_some());
+    assert!(store.get(&reserved_plan.id).is_some());
+    let corrupt_exists: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM plans WHERE id = ?1",
+            [&corrupt_plan.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(corrupt_exists, 1);
+
+    // Dropping the reservation makes the stale reserved plan eligible for retention.
+    drop(reservation);
+    let pruned_after_release = store
+        .delete_if_untouched_since(&reserved_plan.id, cutoff)
+        .unwrap();
+    assert!(pruned_after_release.is_some());
+    assert!(store.get(&reserved_plan.id).is_none());
+}
+
 #[cfg(windows)]
 mod windows {
     use super::*;

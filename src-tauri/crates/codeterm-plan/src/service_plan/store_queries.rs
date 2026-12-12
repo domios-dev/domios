@@ -351,9 +351,27 @@ impl PlanStore {
         probe_live_tabs: impl FnOnce() -> LivePlanTabProbe,
     ) -> Result<(), PlanError> {
         let turn = self.mutation_writer.enter();
-        let Some(candidates) = self.database.plan_delete_worker_candidates(id)? else {
+        if !self.check_plan_delete_in_writer(&turn, id, probe_live_tabs)? {
             self.forget_plan(id);
             return Ok(());
+        }
+        self.delete_in_writer(&turn, id, None)
+            .map(|_| ())
+            .map_err(|error| PlanError::Io(error.to_string()))
+    }
+
+    /// Evaluates the live-Worker and dispatch-reservation guard under an already-held
+    /// writer turn. Returns `Ok(false)` when the plan row is absent, `Ok(true)` when
+    /// deletion is allowed, or `Err(PlanError)` on refusal or storage error.
+    pub(super) fn check_plan_delete_in_writer(
+        &self,
+        turn: &MutationWriterTurn<'_>,
+        id: &str,
+        probe_live_tabs: impl FnOnce() -> LivePlanTabProbe,
+    ) -> Result<bool, PlanError> {
+        turn.assert_store(self);
+        let Some(candidates) = self.database.plan_delete_worker_candidates(id)? else {
+            return Ok(false);
         };
         let in_flight = self.dispatch_reservations_for_plan(id);
         let probe = probe_live_tabs();
@@ -365,9 +383,7 @@ impl PlanStore {
                 workers,
             });
         }
-        self.delete_in_writer(&turn, id, None)
-            .map(|_| ())
-            .map_err(|error| PlanError::Io(error.to_string()))
+        Ok(true)
     }
 
     pub fn delete(&self, id: &str) -> std::io::Result<()> {
