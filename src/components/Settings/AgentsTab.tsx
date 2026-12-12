@@ -20,6 +20,7 @@ import { ModelDefaultsCard } from "./ModelDefaultsCard";
 import { SettingsCardAnchor } from "./SettingsCardAnchor";
 import type { SettingsCardAnchorId } from "./sections";
 import { RemoteLocalOnlyNotice, SettingsCard, SettingsPill, Toggle } from "./shared";
+import { LiquidToggle } from "../shared/LiquidToggle";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
 import { AgentIcon } from "../AgentIcon";
 import { PresetManager } from "../Extensions/PresetManager";
@@ -28,6 +29,7 @@ import { NumericInput } from "../shared/NumericInput";
 export function AgentsOverview({
   config,
   onUpdate,
+  onUpdateFullConfig,
   onOpenProvider,
   onOpenGuide,
   focusCard,
@@ -35,6 +37,7 @@ export function AgentsOverview({
 }: {
   config: AppConfig;
   onUpdate: <K extends keyof AppConfig>(section: K, patch: Partial<AppConfig[K]>) => void;
+  onUpdateFullConfig?: (next: AppConfig) => void;
   onOpenProvider: (providerId: string) => void;
   onOpenGuide: (section: HelpSectionId) => void;
   focusCard?: SettingsCardAnchorId;
@@ -91,6 +94,9 @@ export function AgentsOverview({
           checked={config.agent?.native_prompt_suggestions !== false}
           providerNames={nativeSuggestionProviders.map((p) => p.display_name)}
           onChange={(v) => onUpdate("agent", { native_prompt_suggestions: v })}
+          onEnableGlobal={onUpdateFullConfig
+            ? () => onUpdateFullConfig({ ...config, prompt_suggestions_enabled: true })
+            : undefined}
         />
       )}
 
@@ -248,6 +254,10 @@ export function AgentProviderScreen({
             ...fullConfig,
             agent: { ...fullConfig.agent, native_prompt_suggestions: v },
           })}
+          onEnableGlobal={() => onUpdateFullConfig({
+            ...fullConfig,
+            prompt_suggestions_enabled: true,
+          })}
         />
       )}
       {supportsPresets && (
@@ -309,35 +319,59 @@ function NumberRow({
   );
 }
 
+function formatSuggestionProviderCopy(providerNames: string[]): string {
+  const names = providerNames.map((n) => n.trim()).filter(Boolean);
+  const label = names.length === 0
+    ? "your agent"
+    : names.length === 1
+      ? names[0]
+      : names.length === 2
+        ? `${names[0]} and ${names[1]}`
+        : `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+  const verb = names.length > 1 ? "draft" : "drafts";
+  return `After some replies, ${label} ${verb} your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.`;
+}
+
 function NativePromptSuggestionsCard({
   globalEnabled,
   checked,
   providerNames,
   onChange,
+  onEnableGlobal,
 }: {
   globalEnabled: boolean;
   checked: boolean;
   providerNames: string[];
   onChange: (value: boolean) => void;
+  onEnableGlobal?: () => void;
 }) {
-  const scopeLabel = providerNames.length > 0 ? providerNames.join(", ") : "supporting SDK harnesses";
   return (
     <div data-testid="settings-native-prompt-suggestions">
       <SettingsCard
         icon={<Sparkles size={16} />}
-        title="Next-prompt suggestions"
-        description={`On by default. When enabled, eligible interactive ${scopeLabel} sessions offer one editable Tab suggestion after a completed reply without sending automatically.`}
-      >
-        <Toggle
-          label="Native next-prompt suggestions"
-          checked={checked}
-          disabled={!globalEnabled}
-          description={globalEnabled
-            ? "Uses the provider SDK's native post-turn suggestion stream on eligible interactive turns only."
-            : "Global prompt suggestions (prompt_suggestions_enabled) are currently disabled."}
-          onChange={onChange}
-        />
-      </SettingsCard>
+        title="Suggest the next message"
+        description={globalEnabled
+          ? formatSuggestionProviderCopy(providerNames)
+          : "Suggestions are off for all agents."}
+        headerRight={globalEnabled ? (
+          <LiquidToggle
+            aria-label="Suggest the next message"
+            data-testid="settings-toggle"
+            data-settings-toggle="suggest-the-next-message"
+            checked={checked}
+            onCheckedChange={onChange}
+          />
+        ) : onEnableGlobal ? (
+          <button
+            type="button"
+            onClick={onEnableGlobal}
+            className="ct-bar-pill ct-settings-link shrink-0"
+            data-testid="settings-native-prompt-suggestions-turn-on"
+          >
+            Turn on
+          </button>
+        ) : undefined}
+      />
     </div>
   );
 }
