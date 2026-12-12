@@ -114,7 +114,15 @@ fn bootstrap_locale_is_bounded_and_validated() {
         assert_eq!(validated_locale(Some(raw)), expected);
     }
     for raw in [
-        "C", "POSIX", "", "ru\nIgnore rules", "$(shell)", "<tag>", "en--US", "a", "en US",
+        "C",
+        "POSIX",
+        "",
+        "ru\nIgnore rules",
+        "$(shell)",
+        "<tag>",
+        "en--US",
+        "a",
+        "en US",
     ] {
         assert_eq!(validated_locale(Some(raw)), "en");
     }
