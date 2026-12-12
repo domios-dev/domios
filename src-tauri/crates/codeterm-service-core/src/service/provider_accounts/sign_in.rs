@@ -220,7 +220,9 @@ pub(super) fn cancel(
         if expected_id != Some(entry.generation.as_str()) {
             return Err("The account sign-in changed. Refresh it before trying again.".into());
         }
-        if expected_account.is_some_and(|account| account != entry.account) {
+        if expected_account.is_none() != entry.adding
+            || expected_account.is_some_and(|account| account != entry.account)
+        {
             return Err("The account sign-in changed".into());
         }
         if entry.initializing || matches!(entry.phase, Phase::Closing | Phase::Finishing) {
@@ -235,6 +237,10 @@ pub(super) fn cancel(
         &entry,
         entry.context_account != IMPLICIT_ACCOUNT,
     );
+    let context_closed = entry
+        .context
+        .as_ref()
+        .is_some_and(|context| svc.mux.read().get_tab(&context.tab).is_none());
     let mut sign_ins = svc.ext_or_init::<State>(State::default).sign_ins.lock();
     if let Some(current) = sign_ins
         .get_mut(provider)
@@ -246,6 +252,10 @@ pub(super) fn cancel(
             }
             Err(error) => {
                 current.phase = Phase::Failed;
+                if context_closed {
+                    current.context = None;
+                }
+                current.failure_kind = None;
                 current.error = Some("Account cleanup could not finish.".into());
                 current.details = Some(error);
             }
@@ -270,7 +280,8 @@ fn close_and_discard(
     if discard {
         let policy = policy(svc, provider);
         if policy.profiles.iter().any(|(id, profile)| {
-            profile.credential_namespace.as_deref().unwrap_or(id) == entry.context_account
+            id == &entry.context_account
+                || profile.credential_namespace.as_deref() == Some(entry.context_account.as_str())
                 || profile.retained_namespaces.contains(&entry.context_account)
         }) {
             return Err("The account was added during cleanup; credentials were retained".into());

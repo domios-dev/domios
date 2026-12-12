@@ -11,15 +11,7 @@ pub(super) fn discard(
     let state = svc.ext_or_init::<State>(Default::default);
     let capability =
         capability(svc, provider).ok_or("The account storage declaration is unavailable")?;
-    let context = storage::provision_namespace(
-        &state.root,
-        provider,
-        account,
-        namespace,
-        &capability,
-        &storage::usual_home(&capability)?,
-    )
-    .map_err(|error| error.to_string())?;
+    let context = storage::discard_context(&state.root, provider, account, namespace, &capability)?;
     let declaration = svc
         .agent_registry
         .with_provider(provider, |provider| provider.agent_runtime())
@@ -29,5 +21,6 @@ pub(super) fn discard(
         &context,
         declaration.as_ref(),
     ))?;
+    drop(context);
     storage::discard(&state.root, provider, namespace)
 }
