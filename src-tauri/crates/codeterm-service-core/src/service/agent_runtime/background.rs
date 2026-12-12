@@ -317,50 +317,126 @@ fn valid_native_run_token(run_token: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || ch == b'_' || ch == b'-')
 }
 
-const MAX_PENDING_NATIVE_RESULTS: usize = 64;
+const MAX_NATIVE_OUTPUT_BYTES: usize = 32 * 1024;
 
-fn native_output_store(
-) -> &'static parking_lot::Mutex<std::collections::HashMap<(String, String), String>> {
-    static STORE: std::sync::OnceLock<
-        parking_lot::Mutex<std::collections::HashMap<(String, String), String>>,
-    > = std::sync::OnceLock::new();
-    STORE.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()))
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeControlAction {
+    StopTask,
+    TaskOutput,
 }
 
-fn native_stop_status_store(
-) -> &'static parking_lot::Mutex<std::collections::HashMap<(String, String), String>> {
-    static STORE: std::sync::OnceLock<
-        parking_lot::Mutex<std::collections::HashMap<(String, String), String>>,
-    > = std::sync::OnceLock::new();
-    STORE.get_or_init(|| parking_lot::Mutex::new(std::collections::HashMap::new()))
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NativeControlReply {
+    StopStatus(&'static str),
+    TaskOutput(String),
 }
 
-pub(super) fn record_native_task_output(tab: &str, run_token: &str, output: String) {
-    let mut store = native_output_store().lock();
-    if store.len() >= MAX_PENDING_NATIVE_RESULTS {
-        store.clear();
-    }
-    store.insert((tab.to_owned(), run_token.to_owned()), output);
+pub(crate) struct NativeControlReplyEvidence<'a> {
+    pub tab: &'a str,
+    pub thread_id: &'a str,
+    pub task_id: &'a str,
+    pub run_token: &'a str,
+    pub handle_generation: u64,
+    pub action: NativeControlAction,
+    pub payload: &'a str,
 }
 
-fn take_native_task_output(tab: &str, run_token: &str) -> Option<String> {
-    native_output_store()
-        .lock()
-        .remove(&(tab.to_owned(), run_token.to_owned()))
+struct NativeControlCapture {
+    tab: String,
+    thread_id: String,
+    task_id: String,
+    run_token: String,
+    handle_generation: u64,
+    action: NativeControlAction,
+    reply: parking_lot::Mutex<Option<NativeControlReply>>,
 }
 
-pub(super) fn record_native_task_stop_status(tab: &str, run_token: &str, status: String) {
-    let mut store = native_stop_status_store().lock();
-    if store.len() >= MAX_PENDING_NATIVE_RESULTS {
-        store.clear();
-    }
-    store.insert((tab.to_owned(), run_token.to_owned()), status);
+tokio::task_local! {
+    static NATIVE_CONTROL_CAPTURE: Arc<NativeControlCapture>;
 }
 
-fn take_native_task_stop_status(tab: &str, run_token: &str) -> Option<String> {
-    native_stop_status_store()
-        .lock()
-        .remove(&(tab.to_owned(), run_token.to_owned()))
+pub(crate) fn capture_native_control_reply(evidence: NativeControlReplyEvidence<'_>) {
+    let typed = match evidence.action {
+        NativeControlAction::StopTask => match evidence.payload {
+            "pending" => NativeControlReply::StopStatus("pending"),
+            "stopped" | "completed" | "failed" => NativeControlReply::StopStatus("written"),
+            _ => return,
+        },
+        NativeControlAction::TaskOutput => {
+            if evidence.payload.len() > MAX_NATIVE_OUTPUT_BYTES {
+                return;
+            }
+            NativeControlReply::TaskOutput(evidence.payload.to_owned())
+        }
+    };
+    let _ = NATIVE_CONTROL_CAPTURE.try_with(|capture| {
+        if capture.tab != evidence.tab
+            || capture.thread_id != evidence.thread_id
+            || capture.task_id != evidence.task_id
+            || capture.run_token != evidence.run_token
+            || capture.handle_generation != evidence.handle_generation
+            || capture.action != evidence.action
+        {
+            return;
+        }
+        let mut slot = capture.reply.lock();
+        if slot.is_none() {
+            *slot = Some(typed);
+        }
+    });
+}
+
+async fn run_in_native_control_scope<T, Fut>(
+    tab: &str,
+    thread_id: &str,
+    task_id: &str,
+    run_token: &str,
+    handle_generation: u64,
+    action: NativeControlAction,
+    future: Fut,
+) -> (T, Option<NativeControlReply>)
+where
+    Fut: std::future::Future<Output = T>,
+{
+    let capture = Arc::new(NativeControlCapture {
+        tab: tab.to_owned(),
+        thread_id: thread_id.to_owned(),
+        task_id: task_id.to_owned(),
+        run_token: run_token.to_owned(),
+        handle_generation,
+        action,
+        reply: parking_lot::Mutex::new(None),
+    });
+    let output = NATIVE_CONTROL_CAPTURE
+        .scope(Arc::clone(&capture), future)
+        .await;
+    let captured = capture.reply.lock().take();
+    (output, captured)
+}
+
+#[cfg(test)]
+pub(crate) async fn scope_native_control_capture<T, Fut>(
+    tab: &str,
+    thread_id: &str,
+    task_id: &str,
+    run_token: &str,
+    handle_generation: u64,
+    action: NativeControlAction,
+    future: Fut,
+) -> (T, Option<NativeControlReply>)
+where
+    Fut: std::future::Future<Output = T>,
+{
+    run_in_native_control_scope(
+        tab,
+        thread_id,
+        task_id,
+        run_token,
+        handle_generation,
+        action,
+        future,
+    )
+    .await
 }
 
 pub(crate) struct NativeTaskControlRequest {
@@ -376,9 +452,10 @@ async fn run_native_task_control(
     svc: &ServiceContext,
     tab: &str,
     request: &NativeTaskControlRequest,
+    control_action: NativeControlAction,
     action: &str,
     rpc_method: &str,
-) -> Result<(), String> {
+) -> Result<NativeControlReply, String> {
     if !valid_native_task_id(&request.task_id) {
         return Err("Invalid background task id".into());
     }
@@ -422,20 +499,28 @@ async fn run_native_task_control(
     // Verify active account/session authority before submitting the control request.
     super::login::verify_send_auth_authority_sync(svc, &session, request.direct_local_owner)
         .map_err(|reason| reason.to_string())?;
-    let (result, _) = engine::run_submit_with_origin(
-        svc,
-        &session,
-        &process,
-        RuntimeOperation::Control {
-            thread_id: Some(request.session_id.clone()),
-            action: action.to_owned(),
-            value: serde_json::json!({
-                "taskId": request.task_id,
-                "runToken": request.run_token,
-                "expectedGeneration": request.handle_generation,
-            }),
-        },
-        request.direct_local_owner,
+    let ((result, _), captured) = run_in_native_control_scope(
+        tab,
+        &request.session_id,
+        &request.task_id,
+        &request.run_token,
+        request.handle_generation,
+        control_action,
+        engine::run_submit_with_origin(
+            svc,
+            &session,
+            &process,
+            RuntimeOperation::Control {
+                thread_id: Some(request.session_id.clone()),
+                action: action.to_owned(),
+                value: serde_json::json!({
+                    "taskId": request.task_id,
+                    "runToken": request.run_token,
+                    "expectedGeneration": request.handle_generation,
+                }),
+            },
+            request.direct_local_owner,
+        ),
     )
     .await;
     let result = result.map_err(|reason| reason.to_string())?;
@@ -459,7 +544,7 @@ async fn run_native_task_control(
     if !matches!(result, RuntimeResult::Done) {
         return Err("Background task control returned an unexpected result".into());
     }
-    Ok(())
+    captured.ok_or_else(|| "Background task control reply was not confirmed by the live runtime".into())
 }
 
 pub(crate) async fn stop_native_task(
@@ -467,11 +552,17 @@ pub(crate) async fn stop_native_task(
     tab: &str,
     request: NativeTaskControlRequest,
 ) -> Result<&'static str, String> {
-    let _ = take_native_task_stop_status(tab, &request.run_token);
-    run_native_task_control(svc, tab, &request, "stopTask", "session/stopTask").await?;
-    match take_native_task_stop_status(tab, &request.run_token).as_deref() {
-        Some("pending") => Ok("pending"),
-        Some("stopped" | "completed" | "failed") => Ok("written"),
+    match run_native_task_control(
+        svc,
+        tab,
+        &request,
+        NativeControlAction::StopTask,
+        "stopTask",
+        "session/stopTask",
+    )
+    .await?
+    {
+        NativeControlReply::StopStatus(status) => Ok(status),
         _ => Err("Background stop status was not confirmed by the live runtime".into()),
     }
 }
@@ -481,10 +572,19 @@ pub(crate) async fn request_native_task_output(
     tab: &str,
     request: NativeTaskControlRequest,
 ) -> Result<String, String> {
-    let _ = take_native_task_output(tab, &request.run_token);
-    run_native_task_control(svc, tab, &request, "taskOutput", "session/taskOutput").await?;
-    take_native_task_output(tab, &request.run_token)
-        .ok_or_else(|| "Background task output was not returned by the live runtime".into())
+    match run_native_task_control(
+        svc,
+        tab,
+        &request,
+        NativeControlAction::TaskOutput,
+        "taskOutput",
+        "session/taskOutput",
+    )
+    .await?
+    {
+        NativeControlReply::TaskOutput(output) => Ok(output),
+        _ => Err("Background task output was not returned by the live runtime".into()),
+    }
 }
 
 async fn stop_for_tab_inner(

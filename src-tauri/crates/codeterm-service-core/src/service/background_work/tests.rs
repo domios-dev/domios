@@ -390,3 +390,223 @@ fn chat_backend_background_actions_refuse_missing_or_zero_run_binding() {
     assert!(read_output(&fixture.svc, &tab_id, &[], &zero_gen).is_err());
     assert!(ask_stop(&fixture.svc, &tab_id, zero_gen).is_err());
 }
+
+#[tokio::test]
+async fn scoped_native_control_capture_isolates_overlapping_reads_cancellation_and_guards_bounds() {
+    use crate::service::agent_runtime::background::{
+        capture_native_control_reply, scope_native_control_capture, NativeControlAction,
+        NativeControlReply, NativeControlReplyEvidence,
+    };
+    use tokio::sync::oneshot;
+
+    // 1. Overlapping same-run reads: one deferred and cancelled after capture, one completed.
+    let (a_recorded_tx, a_recorded_rx) = oneshot::channel::<()>();
+    let (_cancel_gate_tx, cancel_gate_rx) = oneshot::channel::<()>();
+    let (b_continue_tx, b_continue_rx) = oneshot::channel::<()>();
+
+    let cancelled_read = tokio::spawn(async move {
+        let _ = scope_native_control_capture(
+            "tab-1",
+            "sess-1",
+            "task-1",
+            "bg_host1_2_1",
+            2,
+            NativeControlAction::TaskOutput,
+            async move {
+                capture_native_control_reply(NativeControlReplyEvidence {
+                    tab: "tab-1",
+                    thread_id: "sess-1",
+                    task_id: "task-1",
+                    run_token: "bg_host1_2_1",
+                    handle_generation: 2,
+                    action: NativeControlAction::TaskOutput,
+                    payload: "sensitive-cancelled-tail",
+                });
+                let _ = a_recorded_tx.send(());
+                let _ = cancel_gate_rx.await;
+            },
+        )
+        .await;
+    });
+
+    let completed_read = tokio::spawn(async move {
+        scope_native_control_capture(
+            "tab-1",
+            "sess-1",
+            "task-1",
+            "bg_host1_2_1",
+            2,
+            NativeControlAction::TaskOutput,
+            async move {
+                let _ = b_continue_rx.await;
+                capture_native_control_reply(NativeControlReplyEvidence {
+                    tab: "tab-1",
+                    thread_id: "sess-1",
+                    task_id: "task-1",
+                    run_token: "bg_host1_2_1",
+                    handle_generation: 2,
+                    action: NativeControlAction::TaskOutput,
+                    payload: "completed-read-tail",
+                });
+            },
+        )
+        .await
+        .1
+    });
+
+    // Wait until read A has captured its own reply, then abort it before read B records and finishes.
+    a_recorded_rx.await.expect("read A recorded");
+    cancelled_read.abort();
+    let _ = cancelled_read.await;
+
+    let _ = b_continue_tx.send(());
+    let b_result = completed_read.await.expect("read B joined");
+    assert_eq!(
+        b_result,
+        Some(NativeControlReply::TaskOutput("completed-read-tail".into()))
+    );
+
+    // 2. Two overlapping same-run reads that both complete receive their own distinct replies.
+    let (r1_ready_tx, r1_ready_rx) = oneshot::channel::<()>();
+    let (r2_done_tx, r2_done_rx) = oneshot::channel::<()>();
+    let r1 = tokio::spawn(async move {
+        scope_native_control_capture(
+            "tab-1",
+            "sess-1",
+            "task-1",
+            "bg_host1_2_1",
+            2,
+            NativeControlAction::TaskOutput,
+            async move {
+                capture_native_control_reply(NativeControlReplyEvidence {
+                    tab: "tab-1",
+                    thread_id: "sess-1",
+                    task_id: "task-1",
+                    run_token: "bg_host1_2_1",
+                    handle_generation: 2,
+                    action: NativeControlAction::TaskOutput,
+                    payload: "tail-one",
+                });
+                let _ = r1_ready_tx.send(());
+                let _ = r2_done_rx.await;
+            },
+        )
+        .await
+        .1
+    });
+    r1_ready_rx.await.expect("r1 captured");
+    let (_, r2_reply) = scope_native_control_capture(
+        "tab-1",
+        "sess-1",
+        "task-1",
+        "bg_host1_2_1",
+        2,
+        NativeControlAction::TaskOutput,
+        async {
+            capture_native_control_reply(NativeControlReplyEvidence {
+                tab: "tab-1",
+                thread_id: "sess-1",
+                task_id: "task-1",
+                run_token: "bg_host1_2_1",
+                handle_generation: 2,
+                action: NativeControlAction::TaskOutput,
+                payload: "tail-two",
+            });
+        },
+    )
+    .await;
+    let _ = r2_done_tx.send(());
+    assert_eq!(r2_reply, Some(NativeControlReply::TaskOutput("tail-two".into())));
+    assert_eq!(
+        r1.await.expect("r1 joined"),
+        Some(NativeControlReply::TaskOutput("tail-one".into()))
+    );
+
+    // 3. Mismatched identity/action and oversized payloads are rejected; early errors drop cleanly.
+    let oversized = "x".repeat(32 * 1024 + 1);
+    let (_, rejected) = scope_native_control_capture(
+        "tab-1",
+        "sess-1",
+        "task-1",
+        "bg_host1_2_1",
+        2,
+        NativeControlAction::TaskOutput,
+        async {
+            capture_native_control_reply(NativeControlReplyEvidence {
+                tab: "tab-1",
+                thread_id: "sess-1",
+                task_id: "task-1",
+                run_token: "bg_host1_2_9",
+                handle_generation: 2,
+                action: NativeControlAction::TaskOutput,
+                payload: "wrong-token",
+            });
+            capture_native_control_reply(NativeControlReplyEvidence {
+                tab: "tab-1",
+                thread_id: "sess-1",
+                task_id: "task-1",
+                run_token: "bg_host1_2_1",
+                handle_generation: 3,
+                action: NativeControlAction::TaskOutput,
+                payload: "wrong-gen",
+            });
+            capture_native_control_reply(NativeControlReplyEvidence {
+                tab: "tab-1",
+                thread_id: "sess-1",
+                task_id: "task-1",
+                run_token: "bg_host1_2_1",
+                handle_generation: 2,
+                action: NativeControlAction::StopTask,
+                payload: "pending",
+            });
+            capture_native_control_reply(NativeControlReplyEvidence {
+                tab: "tab-1",
+                thread_id: "sess-1",
+                task_id: "task-1",
+                run_token: "bg_host1_2_1",
+                handle_generation: 2,
+                action: NativeControlAction::TaskOutput,
+                payload: &oversized,
+            });
+        },
+    )
+    .await;
+    assert_eq!(rejected, None);
+
+    // 4. Early error after capture does not leak residual state to a subsequent same-run read.
+    let _early_err: Result<(), &'static str> = {
+        let (outcome, _dropped_capture) = scope_native_control_capture(
+            "tab-1",
+            "sess-1",
+            "task-1",
+            "bg_host1_2_1",
+            2,
+            NativeControlAction::TaskOutput,
+            async {
+                capture_native_control_reply(NativeControlReplyEvidence {
+                    tab: "tab-1",
+                    thread_id: "sess-1",
+                    task_id: "task-1",
+                    run_token: "bg_host1_2_1",
+                    handle_generation: 2,
+                    action: NativeControlAction::TaskOutput,
+                    payload: "must-drop-on-error",
+                });
+                Err::<(), _>("simulated post-check failure")
+            },
+        )
+        .await;
+        outcome
+    };
+    let (_, clean_follow_up) = scope_native_control_capture(
+        "tab-1",
+        "sess-1",
+        "task-1",
+        "bg_host1_2_1",
+        2,
+        NativeControlAction::TaskOutput,
+        async {},
+    )
+    .await;
+    assert_eq!(clean_follow_up, None);
+}

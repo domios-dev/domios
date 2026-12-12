@@ -1052,23 +1052,53 @@ async fn run_inner(
                     RpcReply::Success { value: reply_value },
                 ) = (&*operation, &result, &reply)
                 {
-                    if let Some(run_token) = request_value.get("runToken").and_then(Value::as_str) {
-                        if action == "taskOutput" {
-                            if let Some(output) = reply_value.get("output").and_then(Value::as_str)
-                            {
-                                super::super::background::record_native_task_output(
-                                    &context.tab_id,
-                                    run_token,
-                                    output.to_owned(),
-                                );
+                    let control_action = match action.as_str() {
+                        "stopTask" => Some(super::super::background::NativeControlAction::StopTask),
+                        "taskOutput" => {
+                            Some(super::super::background::NativeControlAction::TaskOutput)
+                        }
+                        _ => None,
+                    };
+                    if let (
+                        Some(control_action),
+                        Some(thread_id),
+                        Some(task_id),
+                        Some(run_token),
+                        Some(handle_generation),
+                    ) = (
+                        control_action,
+                        context.thread_id.as_deref(),
+                        request_value.get("taskId").and_then(Value::as_str),
+                        request_value.get("runToken").and_then(Value::as_str),
+                        request_value.get("expectedGeneration").and_then(Value::as_u64),
+                    ) {
+                        let reply_matches = reply_value.get("threadId").and_then(Value::as_str)
+                            == Some(thread_id)
+                            && reply_value.get("taskId").and_then(Value::as_str) == Some(task_id)
+                            && reply_value.get("runToken").and_then(Value::as_str)
+                                == Some(run_token)
+                            && reply_value.get("generation").and_then(Value::as_u64)
+                                == Some(handle_generation);
+                        let payload = match control_action {
+                            super::super::background::NativeControlAction::TaskOutput => {
+                                reply_value.get("output").and_then(Value::as_str)
                             }
-                        } else if action == "stopTask" {
-                            if let Some(status) = reply_value.get("status").and_then(Value::as_str)
-                            {
-                                super::super::background::record_native_task_stop_status(
-                                    &context.tab_id,
-                                    run_token,
-                                    status.to_owned(),
+                            super::super::background::NativeControlAction::StopTask => {
+                                reply_value.get("status").and_then(Value::as_str)
+                            }
+                        };
+                        if reply_matches {
+                            if let Some(payload) = payload {
+                                super::super::background::capture_native_control_reply(
+                                    super::super::background::NativeControlReplyEvidence {
+                                        tab: &context.tab_id,
+                                        thread_id,
+                                        task_id,
+                                        run_token,
+                                        handle_generation,
+                                        action: control_action,
+                                        payload,
+                                    },
                                 );
                             }
                         }
