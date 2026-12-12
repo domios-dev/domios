@@ -642,7 +642,7 @@ async fn plugin_input_persistent_stores_protected_vault_slot_and_enforces_secret
 
 #[tokio::test]
 async fn vault_telegram_bot_token_delivers_to_host_slot_without_touching_backend() {
-    use crate::secrets::SecretStore;
+    use crate::secrets::{SecretError, SecretStore};
 
     let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
     let fixture = crate::service::test_fixture::ServiceFixture::new(mux);

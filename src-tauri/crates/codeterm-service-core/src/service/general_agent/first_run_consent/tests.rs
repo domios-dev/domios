@@ -48,7 +48,7 @@ impl AgentProvider for OnboardingFixtureProvider {
         }
     }
     fn integration_kind(&self) -> IntegrationKind {
-        IntegrationKind::HookConfig
+        IntegrationKind::ClaudeSettingsJson
     }
     fn check_integration(&self) -> serde_json::Value {
         serde_json::json!({
@@ -80,7 +80,9 @@ impl AgentProvider for OnboardingFixtureProvider {
         "fixture".into()
     }
     fn readiness_strategy(&self) -> ReadinessStrategy {
-        ReadinessStrategy::PollShellPrompt { timeout_secs: 5 }
+        ReadinessStrategy::PollShellPrompt {
+            timeout: std::time::Duration::from_secs(5),
+        }
     }
     fn task_delivery(&self) -> TaskDelivery {
         TaskDelivery::InlineFlag
