@@ -293,14 +293,28 @@ pub(crate) fn record_native_sdk_diagnostic(
                 .get("optionPassed")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            let first_turn = params
-                .get("firstTurn")
+            let resumed_history = params
+                .get("resumedHistory")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            svc.prompt_suggestion_store()
-                .record_diag_sdk_query(tab_id, option_passed, first_turn);
+            let query_reused = params
+                .get("queryReused")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let query_sends = params
+                .get("querySends")
+                .and_then(serde_json::Value::as_u64)
+                .map(|n| n.min(u16::MAX as u64) as u16)
+                .unwrap_or(0);
+            svc.prompt_suggestion_store().record_diag_sdk_query(
+                tab_id,
+                option_passed,
+                resumed_history,
+                query_reused,
+                query_sends,
+            );
             log::debug!(
-                "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} first_turn={first_turn}"
+                "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} resumed={resumed_history} reused={query_reused} q_sends={query_sends}"
             );
         }
         Some("sdk_tail") => {
@@ -308,6 +322,7 @@ pub(crate) fn record_native_sdk_diagnostic(
                 Some("received") => "received",
                 Some("rejected_foreign") => "rejected_foreign",
                 Some("rejected_empty") => "rejected_empty",
+                Some("rejected_late") => "rejected_late",
                 Some("eof_without_frame") => "eof_without_frame",
                 Some("timeout") => "timeout",
                 Some("cancelled") => "cancelled",
@@ -316,9 +331,26 @@ pub(crate) fn record_native_sdk_diagnostic(
                 Some("not_started_status") => "not_started_status",
                 _ => "unknown",
             };
-            svc.prompt_suggestion_store()
-                .record_diag_sdk_outcome(tab_id, outcome);
-            log::debug!("[prompt-suggestion-diag] stage=sdk_tail outcome={outcome}");
+            let mismatch_count = params
+                .get("mismatchCount")
+                .and_then(serde_json::Value::as_u64)
+                .map(|n| n.min(u16::MAX as u64) as u16)
+                .unwrap_or(0);
+            let sdk_stage = match params.get("stageAtEnd").and_then(serde_json::Value::as_str) {
+                Some("post_result_tail") => "post_result_tail",
+                Some("idle_late") => "idle_late",
+                Some("drain_ended") => "drain_ended",
+                _ => "none",
+            };
+            svc.prompt_suggestion_store().record_diag_sdk_outcome(
+                tab_id,
+                outcome,
+                mismatch_count,
+                sdk_stage,
+            );
+            log::debug!(
+                "[prompt-suggestion-diag] stage=sdk_tail outcome={outcome} mismatch={mismatch_count} sdk_stage={sdk_stage}"
+            );
         }
         _ => {}
     }

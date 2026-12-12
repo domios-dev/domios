@@ -854,12 +854,23 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
         record_native_sdk_diagnostic(
             &fixture.service,
             &tab_id,
-            &serde_json::json!({ "stage": "sdk_query", "optionPassed": true, "firstTurn": true }),
+            &serde_json::json!({
+                "stage": "sdk_query",
+                "optionPassed": true,
+                "resumedHistory": true,
+                "queryReused": true,
+                "querySends": 2
+            }),
         );
         record_native_sdk_diagnostic(
             &fixture.service,
             &tab_id,
-            &serde_json::json!({ "stage": "sdk_tail", "outcome": "received" }),
+            &serde_json::json!({
+                "stage": "sdk_tail",
+                "outcome": "received",
+                "mismatchCount": 1,
+                "stageAtEnd": "post_result_tail"
+            }),
         );
     }
     arm("t-1");
@@ -915,7 +926,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
             .native_prompt_suggestion_diag_header(&tab_id)
             .expect("DEV diagnostic header recorded");
         assert!(
-            diag.contains("req=1;owner=1;global=1;native=1;sdk_opt=1;first_turn=1;sdk=received;")
+            diag.contains("req=1;owner=1;global=1;native=1;sdk_opt=1;resumed=1;reused=1;q_sends=2;mismatch=1;sdk_stage=post_result_tail;sdk=received;")
         );
         assert!(!diag.contains("Run focused tests"));
         assert!(!diag.contains("thr-native"));
