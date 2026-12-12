@@ -79,7 +79,12 @@ export function FormDialog({
   const spacingClass = flush ? "" : "gap-3 p-4";
   return createPortal(
     <div data-modal-dialog="" className={`fixed inset-0 z-[1000] grid ${top === null ? "place-items-center" : "items-start justify-items-center"} ${stacked ? STACKED_SCRIM : SCRIM} ${fullscreen ? "" : "p-4"}`} data-stacked={stacked || undefined}
-      onMouseDown={(event) => { if (event.target === event.currentTarget) cancel.current(); }}>
+      onMouseDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        // Keep the browser's default mouse focus from undoing focus restoration on dismissal.
+        event.preventDefault();
+        cancel.current();
+      }}>
       <form style={anchored} ref={dialog} role="dialog" aria-modal="true" aria-label={ariaLabel} aria-labelledby={ariaLabel ? undefined : titleId} aria-describedby={descriptionId} data-testid={testId}
         className={`flex w-full ${className} ${frameClass} flex-col ${spacingClass} bg-[var(--ct-surface)] text-[var(--ct-fg)] shadow-xl`}
         onSubmit={onSubmit}
