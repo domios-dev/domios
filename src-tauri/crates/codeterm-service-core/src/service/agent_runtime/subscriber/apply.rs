@@ -16,7 +16,7 @@ pub(in crate::service::agent_runtime) async fn publish_events(
     publish_with_origin(svc, session, epoch, events, at, false).await
 }
 
-pub(super) async fn publish_live_events(
+pub(in crate::service::agent_runtime) async fn publish_live_events(
     svc: &ServiceContext,
     session: &Arc<Session>,
     epoch: u64,
@@ -281,6 +281,8 @@ async fn publish_with_origin(
                             svc,
                             &context.tab_id,
                             session,
+                            &context.binding_nonce,
+                            context.epoch,
                             &thread,
                             &turn,
                         );
@@ -659,13 +661,22 @@ fn apply(
             };
             crate::agent::state_verdict::apply_live(&svc.mux, &context.tab_id, &thread_id, live);
             svc.record_turn_resume_edge(&context.tab_id);
+            let working_turn_id = matches!(state, RuntimeTurnState::Working)
+                .then(|| turn_id.clone())
+                .flatten();
             session.context.lock().active_turn_id = match state {
                 RuntimeTurnState::Idle => None,
                 _ => turn_id,
             };
             match state {
                 RuntimeTurnState::Working => {
-                    svc.clear_prompt_suggestion(&context.tab_id);
+                    crate::service::prompt_suggestions::on_runtime_turn_working(
+                        svc,
+                        &context.tab_id,
+                        &context.binding_nonce,
+                        context.epoch,
+                        working_turn_id.as_deref(),
+                    );
                     svc.mark_agent_turn_started(&context.tab_id);
                 }
                 RuntimeTurnState::Idle => {
@@ -795,6 +806,8 @@ fn apply(
                 svc,
                 &context.tab_id,
                 session,
+                &context.binding_nonce,
+                context.epoch,
                 &thread_id,
                 &turn_id,
                 &suggestion,

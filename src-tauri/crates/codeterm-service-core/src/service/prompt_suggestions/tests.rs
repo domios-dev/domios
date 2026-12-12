@@ -535,46 +535,70 @@ async fn runtime_thread_sample_sends_rpc_and_falls_back_on_error() {
 #[test]
 fn native_prompt_suggestion_store_lifecycle_and_invalidation() {
     let store = store::PromptSuggestionStore::default();
-    assert!(!store.commit_native_turn("tab-1", "thr:t1", "Unarmed".into()));
+    let claim = |turn: &str| store::NativeTurnClaim {
+        binding_nonce: "n-1".into(),
+        epoch: 1,
+        turn_id: Some(turn.into()),
+    };
+
+    assert!(!store.commit_native_turn("tab-1", "n-1", 1, "thr:t1", "Unarmed".into()));
     // Without arm_native_turn, begin_native_turn refuses to open pending state.
-    assert!(!store.begin_native_turn("tab-1", "thr:t0".into()));
-    assert!(!store.commit_native_turn("tab-1", "thr:t0", "Never armed".into()));
+    assert!(!store.begin_native_turn("tab-1", "n-1", 1, "t0", "thr:t0".into()));
+    assert!(!store.commit_native_turn("tab-1", "n-1", 1, "thr:t0", "Never armed".into()));
 
-    // Early dismiss during a turn (before begin_native_turn arms) prevents delayed revival.
-    assert!(!store.arm_native_turn("tab-1"));
+    // Early dismiss before Working/Idle prevents delayed revival; Working never re-arms.
+    assert!(!store.arm_native_turn("tab-1", claim("t-dismissed")));
     assert!(!store.clear("tab-1"));
-    assert!(!store.begin_native_turn("tab-1", "thr:t-dismissed".into()));
-    assert!(!store.commit_native_turn("tab-1", "thr:t-dismissed", "Revived".into()));
+    assert!(!store.observe_native_working("tab-1", "n-1", 1, Some("t-dismissed")));
+    assert!(!store.begin_native_turn("tab-1", "n-1", 1, "t-dismissed", "thr:t-dismissed".into()));
+    assert!(!store.commit_native_turn("tab-1", "n-1", 1, "thr:t-dismissed", "Revived".into()));
 
-    // Armed eligible turn commits once; stale/duplicate turns rejected.
-    assert!(!store.arm_native_turn("tab-1"));
-    assert!(!store.begin_native_turn("tab-1", "thr:t1".into()));
-    assert!(!store.commit_native_turn("tab-1", "thr:other", "Stale".into()));
-    assert!(store.commit_native_turn("tab-1", "thr:t1", "Run unit tests".into()));
-    assert!(!store.commit_native_turn("tab-1", "thr:t1", "Duplicate".into()));
+    // Matching Working (including repeated Working for same turn) and clear_displayed preserve Armed claim.
+    assert!(!store.arm_native_turn("tab-1", claim("t1")));
+    assert!(!store.observe_native_working("tab-1", "n-1", 1, Some("t1")));
+    assert!(!store.observe_native_working("tab-1", "n-1", 1, Some("t1")));
+    assert!(!store.clear_displayed("tab-1"));
+    assert!(!store.begin_native_turn("tab-1", "n-1", 1, "t1", "thr:t1".into()));
+    assert!(!store.commit_native_turn("tab-1", "n-1", 1, "thr:other", "Stale".into()));
+    assert!(!store.commit_native_turn("tab-1", "n-other", 1, "thr:t1", "Wrong nonce".into()));
+    assert!(!store.commit_native_turn("tab-1", "n-1", 2, "thr:t1", "Wrong epoch".into()));
+    assert!(store.commit_native_turn("tab-1", "n-1", 1, "thr:t1", "Run unit tests".into()));
+    assert!(!store.commit_native_turn("tab-1", "n-1", 1, "thr:t1", "Duplicate".into()));
     assert_eq!(
         store.get("tab-1").map(|s| (s.turn_key, s.text)),
         Some(("thr:t1".into(), "Run unit tests".into()))
     );
 
+    // Unrelated Working revokes prior armed claim and never acquires authority.
+    assert!(store.arm_native_turn("tab-1", claim("t-owned")));
+    assert!(!store.observe_native_working("tab-1", "n-1", 1, Some("t-unrelated")));
+    assert!(!store.begin_native_turn("tab-1", "n-1", 1, "t-unrelated", "thr:t-unrelated".into()));
+    assert!(!store.commit_native_turn("tab-1", "n-1", 1, "thr:t-unrelated", "Stolen".into()));
+
     // Turn-key-scoped clear_if_turn never deletes or disarms a newer turn.
-    assert!(store.arm_native_turn("tab-1"));
+    assert!(!store.arm_native_turn("tab-1", claim("t2")));
     assert!(store.get("tab-1").is_none());
     assert!(!store.clear_if_turn("tab-1", "thr:t1"));
-    assert!(!store.begin_native_turn("tab-1", "thr:t2".into()));
+    assert!(!store.observe_native_working("tab-1", "n-1", 1, Some("t2")));
+    assert!(!store.begin_native_turn("tab-1", "n-1", 1, "t2", "thr:t2".into()));
     assert!(!store.clear_if_turn("tab-1", "thr:t1"));
-    assert!(store.commit_native_turn("tab-1", "thr:t2", "Inspect diff".into()));
+    assert!(store.commit_native_turn("tab-1", "n-1", 1, "thr:t2", "Inspect diff".into()));
     assert!(store.clear_if_turn("tab-1", "thr:t2"));
     assert!(store.get("tab-1").is_none());
 
-    assert!(!store.arm_native_turn("tab-1"));
-    assert!(!store.begin_native_turn("tab-1", "thr:t3".into()));
-    assert!(store.commit_native_turn("tab-1", "thr:t3", "Inspect logs".into()));
-    assert!(!store.arm_native_turn("tab-2"));
-    assert!(!store.begin_native_turn("tab-2", "thr:t9".into()));
+    // Codex generation cancellation still works through clear_displayed.
+    let codex_gen = store.begin_generation("tab-codex");
+    assert!(!store.clear_displayed("tab-codex"));
+    assert!(!store.commit_if_current("tab-codex", codex_gen, "cx-1".into(), "Late codex".into()));
+
+    assert!(!store.arm_native_turn("tab-1", claim("t3")));
+    assert!(!store.begin_native_turn("tab-1", "n-1", 1, "t3", "thr:t3".into()));
+    assert!(store.commit_native_turn("tab-1", "n-1", 1, "thr:t3", "Inspect logs".into()));
+    assert!(!store.arm_native_turn("tab-2", claim("t9")));
+    assert!(!store.begin_native_turn("tab-2", "n-1", 1, "t9", "thr:t9".into()));
     let cleared = store.clear_all();
     assert_eq!(cleared, vec!["tab-1".to_string()]);
-    assert!(!store.commit_native_turn("tab-2", "thr:t9", "Cleared pending".into()));
+    assert!(!store.commit_native_turn("tab-2", "n-1", 1, "thr:t9", "Cleared pending".into()));
 }
 
 #[test]
@@ -654,13 +678,21 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
 }
 
 #[tokio::test]
-async fn native_runtime_suggestion_filters_stale_non_live_and_skips_sampling() {
+async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regressions() {
+    use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnState};
+
     let (mut mux, tab_id) = MultiplexerState::new();
     {
         let tab = mux.get_tab_mut(&tab_id).unwrap();
         tab.agent_type = Some("claude".into());
         tab.agent_session_id = Some("thr-native".into());
         tab.session_binding_nonce = Some("nonce-native".into());
+        tab.pty_id = Some("pty-native".into());
+        tab.cwd = Some(
+            crate::test_support::fixture_manifest_dir()
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
     let tab_snapshot = mux.get_tab(&tab_id).unwrap().clone();
     let fixture = ServiceFixture::new(mux);
@@ -674,108 +706,190 @@ async fn native_runtime_suggestion_filters_stale_non_live_and_skips_sampling() {
         Some(adapter),
     );
     let session = crate::service::agent_runtime::engine::for_tab(&tab_id).unwrap();
+    let epoch = session.context.lock().epoch;
     assert!(provider_supports_native_prompt_suggestions(&session));
 
-    // Off by default: neither fallback sampling nor native suggestions emit.
-    crate::service::agent_runtime::engine::record_completed_turn(
-        &session,
-        "thr-native",
-        Some("t-off"),
-    );
-    on_runtime_turn_completed(&fixture.service, &tab_id, &session, "thr-native", "t-off");
-    prepare_native_turn_completed(&fixture.service, &tab_id, &session, "thr-native", "t-off");
-    on_native_runtime_suggestion(
+    let turn_event = |turn_id: &str, state: RuntimeTurnState| AgentRuntimeEvent::TurnState {
+        thread_id: "thr-native".into(),
+        turn_id: Some(turn_id.into()),
+        parent_thread_id: None,
+        state,
+        detail: None,
+        status_line: None,
+        started_at: None,
+        completed_at: None,
+    };
+    let suggestion_event = |turn_id: &str, text: &str| AgentRuntimeEvent::PromptSuggestion {
+        thread_id: "thr-native".into(),
+        turn_id: turn_id.into(),
+        suggestion: text.into(),
+    };
+    let arm = |turn_id: &str| {
+        fixture.service.arm_native_prompt_suggestion_turn(
+            &tab_id,
+            store::NativeTurnClaim {
+                binding_nonce: "nonce-native".into(),
+                epoch,
+                turn_id: Some(turn_id.into()),
+            },
+        );
+    };
+
+    // 1. Default off: Working -> Idle -> PromptSuggestion stays silent and skips fallback sampling.
+    crate::service::agent_runtime::subscriber::publish_live_events(
         &fixture.service,
-        &tab_id,
         &session,
-        "thr-native",
-        "t-off",
-        "Run focused tests",
-        true,
-    );
+        epoch,
+        vec![
+            turn_event("t-off", RuntimeTurnState::Working),
+            turn_event("t-off", RuntimeTurnState::Idle),
+            suggestion_event("t-off", "Run focused tests"),
+        ],
+        10,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         fixture.service.get_prompt_suggestion(&tab_id),
         PromptSuggestionPayload::empty(&tab_id)
     );
 
-    // Opted-in: non-live restore, filtered meta text, and stale turn_id drop; valid post-result hint commits once.
+    // 2. Opted-in eligible interactive turn through real subscriber:
+    //    arm -> Working (incl. repeated Working & status reconciliation) -> Idle -> filtered PromptSuggestion!
     fixture
         .service
         .ext::<crate::config::ConfigState>()
         .lock()
         .agent
         .native_prompt_suggestions = true;
-    fixture.service.arm_native_prompt_suggestion_turn(&tab_id);
-    crate::service::agent_runtime::engine::record_completed_turn(
-        &session,
-        "thr-native",
-        Some("t-1"),
-    );
-    prepare_native_turn_completed(&fixture.service, &tab_id, &session, "thr-native", "t-1");
-    on_native_runtime_suggestion(
+    arm("t-1");
+    crate::service::agent_runtime::subscriber::publish_live_events(
         &fixture.service,
-        &tab_id,
         &session,
-        "thr-native",
-        "t-1",
-        "Run focused tests",
-        false,
-    );
-    assert_eq!(
-        fixture.service.get_prompt_suggestion(&tab_id),
-        PromptSuggestionPayload::empty(&tab_id)
-    );
-    on_native_runtime_suggestion(
+        epoch,
+        vec![
+            turn_event("t-1", RuntimeTurnState::Working),
+            turn_event("t-1", RuntimeTurnState::Working),
+        ],
+        20,
+    )
+    .await
+    .unwrap();
+    fixture.service.publish_authoritative_tab_statuses();
+    crate::service::agent_runtime::subscriber::publish_live_events(
         &fixture.service,
-        &tab_id,
         &session,
-        "thr-native",
-        "t-1",
-        "looks good to me",
-        true,
-    );
-    assert_eq!(
-        fixture.service.get_prompt_suggestion(&tab_id),
-        PromptSuggestionPayload::empty(&tab_id)
-    );
-    on_native_runtime_suggestion(
+        epoch,
+        vec![turn_event("t-1", RuntimeTurnState::Idle)],
+        30,
+    )
+    .await
+    .unwrap();
+    // Filtered meta text and stale turn_id drop; valid post-result hint commits once; duplicate ignored.
+    crate::service::agent_runtime::subscriber::publish_live_events(
         &fixture.service,
-        &tab_id,
         &session,
-        "thr-native",
-        "t-stale",
-        "Run focused tests",
-        true,
-    );
-    assert_eq!(
-        fixture.service.get_prompt_suggestion(&tab_id),
-        PromptSuggestionPayload::empty(&tab_id)
-    );
-    on_native_runtime_suggestion(
-        &fixture.service,
-        &tab_id,
-        &session,
-        "thr-native",
-        "t-1",
-        "Run focused tests",
-        true,
-    );
+        epoch,
+        vec![
+            suggestion_event("t-1", "looks good to me"),
+            suggestion_event("t-stale", "Run focused tests"),
+            suggestion_event("t-1", "Run focused tests"),
+            suggestion_event("t-1", "Check git status"),
+        ],
+        40,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         fixture.service.get_prompt_suggestion(&tab_id),
         PromptSuggestionPayload::active(&tab_id, "thr-native:t-1".into(), "Run focused tests".into())
     );
-    // Duplicate frame for the same turn cannot overwrite or re-emit.
-    on_native_runtime_suggestion(
-        &fixture.service,
-        &tab_id,
-        &session,
-        "thr-native",
-        "t-1",
-        "Check git status",
-        true,
-    );
+
+    // 3. Dismiss BEFORE Working arrives: Working -> Idle -> PromptSuggestion must NOT revive!
+    arm("t-2");
     assert_eq!(
         fixture.service.get_prompt_suggestion(&tab_id),
-        PromptSuggestionPayload::active(&tab_id, "thr-native:t-1".into(), "Run focused tests".into())
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+    fixture.service.dismiss_prompt_suggestion(&tab_id);
+    crate::service::agent_runtime::subscriber::publish_live_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![
+            turn_event("t-2", RuntimeTurnState::Working),
+            turn_event("t-2", RuntimeTurnState::Idle),
+            suggestion_event("t-2", "Must not revive"),
+        ],
+        50,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+
+    // 4. Subsequently started non-owner / unrelated turn revokes armed claim and cannot offer a hint.
+    arm("t-3");
+    crate::service::agent_runtime::subscriber::publish_live_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![
+            turn_event("t-non-owner", RuntimeTurnState::Working),
+            turn_event("t-non-owner", RuntimeTurnState::Idle),
+            suggestion_event("t-non-owner", "Non-owner suggestion"),
+            suggestion_event("t-3", "Superseded owner suggestion"),
+        ],
+        60,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+
+    // 5. Explicit non-owner submit clear revokes prior active hint before Working -> Idle.
+    arm("t-4");
+    fixture.service.clear_prompt_suggestion(&tab_id);
+    crate::service::agent_runtime::subscriber::publish_live_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![
+            turn_event("t-4", RuntimeTurnState::Working),
+            turn_event("t-4", RuntimeTurnState::Idle),
+            suggestion_event("t-4", "Cleared by non-owner"),
+        ],
+        70,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
+    );
+
+    // 6. NeedsInput (Waiting/approval) cancels an armed native turn.
+    arm("t-5");
+    crate::service::agent_runtime::subscriber::publish_live_events(
+        &fixture.service,
+        &session,
+        epoch,
+        vec![
+            turn_event("t-5", RuntimeTurnState::Working),
+            turn_event("t-5", RuntimeTurnState::NeedsInput),
+            turn_event("t-5", RuntimeTurnState::Idle),
+            suggestion_event("t-5", "After approval prompt"),
+        ],
+        80,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture.service.get_prompt_suggestion(&tab_id),
+        PromptSuggestionPayload::empty(&tab_id)
     );
 }

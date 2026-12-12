@@ -7,12 +7,33 @@ pub struct StoredSuggestion {
     pub text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeTurnClaim {
+    pub binding_nonce: String,
+    pub epoch: u64,
+    pub turn_id: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+enum NativeTurnState {
+    #[default]
+    None,
+    Armed {
+        claim: NativeTurnClaim,
+        started: bool,
+    },
+    Pending {
+        binding_nonce: String,
+        epoch: u64,
+        turn_key: String,
+    },
+}
+
 #[derive(Default)]
 struct TabSuggestionEntry {
     generation: u64,
     active: Option<StoredSuggestion>,
-    native_turn_armed: bool,
-    pending_native_turn: Option<String>,
+    native: NativeTurnState,
 }
 
 #[derive(Default)]
@@ -36,31 +57,95 @@ impl PromptSuggestionStore {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.generation = entry.generation.saturating_add(1);
-        entry.native_turn_armed = false;
-        entry.pending_native_turn = None;
+        entry.native = NativeTurnState::None;
         entry.generation
     }
 
-    pub fn arm_native_turn(&self, tab_id: &str) -> bool {
+    pub fn arm_native_turn(&self, tab_id: &str, claim: NativeTurnClaim) -> bool {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.generation = entry.generation.saturating_add(1);
         let cleared = entry.active.take().is_some();
-        entry.pending_native_turn = None;
-        entry.native_turn_armed = true;
+        entry.native = NativeTurnState::Armed {
+            claim,
+            started: false,
+        };
         cleared
     }
 
-    pub fn begin_native_turn(&self, tab_id: &str, turn_key: String) -> bool {
+    pub fn disarm_native_claim(&self, tab_id: &str, expected: &NativeTurnClaim) {
+        let mut tabs = self.tabs.lock();
+        let Some(entry) = tabs.get_mut(tab_id) else {
+            return;
+        };
+        if matches!(&entry.native, NativeTurnState::Armed { claim, .. } if claim == expected) {
+            entry.generation = entry.generation.saturating_add(1);
+            entry.native = NativeTurnState::None;
+        }
+    }
+
+    pub fn observe_native_working(
+        &self,
+        tab_id: &str,
+        binding_nonce: &str,
+        epoch: u64,
+        turn_id: Option<&str>,
+    ) -> bool {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.generation = entry.generation.saturating_add(1);
         let cleared = entry.active.take().is_some();
-        if entry.native_turn_armed {
-            entry.native_turn_armed = false;
-            entry.pending_native_turn = Some(turn_key);
-        } else {
-            entry.pending_native_turn = None;
+        match &mut entry.native {
+            NativeTurnState::Armed { claim, started } => {
+                if claim.binding_nonce != binding_nonce || claim.epoch != epoch {
+                    entry.native = NativeTurnState::None;
+                } else if let Some(expected_turn) = claim.turn_id.as_deref() {
+                    if turn_id == Some(expected_turn) {
+                        *started = true;
+                    } else {
+                        entry.native = NativeTurnState::None;
+                    }
+                } else if !*started {
+                    claim.turn_id = turn_id.map(str::to_owned);
+                    *started = true;
+                } else {
+                    entry.native = NativeTurnState::None;
+                }
+            }
+            NativeTurnState::Pending { .. } | NativeTurnState::None => {
+                entry.native = NativeTurnState::None;
+            }
+        }
+        cleared
+    }
+
+    pub fn begin_native_turn(
+        &self,
+        tab_id: &str,
+        binding_nonce: &str,
+        epoch: u64,
+        turn_id: &str,
+        turn_key: String,
+    ) -> bool {
+        let mut tabs = self.tabs.lock();
+        let entry = tabs.entry(tab_id.to_string()).or_default();
+        entry.generation = entry.generation.saturating_add(1);
+        let cleared = entry.active.take().is_some();
+        match &entry.native {
+            NativeTurnState::Armed { claim, .. } => {
+                if claim.binding_nonce != binding_nonce || claim.epoch != epoch {
+                    entry.native = NativeTurnState::None;
+                } else if claim.turn_id.as_deref().is_none_or(|id| id == turn_id) {
+                    entry.native = NativeTurnState::Pending {
+                        binding_nonce: binding_nonce.to_string(),
+                        epoch,
+                        turn_key,
+                    };
+                }
+            }
+            NativeTurnState::Pending { .. } | NativeTurnState::None => {
+                entry.native = NativeTurnState::None;
+            }
         }
         cleared
     }
@@ -86,21 +171,37 @@ impl PromptSuggestionStore {
         if entry.generation != generation {
             return false;
         }
-        entry.native_turn_armed = false;
-        entry.pending_native_turn = None;
+        entry.native = NativeTurnState::None;
         entry.active = Some(StoredSuggestion { turn_key, text });
         true
     }
 
-    pub fn commit_native_turn(&self, tab_id: &str, turn_key: &str, text: String) -> bool {
+    pub fn commit_native_turn(
+        &self,
+        tab_id: &str,
+        binding_nonce: &str,
+        epoch: u64,
+        turn_key: &str,
+        text: String,
+    ) -> bool {
         let mut tabs = self.tabs.lock();
         let Some(entry) = tabs.get_mut(tab_id) else {
             return false;
         };
-        if entry.pending_native_turn.as_deref() != Some(turn_key) {
+        let matches_pending = matches!(
+            &entry.native,
+            NativeTurnState::Pending {
+                binding_nonce: pending_nonce,
+                epoch: pending_epoch,
+                turn_key: pending_key,
+            } if pending_nonce == binding_nonce
+                && *pending_epoch == epoch
+                && pending_key == turn_key
+        );
+        if !matches_pending {
             return false;
         }
-        entry.pending_native_turn = None;
+        entry.native = NativeTurnState::None;
         entry.active = Some(StoredSuggestion {
             turn_key: turn_key.to_string(),
             text,
@@ -108,12 +209,21 @@ impl PromptSuggestionStore {
         true
     }
 
+    pub fn clear_displayed(&self, tab_id: &str) -> bool {
+        let mut tabs = self.tabs.lock();
+        let entry = tabs.entry(tab_id.to_string()).or_default();
+        entry.generation = entry.generation.saturating_add(1);
+        if matches!(entry.native, NativeTurnState::Pending { .. }) {
+            entry.native = NativeTurnState::None;
+        }
+        entry.active.take().is_some()
+    }
+
     pub fn clear(&self, tab_id: &str) -> bool {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.generation = entry.generation.saturating_add(1);
-        entry.native_turn_armed = false;
-        entry.pending_native_turn = None;
+        entry.native = NativeTurnState::None;
         entry.active.take().is_some()
     }
 
@@ -126,13 +236,16 @@ impl PromptSuggestionStore {
             .active
             .as_ref()
             .is_some_and(|stored| stored.turn_key == expected_turn_key);
-        let pending_matches = entry.pending_native_turn.as_deref() == Some(expected_turn_key);
+        let pending_matches = matches!(
+            &entry.native,
+            NativeTurnState::Pending { turn_key, .. } if turn_key == expected_turn_key
+        );
         if !active_matches && !pending_matches {
             return false;
         }
         entry.generation = entry.generation.saturating_add(1);
         if pending_matches {
-            entry.pending_native_turn = None;
+            entry.native = NativeTurnState::None;
         }
         if active_matches {
             entry.active = None;
@@ -146,8 +259,7 @@ impl PromptSuggestionStore {
         let mut cleared = Vec::new();
         for (tab_id, entry) in tabs.iter_mut() {
             entry.generation = entry.generation.saturating_add(1);
-            entry.native_turn_armed = false;
-            entry.pending_native_turn = None;
+            entry.native = NativeTurnState::None;
             if entry.active.take().is_some() {
                 cleared.push(tab_id.clone());
             }

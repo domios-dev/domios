@@ -246,10 +246,27 @@ fn commit_and_emit(
     }
 }
 
+pub(crate) fn on_runtime_turn_working(
+    svc: &ServiceContext,
+    tab_id: &str,
+    binding_nonce: &str,
+    epoch: u64,
+    turn_id: Option<&str>,
+) {
+    if svc
+        .prompt_suggestion_store()
+        .observe_native_working(tab_id, binding_nonce, epoch, turn_id)
+    {
+        emit_changed(svc, &PromptSuggestionPayload::empty(tab_id));
+    }
+}
+
 pub(crate) fn prepare_native_turn_completed(
     svc: &ServiceContext,
     tab_id: &str,
     session: &Arc<Session>,
+    binding_nonce: &str,
+    epoch: u64,
     thread_id: &str,
     turn_id: &str,
 ) {
@@ -277,10 +294,13 @@ pub(crate) fn prepare_native_turn_completed(
         return;
     }
     let turn_key = format!("{thread_id}:{turn_id}");
-    if svc
-        .prompt_suggestion_store()
-        .begin_native_turn(tab_id, turn_key)
-    {
+    if svc.prompt_suggestion_store().begin_native_turn(
+        tab_id,
+        binding_nonce,
+        epoch,
+        turn_id,
+        turn_key,
+    ) {
         emit_changed(svc, &PromptSuggestionPayload::empty(tab_id));
     }
 }
@@ -289,6 +309,8 @@ pub(crate) fn on_native_runtime_suggestion(
     svc: &ServiceContext,
     tab_id: &str,
     session: &Arc<Session>,
+    binding_nonce: &str,
+    epoch: u64,
     thread_id: &str,
     turn_id: &str,
     raw_suggestion: &str,
@@ -310,10 +332,13 @@ pub(crate) fn on_native_runtime_suggestion(
         return;
     };
     let turn_key = format!("{thread_id}:{turn_id}");
-    if svc
-        .prompt_suggestion_store()
-        .commit_native_turn(tab_id, &turn_key, filtered.clone())
-    {
+    if svc.prompt_suggestion_store().commit_native_turn(
+        tab_id,
+        binding_nonce,
+        epoch,
+        &turn_key,
+        filtered.clone(),
+    ) {
         emit_changed(
             svc,
             &PromptSuggestionPayload::active(tab_id, turn_key, filtered),
@@ -446,8 +471,23 @@ impl ServiceContext {
         }
     }
 
-    pub fn arm_native_prompt_suggestion_turn(&self, tab_id: &str) {
-        if self.prompt_suggestion_store().arm_native_turn(tab_id) {
+    pub fn arm_native_prompt_suggestion_turn(&self, tab_id: &str, claim: store::NativeTurnClaim) {
+        if self.prompt_suggestion_store().arm_native_turn(tab_id, claim) {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn disarm_native_prompt_suggestion_claim(
+        &self,
+        tab_id: &str,
+        claim: &store::NativeTurnClaim,
+    ) {
+        self.prompt_suggestion_store()
+            .disarm_native_claim(tab_id, claim);
+    }
+
+    pub fn clear_displayed_prompt_suggestion(&self, tab_id: &str) {
+        if self.prompt_suggestion_store().clear_displayed(tab_id) {
             emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
         }
     }
