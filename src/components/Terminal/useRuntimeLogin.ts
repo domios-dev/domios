@@ -72,6 +72,7 @@ export function useRuntimeLogin(
   async function operate(request:{action?:string;method?:string;methodId?:string;apiKey?:string;account?:string;code?:string;ownerConfirmed?:boolean}) {
     const cancel=request.action === "cancel";
     const isCode=request.action === "code";
+    const isConfirmBilling=request.action === "confirm_billing";
     const loginId=state?.login?.loginId;
     if (isCode && loginId) {
       const lockedByServer = state?.codeSubmission?.loginId === loginId
@@ -95,7 +96,7 @@ export function useRuntimeLogin(
       setCodeState(null);
     }
     try {
-      const binding = isCode ? buildCodeBinding(tabId, providerId, state) : state?.loginBinding;
+      const binding = (isCode || isConfirmBilling) ? buildCodeBinding(tabId, providerId, state) : state?.loginBinding;
       const result=await invoke<RuntimeLoginReply>("agent_runtime_login",{tabId,request:{...request,...(providerId ? {providerId} : {}),
         ...(binding ? {binding} : {}),
         ...(request.action && loginId ? {loginId} : {})}});
