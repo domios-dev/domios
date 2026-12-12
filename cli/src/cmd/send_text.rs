@@ -1,4 +1,8 @@
 use crate::client::SocketClient;
+use crate::cmd::hints::{
+    is_submit_unconfirmed_receipt, send_text_failure_hint, write_pending_written_hints,
+    SUBMIT_UNCONFIRMED_HINT,
+};
 use crate::cmd::print::print_human;
 use crate::cmd::resolved_text::resolved_text_echo;
 use crate::cmd::tab::remote_target::parse_remote_tab_id;
@@ -105,10 +109,13 @@ pub fn analyze_send_text_response(value: &serde_json::Value) -> SendTextOutcome 
                 }
             });
         let detail = value.get("detail").and_then(serde_json::Value::as_str);
-        let message = detail.map_or_else(
-            || reason.to_string(),
-            |detail| format!("{reason}: {detail}"),
-        );
+        let message = match detail {
+            Some(detail) => format!("{reason}: {detail}"),
+            None if reason == "submit_unconfirmed" => {
+                "submit_unconfirmed (indeterminate delivery; bytes may have been written)".into()
+            }
+            None => reason.to_string(),
+        };
         let message = value
             .get("send_id")
             .and_then(serde_json::Value::as_str)
@@ -170,21 +177,9 @@ fn write_send_text_failure(
     err: &mut impl std::io::Write,
 ) {
     let mut data = value.clone();
-    if value.get("send_id").is_some()
-        || value.get("delivery").and_then(serde_json::Value::as_str) == Some("pending")
-        || value
-            .get("error")
-            .and_then(|error| error.get("bytes_written"))
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
-        || value
-            .get("bytes_written")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
-    {
-        data["hint"] = serde_json::json!(
-            "inspect retained status or exact own-session evidence; do not replay this send"
-        );
+    let hint = send_text_failure_hint(value);
+    if let Some(hint) = hint {
+        data["hint"] = serde_json::json!(hint);
     }
     let error = crate::cmd::print::CliError {
         message: message.to_string(),
@@ -194,6 +189,8 @@ fn write_send_text_failure(
     crate::cmd::print::write_cli_error(json, &error, out, err);
     if json {
         let _ = writeln!(err, "Error: {message}");
+    } else if let Some(hint) = hint {
+        let _ = writeln!(err, "hint: {hint}");
     }
 }
 
@@ -297,6 +294,9 @@ pub fn handle_send_text_result(
                     bytes_written,
                 } => {
                     println!("{}", message);
+                    if bytes_written {
+                        write_pending_written_hints(&value, &mut std::io::stderr());
+                    }
                     if let Some(path) = pad_file {
                         println!("Pad file: {path}");
                     }
@@ -505,6 +505,7 @@ fn send_text_to_targets(
     let mut delivered: Vec<String> = Vec::new();
     let mut pending: Vec<String> = Vec::new();
     let mut pending_written: Vec<String> = Vec::new();
+    let mut saw_submit_unconfirmed = false;
     let mut pad_files: Vec<serde_json::Value> = Vec::new();
     let source_tab = crate::nonempty_env("CODETERM_TAB_ID");
     for tab_id in targets {
@@ -552,7 +553,10 @@ fn send_text_to_targets(
                         }
                     }
                     SendTextOutcome::Held { msg, .. } => held.push((tab_id.clone(), msg)),
-                    SendTextOutcome::Error { msg, .. } => failures.push((tab_id.clone(), msg)),
+                    SendTextOutcome::Error { msg, .. } => {
+                        saw_submit_unconfirmed |= is_submit_unconfirmed_receipt(&value);
+                        failures.push((tab_id.clone(), msg));
+                    }
                     SendTextOutcome::Other => failures.push((
                         tab_id.clone(),
                         "send route returned no delivery status".into(),
@@ -622,6 +626,9 @@ fn send_text_to_targets(
     }
     for (tab_id, err) in &failures {
         eprintln!("Error {tab_id}: {err}");
+    }
+    if !json && (!pending_written.is_empty() || saw_submit_unconfirmed) {
+        eprintln!("hint: {SUBMIT_UNCONFIRMED_HINT}");
     }
     if !failures.is_empty() || !held.is_empty() {
         std::process::exit(crate::cmd::print::CLI_ERROR_EXIT_CODE);

@@ -424,6 +424,7 @@ pub(super) fn run_dispatch(
     }
     inject_trusted_session(&mut params);
     let mut val = call_plan_rpc_detailed(client, "plan.task.dispatch", params)?;
+    crate::cmd::plan_errors::ensure_dispatch_not_refused(&val)?;
     super::mesh_dispatch::attach_cloud_receipt(&mut val, resolved_cloud.as_ref());
     if json {
         return Ok(Some(val));

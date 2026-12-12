@@ -454,7 +454,20 @@ where
             })
             .map_err(plan_rpc_err)?,
         without_git,
-    )?;
+    )
+    .map_err(|error| {
+        if let Some(recovery) = canonical_writer::placement_refusal_recovery(
+            p,
+            &plan_id,
+            &task_id,
+            &execution_intent,
+            &task,
+            without_git,
+        ) {
+            ledger.recover_with(recovery);
+        }
+        error
+    })?;
     let worker_profile = role.profile;
     let allowance_capability = svc
         .agent_registry

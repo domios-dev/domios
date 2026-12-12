@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::io::Write;
 
 use crate::cmd::report_guard::UNBOUND_WORKER_BINDING_ADVISORY;
 
@@ -203,6 +204,50 @@ pub(crate) fn unbound_worker_binding_hint(
          Bind now with --plan-task <task>, declare --execution-intent read_only for a \
          verification Worker, or report without --status until you assign one."
     ))
+}
+
+pub(crate) const SUBMIT_UNCONFIRMED_HINT: &str = "delivery is indeterminate (bytes may already have been written and succeeded); check the existing receipt/logs and target effects before retrying; never auto-resend";
+
+pub(crate) fn is_submit_unconfirmed_receipt(value: &Value) -> bool {
+    let error = value.get("error");
+    let error_mentions_unconfirmed = error.is_some_and(|error| {
+        error
+            .as_str()
+            .is_some_and(|text| text.contains("submit_unconfirmed"))
+            || error.get("code").and_then(Value::as_str) == Some("submit_unconfirmed")
+            || error
+                .get("message")
+                .and_then(Value::as_str)
+                .is_some_and(|text| text.contains("submit_unconfirmed"))
+    });
+    let bytes_written = value.get("bytes_written").and_then(Value::as_bool) == Some(true)
+        || error
+            .and_then(|error| error.get("bytes_written"))
+            .and_then(Value::as_bool)
+            == Some(true);
+    error_mentions_unconfirmed
+        || (bytes_written
+            && (value.get("ok").and_then(Value::as_bool) == Some(false)
+                || error.is_some_and(|error| !error.is_null())))
+}
+
+pub(crate) fn send_text_failure_hint(value: &Value) -> Option<&'static str> {
+    if is_submit_unconfirmed_receipt(value) {
+        Some(SUBMIT_UNCONFIRMED_HINT)
+    } else if value.get("send_id").is_some()
+        || value.get("delivery").and_then(Value::as_str) == Some("pending")
+    {
+        Some("inspect retained status or exact own-session evidence; do not replay this send")
+    } else {
+        None
+    }
+}
+
+pub(crate) fn write_pending_written_hints(value: &Value, err: &mut impl std::io::Write) {
+    let _ = writeln!(err, "hint: {SUBMIT_UNCONFIRMED_HINT}");
+    if let Some(id) = value.get("send_id").and_then(Value::as_str) {
+        let _ = writeln!(err, "hint: inspect status with: domios tab send-status {id}");
+    }
 }
 
 #[cfg(test)]
