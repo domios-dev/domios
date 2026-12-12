@@ -77,7 +77,7 @@ for (const tab of passive) {
   if (tab.chatbackend_plugin_id && !FAKE_PROVIDERS.includes(tab.agent_type)) originalPluginIds.add(tab.chatbackend_plugin_id.toLowerCase());
 }
 if (originalPluginIds.size) {
-  const {plugins} = await dc('plugin', 'list', '--json');
+  const plugins = await dc('plugin', 'list', '--json');
   if (plugins.some(row => originalPluginIds.has(row.id.toLowerCase()))
     || providers.some(row => originalPluginIds.has(row.id.toLowerCase()))) {
     throw new Error('An original plugin chat provider is available in replay DEV');

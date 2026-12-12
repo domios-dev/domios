@@ -180,7 +180,7 @@ export function requirePluginChatBundle(directory, bundle) {
 }
 
 export async function installedPluginChat(dc, bundle) {
-  const {plugins} = await dc('plugin', 'list', '--json');
+  const plugins = await dc('plugin', 'list', '--json');
   const installed = plugins.filter(row => row.id === bundle.id);
   if (!installed.length) return false;
   if (installed.length !== 1 || installed[0].state !== 'installed' || basename(installed[0].path ?? '') !== bundle.id) {
