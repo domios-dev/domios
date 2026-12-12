@@ -736,10 +736,17 @@ async fn get_request(
     Path(id): Path<String>,
 ) -> Result<(HeaderMap, Json<SecureInputRequestView>), (StatusCode, String)> {
     let caller = authenticated_request(&state, &headers)?;
+    let now = secure_input::now_ms();
+    if matches!(
+        caller,
+        (CallerIdentity::Local, AuthenticatedOrigin::Owner)
+    ) {
+        browser_refresh::reconcile_stale_browser_actions(&state, now);
+    }
     let view = state
         .svc
         .secure_input()
-        .get(&id, secure_input::now_ms())
+        .get(&id, now)
         .ok_or_else(|| {
             (
                 StatusCode::NOT_FOUND,

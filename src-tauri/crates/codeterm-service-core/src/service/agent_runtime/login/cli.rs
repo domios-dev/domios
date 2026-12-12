@@ -1011,6 +1011,11 @@ pub(super) async fn operate(
             "expiresAtMs": expires_at_ms
         });
     }
+    crate::service::provider_accounts::record_selected_billing_method(
+        svc,
+        provider.id(),
+        &method.id,
+    );
     publish(svc, tab);
     let owner = svc.clone();
     let target = tab.to_owned();
@@ -1070,8 +1075,11 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
     job.stop = None;
     job.input = None;
     if job.state["login"]["status"] == "canceled" {
+        drop(jobs);
+        super::notify_provider_login_browser_action_changed(svc, tab);
         return;
     }
+    let prior_choice = job.state["login"]["choice"].as_str().map(str::to_owned);
     let (success, failure_error, obs) = match result {
         Ok(obs) if obs.logged_in => (true, None, Some(obs)),
         Ok(obs) => (
@@ -1103,9 +1111,28 @@ fn finish(svc: &ServiceContext, tab: &str, id: &str, result: Result<CliAuthObser
     job.state["state"] = json!(if success { "loaded" } else { "loginPending" });
     job.state["auth"] = json!(if success { "signedIn" } else { "signedOut" });
     job.state["login"] = if success {
-        json!({"status":"completed","loginId":id})
+        let mut obj = serde_json::Map::from_iter([
+            ("status".into(), json!("completed")),
+            ("loginId".into(), json!(id)),
+        ]);
+        if let Some(choice) = prior_choice {
+            obj.insert("choice".into(), json!(choice));
+        }
+        Value::Object(obj)
     } else {
-        json!({"status":"failed","loginId":id,"error":failure_error.unwrap_or_else(|| "The provider is still signed out. Try again.".into())})
+        let mut obj = serde_json::Map::from_iter([
+            ("status".into(), json!("failed")),
+            ("loginId".into(), json!(id)),
+            (
+                "error".into(),
+                json!(failure_error
+                    .unwrap_or_else(|| "The provider is still signed out. Try again.".into())),
+            ),
+        ]);
+        if let Some(choice) = prior_choice {
+            obj.insert("choice".into(), json!(choice));
+        }
+        Value::Object(obj)
     };
     drop(jobs);
     publish(svc, tab);

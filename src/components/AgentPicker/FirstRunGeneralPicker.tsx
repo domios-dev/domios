@@ -19,6 +19,7 @@ interface PendingOnboardingPrompt {
   providerId: string;
   providerName: string;
   present: boolean;
+  install: boolean;
   context: FirstRunConsentContext;
 }
 
@@ -32,7 +33,7 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
   const navigation = usePickerNavigation();
   const { enabled: analyticsOn } = useAnalyticsConsent();
 
-  const { busy, phase, error, failedInstallProviderId, failedInstallPrerequisites, progress, onConfirm, onInstall } = useFirstRunStart(navigation.show);
+  const { busy, phase, error, failedInstallProviderId, failedInstallPrerequisites, progress, onConfirm } = useFirstRunStart(navigation.show);
   const [onboardingPrompt, setOnboardingPrompt] = useState<PendingOnboardingPrompt | null>(null);
   const [preparingConsent, setPreparingConsent] = useState(false);
   const [consentPrepError, setConsentPrepError] = useState<string | null>(null);
@@ -40,13 +41,13 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
     ? eligibleProviders.find((provider) => provider.id === failedInstallProviderId) ?? null
     : null;
 
-  const handleConfirm = async (providerId: string) => {
+  const handleConfirm = async (providerId: string, install = false) => {
     const descriptor = eligibleProviders.find((p) => p.id === providerId);
     setConsentPrepError(null);
     // Core drives onboarding strictly from provider-declared capability, never provider IDs.
     if (!descriptor?.first_run_onboarding) {
       setOnboardingPrompt(null);
-      void onConfirm(providerId);
+      void onConfirm(providerId, install);
       return;
     }
     setPreparingConsent(true);
@@ -56,13 +57,14 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
       });
       if (!context.requiredSteps || context.requiredSteps.length === 0) {
         setOnboardingPrompt(null);
-        void onConfirm(providerId);
+        void onConfirm(providerId, install);
         return;
       }
       setOnboardingPrompt({
         providerId,
         providerName: descriptor.display_name,
         present: providerAvailability(descriptor) === "available",
+        install,
         context,
       });
     } catch (failure) {
@@ -81,9 +83,9 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
 
   const handleOnboardingComplete = (decision: FirstRunConsentDecision) => {
     if (!onboardingPrompt) return;
-    const targetProvider = onboardingPrompt.providerId;
+    const { providerId: targetProvider, install } = onboardingPrompt;
     setOnboardingPrompt(null);
-    void onConfirm(targetProvider, false, decision);
+    void onConfirm(targetProvider, install, decision);
   };
 
   const combinedError = error ?? consentPrepError;
@@ -98,8 +100,8 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
         confirmLabel="Start General agent"
         busy={busy || preparingConsent}
         retry={Boolean(combinedError)}
-        onConfirm={(providerId) => { void handleConfirm(providerId); }}
-        onInstall={onInstall}
+        onConfirm={(providerId) => { void handleConfirm(providerId, false); }}
+        onInstall={(providerId) => { void handleConfirm(providerId, true); }}
         progress={progress}
         navigation={navigation}
         home={home}

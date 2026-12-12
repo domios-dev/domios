@@ -309,6 +309,30 @@ pub(crate) fn selected_billing_method(
     None
 }
 
+/// Persists the owner's explicitly chosen billing/login mode into host-owned provider config
+/// so subsequent launches and relaunches enforce the exact same billing authority.
+pub(crate) fn record_selected_billing_method(
+    svc: &super::ServiceContext,
+    provider: &str,
+    raw_choice: &str,
+) {
+    let Some(normalized) = normalize_billing_method(raw_choice) else {
+        return;
+    };
+    let _ = mutate_config(svc, |config| {
+        config
+            .agents
+            .entry(provider.to_owned())
+            .or_default()
+            .extra
+            .insert(
+                "billing_method".into(),
+                toml::Value::String(normalized.to_owned()),
+            );
+        Ok(())
+    });
+}
+
 fn capability(svc: &super::ServiceContext, provider: &str) -> Option<AccountCapability> {
     svc.agent_registry
         .with_provider(provider, |provider| {
