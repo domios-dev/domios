@@ -103,3 +103,57 @@ async fn first_run_consent_routes_forbid_non_owner_and_refuse_missing_picker_tab
         "missing picker must fail closed: {body}"
     );
 }
+
+#[tokio::test]
+async fn confirm_billing_route_forbids_agent_and_requires_owner_confirmed_flag() {
+    let (mut mux, tab) = MultiplexerState::new();
+    mux.get_tab_mut(&tab).unwrap().agent_type = Some("claude".into());
+    let fixture = ServiceFixture::new(mux);
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let app = Router::new()
+        .route(
+            "/api/tabs/{id}/agent/runtime/login",
+            post(crate::runtime_login::login),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::auth_middleware,
+        ))
+        .with_state(state.clone());
+
+    // Agent tab caller is forbidden from confirming billing.
+    let (status, _) = json_call(
+        &app,
+        "POST",
+        &format!("/api/tabs/{tab}/agent/runtime/login"),
+        &agent_token,
+        Some(serde_json::json!({
+            "action": "confirm_billing",
+            "account": "console",
+            "ownerConfirmed": true,
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Owner caller omitting ownerConfirmed=true is refused with 400.
+    let (status, _) = json_call(
+        &app,
+        "POST",
+        &format!("/api/tabs/{tab}/agent/runtime/login"),
+        "owner-token",
+        Some(serde_json::json!({
+            "action": "confirm_billing",
+            "account": "console",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

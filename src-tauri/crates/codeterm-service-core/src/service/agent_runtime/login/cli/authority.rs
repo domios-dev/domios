@@ -95,11 +95,14 @@ pub(super) fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
     if matches!(method.as_str(), "api_key" | "apikey" | "console") {
         return "api";
     }
+    if matches!(method.as_str(), "sso" | "enterprise_sso") {
+        return "sso";
+    }
     if obs
         .subscription_type
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty())
-        || matches!(method.as_str(), "claudeai" | "oauth" | "subscription" | "sso")
+        || matches!(method.as_str(), "claudeai" | "oauth" | "subscription")
     {
         return "subscription";
     }
@@ -183,6 +186,11 @@ pub(super) fn classify_auth_authority(
         && confirmed_billing_method == Some("api")
     {
         "api_key_authorized"
+    } else if billing_mode == "sso"
+        && obs.logged_in
+        && confirmed_billing_method == Some("sso")
+    {
+        "verified"
     } else if billing_mode == "subscription" {
         if subscriber_approved && confirmed_billing_method == Some("subscription") {
             "verified"
