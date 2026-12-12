@@ -19,6 +19,7 @@ import {
   redactText,
 } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
+import { runIsolatedRerank } from "../sdk-host/rerank.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -835,6 +836,125 @@ try {
     assert.equal(endedTurn.status, "interrupted");
     assert.equal(errFrames.filter((f) => f.method === "turn/completed").at(-1)?.params.status, "interrupted");
     await bounceMgr.handle("session/close");
+  }
+
+  // 14. O1/O2/O4: preserveTabIdentity env gating, fork tool constraints, and isolated SDK rerank.
+  {
+    const baseEnv = {
+      PATH: "/usr/bin",
+      HOME: "/home/owner",
+      CODETERM_API_URL: "http://127.0.0.1:7686",
+      CODETERM_API_TOKEN: "tok-tab-1",
+      CODETERM_TAB_ID: "tab-worker-1",
+      CODETERM_TEAM_ID: "team-1",
+      CODETERM_TASK_ID: "task-1",
+      CODETERM_SESSION_BINDING_NONCE: "nonce-1",
+      CODETERM_UNRELATED_INTERNAL: "drop-me",
+      CLAUDECODE: "1",
+      FORCE_CODE_TERMINAL: "1",
+    };
+    const isolatedEnv = buildScopedSdkEnv(baseEnv, { accountId: "default" });
+    assert.equal(isolatedEnv.CODETERM_API_URL, undefined);
+    assert.equal(isolatedEnv.CODETERM_API_TOKEN, undefined);
+    assert.equal(isolatedEnv.CODETERM_TAB_ID, undefined);
+    assert.equal(isolatedEnv.CLAUDECODE, undefined);
+    assert.equal(isolatedEnv.FORCE_CODE_TERMINAL, undefined);
+
+    const interactiveEnv = buildScopedSdkEnv(baseEnv, {
+      accountId: "default",
+      preserveTabIdentity: true,
+    });
+    assert.equal(interactiveEnv.CODETERM_API_URL, "http://127.0.0.1:7686");
+    assert.equal(interactiveEnv.CODETERM_API_TOKEN, "tok-tab-1");
+    assert.equal(interactiveEnv.CODETERM_TAB_ID, "tab-worker-1");
+    assert.equal(interactiveEnv.CODETERM_TEAM_ID, "team-1");
+    assert.equal(interactiveEnv.CODETERM_TASK_ID, "task-1");
+    assert.equal(interactiveEnv.CODETERM_SESSION_BINDING_NONCE, "nonce-1");
+    assert.equal(interactiveEnv.CODETERM_UNRELATED_INTERNAL, undefined);
+    assert.equal(interactiveEnv.CLAUDECODE, undefined);
+    assert.equal(interactiveEnv.FORCE_CODE_TERMINAL, undefined);
+
+    // O4 isolated rerank: enforces persistSession=false, tools=[], disableAllHooks, strictMcpConfig,
+    // empty settingSources, maxTurns=1, tmpdir cwd, strips CODETERM_*, denies all tools, never retries.
+    let capturedRerankOptions: any = null;
+    let rerankCalls = 0;
+    const rerankOk = await runIsolatedRerank({
+      prompt: "Rank candidates",
+      model: "haiku",
+      timeoutMs: 5000,
+      nodeVersion: "v22.14.0",
+      env: {
+        ...baseEnv,
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_BILLING_METHOD: "api",
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt, options }: any) => {
+            rerankCalls++;
+            if (typeof prompt !== "string") {
+              return makeProbeQuery({
+                accountInfo: { email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" },
+              });
+            }
+            capturedRerankOptions = options;
+            const gen: any = (async function* () {
+              const denyDecision = await options.canUseTool("Bash", { command: "echo hi" }, {});
+              assert.equal(denyDecision.behavior, "deny");
+              yield { type: "result", subtype: "success", result: '["id-2","id-1"]' };
+            })();
+            gen.close = async () => {};
+            return gen;
+          },
+        },
+      }),
+    });
+    assert.equal(rerankOk.ok, true);
+    assert.equal(rerankOk.text, '["id-2","id-1"]');
+    assert.equal(rerankCalls, 2); // 1 zero-prompt probe + 1 isolated inference query
+    assert.equal(capturedRerankOptions.persistSession, false);
+    assert.deepEqual(capturedRerankOptions.tools, []);
+    assert.equal(capturedRerankOptions.permissionMode, "dontAsk");
+    assert.deepEqual(capturedRerankOptions.settings, { disableAllHooks: true });
+    assert.equal(capturedRerankOptions.strictMcpConfig, true);
+    assert.deepEqual(capturedRerankOptions.mcpServers, {});
+    assert.deepEqual(capturedRerankOptions.settingSources, []);
+    assert.deepEqual(capturedRerankOptions.extraArgs, { "disable-slash-commands": null });
+    assert.equal(capturedRerankOptions.maxTurns, 1);
+    assert.equal(capturedRerankOptions.cwd, os.tmpdir());
+    assert.equal(capturedRerankOptions.env.CODETERM_API_TOKEN, undefined);
+    assert.equal(capturedRerankOptions.env.CODETERM_TAB_ID, undefined);
+
+    // O4 fail-closed auth: unverified subscriber billing fails before any inference query (1 probe call only).
+    let unverifiedCalls = 0;
+    const rerankBlocked = await runIsolatedRerank({
+      prompt: "Rank candidates",
+      model: "haiku",
+      timeoutMs: 5000,
+      nodeVersion: "v22.14.0",
+      env: {
+        ...baseEnv,
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt }: any) => {
+            unverifiedCalls++;
+            if (typeof prompt === "string") {
+              throw new Error("Inference query must not execute when entitlement is unverified");
+            }
+            return makeProbeQuery({
+              accountInfo: { email: "sub@example.test", subscriptionType: "max", tokenSource: "oauth" },
+            });
+          },
+        },
+      }),
+    });
+    assert.equal(rerankBlocked.ok, false);
+    assert.equal(unverifiedCalls, 1);
   }
 
   console.log("sdk-host.test.ts: all assertions passed");

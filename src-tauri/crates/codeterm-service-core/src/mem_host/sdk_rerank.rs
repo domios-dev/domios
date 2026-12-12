@@ -1,0 +1,242 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use codeterm_plugin::provider::AgentProvider;
+use codeterm_types::config::provider_accounts::IMPLICIT_ACCOUNT;
+
+use crate::mem::rerank::ClaudeSdkRerankTarget;
+use crate::service::ServiceContext;
+
+const RERANK_SCRIPT_REL: &str = "sdk-host/rerank.mjs";
+
+pub(super) enum SdkRerankResolution {
+    /// Configured rerank provider is not a registered SDK-runtime provider (e.g. explicit API/auto).
+    NotSdkProvider,
+    /// Provider declares an SDK runtime, but confirmed account/billing/overlay/runtime scope is
+    /// absent or mismatched — preserve local order without spawning or retrying.
+    Unavailable,
+    /// Exact confirmed account, billing method, runtime binary, and credential overlay resolved.
+    Ready(ClaudeSdkRerankTarget),
+}
+
+fn find_sdk_provider(svc: &ServiceContext, configured: &str) -> Option<Arc<dyn AgentProvider>> {
+    let trimmed = configured.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let candidates = [
+        Some(trimmed),
+        trimmed.strip_suffix("-sdk"),
+        trimmed.strip_suffix("-cli"),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if let Some(provider) = svc.agent_registry.provider_arc(candidate) {
+            if provider
+                .agent_runtime()
+                .and_then(|runtime| runtime.sdk_runtime)
+                .is_some()
+            {
+                return Some(provider);
+            }
+        }
+    }
+    None
+}
+
+fn env_key_matches(left: &str, right: &str) -> bool {
+    left == right || (cfg!(windows) && left.eq_ignore_ascii_case(right))
+}
+
+fn set_scoped_env(map: &mut BTreeMap<String, Option<String>>, key: &str, value: Option<String>) {
+    let existing = map
+        .keys()
+        .find(|existing| env_key_matches(existing, key))
+        .cloned();
+    if let Some(old) = existing {
+        map.remove(&old);
+    }
+    map.insert(key.to_owned(), value);
+}
+
+fn get_scoped_env<'a>(
+    map: &'a BTreeMap<String, Option<String>>,
+    key: &str,
+) -> Option<&'a str> {
+    map.iter()
+        .find(|(existing, _)| env_key_matches(existing, key))
+        .and_then(|(_, val)| val.as_deref())
+        .filter(|val| !val.trim().is_empty())
+}
+
+pub(super) fn resolve_sdk_rerank(
+    svc: &ServiceContext,
+    configured_provider: &str,
+) -> SdkRerankResolution {
+    let Some(provider) = find_sdk_provider(svc, configured_provider) else {
+        return SdkRerankResolution::NotSdkProvider;
+    };
+    let Some(runtime) = provider.agent_runtime() else {
+        return SdkRerankResolution::NotSdkProvider;
+    };
+    let Some(sdk) = runtime.sdk_runtime.clone() else {
+        return SdkRerankResolution::NotSdkProvider;
+    };
+
+    // Never collapse account resolution errors to a default account.
+    let account_id = match crate::service::provider_accounts::starting_account(
+        svc,
+        provider.id(),
+        None,
+        None,
+    ) {
+        Ok(Some(account)) if !account.trim().is_empty() => account,
+        Ok(None) => IMPLICIT_ACCOUNT.to_owned(),
+        Ok(Some(_)) => return SdkRerankResolution::Unavailable,
+        Err(err) => {
+            log::warn!(
+                "[mem.rerank] account resolution failed for provider '{}': {err} — preserving local order",
+                provider.id()
+            );
+            return SdkRerankResolution::Unavailable;
+        }
+    };
+
+    let installation_id = crate::service::agent_runtime::login::local_installation_id(svc);
+    let Some(billing_method) = crate::service::provider_accounts::confirmed_billing_method(
+        svc,
+        installation_id.as_deref(),
+        provider.id(),
+        &account_id,
+        None,
+    ) else {
+        log::debug!(
+            "[mem.rerank] confirmed billing method absent for provider='{}' account='{}' — preserving local order",
+            provider.id(),
+            account_id
+        );
+        return SdkRerankResolution::Unavailable;
+    };
+
+    let invocation = match crate::service::provider_accounts::invocation(
+        svc,
+        provider.id(),
+        Some(&account_id),
+    ) {
+        Ok(inv) => inv,
+        Err(err) => {
+            log::warn!(
+                "[mem.rerank] credential invocation unavailable for provider='{}' account='{}': {err} — preserving local order",
+                provider.id(),
+                account_id
+            );
+            return SdkRerankResolution::Unavailable;
+        }
+    };
+    if account_id != IMPLICIT_ACCOUNT && invocation.is_none() {
+        return SdkRerankResolution::Unavailable;
+    }
+
+    // Build exact capability-driven store + credential overlay, clearing declared vars first.
+    let mut scoped_env: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for entry in &runtime.store_environment {
+        set_scoped_env(&mut scoped_env, &entry.variable, None);
+    }
+    for key in &runtime.inherited_environment_exclusions {
+        set_scoped_env(&mut scoped_env, key, None);
+    }
+    let account_cap = provider.account_capability();
+    if let Some(cap) = account_cap.as_ref() {
+        set_scoped_env(&mut scoped_env, &cap.home_environment, None);
+    }
+    if let Some(overlay) =
+        crate::service::agent_runtime::session_store::default_overlay_for_provider(
+            svc,
+            provider.id(),
+        )
+    {
+        for (key, value) in overlay.iter() {
+            let owned_by_invocation = invocation.as_ref().is_some_and(|inv| {
+                inv.environment_entries()
+                    .any(|(inv_key, _)| env_key_matches(inv_key, key))
+            });
+            if !owned_by_invocation {
+                set_scoped_env(&mut scoped_env, key, value.clone());
+            }
+        }
+    }
+    if let Some(inv) = invocation.as_ref() {
+        for (key, value) in inv.environment_entries() {
+            set_scoped_env(&mut scoped_env, key, value.map(str::to_owned));
+        }
+    }
+    if account_id != IMPLICIT_ACCOUNT {
+        let Some(cap) = account_cap.as_ref() else {
+            return SdkRerankResolution::Unavailable;
+        };
+        if get_scoped_env(&scoped_env, &cap.home_environment).is_none() {
+            return SdkRerankResolution::Unavailable;
+        }
+    }
+    for entry in &runtime.store_environment {
+        if entry.required
+            && get_scoped_env(&scoped_env, &entry.variable).is_none()
+            && entry
+                .default_path
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+        {
+            return SdkRerankResolution::Unavailable;
+        }
+    }
+
+    let Some(bundle_dir) = provider.bundle_dir() else {
+        return SdkRerankResolution::Unavailable;
+    };
+    let Ok(canonical_root) = std::fs::canonicalize(&bundle_dir) else {
+        return SdkRerankResolution::Unavailable;
+    };
+    let Ok(rerank_script) = std::fs::canonicalize(canonical_root.join(RERANK_SCRIPT_REL)) else {
+        return SdkRerankResolution::Unavailable;
+    };
+    if !rerank_script.starts_with(&canonical_root) || !rerank_script.is_file() {
+        return SdkRerankResolution::Unavailable;
+    }
+
+    let node_probe = provider.probe_cli_binary(&runtime.command.binary);
+    let node_binary = match node_probe.resolution {
+        codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
+        _ => return SdkRerankResolution::Unavailable,
+    };
+
+    let Some(cli_name) = sdk
+        .required_cli_binary
+        .as_deref()
+        .or_else(|| provider.cli_binary())
+    else {
+        return SdkRerankResolution::Unavailable;
+    };
+    let cli_probe = provider.probe_cli_binary(cli_name);
+    let claude_executable = match cli_probe.resolution {
+        codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
+        _ => return SdkRerankResolution::Unavailable,
+    };
+
+    SdkRerankResolution::Ready(ClaudeSdkRerankTarget {
+        node_binary,
+        rerank_script,
+        claude_executable,
+        executable_env: sdk.executable_env,
+        sdk_package: sdk.sdk_package,
+        sdk_version: sdk.sdk_version,
+        scoped_env,
+        account_id: Some(account_id),
+        installation_id,
+        billing_method: Some(billing_method),
+        subscriber_approval: Some("unverified".into()),
+        timeout_ms: 20_000,
+    })
+}
+
+#[cfg(test)]
+mod tests;

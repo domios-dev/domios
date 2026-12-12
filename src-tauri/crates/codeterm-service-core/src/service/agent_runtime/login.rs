@@ -225,7 +225,7 @@ pub(crate) fn session_login_binding(
     )
 }
 
-pub use cli::PendingCliBrowserAction;
+pub use cli::{PendingCliBrowserAction, PendingCliLoginBinding};
 
 #[allow(clippy::too_many_arguments)]
 pub fn pending_cli_browser_action(
@@ -238,6 +238,36 @@ pub fn pending_cli_browser_action(
     epoch: Option<u64>,
 ) -> Option<PendingCliBrowserAction> {
     cli::pending_browser_action(svc, tab_id, provider_id, account, login_id, nonce, epoch)
+}
+
+pub fn tab_login_scope(
+    svc: &ServiceContext,
+    tab_id: &str,
+) -> Result<(String, Option<String>), String> {
+    cli::tab_scope(svc, tab_id)
+}
+
+pub async fn probe_cli_authenticated(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    expected_account: Option<&str>,
+    expected_profile: Option<&str>,
+) -> Result<bool, String> {
+    cli::probe_authenticated(svc, tab_id, provider_id, expected_account, expected_profile).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_login_binding(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<PendingCliLoginBinding> {
+    cli::pending_login_binding(svc, tab_id, provider_id, account, login_id, nonce, epoch)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -473,6 +503,27 @@ pub async fn operate(
     tab: &str,
     request: LoginRequest,
 ) -> Result<Value, String> {
+    operate_with_expected_scope(svc, tab, request, None).await
+}
+
+/// Runs `operate` pinned to an exact owner-authorized `(account, profile)` scope, verifying the
+/// bound tab before resolving its credential invocation and again inside `cli::operate_scoped`.
+pub async fn operate_for_exact_scope(
+    svc: &ServiceContext,
+    tab: &str,
+    expected_account: &str,
+    expected_profile: Option<&str>,
+    request: LoginRequest,
+) -> Result<Value, String> {
+    operate_with_expected_scope(svc, tab, request, Some((expected_account, expected_profile))).await
+}
+
+async fn operate_with_expected_scope(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
+) -> Result<Value, String> {
     let label = request_label(&request);
     let secret = request
         .api_key
@@ -517,29 +568,43 @@ pub async fn operate(
     let owner = svc.clone();
     let target = tab.to_owned();
     let requested = request.provider_id.clone();
+    let owned_expected = expected_scope
+        .map(|(acc, prof)| (acc.to_owned(), prof.map(str::to_owned)));
     let invocation = codeterm_plugin::js_runtime::spawn_blocking(move || {
+        if let Some((exp_account, exp_profile)) = owned_expected {
+            let (actual_account, actual_profile) = cli::tab_scope(&owner, &target)?;
+            if actual_account != exp_account || actual_profile != exp_profile {
+                return Err(
+                    "Target tab account or profile does not match owner-authorized scope".into(),
+                );
+            }
+        }
         cli::invocation(&owner, &target, requested.as_deref())
     })
     .await
     .map_err(|error| error.to_string())??;
     crate::service::provider_accounts::remember_login_method(svc, tab, &request);
-    codeterm_plugin::provider_account::scope(invocation, operate_unlogged(svc, tab, request))
-        .await
-        .map_err(|reason| {
-            let reason = safe_reason(&reason, secret.as_deref().map(String::as_str));
-            log::warn!("[agent_runtime.login] tab={tab} request={label} refused: {reason}");
-            reason
-        })
+    codeterm_plugin::provider_account::scope(
+        invocation,
+        operate_unlogged(svc, tab, request, expected_scope),
+    )
+    .await
+    .map_err(|reason| {
+        let reason = safe_reason(&reason, secret.as_deref().map(String::as_str));
+        log::warn!("[agent_runtime.login] tab={tab} request={label} refused: {reason}");
+        reason
+    })
 }
 
 async fn operate_unlogged(
     svc: &ServiceContext,
     tab: &str,
     request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     cli::cleanup(svc);
     if cli::supported(svc, tab, request.provider_id.as_deref()) {
-        return cli::operate(svc, tab, request).await;
+        return cli::operate_scoped(svc, tab, request, expected_scope).await;
     }
     if request.account.is_some() {
         return Err("This provider does not support CLI account sign-in".into());

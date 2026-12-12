@@ -23,10 +23,12 @@ type CodeSubmission = (
 
 mod authority;
 mod process;
-pub use authority::PendingCliBrowserAction;
+pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
+pub(super) use authority::probe_authenticated;
 use authority::{
-    classify_auth_authority, classify_billing_mode, clear_billing_async, confirm_billing_async,
-    extract_browser_action, validate_confirm_billing_choice, CliAuthObservation,
+    base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
+    clear_billing_async, confirm_billing_async, extract_browser_action, probe_auth_observation,
+    project_job_state, validate_confirm_billing_choice, CliAuthObservation,
 };
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -252,19 +254,9 @@ pub(super) fn supported(svc: &ServiceContext, tab: &str, provider: Option<&str>)
     provider_for(svc, tab, provider).is_ok_and(|provider| provider.cli_login().is_some())
 }
 
-fn state(
-    provider: &dyn AgentProvider,
-    cap: &CliLoginCapability,
-    signed_in: bool,
-    epoch: u64,
-) -> Value {
-    json!({
-        "state": if signed_in { "loaded" } else { "loginPending" }, "epoch": epoch,
-        "auth": if signed_in { "signedIn" } else { "signedOut" },
-        "loginCodeInput": cap.code_input,
-        "loginMethods": ["browser"], "loginProviderName": provider.display_name(),
-        "loginChoices": cap.methods.iter().map(|method| json!({"id":method.id,"label":method.label})).collect::<Vec<_>>()
-    })
+pub(super) fn tab_scope(svc: &ServiceContext, tab: &str) -> Result<(String, Option<String>), String> {
+    let (account, _, _) = tab_identity(svc, tab)?;
+    Ok((account, tab_profile(svc, tab)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -335,6 +327,33 @@ fn job_binding(job: &Job, tab: &str) -> super::LoginBinding {
     }
 }
 
+fn matching_pending_job<'a>(
+    jobs: &'a HashMap<String, Job>,
+    svc: &ServiceContext,
+    tab: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<&'a Job> {
+    let job = jobs.get(tab)?;
+    if svc.mux.read().get_tab(tab).is_none_or(|t| !matches_tab(job, t)) {
+        return None;
+    }
+    if provider_id.is_some_and(|p| p != job.provider)
+        || account.is_some_and(|a| a != job.account)
+        || login_id.is_some_and(|id| job.state["login"]["loginId"].as_str() != Some(id))
+        || nonce.is_some_and(|n| job.nonce.as_deref() != Some(n))
+        || epoch.is_some_and(|e| job.epoch != e)
+        || job.state["login"]["status"] != "pending"
+        || job.expires_at_ms.is_some_and(|expiry| expiry <= now_ms())
+    {
+        return None;
+    }
+    Some(job)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pending_browser_action(
     svc: &ServiceContext,
@@ -346,30 +365,24 @@ pub(super) fn pending_browser_action(
     epoch: Option<u64>,
 ) -> Option<PendingCliBrowserAction> {
     let jobs = JOBS.lock();
-    let job = jobs.get(tab)?;
-    if svc
-        .mux
-        .read()
-        .get_tab(tab)
-        .is_none_or(|target| !matches_tab(job, target))
-    {
-        return None;
-    }
-    if provider_id.is_some_and(|p| p != job.provider)
-        || account.is_some_and(|a| a != job.account)
-        || login_id.is_some_and(|id| job.state["login"]["loginId"].as_str() != Some(id))
-        || nonce.is_some_and(|n| job.nonce.as_deref() != Some(n))
-        || epoch.is_some_and(|e| job.epoch != e)
-    {
-        return None;
-    }
-    if job.state["login"]["status"] != "pending"
-        || job.expires_at_ms.is_some_and(|expiry| expiry <= now_ms())
-    {
-        return None;
-    }
+    let job = matching_pending_job(&jobs, svc, tab, provider_id, account, login_id, nonce, epoch)?;
     let url = job.state["login"]["url"].as_str()?.to_owned();
     Some(extract_browser_action(&job.provider, &job.account, &job.state, url))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn pending_login_binding(
+    svc: &ServiceContext,
+    tab: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<PendingCliLoginBinding> {
+    let jobs = JOBS.lock();
+    let job = matching_pending_job(&jobs, svc, tab, provider_id, account, login_id, nonce, epoch)?;
+    authority::extract_login_binding(&job.provider, &job.account, job.nonce.as_deref(), job.epoch, &job.state)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -383,59 +396,6 @@ pub(super) fn pending_official_url(
     epoch: Option<u64>,
 ) -> Option<String> {
     pending_browser_action(svc, tab, provider_id, account, login_id, nonce, epoch).map(|a| a.url)
-}
-
-fn project_job_state(job: &Job, now: u64) -> Value {
-    let mut snapshot = job.state.clone();
-    if job.state["login"]["status"] == "pending"
-        && job.expires_at_ms.is_some_and(|expiry| expiry <= now)
-    {
-        if let Some(login) = snapshot.get_mut("login").and_then(Value::as_object_mut) {
-            login.insert("status".into(), json!("failed"));
-            login.insert(
-                "error".into(),
-                json!("Sign-in expired. Cancel it and try again."),
-            );
-            for field in ["url", "userCode", "instructions", "codeInput"] {
-                login.remove(field);
-            }
-        }
-    }
-    snapshot
-}
-
-async fn probe_auth_observation(provider: Arc<dyn AgentProvider>) -> Result<CliAuthObservation, String> {
-    codeterm_plugin::js_runtime::spawn_blocking(move || {
-        let probe = provider
-            .auth_status_probe()
-            .ok_or("Provider has no authentication status probe")?;
-        let binary = provider
-            .cli_binary()
-            .ok_or("Provider has no authentication binary")?;
-        let install_dirs =
-            provider.cli_install_dirs(crate::agent::provider::current_platform_tag());
-        let record =
-            crate::service::provider_signals_probe::capture_in(binary, &install_dirs, &probe)
-                .ok_or("Authentication status could not be verified")?;
-        let status = provider
-            .parse_auth_status(&record)
-            .ok_or("Provider returned an invalid authentication status")?;
-        let account_label = provider
-            .account_identity(Some(&record))
-            .ok()
-            .flatten()
-            .map(|id| id.label);
-        Ok(CliAuthObservation {
-            logged_in: status.logged_in,
-            account_label,
-            auth_method: status.auth_method,
-            subscription_type: status.subscription_type,
-            config_directory: status.config_directory,
-        })
-    })
-    .await
-    .map_err(|error| error.to_string())?
-    .map_err(str::to_string)
 }
 
 fn publish(svc: &ServiceContext, tab: &str) {
@@ -489,7 +449,7 @@ pub(super) fn show(svc: &ServiceContext, tab: &str) -> Result<Value, String> {
     {
         return Err("Sign-in tab binding changed".into());
     }
-    let projected = project_job_state(job, now_ms());
+    let projected = project_job_state(&job.state, job.expires_at_ms, now_ms());
     let binding = job_binding(job, tab);
     let mut payload = json!({
         "login": projected.get("login"),
@@ -526,11 +486,25 @@ fn require_challenge(
 pub(super) async fn operate(
     svc: &ServiceContext,
     tab: &str,
+    request: LoginRequest,
+) -> Result<Value, String> {
+    operate_scoped(svc, tab, request, None).await
+}
+
+pub(super) async fn operate_scoped(
+    svc: &ServiceContext,
+    tab: &str,
     mut request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     let provider = provider_for(svc, tab, request.provider_id.as_deref())?;
     let cap = provider.cli_login().ok_or("CLI sign-in unsupported")?;
     let (account, nonce, session_id) = tab_identity(svc, tab)?;
+    if let Some((exp_account, exp_profile)) = expected_scope {
+        if account != exp_account || tab_profile(svc, tab).as_deref() != exp_profile {
+            return Err("Target tab account or profile does not match owner-authorized scope".into());
+        }
+    }
     if request.action.as_deref() != Some("code") {
         if let Some(binding) = request.binding.as_ref() {
             let expected_epoch = JOBS.lock().get(tab).map(|job| job.epoch).unwrap_or(0);
@@ -911,6 +885,11 @@ pub(super) async fn operate(
         return Err("A sign-in process is still finishing for this account".into());
     }
     let profile = tab_profile(svc, tab);
+    if let Some((exp_account, exp_profile)) = expected_scope {
+        if tab_identity(svc, tab)?.0 != exp_account || profile.as_deref() != exp_profile {
+            return Err("Target tab account or profile does not match owner-authorized scope".into());
+        }
+    }
     let obs = probe_auth_observation(provider.clone()).await?;
     let signed_in = obs.logged_in;
     if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone())

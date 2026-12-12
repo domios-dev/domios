@@ -37,6 +37,11 @@ export interface SecureInputContextValue {
   ) => Promise<SecureInputRequestView>;
   refuse: (requestId: string) => Promise<void>;
   refreshBrowserAction: (requestId: string) => Promise<SecureInputRequestView | null>;
+  authorizeProviderLoginStart?: (
+    requestId: string,
+    expectedInstallationId: string,
+    methodId: string,
+  ) => Promise<SecureInputRequestView | null>;
   dismiss: (requestId: string) => void;
   setTabDocked: (tabId: string, docked: boolean) => void;
 }
@@ -51,6 +56,7 @@ const DEFAULT_CONTEXT: SecureInputContextValue = {
   },
   refuse: async () => {},
   refreshBrowserAction: async () => null,
+  authorizeProviderLoginStart: async () => null,
   dismiss: () => {},
   setTabDocked: () => {},
 };
@@ -159,6 +165,22 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
     return updated;
   }, []);
 
+  const authorizeProviderLoginStart = useCallback(
+    async (requestId: string, expectedInstallationId: string, methodId: string) => {
+      const updated =
+        await selectedDaemonTransport.localJson<SecureInputRequestView>(
+          "POST",
+          `/api/secure-input/requests/${encodeURIComponent(requestId)}/provider-login/start`,
+          { expectedInstallationId, methodId },
+        );
+      setRequests((prev) =>
+        prev.map((item) => (item.requestId === requestId ? updated : item)),
+      );
+      return updated;
+    },
+    [],
+  );
+
   const dismiss = useCallback((requestId: string) => {
     setDismissedIds((prev) => {
       const next = new Set(prev);
@@ -185,10 +207,20 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
       submit,
       refuse,
       refreshBrowserAction,
+      authorizeProviderLoginStart,
       dismiss,
       setTabDocked,
     }),
-    [requests, dismissedIds, submit, refuse, refreshBrowserAction, dismiss, setTabDocked],
+    [
+      requests,
+      dismissedIds,
+      submit,
+      refuse,
+      refreshBrowserAction,
+      authorizeProviderLoginStart,
+      dismiss,
+      setTabDocked,
+    ],
   );
 
   return (
@@ -270,6 +302,7 @@ export function useTabSecureInput(
             onSubmit={ctx.submit}
             onRefuse={ctx.refuse}
             onRefreshBrowserAction={ctx.refreshBrowserAction}
+            onAuthorizeProviderLoginStart={ctx.authorizeProviderLoginStart}
             onDismiss={ctx.dismiss}
             onReturnFocus={returnFocusToComposer}
           />

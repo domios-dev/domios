@@ -31,7 +31,34 @@ const EXCLUDED_RUNTIME_ENVS = [
   "CLAUDECODE",
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
   "CODETERM_CLAUDE_PROCESS_REGISTRY_DIR",
+  "FORCE_CODE_TERMINAL",
 ];
+
+// Host-composed tab/task identity vars needed by interactive agents calling `domios` CLI.
+// Isolated probes and one-shot rerankers never opt into `preserveTabIdentity`.
+const INTERACTIVE_TAB_IDENTITY_ENVS = new Set([
+  "CODETERM_TAB_ID",
+  "CODETERM_PLAN_ID",
+  "CODETERM_TASK_ID",
+  "CODETERM_ATTEMPT_ID",
+  "CODETERM_ROLE",
+  "CODETERM_TEAM_ID",
+  "CODETERM_PARENT_TAB_ID",
+  "CODETERM_WORKER_ID",
+  "CODETERM_SESSION_BINDING_NONCE",
+  "CODETERM_SHELL_NONCE",
+  "CODETERM_API_URL",
+  "CODETERM_API_PORT",
+  "CODETERM_API_TOKEN",
+  "CODETERM_LAUNCH_FILE",
+  "CODETERM_SOCKET_PATH",
+  "CODETERM_PAD_DIR",
+  "CODETERM_LANE_BASE",
+  "CODETERM_CLI_PATH",
+  "CODETERM_RUNTIME_AGENT",
+  "CODETERM_CLI_EXCEPTION_SCOPE",
+  "CODETERM_VERSION",
+]);
 
 export function normalizeBillingMethod(raw) {
   const value = String(raw ?? "").trim().toLowerCase();
@@ -94,8 +121,13 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   for (const [key, value] of Object.entries(hostEnv || {})) {
     if (typeof value !== "string") continue;
     const upper = key.toUpperCase();
-    if (upper.startsWith("CODETERM_") || upper.startsWith("DOMIOS_RUNTIME_") || upper.startsWith("DOMIOS_SDK_")) {
+    if (upper.startsWith("DOMIOS_RUNTIME_") || upper.startsWith("DOMIOS_SDK_")) {
       continue;
+    }
+    if (upper.startsWith("CODETERM_")) {
+      if (!(scope.preserveTabIdentity === true && INTERACTIVE_TAB_IDENTITY_ENVS.has(upper))) {
+        continue;
+      }
     }
     if (EXCLUDED_RUNTIME_ENVS.some((name) => name.toUpperCase() === upper)) continue;
     // Subscription selection must never leak ambient API keys into the SDK child process.

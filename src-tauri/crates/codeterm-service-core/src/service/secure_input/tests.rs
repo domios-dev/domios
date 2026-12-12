@@ -13,9 +13,13 @@ fn create_params(
         kind: SecureInputKind::Token,
         reason: "Store repository token on cloud worker".to_owned(),
         requester_tab_id: requester_tab_id.map(str::to_owned),
+        requester_peer_id: None,
         ttl_secs: Some(120),
         plugin_input: None,
         browser_action: None,
+        target_profile: None,
+        awaiting_owner_start: false,
+        owner_start_methods: None,
     }
 }
 

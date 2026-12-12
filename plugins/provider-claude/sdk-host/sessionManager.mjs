@@ -597,6 +597,8 @@ export class ClaudeSdkSessionManager {
         effort: params.effort || this.session?.effort || null,
         permissionMode: sdkMode,
         allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+        allowedTools: params.allowedTools ?? this.session?.allowedTools ?? [],
+        disallowedTools: params.disallowedTools ?? this.session?.disallowedTools ?? [],
         systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
         persisted: true,
         identityPinned: true,
@@ -618,6 +620,8 @@ export class ClaudeSdkSessionManager {
       effort: params.effort || this.session?.effort || null,
       permissionMode: sdkMode,
       allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+      allowedTools: params.allowedTools ?? this.session?.allowedTools ?? [],
+      disallowedTools: params.disallowedTools ?? this.session?.disallowedTools ?? [],
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
       persisted: false,
       forkedFrom: sourceThreadId,
@@ -854,7 +858,10 @@ export class ClaudeSdkSessionManager {
       fsPort: this.fsPort,
       signal: controller.signal,
     });
-    const scopedEnv = buildScopedSdkEnv(this.env, this.launchScope);
+    const scopedEnv = buildScopedSdkEnv(this.env, {
+      ...this.launchScope,
+      preserveTabIdentity: true,
+    });
     const canUseTool = this.#buildCanUseTool(turnId, controller);
 
     const sessionBindingOptions = {};
@@ -1172,7 +1179,10 @@ export class ClaudeSdkSessionManager {
     }
 
     const controller = new AbortController();
-    const scopedEnv = buildScopedSdkEnv(this.env, this.launchScope);
+    const scopedEnv = buildScopedSdkEnv(this.env, {
+      ...this.launchScope,
+      preserveTabIdentity: true,
+    });
     const compactTurnId = `compact-${Date.now().toString(36)}`;
     const compactQuery = this.sdk.query({
       prompt: "/compact",

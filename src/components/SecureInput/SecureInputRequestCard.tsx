@@ -36,6 +36,12 @@ export interface SecureInputPluginMeta {
   vaultName?: string | null;
 }
 
+export interface SecureInputLoginMethodOption {
+  id: string;
+  label: string;
+  paidBilling?: boolean;
+}
+
 export interface SecureInputBrowserAction {
   url: string;
   destinationHost: string;
@@ -93,6 +99,10 @@ export interface SecureInputRequestView {
   pluginInput?: SecureInputPluginMeta | null;
   browserAction?: SecureInputBrowserAction | null;
   requesterTabId?: string | null;
+  requesterPeerId?: string | null;
+  targetProfile?: string | null;
+  awaitingOwnerStart?: boolean;
+  ownerStartMethods?: readonly SecureInputLoginMethodOption[] | null;
   createdAtMs: number;
   expiresAtMs: number;
 }
@@ -106,6 +116,11 @@ interface Props {
   ) => Promise<SecureInputRequestView>;
   onRefuse: (requestId: string) => Promise<void>;
   onRefreshBrowserAction?: (requestId: string) => Promise<SecureInputRequestView | null>;
+  onAuthorizeProviderLoginStart?: (
+    requestId: string,
+    expectedInstallationId: string,
+    methodId: string,
+  ) => Promise<SecureInputRequestView | null>;
   onDismiss?: (requestId: string) => void;
   /** Called when the card settles while focus was inside it, so the composer takes focus back. */
   onReturnFocus?: () => void;
@@ -154,12 +169,19 @@ export function SecureInputRequestCard({
   onSubmit,
   onRefuse,
   onRefreshBrowserAction,
+  onAuthorizeProviderLoginStart,
   onDismiss,
   onReturnFocus,
 }: Props) {
   const [value, setValue] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [refreshingAction, setRefreshingAction] = useState(false);
+  const [startingLogin, setStartingLogin] = useState(false);
+  const [selectedStartMethodId, setSelectedStartMethodId] = useState<string>(() => {
+    const methods = request.ownerStartMethods ?? [];
+    const nonPaid = methods.find((m) => !m.paidBilling);
+    return nonPaid?.id ?? methods[0]?.id ?? "";
+  });
   const [localError, setLocalError] = useState<string | null>(null);
   const [settled, setSettled] = useState<SecureInputRequestView>(request);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -254,6 +276,35 @@ export function SecureInputRequestCard({
     }
   };
 
+  useEffect(() => {
+    const methods = settled.ownerStartMethods ?? [];
+    if (methods.length === 0) return;
+    if (!methods.some((m) => m.id === selectedStartMethodId)) {
+      const nonPaid = methods.find((m) => !m.paidBilling);
+      setSelectedStartMethodId(nonPaid?.id ?? methods[0].id);
+    }
+  }, [settled.ownerStartMethods, selectedStartMethodId]);
+
+  const handleAuthorizeProviderLoginStart = async () => {
+    if (!onAuthorizeProviderLoginStart || locked || startingLogin || !selectedStartMethodId) return;
+    setStartingLogin(true);
+    setLocalError(null);
+    try {
+      const updated = await onAuthorizeProviderLoginStart(
+        settled.requestId,
+        settled.targetInstallationId,
+        selectedStartMethodId,
+      );
+      if (updated) {
+        setSettled(updated);
+      }
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartingLogin(false);
+    }
+  };
+
   const handleFieldKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
@@ -315,7 +366,11 @@ export function SecureInputRequestCard({
     )
       ? settled.browserAction
       : null;
-  const acceptsCodeInput = browserAction?.callbackSupported !== false;
+  const awaitingOwnerStart =
+    status === "pending" &&
+    settled.consumer.type === "provider_login" &&
+    settled.awaitingOwnerStart === true;
+  const acceptsCodeInput = !awaitingOwnerStart && browserAction?.callbackSupported !== false;
   return (
     <section {...sectionProps} className="ct-card" style={CARD_STYLE}>
       <div className="ct-card__head">
@@ -342,6 +397,7 @@ export function SecureInputRequestCard({
               <span>Destination: {browserAction.destinationHost}</span>
               <span>Target: {settled.targetMachineName}</span>
               {browserAction.accountLabel && <span>Account: {browserAction.accountLabel}</span>}
+              {settled.targetProfile && <span>Profile: {settled.targetProfile}</span>}
               {browserAction.billingMode && <span>Billing: {browserAction.billingMode}</span>}
               {browserAction.cliAuthState && <span>CLI: {browserAction.cliAuthState}</span>}
               {browserAction.sdkAuthState && <span>SDK: {browserAction.sdkAuthState}</span>}
@@ -374,8 +430,72 @@ export function SecureInputRequestCard({
             </div>
           </div>
         )}
+        {awaitingOwnerStart && (
+          <div className="mt-2 flex flex-col gap-1.5 rounded-lg border border-[var(--ct-border)] px-2.5 py-2 text-[11px]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5" style={MUTED}>
+              <span>Target: {settled.targetMachineName}</span>
+              {settled.consumer.type === "provider_login" && settled.consumer.account && (
+                <span>Account: {settled.consumer.account}</span>
+              )}
+              {settled.targetProfile && <span>Profile: {settled.targetProfile}</span>}
+            </div>
+            <p className="m-0 text-xs" style={{ color: "var(--ct-fg)" }}>
+              Nothing has started on {settled.targetMachineName} yet. Choose a sign-in method to
+              start on {settled.targetMachineName}, or refuse to leave its login state unchanged.
+            </p>
+            {(settled.ownerStartMethods?.length ?? 0) > 0 && (
+              <fieldset className="m-0 flex flex-wrap gap-2 border-0 p-0">
+                <legend className="sr-only">Sign-in method for {settled.targetMachineName}</legend>
+                {settled.ownerStartMethods!.map((method) => (
+                  <label
+                    key={method.id}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-[var(--ct-border)] px-2 py-0.5 text-[11px]"
+                    style={{ color: method.paidBilling ? "var(--ct-warn)" : "var(--ct-fg)" }}
+                  >
+                    <input
+                      type="radio"
+                      name={`secure-input-method-${settled.requestId}`}
+                      value={method.id}
+                      checked={selectedStartMethodId === method.id}
+                      disabled={locked || startingLogin}
+                      onChange={() => setSelectedStartMethodId(method.id)}
+                    />
+                    <span>
+                      {method.label}
+                      {method.paidBilling ? " (API billing)" : ""}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            <div className="flex items-center justify-end gap-1.5">
+              <BlockButton
+                type="button"
+                onClick={handleRefuse}
+                disabled={locked || startingLogin}
+                className="shrink-0"
+              >
+                Refuse
+              </BlockButton>
+              {onAuthorizeProviderLoginStart && (
+                <BlockButton
+                  primary
+                  type="button"
+                  disabled={locked || startingLogin || !selectedStartMethodId}
+                  onClick={() => {
+                    void handleAuthorizeProviderLoginStart();
+                  }}
+                  className="shrink-0"
+                >
+                  {startingLogin ? "Starting…" : "Authorize & start sign-in"}
+                </BlockButton>
+              )}
+            </div>
+          </div>
+        )}
         {status === "pending" &&
           settled.consumer.type === "provider_login" &&
+          !awaitingOwnerStart &&
           !browserAction &&
           onRefreshBrowserAction && (
             <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--ct-border)] px-2.5 py-1.5 text-[11px]">
@@ -394,7 +514,7 @@ export function SecureInputRequestCard({
             </div>
           )}
         {status === "pending" ? (
-          acceptsCodeInput ? (
+          awaitingOwnerStart ? null : acceptsCodeInput ? (
             <form onSubmit={handleSubmit} className="mt-2 flex items-center gap-1.5">
               <input
                 ref={inputRef}

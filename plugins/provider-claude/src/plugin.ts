@@ -26,7 +26,8 @@ import { manifest } from "./shared";
 
 import { parseContextUsage, statuslineLaunchArgs } from "./context";
 import { accountIdentity, authStatusProbe, parseAuthStatus, parseSessionObservations } from "./signals";
-import { runtimePlan, runtimeReduce, runtimeResponse, runtimeStoredHistoryAvailable } from "./runtime";
+import { runtimePlan, runtimeReduce, runtimeResponse } from "./runtime";
+import { claudeStoredHistoryAvailable, runtimeStoredHistory, runtimeStoredRecords } from "./runtimeStoredHistory";
 import { parseBackgroundToolCalls, parseBackgroundWork } from "./backgroundWork";
 import { detectClaudeLaunchSession } from "./launchSession";
 import { parseFetchedClaudeUsage, usageBlockIsComplete, usageNormalize, usageParseBlock } from "./usage";
@@ -788,7 +789,13 @@ const plugin = {
   runtimePlan,
   runtimeResponse,
   runtimeReduce,
-  runtimeStoredHistoryAvailable,
+  runtimeStoredHistory,
+  runtimeStoredRecords,
+  *runtimeStoredHistoryAvailable(cwd: string, sessionId: string): HostIoSteps<boolean> {
+    const path = claudeSessionFilePath(cwd, sessionId);
+    const head = path ? (yield* host.io.fs.readFileHead(path, 262_144)) : null;
+    return claudeStoredHistoryAvailable(sessionId, head);
+  },
 } satisfies IoExports<PluginModule>;
 
 function exactSourceIdentity(value: unknown): string | undefined {

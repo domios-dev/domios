@@ -32,6 +32,7 @@ use crate::{
     routes::AppState,
 };
 
+mod assisted_login;
 mod browser_refresh;
 
 pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
@@ -51,6 +52,10 @@ pub(crate) fn router() -> Router<AppState> {
             post(browser_refresh::refresh_browser_action_route),
         )
         .route(
+            "/api/secure-input/requests/{id}/provider-login/start",
+            post(assisted_login::authorize_provider_login_start),
+        )
+        .route(
             "/api/secure-input/requests/{id}/submit",
             post(submit_request),
         )
@@ -66,6 +71,34 @@ pub(crate) fn router() -> Router<AppState> {
         .route(
             "/api/secure-input/provider-login/notify-changed",
             post(browser_refresh::notify_provider_login_changed_route),
+        )
+        .route(
+            "/api/secure-input/provider-login/start",
+            post(assisted_login::start_owner_authorized_provider_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist",
+            post(assisted_login::create_peer_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/{id}",
+            get(assisted_login::get_peer_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/{id}/cancel",
+            post(assisted_login::cancel_peer_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/initiate",
+            post(assisted_login::initiate_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/status/{owner_peer}/{id}",
+            get(assisted_login::poll_assisted_login_status),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/cancel/{owner_peer}/{id}",
+            post(assisted_login::cancel_assisted_login),
         )
 }
 
@@ -151,7 +184,7 @@ pub(super) fn no_store_json<T: serde::Serialize>(value: T) -> (HeaderMap, Json<T
     (headers, Json(value))
 }
 
-fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
+pub(super) fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
     let status = match err {
         SecureInputError::BadRequest(_) => StatusCode::BAD_REQUEST,
         SecureInputError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -256,7 +289,7 @@ fn resolve_target_machine(
     })
 }
 
-fn validate_tab_requester(
+pub(super) fn validate_tab_requester(
     state: &AppState,
     tab_id: &str,
     is_remote: bool,
@@ -347,7 +380,7 @@ fn sanitize_optional_meta(value: Option<String>, max_chars: usize) -> Option<Str
         .filter(|s| !s.is_empty())
 }
 
-fn validate_verified_browser_action(
+pub(super) fn validate_verified_browser_action(
     state: &AppState,
     resolved_provider_id: Option<&str>,
     raw_url: &str,
@@ -706,9 +739,13 @@ async fn create_request(
                 kind: body.kind,
                 reason: body.reason,
                 requester_tab_id,
+                requester_peer_id: None,
                 ttl_secs: body.ttl_secs,
                 plugin_input,
                 browser_action,
+                target_profile: None,
+                awaiting_owner_start: false,
+                owner_start_methods: None,
             },
             secure_input::now_ms(),
         )
@@ -760,7 +797,8 @@ async fn get_request(
     match caller {
         (CallerIdentity::Local, AuthenticatedOrigin::Owner) => Ok(no_store_json(view)),
         (CallerIdentity::Tab(caller), _)
-            if view.requester_tab_id.as_deref() == Some(caller.tab_id.as_str()) =>
+            if view.requester_peer_id.is_none()
+                && view.requester_tab_id.as_deref() == Some(caller.tab_id.as_str()) =>
         {
             Ok(no_store_json(view.redacted_for_requester()))
         }

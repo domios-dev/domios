@@ -1005,6 +1005,8 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
     let native_runtime = native.agent_runtime().expect("native agent_runtime");
     let js_runtime = js.agent_runtime().expect("js agent_runtime");
     assert_eq!(native_runtime, js_runtime);
+    assert!(native_runtime.stored_history);
+    assert!(js_runtime.stored_history);
     let sdk = native_runtime.sdk_runtime.expect("pinned sdk_runtime");
     assert_eq!(sdk.sdk_package, "@anthropic-ai/claude-agent-sdk");
     assert_eq!(sdk.sdk_version, "0.3.321");
@@ -1015,4 +1017,34 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
         native.cli_login().and_then(|c| c.logout_args),
         Some(vec!["auth".into(), "logout".into()])
     );
+}
+
+#[test]
+fn runtime_stored_history_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let jsonl = concat!(
+        "{\"type\":\"user\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"u-1\",\"timestamp\":\"2026-05-01T10:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Run checks\"}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"a-1\",\"timestamp\":\"2026-05-01T10:00:01Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Inspecting\"},{\"type\":\"tool_use\",\"id\":\"tu-1\",\"name\":\"Read\",\"input\":{\"file_path\":\"src/lib.rs\"}},{\"type\":\"tool_use\",\"id\":\"tu-agent\",\"name\":\"Agent\",\"input\":{\"description\":\"Subcheck\",\"model\":\"haiku\"}},{\"type\":\"text\",\"text\":\"Done.\"}]}}\n",
+        "{\"type\":\"user\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"u-res\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu-1\",\"content\":\"ok\",\"is_error\":false}]}}\n",
+        "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"sess-claude-1\",\"uuid\":\"cmp-1\"}\n",
+        "{\"type\":\"user\",\"isSidechain\":true,\"sessionId\":\"sess-claude-1\",\"uuid\":\"side-1\",\"message\":{\"role\":\"user\",\"content\":\"ignore\"}}\n"
+    );
+    let native_rows = native
+        .runtime_stored_history("sess-claude-1", jsonl)
+        .expect("native stored history");
+    let js_rows = js
+        .runtime_stored_history("sess-claude-1", jsonl)
+        .expect("js stored history");
+    assert_eq!(
+        serde_json::to_value(&native_rows).unwrap(),
+        serde_json::to_value(&js_rows).unwrap()
+    );
+    assert_eq!(native_rows.len(), 5);
+    assert!(native
+        .runtime_stored_history("sess-other", jsonl)
+        .is_err());
+    assert!(js.runtime_stored_history("sess-other", jsonl).is_err());
 }

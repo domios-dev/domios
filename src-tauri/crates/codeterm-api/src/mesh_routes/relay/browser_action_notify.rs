@@ -30,7 +30,7 @@ pub(crate) async fn broadcast_provider_login_changed(state: &AppState) {
     for peer_id in peer_ids {
         let _ = tokio::time::timeout(
             PER_PEER_NOTIFY_TIMEOUT,
-            super::cloud_producer::send_owner_peer_post(
+            super::secure_peer::send_owner_peer_post(
                 state,
                 &peer_id,
                 "/api/secure-input/provider-login/notify-changed",
