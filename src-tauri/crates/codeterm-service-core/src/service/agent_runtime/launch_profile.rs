@@ -298,7 +298,7 @@ fn resolve_sdk_runtime(
             profile_name.to_owned(),
         );
     }
-    let (account_id, billing_method) = {
+    let (account_id, billing_method, subscription_scope) = {
         let mux = svc.mux.read();
         mux.get_tab(tab)
             .map(|target| {
@@ -311,9 +311,10 @@ fn resolve_sdk_runtime(
                     &account,
                     selected.profile.as_deref(),
                 );
-                (Some(account), billing)
+                let scope = super::login::subscription_scope_for_tab(svc, target);
+                (Some(account), billing, scope)
             })
-            .unwrap_or((None, None))
+            .unwrap_or((None, None, "none"))
     };
     if let Some(account_id) = account_id {
         selected
@@ -325,7 +326,12 @@ fn resolve_sdk_runtime(
             .env
             .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
     }
-    // Subscriber SDK authorization is strictly host-owned and fails closed until verified.
+    // Distribution approval remains separate and unverified; local-owner General
+    // scope is strictly host-owned and derived from live tab + capability state.
+    selected.env.insert(
+        "DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE".into(),
+        subscription_scope.into(),
+    );
     selected.env.insert(
         "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(),
         "unverified".into(),

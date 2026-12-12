@@ -18,6 +18,7 @@ impl UserSendRecord {
 }
 
 impl UserSendStore {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn admit_with_follow_up_deferred(
         &self,
         reservation: &UserReservation,
@@ -28,6 +29,30 @@ impl UserSendStore {
         held_before_readiness: bool,
         deferred_image_prep: bool,
     ) -> Result<UserSendRecord, String> {
+        self.admit_with_follow_up_deferred_with_origin(
+            reservation,
+            original,
+            prepared,
+            body,
+            typed_follow_up,
+            held_before_readiness,
+            deferred_image_prep,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn admit_with_follow_up_deferred_with_origin(
+        &self,
+        reservation: &UserReservation,
+        original: &str,
+        prepared: &str,
+        body: Option<PreparedUserBody>,
+        typed_follow_up: Option<String>,
+        held_before_readiness: bool,
+        deferred_image_prep: bool,
+        direct_local_owner: bool,
+    ) -> Result<UserSendRecord, String> {
         self.admit_with_question(
             reservation,
             original,
@@ -37,6 +62,7 @@ impl UserSendStore {
             held_before_readiness,
             RuntimeAdmission {
                 deferred_image_prep,
+                direct_local_owner,
                 ..RuntimeAdmission::default()
             },
         )

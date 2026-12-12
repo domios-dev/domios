@@ -10,9 +10,10 @@ import {
 } from "../../lib/remoteChatState";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
-  failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
+  failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus, removeChatSend,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
+import { isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
@@ -232,6 +233,8 @@ export async function sendTrackedChatMessage(
     const parsedFailure = remoteChatFailure(error);
     if (isRemoteMessageAttachmentRefusal(parsedFailure)) {
       failChatSendRequest(tabId, messageId, remoteMessageAttachmentError(parsedFailure));
+    } else if (isProvenPrewriteAuthRefusal(error)) {
+      removeChatSend(tabId, messageId);
     } else if (isProvenAdmissionRefusal(error)) {
       failChatSendRequest(tabId, messageId, error);
     } else if (peer) {
@@ -266,6 +269,7 @@ function hadDaemonResponse(error: unknown): boolean {
 export function isProvenAdmissionRefusal(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes("admission_unknown:")) return false;
+  if (isProvenPrewriteAuthRefusal(message)) return true;
   return [
     "user correlation token exceeds metadata bound",
     "user send capacity: 32 unsettled admissions",

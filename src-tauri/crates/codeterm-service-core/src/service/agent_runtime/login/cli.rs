@@ -24,18 +24,17 @@ type CodeSubmission = (
 mod authority;
 mod completion;
 mod process;
+pub(super) mod send_scope;
 #[cfg(test)]
-use authority::auth_authority_blocks_inference;
+use authority::{auth_authority_blocks_inference, classify_auth_authority};
 use authority::{
-    base_cli_login_state as state, classify_auth_authority, classify_billing_mode,
+    base_cli_login_state as state, classify_auth_authority_for_scope, classify_billing_mode,
     clear_billing_async, confirm_billing_async, empty_cli_login_show, expected_non_code_binding,
     extract_browser_action, live_session_for_tab, mark_login_expired, probe_auth_observation,
     project_job_state, refresh_live_session_authority, validate_code_submission_status,
     validate_confirm_billing_choice, CliAuthObservation,
 };
-pub(super) use authority::{
-    classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated,
-};
+pub(super) use authority::{classify_prewrite_auth_refusal, parse_runtime_auth_authority, probe_authenticated};
 #[cfg(test)]
 pub(in crate::service::agent_runtime) use authority::{
     refresh_live_session_authority as refresh_live_session_authority_for_test, LiveRefreshScope,
@@ -307,13 +306,14 @@ fn store_idle_job(
     );
     let mut snapshot = state(provider, cap, obs.logged_in, epoch);
     snapshot["loginBinding"] = serde_json::to_value(&binding).unwrap_or(Value::Null);
-    let authority = classify_auth_authority(
+    let authority = classify_auth_authority_for_scope(
         obs,
         installation_id.as_deref(),
         &account,
         confirmed_billing,
         false,
         false,
+        send_scope::tab_id_supports_local_owner_subscription(svc, tab),
     );
     snapshot["authAuthority"] = authority.clone();
     JOBS.lock().insert(

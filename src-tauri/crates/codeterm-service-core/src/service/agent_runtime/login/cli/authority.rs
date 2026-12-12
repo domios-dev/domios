@@ -237,6 +237,7 @@ pub(super) async fn clear_billing_async(
     .map_err(|err| format!("Billing clear task failed: {err}"))?
 }
 
+#[cfg(test)]
 pub(super) fn classify_auth_authority(
     obs: &CliAuthObservation,
     target_installation_id: Option<&str>,
@@ -244,6 +245,26 @@ pub(super) fn classify_auth_authority(
     confirmed_billing_method: Option<&str>,
     sdk_ready: bool,
     subscriber_approved: bool,
+) -> Value {
+    classify_auth_authority_for_scope(
+        obs,
+        target_installation_id,
+        target_account,
+        confirmed_billing_method,
+        sdk_ready,
+        subscriber_approved,
+        false,
+    )
+}
+
+pub(super) fn classify_auth_authority_for_scope(
+    obs: &CliAuthObservation,
+    target_installation_id: Option<&str>,
+    target_account: &str,
+    confirmed_billing_method: Option<&str>,
+    sdk_ready: bool,
+    subscriber_approved: bool,
+    local_owner_subscription_eligible: bool,
 ) -> Value {
     let billing_mode = classify_billing_mode(obs);
     let cli_auth = if obs.logged_in {
@@ -266,6 +287,7 @@ pub(super) fn classify_auth_authority(
         target_account,
         confirmed_billing_method,
         subscriber_approved,
+        local_owner_subscription_eligible,
         false,
     )
 }
@@ -281,9 +303,11 @@ fn build_host_auth_authority(
     target_account: &str,
     confirmed_billing_method: Option<&str>,
     subscriber_approved: bool,
+    local_owner_subscription_eligible: bool,
     plugin_reported_blocked: bool,
 ) -> Value {
-    let subscriber_unapproved = billing_mode == "subscription" && !subscriber_approved;
+    let subscription_allowed_here = subscriber_approved || local_owner_subscription_eligible;
+    let subscriber_unapproved = billing_mode == "subscription" && !subscription_allowed_here;
     let billing_confirmation_required =
         logged_in && confirmed_billing_method.is_none() && !subscriber_unapproved;
     let billing_mismatch = logged_in
@@ -299,6 +323,11 @@ fn build_host_auth_authority(
         } else if billing_mode == "subscription" {
             if subscriber_approved && confirmed_billing_method == Some("subscription") {
                 "verified"
+            } else if local_owner_subscription_eligible
+                && logged_in
+                && confirmed_billing_method == Some("subscription")
+            {
+                "not_required"
             } else {
                 "blocked_unverified"
             }
@@ -313,8 +342,10 @@ fn build_host_auth_authority(
         && ((billing_mode == "api" && entitlement == "api_key_authorized")
             || (billing_mode == "sso" && entitlement == "verified")
             || (billing_mode == "subscription"
-                && subscriber_approved
-                && entitlement == "verified"));
+                && ((subscriber_approved && entitlement == "verified")
+                    || (local_owner_subscription_eligible
+                        && confirmed_billing_method == Some("subscription")
+                        && entitlement == "not_required"))));
     // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
     let skip_login = logged_in;
     let recovery_action: Option<&'static str> = if billing_confirmation_required {
@@ -465,7 +496,7 @@ fn validate_untrusted_auth_authority(
     }
     let context = session.context.lock().clone();
     let account = session.account.lock().clone();
-    let profile = {
+    let (profile, local_owner_subscription_eligible) = {
         let mux = svc.mux.read();
         let target = mux.get_tab(&context.tab_id)?;
         if target.agent_type.as_deref() != Some(session.provider.as_str())
@@ -474,7 +505,10 @@ fn validate_untrusted_auth_authority(
         {
             return None;
         }
-        crate::service::agent_runtime::launch_profile::of_tab(target)
+        (
+            crate::service::agent_runtime::launch_profile::of_tab(target),
+            super::send_scope::tab_supports_local_owner_subscription(svc, target),
+        )
     };
     let installation_id = crate::service::agent_runtime::login::local_installation_id(svc);
     if let Some(reported_inst) = parsed.target_installation_id.as_deref() {
@@ -548,6 +582,7 @@ fn validate_untrusted_auth_authority(
         &account,
         confirmed_billing.as_deref(),
         false,
+        local_owner_subscription_eligible,
         plugin_reported_blocked,
     ))
 }

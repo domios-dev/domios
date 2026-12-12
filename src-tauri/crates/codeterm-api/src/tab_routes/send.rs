@@ -2,7 +2,7 @@ use axum::{
     extract::{Path, State as AxumState},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    Extension, Json,
+    Json,
 };
 use codeterm_neighbors_service::prelude::*;
 use serde::Deserialize;
@@ -59,7 +59,7 @@ fn validate_user_client_token(tab: &str, token: Option<&str>) -> Result<(), Send
 pub async fn chat_send_text(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
-    _caller: Option<Extension<crate::auth::CallerIdentity>>,
+    origin: authority::DirectLocalOwner,
     Path(id): Path<String>,
     Json(body): Json<SendTextBody>,
 ) -> Result<Json<codeterm_service_core::service::agent_pad::ChatSendResult>, SendRejection> {
@@ -93,6 +93,10 @@ pub async fn chat_send_text(
         .await
         .map_err(SendRejection::from)?;
     state.svc.clear_prompt_suggestion(&tab_id);
+    let direct_local_owner = origin.0
+        && body.source_tab.is_none()
+        && body.source_peer.is_none()
+        && body.system_context.is_none();
     let owner = state.clone();
     let target = tab_id.clone();
     let client_token = body.client_token.clone();
@@ -111,6 +115,12 @@ pub async fn chat_send_text(
         ) {
             return Err(error.into());
         }
+        codeterm_service_core::service::agent_runtime::login::preflight_chat_send_auth_authority(
+            &state.svc,
+            &tab_id,
+            direct_local_owner,
+        )
+        .map_err(|detail| chat_admission_rejection(&tab_id, detail))?;
         if check_text.as_deref().is_some_and(|text| {
             codeterm_service_core::service::agent_runtime::compact::matches_command(
                 &state.svc, &tab_id, text,
@@ -160,12 +170,17 @@ pub async fn chat_send_text(
     let svc = state.svc.clone();
     let send_tab = tab_id.clone();
     let result = tokio::task::spawn_blocking(move || {
+        let human_input = |text: String| {
+            if direct_local_owner {
+                codeterm_service_core::service::messenger::HumanInput::local_owner_composer(text)
+            } else {
+                codeterm_service_core::service::messenger::HumanInput::composer(text)
+            }
+        };
         if let Some(reservation) = reservation {
             svc.prepare_and_admit_user_send(
                 reservation,
-                codeterm_service_core::service::messenger::HumanInput::composer(
-                    body.text.unwrap_or_default(),
-                ),
+                human_input(body.text.unwrap_or_default()),
                 run_stages,
             )
         } else {
@@ -173,7 +188,7 @@ pub async fn chat_send_text(
                 svc.prepare_chat_send_text(&send_tab, body.text.unwrap_or_default(), run_stages)?;
             let status = svc.start_human_chat_send(
                 &send_tab,
-                codeterm_service_core::service::messenger::HumanInput::composer(text),
+                human_input(text),
                 None,
                 body.client_token,
             )?;

@@ -1023,6 +1023,7 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
     assert_eq!(sdk.sdk_version, "0.3.321");
     assert_eq!(sdk.min_host_runtime_version, "18.14.0");
     assert_eq!(sdk.bundle_script, "sdk-host/index.mjs");
+    assert!(sdk.native_local_owner_subscription);
     assert_eq!(native.cli_login(), js.cli_login());
     assert_eq!(
         native.cli_login().and_then(|c| c.logout_args),

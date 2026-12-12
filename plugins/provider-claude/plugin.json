@@ -471,7 +471,8 @@
         "sdkVersion": "0.3.321",
         "minHostRuntimeVersion": "18.14.0",
         "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
-        "requiredCliBinary": "claude"
+        "requiredCliBinary": "claude",
+        "nativeLocalOwnerSubscription": true
       },
       "inheritedEnvironmentExclusions": [
         "CLAUDECODE",
