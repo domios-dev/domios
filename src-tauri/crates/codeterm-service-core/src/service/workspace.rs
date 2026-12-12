@@ -10,6 +10,23 @@ use crate::service::close_authority::MeshCloseGrant;
 use crate::service::session_persist::{self, SessionPersistUrgency};
 use crate::service::TeamMutationCaller;
 
+fn copy_closed_chat_file(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    let mut input = std::fs::File::open(source)?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)?;
+    let result = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_data());
+    if result.is_err() {
+        drop(output);
+        let _ = std::fs::remove_file(destination);
+    }
+    result
+}
+
 pub(crate) fn create_workspace_with_count(
     mux: &mut crate::multiplexer::state::MultiplexerState,
     name: String,
@@ -866,13 +883,107 @@ impl ServiceContext {
         }
     }
 
+    pub(super) fn reopen_closed_host_chat(
+        &self,
+        plugin: &str,
+        tab_id: &str,
+        old_session: &str,
+        owner: &codeterm_types::live_transcript::ClosedTranscriptOwner,
+        source: &std::path::Path,
+    ) -> Result<(String, serde_json::Value), String> {
+        use super::tab_chat::{
+            chatbackend_history as history, context_window::ContextOutcome, host_context,
+        };
+        use super::tab_transport_chat::closed_chat_context_refusal as refusal;
+
+        let provider = self.chatbackend_provider(plugin).map_err(|_| refusal())?;
+        if provider.context_owner().is_plugin() || !provider.supports_send_turn() {
+            return Err(refusal());
+        }
+        let (reader, tab) = {
+            let mux = self.mux.read();
+            (
+                mux.closed_transcripts(),
+                mux.get_tab(tab_id).cloned().ok_or_else(refusal)?,
+            )
+        };
+        let closed = reader
+            .by_tab(&owner.tab_id)
+            .map_err(|_| refusal())?
+            .ok_or_else(refusal)?;
+        if closed.tab_id != owner.tab_id
+            || closed.closed_at < owner.closed_at_ms
+            || !closed.provenance_captured
+            || !closed.chat_backend
+            || closed.provider != plugin
+            || closed.session_id != old_session
+            || old_session.is_empty()
+            || tab.agent_type.as_deref() != Some(plugin)
+            || tab.agent_session_id.as_deref() != Some(old_session)
+            || tab.cwd.as_deref().unwrap_or_default() != closed.cwd
+            || closed.account_id.is_some()
+            || closed.account_namespace.is_some()
+            || tab
+                .restorable_launch
+                .account_id
+                .as_deref()
+                .is_some_and(|id| id != "default")
+            || tab.restorable_launch.account_namespace.is_some()
+            || tab.ownership.is_some()
+            || tab.remote_origin_peer_id.is_some()
+            || closed.parent_tab_id.is_some()
+            || closed.team_id.is_some()
+            || !closed.archives.is_empty()
+        {
+            return Err(refusal());
+        }
+        let mut config = history::read_meta(source)
+            .filter(|config| config.is_object())
+            .ok_or_else(refusal)?;
+        super::remote_execution::restore_config(&mut config, None).map_err(|_| refusal())?;
+        let window = history::read_tail(source).map_err(|_| refusal())?;
+        let decisions = history::context_sidecar_path(plugin, old_session);
+        if window.truncated()
+            || window.messages.is_empty()
+            || std::fs::metadata(&decisions).map_err(|_| refusal())?.len()
+                > history::ARCHIVE_ROTATE_BYTES
+            || !host_context::read_decisions(&decisions)
+                .last()
+                .is_some_and(|decision| decision.outcome == ContextOutcome::Sent)
+        {
+            return Err(refusal());
+        }
+        let invocation = super::provider_accounts::recorded_invocation(self, plugin, None, None)
+            .map_err(|_| refusal())?;
+        let session = codeterm_plugin::provider_account::with_context(invocation, || {
+            self.open_in_process_chatbackend_session(provider, plugin, tab_id, config.clone())
+        })?;
+        let destination = history::session_path(plugin, &session);
+        if copy_closed_chat_file(source, &destination).is_err() {
+            let _ = self.chatbackend_close(plugin, &session);
+            return Err(refusal());
+        }
+        if !history::read_tail(&destination).is_ok_and(|copy| {
+            copy.start_offset == window.start_offset
+                && copy.end_offset == window.end_offset
+                && copy.messages == window.messages
+        }) || copy_closed_chat_file(&decisions, &history::context_sidecar_path(plugin, &session))
+            .is_err()
+        {
+            let _ = std::fs::remove_file(&destination);
+            let _ = self.chatbackend_close(plugin, &session);
+            return Err(refusal());
+        }
+        Ok((session, config))
+    }
+
     fn settle_reopened_transcript(&self, live_tab_id: &str) {
         let lineage = self.mux.read().reopened_transcript_owner(live_tab_id);
         if lineage.as_ref().map_or(true, |owner| {
             owner
                 .as_ref()
                 .is_some_and(|owner| owner.tab_id != live_tab_id)
-        }) && self.mark_closed_chat_context_unavailable(live_tab_id)
+        }) && self.settle_closed_chat_context(live_tab_id)
         {
             let _ = session_persist::persist_session_after_mutation(
                 self,

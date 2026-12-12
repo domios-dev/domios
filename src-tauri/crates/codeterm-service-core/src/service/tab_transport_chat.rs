@@ -11,7 +11,8 @@ use super::tab_transport::TabTransport;
 use super::ServiceContext;
 use crate::agent::chat_types::StructuredChat;
 use crate::chatbackend::ChatBackendProvider;
-use crate::multiplexer::commands::MuxState;
+use crate::multiplexer::{commands::MuxState, state::MultiplexerState, types::TabBacking};
+use codeterm_types::live_transcript::ClosedTranscriptOwner;
 mod activity;
 pub(in crate::service) mod attachments;
 mod close;
@@ -45,8 +46,16 @@ pub fn removed_chatbackend_error(plugin_id: &str) -> String {
 const CLOSED_CHAT_CONTEXT_UNAVAILABLE: &str =
     "This recovered chat is read-only. Domios could not verify that the plugin can resume the conversation. Open a new chat to send messages.";
 
-fn closed_chat_context_refusal() -> String {
-    format!("tab_busy_refused: {CLOSED_CHAT_CONTEXT_UNAVAILABLE}")
+pub(super) fn closed_chat_context_refusal() -> String {
+    format!("tab_busy_refused: {}", closed_chat_context_reason())
+}
+
+fn closed_chat_context_reason() -> String {
+    serde_json::json!({
+        "code": "chat_backend_closed_context_unavailable",
+        "message": CLOSED_CHAT_CONTEXT_UNAVAILABLE,
+    })
+    .to_string()
 }
 
 fn needs_closed_chat_context_proof(tab: &crate::multiplexer::types::Tab) -> bool {
@@ -55,6 +64,22 @@ fn needs_closed_chat_context_proof(tab: &crate::multiplexer::types::Tab) -> bool
         && tab.restorable_launch.execution_mode.is_none()
         // Structural restores keep their tab id and carry the structure's record id.
         && tab.close_restore.as_ref().is_some_and(|restore| restore.record_id.is_none())
+}
+
+fn closed_chat_has_no_other_owner(
+    mux: &MultiplexerState,
+    tab_id: &str,
+    owner: &ClosedTranscriptOwner,
+    plugin: &str,
+    session: &str,
+) -> bool {
+    owner.tab_id != tab_id
+        && mux.get_tab(&owner.tab_id).is_none()
+        && !mux.all_tabs().any(|tab| {
+            tab.id != tab_id
+                && matches!(&tab.backing, TabBacking::ChatBackend { plugin_id, session_id }
+                    if plugin_id == plugin && session_id == session)
+        })
 }
 
 /// The plugin refused a call before entering it (an install or the admission bound); the session lives on.
@@ -263,7 +288,12 @@ fn chatbackend_reopen_transition<Open, Close, After>(
     after_commit: After,
 ) -> Result<Option<String>, String>
 where
-    Open: Fn(&str, &str, &str) -> Result<(String, serde_json::Value), String>,
+    Open: Fn(
+        &str,
+        &str,
+        &str,
+        Option<&ClosedTranscriptOwner>,
+    ) -> Result<(String, serde_json::Value), String>,
     Close: Fn(&str, &str),
     After: Fn(&str, &str, &str, &str, serde_json::Value) -> Result<(), String>,
 {
@@ -272,14 +302,11 @@ where
         return Ok(None);
     };
     guards.serialized(&resolved, || {
-        let (plugin_id, old_session) = {
+        let (plugin_id, old_session, closed_owner) = {
             let mux = mux.read();
             let Some(tab) = mux.get_tab(&resolved) else {
                 return Ok(None);
             };
-            if needs_closed_chat_context_proof(tab) {
-                return Err(closed_chat_context_refusal());
-            }
             match (&tab.backing, tab.restored_from_snapshot) {
                 (
                     TabBacking::ChatBackend {
@@ -287,36 +314,101 @@ where
                         session_id,
                     },
                     true,
-                ) => (plugin_id.clone(), session_id.clone()),
+                ) => {
+                    let owner = if needs_closed_chat_context_proof(tab) {
+                        let owner = mux
+                            .reopened_transcript_owner(&resolved)
+                            .map_err(|_| closed_chat_context_refusal())?
+                            .filter(|owner| {
+                                closed_chat_has_no_other_owner(
+                                    &mux, &resolved, owner, plugin_id, session_id,
+                                )
+                            })
+                            .ok_or_else(closed_chat_context_refusal)?;
+                        if guards
+                            .sessions
+                            .lock()
+                            .contains_key(&(plugin_id.clone(), session_id.clone()))
+                        {
+                            return Err(closed_chat_context_refusal());
+                        }
+                        Some(owner)
+                    } else {
+                        None
+                    };
+                    (plugin_id.clone(), session_id.clone(), owner)
+                }
                 (TabBacking::ChatBackend { session_id, .. }, false) => {
                     return Ok(Some(session_id.clone()));
                 }
                 _ => return Ok(None),
             }
         };
-        let (new_session, config) = open(&plugin_id, &resolved, &old_session)?;
+        let (new_session, config) =
+            open(&plugin_id, &resolved, &old_session, closed_owner.as_ref())?;
         let committed = {
             let mut mux = mux.write();
-            match mux.get_tab_mut(&resolved) {
-                Some(tab)
-                    if chatbackend_reopen_still_valid(
-                        Some(&tab.backing),
-                        tab.restored_from_snapshot,
+            let exclusive = closed_owner.as_ref().map(|owner| {
+                let sessions = guards.sessions.lock();
+                let current = mux.reopened_transcript_owner(&resolved).ok().flatten();
+                let new_binding = sessions.get(&(plugin_id.clone(), new_session.clone()));
+                let valid = current.as_ref() == Some(owner)
+                    && closed_chat_has_no_other_owner(
+                        &mux,
+                        &resolved,
+                        owner,
                         &plugin_id,
                         &old_session,
-                    ) =>
+                    )
+                    && closed_chat_has_no_other_owner(
+                        &mux,
+                        &resolved,
+                        owner,
+                        &plugin_id,
+                        &new_session,
+                    )
+                    && !sessions.contains_key(&(plugin_id.clone(), old_session.clone()))
+                    && new_binding.is_some_and(|bound| {
+                        bound.tab_id == resolved
+                            && mux.get_tab(&resolved).is_some_and(|tab| {
+                                tab.session_binding_nonce.as_deref()
+                                    == Some(bound.binding_nonce.as_str())
+                            })
+                    });
+                (valid, sessions)
+            });
+            match mux.get_tab_mut(&resolved) {
+                Some(tab)
+                    if exclusive.as_ref().is_none_or(|(valid, _)| *valid)
+                        && chatbackend_reopen_still_valid(
+                            Some(&tab.backing),
+                            tab.restored_from_snapshot,
+                            &plugin_id,
+                            &old_session,
+                        ) =>
                 {
                     tab.backing = TabBacking::ChatBackend {
                         plugin_id: plugin_id.clone(),
                         session_id: new_session.clone(),
                     };
                     tab.restored_from_snapshot = false;
+                    if closed_owner.is_some() {
+                        tab.close_restore = None;
+                    }
                     true
                 }
                 _ => false,
             }
         };
         if !committed {
+            if closed_owner.is_some() {
+                use super::tab_chat::chatbackend_history as history;
+                let _ = std::fs::remove_file(history::session_path(&plugin_id, &new_session));
+                let _ =
+                    std::fs::remove_file(history::context_sidecar_path(&plugin_id, &new_session));
+                close(&plugin_id, &new_session);
+                return Err(closed_chat_context_refusal());
+            }
             close(&plugin_id, &new_session);
             return Ok(None);
         }
@@ -517,9 +609,18 @@ impl ChatBackendTransport<'_> {
 }
 
 impl ServiceContext {
-    pub(super) fn mark_closed_chat_context_unavailable(&self, tab_id: &str) -> bool {
-        if super::agent_runtime::requested_for_tab(self, tab_id) {
+    pub(super) fn settle_closed_chat_context(&self, tab_id: &str) -> bool {
+        if !self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(needs_closed_chat_context_proof)
+            || super::agent_runtime::requested_for_tab(self, tab_id)
+        {
             return false;
+        }
+        if matches!(self.chatbackend_reopen_if_restored(tab_id), Ok(Some(_))) {
+            return true;
         }
         let mut mux = self.mux.write();
         let Some(tab) = mux
@@ -531,7 +632,7 @@ impl ServiceContext {
         super::boot_stage::apply_boot_stage(
             tab,
             codeterm_types::pty::BootStage::SpawnFailed,
-            Some(CLOSED_CHAT_CONTEXT_UNAVAILABLE),
+            Some(&closed_chat_context_reason()),
         );
         true
     }
@@ -565,7 +666,7 @@ impl ServiceContext {
         Ok(nonce)
     }
 
-    fn chatbackend_provider(
+    pub(super) fn chatbackend_provider(
         &self,
         plugin_id: &str,
     ) -> Result<Arc<dyn ChatBackendProvider>, String> {
@@ -577,6 +678,17 @@ impl ServiceContext {
     /// Open a plugin session for a tab; returns the plugin-chosen session id.
     pub fn chatbackend_open_session(
         &self,
+        plugin_id: &str,
+        tab_id: &str,
+        config: serde_json::Value,
+    ) -> Result<String, String> {
+        let provider = self.chatbackend_provider(plugin_id)?;
+        self.open_in_process_chatbackend_session(provider, plugin_id, tab_id, config)
+    }
+
+    pub(super) fn open_in_process_chatbackend_session(
+        &self,
+        provider: Arc<dyn ChatBackendProvider>,
         plugin_id: &str,
         tab_id: &str,
         config: serde_json::Value,
@@ -594,7 +706,6 @@ impl ServiceContext {
         )?;
         let pad = self.ensure_agent_pad(tab_id)?;
         let pad_dir = pad.env_value();
-        let provider = self.chatbackend_provider(plugin_id)?;
         if !identity.cwd.is_empty() {
             provider.grant_tab_workspace(std::path::Path::new(&identity.cwd));
         }
@@ -609,10 +720,22 @@ impl ServiceContext {
         specialization::attach_open_session_context(&mut ctx, &identity, specialization.as_ref());
         ctx["bindingNonce"] = nonce.clone().into();
         let session_id = open_chatbackend_session(provider.as_ref(), ctx)?;
-        self.ext::<Arc<TabReopenGuards>>().sessions.lock().insert(
-            (plugin_id.into(), session_id.clone()),
-            Arc::new(liveness::BoundSession::new(tab_id.into(), provider, nonce)),
-        );
+        let mut sessions = self.ext::<Arc<TabReopenGuards>>().sessions.lock();
+        let key = (plugin_id.into(), session_id.clone());
+        match sessions.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(Arc::new(liveness::BoundSession::new(
+                    tab_id.into(),
+                    provider,
+                    nonce,
+                )));
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                return Err(
+                    "tab_busy_refused: chat backend returned an already bound session".into(),
+                );
+            }
+        }
         Ok(session_id)
     }
 
@@ -663,11 +786,20 @@ impl ServiceContext {
             &self.mux,
             self.ext::<Arc<crate::service::tab_transport_chat::TabReopenGuards>>(),
             tab_id,
-            |plugin_id, tab_id, old_session| {
+            |plugin_id, tab_id, old_session, closed_owner| {
                 let path = crate::service::tab_chat::chatbackend_history::session_path(
                     plugin_id,
                     old_session,
                 );
+                if let Some(owner) = closed_owner {
+                    return self.reopen_closed_host_chat(
+                        plugin_id,
+                        tab_id,
+                        old_session,
+                        owner,
+                        &path,
+                    );
+                }
                 let mut config = crate::service::tab_chat::chatbackend_history::read_meta(&path)
                     .unwrap_or_else(|| serde_json::json!({}));
                 let mode = self
