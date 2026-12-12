@@ -14,6 +14,10 @@ use crate::{
 fn non_sdk_provider_returns_not_sdk_provider_without_hardcoded_branch() {
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(crate::plugin::agent_claude::ClaudeProvider::new()));
     for provider in [
         "auto",
         "",
@@ -34,13 +38,81 @@ fn non_sdk_provider_returns_not_sdk_provider_without_hardcoded_branch() {
 
 #[test]
 fn sdk_provider_without_confirmed_billing_or_on_account_error_preserves_local_order() {
+    use crate::mem::{rerank::RerankConfig, MemKind, MemScope, NewMemItem, SearchQuery};
+    use crate::mem_ops::search::RecallBackend;
+
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
     let svc = &fixture.service;
+    svc.agent_registry
+        .register_provider(Box::new(crate::plugin::agent_claude::ClaudeProvider::new()));
+    assert!(
+        svc.agent_registry
+            .provider_arc("claude")
+            .and_then(|provider| provider.agent_runtime())
+            .and_then(|runtime| runtime.sdk_runtime)
+            .is_some(),
+        "registered Claude provider must declare real SDK runtime capability"
+    );
     let root = fixture.temp.path().join("accounts");
     let config_path = fixture.temp.path().join("config.toml");
     crate::service::provider_accounts::test_support::configure(svc, root, config_path)
         .expect("configure account fixture");
+
+    let make_item = |title: &str, body: &str, importance: f64| NewMemItem {
+        kind: MemKind::Note,
+        scope: MemScope::Global,
+        title: title.into(),
+        summary: None,
+        area: None,
+        tags: vec![],
+        body: body.into(),
+        source: None,
+        importance,
+        source_path: None,
+        pinned: false,
+    };
+    svc.mem
+        .save(make_item(
+            "sdk rerank alpha",
+            "billing guard alpha memory entry",
+            3.0,
+        ))
+        .expect("save alpha");
+    svc.mem
+        .save(make_item(
+            "sdk rerank beta",
+            "billing guard beta memory entry",
+            1.0,
+        ))
+        .expect("save beta");
+    let query = SearchQuery {
+        query: "billing guard".into(),
+        limit: Some(5),
+        ..Default::default()
+    };
+    let local_ids: Vec<String> = svc
+        .mem
+        .search(&query)
+        .expect("local search")
+        .into_iter()
+        .map(|hit| hit.item.id)
+        .collect();
+    assert_eq!(local_ids.len(), 2);
+
+    let rerank_ids = |provider: &str| -> Vec<String> {
+        let cfg = RerankConfig {
+            enabled: true,
+            provider: provider.into(),
+            api_key_env: None,
+            model: None,
+        };
+        svc.legacy_rerank(&query, &cfg)
+            .expect("legacy_rerank fallback")
+            .into_iter()
+            .map(|hit| hit.item.id)
+            .collect()
+    };
 
     // 1. Confirmed billing method absent -> Unavailable (no query, local order preserved).
     assert!(matches!(
@@ -51,6 +123,8 @@ fn sdk_provider_without_confirmed_billing_or_on_account_error_preserves_local_or
         resolve_sdk_rerank(svc, "claude-sdk"),
         SdkRerankResolution::Unavailable
     ));
+    assert_eq!(rerank_ids("claude"), local_ids);
+    assert_eq!(rerank_ids("claude-sdk"), local_ids);
 
     // 2. Confirm billing for implicit default account, then corrupt account policy so
     //    starting_account returns Err. Must return Unavailable instead of collapsing to "default".
@@ -80,10 +154,15 @@ fn sdk_provider_without_confirmed_billing_or_on_account_error_preserves_local_or
             .get_or_insert_with(Default::default);
         accounts.order = vec!["nonexistent-work-account".into()];
     }
+    assert!(
+        crate::service::provider_accounts::starting_account(svc, "claude", None, None).is_err(),
+        "corrupted account policy must fail starting_account"
+    );
     assert!(matches!(
         resolve_sdk_rerank(svc, "claude"),
         SdkRerankResolution::Unavailable
     ));
+    assert_eq!(rerank_ids("claude"), local_ids);
 }
 
 #[test]

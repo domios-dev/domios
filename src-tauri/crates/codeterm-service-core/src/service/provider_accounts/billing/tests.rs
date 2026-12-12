@@ -204,12 +204,23 @@ fn overlapping_completion_and_late_cancellation_preserve_newer_confirmed_value()
 
 #[test]
 fn confirm_propagates_write_failure_without_advancing_generation() {
+    struct HoldGuard(std::path::PathBuf);
+    impl Drop for HoldGuard {
+        fn drop(&mut self) {
+            crate::persisted_state::release_hold(&self.0);
+        }
+    }
+
+    // 1. Filesystem write failure (regular file blocking config parent directory) propagates,
+    //    leaves in-memory state empty, writes nothing to disk, and keeps generation intact.
     let (mux, _) = MultiplexerState::new();
     let fixture = ServiceFixture::new(mux);
     let root = fixture.temp.path().join("accounts");
-    let dir_path = fixture.temp.path().join("unwritable-dir");
-    std::fs::create_dir_all(&dir_path).unwrap();
-    super::super::test_support::configure(&fixture.service, root, dir_path).expect("configure");
+    let parent_blocker = fixture.temp.path().join("config-parent-file");
+    std::fs::write(&parent_blocker, "not-a-directory").unwrap();
+    let unwritable_config = parent_blocker.join("config.toml");
+    super::super::test_support::configure(&fixture.service, root, unwritable_config.clone())
+        .expect("configure");
     let gen0 =
         current_scope_generation(&fixture.service, Some("inst-1"), "claude", "default", None);
     assert!(confirm_billing_selection(
@@ -232,5 +243,105 @@ fn confirm_propagates_write_failure_without_advancing_generation() {
     assert_eq!(
         confirmed_billing_method(&fixture.service, Some("inst-1"), "claude", "default", None),
         None
+    );
+    assert!(!unwritable_config.exists());
+    assert_eq!(std::fs::read_to_string(&parent_blocker).unwrap(), "not-a-directory");
+
+    // 2. Genuine write refusal after a prior confirmation preserves prior confirmed state in both
+    //    memory and disk and never advances generation for confirm or clear.
+    let (mux2, _) = MultiplexerState::new();
+    let fixture2 = ServiceFixture::new(mux2);
+    let svc2 = &fixture2.service;
+    let root2 = fixture2.temp.path().join("accounts");
+    let config_path = fixture2.temp.path().join("config.toml");
+    super::super::test_support::configure(svc2, root2, config_path.clone()).expect("configure");
+    let prior_gen0 = current_scope_generation(svc2, Some("inst-1"), "claude", "default", None);
+    assert_eq!(
+        confirm_billing_selection(
+            svc2,
+            BillingConfirmationRequest {
+                installation_id: Some("inst-1"),
+                provider: "claude",
+                account: "default",
+                profile: None,
+                selected_method: "claudeai",
+                observed_mode: "subscription",
+                expected_generation: prior_gen0,
+            },
+        )
+        .unwrap(),
+        "subscription"
+    );
+    let gen1 = current_scope_generation(svc2, Some("inst-1"), "claude", "default", None);
+    assert_eq!(gen1, prior_gen0 + 1);
+    let disk_before = std::fs::read_to_string(&config_path).unwrap();
+    assert!(disk_before.contains("subscription"));
+
+    {
+        crate::persisted_state::StateFile::new(config_path.clone()).hold_for_repair();
+        let _release_hold = HoldGuard(config_path.clone());
+
+        assert!(confirm_billing_selection(
+            svc2,
+            BillingConfirmationRequest {
+                installation_id: Some("inst-1"),
+                provider: "claude",
+                account: "default",
+                profile: None,
+                selected_method: "console",
+                observed_mode: "api",
+                expected_generation: gen1,
+            },
+        )
+        .is_err());
+        assert_eq!(
+            current_scope_generation(svc2, Some("inst-1"), "claude", "default", None),
+            gen1
+        );
+        assert_eq!(
+            confirmed_billing_method(svc2, Some("inst-1"), "claude", "default", None).as_deref(),
+            Some("subscription")
+        );
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), disk_before);
+
+        assert!(
+            clear_confirmed_billing_method(svc2, Some("inst-1"), "claude", "default", None)
+                .is_err()
+        );
+        assert_eq!(
+            current_scope_generation(svc2, Some("inst-1"), "claude", "default", None),
+            gen1
+        );
+        assert_eq!(
+            confirmed_billing_method(svc2, Some("inst-1"), "claude", "default", None).as_deref(),
+            Some("subscription")
+        );
+        assert_eq!(std::fs::read_to_string(&config_path).unwrap(), disk_before);
+    }
+
+    // Once persistence recovers, the unconsumed generation still succeeds cleanly.
+    assert_eq!(
+        confirm_billing_selection(
+            svc2,
+            BillingConfirmationRequest {
+                installation_id: Some("inst-1"),
+                provider: "claude",
+                account: "default",
+                profile: None,
+                selected_method: "console",
+                observed_mode: "api",
+                expected_generation: gen1,
+            },
+        )
+        .unwrap(),
+        "api"
+    );
+    assert_eq!(
+        current_scope_generation(svc2, Some("inst-1"), "claude", "default", None),
+        gen1 + 1
+    );
+    assert_eq!(
+        confirmed_billing_method(svc2, Some("inst-1"), "claude", "default", None).as_deref(),
+        Some("api")
     );
 }
