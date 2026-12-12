@@ -2,8 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  DIRECT_LOCAL_OWNER_ORIGIN,
-  LOCAL_OWNER_GENERAL_SCOPE,
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
@@ -17,14 +15,13 @@ import {
   validateExecutablePath,
   validateScopedConfigDir,
   validateSubscriptionEndpoint,
+  validateTurnScopeAndAuthority,
 } from "./environment.mjs";
 import { createPackagedSdkLoader } from "./runtimeResolution.mjs";
 import {
-  MAX_PENDING_REQUESTS,
   RPC_ERROR,
   collectSecrets,
   makeRpcNotification,
-  makeRpcRequest,
   redactText,
 } from "./protocol.mjs";
 import {
@@ -33,13 +30,9 @@ import {
   sanitizeUserAttachmentsForHistory,
 } from "./messages.mjs";
 import {
-  buildPermissionRequestParams,
-  buildQuestionRequestParams,
-  evaluateToolPermissionPolicy,
+  createCanUseToolHandler,
   normalizeRuntimeModeToSdk,
   normalizeSdkModeToRuntime,
-  parsePermissionReply,
-  parseQuestionReply,
   validateRequestedModel,
 } from "./controls.mjs";
 import {
@@ -697,146 +690,16 @@ export class ClaudeSdkSessionManager {
   }
 
   #buildCanUseTool(turnId, controller) {
-    return async (toolName, input, options) => {
-      const toolUseID = typeof options?.toolUseID === "string" ? options.toolUseID : undefined;
-      if (toolName !== "AskUserQuestion") {
-        const immediate = evaluateToolPermissionPolicy({
-          toolName,
-          input,
-          session: this.session,
-          toolUseID,
-        });
-        if (immediate) return immediate;
-      }
-
-      if (this.pendingControls.size >= MAX_PENDING_REQUESTS) {
-        return {
-          behavior: "deny",
-          message: "Too many pending interactive tool requests",
-          ...(toolUseID ? { toolUseID } : {}),
-        };
-      }
-
-      const isQuestion = toolName === "AskUserQuestion";
-      const requestId = `${isQuestion ? "q" : "perm"}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-      const threadId = this.session?.sessionId || "";
-
-      const requestParams = isQuestion
-        ? buildQuestionRequestParams({ threadId, turnId, requestId, input, toolUseID })
-        : buildPermissionRequestParams({
-            threadId,
-            turnId,
-            requestId,
-            toolName,
-            input,
-            options,
-            secrets: this.secrets,
-          });
-
-      if (isQuestion && requestParams.questions.length === 0) {
-        return {
-          behavior: "deny",
-          message: "AskUserQuestion contained no valid questions.",
-          ...(toolUseID ? { toolUseID } : {}),
-        };
-      }
-
-      return new Promise((resolve) => {
-        let settled = false;
-        const finish = (decision) => {
-          if (settled) return;
-          settled = true;
-          controller.signal.removeEventListener("abort", onAbort);
-          options?.signal?.removeEventListener("abort", onAbort);
-          clearTimeout(timer);
-          this.pendingControls.delete(requestId);
-          resolve(decision);
-        };
-
-        const emitResolved = (reason) => {
-          if (!this.closed && this.session) {
-            this.emit(makeRpcNotification("request/resolved", {
-              threadId: this.session.sessionId,
-              requestId,
-              reason,
-            }));
-          }
-        };
-
-        const onAbort = () => {
-          emitResolved("aborted");
-          finish({
-            behavior: "deny",
-            message: isQuestion ? "User cancelled tool execution." : "Turn aborted before decision",
-            ...(toolUseID ? { toolUseID } : {}),
-          });
-        };
-
-        const timer = setTimeout(() => {
-          emitResolved("expired");
-          finish({
-            behavior: "deny",
-            message: isQuestion ? "Question timed out before answer." : "Permission request expired.",
-            ...(toolUseID ? { toolUseID } : {}),
-          });
-        }, this.controlTimeoutMs);
-
-        controller.signal.addEventListener("abort", onAbort, { once: true });
-        options?.signal?.addEventListener("abort", onAbort, { once: true });
-
-        this.pendingControls.set(requestId, {
-          kind: isQuestion ? "question" : "permission",
-          timer,
-          settleFromClient: (result, error) => {
-            const decision = isQuestion
-              ? parseQuestionReply(result, error, {
-                  input,
-                  questions: requestParams.questions,
-                  toolUseID,
-                })
-              : parsePermissionReply(result, error, {
-                  input,
-                  toolUseID,
-                  suggestions: options?.suggestions,
-                  toolName,
-                  session: this.session,
-                });
-            finish(decision);
-          },
-          cancel: (reason) => {
-            finish({
-              behavior: "deny",
-              message: reason,
-              ...(toolUseID ? { toolUseID } : {}),
-            });
-          },
-        });
-
-        this.emit(makeRpcRequest(
-          requestId,
-          isQuestion ? "question/request" : "permission/request",
-          requestParams,
-        ));
-      });
-    };
-  }
-
-  #authErrorData(auth, blockedOverride = false) {
-    return {
-      kind: "auth_authority",
-      version: 1,
-      targetInstallationId: auth.targetInstallationId ?? null,
-      targetAccount: auth.targetAccountId ?? null,
-      accountLabel: auth.accountLabel ?? null,
-      billingMode: auth.billingMode,
-      confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
-      billingConfirmationRequired: Boolean(auth.billingConfirmationRequired),
-      cliAuth: auth.cliAuth,
-      sdkAuth: auth.sdkAuth,
-      entitlement: blockedOverride ? "blocked_unverified" : auth.entitlement,
-      skipLogin: Boolean(auth.skipLogin),
-      allowedForInference: false,
-    };
+    return createCanUseToolHandler({
+      turnId,
+      controller,
+      getSession: () => this.session,
+      isClosed: () => this.closed,
+      pendingControls: this.pendingControls,
+      secrets: this.secrets,
+      controlTimeoutMs: this.controlTimeoutMs,
+      emit: this.emit,
+    });
   }
 
   #assertTurnScopeAndAuthority(params, auth, fallbackReason) {
@@ -844,82 +707,18 @@ export class ClaudeSdkSessionManager {
     if (!execCheck.ok) {
       this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, execCheck.reason);
     }
-    const scope = this.launchScope;
-    const sessionScope = this.session?.scope;
-    const scopeKeys = [
-      "installationId",
-      "accountId",
-      "launchProfile",
-      "configDir",
-      "endpoint",
-      "ambientSecretConflict",
-      "selectedBillingMethod",
-      "subscriptionScope",
-      "subscriberApproval",
-    ];
-    if (!sessionScope || scopeKeys.some((key) => sessionScope[key] !== scope[key])) {
-      this.#fail(
-        RPC_ERROR.ENTITLEMENT_BLOCKED,
-        "Session scope no longer matches the launch authority; refusing inference.",
-        this.#authErrorData(auth, true),
-      );
-    }
-    if (params.expectedScope !== undefined && params.expectedScope !== null) {
-      if (typeof params.expectedScope !== "object" || Array.isArray(params.expectedScope)) {
-        this.#fail(
-          RPC_ERROR.ENTITLEMENT_BLOCKED,
-          "Invalid turn scope verification payload; refusing inference.",
-          this.#authErrorData(auth, true),
-        );
-      }
-      const expected = params.expectedScope;
-      const expectedKeys = [
-        "installationId",
-        "accountId",
-        "launchProfile",
-        "selectedBillingMethod",
-        "subscriptionScope",
-      ];
-      for (const key of expectedKeys) {
-        if (Object.prototype.hasOwnProperty.call(expected, key) && (expected[key] ?? null) !== (scope[key] ?? null)) {
-          this.#fail(
-            RPC_ERROR.ENTITLEMENT_BLOCKED,
-            `Turn scope mismatch on ${key}; refusing inference.`,
-            this.#authErrorData(auth, true),
-          );
-        }
-      }
-    }
-    if (!auth.allowedForInference) {
-      if (!this.closed) {
+    const check = validateTurnScopeAndAuthority({
+      launchScope: this.launchScope,
+      sessionScope: this.session?.scope,
+      params,
+      auth,
+      fallbackReason,
+    });
+    if (!check.ok) {
+      if (check.emitAccountUpdate && !this.closed) {
         this.emit(makeRpcNotification("account/updated", { account: auth }));
       }
-      this.#fail(
-        RPC_ERROR.ENTITLEMENT_BLOCKED,
-        auth.recoveryAction || fallbackReason,
-        this.#authErrorData(auth, false),
-      );
-    }
-    if (auth.billingMode === "subscription" && scope.subscriberApproval !== "approved_verified") {
-      const billingAllowed =
-        scope.selectedBillingMethod === null || scope.selectedBillingMethod === "subscription";
-      if (
-        scope.subscriptionScope !== LOCAL_OWNER_GENERAL_SCOPE
-        || !billingAllowed
-        || (scope.selectedBillingMethod === null && scope.ambientSecretConflict)
-        || scope.configDirConflict
-        || scope.endpointConflict
-        || auth.cliAuth !== "authenticated"
-        || auth.sdkAuth !== "authorized"
-        || auth.entitlement !== "not_required"
-        || params.hostTurnOrigin !== DIRECT_LOCAL_OWNER_ORIGIN
-      ) {
-        this.#fail(
-          RPC_ERROR.ENTITLEMENT_BLOCKED,
-          "Native Claude subscription turns require direct local owner General scope.",
-          this.#authErrorData(auth, true),
-        );
-      }
+      this.#fail(RPC_ERROR.ENTITLEMENT_BLOCKED, check.message, check.data);
     }
   }
 
