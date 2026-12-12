@@ -32,10 +32,137 @@ impl<'a> From<&'a TaskRespawnDraft> for ExecutorSource<'a> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrphanBindingCause {
+    PlanGone,
+    TaskGone,
+}
+
+impl OrphanBindingCause {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::PlanGone => "plan_gone",
+            Self::TaskGone => "task_gone",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum BindingLookupOutcome {
+    Present,
+    PlanNotFound,
+    TaskNotFound,
+    TransientFailure(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum OrphanBindingDecision {
+    KeepBoundPath,
+    OrphanClose(OrphanBindingCause),
+    RefuseConcurrentReassignment,
+    RefuseTransientFailure(String),
+}
+
+pub(super) fn decide_orphan_binding_close(
+    lookup: &BindingLookupOutcome,
+    has_live_attempts_for_tab: Result<bool, &str>,
+) -> OrphanBindingDecision {
+    let cause = match lookup {
+        BindingLookupOutcome::Present => return OrphanBindingDecision::KeepBoundPath,
+        BindingLookupOutcome::PlanNotFound => OrphanBindingCause::PlanGone,
+        BindingLookupOutcome::TaskNotFound => OrphanBindingCause::TaskGone,
+        BindingLookupOutcome::TransientFailure(error) => {
+            return OrphanBindingDecision::RefuseTransientFailure(error.clone());
+        }
+    };
+    match has_live_attempts_for_tab {
+        Ok(false) => OrphanBindingDecision::OrphanClose(cause),
+        Ok(true) => OrphanBindingDecision::RefuseConcurrentReassignment,
+        Err(error) => OrphanBindingDecision::RefuseTransientFailure(error.to_string()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrphanCloseStage {
+    /// Before `prepare_tab_close` ends the tab's lifecycle epoch.
+    PrePrepare,
+    /// After `prepare_tab_close` runs `record_lifecycle_end` for this close.
+    CommitAfterLifecycleEnd,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OrphanCloseIdentityError {
+    Protected,
+    Changed,
+}
+
+pub(super) fn validate_orphan_close_identity(
+    snapshot: &Tab,
+    current: &Tab,
+    stage: OrphanCloseStage,
+) -> Result<(), OrphanCloseIdentityError> {
+    if current.protected {
+        return Err(OrphanCloseIdentityError::Protected);
+    }
+    let lifecycle_matches = match stage {
+        OrphanCloseStage::PrePrepare => {
+            current.lifecycle_epoch == snapshot.lifecycle_epoch
+                && current.lifecycle_operation_id == snapshot.lifecycle_operation_id
+        }
+        OrphanCloseStage::CommitAfterLifecycleEnd => {
+            current.lifecycle_epoch.is_none() && current.lifecycle_operation_id.is_none()
+        }
+    };
+    if !lifecycle_matches
+        || current.role != snapshot.role
+        || current.task_binding != snapshot.task_binding
+        || current.agent_type != snapshot.agent_type
+        || current.agent_session_id != snapshot.agent_session_id
+        || current.session_binding_nonce != snapshot.session_binding_nonce
+        || current.reported_session_binding_nonce != snapshot.reported_session_binding_nonce
+        || current.pty_id != snapshot.pty_id
+        || current.backing != snapshot.backing
+        || current.protected != snapshot.protected
+    {
+        return Err(OrphanCloseIdentityError::Changed);
+    }
+    Ok(())
+}
+
 impl ServiceContext {
+    /// Atomically delete a plan inside its mutation writer only when no live
+    /// Workers remain bound to it in storage or in the local multiplexer.
+    pub fn delete_plan(&self, id: &str) -> Result<(), crate::service::plan::PlanError> {
+        self.plan_store.delete_checked(id, || {
+            let mux = self.mux.read();
+            let mut live_tab_ids = std::collections::BTreeSet::new();
+            let mut bound_worker_tabs = Vec::new();
+            for tab in mux.all_tabs() {
+                live_tab_ids.insert(tab.id.clone());
+                if tab.role == Some(AgentRole::Worker) {
+                    if let Some(binding) = tab
+                        .task_binding
+                        .as_ref()
+                        .filter(|binding| binding.plan_id.as_deref() == Some(id))
+                    {
+                        bound_worker_tabs.push((
+                            tab.id.clone(),
+                            binding.task_id.clone(),
+                            binding.attempt_id.clone(),
+                        ));
+                    }
+                }
+            }
+            crate::service::plan::LivePlanTabProbe::Observed {
+                live_tab_ids,
+                bound_worker_tabs,
+            }
+        })
+    }
+
     pub fn retire_respawn_executor(&self, draft: &TaskRespawnDraft) -> Result<(), String> {
         self.retire_executor_with(draft.into(), TabCloseReason::AgentRunEnded, |tabs| {
-            self.terminate_executor_tabs(tabs, true)
+            self.terminate_executor_tabs(tabs, true, false)
         })
     }
 
@@ -124,6 +251,7 @@ impl ServiceContext {
             }
             validate_closing_tabs(mux, id, &tabs)
         };
+        let orphan_cause = std::cell::Cell::new(None);
         self.close_tab_with_teardown_and_cleanup(
             tab_id,
             TabCloseReason::User,
@@ -132,11 +260,21 @@ impl ServiceContext {
                 reserve(mux, id)
             },
             || {
-                self.terminate_executor_tabs(&tabs, false)?;
+                let confirmed_orphan = self.verify_orphan_binding_still_absent(tab).ok();
+                orphan_cause.set(confirmed_orphan);
+                self.terminate_executor_tabs(&tabs, false, confirmed_orphan.is_some())?;
                 validate(&self.mux.read(), tab_id)?;
                 self.record_owner_worker_termination(tab)
             },
-            |mux, id| validate(mux, id),
+            |mux, id| {
+                validate(mux, id)?;
+                if let Some(cause) = orphan_cause.get() {
+                    if let Some(current) = mux.get_tab_mut(id) {
+                        release_orphan_binding(current, cause.as_str());
+                    }
+                }
+                Ok(())
+            },
             TabCloseCleanup::KeepWorkerLane,
         )
     }
@@ -202,12 +340,10 @@ impl ServiceContext {
                 task,
                 binding.attempt_id.as_deref().unwrap_or_default(),
             ) {
-                Err(crate::service::plan::PlanError::NotFound) => {
-                    return self.close_orphan_worker_executor(&tab, reason, "plan_gone")
-                }
-                Err(crate::service::plan::PlanError::TaskNotFound) => {
-                    return self.close_orphan_worker_executor(&tab, reason, "task_gone")
-                }
+                Err(
+                    crate::service::plan::PlanError::NotFound
+                    | crate::service::plan::PlanError::TaskNotFound,
+                ) => return self.close_orphan_worker_executor(&tab, reason),
                 result => result.map_err(|error| error.to_string())?,
             },
             _ => None,
@@ -220,6 +356,18 @@ impl ServiceContext {
             let candidate = match candidates.as_slice() {
                 [] if binding.plan_id.is_some() && binding.task_id.is_some() => {
                     return self.close_terminal_worker_executor(&tab, reason);
+                }
+                [] if binding.plan_id.is_some() => {
+                    let plan = binding.plan_id.as_deref().unwrap_or_default();
+                    if self
+                        .plan_store
+                        .plan_team_binding_metadata(plan)
+                        .map_err(|error| error.to_string())?
+                        .is_none()
+                    {
+                        return self.close_orphan_worker_executor(&tab, reason);
+                    }
+                    return Err("executor current attempt is unavailable or ambiguous".into());
                 }
                 [] if binding.plan_id.is_none() && binding.task_id.is_none() => return Ok(false),
                 [candidate] => candidate,
@@ -240,10 +388,30 @@ impl ServiceContext {
             return Ok(true);
         }
         let (Some(plan_id), Some(task_id)) = (binding.plan_id, binding.task_id) else {
+            if let Some(plan) = tab
+                .task_binding
+                .as_ref()
+                .and_then(|binding| binding.plan_id.as_deref())
+            {
+                if self
+                    .plan_store
+                    .plan_team_binding_metadata(plan)
+                    .map_err(|error| error.to_string())?
+                    .is_none()
+                {
+                    return self.close_orphan_worker_executor(&tab, reason);
+                }
+            }
             return Err("executor task binding is incomplete".into());
         };
         let attempt = projected.ok_or("executor attempt is unavailable")?;
-        let settled = self.executor_attempt_settled(&plan_id, &task_id, &attempt.id)?;
+        let settled = match self.executor_attempt_settled(&plan_id, &task_id, &attempt.id) {
+            Err(
+                crate::service::plan::PlanError::NotFound
+                | crate::service::plan::PlanError::TaskNotFound,
+            ) => return self.close_orphan_worker_executor(&tab, reason),
+            result => result.map_err(|error| error.to_string())?,
+        };
         self.retire_bound_executor(
             &tab,
             ExecutorSource {
@@ -264,19 +432,17 @@ impl ServiceContext {
         plan_id: &str,
         task_id: &str,
         attempt_id: &str,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, crate::service::plan::PlanError> {
         if self
             .plan_store
-            .task_status_projection(plan_id, task_id)
-            .map_err(|error| error.to_string())?
+            .task_status_projection(plan_id, task_id)?
             .is_terminal()
         {
             return Ok(true);
         }
         Ok(self
             .plan_store
-            .list_task_attempts(plan_id, task_id)
-            .map_err(|error| error.to_string())?
+            .list_task_attempts(plan_id, task_id)?
             .iter()
             .any(|view| {
                 view.attempt.id == attempt_id
@@ -315,7 +481,7 @@ impl ServiceContext {
             executor_close_refusal(tab, source, status.as_ref())
         })?;
         self.retire_executor_with(source, reason, |tabs| {
-            self.terminate_executor_tabs(tabs, false)
+            self.terminate_executor_tabs(tabs, false, false)
         })
     }
 
@@ -337,12 +503,10 @@ impl ServiceContext {
             .as_deref()
             .ok_or("executor task binding is missing")?;
         let attempts = match self.plan_store.list_task_attempts(plan_id, task_id) {
-            Err(crate::service::plan::PlanError::NotFound) => {
-                return self.close_orphan_worker_executor(tab, reason, "plan_gone")
-            }
-            Err(crate::service::plan::PlanError::TaskNotFound) => {
-                return self.close_orphan_worker_executor(tab, reason, "task_gone")
-            }
+            Err(
+                crate::service::plan::PlanError::NotFound
+                | crate::service::plan::PlanError::TaskNotFound,
+            ) => return self.close_orphan_worker_executor(tab, reason),
             result => result.map_err(|error| error.to_string())?,
         };
         let candidates = attempts
@@ -369,57 +533,111 @@ impl ServiceContext {
         Ok(true)
     }
 
+    fn verify_orphan_binding_still_absent(&self, tab: &Tab) -> Result<OrphanBindingCause, String> {
+        let binding = tab.task_binding.as_ref();
+        let lookup = match (
+            binding.and_then(|binding| binding.plan_id.as_deref()),
+            binding.and_then(|binding| binding.task_id.as_deref()),
+        ) {
+            (Some(plan), Some(task)) => match self.plan_store.executor_source_projection(
+                plan,
+                task,
+                binding
+                    .and_then(|binding| binding.attempt_id.as_deref())
+                    .unwrap_or_default(),
+            ) {
+                Ok(_) => BindingLookupOutcome::Present,
+                Err(crate::service::plan::PlanError::NotFound) => {
+                    BindingLookupOutcome::PlanNotFound
+                }
+                Err(crate::service::plan::PlanError::TaskNotFound) => {
+                    BindingLookupOutcome::TaskNotFound
+                }
+                Err(error) => BindingLookupOutcome::TransientFailure(error.to_string()),
+            },
+            (Some(plan), None) => match self.plan_store.plan_team_binding_metadata(plan) {
+                Ok(None) => BindingLookupOutcome::PlanNotFound,
+                Ok(Some(_)) => BindingLookupOutcome::Present,
+                Err(error) => BindingLookupOutcome::TransientFailure(error.to_string()),
+            },
+            _ => BindingLookupOutcome::Present,
+        };
+        let live_attempts = self
+            .plan_store
+            .executor_sources_for_tab_projection(&tab.id)
+            .map(|rows| !rows.is_empty())
+            .map_err(|error| error.to_string());
+        let has_live = match &live_attempts {
+            Ok(has_live) => Ok(*has_live),
+            Err(error) => Err(error.as_str()),
+        };
+        match decide_orphan_binding_close(&lookup, has_live) {
+            OrphanBindingDecision::OrphanClose(cause) => Ok(cause),
+            OrphanBindingDecision::KeepBoundPath => {
+                Err("orphan executor binding resolved to a live plan/task during close".into())
+            }
+            OrphanBindingDecision::RefuseConcurrentReassignment => {
+                Err("executor orphan binding conflicts with a live plan/task attempt".into())
+            }
+            OrphanBindingDecision::RefuseTransientFailure(error) => Err(error),
+        }
+    }
+
     fn close_orphan_worker_executor(
         &self,
         tab: &Tab,
         reason: TabCloseReason,
-        cause: &str,
     ) -> Result<bool, String> {
-        if !self
-            .plan_store
-            .executor_sources_for_tab_projection(&tab.id)
-            .map_err(|error| error.to_string())?
-            .is_empty()
-        {
-            return Err("executor orphan binding conflicts with a live plan/task attempt".into());
-        }
+        self.close_orphan_worker_executor_with(tab, reason, |tabs| {
+            self.terminate_executor_tabs(tabs, false, true)
+        })
+    }
+
+    fn close_orphan_worker_executor_with(
+        &self,
+        tab: &Tab,
+        reason: TabCloseReason,
+        terminate: impl FnOnce(&[Tab]) -> Result<(), String>,
+    ) -> Result<bool, String> {
+        let initial_cause = self.verify_orphan_binding_still_absent(tab)?;
         let tabs = closing_tabs(&self.mux.read(), &tab.id);
-        let validate = |mux: &MultiplexerState, id: &str| {
+        let validate = |mux: &MultiplexerState, id: &str, stage: OrphanCloseStage| {
             let current = mux.get_tab(id).ok_or("orphan executor disappeared")?;
-            if current.role != tab.role
-                || current.task_binding != tab.task_binding
-                || current.lifecycle_epoch != tab.lifecycle_epoch
-                || current.lifecycle_operation_id != tab.lifecycle_operation_id
-                || current.agent_type != tab.agent_type
-                || current.agent_session_id != tab.agent_session_id
-                || current.session_binding_nonce != tab.session_binding_nonce
-                || current.reported_session_binding_nonce != tab.reported_session_binding_nonce
-                || current.pty_id != tab.pty_id
-                || current.backing != tab.backing
-                || current.protected != tab.protected
-            {
-                return Err(
-                    "orphan executor identity or assignment changed during close".to_string(),
-                );
-            }
+            validate_orphan_close_identity(tab, current, stage).map_err(|error| match error {
+                OrphanCloseIdentityError::Protected => "Cannot close protected Tab".to_string(),
+                OrphanCloseIdentityError::Changed => {
+                    "orphan executor identity or assignment changed during close".to_string()
+                }
+            })?;
             validate_closing_tabs(mux, id, &tabs)
         };
+        let confirmed_cause = std::cell::Cell::new(initial_cause);
         self.close_tab_with_teardown(
             &tab.id,
             reason,
-            validate,
-            || self.terminate_executor_tabs(&tabs, false),
+            |mux, id| validate(mux, id, OrphanCloseStage::PrePrepare),
+            || {
+                // Re-confirm under the close reservation before terminating any process.
+                confirmed_cause.set(self.verify_orphan_binding_still_absent(tab)?);
+                terminate(&tabs)?;
+                validate(&self.mux.read(), &tab.id, OrphanCloseStage::PrePrepare)
+            },
             |mux, id| {
-                validate(mux, id)?;
+                validate(mux, id, OrphanCloseStage::CommitAfterLifecycleEnd)?;
                 let current = mux.get_tab_mut(id).ok_or("orphan executor disappeared")?;
-                release_orphan_binding(current, cause);
+                release_orphan_binding(current, confirmed_cause.get().as_str());
                 Ok(())
             },
         )?;
         Ok(true)
     }
 
-    fn terminate_executor_tabs(&self, tabs: &[Tab], strict_chat_close: bool) -> Result<(), String> {
+    fn terminate_executor_tabs(
+        &self,
+        tabs: &[Tab],
+        strict_chat_close: bool,
+        allow_absent_pty: bool,
+    ) -> Result<(), String> {
         for tab in tabs {
             if tab.is_chat_backend() {
                 let receipt = if strict_chat_close {
@@ -443,8 +661,22 @@ impl ServiceContext {
             }
             if let Some(pty_id) = tab.pty_id.as_deref() {
                 self.pty_ownership.release_pty(pty_id);
-                let reaper = self.pty.lock().begin_kill_tree(pty_id)?;
-                reaper.wait_for_termination_bounded(Duration::from_secs(5))?;
+                let reaper = {
+                    let mut pty = self.pty.lock();
+                    if allow_absent_pty && pty.get_session(pty_id).is_none() {
+                        log::debug!(
+                            "[executor-retirement] tab={} pty={} already absent during orphan close",
+                            tab.id,
+                            pty_id
+                        );
+                        None
+                    } else {
+                        Some(pty.begin_kill_tree(pty_id)?)
+                    }
+                };
+                if let Some(reaper) = reaper {
+                    reaper.wait_for_termination_bounded(Duration::from_secs(5))?;
+                }
             }
         }
         Ok(())

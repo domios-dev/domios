@@ -2,6 +2,117 @@ use super::*;
 use crate::service_plan::paths;
 use serde_json::Value;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanDeleteWorkerCandidate {
+    pub task_id: String,
+    pub attempt_id: Option<String>,
+    pub tab_id: String,
+    pub mesh_peer: Option<String>,
+    pub open_attempt: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LivePlanTabProbe {
+    /// No runtime tab inventory is available; treat open attempts as live.
+    AssumeOpenAttemptsLive,
+    /// Exact snapshot of live tabs from the local multiplexer.
+    Observed {
+        live_tab_ids: std::collections::BTreeSet<String>,
+        bound_worker_tabs: Vec<(String, Option<String>, Option<String>)>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanDeleteDecision {
+    Allow,
+    RefuseLiveWorkers { workers: Vec<LivePlanWorker> },
+}
+
+pub fn decide_plan_delete(
+    candidates: &[PlanDeleteWorkerCandidate],
+    in_flight_dispatches: &[(String, String, String)],
+    probe: &LivePlanTabProbe,
+) -> PlanDeleteDecision {
+    let mut workers: Vec<LivePlanWorker> = Vec::new();
+    let mut seen = std::collections::BTreeSet::<(String, Option<String>)>::new();
+    let mut push = |worker: LivePlanWorker| {
+        let key = (worker.tab_id.clone(), worker.mesh_peer.clone());
+        if seen.insert(key) {
+            workers.push(worker);
+        }
+    };
+
+    for (task_id, attempt_id, tab_id) in in_flight_dispatches {
+        let tab_id = tab_id.trim();
+        push(LivePlanWorker {
+            tab_id: if tab_id.is_empty() {
+                "<unknown>".to_string()
+            } else {
+                tab_id.to_string()
+            },
+            task_id: Some(task_id.clone()),
+            attempt_id: Some(attempt_id.clone()),
+            mesh_peer: None,
+        });
+    }
+
+    for candidate in candidates {
+        let tab_id = candidate.tab_id.trim();
+        let is_live = if candidate.open_attempt && candidate.mesh_peer.is_some() {
+            true
+        } else {
+            match probe {
+                LivePlanTabProbe::AssumeOpenAttemptsLive => candidate.open_attempt,
+                LivePlanTabProbe::Observed { live_tab_ids, .. } => {
+                    !tab_id.is_empty() && live_tab_ids.contains(tab_id)
+                }
+            }
+        };
+        if is_live {
+            push(LivePlanWorker {
+                tab_id: if tab_id.is_empty() {
+                    "<unknown>".to_string()
+                } else {
+                    tab_id.to_string()
+                },
+                task_id: Some(candidate.task_id.clone()),
+                attempt_id: candidate.attempt_id.clone(),
+                mesh_peer: candidate.mesh_peer.clone(),
+            });
+        }
+    }
+
+    if let LivePlanTabProbe::Observed {
+        bound_worker_tabs, ..
+    } = probe
+    {
+        for (tab_id, task_id, attempt_id) in bound_worker_tabs {
+            let tab_id = tab_id.trim();
+            if !tab_id.is_empty() {
+                push(LivePlanWorker {
+                    tab_id: tab_id.to_string(),
+                    task_id: task_id.clone(),
+                    attempt_id: attempt_id.clone(),
+                    mesh_peer: None,
+                });
+            }
+        }
+    }
+
+    if workers.is_empty() {
+        PlanDeleteDecision::Allow
+    } else {
+        workers.sort_by(|left, right| {
+            left.tab_id
+                .cmp(&right.tab_id)
+                .then_with(|| left.mesh_peer.cmp(&right.mesh_peer))
+                .then_with(|| left.task_id.cmp(&right.task_id))
+                .then_with(|| left.attempt_id.cmp(&right.attempt_id))
+        });
+        PlanDeleteDecision::RefuseLiveWorkers { workers }
+    }
+}
+
 impl PlanStore {
     pub fn curator_recovery_exists(&self, plan: &str, marker: &str) -> Result<bool, PlanError> {
         self.database.curator_recovery_exists(plan, marker)
@@ -233,7 +344,40 @@ impl PlanStore {
         self.database.plans_with_unsettled_lanes()
     }
 
+    /// Atomically refuse deletion inside the mutation writer when live Workers remain.
+    pub fn delete_checked(
+        &self,
+        id: &str,
+        probe_live_tabs: impl FnOnce() -> LivePlanTabProbe,
+    ) -> Result<(), PlanError> {
+        let turn = self.mutation_writer.enter();
+        let Some(candidates) = self.database.plan_delete_worker_candidates(id)? else {
+            self.forget_plan(id);
+            return Ok(());
+        };
+        let in_flight = self.dispatch_reservations_for_plan(id);
+        let probe = probe_live_tabs();
+        if let PlanDeleteDecision::RefuseLiveWorkers { workers } =
+            decide_plan_delete(&candidates, &in_flight, &probe)
+        {
+            return Err(PlanError::PlanHasLiveWorkers {
+                plan_id: id.to_string(),
+                workers,
+            });
+        }
+        self.delete_in_writer(&turn, id, None)
+            .map(|_| ())
+            .map_err(|error| PlanError::Io(error.to_string()))
+    }
+
     pub fn delete(&self, id: &str) -> std::io::Result<()> {
+        self.delete_checked(id, || LivePlanTabProbe::AssumeOpenAttemptsLive)
+            .map_err(|error| std::io::Error::other(error.to_string()))
+    }
+
+    /// Out-of-band deletion for tests that deliberately exercise orphan-tab recovery.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delete_unchecked_for_test(&self, id: &str) -> std::io::Result<()> {
         let turn = self.mutation_writer.enter();
         self.delete_in_writer(&turn, id, None).map(drop)
     }
