@@ -25,6 +25,7 @@ interface AgentProviderPickerProps {
   providersLoading?: boolean;
   confirmLabel?: string;
   busy?: boolean;
+  installing?: boolean;
   retry?: boolean;
   onConfirm: (providerId: string) => void;
   onInstall?: (providerId: string) => void;
@@ -44,6 +45,7 @@ export function AgentProviderPicker({
   providersLoading = false,
   confirmLabel = "Confirm",
   busy,
+  installing = false,
   retry,
   onConfirm,
   onInstall: installOverride,
@@ -72,6 +74,11 @@ export function AgentProviderPicker({
   const needsInstall = selected ? providerAvailability(selected) === "unavailable" : false;
   const reducedMotion = usePrefersReducedMotion();
   const working = Boolean(busy || installBusy);
+  const [idleNeedsInstall, setIdleNeedsInstall] = useState(needsInstall);
+  if (welcome && !working && idleNeedsInstall !== needsInstall) setIdleNeedsInstall(needsInstall);
+  const installAsideOpen = welcome && working ? idleNeedsInstall : needsInstall;
+  const confirmText = retry ? "Retry" : needsInstall && selected ? `Install ${selected.display_name}` : confirmLabel;
+  const busyText = installing || installBusy ? "Installing…" : "Starting…";
   const authentication = useFirstRunAuthentication(
     welcome && !working && !providersLoading && state === "ready" && selected
       && !selected.availability_checking && providerAvailability(selected) === "available"
@@ -142,7 +149,7 @@ export function AgentProviderPicker({
           </div>
         </div>
 
-        {progress && <p role="status" aria-live="polite">{progress}</p>}
+        {progress && <p role="status" aria-live="polite" className={welcome ? "sr-only" : undefined}>{progress}</p>}
         {children}
 
         <div
@@ -177,15 +184,20 @@ export function AgentProviderPicker({
               variant="primary"
               size="lg"
               data-testid="agent-picker-confirm"
-              disabled={!selected || selected.availability_checking || (needsInstall && !selected.install_command)}
-              loading={busy || installBusy}
+              disabled={(welcome && working) || !selected || selected.availability_checking || (needsInstall && !selected.install_command)}
+              loading={!welcome && working}
+              aria-busy={welcome && working || undefined}
               onClick={() => {
                 if (!selected) return;
                 if (needsInstall) { if (installOverride) installOverride(selected.id); else void onInstall(selected.id); }
                 else onConfirm(selected.id);
               }}
             >
-              {retry ? "Retry" : needsInstall && selected ? `Install ${selected.display_name}` : confirmLabel}
+              {welcome ? <span className="grid">
+                <span aria-hidden="true" data-label={confirmLabel} className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]" />
+                <span aria-hidden="true" data-label={selected ? `Install ${selected.display_name}` : ""} className="invisible col-start-1 row-start-1 before:content-[attr(data-label)]" />
+                <span className="col-start-1 row-start-1">{working ? busyText : confirmText}</span>
+              </span> : confirmText}
             </Button>
             {needsInstall && installSource(selected?.install_command) && (
               <p className="absolute left-1/2 top-full mt-3 -translate-x-1/2 whitespace-nowrap text-center font-mono text-[11px] text-[var(--ct-muted-fg)]">
@@ -193,16 +205,16 @@ export function AgentProviderPicker({
               </p>
             )}
           </div>
-          <div className="ct-picker-aside" data-open={needsInstall ? "true" : "false"}>
+          <div className="ct-picker-aside" data-open={installAsideOpen ? "true" : "false"}>
             <div>
               <Button
                 variant="ghost"
                 size="lg"
-                className="ml-3 whitespace-nowrap"
-                tabIndex={needsInstall ? undefined : -1}
-                aria-hidden={!needsInstall}
+                className={`ml-3 whitespace-nowrap${welcome && working ? " invisible" : ""}`}
+                tabIndex={needsInstall && !(welcome && working) ? undefined : -1}
+                aria-hidden={!needsInstall || welcome && working}
                 onClick={() => void authentication.refreshAfter(refresh)}
-                disabled={!needsInstall || state === "checking"}
+                disabled={!needsInstall || state === "checking" || welcome && working}
               >
                 {state === "checking" ? "Checking…" : "Re-check"}
               </Button>

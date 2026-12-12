@@ -92,7 +92,7 @@ function fakeChoiceHost() {
     await withRender(text, { choice: host }, "intro", async element => {
       assert(sent.length === 0, "render sent an answer");
       assert(element.querySelector('[role="group"][aria-label="Answers"]'), "accessible answer group missing");
-      assert(element.querySelector("details summary"), "disclosure missing");
+      assert(!element.querySelector("details, code"), "first-run exposes technical disclosure");
       await act(async () => { option(element, "3D").click(); option(element, "Other").click(); });
       assert(sent.length === 1 && sent[0] === "3D", "tiles sent more than one reply");
       await act(async () => finish());
@@ -110,6 +110,7 @@ function fakeChoiceHost() {
       assert(option(element, "Other").disabled, "remount reopened the card");
     });
     await withRender(text, { choice: host }, null, async element => {
+      assert(element.querySelector('[role="note"]')?.textContent, "unavailable explanation missing");
       await act(async () => option(element, "3D").click());
       assert(sent.length === 1 && option(element, "3D").disabled, "unbound card sent");
     });
