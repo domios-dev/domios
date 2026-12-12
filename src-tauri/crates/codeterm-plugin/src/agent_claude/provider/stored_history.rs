@@ -116,6 +116,8 @@ pub(super) fn runtime_stored_history(
 ) -> Result<Vec<ChatMsg>, String> {
     let mut rows: Vec<ChatMsg> = Vec::new();
     let mut tool_index_by_id: HashMap<String, usize> = HashMap::new();
+    let mut block_cursor_by_msg: HashMap<String, usize> = HashMap::new();
+    let mut seen_uuid_block_by_msg: HashMap<(String, String), usize> = HashMap::new();
     let mut seq: i64 = 0;
     let mut child_ordinal: u64 = 0;
 
@@ -294,12 +296,17 @@ pub(super) fn runtime_stored_history(
         }
 
         if kind == "assistant" {
-            let msg = obj.get("message").and_then(Value::as_object).unwrap_or(obj);
+            let raw_msg = obj.get("message").and_then(Value::as_object);
+            let msg = raw_msg.unwrap_or(obj);
+            let msg_id = raw_msg.and_then(|m| non_empty_str(m.get("id")));
+            let raw_uuid = non_empty_str(obj.get("uuid"));
             if let Some(content) = msg.get("content").and_then(Value::as_str) {
                 if !content.is_empty() {
                     seq += 1;
                     rows.push(ChatMsg {
-                        id: base_id,
+                        id: msg_id
+                            .map(|id| format!("{id}:text:0"))
+                            .unwrap_or_else(|| base_id.clone()),
                         seq,
                         kind: "assistant".into(),
                         content: content.to_owned(),
@@ -312,10 +319,44 @@ pub(super) fn runtime_stored_history(
             let Some(blocks) = msg.get("content").and_then(Value::as_array) else {
                 continue;
             };
+            let single_block_idx = if let Some(mid) = msg_id {
+                if blocks.len() == 1 {
+                    let api_idx = obj
+                        .get("apiBlockIndex")
+                        .and_then(Value::as_u64)
+                        .and_then(|v| usize::try_from(v).ok());
+                    let idx = if let Some(api_idx) = api_idx {
+                        api_idx
+                    } else if let Some(found) = raw_uuid.and_then(|uuid| {
+                        seen_uuid_block_by_msg
+                            .get(&(mid.to_owned(), uuid.to_owned()))
+                            .copied()
+                    }) {
+                        found
+                    } else {
+                        *block_cursor_by_msg.get(mid).unwrap_or(&0)
+                    };
+                    if let Some(uuid) = raw_uuid {
+                        seen_uuid_block_by_msg.insert((mid.to_owned(), uuid.to_owned()), idx);
+                    }
+                    let cursor = block_cursor_by_msg.entry(mid.to_owned()).or_insert(0);
+                    *cursor = (*cursor).max(idx + 1);
+                    Some(idx)
+                } else if blocks.len() > 1 {
+                    let cursor = block_cursor_by_msg.entry(mid.to_owned()).or_insert(0);
+                    *cursor = (*cursor).max(blocks.len());
+                    None
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             for (b, block) in blocks.iter().enumerate() {
                 let Some(block_obj) = block.as_object() else {
                     continue;
                 };
+                let block_idx = single_block_idx.unwrap_or(b);
                 match block_obj.get("type").and_then(Value::as_str) {
                     Some("thinking") => {
                         let thought = block_obj
@@ -326,7 +367,10 @@ pub(super) fn runtime_stored_history(
                         if !thought.is_empty() {
                             seq += 1;
                             rows.push(ChatMsg {
-                                id: format!("{base_id}:thinking:{b}"),
+                                id: match msg_id {
+                                    Some(mid) => format!("{mid}:thinking:{block_idx}"),
+                                    None => format!("{base_id}:thinking:{b}"),
+                                },
                                 seq,
                                 kind: "thinking".into(),
                                 content: thought.to_owned(),
@@ -343,10 +387,10 @@ pub(super) fn runtime_stored_history(
                             .filter(|s| !s.is_empty())
                         {
                             seq += 1;
-                            let id = if b == 0 && blocks.len() == 1 {
-                                base_id.clone()
-                            } else {
-                                format!("{base_id}:text:{b}")
+                            let id = match msg_id {
+                                Some(mid) => format!("{mid}:text:{block_idx}"),
+                                None if b == 0 && blocks.len() == 1 => base_id.clone(),
+                                None => format!("{base_id}:text:{b}"),
                             };
                             rows.push(ChatMsg {
                                 id,

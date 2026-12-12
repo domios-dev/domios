@@ -675,17 +675,27 @@ export class ClaudeSdkSessionManager {
     }
 
     const mapped = mapHistoryMessages(rawMessages, { isSubagent: isKnownChild, secrets: this.secrets });
-    const ordered = params.order === "desc" ? [...mapped].reverse() : mapped;
     const offset = params.cursor ? Number.parseInt(String(params.cursor), 10) : 0;
-    if (!Number.isSafeInteger(offset) || offset < 0 || offset > ordered.length) {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > mapped.length) {
       this.#fail(RPC_ERROR.INVALID_PARAMS, "Invalid history cursor");
     }
-    const page = ordered.slice(offset, offset + HISTORY_PAGE_LIMIT);
-    const nextOffset = offset + page.length;
+    let page;
+    let nextCursor = null;
+    if (params.order === "desc") {
+      // Walk newest pages first while keeping items inside each page chronological for backfill.
+      const end = mapped.length - offset;
+      const start = Math.max(0, end - HISTORY_PAGE_LIMIT);
+      page = mapped.slice(start, end);
+      nextCursor = start > 0 ? String(offset + page.length) : null;
+    } else {
+      page = mapped.slice(offset, offset + HISTORY_PAGE_LIMIT);
+      const nextOffset = offset + page.length;
+      nextCursor = nextOffset < mapped.length ? String(nextOffset) : null;
+    }
     return {
       threadId,
       items: page,
-      nextCursor: nextOffset < ordered.length ? String(nextOffset) : null,
+      nextCursor,
     };
   }
 

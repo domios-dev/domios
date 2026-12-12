@@ -105,6 +105,9 @@ export function createTurnStreamState({
     msgOrdinal: 0,
     currentMessageId: null,
     blocksByIndex: new Map(),
+    finalizedBlockIndices: new Set(),
+    blockCursorByMsgId: new Map(),
+    seenUuidBlockByMsgId: new Map(),
     streamedItemIds: new Set(),
     toolsById: new Map(),
     latestContextTokens: null,
@@ -135,6 +138,7 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
       ? msg.id
       : `${turnId}:msg:${++streamState.msgOrdinal}`;
     streamState.blocksByIndex.clear();
+    streamState.finalizedBlockIndices.clear();
     if (typeof msg.model === "string" && msg.model && session && msg.model !== session.model) {
       session.model = msg.model;
       onSessionUpdated();
@@ -162,7 +166,13 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
     const msgId = streamState.currentMessageId || `${turnId}:msg:0`;
     if (block.type === "text") {
       const itemId = `${msgId}:text:${index}`;
-      const rec = { itemId, kind: "assistant", text: typeof block.text === "string" ? block.text : "" };
+      const initialText = typeof block.text === "string" ? block.text : "";
+      const rec = {
+        itemId,
+        kind: "assistant",
+        text: initialText,
+        bytes: Buffer.byteLength(initialText, "utf8"),
+      };
       streamState.blocksByIndex.set(index, rec);
       streamState.streamedItemIds.add(itemId);
       emit(makeRpcNotification("item/started", {
@@ -172,7 +182,13 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
       }));
     } else if (block.type === "thinking") {
       const itemId = `${msgId}:thinking:${index}`;
-      const rec = { itemId, kind: "thinking", text: typeof block.thinking === "string" ? block.thinking : "" };
+      const initialThinking = typeof block.thinking === "string" ? block.thinking : "";
+      const rec = {
+        itemId,
+        kind: "thinking",
+        text: initialThinking,
+        bytes: Buffer.byteLength(initialThinking, "utf8"),
+      };
       streamState.blocksByIndex.set(index, rec);
       streamState.streamedItemIds.add(itemId);
       emit(makeRpcNotification("item/started", {
@@ -219,7 +235,8 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
     const delta = event.delta && typeof event.delta === "object" ? event.delta : {};
     if (!rec) return;
     if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text) {
-      const offset = rec.text.length;
+      const offset = rec.bytes;
+      rec.bytes += Buffer.byteLength(delta.text, "utf8");
       rec.text += delta.text;
       emit(makeRpcNotification("item/delta", {
         threadId,
@@ -230,7 +247,8 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
         offset,
       }));
     } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking) {
-      const offset = rec.text.length;
+      const offset = rec.bytes;
+      rec.bytes += Buffer.byteLength(delta.thinking, "utf8");
       rec.text += delta.thinking;
       emit(makeRpcNotification("item/delta", {
         threadId,
@@ -280,6 +298,56 @@ function handleStreamEvent(ctx, threadId, turnId, event, streamState) {
   }
 }
 
+function resolveAssistantSingleBlockIndex(msgId, msg, block, streamState) {
+  const rawUuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
+  const uuidKey = rawUuid ? `${msgId}:${rawUuid}` : null;
+  const apiIdx = typeof msg.apiBlockIndex === "number"
+    && Number.isSafeInteger(msg.apiBlockIndex)
+    && msg.apiBlockIndex >= 0
+    ? msg.apiBlockIndex
+    : null;
+  if (apiIdx !== null) {
+    if (uuidKey) streamState.seenUuidBlockByMsgId.set(uuidKey, apiIdx);
+    streamState.blockCursorByMsgId.set(msgId, Math.max(streamState.blockCursorByMsgId.get(msgId) ?? 0, apiIdx + 1));
+    if (msgId === streamState.currentMessageId) streamState.finalizedBlockIndices.add(apiIdx);
+    return apiIdx;
+  }
+  if (uuidKey && streamState.seenUuidBlockByMsgId.has(uuidKey)) {
+    return streamState.seenUuidBlockByMsgId.get(uuidKey);
+  }
+  if (msgId === streamState.currentMessageId && streamState.blocksByIndex.size > 0) {
+    const expectedKind = block?.type === "thinking"
+      ? "thinking"
+      : block?.type === "text"
+        ? "assistant"
+        : block?.type === "tool_use"
+          ? "tool_call"
+          : null;
+    if (expectedKind) {
+      const entries = [...streamState.blocksByIndex.entries()].sort((a, b) => a[0] - b[0]);
+      const matches = entries.filter(([, rec]) => (
+        expectedKind === "tool_call" ? rec.kind === "tool_call" && rec.itemId === block.id : rec.kind === expectedKind
+      ));
+      const unfinalized = matches.find(([idx]) => !streamState.finalizedBlockIndices.has(idx));
+      const chosen = unfinalized ?? (matches.length === 1 ? matches[0] : null);
+      if (chosen) {
+        const [idx] = chosen;
+        streamState.finalizedBlockIndices.add(idx);
+        if (uuidKey) streamState.seenUuidBlockByMsgId.set(uuidKey, idx);
+        streamState.blockCursorByMsgId.set(msgId, Math.max(streamState.blockCursorByMsgId.get(msgId) ?? 0, idx + 1));
+        return idx;
+      }
+    }
+  }
+  if (uuidKey) {
+    const idx = streamState.blockCursorByMsgId.get(msgId) ?? 0;
+    streamState.seenUuidBlockByMsgId.set(uuidKey, idx);
+    streamState.blockCursorByMsgId.set(msgId, idx + 1);
+    return idx;
+  }
+  return 0;
+}
+
 function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
   const { emit, session, onSessionUpdated } = ctx;
   const isSubagentMessage = Boolean(msg.parent_tool_use_id);
@@ -312,23 +380,47 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
 
   if (isSubagentMessage) return;
 
+  if (typeof inner.content === "string") {
+    if (inner.content) {
+      emit(makeRpcNotification("item/completed", {
+        threadId,
+        turnId,
+        item: { id: `${msgId}:text:0`, type: "assistant", content: inner.content },
+      }));
+    }
+    return;
+  }
+
   const blocks = Array.isArray(inner.content) ? inner.content : [];
+  const singleIdx = blocks.length === 1
+    ? resolveAssistantSingleBlockIndex(msgId, msg, blocks[0], streamState)
+    : null;
+  if (blocks.length > 1) {
+    streamState.blockCursorByMsgId.set(
+      msgId,
+      Math.max(streamState.blockCursorByMsgId.get(msgId) ?? 0, blocks.length),
+    );
+  }
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
     if (!block || typeof block !== "object") continue;
+    const blockIdx = singleIdx !== null ? singleIdx : i;
+    if (blocks.length > 1 && msgId === streamState.currentMessageId) {
+      streamState.finalizedBlockIndices.add(blockIdx);
+    }
     if (block.type === "thinking") {
       const thought = typeof block.thinking === "string" ? block.thinking : "";
       if (!thought) continue;
       emit(makeRpcNotification("item/completed", {
         threadId,
         turnId,
-        item: { id: `${msgId}:thinking:${i}`, type: "thinking", content: thought, collapsed: true },
+        item: { id: `${msgId}:thinking:${blockIdx}`, type: "thinking", content: thought, collapsed: true },
       }));
     } else if (block.type === "text" && typeof block.text === "string" && block.text) {
       emit(makeRpcNotification("item/completed", {
         threadId,
         turnId,
-        item: { id: `${msgId}:text:${i}`, type: "assistant", content: block.text },
+        item: { id: `${msgId}:text:${blockIdx}`, type: "assistant", content: block.text },
       }));
     } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
       const inputObj = block.input && typeof block.input === "object" ? block.input : {};
@@ -512,12 +604,15 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
 
 export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   const { emit, session, secrets } = ctx;
+  const msgSessionId = extractMsgSessionId(msg);
   if (msg?.type === "stream_event") {
+    if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
     streamState.sawSubstantiveOutput = true;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
     return;
   }
   if (msg?.type === "assistant") {
+    if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
     streamState.sawSubstantiveOutput = true;
     handleAssistantMessage(ctx, threadId, turnId, msg, streamState);
     return;
