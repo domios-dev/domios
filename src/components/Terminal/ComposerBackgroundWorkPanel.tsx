@@ -28,8 +28,20 @@ function classifyStopFailure(
   serverUnconfirmed: boolean,
 ): { kind: "refused" | "uncertain"; reason: string } {
   const cleaned = sanitizeActionReason(raw);
-  const uncertain = serverUnconfirmed
-    || /timed?\s*out|unconfirm|uncertain|already pending|in progress|superseded|changed during|pipe|closed|eof/i.test(cleaned);
+  if (serverUnconfirmed) {
+    return { kind: "uncertain", reason: UNCERTAIN_STOP_REASON };
+  }
+  const explicitRefusal = /^Stop task request was refused by the live runtime(?::\s*(.*))?$/i.exec(cleaned);
+  if (explicitRefusal) {
+    const detail = explicitRefusal[1]?.trim() ?? "";
+    return {
+      kind: "refused",
+      reason: detail
+        ? `Stop refused: ${detail.endsWith(".") ? detail : `${detail}.`}`
+        : "Stop was refused by the runtime. Try again if the task is still running.",
+    };
+  }
+  const uncertain = /timed?\s*out|unconfirm|uncertain|already pending|in progress|superseded|changed during|pipe|closed|eof|transport|unavailable|exit(?:ed)?|aborted|disconnect|reset/i.test(cleaned);
   if (uncertain) {
     return { kind: "uncertain", reason: UNCERTAIN_STOP_REASON };
   }
@@ -48,7 +60,6 @@ function rowState(
   stopping: boolean,
   unconfirmed: boolean,
 ): { tone: string; text: string } {
-  if (stopping || item.stopping) return { tone: "stopping", text: "stopping…" };
   if (item.status === "unknown" || !item.status) return { tone: "unknown", text: "outcome unknown" };
   if (item.status === "completed") {
     const duration = item.startedAtMs && item.completedAtMs && item.completedAtMs > item.startedAtMs
@@ -65,7 +76,9 @@ function rowState(
   if (item.status === "stopped" || item.status === "killed") {
     return { tone: "stopped", text: "stopped" };
   }
+  if (stopping) return { tone: "stopping", text: "stopping…" };
   if (unconfirmed || item.stopUnconfirmed) return { tone: "unconfirmed", text: "stop not confirmed" };
+  if (item.stopping) return { tone: "stopping", text: "stopping…" };
   return { tone: "running", text: item.elapsed ? `for ${item.elapsed}` : "running" };
 }
 
@@ -205,16 +218,21 @@ function BackgroundWorkRow({
   const [askError, setAskError] = useState<string | null>(null);
   const [request, setRequest] = useState<BackgroundStopRequestStatus>();
   const inFlight = useRef(false);
+  const stopUnconfirmedRef = useRef(item.stopUnconfirmed === true);
+  stopUnconfirmedRef.current = item.stopUnconfirmed === true;
+  const runIdentity = item.nativeRunToken ?? item.runKey ?? item.id;
+  const runIdentityRef = useRef(runIdentity);
+  runIdentityRef.current = runIdentity;
   const detailId = useId();
 
   const isAgent = item.kind === "agent";
   const live = isRunningWork(item);
   const unknownStatus = item.status === "unknown" || !item.status;
-  const isStopping = busy === "stop" || item.stopping === true;
+  const isStopping = busy === "stop" || (item.stopping === true && stopFailure === null && item.stopUnconfirmed !== true);
   const stopUncertain = item.stopUnconfirmed === true || stopFailure?.kind === "uncertain";
   const canNativeStop = live
     && !stopUncertain
-    && (item.kind === "terminal" || item.canStop === true || (busy === "stop" && Boolean(item.nativeStopTaskId)));
+    && (item.kind === "terminal" || item.canStop === true || (busy === "stop" && Boolean(item.nativeStopTaskId || item.nativeRunToken)));
   const processes = item.processes ?? [];
   const helperCount = item.helperCount ?? Math.max(0, processes.length - 1);
   const totalProcessCount = Math.max(1, processes.length || helperCount + 1);
@@ -230,6 +248,7 @@ function BackgroundWorkRow({
 
   const runAction = async (action: "stop" | "ask", apply: () => Promise<void>) => {
     if (inFlight.current) return;
+    const expectedIdentity = runIdentityRef.current;
     inFlight.current = true;
     setBusy(action);
     if (action === "stop") setStopFailure(null);
@@ -237,15 +256,18 @@ function BackgroundWorkRow({
     try {
       await apply();
     } catch (reason) {
+      if (runIdentityRef.current !== expectedIdentity) return;
       const raw = reason instanceof Error ? reason.message : String(reason);
       if (action === "stop") {
-        setStopFailure(classifyStopFailure(raw, item.stopUnconfirmed === true));
+        setStopFailure(classifyStopFailure(raw, stopUnconfirmedRef.current));
       } else {
         setAskError(sanitizeActionReason(raw) || "Stop request could not be delivered.");
       }
     } finally {
       inFlight.current = false;
-      setBusy(null);
+      if (runIdentityRef.current === expectedIdentity) {
+        setBusy(null);
+      }
     }
   };
 
@@ -366,9 +388,9 @@ function BackgroundWorkRow({
                   {request && <span role="status"> · {requestLabels[request]}</span>}
                 </span>
               )}
-              {(stopFailure || item.stopUnconfirmed) && (
+              {live && (stopUncertain || stopFailure) && (
                 <span role="status" className="ct-bg-detail__hint">
-                  {stopFailure ? stopFailure.reason : UNCERTAIN_STOP_REASON}
+                  {stopUncertain ? UNCERTAIN_STOP_REASON : stopFailure?.reason}
                 </span>
               )}
               {askError && (

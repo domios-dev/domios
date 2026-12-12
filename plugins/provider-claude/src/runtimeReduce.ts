@@ -368,9 +368,11 @@ function projectBackgroundTaskRow(
     background_is_backgrounded: rawTask.isBackgrounded === true,
     background_can_stop: rawTask.canStop === true
       && incomingStatus === "running"
+      && rawTask.stopping !== true
+      && rawTask.stopUnconfirmed !== true
       && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0),
     background_stopping: rawTask.stopping === true && incomingStatus === "running",
-    ...(rawTask.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {}),
+    ...(rawTask.stopUnconfirmed === true && incomingStatus === "running" ? { background_stop_unconfirmed: true } : {}),
     ...(asText(rawTask.label) ? { background_label: asText(rawTask.label) } : {}),
     ...(asText(rawTask.command) ? { background_command: asText(rawTask.command) } : {}),
     ...(asText(rawTask.description) ? { background_description: asText(rawTask.description) } : {}),
@@ -796,6 +798,8 @@ export function runtimeReduce(
               : "completed";
         const canStopAgent = params.canStop === true
           && agentState === "running"
+          && params.stopping !== true
+          && params.stopUnconfirmed !== true
           && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0);
         const item = stamp(state, {
           id: `agent:${agentId}`,
@@ -824,7 +828,7 @@ export function runtimeReduce(
             ...(typeof params.isBackgrounded === "boolean" ? { background_is_backgrounded: params.isBackgrounded } : {}),
             ...(canStopAgent ? { background_can_stop: true } : {}),
             ...(params.stopping === true && agentState === "running" ? { background_stopping: true } : {}),
-            ...(params.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {}),
+            ...(params.stopUnconfirmed === true && agentState === "running" ? { background_stop_unconfirmed: true } : {}),
             ...(progress ? { background_progress: progress } : {}),
             ...(startedAtMs !== undefined ? { background_started_at_ms: startedAtMs } : {}),
             ...(completedAtMs !== undefined ? { background_completed_at_ms: completedAtMs } : {}),
@@ -874,6 +878,7 @@ export function runtimeReduce(
               background_status: "unknown",
               background_can_stop: false,
               background_stopping: false,
+              background_stop_unconfirmed: false,
             },
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: updated });
@@ -893,6 +898,7 @@ export function runtimeReduce(
               background_status: "unknown",
               background_can_stop: false,
               background_stopping: false,
+              background_stop_unconfirmed: false,
             },
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: updated });

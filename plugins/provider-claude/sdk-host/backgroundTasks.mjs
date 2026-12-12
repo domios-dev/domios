@@ -197,7 +197,7 @@ function projectTask(task, currentGeneration) {
     isBackgrounded: task.isBackgrounded === true,
     canStop: isLiveOnCurrentHandle && !task.stopping && !task.stopUnconfirmed,
     stopping: task.stopping === true,
-    ...(task.stopUnconfirmed ? { stopUnconfirmed: true } : {}),
+    ...(task.stopUnconfirmed && task.status === "running" ? { stopUnconfirmed: true } : {}),
     ...(task.label ? { label: task.label } : {}),
     ...(task.command ? { command: task.command } : {}),
     ...(task.description ? { description: task.description } : {}),
@@ -263,7 +263,7 @@ function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
     isBackgrounded: task.isBackgrounded === true,
     canStop: isLiveOnCurrentHandle && !task.stopping && !task.stopUnconfirmed,
     stopping: task.stopping === true,
-    ...(task.stopUnconfirmed ? { stopUnconfirmed: true } : {}),
+    ...(task.stopUnconfirmed && task.status === "running" ? { stopUnconfirmed: true } : {}),
     ...(child.description ? { description: child.description } : {}),
     ...(child.model ? { model: child.model } : {}),
     ...(task.progress ? { progress: task.progress } : {}),
@@ -506,11 +506,11 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
 
     // Replace rather than accumulate: any previously live task missing from membership is no longer running.
     // Empty/absent membership alone never proves success; mark outcome unknown unless a terminal edge arrived.
+    // Preserve stopUnconfirmed internally so a stale membership drop + re-list cannot unblock an uncertain stop.
     for (const task of ledger.tasks.values()) {
       if (task.status === "running" && task.isBackgrounded && !nextLive.has(task.taskId)) {
         task.status = "unknown";
         task.stopping = false;
-        task.stopUnconfirmed = false;
       }
     }
     ledger.liveMembership = nextLive;
@@ -841,6 +841,20 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
   return null;
 }
 
+function isAuthoritativeStopRefusal(error) {
+  if (
+    !(error instanceof Error)
+    || !Object.hasOwn(error, "errorClass")
+    || error.errorClass !== "control_request_failed"
+  ) {
+    return false;
+  }
+  if (Object.hasOwn(error, "telemetryMessage") && typeof error.telemetryMessage === "string") {
+    return error.telemetryMessage === "Claude Code control request failed (stop_task)";
+  }
+  return true;
+}
+
 function assertBoundLiveAnchor(getState, anchor, taskId, task, runToken, stage, fail) {
   const now = getState();
   if (
@@ -983,26 +997,43 @@ export async function executeLiveStopTask({
     );
   } catch (error) {
     const now = getState();
-    if (now.reusableQuery?.queryHandle === anchor.queryHandle && now.reusableQuery.isDead()) {
+    const deadReusable = now.reusableQuery?.queryHandle === anchor.queryHandle && now.reusableQuery.isDead();
+    if (deadReusable) {
       onDeadReusable?.(anchor.queryHandle);
     }
     const stillBound = !now.closed
+      && !deadReusable
       && now.session === anchor.sessionRef
+      && now.session?.sessionId === anchor.sessionId
       && now.liveHandle?.queryHandle === anchor.queryHandle
       && now.liveHandle.generation === anchor.generation
       && now.session.backgroundTasks?.tasks.get(taskId) === task
-      && task.runToken === runToken;
-    if (stillBound && !isTerminal(task.status)) {
+      && task.nativeTaskId === taskId
+      && task.runToken === runToken
+      && task.handleGeneration === anchor.generation;
+    const authoritativeRefusal = isAuthoritativeStopRefusal(error);
+    if (stillBound && task.status === "running") {
       task.stopping = false;
-      task.stopUnconfirmed = true;
+      task.stopUnconfirmed = !authoritativeRefusal;
       emitTaskUpdated(emit, threadId, null, task, anchor.generation);
       if (task.kind === "subagent") {
         emitSubagentIfApplicable(emit, anchor.sessionRef, threadId, null, task);
       }
     }
+    if (authoritativeRefusal) {
+      const safeReason = stillBound && task.status === "running"
+        ? boundedText(error.message, now.secrets ?? [], 160)
+        : undefined;
+      fail(
+        RPC_ERROR.INTERNAL_ERROR,
+        safeReason
+          ? `Stop task request was refused by the live runtime: ${safeReason}`
+          : "Stop task request was refused by the live runtime",
+      );
+    }
     const detail = error instanceof Error && /timed out/i.test(error.message)
-      ? "Stop task request timed out"
-      : "Stop task request was refused by the live runtime";
+      ? "Stop task request timed out; outcome is unconfirmed"
+      : "Stop task request outcome is unconfirmed";
     fail(RPC_ERROR.INTERNAL_ERROR, detail);
   }
 

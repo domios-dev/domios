@@ -3,8 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DIRECT_LOCAL_OWNER_ORIGIN, LOCAL_OWNER_GENERAL_SCOPE, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
+import { executeLiveStopTask } from "../sdk-host/backgroundTasks.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
+import { withTimeout } from "../sdk-host/stream.mjs";
 
 function makeProbeQuery(accountInfo: Record<string, unknown>) {
   const gen: any = (async function* () {})();
@@ -58,6 +60,8 @@ async function run() {
   let queryIndex = 0;
   let deferredOutput: { resolve: (val: unknown) => void } | null = null;
   let deferNextOutput = false;
+  let deferredStop: { reject: (err: unknown) => void } | null = null;
+  const authoritativeRefuseOnce = new Set(["task-refuse", "task-sub-1"]);
 
   const mgr = new ClaudeSdkSessionManager({
     env: {
@@ -90,7 +94,21 @@ async function run() {
           stream.interrupt = async () => { interruptCalls.push(myIndex); };
           stream.stopTask = async (taskId: string) => {
             stopCalls.push({ queryIndex: myIndex, taskId });
-            if (taskId === "task-refuse") throw new Error("refused by runner");
+            if (authoritativeRefuseOnce.delete(taskId)) {
+              throw Object.assign(new Error("Task busy token=top-secret-xyz"), {
+                telemetryMessage: "Claude Code control request failed (stop_task)",
+                errorClass: "control_request_failed",
+                errorCode: "task_busy",
+              });
+            }
+            if (taskId === "task-transport-err") {
+              throw new Error("transport broken");
+            }
+            if (taskId === "task-nested" && !deferredStop) {
+              return new Promise((_, reject) => {
+                deferredStop = { reject };
+              });
+            }
           };
           stream.getTaskOutput = async (taskId: string) => {
             if (deferNextOutput) {
@@ -118,6 +136,8 @@ async function run() {
                       { type: "tool_use", id: "tu-bg-1", name: "Bash", input: { command: "sleep 30 --api-key cmd-leak-77", description: "Wait thirty", run_in_background: true } },
                       { type: "tool_use", id: "tu-bg-2", name: "Bash", input: { command: "sleep 45", description: "Sibling wait", run_in_background: true } },
                       { type: "tool_use", id: "tu-refuse", name: "Bash", input: { command: "sleep 60", description: "Refuse stop", run_in_background: true } },
+                      { type: "tool_use", id: "tu-transport", name: "Bash", input: { command: "sleep 65", description: "Transport fail", run_in_background: true } },
+                      { type: "tool_use", id: "tu-nested", name: "Bash", input: { command: "sleep 70", description: "Nested stop", run_in_background: true } },
                       { type: "tool_use", id: "tu-sub", name: "Agent", input: { description: "Audit callers", prompt: "inspect", run_in_background: true } },
                     ],
                   },
@@ -126,6 +146,8 @@ async function run() {
                 stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-shell-1", tool_use_id: "tu-bg-1", task_type: "local_bash", is_backgrounded: true });
                 stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-shell-2", tool_use_id: "tu-bg-2", task_type: "local_bash", is_backgrounded: true });
                 stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-refuse", tool_use_id: "tu-refuse", task_type: "local_bash", is_backgrounded: true });
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-transport-err", tool_use_id: "tu-transport", task_type: "local_bash", is_backgrounded: true });
+                stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-nested", tool_use_id: "tu-nested", task_type: "local_bash", is_backgrounded: true });
                 stream.push({ type: "system", subtype: "task_started", session_id: sid, task_id: "task-sub-1", agent_id: "agent-sub-1", tool_use_id: "tu-sub", task_type: "local_agent", description: "Audit callers", is_backgrounded: true });
                 stream.push({ type: "system", subtype: "task_progress", session_id: sid, task_id: "task-shell-1", summary: "10 of 20 done" });
               } else {
@@ -162,6 +184,12 @@ async function run() {
     assert.ok(shell1RunA?.runToken && shell1RunA?.handleGeneration > 0);
     const refuseTask = latestTask("task-refuse");
     assert.ok(refuseTask?.runToken && refuseTask?.handleGeneration > 0);
+    const transportTask = latestTask("task-transport-err");
+    assert.ok(transportTask?.runToken && transportTask?.handleGeneration > 0);
+    const nestedTaskA = latestTask("task-nested");
+    assert.ok(nestedTaskA?.runToken && nestedTaskA?.handleGeneration > 0);
+    const subTask = latestTask("task-sub-1");
+    assert.ok(subTask?.runToken && subTask?.handleGeneration > 0);
 
     // Shell tasks never collapse into subagent/updated.
     const subagentUpdates = notifications.filter((n) => n.method === "subagent/updated");
@@ -241,7 +269,9 @@ async function run() {
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
 
-    // Explicit refusal sets stopUnconfirmed and blocks uncertain duplicate stop without touching siblings.
+    // Authoritative SDK control_request_failed clears stopping/uncertainty, republishes canStop=true,
+    // redacts secrets from the refusal message, does not auto-resend, and permits one explicit manual retry.
+    const refuseCallsBefore = stopCalls.filter((c) => c.taskId === "task-refuse").length;
     await assert.rejects(
       () => mgr.handle("session/stopTask", {
         threadId,
@@ -250,19 +280,225 @@ async function run() {
         expectedGeneration: refuseTask.handleGeneration,
         hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
       }),
-      (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR,
+      (e: any) =>
+        e.rpcCode === RPC_ERROR.INTERNAL_ERROR
+        && e.message.startsWith("Stop task request was refused by the live runtime:")
+        && e.message.includes("Task busy")
+        && !e.message.includes("top-secret-xyz"),
     );
-    assert.equal(latestTask("task-refuse")?.stopUnconfirmed, true);
+    const afterRefuse = latestTask("task-refuse");
+    assert.equal(afterRefuse?.stopping, false);
+    assert.equal(afterRefuse?.stopUnconfirmed, undefined);
+    assert.equal(afterRefuse?.canStop, true);
+    assert.equal(stopCalls.filter((c) => c.taskId === "task-refuse").length, refuseCallsBefore + 1);
+    assert.deepEqual(interruptCalls, []);
+
+    const retryRefuse = await mgr.handle("session/stopTask", {
+      threadId,
+      taskId: "task-refuse",
+      runToken: refuseTask.runToken,
+      expectedGeneration: refuseTask.handleGeneration,
+      hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(retryRefuse.status, "pending");
+    assert.equal(stopCalls.filter((c) => c.taskId === "task-refuse").length, refuseCallsBefore + 2);
+    assert.equal(latestTask("task-shell-2")?.status, "running");
+
+    // Authoritative refusal on a subagent republishes canStop=true on BOTH background/taskUpdated and subagent/updated.
     await assert.rejects(
       () => mgr.handle("session/stopTask", {
         threadId,
-        taskId: "task-refuse",
-        runToken: refuseTask.runToken,
-        expectedGeneration: refuseTask.handleGeneration,
+        taskId: "task-sub-1",
+        runToken: subTask.runToken,
+        expectedGeneration: subTask.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR && e.message.startsWith("Stop task request was refused by the live runtime:"),
+    );
+    const latestSubTask = latestTask("task-sub-1");
+    const latestSubagent = [...notifications].reverse().find((n) => n.method === "subagent/updated" && n.params.agentId === "agent-sub-1")?.params;
+    assert.equal(latestSubTask?.stopping, false);
+    assert.equal(latestSubTask?.stopUnconfirmed, undefined);
+    assert.equal(latestSubTask?.canStop, true);
+    assert.equal(latestSubagent?.stopping, false);
+    assert.equal(latestSubagent?.stopUnconfirmed, undefined);
+    assert.equal(latestSubagent?.canStop, true);
+    const retrySub = await mgr.handle("session/stopTask", {
+      threadId,
+      taskId: "task-sub-1",
+      runToken: subTask.runToken,
+      expectedGeneration: subTask.handleGeneration,
+      hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(retrySub.status, "pending");
+    assert.equal(stopCalls.filter((c) => c.taskId === "task-sub-1").length, 2);
+
+    // Generic transport failure (without SDK errorClass="control_request_failed") marks stopUnconfirmed,
+    // disables canStop, blocks duplicate stop, and is NOT unblocked by progress or stale membership.
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-transport-err",
+        runToken: transportTask.runToken,
+        expectedGeneration: transportTask.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR && /unconfirmed/i.test(e.message),
+    );
+    assert.equal(latestTask("task-transport-err")?.stopUnconfirmed, true);
+    assert.equal(latestTask("task-transport-err")?.canStop, false);
+    const transportStopCount = stopCalls.filter((c) => c.taskId === "task-transport-err").length;
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-transport-err",
+        runToken: transportTask.runToken,
+        expectedGeneration: transportTask.handleGeneration,
         hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
       }),
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
+    assert.equal(stopCalls.filter((c) => c.taskId === "task-transport-err").length, transportStopCount);
+
+    // Late progress and stale membership drop + re-list must NOT unblock an unconfirmed stop.
+    liveStream.push({ type: "system", subtype: "task_progress", session_id: threadId, task_id: "task-transport-err", summary: "still printing" });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(latestTask("task-transport-err")?.stopUnconfirmed, true);
+    assert.equal(latestTask("task-transport-err")?.canStop, false);
+    liveStream.push({
+      type: "system",
+      subtype: "background_tasks_changed",
+      session_id: threadId,
+      tasks: [{ task_id: "task-shell-2", task_type: "local_bash" }, { task_id: "task-nested", task_type: "local_bash" }],
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    liveStream.push({
+      type: "system",
+      subtype: "background_tasks_changed",
+      session_id: threadId,
+      tasks: [
+        { task_id: "task-shell-2", task_type: "local_bash" },
+        { task_id: "task-nested", task_type: "local_bash" },
+        { task_id: "task-transport-err", task_type: "local_bash" },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const reListedSnap = [...notifications].reverse().find((n) => n.method === "background/tasksChanged");
+    const reListedTransport = reListedSnap?.params.tasks.find((t: any) => t.taskId === "task-transport-err");
+    assert.equal(reListedTransport?.stopUnconfirmed, true);
+    assert.equal(reListedTransport?.canStop, false);
+
+    // Nested pending stop for same task is rejected; replacing the run while stop #1 is in flight
+    // prevents #1's late control_request_failed from mutating or publishing into the replacement run.
+    const nestedStop1 = mgr.handle("session/stopTask", {
+      threadId,
+      taskId: "task-nested",
+      runToken: nestedTaskA.runToken,
+      expectedGeneration: nestedTaskA.handleGeneration,
+      hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(deferredStop, "nested stop #1 should be in flight");
+    await assert.rejects(
+      () => mgr.handle("session/stopTask", {
+        threadId,
+        taskId: "task-nested",
+        runToken: nestedTaskA.runToken,
+        expectedGeneration: nestedTaskA.handleGeneration,
+        hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+    assert.equal(stopCalls.filter((c) => c.taskId === "task-nested").length, 1);
+
+    liveStream.push({
+      type: "system",
+      subtype: "task_started",
+      session_id: threadId,
+      task_id: "task-nested",
+      tool_use_id: "tu-nested-b",
+      task_type: "local_bash",
+      command: "sleep 71",
+      is_backgrounded: true,
+    });
+    await new Promise((r) => setTimeout(r, 15));
+    const nestedTaskB = latestTask("task-nested");
+    assert.ok(nestedTaskB?.runToken && nestedTaskB.runToken !== nestedTaskA.runToken);
+    const notesBeforeLateNestedReject = notifications.length;
+    deferredStop!.reject(Object.assign(new Error("late refusal for replaced run A"), {
+      telemetryMessage: "Claude Code control request failed (stop_task)",
+      errorClass: "control_request_failed",
+    }));
+    await assert.rejects(() => nestedStop1, (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(notifications.length, notesBeforeLateNestedReject, "replaced run A late refusal must not emit into run B");
+    assert.equal(latestTask("task-nested")?.runToken, nestedTaskB.runToken);
+    assert.equal(latestTask("task-nested")?.canStop, true);
+
+    // Real withTimeout rejection on executeLiveStopTask stays unconfirmed and suppresses duplicate stop.
+    const timeoutEvents: any[] = [];
+    let timeoutStopInvocations = 0;
+    const timeoutTask: any = {
+      taskId: "task-timeout",
+      nativeTaskId: "task-timeout",
+      runToken: "bg_timeout_1_1",
+      kind: "shell",
+      status: "running",
+      isBackgrounded: true,
+      stopping: false,
+      stopUnconfirmed: false,
+      handleGeneration: 1,
+    };
+    const timeoutSession = {
+      sessionId: threadId,
+      knownChildren: new Map(),
+      backgroundTasks: { handleGeneration: 1, tasks: new Map([["task-timeout", timeoutTask]]) },
+    };
+    const timeoutHandle = {
+      stopTask: () => {
+        timeoutStopInvocations += 1;
+        return new Promise(() => {});
+      },
+    };
+    const timeoutState = () => ({
+      closed: false,
+      initialized: true,
+      session: timeoutSession,
+      liveHandle: { queryHandle: timeoutHandle, generation: 1 },
+      reusableQuery: null,
+      secrets: [],
+    });
+    const timeoutFail = (code: number, message: string) => {
+      const err: any = new Error(message);
+      err.rpcCode = code;
+      throw err;
+    };
+    await assert.rejects(
+      () => executeLiveStopTask({
+        params: { threadId, taskId: "task-timeout", runToken: "bg_timeout_1_1", expectedGeneration: 1 },
+        getState: timeoutState,
+        emit: (frame: any) => timeoutEvents.push(frame),
+        withTimeout,
+        timeoutMs: 25,
+        fail: timeoutFail,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR && /timed out.*unconfirmed/i.test(e.message),
+    );
+    assert.equal(timeoutTask.stopping, false);
+    assert.equal(timeoutTask.stopUnconfirmed, true);
+    assert.equal(timeoutEvents.at(-1)?.params?.task?.canStop, false);
+    assert.equal(timeoutEvents.at(-1)?.params?.task?.stopUnconfirmed, true);
+    await assert.rejects(
+      () => executeLiveStopTask({
+        params: { threadId, taskId: "task-timeout", runToken: "bg_timeout_1_1", expectedGeneration: 1 },
+        getState: timeoutState,
+        emit: (frame: any) => timeoutEvents.push(frame),
+        withTimeout,
+        timeoutMs: 25,
+        fail: timeoutFail,
+      }),
+      (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
+    );
+    assert.equal(timeoutStopInvocations, 1);
 
     // Idle stream delivers task_notification(stopped); terminal stop is refused and late progress cannot revive.
     liveStream.push({ type: "system", subtype: "task_notification", session_id: threadId, task_id: "task-shell-1", task_type: "local_bash", status: "stopped" });
