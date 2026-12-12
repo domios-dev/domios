@@ -4,7 +4,7 @@ import { aggregateCommandBatch, type ShellScript, type ToolEvent } from "@codete
 import { ChatCardMenu } from "../ChatCardMenu";
 import { SquareTerminal } from "lucide-react";
 import { CardChevron } from "../CompactCard";
-import { useId, useState } from "react";
+import { useId, useState, type ReactElement } from "react";
 import { usePersistedRowUiState } from "../chatRowUiState";
 import { SyntaxHighlighter } from "../syntaxHighlighter";
 import { commandGroupSummary, type CommandRow } from "../codeterm/commandShape";
@@ -14,7 +14,8 @@ import { ToolOutputContent } from "../ToolOutputContent";
 import { CodetermActionDetail, type CodetermNavigationProps } from "./CodetermActionCard";
 import { COMMAND_TREE_CAP, CommandTree, commandCallKey, openSegmentOf, rememberOpenSegment } from "./CommandTree";
 import { StatusGlyph, statusName } from "./ToolActivityStream";
-import { effectiveToolStatus, ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { effectiveToolStatus, hasLiveProgressFact, ToolOutcomeFacts } from "./ToolOutcomeFacts";
+import { ToolCallProgress } from "./ToolCallProgress";
 import { shellFileOperationPreview } from "./ShellFileOperations";
 import { isLiveToolEvent, LiveLine } from "./LivePreview";
 
@@ -93,16 +94,72 @@ function batchMembersOf(event: ToolEvent, rows: readonly CommandRow[]): ToolEven
   return event.commandBatch?.length ? event.commandBatch : null;
 }
 
+function groupLevelDescription(event: ToolEvent, members: readonly ToolEvent[]): string | undefined {
+  const outer = event.description?.trim();
+  if (!outer) return undefined;
+  if (members.length <= 1) return outer;
+  const first = members[0]?.description?.trim();
+  if (outer !== first) return outer;
+  return members.every((member) => member.description?.trim() === outer) ? outer : undefined;
+}
+
+function CommandBatchOutcomeFacts({ event, members }: { event: ToolEvent; members: readonly ToolEvent[] }) {
+  const status = effectiveToolStatus(event);
+  let failed = 0;
+  let interrupted = 0;
+  let unresolved = 0;
+  for (const member of members) {
+    const memberStatus = effectiveToolStatus(member);
+    if (memberStatus === "error") failed += 1;
+    else if (memberStatus === "interrupted") interrupted += 1;
+    else if (memberStatus === "unresolved") unresolved += 1;
+  }
+
+  const facts: ReactElement[] = [];
+  if (status === "pending") {
+    if (hasLiveProgressFact(event)) {
+      facts.push(<ToolCallProgress key="progress" message={event.message} />);
+    }
+  } else {
+    if (failed > 0) {
+      facts.push(<span key="failed" data-testid="toolcard-batch-failed">{failed} failed</span>);
+    }
+    if (interrupted > 0) {
+      facts.push(<span key="interrupted" data-testid="toolcard-interrupted">{interrupted} interrupted</span>);
+    }
+    if (unresolved > 0) {
+      facts.push(<span key="unresolved" data-testid="toolcard-unresolved">{unresolved} unknown</span>);
+    }
+  }
+
+  if (facts.length === 0) return null;
+  return (
+    <span data-testid="toolcard-outcome-facts" className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>
+      {facts.map((fact, index) => (
+        <span key={index} className="rounded px-1 py-0.5" style={{ background: "color-mix(in srgb, var(--ct-muted-fg) 10%, transparent)" }}>
+          {fact}
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** One command call made of several shell segments: a compact tree line per segment, one outcome for the whole call. */
 export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigation }: CommandGroupCardProps) {
   const regionId = useId();
   const [technicalOpen, setTechnicalOpen] = usePersistedRowUiState<boolean>("commandGroup:technical", false);
   const members = batchMembersOf(event, rows);
+  const isCommandBatch = members != null;
   const summaryEvent = members ? aggregateCommandBatch(members, event) : event;
   const status = effectiveToolStatus(summaryEvent);
   const live = (members ?? [summaryEvent]).some(isLiveToolEvent);
-  const title = summaryEvent.description || (summaryEvent.commandBatch ? summaryEvent.title : undefined) || commandGroupSummary(rows);
-  const countLabel = `${rows.length} commands`;
+  const groupDescription = members ? groupLevelDescription(event, members) : undefined;
+  const count = members ? members.length : rows.length;
+  const countLabel = `${count} ${count === 1 ? "command" : "commands"}`;
+  const title = isCommandBatch
+    ? (groupDescription || countLabel)
+    : (summaryEvent.description || commandGroupSummary(rows));
+  const showSeparateCount = !isCommandBatch || Boolean(groupDescription);
 
   return (
     <ExpandableReader label={title} openerPlacement="header" ownsMenu>{(fullscreen, opener, _openReader, readerItems) => (
@@ -112,7 +169,7 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
       data-tool-status={status}
       data-live={live || undefined}
       data-expanded={expanded || fullscreen}
-      aria-label={`Command, ${countLabel}`}
+      aria-label={isCommandBatch ? (groupDescription ? `${groupDescription}, ${countLabel}` : countLabel) : `Command, ${countLabel}`}
       className="ct-card ct-command-inline mx-auto mb-1.5 w-full max-w-4xl min-w-0 overflow-hidden rounded-md"
     >
       <div className="ct-reader-row ct-command-inline__head flex w-full min-w-0 items-center gap-2 text-xs">
@@ -129,9 +186,11 @@ export function CommandGroupCard({ event, rows, expanded, onToggle, ...navigatio
         <span data-testid="chat-command-group-title" title={title} className="min-w-0 flex-1 truncate font-mono text-[12px]" style={{ color: "var(--ct-fg)" }}>
           {title}
         </span>
-        <ToolOutcomeFacts event={summaryEvent} />
+        {members ? <CommandBatchOutcomeFacts event={summaryEvent} members={members} /> : <ToolOutcomeFacts event={summaryEvent} />}
         {!expanded && !fullscreen && <LiveLine event={summaryEvent} testId="chat-live-command-output" />}
-        <span className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
+        {showSeparateCount && (
+          <span data-testid="chat-command-group-count" className="shrink-0 font-mono text-[10.5px]" style={{ color: "var(--ct-muted-fg)" }}>{countLabel}</span>
+        )}
       </button>
       {opener}
       <span className="ct-tool-status-slot">
