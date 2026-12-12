@@ -26,7 +26,7 @@ class PreparedPromptTests(unittest.TestCase):
             'general_agent.md', 'codeterm_rule.md', 'bridge_mem.md',
             'bootstrap_instructions.md', 'agent_codeterm_primer.md',
             'agent_pad_rule.md', 'rich_rendering_guidance.md',
-            'codeterm_cli.md', 'interactive_child_pty.md',
+            'codeterm_cli.md', 'interactive_child_pty.md', 'plugin_discovery_rule.md',
         ]
         for index, name in enumerate(names):
             old = f'old-fragment-{index}'
