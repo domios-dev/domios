@@ -148,8 +148,7 @@ fn is_error_message(msg: &ChatMsg) -> bool {
     if msg.kind == "error" || msg.tool_error == Some(true) {
         return true;
     }
-    if msg.kind == "system"
-        && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error"))
+    if msg.kind == "system" && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error"))
     {
         return true;
     }
@@ -472,7 +471,10 @@ impl ServiceContext {
     }
 
     pub fn arm_native_prompt_suggestion_turn(&self, tab_id: &str, claim: store::NativeTurnClaim) {
-        if self.prompt_suggestion_store().arm_native_turn(tab_id, claim) {
+        if self
+            .prompt_suggestion_store()
+            .arm_native_turn(tab_id, claim)
+        {
             emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
         }
     }

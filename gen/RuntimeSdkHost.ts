@@ -5,4 +5,8 @@ export type RuntimeSdkHost = { bundleScript: string, sdkPackage: string, sdkVers
  * Native local owner General turns may run via the installed CLI's own
  * existing subscription sign-in without a separate distribution approval.
  */
-nativeLocalOwnerSubscription?: boolean, };
+nativeLocalOwnerSubscription?: boolean,
+/**
+ * SDK runtime emits native per-turn prompt suggestions when explicitly opted in.
+ */
+nativePromptSuggestions?: boolean, };

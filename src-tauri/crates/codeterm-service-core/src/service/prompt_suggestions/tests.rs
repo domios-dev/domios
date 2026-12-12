@@ -621,7 +621,13 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
     mux.get_tab_mut(&codex_tab).unwrap().agent_type = Some("codex".into());
     let fixture = ServiceFixture::new(mux);
 
-    assert!(!fixture.service.configuration().agent.native_prompt_suggestions);
+    assert!(
+        !fixture
+            .service
+            .configuration()
+            .agent
+            .native_prompt_suggestions
+    );
     assert!(!is_native_sdk_turn_eligible(&fixture.service, &claude_tab));
     assert!(is_tab_eligible(&fixture.service, &codex_tab));
 
@@ -802,7 +808,11 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
     .unwrap();
     assert_eq!(
         fixture.service.get_prompt_suggestion(&tab_id),
-        PromptSuggestionPayload::active(&tab_id, "thr-native:t-1".into(), "Run focused tests".into())
+        PromptSuggestionPayload::active(
+            &tab_id,
+            "thr-native:t-1".into(),
+            "Run focused tests".into()
+        )
     );
 
     // 3. Dismiss BEFORE Working arrives: Working -> Idle -> PromptSuggestion must NOT revive!

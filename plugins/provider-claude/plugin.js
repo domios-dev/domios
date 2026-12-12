@@ -1696,9 +1696,11 @@ function initState(ctx, raw) {
       threadId: ctx.threadId,
       seq: typeof prev.seq === "number" ? prev.seq : 0,
       activeTurnId: typeof prev.activeTurnId === "string" ? prev.activeTurnId : ctx.activeTurnId,
+      ...typeof prev.lastSuccessfulTurnId === "string" ? { lastSuccessfulTurnId: prev.lastSuccessfulTurnId } : {},
       items,
       streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...prev.completedTurns] : [],
+      suggestedTurns: Array.isArray(prev.suggestedTurns) ? [...prev.suggestedTurns] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...prev.evidencedSends] : [],
       children
     };
@@ -1712,6 +1714,7 @@ function initState(ctx, raw) {
     items: /* @__PURE__ */ Object.create(null),
     streamItems: /* @__PURE__ */ Object.create(null),
     completedTurns: [],
+    suggestedTurns: [],
     evidencedSends: [],
     children: /* @__PURE__ */ Object.create(null)
   };
@@ -1874,6 +1877,7 @@ function runtimeReduce(ctx, raw, frames) {
       case "turn/started": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         state.activeTurnId = turnId;
+        delete state.lastSuccessfulTurnId;
         events.push({ kind: "turnState", threadId, turnId, state: "working" });
         break;
       }
@@ -1916,12 +1920,34 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "chatItem", threadId, item: row });
         }
         const detail = status === "interrupted" ? "interrupted" : status === "failed" ? "failed" : void 0;
+        if (detail) {
+          delete state.lastSuccessfulTurnId;
+        } else {
+          state.lastSuccessfulTurnId = turnId;
+        }
         events.push({
           kind: "turnState",
           threadId,
           turnId,
           state: "idle",
           ...detail ? { detail } : {}
+        });
+        break;
+      }
+      case "prompt/suggestion": {
+        const suggestion = asText3(params.suggestion)?.trim();
+        if (!turnId || !suggestion || state.activeTurnId || state.lastSuccessfulTurnId !== turnId || state.suggestedTurns.includes(turnId)) {
+          break;
+        }
+        state.suggestedTurns.push(turnId);
+        if (state.suggestedTurns.length > 64) {
+          state.suggestedTurns.splice(0, state.suggestedTurns.length - 64);
+        }
+        events.push({
+          kind: "promptSuggestion",
+          threadId,
+          turnId,
+          suggestion: suggestion.slice(0, 512)
         });
         break;
       }
@@ -2139,6 +2165,7 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "compaction/completed": {
+        delete state.lastSuccessfulTurnId;
         const itemId = asText3(params.itemId);
         if (itemId) {
           events.push({ kind: "contextCompacted", threadId, itemId });
@@ -2183,6 +2210,7 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "error": {
+        delete state.lastSuccessfulTurnId;
         const message = asText3(params.message) ?? asText3(asObject3(params.error).message);
         if (message) {
           const row = stamp(state, {
