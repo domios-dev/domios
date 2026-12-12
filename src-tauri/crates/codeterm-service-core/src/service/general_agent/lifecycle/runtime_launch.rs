@@ -214,11 +214,8 @@ fn launch(
         let tab = m
             .get_tab(&tab_id)
             .ok_or("General runtime tab disappeared")?;
-        selection = super::super::session_contract::preserved_launch_selection(
-            provider,
-            super::super::session_contract::TabModelChoice::from_tab(tab),
-            selection,
-        );
+        selection =
+            super::super::session_contract::main_launch_selection(provider, Some(tab), selection);
     }
     super::super::validate_general_agent_provider(
         &svc.agent_registry,
@@ -282,14 +279,7 @@ fn launch(
             runtime_cfg.remove("launchProfile");
         }
         crate::service::spawn::persist_model_launch_identity(tab, None, &resolution);
-        if ownership == LaunchOwnership::FreshSession {
-            (
-                tab.restorable_launch.account_id.clone(),
-                tab.restorable_launch.account_namespace.clone(),
-            )
-        } else {
-            (None, None)
-        }
+        ownership.runtime_accounts(Some(tab))
     };
     let params = crate::service::SpawnAgentParams {
         agent: Some(provider.into()),

@@ -59,6 +59,23 @@ pub(crate) struct State {
     billing_generations: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
 }
 
+pub(crate) fn first_run_scope_generation(
+    svc: &super::ServiceContext,
+    installation: Option<&str>,
+    provider: &str,
+    account: &str,
+    profile: Option<&str>,
+) -> u64 {
+    if svc.try_ext::<State>().is_none() {
+        return 0;
+    }
+    current_scope_generation(svc, installation, provider, account, profile)
+}
+
+pub(crate) fn first_run_probe_permit() -> Option<tokio::sync::OwnedSemaphorePermit> {
+    roster::PROBES.clone().try_acquire_owned().ok()
+}
+
 impl Default for State {
     fn default() -> Self {
         Self {

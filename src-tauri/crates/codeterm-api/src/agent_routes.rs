@@ -1047,6 +1047,31 @@ pub async fn prepare_general_agent_first_run(
     Ok(Json(context))
 }
 
+pub async fn general_agent_first_run_auth(
+    AxumState(state): AxumState<AppState>,
+    headers: HeaderMap,
+    Path(provider_id): Path<String>,
+) -> Result<Response, (StatusCode, String)> {
+    require_local_owner_first_run(&state, &headers)?;
+    let svc = state.svc.clone();
+    let config = state.config.clone();
+    let status = tokio::task::spawn_blocking(move || {
+        codeterm_service_core::service::general_agent::first_run_auth::read(
+            &svc,
+            &config,
+            &provider_id,
+        )
+    })
+    .await
+    .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    require_local_owner_first_run(&state, &headers)?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(status),
+    )
+        .into_response())
+}
+
 /// Web-mirror twin of `complete_general_agent_first_run`.
 pub async fn complete_general_agent_first_run(
     AxumState(state): AxumState<AppState>,

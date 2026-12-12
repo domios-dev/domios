@@ -179,3 +179,80 @@ async fn confirm_billing_route_forbids_agent_and_requires_owner_confirmed_flag()
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn first_run_auth_refuses_agents_and_returns_only_uncached_boolean_to_owner() {
+    let mut mux = MultiplexerState::empty();
+    codeterm_service_core::service::general_agent::ensure_first_run_tab(&mut mux);
+    let picker = mux.all_tabs().next().unwrap().id.clone();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let tab = mux.create_tab(&workspace).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    let provider = register_native_provider(&fixture);
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .agent_type = Some(provider.clone());
+    let state = crate::test_support::app_state(&fixture);
+    state.config.lock().api.token = Some("owner-token".into());
+    let agent_token = state
+        .svc
+        .frontend_pty_env(Some(&tab))
+        .unwrap()
+        .remove("CODETERM_API_TOKEN")
+        .unwrap();
+    let before = serde_json::to_value(&*state.config.lock()).unwrap();
+    let app = Router::new()
+        .route(
+            "/api/agents/general/first-run-auth/{provider_id}",
+            get(super::general_agent_first_run_auth),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::auth::auth_middleware,
+        ))
+        .with_state(state.clone());
+    let uri = format!("/api/agents/general/first-run-auth/{provider}");
+    assert_eq!(
+        json_call(&app, "GET", &uri, &agent_token, None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        json_call(&app, "GET", &uri, "invalid", None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .header("authorization", "Bearer owner-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let bytes = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+        serde_json::json!({"signedIn":false})
+    );
+    assert_eq!(serde_json::to_value(&*state.config.lock()).unwrap(), before);
+    assert_eq!(
+        state
+            .svc
+            .mux
+            .read()
+            .get_tab(&picker)
+            .unwrap()
+            .description
+            .as_deref(),
+        Some(codeterm_service_core::service::general_agent::FIRST_RUN_TAB_MARKER)
+    );
+}

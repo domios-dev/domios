@@ -15,6 +15,7 @@ pub mod binding_wait;
 pub mod blocker;
 pub(crate) mod capability_hints;
 mod first_run;
+pub mod first_run_auth;
 pub mod first_run_consent;
 mod fresh_session;
 pub mod identity;

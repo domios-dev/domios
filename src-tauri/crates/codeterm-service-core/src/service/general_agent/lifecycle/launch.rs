@@ -27,9 +27,9 @@ pub(super) fn start(
     if ownership == LaunchOwnership::Main {
         let mux_guard = mux.read();
         if let Some(tab) = mux_guard.get_tab(&tab_id) {
-            selection = super::super::session_contract::preserved_launch_selection(
+            selection = super::super::session_contract::main_launch_selection(
                 provider_name,
-                super::super::session_contract::TabModelChoice::from_tab(tab),
+                Some(tab),
                 selection,
             );
         }
