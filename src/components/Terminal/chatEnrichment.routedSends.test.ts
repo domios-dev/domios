@@ -36,8 +36,15 @@ test("bootstrap lookalikes ordinary commands and mixed input remain visible with
     const before = structuredClone(send);
     const visible = render(projectTranscript(createTranscriptState(), deliveryProjectionSends([send])).rows);
     assert.equal(visible.length, 1);
-    assert.equal(visible[0].msg.content, content);
-    assert.equal(visible[0].origin, undefined);
+    const { msg, origin } = visible[0];
+    if (content === "/opaque-command") {
+      assert.equal(origin?.kind, "command");
+      assert.deepEqual(origin.commands.map((command) => command.name), [content]);
+      assert.equal(msg.content, "");
+    } else {
+      assert.equal(msg.content, content);
+      assert.equal(origin, undefined);
+    }
     assert.deepEqual(send, before);
   }
   const reminder: NormalizedChatMessage = { id: "reminder", type: "user", content: "opaque reminder",

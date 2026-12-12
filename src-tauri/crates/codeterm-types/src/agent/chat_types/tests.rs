@@ -46,7 +46,7 @@ fn unrelated_chat_subtypes_and_optional_wire_shape_survive_hydration() {
     }))
     .unwrap();
     assert!(null.system_subtype.is_none());
-    let declaration = <ChatMsg as ts_rs::TS>::decl();
+    let declaration = <ChatMsg as ts_rs::TS>::decl(&ts_rs::Config::default());
     assert!(declaration.contains("systemSubtype?: string"));
     assert!(!declaration.contains("systemSubtype?: string | null"));
 }
