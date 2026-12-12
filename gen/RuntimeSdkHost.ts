@@ -9,4 +9,8 @@ nativeLocalOwnerSubscription?: boolean,
 /**
  * SDK runtime emits native per-turn prompt suggestions when explicitly opted in.
  */
-nativePromptSuggestions?: boolean, };
+nativePromptSuggestions?: boolean,
+/**
+ * SDK runtime exposes live session-scoped MCP server status, reconnect and toggle controls.
+ */
+liveMcpControls?: boolean, };

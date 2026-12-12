@@ -412,9 +412,7 @@ async fn run_inner(
                         )?;
                         obj.insert(
                             "hostControlOrigin".into(),
-                            Value::String(
-                                super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
-                            ),
+                            Value::String(super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into()),
                         );
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);

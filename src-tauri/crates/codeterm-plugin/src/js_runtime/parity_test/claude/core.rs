@@ -1030,7 +1030,11 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
         .request_methods
         .get("control")
         .expect("control request methods");
-    for method in ["session/mcpStatus", "session/mcpReconnect", "session/mcpToggle"] {
+    for method in [
+        "session/mcpStatus",
+        "session/mcpReconnect",
+        "session/mcpToggle",
+    ] {
         assert!(control_methods.iter().any(|entry| entry == method));
     }
     assert!(native_runtime

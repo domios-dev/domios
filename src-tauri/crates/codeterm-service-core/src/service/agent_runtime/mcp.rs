@@ -141,7 +141,10 @@ fn binding_identity_matches(expected: &McpBinding, current: &McpBinding) -> bool
         && expected.account_id == current.account_id
 }
 
-fn authorize_request(request: &McpRequest, current: &McpBinding) -> Result<Option<u64>, &'static str> {
+fn authorize_request(
+    request: &McpRequest,
+    current: &McpBinding,
+) -> Result<Option<u64>, &'static str> {
     if let Some(binding) = request.binding.as_ref() {
         if !binding_identity_matches(binding, current) {
             return Err("MCP control targets a foreign or stale session binding.");
@@ -230,10 +233,7 @@ fn build_operation(
     }
 }
 
-fn evaluate_target_outcome(
-    request: &McpRequest,
-    target: &RuntimeMcpServer,
-) -> McpMutationOutcome {
+fn evaluate_target_outcome(request: &McpRequest, target: &RuntimeMcpServer) -> McpMutationOutcome {
     let name = target.name.clone();
     let observed = target.status;
     let (status, message) = match request.action {
@@ -294,10 +294,7 @@ fn evaluate_target_outcome(
                 format!("Toggle for {name} was not confirmed."),
             ),
         },
-        McpControlAction::Status => (
-            McpOutcomeStatus::Verified,
-            format!("Refreshed {name}."),
-        ),
+        McpControlAction::Status => (McpOutcomeStatus::Verified, format!("Refreshed {name}.")),
     };
     McpMutationOutcome {
         action: request.action,
@@ -423,7 +420,8 @@ pub async fn operate(
         };
     };
 
-    engine::validate_binding(svc, &session).map_err(|error| safe_runtime_error(&error).to_owned())?;
+    engine::validate_binding(svc, &session)
+        .map_err(|error| safe_runtime_error(&error).to_owned())?;
     let session_supports_mcp = session
         .adapter
         .lock()
@@ -442,13 +440,9 @@ pub async fn operate(
         };
     }
 
-    let process = session
-        .process
-        .lock()
-        .clone()
-        .filter(|proc_handle| {
-            proc_handle.ended.borrow().is_none() && proc_handle.client.ended().borrow().is_none()
-        });
+    let process = session.process.lock().clone().filter(|proc_handle| {
+        proc_handle.ended.borrow().is_none() && proc_handle.client.ended().borrow().is_none()
+    });
     let Some(process) = process else {
         return if request.action == McpControlAction::Status {
             Ok(McpServersSnapshot::unavailable(
@@ -480,20 +474,23 @@ pub async fn operate(
     let expected_generation = authorize_request(&request, &binding).map_err(str::to_owned)?;
     let operation = build_operation(&binding, &request, expected_generation);
 
-    let (result, _) = engine::run_submit_with_origin(svc, &session, &process, operation, true).await;
+    let (result, _) =
+        engine::run_submit_with_origin(svc, &session, &process, operation, true).await;
     let result = result.map_err(|error| safe_runtime_error(&error).to_owned())?;
 
     if !engine::for_tab(tab).is_some_and(|current| Arc::ptr_eq(&current, &session)) {
         return Err("Session changed while MCP control was in flight.".into());
     }
-    engine::validate_binding(svc, &session).map_err(|error| safe_runtime_error(&error).to_owned())?;
+    engine::validate_binding(svc, &session)
+        .map_err(|error| safe_runtime_error(&error).to_owned())?;
     let current_process = session.process.lock().clone();
     if !current_process.is_some_and(|current| Arc::ptr_eq(&current, &process)) {
         return Err("Session process restarted while MCP control was in flight.".into());
     }
     let after_context = session.context.lock().clone();
     let after_account = session.account.lock().clone();
-    let after_binding = capture_binding(tab, &after_context, &after_account, 0).map_err(str::to_owned)?;
+    let after_binding =
+        capture_binding(tab, &after_context, &after_account, 0).map_err(str::to_owned)?;
     if !binding_identity_matches(&binding, &after_binding) {
         return Err("Session binding or account changed while MCP control was in flight.".into());
     }

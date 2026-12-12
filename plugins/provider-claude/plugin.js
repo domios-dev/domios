@@ -2609,6 +2609,184 @@ function normalizeCommands2(raw) {
   }
   return out;
 }
+var MCP_FORBIDDEN_KEYS = /* @__PURE__ */ new Set([
+  "mcpServers",
+  "servers",
+  "config",
+  "command",
+  "args",
+  "env",
+  "url",
+  "headers",
+  "executable",
+  "executablePath",
+  "pathToClaudeCodeExecutable",
+  "transport",
+  "type"
+]);
+var MCP_KNOWN_STATUSES = /* @__PURE__ */ new Set([
+  "connected",
+  "failed",
+  "needs-auth",
+  "pending",
+  "disabled"
+]);
+var MCP_ACTIONABLE_TRANSPORTS = /* @__PURE__ */ new Set([
+  "stdio",
+  "sse",
+  "http",
+  "claudeai-proxy"
+]);
+var MCP_DISPLAY_TRANSPORTS = /* @__PURE__ */ new Set([
+  ...MCP_ACTIONABLE_TRANSPORTS,
+  "sdk"
+]);
+var MCP_RECONNECTABLE_SCOPES = /* @__PURE__ */ new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic",
+  "plugin",
+  "claudeai"
+]);
+var MCP_TOGGLEABLE_SCOPES = /* @__PURE__ */ new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic"
+]);
+var MCP_DISPLAY_SCOPES = /* @__PURE__ */ new Set([
+  ...MCP_RECONNECTABLE_SCOPES,
+  "managed"
+]);
+var MCP_STATIC_ERRORS = /* @__PURE__ */ new Set([
+  "Authentication required",
+  "Connection failed",
+  "Ambiguous server entry"
+]);
+var MCP_STATIC_REASONS = /* @__PURE__ */ new Set([
+  "Live session handle is not active.",
+  "MCP server inspection is unavailable on this runtime."
+]);
+var MCP_INFO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
+var MCP_INFO_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/;
+var MCP_CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+function sanitizeMcpServerList(raw) {
+  if (!Array.isArray(raw) || raw.length > 64) return null;
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const obj = entry;
+    if (typeof obj.name !== "string") return null;
+    const name = obj.name;
+    if (!name || name.trim() !== name || name.length > 128 || MCP_CONTROL_CHARS_RE.test(name) || seen.has(name)) {
+      return null;
+    }
+    seen.add(name);
+    const rawStatus = typeof obj.status === "string" ? obj.status : "";
+    const hasKnownStatus = MCP_KNOWN_STATUSES.has(rawStatus);
+    const status = hasKnownStatus ? rawStatus : rawStatus === "unknown" ? "unknown" : null;
+    if (!status) return null;
+    const rawTransport = typeof obj.transport === "string" ? obj.transport : void 0;
+    if (rawTransport !== void 0 && !MCP_DISPLAY_TRANSPORTS.has(rawTransport)) return null;
+    const rawScope = typeof obj.scope === "string" ? obj.scope : void 0;
+    if (rawScope !== void 0 && !MCP_DISPLAY_SCOPES.has(rawScope)) return null;
+    let serverInfo;
+    if (obj.serverInfo !== void 0) {
+      if (!obj.serverInfo || typeof obj.serverInfo !== "object" || Array.isArray(obj.serverInfo)) return null;
+      const infoObj = obj.serverInfo;
+      if (typeof infoObj.name !== "string" || !MCP_INFO_NAME_RE.test(infoObj.name)) return null;
+      let version;
+      if (infoObj.version !== void 0) {
+        if (typeof infoObj.version !== "string" || !MCP_INFO_VERSION_RE.test(infoObj.version)) return null;
+        version = infoObj.version;
+      }
+      serverInfo = { name: infoObj.name, ...version ? { version } : {} };
+    }
+    const toolCount = typeof obj.toolCount === "number" && Number.isSafeInteger(obj.toolCount) && obj.toolCount >= 0 ? Math.min(1024, obj.toolCount) : void 0;
+    const rawError = typeof obj.error === "string" && MCP_STATIC_ERRORS.has(obj.error) ? obj.error : void 0;
+    const actionableTransport = rawTransport !== void 0 && MCP_ACTIONABLE_TRANSPORTS.has(rawTransport);
+    const canReconnect = obj.canReconnect === true && hasKnownStatus && status !== "disabled" && actionableTransport && rawScope !== void 0 && MCP_RECONNECTABLE_SCOPES.has(rawScope);
+    const canToggle = obj.canToggle === true && hasKnownStatus && actionableTransport && rawScope !== void 0 && MCP_TOGGLEABLE_SCOPES.has(rawScope);
+    out.push({
+      name,
+      status,
+      ...rawTransport ? { transport: rawTransport } : {},
+      ...rawScope ? { scope: rawScope } : {},
+      ...serverInfo ? { serverInfo } : {},
+      ...toolCount !== void 0 ? { toolCount } : {},
+      ...rawError ? { error: rawError } : {},
+      canReconnect,
+      canToggle
+    });
+  }
+  return out;
+}
+function planMcpControl(ctx, op) {
+  const threadId = op.threadId ?? ctx.threadId;
+  if (!threadId) {
+    fail2("binding_mismatch", "MCP control requires a bound Claude SDK session");
+  }
+  if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
+    fail2("invalid_schema", "MCP control requires an object payload");
+  }
+  const next = asObject5(op.value);
+  for (const key of Object.keys(next)) {
+    if (MCP_FORBIDDEN_KEYS.has(key)) {
+      fail2("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+    }
+    if (!["action", "serverName", "enabled", "expectedGeneration"].includes(key)) {
+      fail2("invalid_schema", "Unexpected MCP control field");
+    }
+  }
+  const action = asText5(next.action);
+  const expectedGeneration = next.expectedGeneration;
+  if (expectedGeneration !== void 0 && expectedGeneration !== null) {
+    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+      fail2("invalid_schema", "MCP expectedGeneration must be a non-negative integer");
+    }
+  }
+  const genParam = typeof expectedGeneration === "number" ? { expectedGeneration } : {};
+  if (action === "status") {
+    if (next.serverName !== void 0 || next.enabled !== void 0) {
+      fail2("invalid_schema", "MCP status does not accept mutation fields");
+    }
+    return rpcRequest("session/mcpStatus", { threadId, ...genParam }, { stage: "session/mcp", action, threadId });
+  }
+  if (action === "reconnect" || action === "toggle") {
+    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+      fail2("invalid_schema", "MCP mutation requires a positive expectedGeneration");
+    }
+    const rawName = next.serverName;
+    if (typeof rawName !== "string") {
+      fail2("invalid_schema", "MCP control requires a serverName string");
+    }
+    const serverName = rawName.trim();
+    if (!serverName || serverName !== rawName || serverName.length > 128 || MCP_CONTROL_CHARS_RE.test(serverName)) {
+      fail2("invalid_schema", "MCP serverName is malformed");
+    }
+    if (action === "reconnect") {
+      if (next.enabled !== void 0) {
+        fail2("invalid_schema", "MCP reconnect does not accept enabled");
+      }
+      return rpcRequest(
+        "session/mcpReconnect",
+        { threadId, serverName, expectedGeneration },
+        { stage: "session/mcp", action, threadId, serverName }
+      );
+    }
+    if (typeof next.enabled !== "boolean") {
+      fail2("invalid_schema", "MCP toggle requires a boolean enabled flag");
+    }
+    return rpcRequest(
+      "session/mcpToggle",
+      { threadId, serverName, enabled: next.enabled, expectedGeneration },
+      { stage: "session/mcp", action, threadId, serverName, enabled: next.enabled }
+    );
+  }
+  fail2("invalid_schema", "Unsupported MCP control action");
+}
 function ownsOrDescends(ctx, threadId) {
   if (ctx.threadId === threadId) return true;
   return ctx.threadParents.some((parent) => parent.threadId === threadId);
@@ -2751,8 +2929,16 @@ function runtimePlan(ctx, op) {
           { stage: "session/setModel", model: op.value.trim() }
         );
       }
+      if (op.action === "mcp") {
+        return planMcpControl(ctx, op);
+      }
       if (op.action === "settings") {
         const next = asObject5(op.value);
+        for (const key of Object.keys(next)) {
+          if (MCP_FORBIDDEN_KEYS.has(key)) {
+            fail2("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+          }
+        }
         const payload = { threadId: op.threadId ?? ctx.threadId };
         if (next.model !== void 0) {
           if (typeof next.model !== "string" || !next.model.trim()) {
@@ -2787,6 +2973,24 @@ function runtimeResponse(ctx, op, rawState, reply) {
   validateBinding(ctx, op);
   const state = asObject5(rawState);
   if (reply.kind === "error") {
+    if (op.kind === "control" && op.action === "mcp") {
+      if (reply.error.code === -32012) {
+        return refused("Live session handle changed or mismatched", "binding_mismatch", false);
+      }
+      if (reply.error.code === -32011) {
+        return refused("Account access is blocked pending verified authority", "authentication_required", false);
+      }
+      if (reply.error.code === -32010) {
+        return refused("Live session handle is unavailable", "provider_refused", false);
+      }
+      if (reply.error.code === -32601) {
+        return refused("MCP server action is unsupported by this runtime", "provider_refused", false);
+      }
+      if (reply.error.code === -32602) {
+        return refused("MCP control request was refused by session policy", "provider_refused", false);
+      }
+      return refused("MCP control failed", "provider_refused", false);
+    }
     const errorData = asObject5(reply.error.data);
     const isEntitlementBlocked = reply.error.code === -32011;
     const code = reply.error.code === -32012 ? "binding_mismatch" : isEntitlementBlocked && (op.kind === "submitTurn" || errorData.cliAuth === "signed_out") ? "authentication_required" : "provider_refused";
@@ -2919,6 +3123,41 @@ function runtimeResponse(ctx, op, rawState, reply) {
           kind: "complete",
           result: { kind: "done" },
           ...threadId && Object.keys(confirmed).length > 0 ? { events: [{ kind: "controlsConfirmed", threadId, settings: confirmed }] } : {}
+        };
+      }
+      if (state.stage === "session/mcp") {
+        const expectedThreadId = asText5(state.threadId) ?? op.threadId ?? ctx.threadId;
+        const responseThreadId = asText5(value.threadId);
+        if (!expectedThreadId || responseThreadId !== expectedThreadId) {
+          return refused("Claude SDK MCP status thread mismatch", "binding_mismatch");
+        }
+        if (typeof value.available !== "boolean") {
+          return refused("Claude SDK MCP status availability unverified", "invalid_schema");
+        }
+        if (typeof value.generation !== "number" || !Number.isSafeInteger(value.generation) || value.generation < 0) {
+          return refused("Claude SDK MCP status generation unverified", "invalid_schema");
+        }
+        if (value.available && value.generation <= 0) {
+          return refused("Claude SDK MCP available status requires positive generation", "invalid_schema");
+        }
+        if (!value.available && value.generation !== 0) {
+          return refused("Claude SDK MCP unavailable status requires zero generation", "invalid_schema");
+        }
+        const servers = sanitizeMcpServerList(value.servers);
+        if (!servers || !value.available && servers.length > 0) {
+          return refused("Claude SDK MCP server inventory payload unverified", "invalid_schema");
+        }
+        const reason = typeof value.reason === "string" && MCP_STATIC_REASONS.has(value.reason) ? value.reason : !value.available ? "Live session handle is not active." : void 0;
+        return {
+          kind: "complete",
+          result: {
+            kind: "mcpServers",
+            threadId: expectedThreadId,
+            available: value.available,
+            ...reason ? { reason } : {},
+            servers,
+            generation: value.generation
+          }
         };
       }
       if (state.stage === "commands") {
