@@ -20,7 +20,7 @@ function renderNotice(boot_failure_reason: string, boot_stage = tab.boot_stage) 
     tab: { ...tab, boot_failure_reason, boot_stage },
     workspaceId: null,
     remote: {
-      peerId: null,
+      peerId: undefined,
       blocked: false,
       state: null,
       connectionState: null,
@@ -37,7 +37,7 @@ function renderNotice(boot_failure_reason: string, boot_stage = tab.boot_stage) 
     retrySend: async () => {},
     retryAttachment: () => {},
     attaching: false,
-    runtime: { state: null, retry: () => {} },
+    runtime: { state: null, retry: async () => {} },
     launchedFailure: null,
     starting: false,
     showRuntime: false,
