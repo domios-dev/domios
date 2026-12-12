@@ -3,7 +3,7 @@ use codeterm_plugin::agent_runtime::RuntimeLoginMethod;
 use crate::service::agent_runtime::login::{self, LoginBinding, LoginRequest, SecretString};
 use crate::service::ServiceContext;
 
-use super::{deliver_vault_slot, scrub_secret, SecureInputDeliveryResult};
+use super::{scrub_secret, vault_delivery::deliver_vault_slot, SecureInputDeliveryResult};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn deliver_provider_login(

@@ -315,7 +315,7 @@ pub(super) fn resolve_sdk_rerank(
         node_binary,
         rerank_script,
         claude_executable,
-        executable_env: sdk.executable_env,
+        executable_env: Some(sdk.executable_env),
         sdk_package: sdk.sdk_package,
         sdk_version: sdk.sdk_version,
         scoped_env,

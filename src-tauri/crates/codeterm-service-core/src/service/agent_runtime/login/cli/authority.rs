@@ -96,7 +96,7 @@ pub(super) fn extract_browser_action(
 pub(super) fn validate_confirm_billing_choice<'a>(
     request: &'a super::LoginRequest,
 ) -> Result<&'a str, String> {
-    if request.owner_confirmed != Some(true) {
+    if !request.owner_confirmed {
         return Err("Explicit owner confirmation is required for billing selection".into());
     }
     if request.api_key.is_some() || request.code.is_some() {
@@ -340,7 +340,7 @@ pub(super) fn base_cli_login_state(
     })
 }
 
-pub(super) async fn probe_authenticated(
+pub(in super::super) async fn probe_authenticated(
     svc: &crate::service::ServiceContext,
     tab: &str,
     provider: Option<&str>,

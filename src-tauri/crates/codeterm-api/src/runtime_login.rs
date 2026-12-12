@@ -170,7 +170,7 @@ pub(super) async fn login(
         )?;
     } else if is_confirm_billing {
         let is_remote = require_code_submission_authority(&state, &headers)?;
-        if request.owner_confirmed != Some(true) {
+        if !request.owner_confirmed {
             return Err((
                 StatusCode::BAD_REQUEST,
                 "Explicit owner confirmation is required for billing selection".into(),
