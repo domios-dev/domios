@@ -45,6 +45,13 @@ import {
   validateRequestedModel,
 } from "./controls.mjs";
 import {
+  executeLiveStopTask,
+  executeLiveTaskOutput,
+  invalidateSessionBackgroundTasks,
+  routeIdleSdkTaskMessage,
+  syncBackgroundHandleGeneration,
+} from "./backgroundTasks.mjs";
+import {
   DEFAULT_IDLE_QUERY_TTL_MS,
   DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   createReusableQuerySession,
@@ -133,20 +140,15 @@ export class ClaudeSdkSessionManager {
     if (this.closed) {
       this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude SDK runtime has closed");
     }
-    if (!this.initialized) {
-      this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude SDK runtime is not initialized");
-    }
+    if (!this.initialized) this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "Claude SDK runtime is not initialized");
   }
 
   #emitSessionUpdated() {
     if (!this.session || this.closed) return;
     const mappedMode = normalizeSdkModeToRuntime(this.session.permissionMode);
     this.emit(makeRpcNotification("session/updated", {
-      sessionId: this.session.sessionId,
-      model: this.session.model,
-      effort: this.session.effort,
-      ...(mappedMode ? { mode: mappedMode } : {}),
-      permissionMode: this.session.permissionMode,
+      sessionId: this.session.sessionId, model: this.session.model, effort: this.session.effort,
+      ...(mappedMode ? { mode: mappedMode } : {}), permissionMode: this.session.permissionMode,
       ...(this.cachedCommands.length > 0 ? { commands: this.cachedCommands } : {}),
     }));
   }
@@ -200,6 +202,8 @@ export class ClaudeSdkSessionManager {
       case "session/mcpStatus": return this.#handleMcpControl("status", params);
       case "session/mcpReconnect": return this.#handleMcpControl("reconnect", params);
       case "session/mcpToggle": return this.#handleMcpControl("toggle", params);
+      case "session/stopTask": return this.#handleBackgroundControl("stop", params);
+      case "session/taskOutput": return this.#handleBackgroundControl("output", params);
       case "session/compact": return this.compactSession(params);
       case "session/close": return this.close();
       default:
@@ -725,22 +729,20 @@ export class ClaudeSdkSessionManager {
         this.#fail(RPC_ERROR.INTERNAL_ERROR, message || "Claude SDK query failed to start");
       }
       const handleGeneration = ++this.sessionGeneration;
-      this.liveHandleMeta.set(queryHandle, {
-        generation: handleGeneration,
-        directLocalOwner: isDirectLocalOwner,
-        sessionRef: this.session,
-      });
+      this.liveHandleMeta.set(queryHandle, { generation: handleGeneration, directLocalOwner: isDirectLocalOwner, sessionRef: this.session });
+      syncBackgroundHandleGeneration(this.session, handleGeneration, this.emit, this.session.sessionId);
+      const ownerSession = this.session;
       reusable = createReusableQuerySession({
         queryHandle, channel, queryController, fingerprint,
         optionPassed: queryOptions.promptSuggestions === true,
         emit: this.emit, getSecrets: () => this.secrets,
         isCurrentSession: (ref) => this.session === ref, isClosed: () => this.closed,
+        handleGeneration,
+        onIdleTaskMessage: (msg, idleThreadId, idleGen) => routeIdleSdkTaskMessage(this.#streamContext(null, idleGen), ownerSession, idleThreadId, msg, idleGen),
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
         onDead: () => {
-          if (this.reusableQuery === reusable) {
-            this.reusableQuery = null;
-            this.sessionGeneration += 1;
-          }
+          invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");
+          if (this.reusableQuery === reusable) { this.reusableQuery = null; this.sessionGeneration += 1; }
         },
       });
       if (retainLiveQuery) this.reusableQuery = reusable;
@@ -776,9 +778,10 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  #streamContext(onObservedRuntimeState = null) {
+  #streamContext(onObservedRuntimeState = null, handleGeneration = 0) {
     return {
       emit: this.emit, session: this.session, secrets: this.secrets,
+      handleGeneration,
       setCommands: (cmds) => { this.cachedCommands = cmds; },
       onSessionUpdated: () => this.#emitSessionUpdated(),
       ...(onObservedRuntimeState ? { onObservedRuntimeState } : {}),
@@ -818,7 +821,8 @@ export class ClaudeSdkSessionManager {
     let keepAlive = false;
     let armSuggestion = null;
     const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments });
-    const ctx = this.#streamContext((obs) => reusable.noteObservedState(obs));
+    const handleGeneration = this.liveHandleMeta.get(reusable.queryHandle)?.generation || 0;
+    const ctx = this.#streamContext((obs) => reusable.noteObservedState(obs), handleGeneration);
 
     try {
       await new Promise((resolve, reject) => {
@@ -1109,57 +1113,65 @@ export class ClaudeSdkSessionManager {
     }
   }
 
-  #getDirectOwnedLiveHandle() {
+  #getOwnedLiveHandle(requireDirectOwner = false) {
     if (this.closed || !this.session) return null;
-    const queryHandle = this.activeTurn?.query
-      || (this.reusableQuery && !this.reusableQuery.isDead() ? this.reusableQuery.queryHandle : null);
+    const queryHandle = this.activeTurn?.query || (this.reusableQuery && !this.reusableQuery.isDead() ? this.reusableQuery.queryHandle : null);
     if (!queryHandle) return null;
     const meta = this.liveHandleMeta.get(queryHandle);
-    if (!meta || meta.directLocalOwner !== true || meta.sessionRef !== this.session) return null;
-    return {
-      queryHandle,
-      generation: meta.generation,
-      directLocalOwner: true,
-      sessionRef: meta.sessionRef,
-    };
+    if (!meta || meta.sessionRef !== this.session || (requireDirectOwner && meta.directLocalOwner !== true)) return null;
+    return { queryHandle, generation: meta.generation, directLocalOwner: meta.directLocalOwner === true, sessionRef: meta.sessionRef };
+  }
+
+  #onControlAuthorityLoss(anchor) {
+    if (this.closed || this.session !== anchor?.sessionRef) return;
+    const cur = this.reusableQuery;
+    if (cur && (!anchor.queryHandle || cur.queryHandle === anchor.queryHandle)) {
+      return this.#cancelSuggestionTail("authority_lost");
+    }
+  }
+
+  #onControlDeadReusable(deadHandle) {
+    if (this.reusableQuery?.queryHandle === deadHandle) {
+      this.reusableQuery = null;
+      this.sessionGeneration += 1;
+    }
+  }
+
+  #handleBackgroundControl(kind, params = {}) {
+    const fn = kind === "stop" ? executeLiveStopTask : executeLiveTaskOutput;
+    return fn({
+      params,
+      getState: () => ({
+        closed: this.closed, initialized: this.initialized, session: this.session,
+        liveHandle: this.#getOwnedLiveHandle(false), reusableQuery: this.reusableQuery,
+        generation: this.sessionGeneration, secrets: this.secrets,
+      }),
+      assertAuthority: async (authParams) => {
+        const auth = this.authState || (await this.readAccount());
+        this.#assertTurnScopeAndAuthority(authParams, auth, "Background task controls require verified session authority");
+      },
+      onAuthorityLoss: (anchor) => this.#onControlAuthorityLoss(anchor),
+      onDeadReusable: (deadHandle) => this.#onControlDeadReusable(deadHandle),
+      emit: this.emit, withTimeout, timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
+      fail: (code, message, data) => this.#fail(code, message, data),
+    });
   }
 
   #handleMcpControl(action, params = {}) {
     return executeLiveMcpControl({
-      action,
-      params,
+      action, params,
       getState: () => ({
-        closed: this.closed,
-        initialized: this.initialized,
-        session: this.session,
-        liveHandle: this.#getDirectOwnedLiveHandle(),
-        reusableQuery: this.reusableQuery,
-        generation: this.sessionGeneration,
-        secrets: this.secrets,
+        closed: this.closed, initialized: this.initialized, session: this.session,
+        liveHandle: this.#getOwnedLiveHandle(true), reusableQuery: this.reusableQuery,
+        generation: this.sessionGeneration, secrets: this.secrets,
       }),
       assertAuthority: async (authParams) => {
         const auth = this.authState || (await this.readAccount());
         this.#assertTurnScopeAndAuthority(authParams, auth, "MCP controls require verified session authority");
       },
-      onAuthorityLoss: async (anchor) => {
-        if (this.closed || this.session !== anchor?.sessionRef) return;
-        const currentReusable = this.reusableQuery;
-        if (!currentReusable) return;
-        const sameHandle = anchor.queryHandle
-          ? currentReusable.queryHandle === anchor.queryHandle
-          : this.liveHandleMeta.get(currentReusable.queryHandle)?.sessionRef === anchor.sessionRef;
-        if (sameHandle) {
-          await this.#cancelSuggestionTail("authority_lost");
-        }
-      },
-      onDeadReusable: (deadHandle) => {
-        if (this.reusableQuery?.queryHandle === deadHandle) {
-          this.reusableQuery = null;
-          this.sessionGeneration += 1;
-        }
-      },
-      withTimeout,
-      timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
+      onAuthorityLoss: (anchor) => this.#onControlAuthorityLoss(anchor),
+      onDeadReusable: (deadHandle) => this.#onControlDeadReusable(deadHandle),
+      withTimeout, timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       fail: (code, message, data) => this.#fail(code, message, data),
     });
   }

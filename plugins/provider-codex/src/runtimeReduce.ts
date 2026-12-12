@@ -110,6 +110,22 @@ function stamp(state: ReduceState, row: RuntimeItem, params: Record<string,unkno
   state.items[row.id] = row;
   return row;
 }
+const MAX_STREAMED_TOOL_OUTPUT = 64 * 1024;
+const TERMINAL_ITEM_STATUSES = new Set(["completed", "failed", "interrupted", "abandoned"]);
+
+function isClosedToolItem(previous: RuntimeItem | undefined): boolean {
+  if (!previous || previous.type !== "tool_call") return false;
+  return previous.toolCompletedAtMs !== undefined
+    || previous.toolStatus === "completed"
+    || previous.toolStatus === "failed"
+    || previous.toolStatus === "abandoned";
+}
+
+function appendBoundedOutput(previous: string | undefined, delta: string): string {
+  const combined = (previous ?? "") + delta;
+  return combined.length > MAX_STREAMED_TOOL_OUTPUT ? combined.slice(-MAX_STREAMED_TOOL_OUTPUT) : combined;
+}
+
 function mapItem(state: ReduceState, method: string, params: Record<string,unknown>): ChatMsg | undefined {
   const raw = object(params.item);
   const id = text(raw.id) ?? text(params.itemId);
@@ -117,12 +133,15 @@ function mapItem(state: ReduceState, method: string, params: Record<string,unkno
   const retired = isRetired(state,id);
   const previous = retired ? undefined : state.items[id];
   if (method === "item/started" || method === "item/completed") {
+    if (method === "item/started" && previous?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(previous.toolStatus))) {
+      return undefined;
+    }
     if (method === "item/started") markOpen(state,id); else markClosed(state,id);
     const row = runtimeItem(raw,state.seq + 1,previous);
     return row ? stamp(state,stampToolLifecycle(row,previous,method,params),params) : undefined;
   }
   const delta = text(params.delta) ?? text(params.message);
-  if (!delta || retired) return undefined;
+  if (!delta || retired || isClosedToolItem(previous)) return undefined;
   markOpen(state,id);
   const row: ChatMsg = previous ? {...previous} : {id,seq:state.seq + 1,type:"assistant",content:""};
   switch (method) {
@@ -130,7 +149,7 @@ function mapItem(state: ReduceState, method: string, params: Record<string,unkno
     case "item/reasoning/textDelta": case "item/reasoning/summaryTextDelta": row.type = "thinking"; row.collapsed = true; row.content += delta; break;
     case "item/commandExecution/outputDelta": case "item/fileChange/outputDelta":
       row.type = "tool_call"; row.toolKind = previous?.toolKind ?? (method === "item/commandExecution/outputDelta" ? "command" : "edit");
-      row.toolId = id; row.toolResult = (row.toolResult ?? "") + delta; break;
+      row.toolId = id; row.toolResult = appendBoundedOutput(row.toolResult, delta); break;
     case "item/mcpToolCall/progress": row.type = "tool_call"; row.toolKind = "generic"; row.toolId = id; row.toolDetail = delta; break;
     default: return undefined;
   }
@@ -190,7 +209,8 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         state.childCompleted.push(`${threadId}:${turnId}`);
         if (state.childActive[threadId] && state.childActive[threadId] !== turnId) continue;
         delete state.childActive[threadId];
-        events.push({kind:"turnState",threadId,turnId,parentThreadId:state.parents[threadId],state:"idle",...timing(params)});
+        const outcome = turnOutcome(params.turn);
+        events.push({kind:"turnState",threadId,turnId,parentThreadId:state.parents[threadId],state:"idle",...(outcome ? {detail:outcome} : {}),...timing(params)});
       }
       continue;
     }
@@ -300,6 +320,14 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       case "turn/plan/updated": {
         const row = runtimeItem({id:`${turnId}:plan`,type:"planUpdate",plan:params.plan,explanation:params.explanation},state.seq+1);
         if (row) events.push({kind:"chatItem",threadId,item:stamp(state,row,params)}); break;
+      }
+      case "thread/compacted": {
+        const itemId = text(params.itemId) ?? `${turnId ?? "thread"}:compacted`;
+        if (!state.compacted.includes(itemId)) {
+          state.compacted.push(itemId);
+          events.push({kind:"contextCompacted",threadId,itemId});
+        }
+        break;
       }
       case "error": {
         if (turnId) events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,turnId,params.error,params.willRetry === true,ctx.settings.model),params)});

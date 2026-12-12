@@ -43,6 +43,7 @@ function SessionMcpDialogBody({
       titleId={titleId}
       onCancel={dismiss}
       onSubmit={(event) => event.preventDefault()}
+      keepCentered
       className="max-w-md"
       initialFocusRef={closeButtonRef}
       data-testid="session-mcp-dialog"

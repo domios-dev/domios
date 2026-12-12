@@ -153,3 +153,63 @@ fn daemon_postwrite_uncertainty_preserves_its_evidence() {
     .unwrap();
     assert_eq!(result, receipt);
 }
+
+#[test]
+fn restart_unconfirmed_status_and_state_variants_emit_hint_without_altering_receipt() {
+    let state_variant = json!({
+        "tab_id": "tab", "command_delivered": false,
+        "command_submission": {
+            "state": "submit_unconfirmed", "pty_id": "exact-new-pty", "bytes_written": true
+        }
+    });
+    let preserved =
+        restart_with_command("http://local", "tab", &json!({}), Some("opaque"), |_, _| {
+            Ok(state_variant.clone())
+        })
+        .unwrap();
+    assert_eq!(preserved, state_variant);
+
+    let lost_receipt =
+        restart_with_command("http://local", "tab", &json!({}), Some("opaque"), |_, _| {
+            Err(RestartRequestError::Unconfirmed(
+                "connection dropped".into(),
+            ))
+        })
+        .unwrap();
+
+    for receipt in [&preserved, &lost_receipt] {
+        let mut err = Vec::new();
+        assert!(crate::cmd::hints::write_command_submission_unconfirmed_hints(receipt, &mut err));
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.contains("indeterminate delivery"), "{err}");
+        assert!(err.contains("command may already have run"), "{err}");
+        assert!(err.contains("receipt/job logs"), "{err}");
+        assert!(err.contains("before retry"), "{err}");
+        assert!(err.contains("never auto-resend"), "{err}");
+        assert!(!err.contains("send-status"), "{err}");
+        let encoded: serde_json::Value =
+            serde_json::from_str(&crate::cmd::output::encode(receipt).unwrap()).unwrap();
+        assert_eq!(
+            encoded["result"],
+            crate::cmd::print::uniform_id_value(receipt)
+        );
+        assert_eq!(
+            encoded["result"]["command_submission"],
+            receipt["command_submission"]
+        );
+        assert!(encoded["result"].get("hint").is_none());
+        assert!(encoded.get("hint").is_none());
+    }
+
+    let submitted =
+        restart_with_command("http://local", "tab", &json!({}), Some("opaque"), |_, _| {
+            Ok(json!({
+                "command_delivered": true,
+                "command_submission": { "status": "submitted", "bytes_written": true }
+            }))
+        })
+        .unwrap();
+    let mut err = Vec::new();
+    assert!(!crate::cmd::hints::write_command_submission_unconfirmed_hints(&submitted, &mut err));
+    assert!(err.is_empty());
+}

@@ -57,9 +57,53 @@ pub(super) async fn stop_background_process(
     .map_err(|reason| (StatusCode::CONFLICT, reason))
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DirectLocalOwner(bool);
+
+impl axum::extract::FromRequestParts<AppState> for DirectLocalOwner {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let local_identity = matches!(
+            parts.extensions.get::<crate::auth::CallerIdentity>(),
+            Some(crate::auth::CallerIdentity::Local)
+        );
+        let owner_origin = matches!(
+            parts.extensions.get::<crate::auth::AuthenticatedOrigin>(),
+            Some(crate::auth::AuthenticatedOrigin::Owner)
+        );
+        let remote_fenced = parts
+            .extensions
+            .get::<crate::auth::remote::RemoteFence>()
+            .is_some();
+        let tailnet = parts
+            .extensions
+            .get::<codeterm_neighbors_service::service::account_mesh::tailnet::TailnetListener>()
+            .is_some();
+        let loopback = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|peer| peer.0.ip().is_loopback());
+        let remote_peer_header = parts.headers.contains_key("x-codeterm-peer-id")
+            || parts.headers.contains_key("x-codeterm-relayed-by");
+        Ok(Self(
+            local_identity
+                && owner_origin
+                && !remote_fenced
+                && !tailnet
+                && loopback
+                && !remote_peer_header,
+        ))
+    }
+}
+
 async fn provider_background_output(
     State(state): State<AppState>,
     headers: HeaderMap,
+    origin: DirectLocalOwner,
     Path(tab): Path<String>,
     axum::extract::Query(target): axum::extract::Query<BackgroundWorkTarget>,
 ) -> Result<
@@ -69,7 +113,7 @@ async fn provider_background_output(
     require_background_work_authority(&state, &headers)?;
     background_work_action(move || {
         let configured = state.config.lock().api.preview_secret_paths.clone();
-        background_work::read_output(&state.svc, &tab, &configured, &target)
+        background_work::read_output_with_origin(&state.svc, &tab, &configured, &target, origin.0)
     })
     .await
 }
@@ -77,11 +121,15 @@ async fn provider_background_output(
 async fn ask_provider_to_stop_background_work(
     State(state): State<AppState>,
     headers: HeaderMap,
+    origin: DirectLocalOwner,
     Path(tab): Path<String>,
     Json(target): Json<BackgroundWorkTarget>,
 ) -> Result<Json<&'static str>, (StatusCode, String)> {
     require_background_work_authority(&state, &headers)?;
-    background_work_action(move || background_work::ask_stop(&state.svc, &tab, target)).await
+    background_work_action(move || {
+        background_work::ask_stop_with_origin(&state.svc, &tab, target, origin.0)
+    })
+    .await
 }
 
 fn require_background_work_authority(
