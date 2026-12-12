@@ -224,8 +224,8 @@ fn preflight_allows_direct_local_owner_general_and_blocks_non_owner_stale_and_re
 }
 
 #[test]
-fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_config_and_rejects_conflicts()
-{
+fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_config_and_rejects_conflicts(
+) {
     let (fixture, tab, provider_id) = setup_local_general_fixture();
     let svc = &fixture.service;
     let inst = local_installation_id(svc);
@@ -263,7 +263,10 @@ fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_confi
 
     // Non-owner / remote / automated caller reusing the seamless General tab is still refused.
     let non_owner = preflight_chat_send_auth_authority(svc, &tab, false).unwrap_err();
-    assert!(non_owner.starts_with(AUTH_REFUSED_BEFORE_WRITE), "{non_owner}");
+    assert!(
+        non_owner.starts_with(AUTH_REFUSED_BEFORE_WRITE),
+        "{non_owner}"
+    );
 
     // Persisting a conflicting billing mode ("api") immediately blocks subscription preflight.
     confirm_billing_selection(
