@@ -36,10 +36,11 @@ fresh visible dev instance with `.\build.ps1 dev`. Never remove
 ## First-run wording and Guide navigation
 
 `evals.json` includes first-run ids 14–16. They replace user-facing output with
-opaque fragment tokens and judge ordering: deleting `bootstrap.md`, then
+opaque fragment tokens and judge the localized native choice, direct task
+handling and ordering: useful help, deleting `bootstrap.md`, then
 `bootstrap:setup-complete`, then a single `bootstrap:post-setup-supporter`.
-Missing identity must not reach the optional fragment, and a finished flow must
-not repeat it. No expectation asserts the announcement's prose.
+Identity files are unnecessary. A finished flow must not repeat onboarding after
+reload or a provider switch. No expectation asserts the announcement's prose.
 
 The bootstrap is delivered alongside the General Agent instructions. Evaluating
 only `bootstrap_instructions.md` against the existing machine-control cases
@@ -90,6 +91,24 @@ scripts/test-capped.sh --exec npm run test:unit -- src/help
 scripts/test-capped.sh --exec npm run test:unit -- packages/chat-ui/src/MarkdownBody
 ```
 
+After canonical DEV succeeds and Iris reviews that exact build, run the affected
+Welcome and choice selectors once:
+
+```bash
+scripts/test-capped.sh --exec npm run test:vitest -- \
+  src/components/AgentPicker/AgentProviderPicker.test.tsx \
+  src/components/AgentPicker/FirstRunGeneralPicker.test.tsx \
+  src/components/AgentPicker/FirstRunGate.test.tsx \
+  src/components/AgentPicker/useFirstRunAuthentication.test.tsx
+scripts/test-capped.sh --exec npm run test:unit -- \
+  packages/chat-core/src/dsBlocks \
+  packages/chat-ui/src/blocks/ChoiceBlock \
+  packages/chat-ui/src/blocks/registry
+```
+
+The canonical Rust verification owner also runs `test_bootstrap_template_renders_general_dir`
+in `codeterm-service-core`. Workers do not build or run Rust checks in lanes.
+
 Each A/B report contains the old and new arm, distinct live samples and delta.
 Existing general-agent ids 1–13 and primer ids 1–7 must not regress. New
 first-run ids 14–16 and primer id 8 must pass 3/3 on the new arm. The old arm is
@@ -106,12 +125,24 @@ navigation and unknown-id fallback. It rejects inline text, quotes, code fences
 and controls inside file previews.
 
 Manual far-end proof on a named dev instance with a fresh first-run profile:
-verify its build first; observe no optional mention in the greeting, tour or
-identity capture; finish identity, soul, memory save and bootstrap deletion;
+verify its build first; observe one short localized streamed greeting and a
+standalone native choice for 3D/animation, development, video/audio or other.
+Check Welcome wide and narrow, keyboard selection and explicit Start, consent
+decline/retry, and the unchanged install path. Only the selected local launch's
+verified authentication may replace Installed with Signed in. Installed-only,
+wrong-account, remote, unknown, failed and pending evidence retain availability
+copy. Change selection during refresh and confirm no stale label appears.
+Observe no identity questions, profile writes, tour, scan or optional mention.
+Tap once and confirm one user reply and relevant help. On another fresh account,
+type a direct task instead and confirm the choice closes and the task receives
+help without another selection screen. After useful help and bootstrap deletion,
 observe one post-setup note and `<ds-guide section="supporter-agent" />` control; activate it
 with the keyboard and confirm Settings > Guide selects the section and focuses
 its heading. Continue the conversation and confirm the note is not repeated.
+Check reload during setup, completed reload, returning history and provider
+switches without a repeated greeting or card. Record the platform and health SHA
+with the wide/narrow screenshots and Iris review of that same build.
 This checks the real first-run journey beyond the sandbox bench and DOM harness.
 Never reset the production profile or use Playwright for this check.
 
-<!-- revision: 4 -->
+<!-- revision: 5 -->

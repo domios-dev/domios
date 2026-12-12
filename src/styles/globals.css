@@ -1,6 +1,7 @@
 /* Declared first so layers named by the imports below cannot reorder Tailwind's. */
 @layer theme, base, components, utilities;
 @import "./tokens.css";
+@import "../../packages/chat-ui/src/blocks/firstRunChoice.css";
 @import "./primitives.css";
 @import "./syntax-highlight.css";
 @import "tailwindcss" source(none);

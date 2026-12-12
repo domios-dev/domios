@@ -21,7 +21,7 @@ export type DsBlock =
   | { kind: "setting"; key: string }
   | { kind: "agent"; tab: string }
   | { kind: "job"; ref: string }
-  | { kind: "choice"; options: string[] }
+  | { kind: "choice"; options: string[]; variant?: "first-run" }
   | { kind: "appearance"; id: string; machine: string }
   | { kind: "app"; app: string; view: string; params: Record<string, unknown>; title?: string; height?: number }
   | { kind: "tasks"; plan: string; refs: string[]; statuses: DsTaskStatus[]; snapshot?: DsTaskSnapshot };
@@ -131,7 +131,7 @@ const ALLOWED: Record<DsKind, readonly string[]> = {
   model3d: ["src", "poster", "clip", "label", "meta", "pick"],
   compare: ["before", "after", "label", "meta", "pick"],
   guide: ["section"], plugin: ["id"],
-  connect: ["bridge"], setting: ["key"], agent: ["tab"], job: ["ref"], checklist: ["id"], choice: ["options"], tasks: ["plan", "refs", "statuses"], appearance: ["id", "machine"],
+  connect: ["bridge"], setting: ["key"], agent: ["tab"], job: ["ref"], checklist: ["id"], choice: ["options", "variant"], tasks: ["plan", "refs", "statuses"], appearance: ["id", "machine"],
   app: ["app", "view", "params", "title", "height"],
 };
 export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | null {
@@ -208,8 +208,9 @@ export function validateDsBlock(opening: DsOpening, body?: string): DsBlock | nu
     }
     case "choice": {
       const options = stringArray(a.options)?.map((label) => label.replace(/\s+/g, " ").trim());
+      if (a.variant !== undefined && (a.variant !== "first-run" || options?.length !== 4)) return null;
       return options && options.length >= 2 && options.length <= 8 && options.every((label) => label.length > 0 && label.length <= 80)
-        && new Set(options.map((label) => label.toLowerCase())).size === options.length ? { kind, options } : null;
+        && new Set(options.map((label) => label.toLowerCase())).size === options.length ? { kind, options, ...(a.variant ? { variant: "first-run" as const } : {}) } : null;
     }
     case "tasks": {
       if (!/^pl_[A-Za-z0-9_-]+$/.test(a.plan ?? "")) return null;
@@ -289,7 +290,10 @@ export function serializeDsBlock(block: DsBlock): string {
       if (block.title !== undefined) attributes.title = block.title;
       if (block.height !== undefined) attributes.height = String(block.height);
       break;
-    case "choice": attributes.options = JSON.stringify(block.options); break;
+    case "choice":
+      attributes.options = JSON.stringify(block.options);
+      if (block.variant) attributes.variant = block.variant;
+      break;
     case "tasks": attributes.plan = block.plan; if (block.refs.length) attributes.refs = JSON.stringify(block.refs); if (block.statuses.length) attributes.statuses = JSON.stringify(block.statuses); break;
   }
   const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
