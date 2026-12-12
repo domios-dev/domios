@@ -123,7 +123,11 @@ fn system_task_id<'a>(
     if let Some(id) = row["task_id"]
         .as_str()
         .filter(|id| valid_id(id))
-        .or_else(|| patch.and_then(|p| p["task_id"].as_str()).filter(|id| valid_id(id)))
+        .or_else(|| {
+            patch
+                .and_then(|p| p["task_id"].as_str())
+                .filter(|id| valid_id(id))
+        })
     {
         return Some(id);
     }
@@ -132,7 +136,11 @@ fn system_task_id<'a>(
             .as_str()
             .filter(|id| valid_id(id))
             .or_else(|| row["subagent_id"].as_str().filter(|id| valid_id(id)))
-            .or_else(|| patch.and_then(|p| p["agent_id"].as_str()).filter(|id| valid_id(id)));
+            .or_else(|| {
+                patch
+                    .and_then(|p| p["agent_id"].as_str())
+                    .filter(|id| valid_id(id))
+            });
     }
     None
 }
@@ -214,7 +222,9 @@ pub(super) fn parse(row: &Value) -> Vec<BackgroundWorkObservation> {
     if row["type"] == "system" {
         let mut events = Vec::new();
         let subtype = row["subtype"].as_str().unwrap_or("");
-        let session = row["sessionId"].as_str().or_else(|| row["session_id"].as_str());
+        let session = row["sessionId"]
+            .as_str()
+            .or_else(|| row["session_id"].as_str());
         if subtype == "task_started" {
             if row["is_backgrounded"] == Value::Bool(false) {
                 return events;
@@ -226,9 +236,17 @@ pub(super) fn parse(row: &Value) -> Vec<BackgroundWorkObservation> {
                 return events;
             };
             let label = if kind == Some(BackgroundWorkKind::Shell) {
-                bounded_label(row["command"].as_str().or_else(|| row["description"].as_str()))
+                bounded_label(
+                    row["command"]
+                        .as_str()
+                        .or_else(|| row["description"].as_str()),
+                )
             } else {
-                bounded_label(row["description"].as_str().or_else(|| row["command"].as_str()))
+                bounded_label(
+                    row["description"]
+                        .as_str()
+                        .or_else(|| row["command"].as_str()),
+                )
             };
             let tool_use_id = row["tool_use_id"]
                 .as_str()
@@ -346,7 +364,11 @@ pub(super) fn parse(row: &Value) -> Vec<BackgroundWorkObservation> {
                 .as_str()
                 .filter(|id| valid_id(id))
                 .map(str::to_owned);
-            let label = bounded_label(row["description"].as_str().or_else(|| row["command"].as_str()));
+            let label = bounded_label(
+                row["description"]
+                    .as_str()
+                    .or_else(|| row["command"].as_str()),
+            );
             add(
                 &mut events,
                 Some(id),

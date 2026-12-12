@@ -53,12 +53,10 @@ pub struct BackgroundRoster {
     #[serde(default)]
     pub ended: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[ts(optional)]
     pub ended_states: BTreeMap<String, BackgroundWorkState>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<String, BackgroundWorkKind>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[ts(optional)]
     pub tool_use_ids: BTreeMap<String, String>,
     pub overflow: bool,
     #[serde(default)]
