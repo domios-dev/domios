@@ -13,11 +13,12 @@ import type { RuntimeLaunchProfile } from "./RuntimeLaunchProfile";
 import type { RuntimeLoginCapability } from "./RuntimeLoginCapability";
 import type { RuntimeModeDescriptor } from "./RuntimeModeDescriptor";
 import type { RuntimeRegistryDefaults } from "./RuntimeRegistryDefaults";
+import type { RuntimeSdkHost } from "./RuntimeSdkHost";
 import type { RuntimeServiceTier } from "./RuntimeServiceTier";
 import type { RuntimeStoreEnvironmentEntry } from "./RuntimeStoreEnvironmentEntry";
 import type { RuntimeThreadHistoryCapability } from "./RuntimeThreadHistoryCapability";
 
-export type AgentRuntimeCapability = { httpSse?: RuntimeHttpSse, localImagePaths?: boolean, hostMcp?: RuntimeHostMcpDeclaration, envelope?: AgentRuntimeEnvelope, interrupt?: RuntimeInterruptCapability, clientBridges?: RuntimeClientBridges, launchProfiles?: { [key in string]: RuntimeLaunchProfile },
+export type AgentRuntimeCapability = { sdkRuntime?: RuntimeSdkHost, httpSse?: RuntimeHttpSse, localImagePaths?: boolean, hostMcp?: RuntimeHostMcpDeclaration, envelope?: AgentRuntimeEnvelope, interrupt?: RuntimeInterruptCapability, clientBridges?: RuntimeClientBridges, launchProfiles?: { [key in string]: RuntimeLaunchProfile },
 /**
  * Declarations a profile installed from this registry id inherits unless it declares its own.
  */
