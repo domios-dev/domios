@@ -10,6 +10,62 @@ import {
   summarizeToolCall,
 } from "./messages.mjs";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function extractMsgSessionId(msg) {
+  return typeof msg?.session_id === "string" && msg.session_id.trim()
+    ? msg.session_id.trim()
+    : null;
+}
+
+// Pin root session identity strictly from guarded initial init/deferred-fork proof,
+// and reject any foreign-session frame before it can mutate state or consume acceptance.
+export function validateAndBindRootSession(session, msg, {
+  allowFreshInitBind = false,
+  allowDeferredForkBind = false,
+  forkSourceId = null,
+  expectedUserUuid = null,
+  onSessionUpdated = () => {},
+} = {}) {
+  if (!session) return { accepted: false, threadId: "", msgSessionId: null };
+  const msgSessionId = extractMsgSessionId(msg);
+
+  if (!session.identityPinned && msgSessionId && UUID_RE.test(msgSessionId)) {
+    const isSystemInit = msg?.type === "system" && msg?.subtype === "init";
+    const isOwnUserEcho = msg?.type === "user"
+      && msg?.parent_tool_use_id == null
+      && typeof msg?.uuid === "string"
+      && Boolean(expectedUserUuid)
+      && msg.uuid.trim() === expectedUserUuid
+      && !isLocalCommandEcho(msg);
+
+    if (allowFreshInitBind && isSystemInit) {
+      const changed = session.sessionId !== msgSessionId;
+      session.sessionId = msgSessionId;
+      session.identityPinned = true;
+      if (changed) onSessionUpdated();
+      return { accepted: true, threadId: session.sessionId, msgSessionId };
+    }
+
+    if (
+      allowDeferredForkBind
+      && msgSessionId !== forkSourceId
+      && (isSystemInit || isOwnUserEcho)
+    ) {
+      const changed = session.sessionId !== msgSessionId;
+      session.sessionId = msgSessionId;
+      session.identityPinned = true;
+      if (changed) onSessionUpdated();
+      return { accepted: true, threadId: session.sessionId, msgSessionId };
+    }
+  }
+
+  if (msgSessionId !== null && msgSessionId !== session.sessionId) {
+    return { accepted: false, threadId: session.sessionId, msgSessionId };
+  }
+  return { accepted: true, threadId: session.sessionId, msgSessionId };
+}
+
 export function normalizeCommandsList(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
@@ -307,24 +363,28 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
 
 function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
   const { emit, secrets, session } = ctx;
-  const msgSessionId = typeof msg.session_id === "string" && msg.session_id.trim()
-    ? msg.session_id.trim()
-    : null;
-  if (msgSessionId && threadId && msgSessionId !== threadId) {
+  const msgSessionId = extractMsgSessionId(msg);
+  if (msgSessionId !== null && threadId && msgSessionId !== threadId) {
     return;
   }
 
   const msgUuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
   const isRoot = msg.parent_tool_use_id == null;
+  // Live delivery proof requires exact own non-empty session_id AND exact own message uuid.
   if (
     isRoot
     && !streamState.sawUserAccepted
+    && Boolean(threadId)
+    && msgSessionId === threadId
     && streamState.expectedUserUuid
     && msgUuid === streamState.expectedUserUuid
     && !isLocalCommandEcho(msg)
   ) {
     streamState.sawUserAccepted = true;
-    if (session) session.persisted = true;
+    if (session) {
+      session.persisted = true;
+      session.identityPinned = true;
+    }
     emit(makeRpcNotification("user/delivered", {
       threadId,
       turnId,
@@ -484,6 +544,11 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     return;
   }
   if (msg?.type === "result") {
+    const resultSessionId = extractMsgSessionId(msg);
+    // Foreign or sessionless result frames can never finish the owned turn.
+    if (!threadId || resultSessionId !== threadId) {
+      return;
+    }
     streamState.sawResult = true;
     const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
     const isError = msg.is_error === true || (Boolean(subtype) && subtype !== "success");

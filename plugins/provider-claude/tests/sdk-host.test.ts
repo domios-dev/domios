@@ -175,14 +175,15 @@ try {
           }
           turnOptionsSeen.push(options);
           const gen: any = (async function* () {
+            const sid = options.resume || providerCorrelatedId;
             const iter = prompt[Symbol.asyncIterator]();
             const first = (await iter.next()).value;
             assert.equal(first.type, "user");
             assert.match(first.uuid, UUID_RE);
-            yield { type: "system", subtype: "init", session_id: providerCorrelatedId };
-            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
-            yield { id: "m-1", text: `reply:${first.message.content[0].text}`, session_id: providerCorrelatedId };
-            yield { type: "result", subtype: "success", is_error: false, session_id: providerCorrelatedId, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.0001 };
+            yield { type: "system", subtype: "init", session_id: sid };
+            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: sid, parent_tool_use_id: null, message: first.message };
+            yield { id: "m-1", text: `reply:${first.message.content[0].text}`, session_id: sid };
+            yield { type: "result", subtype: "success", is_error: false, session_id: sid, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.0001 };
           })();
           gen.setModel = async () => {};
           gen.interrupt = async () => {};
@@ -493,7 +494,9 @@ try {
           if (prompt === "/compact") {
             sawCompactCall = true;
             const cgen: any = (async function* () {
-              yield { type: "system", subtype: "compact_boundary", uuid: "cmp-1", compact_metadata: { post_tokens: 1200 } };
+              // Foreign compact boundary must be ignored without mutating session.
+              yield { type: "system", subtype: "compact_boundary", uuid: "cmp-foreign", session_id: "foreign-sess", compact_metadata: { post_tokens: 99 } };
+              yield { type: "system", subtype: "compact_boundary", uuid: "cmp-1", session_id: providerCorrelatedId, compact_metadata: { post_tokens: 1200 } };
             })();
             cgen.close = async () => {};
             return cgen;
@@ -626,11 +629,14 @@ try {
   assert.equal(histChild.toolInput.agent_binding_nonce, undefined);
   const subHist = await fullMgr.handle("session/history", { threadId: "child-sub-1" });
   assert.equal(subHist.items[0].content, "subagent ok");
-  // I4: Real compaction emits compact_boundary + post-compaction context reset.
+  // I4: Real compaction emits own compact_boundary and ignores foreign compact_boundary.
   const compacted = await fullMgr.handle("session/compact");
   assert.equal(compacted.compacted, true);
   assert.equal(sawCompactCall, true);
-  assert.ok(iFrames.some((f) => f.method === "compaction/completed"));
+  const compactEvents = iFrames.filter((f) => f.method === "compaction/completed");
+  assert.equal(compactEvents.length, 1);
+  assert.equal(compactEvents[0].params.threadId, providerCorrelatedId);
+  assert.equal(compactEvents[0].params.itemId, "cmp-1");
   await fullMgr.handle("session/close");
 
   // 13. Bounce fixtures: honest delivery, terminal failure/EOF, identical sends, plain-text streaming & mode fidelity.
@@ -684,13 +690,25 @@ try {
                 yield { type: "result", subtype: "error_during_execution", is_error: true, errors: ["Model execution failed"], session_id: providerCorrelatedId };
                 return;
               }
-              if (scenario === "identical-with-foreign") {
-                // Foreign session echo and text-only echo without matching uuid must be ignored.
+              if (scenario === "foreign-only") {
                 yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "foreign-sess", parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "success", is_error: false, session_id: "foreign-sess" };
+                return;
+              }
+              if (scenario === "missing-session-only") {
+                yield { type: "user", isReplay: true, uuid: first.uuid, parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "success", is_error: false };
+                return;
+              }
+              if (scenario === "identical-with-foreign") {
+                // Foreign session echo, foreign uuid, missing session_id, text-only echo, and foreign result must all be ignored.
+                yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "foreign-sess", parent_tool_use_id: null, message: first.message };
+                yield { type: "result", subtype: "success", is_error: false, session_id: "foreign-sess" };
                 yield { type: "user", isReplay: true, uuid: "foreign-uuid", session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
+                yield { type: "user", isReplay: true, uuid: first.uuid, parent_tool_use_id: null, message: first.message };
                 yield { type: "user", isReplay: true, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
                 yield { type: "user", isReplay: true, uuid: first.uuid, session_id: providerCorrelatedId, parent_tool_use_id: null, message: first.message };
-                // Interactive AskUserQuestion on plain-text streaming turn (stream stays open until result).
+                // Interactive AskUserQuestion on plain-text streaming turn (stream stays open until own result).
                 let nextResolvedEarly = false;
                 const keepAlive = iter.next().then((r: any) => { nextResolvedEarly = Boolean(r.done); return r; });
                 const qRes = await options.canUseTool("AskUserQuestion", {
@@ -698,7 +716,7 @@ try {
                 }, { toolUseID: "tu-q-plain" });
                 assert.equal(qRes.behavior, "allow");
                 assert.equal(qRes.updatedInput.answers["Pick?"], "X, Custom");
-                assert.equal(nextResolvedEarly, false, "interactive streaming input must stay open until terminal result");
+                assert.equal(nextResolvedEarly, false, "interactive streaming input must stay open until terminal own result");
                 yield { type: "result", subtype: "success", is_error: false, session_id: providerCorrelatedId };
                 const closed = await keepAlive;
                 plainTextStreamClosedAfterResult = closed.done === true;
@@ -747,15 +765,39 @@ try {
     const autoSet = await bounceMgr.handle("session/setSettings", { mode: "auto" });
     assert.equal(autoSet.mode, "auto");
 
-    // Two identical successive plain-text sends -> distinct UUIDs, each delivers once, foreign echoes ignored,
-    // streaming input stays open for AskUserQuestion and closes after result.
+    // Foreign-only and missing-session-only echoes with matching uuid stay unconfirmed, with zero session switch.
+    const updatesBeforeForeign = errFrames.filter((f) => f.method === "session/updated").length;
+    scenario = "foreign-only";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "foreign only", sendId: "b-f1" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(bounceMgr.session.sessionId, providerCorrelatedId);
+    assert.equal(errFrames.filter((f) => f.method === "session/updated").length, updatesBeforeForeign);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 1);
+
+    scenario = "missing-session-only";
+    await assert.rejects(() => bounceMgr.handle("turn/start", { prompt: "missing session", sendId: "b-f2" }), (e: any) => e.rpcCode === RPC_ERROR.INTERNAL_ERROR);
+    assert.equal(bounceMgr.session.sessionId, providerCorrelatedId);
+    assert.equal(errFrames.filter((f) => f.method === "session/updated").length, updatesBeforeForeign);
+    assert.equal(errFrames.filter((f) => f.method === "user/delivered").length, 1);
+
+    // Two identical successive plain-text sends -> distinct UUIDs, each delivers once with exact own threadId and itemId,
+    // foreign echoes and foreign result are ignored without emitting foreign session/updated.
     scenario = "identical-with-foreign";
-    await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-5" });
-    await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-6" });
+    const updatesBeforeIdentical = errFrames.filter((f) => f.method === "session/updated").length;
+    const t5 = await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-5" });
+    const t6 = await bounceMgr.handle("turn/start", { prompt: "same text", sendId: "b-6" });
+    assert.equal(t5.threadId, providerCorrelatedId);
+    assert.equal(t6.threadId, providerCorrelatedId);
+    assert.equal(bounceMgr.session.sessionId, providerCorrelatedId);
+    assert.equal(errFrames.filter((f) => f.method === "session/updated").length, updatesBeforeIdentical);
+    assert.ok(!errFrames.some((f) => f.method === "session/updated" && f.params?.sessionId === "foreign-sess"));
     assert.equal(seenModes.at(-1), "auto");
     assert.equal(plainTextStreamClosedAfterResult, true);
     const delivered = errFrames.filter((f) => f.method === "user/delivered");
     assert.equal(delivered.length, 3); // b-4, b-5, b-6
+    assert.equal(delivered[1].params.threadId, providerCorrelatedId);
+    assert.equal(delivered[2].params.threadId, providerCorrelatedId);
+    assert.equal(delivered[1].params.itemId, seenUuids.at(-2));
+    assert.equal(delivered[2].params.itemId, seenUuids.at(-1));
     assert.notEqual(delivered[1].params.itemId, delivered[2].params.itemId);
     assert.equal(delivered[1].params.sendId, "b-5");
     assert.equal(delivered[2].params.sendId, "b-6");

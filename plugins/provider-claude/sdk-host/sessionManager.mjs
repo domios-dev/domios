@@ -38,9 +38,11 @@ import {
 } from "./controls.mjs";
 import {
   createTurnStreamState,
+  extractMsgSessionId,
   handleSystemMessage,
   normalizeCommandsList,
   processTurnMessage,
+  validateAndBindRootSession,
 } from "./stream.mjs";
 
 const require = createRequire(import.meta.url);
@@ -159,6 +161,7 @@ export class ClaudeSdkSessionManager {
     disallowedTools = [],
     systemPrompt = "",
     persisted = false,
+    identityPinned = false,
     forkedFrom = null,
     forkConsumed = false,
   }) {
@@ -173,6 +176,7 @@ export class ClaudeSdkSessionManager {
       disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
       systemPrompt,
       persisted,
+      identityPinned,
       forkedFrom,
       forkConsumed,
       knownChildren: new Map(),
@@ -557,6 +561,7 @@ export class ClaudeSdkSessionManager {
       disallowedTools: params.disallowedTools,
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",
       persisted: true,
+      identityPinned: true,
     });
     this.#emitSessionUpdated();
     return {
@@ -594,6 +599,7 @@ export class ClaudeSdkSessionManager {
         allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
         systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : (this.session?.systemPrompt || ""),
         persisted: true,
+        identityPinned: true,
         forkedFrom: null,
         forkConsumed: true,
       });
@@ -852,9 +858,13 @@ export class ClaudeSdkSessionManager {
     const canUseTool = this.#buildCanUseTool(turnId, controller);
 
     const sessionBindingOptions = {};
+    let isDeferredForkTurn = false;
+    let forkSourceId = null;
     if (this.session.forkedFrom && !this.session.forkConsumed) {
       sessionBindingOptions.resume = this.session.forkedFrom;
       sessionBindingOptions.forkSession = true;
+      isDeferredForkTurn = true;
+      forkSourceId = this.session.forkedFrom;
       this.session.forkConsumed = true;
       this.session.forkedFrom = null;
     } else if (this.session.persisted) {
@@ -904,6 +914,8 @@ export class ClaudeSdkSessionManager {
       userText: promptText,
       attachments: sanitizedAttachments,
       releasePrompt,
+      isDeferredForkTurn,
+      forkSourceId,
     });
 
     if (!outcome.userAccepted) {
@@ -920,17 +932,6 @@ export class ClaudeSdkSessionManager {
       status: outcome.status,
       ...(outcome.error ? { error: outcome.error } : {}),
     };
-  }
-
-  #correlateSessionId(msg) {
-    if (typeof msg?.session_id === "string" && msg.session_id.trim()) {
-      const providerId = msg.session_id.trim();
-      const changed = this.session && this.session.sessionId !== providerId;
-      if (this.session) {
-        this.session.sessionId = providerId;
-      }
-      if (changed) this.#emitSessionUpdated();
-    }
   }
 
   #streamContext() {
@@ -957,7 +958,15 @@ export class ClaudeSdkSessionManager {
     }
   }
 
-  async #drainTurn(turnId, queryHandle, { expectedUserUuid, sendId, userText, attachments, releasePrompt }) {
+  async #drainTurn(turnId, queryHandle, {
+    expectedUserUuid,
+    sendId,
+    userText,
+    attachments,
+    releasePrompt,
+    isDeferredForkTurn = false,
+    forkSourceId = null,
+  }) {
     let emittedTurnStarted = false;
     const streamState = createTurnStreamState({
       expectedUserUuid,
@@ -970,8 +979,15 @@ export class ClaudeSdkSessionManager {
     try {
       for await (const msg of queryHandle) {
         if (this.closed) break;
-        this.#correlateSessionId(msg);
-        const threadId = this.session?.sessionId || "";
+        const guard = validateAndBindRootSession(this.session, msg, {
+          allowFreshInitBind: !isDeferredForkTurn,
+          allowDeferredForkBind: isDeferredForkTurn,
+          forkSourceId,
+          expectedUserUuid,
+          onSessionUpdated: () => this.#emitSessionUpdated(),
+        });
+        if (!guard.accepted) continue;
+        const threadId = guard.threadId;
         if (!emittedTurnStarted && threadId) {
           emittedTurnStarted = true;
           this.emit(makeRpcNotification("turn/started", { threadId, turnId }));
@@ -987,6 +1003,7 @@ export class ClaudeSdkSessionManager {
         if (verifiedOnDisk && this.session) {
           streamState.sawUserAccepted = true;
           this.session.persisted = true;
+          this.session.identityPinned = true;
           this.emit(makeRpcNotification("user/delivered", {
             threadId: this.session.sessionId,
             turnId,
@@ -1170,20 +1187,27 @@ export class ClaudeSdkSessionManager {
       },
     });
 
+    const expectedSessionId = this.session.sessionId;
     let sawBoundary = false;
+    let sawOwnResult = false;
     try {
       for await (const msg of compactQuery) {
         if (this.closed) break;
-        this.#correlateSessionId(msg);
-        const threadId = this.session.sessionId;
+        const msgSessionId = extractMsgSessionId(msg);
+        if (msgSessionId !== expectedSessionId) continue;
         if (msg?.type === "system" && msg.subtype === "compact_boundary") {
           sawBoundary = true;
-          handleSystemMessage(this.#streamContext(), threadId, compactTurnId, msg);
+          handleSystemMessage(this.#streamContext(), expectedSessionId, compactTurnId, msg);
+        } else if (msg?.type === "result" && msg.is_error !== true && (!msg.subtype || msg.subtype === "success")) {
+          sawOwnResult = true;
         }
+      }
+      if (!sawBoundary && !sawOwnResult) {
+        this.#fail(RPC_ERROR.INTERNAL_ERROR, "Compaction ended without own-session confirmation");
       }
       if (!sawBoundary && !this.closed) {
         this.emit(makeRpcNotification("compaction/completed", {
-          threadId: this.session.sessionId,
+          threadId: expectedSessionId,
           itemId: `${compactTurnId}:compact`,
         }));
       }
