@@ -98,7 +98,10 @@ async fn prompt_suggestion_routes_get_dismiss_and_auth() {
         .unwrap();
     assert_eq!(active.status(), StatusCode::OK);
     #[cfg(debug_assertions)]
-    assert!(active.headers().get("x-domios-prompt-suggestion-diag").is_none());
+    assert!(active
+        .headers()
+        .get("x-domios-prompt-suggestion-diag")
+        .is_none());
     let active_body = to_bytes(active.into_body(), 4096).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<PromptSuggestionPayload>(&active_body).unwrap(),

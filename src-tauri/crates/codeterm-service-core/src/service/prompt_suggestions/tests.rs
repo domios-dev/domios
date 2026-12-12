@@ -914,7 +914,9 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
             .service
             .native_prompt_suggestion_diag_header(&tab_id)
             .expect("DEV diagnostic header recorded");
-        assert!(diag.contains("req=1;owner=1;global=1;native=1;sdk_opt=1;first_turn=1;sdk=received;"));
+        assert!(
+            diag.contains("req=1;owner=1;global=1;native=1;sdk_opt=1;first_turn=1;sdk=received;")
+        );
         assert!(!diag.contains("Run focused tests"));
         assert!(!diag.contains("thr-native"));
     }

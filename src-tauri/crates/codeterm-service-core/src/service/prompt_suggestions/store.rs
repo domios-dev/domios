@@ -356,12 +356,7 @@ impl PromptSuggestionStore {
     }
 
     #[cfg(debug_assertions)]
-    pub fn record_diag_sdk_query(
-        &self,
-        tab_id: &str,
-        option_passed: bool,
-        first_turn: bool,
-    ) {
+    pub fn record_diag_sdk_query(&self, tab_id: &str, option_passed: bool, first_turn: bool) {
         let mut tabs = self.tabs.lock();
         let entry = tabs.entry(tab_id.to_string()).or_default();
         entry.diag.recorded = true;

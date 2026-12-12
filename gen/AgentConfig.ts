@@ -10,6 +10,6 @@ continue_after_restart: boolean,
  */
 sandbox_ceiling: string | null,
 /**
- * Opt-in for native SDK next-prompt suggestions in the shared composer (off by default).
+ * Per-capability switch for native SDK next-prompt suggestions in the shared composer (on by default).
  */
 native_prompt_suggestions: boolean, };
