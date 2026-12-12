@@ -684,26 +684,38 @@ export function withTimeout(promise, ms, label) {
   ]).finally(() => clearTimeout(timer));
 }
 
-export function extractPromptSuggestionMessage(msg, threadId, secrets = []) {
+export function classifyPromptSuggestionMessage(msg, threadId, secrets = []) {
   if (!msg || typeof msg !== "object" || msg.type !== "prompt_suggestion") {
     return null;
   }
   const msgSessionId = extractMsgSessionId(msg);
   if (!threadId || msgSessionId !== threadId) {
-    return null;
+    return { kind: "rejected_foreign" };
   }
   if (typeof msg.suggestion !== "string") {
-    return null;
+    return { kind: "rejected_empty" };
   }
   const trimmed = redactText(msg.suggestion, secrets).trim();
   if (!trimmed) {
-    return null;
+    return { kind: "rejected_empty" };
   }
   const uuid = typeof msg.uuid === "string" && msg.uuid.trim() ? msg.uuid.trim() : null;
   return {
+    kind: "accepted",
     suggestion: trimmed.slice(0, MAX_SUGGESTION_CHARS),
     uuid,
   };
+}
+
+export function extractPromptSuggestionMessage(msg, threadId, secrets = []) {
+  const classified = classifyPromptSuggestionMessage(msg, threadId, secrets);
+  if (classified?.kind !== "accepted") return null;
+  return { suggestion: classified.suggestion, uuid: classified.uuid };
+}
+
+export function emitSuggestionDiagnostic(emit, enabled, payload) {
+  if (!enabled) return;
+  emit(makeRpcNotification("prompt/suggestionDiagnostic", payload));
 }
 
 export async function teardownQueryHandle(iterator, queryHandle) {
@@ -740,12 +752,28 @@ export function createSuggestionTailController({
     const prev = active;
     active = null;
     if (!prev) return Promise.resolve();
+    prev.reportOutcome("cancelled");
     return prev.cleanup();
   };
 
-  const start = ({ iterator, queryHandle, controller, releasePrompt, threadId, turnId, sessionRef }) => {
+  const start = ({
+    iterator,
+    queryHandle,
+    controller,
+    releasePrompt,
+    threadId,
+    turnId,
+    sessionRef,
+    diagnosticsEnabled = false,
+  }) => {
     void cancel();
     const mySeq = ++seq;
+    let outcomeReported = false;
+    const reportOutcome = (outcome) => {
+      if (outcomeReported) return;
+      outcomeReported = true;
+      emitSuggestionDiagnostic(emit, diagnosticsEnabled, { stage: "sdk_tail", outcome });
+    };
     const cleanup = () => {
       if (active?.seq === mySeq) {
         active = null;
@@ -760,43 +788,55 @@ export function createSuggestionTailController({
       }
       return tail.teardownPromise;
     };
-    const tail = { seq: mySeq, timer: null, teardownPromise: null, cleanup };
+    const tail = { seq: mySeq, timer: null, teardownPromise: null, cleanup, reportOutcome };
     tail.timer = setTimeout(() => {
       if (active?.seq !== mySeq) return;
       seq += 1;
+      reportOutcome("timeout");
       void cleanup();
     }, timeoutMs);
     tail.timer.unref?.();
     active = tail;
 
     void (async () => {
+      let rejectedOutcome = null;
       try {
         while (true) {
           if (isClosed() || seq !== mySeq || active !== tail || !isCurrentSession(sessionRef) || hasActiveTurn()) {
+            reportOutcome("cancelled");
             break;
           }
           const step = await iterator.next();
-          if (step.done) break;
-          if (isClosed() || seq !== mySeq || active !== tail || !isCurrentSession(sessionRef) || hasActiveTurn()) {
+          if (step.done) {
+            reportOutcome(rejectedOutcome || "eof_without_frame");
             break;
           }
-          const extracted = extractPromptSuggestionMessage(step.value, threadId, getSecrets());
-          if (extracted) {
+          if (isClosed() || seq !== mySeq || active !== tail || !isCurrentSession(sessionRef) || hasActiveTurn()) {
+            reportOutcome("cancelled");
+            break;
+          }
+          const classified = classifyPromptSuggestionMessage(step.value, threadId, getSecrets());
+          if (classified?.kind === "accepted") {
             emit(makeRpcNotification("prompt/suggestion", {
               threadId,
               turnId,
-              suggestion: extracted.suggestion,
-              ...(extracted.uuid ? { uuid: extracted.uuid } : {}),
+              suggestion: classified.suggestion,
+              ...(classified.uuid ? { uuid: classified.uuid } : {}),
             }));
+            reportOutcome("received");
             break;
+          }
+          if (classified?.kind === "rejected_foreign" || classified?.kind === "rejected_empty") {
+            rejectedOutcome = classified.kind;
           }
         }
       } catch {
-        // Bounded post-result tail ignores late iterator/close errors after turn completion.
+        reportOutcome("error");
       } finally {
         if (active === tail) {
           seq += 1;
         }
+        reportOutcome(rejectedOutcome || "eof_without_frame");
         await cleanup();
       }
     })();

@@ -65,7 +65,7 @@ export function defaultConfig(): AppConfig {
       poll_interval_ms: 500,
       idle_timeout_s: 30,
       resume_sessions: true,
-      native_prompt_suggestions: false,
+      native_prompt_suggestions: true,
     },
     api: {
       enabled: true,

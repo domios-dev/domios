@@ -102,7 +102,7 @@ A chat backend that declares `capabilities.chatBackend.historyPage` keeps older 
 
 #### Composer next-prompt suggestions
 
-`GET /api/tabs/{id}/prompt-suggestion` reads and `DELETE /api/tabs/{id}/prompt-suggestion` dismisses the current editable Tab suggestion for an eligible interactive agent tab; updates arrive on `prompt-suggestion-changed`. Global `prompt_suggestions_enabled` governs all prompt suggestions. SDK runtimes that declare `capabilities.agentRuntime.sdkRuntime.nativePromptSuggestions` additionally require explicit per-capability opt-in via `agent.native_prompt_suggestions` (default `false`, configurable in Settings → Agents) and deliver at most one filtered post-result native hint for the latest successful interactive user turn without fallback sampling or extra queries.
+`GET /api/tabs/{id}/prompt-suggestion` reads and `DELETE /api/tabs/{id}/prompt-suggestion` dismisses the current editable Tab suggestion for an eligible interactive agent tab; updates arrive on `prompt-suggestion-changed`. Global `prompt_suggestions_enabled` governs all prompt suggestions. SDK runtimes that declare `capabilities.agentRuntime.sdkRuntime.nativePromptSuggestions` additionally respect the per-capability toggle `agent.native_prompt_suggestions` (default `true` when omitted, explicit `false` persisted across reload, configurable in Settings → Agents) and deliver at most one filtered post-result native hint for the latest successful interactive user turn without fallback sampling or extra queries.
 
 ## Additional REST routes
 
@@ -119,4 +119,4 @@ Chat requests use the target tab's owned session. Bridge thread changes require 
 | GET | `/api/tabs/{id}/prompt-suggestion` | Read the tab's current composer next-prompt suggestion. |
 | DELETE | `/api/tabs/{id}/prompt-suggestion` | Dismiss the tab's current or pending composer next-prompt suggestion (optional `?turn_key=...` scopes dismissal to that turn). |
 
-<!-- revision: 21 -->
+<!-- revision: 22 -->

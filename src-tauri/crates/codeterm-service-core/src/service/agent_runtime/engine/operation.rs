@@ -387,6 +387,7 @@ async fn run_inner(
                     obj.remove("hostTurnOrigin");
                     obj.remove("expectedScope");
                     obj.remove("promptSuggestions");
+                    obj.remove("hostSuggestionDiagnostics");
                     if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
@@ -414,6 +415,19 @@ async fn run_inner(
                                 svc,
                                 &context.tab_id,
                             );
+                        #[cfg(debug_assertions)]
+                        if supports_native_suggestions {
+                            let cfg = svc.configuration();
+                            obj.insert("hostSuggestionDiagnostics".into(), Value::Bool(true));
+                            crate::service::prompt_suggestions::record_native_submit_diag(
+                                svc,
+                                &context.tab_id,
+                                direct_local_owner,
+                                cfg.prompt_suggestions_enabled,
+                                cfg.agent.native_prompt_suggestions,
+                                native_suggestions,
+                            );
+                        }
                         if native_suggestions {
                             obj.insert("promptSuggestions".into(), Value::Bool(true));
                             let turn_id = obj

@@ -1107,7 +1107,7 @@ try {
     const seenOpts: any[] = [], evs: any[] = [];
     let onCompleted: (() => void) | null = null;
     const sid = "33333333-4444-4555-8666-777777777777";
-    const scripts: Array<{ items: any[]; gate?: ReturnType<typeof defer>; onClose: ReturnType<typeof defer> }> = [];
+    const scripts: Array<{ items: any[]; gate?: ReturnType<typeof defer>; onClose: ReturnType<typeof defer>; promptEnded?: boolean; promptEndPromise?: Promise<void> }> = [];
     const suggMgr = new ClaudeSdkSessionManager({
       env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
       nodeVersion: "v22.14.0",
@@ -1119,9 +1119,12 @@ try {
             seenOpts.push(options);
             if (options.persistSession === false) return makeProbeQuery({ accountInfo: { email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" } });
             const sc = scripts.shift()!;
+            sc.promptEnded = false;
             let closed = false;
             const gen: any = (async function* () {
-              const first = (await prompt[Symbol.asyncIterator]().next()).value;
+              const pIter = prompt[Symbol.asyncIterator]();
+              const first = (await pIter.next()).value;
+              sc.promptEndPromise = pIter.next().then(() => { sc.promptEnded = true; });
               yield { type: "system", subtype: "init", session_id: sid };
               yield { type: "user", isReplay: true, uuid: first.uuid, session_id: sid, parent_tool_use_id: null, message: first.message };
               yield { id: "a-s", text: "Done", session_id: sid };
@@ -1149,36 +1152,41 @@ try {
     }
     const gateB = defer(), closedB = defer(), doneB = defer();
     onCompleted = doneB.resolve;
-    scripts.push({
-      gate: gateB, onClose: closedB,
-      items: [
-        { type: "prompt_suggestion", session_id: "99999999-9999-4999-8999-999999999999", suggestion: "Foreign" },
-        { type: "prompt_suggestion", session_id: sid, suggestion: "Run focused tests" },
-        { type: "prompt_suggestion", session_id: sid, suggestion: "Duplicate ignored" },
-      ],
-    });
+    const scB: any = { gate: gateB, onClose: closedB, items: [
+      { type: "prompt_suggestion", session_id: "99999999-9999-4999-8999-999999999999", suggestion: "Foreign" },
+      { type: "prompt_suggestion", session_id: sid, suggestion: "Run focused tests" },
+      { type: "prompt_suggestion", session_id: sid, suggestion: "Duplicate ignored" },
+    ] };
+    scripts.push(scB);
     evs.length = 0;
-    const turnB = await suggMgr.handle("turn/start", { prompt: "on", sendId: "s-on-1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    const turnB = await suggMgr.handle("turn/start", { prompt: "on", sendId: "s-on-1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
     await doneB.promise;
     assert.equal(seenOpts.at(-1).promptSuggestions, true);
+    assert.equal(scB.promptEnded, false);
     assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
     gateB.resolve();
     await closedB.promise;
+    await scB.promptEndPromise;
+    assert.equal(scB.promptEnded, true);
     const hintsB = evs.filter((e) => e.method === "prompt/suggestion");
     assert.equal(hintsB.length, 1);
     assert.deepEqual(hintsB[0].params, { threadId: sid, turnId: turnB.turnId, suggestion: "Run focused tests" });
+    assert.deepEqual(evs.filter((e) => e.method === "prompt/suggestionDiagnostic").map((e) => e.params), [
+      { stage: "sdk_query", requested: true, optionPassed: true, firstTurn: false },
+      { stage: "sdk_tail", outcome: "received" },
+    ]);
     const gateC1 = defer(), closedC1 = defer(), doneC1 = defer(), closedC2 = defer();
     onCompleted = doneC1.resolve;
-    scripts.push({ gate: gateC1, onClose: closedC1, items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "Stale" }] });
-    scripts.push({ onClose: closedC2, items: [] });
+    scripts.push({ gate: gateC1, onClose: closedC1, items: [{ type: "prompt_suggestion", session_id: sid, suggestion: "Stale" }] }, { onClose: closedC2, items: [] });
     evs.length = 0;
-    await suggMgr.handle("turn/start", { prompt: "first", sendId: "s-c1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await suggMgr.handle("turn/start", { prompt: "first", sendId: "s-c1", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
     await doneC1.promise;
     onCompleted = null;
-    await suggMgr.handle("turn/start", { prompt: "second", sendId: "s-c2", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    await suggMgr.handle("turn/start", { prompt: "second", sendId: "s-c2", promptSuggestions: true, hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, hostSuggestionDiagnostics: true });
     gateC1.resolve();
     await Promise.all([closedC1.promise, closedC2.promise]);
     assert.equal(evs.filter((e) => e.method === "prompt/suggestion").length, 0);
+    assert.deepEqual(evs.filter((e) => e.method === "prompt/suggestionDiagnostic" && e.params.stage === "sdk_tail").map((e) => e.params.outcome), ["cancelled", "eof_without_frame"]);
     await suggMgr.close();
   }
 
