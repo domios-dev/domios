@@ -376,8 +376,8 @@ fn chat_backend_background_actions_refuse_missing_or_zero_run_binding() {
         "taskId": "task-1"
     }))
     .expect("id-only payload parses for PTY compatibility");
-    assert!(read_output(&fixture.svc, &tab_id, &[], &id_only).is_err());
-    assert!(ask_stop(&fixture.svc, &tab_id, id_only).is_err());
+    assert!(read_output(&fixture.service, &tab_id, &[], &id_only).is_err());
+    assert!(ask_stop(&fixture.service, &tab_id, id_only).is_err());
 
     let zero_gen: BackgroundWorkTarget = serde_json::from_value(serde_json::json!({
         "sessionId": "sess-1",
@@ -387,8 +387,8 @@ fn chat_backend_background_actions_refuse_missing_or_zero_run_binding() {
         "handleGeneration": 0
     }))
     .expect("zero-generation payload parses");
-    assert!(read_output(&fixture.svc, &tab_id, &[], &zero_gen).is_err());
-    assert!(ask_stop(&fixture.svc, &tab_id, zero_gen).is_err());
+    assert!(read_output(&fixture.service, &tab_id, &[], &zero_gen).is_err());
+    assert!(ask_stop(&fixture.service, &tab_id, zero_gen).is_err());
 }
 
 #[tokio::test]

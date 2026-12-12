@@ -27,16 +27,31 @@ function mintRunToken(generation) {
   return `bg_${HOST_INSTANCE_NONCE}_${generation}_${globalRunSeq}`;
 }
 
+const AUTH_HEADER_SECRET_RE = /\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)/gi;
+const KEY_VALUE_SECRET_RE = /("?[A-Za-z0-9_.-]*(?:token|secret|api[_-]?key|apikey|password|passwd|authorization|credential|cookie|session[_-]?key)"?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)/gi;
+const CLI_FLAG_SECRET_RE = /(--(?:[a-z0-9-]*-)?(?:token|secret|api-key|apikey|password|passwd|auth)\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>]+)/gi;
+const STANDALONE_SECRET_RE = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+
+function redactBackgroundText(value, secrets = []) {
+  let out = redactText(value, secrets);
+  out = out.replace(AUTH_HEADER_SECRET_RE, "$1<redacted>");
+  out = out.replace(KEY_VALUE_SECRET_RE, "$1<redacted>");
+  out = out.replace(CLI_FLAG_SECRET_RE, "$1<redacted>");
+  out = out.replace(STANDALONE_SECRET_RE, "<redacted>");
+  return out;
+}
+
 function boundedText(value, secrets, limit) {
   if (typeof value !== "string") return undefined;
-  const trimmed = redactText(value, secrets).trim();
+  const trimmed = redactBackgroundText(value, secrets).trim();
   if (!trimmed) return undefined;
   return trimmed.length > limit ? trimmed.slice(0, limit) : trimmed;
 }
 
 function boundedTailUtf8(text, secrets, maxBytes = MAX_OUTPUT_PREVIEW_BYTES) {
   if (typeof text !== "string") return "";
-  const redacted = redactText(text, secrets);
+  // Redact before slicing so secrets straddling the tail boundary cannot leak partially.
+  const redacted = redactBackgroundText(text, secrets);
   if (Buffer.byteLength(redacted, "utf8") <= maxBytes) return redacted;
   let slice = redacted.slice(-maxBytes);
   while (Buffer.byteLength(slice, "utf8") > maxBytes && slice.length > 0) {
@@ -460,8 +475,8 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
       });
       if (!task) continue;
       if (toolUseId) ledger.toolUseByTaskId.set(taskId, toolUseId);
-      const command = boundedText(obj.command, secrets, 1024) ?? knownTool?.command;
-      const description = boundedText(obj.description, secrets, MAX_LABEL_CHARS) ?? knownTool?.description;
+      const command = boundedText(obj.command ?? knownTool?.command, secrets, 1024);
+      const description = boundedText(obj.description ?? knownTool?.description, secrets, MAX_LABEL_CHARS);
       if (command && !task.command) task.command = command;
       if (description && !task.description) task.description = description;
       if (!task.label) task.label = kind === "shell" ? (description || command) : (description || command);
@@ -560,8 +575,8 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
     task.handleGeneration = activeGen;
     task.runId = nextRunId ?? task.runId;
     task.isBackgrounded = task.isBackgrounded || isBackgrounded;
-    const command = boundedText(msg.command, secrets, 1024) ?? knownTool?.command;
-    const description = boundedText(msg.description, secrets, MAX_LABEL_CHARS) ?? knownTool?.description;
+    const command = boundedText(msg.command ?? knownTool?.command, secrets, 1024);
+    const description = boundedText(msg.description ?? knownTool?.description, secrets, MAX_LABEL_CHARS);
     if (command) task.command = command;
     if (description) task.description = description;
     task.label = description || command || task.label;
@@ -598,8 +613,8 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
     }
     const task = resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation: activeGen });
     if (!task) return true;
-    const command = boundedText(patch.command ?? msg.command, secrets, 1024) ?? knownTool?.command;
-    const description = boundedText(patch.description ?? msg.description, secrets, MAX_LABEL_CHARS) ?? knownTool?.description;
+    const command = boundedText(patch.command ?? msg.command ?? knownTool?.command, secrets, 1024);
+    const description = boundedText(patch.description ?? msg.description ?? knownTool?.description, secrets, MAX_LABEL_CHARS);
     if (command) task.command = command;
     if (description) task.description = description;
     if (description || command) task.label = description || command;
@@ -760,8 +775,8 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
       task.status = "running";
       task.handleGeneration = activeGen;
       if (toolUseId) ledger.toolUseByTaskId.set(shellId, toolUseId);
-      const command = boundedText(toolUseResult.command, secrets, 1024) ?? knownTool?.command;
-      const description = knownTool?.description;
+      const command = boundedText(toolUseResult.command ?? knownTool?.command, secrets, 1024);
+      const description = boundedText(knownTool?.description, secrets, MAX_LABEL_CHARS);
       if (command) task.command = command;
       if (description) task.description = description;
       if (!task.label) task.label = description || command;
@@ -815,7 +830,7 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
           task.completedAtMs = Date.now();
           ledger.liveMembership.delete(task.taskId);
         }
-        const desc = boundedText(toolUseResult.description, secrets, MAX_LABEL_CHARS) ?? knownTool?.description;
+        const desc = boundedText(toolUseResult.description ?? knownTool?.description, secrets, MAX_LABEL_CHARS);
         if (desc && !task.description) task.description = desc;
         if (desc && !task.label) task.label = desc;
         emitTaskUpdated(emit, threadId, turnId, task, activeGen);

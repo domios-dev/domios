@@ -464,6 +464,7 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     expect(panel.querySelector('.ct-bg-row__state[data-state="stopping"]')?.textContent).toBe("stopping…");
     expect(stopBtn.disabled).toBe(true);
     await act(async () => { resolveStop({ status: "stopped", snapshot: snapshot([]) }); });
+    await act(async () => view.setProcesses([]));
 
     // >6 processes caps the visible list at 6 rows plus a "+2 more" overflow row, and 2 groups show "2 background processes".
     const manyHelpers = {
@@ -480,8 +481,8 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     };
     await act(async () => view.setProcesses([manyHelpers, secondGroup]));
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     expect(view.host.querySelector('button[aria-label="2 background processes"]')).not.toBeNull();
+    panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     const replacementDetails = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for build.sh check"]');
     expect(replacementDetails).not.toBeNull();
     await act(async () => replacementDetails!.click());
@@ -560,7 +561,15 @@ it("keeps short churn hidden next to an eligible job, reconciles elapsed time on
   const store = createMuxStateStore(() => state);
   const host = document.createElement("div");
   const root = createRoot(host);
-  const delayed = [{ id: "d-1", text: "Follow up later", scheduledAtMs: Date.now() + 60_000, state: "pending" as const }];
+  const delayed = [{
+    id: "d-1",
+    tabId: "tab-a",
+    text: "Follow up later",
+    scheduledAtMs: Date.now() + 60_000,
+    createdAtMs: Date.now(),
+    state: "queued" as const,
+    sessionChanged: false,
+  }];
   const setProcs = (procs: BackgroundProcessSnapshot["processes"]) => {
     state = { ...state, tabs: { "tab-a": { ...state.tabs["tab-a"], agent_runtime_state: { state: "loaded" as const, epoch: authority.epoch, backgroundProcesses: snapshot(procs) } } } };
     store.notify();
@@ -667,12 +676,12 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
   ];
 
   const stopCalls: unknown[] = [];
-  let shouldReject = false;
+  let rejectMessage: string | null = null;
   const { __setInvokeForTest } = await import("../../lib/bridge");
   __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
     if (command === "agent_provider_ask_stop_background_work") {
       stopCalls.push(args);
-      if (shouldReject) throw new Error("Task is no longer running");
+      if (rejectMessage) throw new Error(rejectMessage);
       return "written" as T;
     }
     if (command === "agent_provider_background_output") {
@@ -695,7 +704,15 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
     (globalThis as { CSS?: { escape: (s: string) => string } }).CSS = { escape: (s: string) => s };
   }
   const prevMatchMedia = window.matchMedia;
-  window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query === "(prefers-reduced-motion: reduce)",
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })) as unknown as typeof window.matchMedia;
   try {
     await act(async () => {
       root.render(
@@ -747,11 +764,21 @@ it("stops one native Claude task explicitly, shows separate counts, jumps to cha
       },
     ]);
 
-    // Refusal surfaces error + stop not confirmed on target row while sibling remains running.
-    shouldReject = true;
+    // Proven refusal surfaces amber row state + muted safe reason inside expanded row (no red alert box),
+    // allows retry on proven refusal, and disables retry once outcome is uncertain (timeout).
+    rejectMessage = "Task is no longer running";
     await act(async () => stopShell.click());
     expect(panel.querySelector('.ct-bg-row__state[data-state="unconfirmed"]')?.textContent).toBe("stop not confirmed");
-    expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Task is no longer running");
+    expect(panel.querySelector('[role="alert"]')).toBeNull();
+    expect(panel.querySelector('[role="region"] [role="status"]')?.textContent).toContain("Stop refused: Task is no longer running.");
+    expect(panel.querySelector('button[aria-label="Stop npm run"]')).not.toBeNull();
+    expect(panel.querySelector('button[aria-label="Stop Audit auth flow"]')).not.toBeNull();
+
+    // Timeout / uncertain failure removes retry control while preserving sibling.
+    rejectMessage = "Stop task request timed out";
+    await act(async () => panel.querySelector<HTMLButtonElement>('button[aria-label="Stop npm run"]')!.click());
+    expect(panel.querySelector('button[aria-label="Stop npm run"]')).toBeNull();
+    expect(panel.querySelector('[role="region"] [role="status"]')?.textContent).toContain("Stop could not be confirmed.");
     expect(panel.querySelector('button[aria-label="Stop Audit auth flow"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -800,7 +827,9 @@ it("isolates ExpandedOutputPreview across same-id replacement and replaces longe
       const req = args?.request as { runToken?: string };
       outputCalls.push({ runToken: req?.runToken });
       if (req?.runToken === "bg_host1_2_A") {
-        return await new Promise((resolve) => { resolveRunAOutput = resolve; }) as T;
+        return await new Promise<{ data: string; media_type: string }>((resolve) => {
+          resolveRunAOutput = resolve;
+        }) as unknown as T;
       }
       return { data: "very long initial output for run B exceeding short tail", media_type: "text/plain" } as T;
     }

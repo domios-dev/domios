@@ -130,10 +130,11 @@ function mapItem(state: ReduceState, method: string, params: Record<string,unkno
   const raw = object(params.item);
   const id = text(raw.id) ?? text(params.itemId);
   if (!id) return undefined;
+  const stored = state.items[id];
   const retired = isRetired(state,id);
-  const previous = retired ? undefined : state.items[id];
+  const previous = retired ? undefined : stored;
   if (method === "item/started" || method === "item/completed") {
-    if (method === "item/started" && previous?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(previous.toolStatus))) {
+    if (method === "item/started" && stored?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(stored.toolStatus))) {
       return undefined;
     }
     if (method === "item/started") markOpen(state,id); else markClosed(state,id);

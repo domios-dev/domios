@@ -64,6 +64,7 @@ async function run() {
       DOMIOS_CLAUDE_EXECUTABLE: fakeCli,
       DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
       DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "approved_verified",
+      CODETERM_API_TOKEN: "opaque-configured-secret-999",
       SECRET_TOKEN: "top-secret-xyz",
     },
     nodeVersion: "v22.14.0",
@@ -96,7 +97,9 @@ async function run() {
               deferNextOutput = false;
               return new Promise((resolve) => { deferredOutput = { resolve }; });
             }
-            return { output: `handle-${myIndex} line 1 for ${taskId} token=top-secret-xyz\nline 2` };
+            return {
+              output: `${"x".repeat(33 * 1024)}boundary api_key="quoted-boundary-secret"\nhandle-${myIndex} line 1 for ${taskId} token=top-secret-xyz --token cli-secret-42 configured=opaque-configured-secret-999\nline 2`,
+            };
           };
 
           void (async () => {
@@ -112,7 +115,7 @@ async function run() {
                     id: `msg-${myIndex}`,
                     content: [
                       { type: "tool_use", id: "tu-fg", name: "Bash", input: { command: "echo fg" } },
-                      { type: "tool_use", id: "tu-bg-1", name: "Bash", input: { command: "sleep 30", description: "Wait thirty", run_in_background: true } },
+                      { type: "tool_use", id: "tu-bg-1", name: "Bash", input: { command: "sleep 30 --api-key cmd-leak-77", description: "Wait thirty", run_in_background: true } },
                       { type: "tool_use", id: "tu-bg-2", name: "Bash", input: { command: "sleep 45", description: "Sibling wait", run_in_background: true } },
                       { type: "tool_use", id: "tu-refuse", name: "Bash", input: { command: "sleep 60", description: "Refuse stop", run_in_background: true } },
                       { type: "tool_use", id: "tu-sub", name: "Agent", input: { description: "Audit callers", prompt: "inspect", run_in_background: true } },
@@ -193,7 +196,10 @@ async function run() {
       (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS,
     );
 
-    // On-demand bounded redacted preview redacts SECRET_TOKEN and returns output directly with outputSeq.
+    // Projected command notifications redact CLI flag secrets before emission.
+    assert.ok(!shell1RunA.command?.includes("cmd-leak-77"), "command notification must redact CLI secrets");
+
+    // On-demand bounded redacted preview redacts token-style values, configured secrets, and boundary secrets before slicing.
     const outRes = await mgr.handle("session/taskOutput", {
       threadId,
       taskId: "task-shell-1",
@@ -203,6 +209,10 @@ async function run() {
     });
     assert.ok(outRes.output.includes("handle-1 line 1 for task-shell-1"));
     assert.ok(!outRes.output.includes("top-secret-xyz"));
+    assert.ok(!outRes.output.includes("cli-secret-42"));
+    assert.ok(!outRes.output.includes("opaque-configured-secret-999"));
+    assert.ok(!outRes.output.includes("quoted-boundary-secret"));
+    assert.ok(Buffer.byteLength(outRes.output, "utf8") <= 32 * 1024);
     assert.equal(outRes.runToken, shell1RunA.runToken);
     assert.equal(outRes.outputSeq, 1);
 
