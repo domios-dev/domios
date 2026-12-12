@@ -213,17 +213,50 @@ function unrangedRows(
   return rows;
 }
 
-function withUnrangedRows(
+/** Update rows already owned by other segments in place so trailing unranged deltas never re-anchor unrelated live rows. */
+function applyUnrangedRows(
   state: TranscriptState,
   kind: TranscriptBatchKind,
-  rows: NormalizedChatMessage[],
-  placement?: TranscriptSegment["placement"],
+  incoming: readonly NormalizedChatMessage[],
+  placement: TranscriptSegment["placement"],
+  mode: ReconcileMode,
 ): TranscriptSegment[] {
-  const pinned = state.segments.some((segment) =>
-    segment.range == null && segment.placement === placement && segment.pinned === true);
+  const isTarget = (segment: TranscriptSegment) =>
+    segment.range == null && segment.placement === placement;
+  const externalIds = new Set<string>();
+  for (const segment of state.segments) {
+    if (isTarget(segment)) continue;
+    for (const row of segment.rows) externalIds.add(row.id);
+  }
+  const externalUpdates = new Map<string, NormalizedChatMessage>();
+  const targetIncoming: NormalizedChatMessage[] = [];
+  for (const row of incoming) {
+    if (externalIds.has(row.id)) {
+      const prior = externalUpdates.get(row.id);
+      externalUpdates.set(row.id, prior ? reconcileRow(prior, row, mode) : row);
+    } else {
+      targetIncoming.push(row);
+    }
+  }
+  const updatedSegments = externalUpdates.size === 0
+    ? state.segments
+    : state.segments.map((segment) => {
+      if (isTarget(segment)) return segment;
+      let changed = false;
+      const rows = segment.rows.map((row) => {
+        const replacement = externalUpdates.get(row.id);
+        if (replacement === undefined || replacement === row) return row;
+        changed = true;
+        return replacement;
+      });
+      return changed ? { ...segment, rows } : segment;
+    });
+  if (targetIncoming.length === 0) return updatedSegments;
+  const merged = mergeById(unrangedRows(state, placement), targetIncoming, mode);
+  const pinned = state.segments.some((segment) => isTarget(segment) && segment.pinned === true);
   return [
-    ...state.segments.filter((segment) => segment.range != null || segment.placement !== placement),
-    { kind, range: null, placement, rows, ...(pinned ? { pinned } : {}) },
+    ...updatedSegments.filter((segment) => !isTarget(segment)),
+    { kind, range: null, placement, rows: merged, ...(pinned ? { pinned } : {}) },
   ];
 }
 
@@ -412,14 +445,9 @@ function reduceSnapshot(
 ): TranscriptResult {
   if (!isRange(batch.range)) {
     const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "snapshot");
-    const rows = mergeById(
-      unrangedRows(state, batch.placement),
-      incoming,
-      "snapshot",
-    );
     return committed(
       state,
-      withUnrangedRows(state, "snapshot", rows, batch.placement),
+      applyUnrangedRows(state, "snapshot", incoming, batch.placement, "snapshot"),
       "adopted",
       limit,
     );
@@ -488,7 +516,9 @@ function reconcileSnapshotRows(
   const previousById = new Map(transcriptSourceRows(state).map(row => [row.id, row]));
   return rows.map(row => {
     const previous = previousById.get(row.id);
-    return previous ? reconcileRow(previous, row, mode) : row;
+    const next = previous ? reconcileRow(previous, row, mode) : row;
+    previousById.set(row.id, next);
+    return next;
   });
 }
 
@@ -525,8 +555,12 @@ function reduceDelta(
 ): TranscriptResult {
   if (!isRange(batch.range)) {
     const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
-    const rows = mergeById(unrangedRows(state), incoming, "delta");
-    return committed(state, withUnrangedRows(state, "delta", rows), "adopted", limit);
+    return committed(
+      state,
+      applyUnrangedRows(state, "delta", incoming, undefined, "delta"),
+      "adopted",
+      limit,
+    );
   }
   const range = batch.range;
   if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== "bytes")) {
