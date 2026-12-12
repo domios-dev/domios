@@ -366,8 +366,11 @@ pub(crate) fn record_native_sdk_diagnostic(
                 .get("queryReused")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
-            let reuse_reject =
-                parse_reuse_reject(params.get("reuseReject").and_then(serde_json::Value::as_str));
+            let reuse_reject = parse_reuse_reject(
+                params
+                    .get("reuseReject")
+                    .and_then(serde_json::Value::as_str),
+            );
             let init_ack =
                 parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
             let query_sends = bounded_u16(params, "querySends");
@@ -404,8 +407,11 @@ pub(crate) fn record_native_sdk_diagnostic(
             let pre_result_suggestions = bounded_u16(params, "preResultSuggestions");
             let idle_sys_state = bounded_u16(params, "idleSysState");
             let idle_other = bounded_u16(params, "idleOther");
-            let last_idle_kind =
-                parse_idle_kind(params.get("lastIdleKind").and_then(serde_json::Value::as_str));
+            let last_idle_kind = parse_idle_kind(
+                params
+                    .get("lastIdleKind")
+                    .and_then(serde_json::Value::as_str),
+            );
             let init_ack =
                 parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
             let sdk_stage = match params.get("stageAtEnd").and_then(serde_json::Value::as_str) {
