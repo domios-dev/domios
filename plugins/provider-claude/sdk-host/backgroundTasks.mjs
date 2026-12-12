@@ -196,7 +196,7 @@ function projectTask(task, currentGeneration) {
     status: task.status,
     isBackgrounded: task.isBackgrounded === true,
     canStop: isLiveOnCurrentHandle && !task.stopping && !task.stopUnconfirmed,
-    stopping: task.stopping === true,
+    stopping: task.stopping === true && task.status === "running",
     ...(task.stopUnconfirmed && task.status === "running" ? { stopUnconfirmed: true } : {}),
     ...(task.label ? { label: task.label } : {}),
     ...(task.command ? { command: task.command } : {}),
@@ -262,7 +262,7 @@ function emitSubagentIfApplicable(emit, session, threadId, turnId, task) {
     ...(task.toolUseId ? { toolUseId: task.toolUseId } : {}),
     isBackgrounded: task.isBackgrounded === true,
     canStop: isLiveOnCurrentHandle && !task.stopping && !task.stopUnconfirmed,
-    stopping: task.stopping === true,
+    stopping: task.stopping === true && task.status === "running",
     ...(task.stopUnconfirmed && task.status === "running" ? { stopUnconfirmed: true } : {}),
     ...(child.description ? { description: child.description } : {}),
     ...(child.model ? { model: child.model } : {}),
@@ -414,6 +414,7 @@ function resolveOrCreateTask(ledger, { taskId, nativeTaskId, agentId, toolUseId,
   }
   if (existing) {
     if (replaceOnNewGeneration && generation > 0 && existing.handleGeneration !== generation) {
+      if (existing.taskId !== taskId) ledger.tasks.delete(existing.taskId);
       return replaceTaskRecord(ledger, { taskId, nativeTaskId, agentId, toolUseId, kind, generation });
     }
     if (nativeTaskId && !existing.nativeTaskId) existing.nativeTaskId = nativeTaskId;
@@ -506,11 +507,11 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
 
     // Replace rather than accumulate: any previously live task missing from membership is no longer running.
     // Empty/absent membership alone never proves success; mark outcome unknown unless a terminal edge arrived.
-    // Preserve stopUnconfirmed internally so a stale membership drop + re-list cannot unblock an uncertain stop.
+    // Preserve stopping and stopUnconfirmed internally so a membership drop + re-list of the same run cannot
+    // duplicate an in-flight/pending stop or unblock an uncertain stop; projection hides them while unknown.
     for (const task of ledger.tasks.values()) {
       if (task.status === "running" && task.isBackgrounded && !nextLive.has(task.taskId)) {
         task.status = "unknown";
-        task.stopping = false;
       }
     }
     ledger.liveMembership = nextLive;
@@ -770,9 +771,8 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
         kind: "shell",
         generation: activeGen,
       });
-    if (task && !isTerminal(task.status)) {
+    if (task && task.status === "running") {
       task.isBackgrounded = true;
-      task.status = "running";
       task.handleGeneration = activeGen;
       if (toolUseId) ledger.toolUseByTaskId.set(shellId, toolUseId);
       const command = boundedText(toolUseResult.command ?? knownTool?.command, secrets, 1024);
@@ -792,7 +792,7 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
   const stoppedId = validId(toolUseResult.task_id);
   if (stoppedId && toolUseResult.task_type === "local_bash" && block?.is_error !== true) {
     const task = ledger.tasks.get(stoppedId);
-    if (task) {
+    if (task && !isTerminal(task.status) && (activeGen === 0 || task.handleGeneration === activeGen)) {
       task.status = "stopped";
       task.stopping = false;
       task.stopUnconfirmed = false;
@@ -809,32 +809,56 @@ export function reconcileToolResultBackgroundWork(ctx, threadId, turnId, toolUse
       ? "running"
       : normalizeTerminalTaskStatus(toolUseResult.status);
     if (status) {
-      const task = resolveOrCreateTask(ledger, {
-        taskId: agentId,
-        nativeTaskId: validId(toolUseResult.task_id),
-        agentId,
-        toolUseId,
-        kind: "subagent",
-        generation: activeGen,
-      });
+      const existingAgent = ledger.tasks.get(agentId)
+        ?? [...ledger.tasks.values()].find((candidate) => candidate.agentId === agentId);
+      const replaceAgent = existingAgent
+        && status === "running"
+        && ((activeGen > 0 && existingAgent.handleGeneration !== activeGen)
+          || (toolUseId && existingAgent.toolUseId && existingAgent.toolUseId !== toolUseId));
+      const nativeTaskId = validId(toolUseResult.task_id);
+      if (replaceAgent && existingAgent.taskId !== (nativeTaskId ?? agentId)) {
+        ledger.tasks.delete(existingAgent.taskId);
+      }
+      const task = replaceAgent
+        ? replaceTaskRecord(ledger, {
+          taskId: nativeTaskId ?? agentId,
+          nativeTaskId,
+          agentId,
+          toolUseId,
+          kind: "subagent",
+          generation: activeGen,
+        })
+        : resolveOrCreateTask(ledger, {
+          taskId: nativeTaskId ?? agentId,
+          nativeTaskId,
+          agentId,
+          toolUseId,
+          kind: "subagent",
+          generation: activeGen,
+        });
       if (task) {
-        if (status === "running" && !isTerminal(task.status)) {
+        let shouldEmit = false;
+        if (status === "running" && task.status === "running") {
           task.isBackgrounded = true;
-          task.status = "running";
           task.handleGeneration = activeGen;
           if (!task.startedAtMs) task.startedAtMs = Date.now();
           ledger.liveMembership.add(task.taskId);
-        } else if (isTerminal(status)) {
+          shouldEmit = true;
+        } else if (isTerminal(status) && !isTerminal(task.status)) {
           task.status = status;
           task.stopping = false;
+          task.stopUnconfirmed = false;
           task.completedAtMs = Date.now();
           ledger.liveMembership.delete(task.taskId);
+          shouldEmit = true;
         }
-        const desc = boundedText(toolUseResult.description ?? knownTool?.description, secrets, MAX_LABEL_CHARS);
-        if (desc && !task.description) task.description = desc;
-        if (desc && !task.label) task.label = desc;
-        emitTaskUpdated(emit, threadId, turnId, task, activeGen);
-        emitSubagentIfApplicable(emit, session, threadId, turnId, task);
+        if (shouldEmit) {
+          const desc = boundedText(toolUseResult.description ?? knownTool?.description, secrets, MAX_LABEL_CHARS);
+          if (desc && !task.description) task.description = desc;
+          if (desc && !task.label) task.label = desc;
+          emitTaskUpdated(emit, threadId, turnId, task, activeGen);
+          emitSubagentIfApplicable(emit, session, threadId, turnId, task);
+        }
       }
     }
   }
@@ -1012,16 +1036,18 @@ export async function executeLiveStopTask({
       && task.runToken === runToken
       && task.handleGeneration === anchor.generation;
     const authoritativeRefusal = isAuthoritativeStopRefusal(error);
-    if (stillBound && task.status === "running") {
+    if (stillBound && !isTerminal(task.status)) {
       task.stopping = false;
       task.stopUnconfirmed = !authoritativeRefusal;
-      emitTaskUpdated(emit, threadId, null, task, anchor.generation);
-      if (task.kind === "subagent") {
-        emitSubagentIfApplicable(emit, anchor.sessionRef, threadId, null, task);
+      if (task.status === "running") {
+        emitTaskUpdated(emit, threadId, null, task, anchor.generation);
+        if (task.kind === "subagent") {
+          emitSubagentIfApplicable(emit, anchor.sessionRef, threadId, null, task);
+        }
       }
     }
     if (authoritativeRefusal) {
-      const safeReason = stillBound && task.status === "running"
+      const safeReason = stillBound && !isTerminal(task.status)
         ? boundedText(error.message, now.secrets ?? [], 160)
         : undefined;
       fail(
