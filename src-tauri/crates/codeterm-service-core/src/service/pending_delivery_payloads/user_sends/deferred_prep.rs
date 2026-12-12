@@ -18,6 +18,7 @@ impl UserSendRecord {
 }
 
 impl UserSendStore {
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn admit_with_follow_up_deferred(
         &self,

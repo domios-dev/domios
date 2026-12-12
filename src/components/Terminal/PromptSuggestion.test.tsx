@@ -878,7 +878,7 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
       await h2.update({ blockers: unblocked() });
       await h2.emit({ tab_id: "tab-pend", turn_key: "t-pend-1", text: "Late after blur" });
       expect(h2.current.offered).toBeNull();
-      expect(h2.dismissCalls.at(-1)).toEqual({ tabId: "tab-pend", turnKey: "t-pend-1" });
+      expect(h2.dismissCalls[h2.dismissCalls.length - 1]).toEqual({ tabId: "tab-pend", turnKey: "t-pend-1" });
       await h2.update({ blockers: { ...unblocked(), agentBusy: true } });
       await h2.update({ blockers: unblocked() });
       await h2.emit({ tab_id: "tab-pend", turn_key: "t-pend-2", text: "Fresh hint" });
@@ -900,7 +900,7 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
       expect(h3.current.offered).toBeNull();
       expect(h3.dismissCalls).toEqual([{ tabId: "tab-inact", turnKey: "t-inact-1" }]);
       await h3.emit({ tab_id: "tab-inact", turn_key: "t-inact-2", text: "Arrived while inactive" });
-      expect(h3.dismissCalls.at(-1)).toEqual({ tabId: "tab-inact", turnKey: "t-inact-2" });
+      expect(h3.dismissCalls[h3.dismissCalls.length - 1]).toEqual({ tabId: "tab-inact", turnKey: "t-inact-2" });
       await h3.update({ blockers: unblocked() });
       expect(h3.current.offered).toBeNull();
       await h3.update({ blockers: { ...unblocked(), agentBusy: true } });
@@ -946,7 +946,7 @@ describe("usePromptSuggestion native invalidation lifecycle", () => {
       expect(h.dismissCalls.length).toBe(dismissBeforeDisable);
       await h.update({ enabled: true });
       expect(h.current.offered).toBeNull();
-      expect(h.dismissCalls.at(-1)).toEqual({ tabId: "tab-type", turnKey: "t-stale-dis" });
+      expect(h.dismissCalls[h.dismissCalls.length - 1]).toEqual({ tabId: "tab-type", turnKey: "t-stale-dis" });
 
       const dismissBeforeUnmount = h.dismissCalls.length;
       await h.unmount();

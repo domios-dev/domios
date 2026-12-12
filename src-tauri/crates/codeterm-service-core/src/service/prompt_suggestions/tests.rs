@@ -586,10 +586,15 @@ fn native_prompt_suggestion_store_lifecycle_and_invalidation() {
     assert!(store.clear_if_turn("tab-1", "thr:t2"));
     assert!(store.get("tab-1").is_none());
 
-    // Codex generation cancellation still works through clear_displayed.
-    let codex_gen = store.begin_generation("tab-codex");
-    assert!(!store.clear_displayed("tab-codex"));
-    assert!(!store.commit_if_current("tab-codex", codex_gen, "cx-1".into(), "Late codex".into()));
+    // Sampled generation cancellation still works through clear_displayed.
+    let sampled_gen = store.begin_generation("tab-sampled");
+    assert!(!store.clear_displayed("tab-sampled"));
+    assert!(!store.commit_if_current(
+        "tab-sampled",
+        sampled_gen,
+        "cx-1".into(),
+        "Late sample".into()
+    ));
 
     assert!(!store.arm_native_turn("tab-1", claim("t3")));
     assert!(!store.begin_native_turn("tab-1", "n-1", 1, "t3", "thr:t3".into()));
@@ -612,14 +617,53 @@ fn direct_local_owner_provenance_distinguishes_explicit_owner_from_automated_hum
     );
 }
 
+fn native_suggestion_provider(
+    fixture: &ServiceFixture,
+) -> std::sync::Arc<dyn crate::agent::provider::AgentProvider> {
+    let mut manager = codeterm_plugin::PluginManager::new();
+    manager.set_registrar(fixture.service.agent_registry.clone());
+    manager
+        .activate_builtin_native_plugins()
+        .expect("activate built-in providers");
+    fixture
+        .service
+        .agent_registry
+        .all_provider_arcs()
+        .into_iter()
+        .find(|provider| {
+            provider
+                .agent_runtime()
+                .and_then(|cap| cap.sdk_runtime)
+                .is_some_and(|sdk| sdk.native_prompt_suggestions)
+        })
+        .expect("built-in provider with native suggestions")
+}
+
 #[test]
-fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
-    let (mut mux, claude_tab) = MultiplexerState::new();
-    let ws_id = mux.find_workspace_for_tab(&claude_tab).unwrap();
-    mux.get_tab_mut(&claude_tab).unwrap().agent_type = Some("claude".into());
-    let codex_tab = mux.create_tab(&ws_id).unwrap();
-    mux.get_tab_mut(&codex_tab).unwrap().agent_type = Some("codex".into());
+fn native_opt_in_defaults_off_and_selective_clear_preserves_sampled_provider() {
+    let (mut mux, native_tab) = MultiplexerState::new();
+    let ws_id = mux.find_workspace_for_tab(&native_tab).unwrap();
+    let sampled_tab = mux.create_tab(&ws_id).unwrap();
     let fixture = ServiceFixture::new(mux);
+    let native = native_suggestion_provider(&fixture);
+    let sampled = fixture
+        .service
+        .agent_registry
+        .all_provider_arcs()
+        .into_iter()
+        .find(|provider| {
+            provider.agent_runtime().is_some_and(|cap| {
+                cap.request_methods
+                    .get("control")
+                    .is_some_and(|methods| methods.iter().any(|method| method == "thread/sample"))
+            })
+        })
+        .expect("built-in provider supporting thread sampling");
+    {
+        let mut mux = fixture.service.mux.write();
+        mux.get_tab_mut(&native_tab).unwrap().agent_type = Some(native.id().to_owned());
+        mux.get_tab_mut(&sampled_tab).unwrap().agent_type = Some(sampled.id().to_owned());
+    }
 
     assert!(
         !fixture
@@ -628,8 +672,8 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
             .agent
             .native_prompt_suggestions
     );
-    assert!(!is_native_sdk_turn_eligible(&fixture.service, &claude_tab));
-    assert!(is_tab_eligible(&fixture.service, &codex_tab));
+    assert!(!is_native_sdk_turn_eligible(&fixture.service, &native_tab));
+    assert!(is_tab_eligible(&fixture.service, &sampled_tab));
 
     fixture
         .service
@@ -637,14 +681,14 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
         .lock()
         .agent
         .native_prompt_suggestions = true;
-    assert!(is_native_sdk_turn_eligible(&fixture.service, &claude_tab));
+    assert!(is_native_sdk_turn_eligible(&fixture.service, &native_tab));
 
     let g1 = fixture
         .service
         .prompt_suggestion_store()
-        .begin_generation(&claude_tab);
+        .begin_generation(&native_tab);
     assert!(fixture.service.prompt_suggestion_store().commit_if_current(
-        &claude_tab,
+        &native_tab,
         g1,
         "c-1".into(),
         "Check tests".into()
@@ -652,9 +696,9 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
     let g2 = fixture
         .service
         .prompt_suggestion_store()
-        .begin_generation(&codex_tab);
+        .begin_generation(&sampled_tab);
     assert!(fixture.service.prompt_suggestion_store().commit_if_current(
-        &codex_tab,
+        &sampled_tab,
         g2,
         "x-1".into(),
         "Inspect diff".into()
@@ -662,12 +706,12 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
 
     fixture.service.clear_native_prompt_suggestions();
     assert_eq!(
-        fixture.service.get_prompt_suggestion(&claude_tab),
-        PromptSuggestionPayload::empty(&claude_tab)
+        fixture.service.get_prompt_suggestion(&native_tab),
+        PromptSuggestionPayload::empty(&native_tab)
     );
     assert_eq!(
-        fixture.service.get_prompt_suggestion(&codex_tab),
-        PromptSuggestionPayload::active(&codex_tab, "x-1".into(), "Inspect diff".into())
+        fixture.service.get_prompt_suggestion(&sampled_tab),
+        PromptSuggestionPayload::active(&sampled_tab, "x-1".into(), "Inspect diff".into())
     );
 
     fixture
@@ -675,11 +719,11 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
         .ext::<crate::config::ConfigState>()
         .lock()
         .prompt_suggestions_enabled = false;
-    assert!(!is_native_sdk_turn_eligible(&fixture.service, &claude_tab));
+    assert!(!is_native_sdk_turn_eligible(&fixture.service, &native_tab));
     fixture.service.clear_all_prompt_suggestions();
     assert_eq!(
-        fixture.service.get_prompt_suggestion(&codex_tab),
-        PromptSuggestionPayload::empty(&codex_tab)
+        fixture.service.get_prompt_suggestion(&sampled_tab),
+        PromptSuggestionPayload::empty(&sampled_tab)
     );
 }
 
@@ -687,10 +731,13 @@ fn native_opt_in_defaults_off_and_selective_clear_preserves_codex() {
 async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regressions() {
     use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnState};
 
-    let (mut mux, tab_id) = MultiplexerState::new();
-    {
+    let (mux, tab_id) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let adapter = native_suggestion_provider(&fixture);
+    let tab_snapshot = {
+        let mut mux = fixture.service.mux.write();
         let tab = mux.get_tab_mut(&tab_id).unwrap();
-        tab.agent_type = Some("claude".into());
+        tab.agent_type = Some(adapter.id().to_owned());
         tab.agent_session_id = Some("thr-native".into());
         tab.session_binding_nonce = Some("nonce-native".into());
         tab.pty_id = Some("pty-native".into());
@@ -699,14 +746,8 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
                 .to_string_lossy()
                 .into_owned(),
         );
-    }
-    let tab_snapshot = mux.get_tab(&tab_id).unwrap().clone();
-    let fixture = ServiceFixture::new(mux);
-    let adapter = fixture
-        .service
-        .agent_registry
-        .native_fallback("claude")
-        .expect("native claude provider");
+        tab.clone()
+    };
     let _live = crate::service::agent_runtime::engine::test_support::loaded_runtime(
         &tab_snapshot,
         Some(adapter),
@@ -742,7 +783,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
     };
 
     // 1. Default off: Working -> Idle -> PromptSuggestion stays silent and skips fallback sampling.
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
@@ -769,7 +810,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
         .agent
         .native_prompt_suggestions = true;
     arm("t-1");
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
@@ -782,7 +823,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
     .await
     .unwrap();
     fixture.service.publish_authoritative_tab_statuses();
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
@@ -792,7 +833,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
     .await
     .unwrap();
     // Filtered meta text and stale turn_id drop; valid post-result hint commits once; duplicate ignored.
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
@@ -822,7 +863,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
         PromptSuggestionPayload::empty(&tab_id)
     );
     fixture.service.dismiss_prompt_suggestion(&tab_id);
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
@@ -842,7 +883,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
 
     // 4. Subsequently started non-owner / unrelated turn revokes armed claim and cannot offer a hint.
     arm("t-3");
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
@@ -864,7 +905,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
     // 5. Explicit non-owner submit clear revokes prior active hint before Working -> Idle.
     arm("t-4");
     fixture.service.clear_prompt_suggestion(&tab_id);
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
@@ -884,7 +925,7 @@ async fn native_runtime_subscriber_working_idle_suggestion_and_invalidation_regr
 
     // 6. NeedsInput (Waiting/approval) cancels an armed native turn.
     arm("t-5");
-    crate::service::agent_runtime::subscriber::publish_live_events(
+    crate::service::agent_runtime::engine::test_support::publish_live_events(
         &fixture.service,
         &session,
         epoch,
