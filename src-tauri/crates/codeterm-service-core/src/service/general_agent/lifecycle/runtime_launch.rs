@@ -1,6 +1,7 @@
 use super::*;
 use crate::service::general_agent::session_contract::{LaunchOwnership, TabLaunch};
 use crate::service::spawn::{AgentSpawnSpec, ChatBackendLaunchMetadata};
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::MuxEmitCause;
 
 fn is_same_runtime_target(
@@ -363,13 +364,15 @@ fn prepare_bootstrap(
     bootstrap: Option<&str>,
 ) -> Result<(), String> {
     if let Some(bootstrap) = bootstrap {
+        let send_id = uuid::Uuid::new_v4().to_string();
         svc.create_pending_delivery_with_send_id(
             tab_id,
             crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
             bootstrap,
-            Some(&uuid::Uuid::new_v4().to_string()),
+            Some(&send_id),
         )
         .map_err(|error| error.to_string())?;
+        bootstrap_origin::register(tab_id, &send_id, bootstrap);
     }
     Ok(())
 }
