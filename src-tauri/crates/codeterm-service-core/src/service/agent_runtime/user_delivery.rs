@@ -525,7 +525,15 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         let claim_us = claim_started.elapsed().as_micros();
         let input = match &digest {
             Some(digest) => digest.input.clone(),
-            None => restore_input_with_epoch(&record, &text, store.is_current_epoch(&record))?,
+            None => {
+                let current_epoch = store.is_current_epoch(&record);
+                #[cfg(debug_assertions)]
+                log::debug!(
+                    "[sub-origin] stage=user_delivery_restore record_direct_local_owner={} current_epoch={current_epoch}",
+                    record.direct_local_owner
+                );
+                restore_input_with_epoch(&record, &text, current_epoch)?
+            }
         };
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();
