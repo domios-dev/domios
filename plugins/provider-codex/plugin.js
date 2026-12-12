@@ -3621,10 +3621,11 @@ function mapItem(state, method, params) {
   const raw = object2(params.item);
   const id = text2(raw.id) ?? text2(params.itemId);
   if (!id) return void 0;
+  const stored = state.items[id];
   const retired = isRetired(state, id);
-  const previous = retired ? void 0 : state.items[id];
+  const previous = retired ? void 0 : stored;
   if (method === "item/started" || method === "item/completed") {
-    if (method === "item/started" && previous?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(previous.toolStatus))) {
+    if (method === "item/started" && stored?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(stored.toolStatus))) {
       return void 0;
     }
     if (method === "item/started") markOpen(state, id);

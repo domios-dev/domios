@@ -179,11 +179,7 @@ pub(super) fn stored_inherited_messages(
     let Some(provider_id) = tab.agent_type.as_deref() else {
         return Ok(None);
     };
-    let Some(own_session) = tab
-        .agent_session_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-    else {
+    let Some(own_session) = tab.agent_session_id.as_deref().filter(|id| !id.is_empty()) else {
         return Ok(None);
     };
     let Some(source_session) = tab
@@ -228,7 +224,9 @@ pub(super) fn stored_inherited_messages(
         );
     }
     let store_env = match store_binding {
-        Some(store) => crate::service::agent_runtime::session_store::overlay_for_binding(Some(store)),
+        Some(store) => {
+            crate::service::agent_runtime::session_store::overlay_for_binding(Some(store))
+        }
         None if fork_cursor.is_some() || is_isolated_account => None,
         None => crate::service::agent_runtime::session_store::default_overlay_for_provider(
             svc,
@@ -249,7 +247,10 @@ pub(super) fn stored_inherited_messages(
                 Ok(Some(Vec::new()))
             };
         };
-        if !source_path.try_exists().map_err(|error| error.to_string())? {
+        if !source_path
+            .try_exists()
+            .map_err(|error| error.to_string())?
+        {
             return if fork_cursor.is_some() {
                 Err(format!(
                     "source_transcript_unavailable: inherited fork source transcript is missing for session '{source_session}'"

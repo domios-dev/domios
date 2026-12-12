@@ -33,8 +33,8 @@ pub(crate) fn with_runtime_fork_scope<R>(
             });
         }
     }
-    let prev = ACTIVE_RUNTIME_FORK_SCOPE
-        .with(|slot| std::mem::replace(&mut *slot.borrow_mut(), scope));
+    let prev =
+        ACTIVE_RUNTIME_FORK_SCOPE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), scope));
     let _restore = Restore(prev);
     f()
 }

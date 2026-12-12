@@ -589,7 +589,10 @@ fn fork_cursor_wire_contract_and_session_capability_have_non_claiming_defaults()
     let empty_caps = RuntimeSessionCapabilities::default();
     assert!(empty_caps.is_empty());
     assert!(!empty_caps.assistant_cursor_fork);
-    assert_eq!(serde_json::to_value(&empty_caps).unwrap(), serde_json::json!({}));
+    assert_eq!(
+        serde_json::to_value(&empty_caps).unwrap(),
+        serde_json::json!({})
+    );
 
     let cursor_only: RuntimeSessionCapabilities =
         serde_json::from_value(serde_json::json!({"assistantCursorFork": true})).unwrap();
@@ -603,7 +606,8 @@ fn fork_cursor_wire_contract_and_session_capability_have_non_claiming_defaults()
 }
 
 #[test]
-fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_no_display_id_fallback() {
+fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_no_display_id_fallback(
+) {
     const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
     const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
     const UUID_C: &str = "33333333-3333-4333-8333-333333333333";
@@ -629,7 +633,10 @@ fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_n
     // Valid inclusive prefix cut at B retains A/B and drops C while keeping tool_flow_id intact.
     let prefix = slice_inherited_prefix_by_cursor(rows.clone(), UUID_B).unwrap();
     assert_eq!(
-        prefix.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
+        prefix
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>(),
         ["Prompt A", "Reply A", "Prompt B", "Reply B"]
     );
     assert!(prefix
@@ -638,7 +645,13 @@ fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_n
 
     // Invalid opaque cursors ("latest", empty, whitespace, control, >256 bytes) fail closed.
     let oversized = "x".repeat(257);
-    for bad in ["", "latest", "bad cursor", "bad\ncursor", oversized.as_str()] {
+    for bad in [
+        "",
+        "latest",
+        "bad cursor",
+        "bad\ncursor",
+        oversized.as_str(),
+    ] {
         assert!(slice_inherited_prefix_by_cursor(rows.clone(), bad)
             .unwrap_err()
             .starts_with("invalid_cursor:"));
@@ -658,9 +671,11 @@ fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_n
         fork_cursor: None,
         ..Default::default()
     }];
-    assert!(slice_inherited_prefix_by_cursor(display_and_flow_only, UUID_B)
-        .unwrap_err()
-        .starts_with("cursor_missing:"));
+    assert!(
+        slice_inherited_prefix_by_cursor(display_and_flow_only, UUID_B)
+            .unwrap_err()
+            .starts_with("cursor_missing:")
+    );
     // Non-assistant, empty, system-subtype, and inherited rows cannot serve as assistant cursors.
     for ineligible in [
         row("u-b", "user", "Prompt B", Some(UUID_B)),
@@ -692,9 +707,7 @@ fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_n
 
 #[test]
 fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload() {
-    use crate::multiplexer::types::{
-        SessionStoreBinding, SessionStoreEntry, SessionStoreRootRole,
-    };
+    use crate::multiplexer::types::{SessionStoreBinding, SessionStoreEntry, SessionStoreRootRole};
     use crate::service::spawn::{RuntimeForkLaunch, SpawnTabSpec};
     use crate::service::spawn_chatbackend::runtime_launch::{
         with_runtime_fork_scope, RuntimeForkScope,
@@ -723,19 +736,71 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
     write_chat_rows(
         &store_a_dir.join("runtime-session.stored.jsonl"),
         &[
-            ChatMsg { id: "u-a".into(), kind: "user".into(), content: "Prompt A".into(), seq: 1, ..Default::default() },
-            ChatMsg { id: "a-a".into(), kind: "assistant".into(), content: "Reply A".into(), seq: 2, fork_cursor: Some(UUID_A.into()), ..Default::default() },
-            ChatMsg { id: "u-b".into(), kind: "user".into(), content: "Prompt B".into(), seq: 3, ..Default::default() },
-            ChatMsg { id: "a-b".into(), kind: "assistant".into(), content: "Reply B".into(), seq: 4, fork_cursor: Some(UUID_B.into()), ..Default::default() },
-            ChatMsg { id: "u-c".into(), kind: "user".into(), content: "Prompt C".into(), seq: 5, ..Default::default() },
-            ChatMsg { id: "a-c".into(), kind: "assistant".into(), content: "Reply C".into(), seq: 6, fork_cursor: Some(UUID_C.into()), ..Default::default() },
+            ChatMsg {
+                id: "u-a".into(),
+                kind: "user".into(),
+                content: "Prompt A".into(),
+                seq: 1,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "a-a".into(),
+                kind: "assistant".into(),
+                content: "Reply A".into(),
+                seq: 2,
+                fork_cursor: Some(UUID_A.into()),
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "u-b".into(),
+                kind: "user".into(),
+                content: "Prompt B".into(),
+                seq: 3,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "a-b".into(),
+                kind: "assistant".into(),
+                content: "Reply B".into(),
+                seq: 4,
+                fork_cursor: Some(UUID_B.into()),
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "u-c".into(),
+                kind: "user".into(),
+                content: "Prompt C".into(),
+                seq: 5,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "a-c".into(),
+                kind: "assistant".into(),
+                content: "Reply C".into(),
+                seq: 6,
+                fork_cursor: Some(UUID_C.into()),
+                ..Default::default()
+            },
         ],
     );
     write_chat_rows(
         &store_b_dir.join("runtime-session.stored.jsonl"),
         &[
-            ChatMsg { id: "fb-u".into(), kind: "user".into(), content: "Foreign B Prompt".into(), seq: 1, ..Default::default() },
-            ChatMsg { id: "fb-a".into(), kind: "assistant".into(), content: "Foreign B Reply".into(), seq: 2, fork_cursor: Some(UUID_B.into()), ..Default::default() },
+            ChatMsg {
+                id: "fb-u".into(),
+                kind: "user".into(),
+                content: "Foreign B Prompt".into(),
+                seq: 1,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "fb-a".into(),
+                kind: "assistant".into(),
+                content: "Foreign B Reply".into(),
+                seq: 2,
+                fork_cursor: Some(UUID_B.into()),
+                ..Default::default()
+            },
         ],
     );
 
@@ -800,7 +865,10 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
     {
         let mut mux = fixture.service.mux.write();
         let tab = mux.get_tab_mut(&whole_tab_id).unwrap();
-        assert_eq!(tab.fork_source_session_id.as_deref(), Some("runtime-session"));
+        assert_eq!(
+            tab.fork_source_session_id.as_deref(),
+            Some("runtime-session")
+        );
         assert_eq!(tab.restorable_launch.account_id.as_deref(), Some("acct-a"));
         assert_eq!(tab.restorable_launch.session_store.as_ref(), Some(&store_a));
         assert!(tab_fork_cursor(tab).is_none());
@@ -818,9 +886,15 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
     {
         let mut mux = fixture.service.mux.write();
         let tab = mux.get_tab_mut(&child_tab_id).unwrap();
-        assert_eq!(tab.fork_source_session_id.as_deref(), Some("runtime-session"));
+        assert_eq!(
+            tab.fork_source_session_id.as_deref(),
+            Some("runtime-session")
+        );
         assert_eq!(tab.restorable_launch.account_id.as_deref(), Some("acct-a"));
-        assert_eq!(tab.restorable_launch.account_namespace.as_deref(), Some("ns-a"));
+        assert_eq!(
+            tab.restorable_launch.account_namespace.as_deref(),
+            Some("ns-a")
+        );
         assert_eq!(tab.restorable_launch.session_store.as_ref(), Some(&store_a));
         assert_eq!(tab_fork_cursor(tab).as_deref(), Some(UUID_B));
         assert_eq!(
@@ -834,7 +908,10 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0).unwrap();
     assert_eq!(prefix_total, 4);
     assert_eq!(
-        prefix.iter().map(|r| r.content.as_str()).collect::<Vec<_>>(),
+        prefix
+            .iter()
+            .map(|r| r.content.as_str())
+            .collect::<Vec<_>>(),
         ["Prompt A", "Reply A", "Prompt B", "Reply B"]
     );
     // Legacy PTY/JSONL snapshot fallback never leaks full parent history for a cursor fork.
@@ -857,9 +934,11 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         .unwrap()
         .restorable_launch
         .session_store = None;
-    assert!(super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
-        .unwrap_err()
-        .starts_with("store_unavailable:"));
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("store_unavailable:")
+    );
 
     let mut wrong_provider_store = store_a.clone();
     wrong_provider_store.provider = "foreign-provider".into();
@@ -871,9 +950,11 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         .unwrap()
         .restorable_launch
         .session_store = Some(wrong_provider_store);
-    assert!(super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
-        .unwrap_err()
-        .starts_with("store_mismatch:"));
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("store_mismatch:")
+    );
 
     let mut wrong_profile_store = store_a.clone();
     wrong_profile_store.profile = Some("personal".into());
@@ -885,9 +966,11 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         .unwrap()
         .restorable_launch
         .session_store = Some(wrong_profile_store);
-    assert!(super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
-        .unwrap_err()
-        .starts_with("store_mismatch:"));
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("store_mismatch:")
+    );
 
     {
         let mut mux = fixture.service.mux.write();
@@ -898,9 +981,11 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
             "forkCursor": UUID_MISSING
         }));
     }
-    assert!(super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
-        .unwrap_err()
-        .starts_with("cursor_missing:"));
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("cursor_missing:")
+    );
 
     // 4. Once child's own transcript exists in store_a, inherited source is no longer consulted.
     {
@@ -919,219 +1004,4 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
     assert!(super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0).is_err());
 }
 
-#[test]
-fn item_cache_preserves_valid_fork_cursor_and_drops_stale_or_ineligible_cursors() {
-    use crate::service::agent_runtime::model::ItemCache;
-
-    const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
-    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
-    let mut cache = ItemCache::default();
-
-    // Backfill preserves valid complete assistant fork_cursor and strips ineligible user/empty cursors.
-    cache.reconcile_backfill(vec![
-        ChatMsg {
-            id: "u-a".into(),
-            kind: "user".into(),
-            content: "Prompt A".into(),
-            fork_cursor: Some(UUID_A.into()),
-            ..Default::default()
-        },
-        ChatMsg {
-            id: "a-b".into(),
-            kind: "assistant".into(),
-            content: "Reply B".into(),
-            fork_cursor: Some(UUID_B.into()),
-            ..Default::default()
-        },
-        ChatMsg {
-            id: "a-empty".into(),
-            kind: "assistant".into(),
-            content: String::new(),
-            fork_cursor: Some(UUID_A.into()),
-            ..Default::default()
-        },
-    ]);
-    assert_eq!(cache.get("u-a").unwrap().fork_cursor, None);
-    assert_eq!(cache.get("a-empty").unwrap().fork_cursor, None);
-    assert_eq!(cache.get("a-b").unwrap().fork_cursor.as_deref(), Some(UUID_B));
-
-    // Replacing a row with changed content and no cursor never lets the prior cursor survive.
-    cache.reconcile_live(
-        ChatMsg {
-            id: "a-b".into(),
-            kind: "assistant".into(),
-            content: "Reply B revised".into(),
-            fork_cursor: None,
-            ..Default::default()
-        },
-        100,
-    );
-    assert_eq!(cache.get("a-b").unwrap().fork_cursor, None);
-}
-
-#[test]
-fn thread_history_scope_and_cursor_guards_reject_mismatched_identity_and_ambiguous_or_display_cursors() {
-    use crate::service::agent_runtime::thread_history::{
-        has_unique_complete_assistant_cursor, verify_fork_scope, LiveForkScope,
-        ThreadHistoryBinding,
-    };
-
-    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
-    let current = ThreadHistoryBinding {
-        thread_id: "sess-1".into(),
-        binding_nonce: "nonce-1".into(),
-        epoch: 7,
-        account_id: None,
-        launch_profile: None,
-        installation_id: None,
-    };
-    let live = LiveForkScope {
-        provider: "claude".into(),
-        account_id: "acct-1".into(),
-        tab_account_id: Some("acct-1".into()),
-        launch_profile: Some("work".into()),
-        installation_id: Some("inst-1".into()),
-        store_provider: Some("claude".into()),
-        store_profile: Some("work".into()),
-    };
-    let exact_request = ThreadHistoryBinding {
-        account_id: Some("acct-1".into()),
-        launch_profile: Some("work".into()),
-        installation_id: Some("inst-1".into()),
-        ..current.clone()
-    };
-
-    assert!(verify_fork_scope(&exact_request, &current, &live, true).is_ok());
-    // Non-assistant-cursor callers omit optional scope fields and still pass when live state is consistent.
-    assert!(verify_fork_scope(&current, &current, &live, false).is_ok());
-
-    // Assistant-cursor callers MUST provide explicit matching account, profile, and installation bindings.
-    assert!(verify_fork_scope(&current, &current, &live, true)
-        .unwrap_err()
-        .starts_with("account_mismatch:"));
-    assert!(verify_fork_scope(
-        &ThreadHistoryBinding {
-            launch_profile: None,
-            ..exact_request.clone()
-        },
-        &current,
-        &live,
-        true,
-    )
-    .unwrap_err()
-    .starts_with("profile_mismatch:"));
-    assert!(verify_fork_scope(
-        &ThreadHistoryBinding {
-            installation_id: None,
-            ..exact_request.clone()
-        },
-        &current,
-        &live,
-        true,
-    )
-    .unwrap_err()
-    .starts_with("installation_mismatch:"));
-
-    // Mismatched thread, nonce, epoch, account, profile, installation, or drifted tab/store state all fail closed.
-    for (bad_req, bad_live) in [
-        (
-            ThreadHistoryBinding {
-                thread_id: "sess-other".into(),
-                ..exact_request.clone()
-            },
-            live.clone(),
-        ),
-        (
-            ThreadHistoryBinding {
-                binding_nonce: "nonce-stale".into(),
-                ..exact_request.clone()
-            },
-            live.clone(),
-        ),
-        (
-            ThreadHistoryBinding {
-                epoch: 8,
-                ..exact_request.clone()
-            },
-            live.clone(),
-        ),
-        (
-            ThreadHistoryBinding {
-                account_id: Some("acct-other".into()),
-                ..exact_request.clone()
-            },
-            live.clone(),
-        ),
-        (
-            ThreadHistoryBinding {
-                launch_profile: Some("personal".into()),
-                ..exact_request.clone()
-            },
-            live.clone(),
-        ),
-        (
-            ThreadHistoryBinding {
-                installation_id: Some("inst-other".into()),
-                ..exact_request.clone()
-            },
-            live.clone(),
-        ),
-        (
-            exact_request.clone(),
-            LiveForkScope {
-                tab_account_id: Some("acct-drifted".into()),
-                ..live.clone()
-            },
-        ),
-        (
-            exact_request.clone(),
-            LiveForkScope {
-                store_provider: Some("foreign-provider".into()),
-                ..live.clone()
-            },
-        ),
-        (
-            exact_request.clone(),
-            LiveForkScope {
-                store_profile: Some("drifted-profile".into()),
-                ..live.clone()
-            },
-        ),
-    ] {
-        assert!(verify_fork_scope(&bad_req, &current, &bad_live, true).is_err());
-    }
-
-    let assistant_b = ChatMsg {
-        id: "msg_b:text:0".into(),
-        kind: "assistant".into(),
-        content: "Answer B".into(),
-        tool_flow_id: Some("sess-1:turn:send-2".into()),
-        fork_cursor: Some(UUID_B.into()),
-        ..Default::default()
-    };
-    assert!(has_unique_complete_assistant_cursor(
-        &[assistant_b.clone()],
-        UUID_B,
-    ));
-    // Display id / tool_flow_id / "latest" / ambiguous / unverified all fail closed.
-    assert!(!has_unique_complete_assistant_cursor(
-        &[ChatMsg {
-            id: UUID_B.into(),
-            tool_flow_id: Some(UUID_B.into()),
-            fork_cursor: None,
-            ..assistant_b.clone()
-        }],
-        UUID_B,
-    ));
-    assert!(!has_unique_complete_assistant_cursor(
-        &[ChatMsg {
-            fork_cursor: Some("latest".into()),
-            ..assistant_b.clone()
-        }],
-        "latest",
-    ));
-    assert!(!has_unique_complete_assistant_cursor(
-        &[assistant_b.clone(), assistant_b],
-        UUID_B,
-    ));
-}
+mod cursor_guards;

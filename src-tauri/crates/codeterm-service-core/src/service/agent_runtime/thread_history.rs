@@ -350,7 +350,12 @@ async fn operate_with_policy(
             .as_ref()
             .ok_or("Thread history binding changed; refresh and try again")?;
         let require_explicit_scope = assistant_cursor_mode && !allow_whole_session_latest;
-        verify_fork_scope(requested_binding, &current, &live_scope, require_explicit_scope)?;
+        verify_fork_scope(
+            requested_binding,
+            &current,
+            &live_scope,
+            require_explicit_scope,
+        )?;
     }
     let turn_visible = {
         let cache = session.cache.lock();
@@ -505,7 +510,9 @@ pub(super) fn stamp_sdk_fork_scope(
     );
     params.insert(
         "expectedConfigDir".into(),
-        expected_config_dir.map(Value::String).unwrap_or(Value::Null),
+        expected_config_dir
+            .map(Value::String)
+            .unwrap_or(Value::Null),
     );
     Ok(())
 }
