@@ -194,7 +194,7 @@ it("observes readiness from the accepted snapshot when the ready event has alrea
   ready.tabs.general.boot_stage = "agent_ready";
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "complete_general_agent_first_run") {
-      events.get("tab-boot-stage")!({ payload: { tab_id: "general", stage: "agent_launching" } satisfies TabBootStageEvent });
+      emit("tab-boot-stage", { payload: { tab_id: "general", stage: "agent_launching" } satisfies TabBootStageEvent });
     }
     return command === "mux_get_state" ? ready : undefined;
   });
@@ -399,9 +399,9 @@ for (const success of [true, false]) {
       expect(host.querySelector('[role="status"]')?.textContent).toContain("Installing");
       expect(navigation.show).not.toHaveBeenCalled();
       const completion = { provider: "fixture", operation: "install", tab_id: "other-install", success: true, summary: "unrelated" };
-      await act(async () => events.get("provider-cli-completed")!({ payload: completion }));
+      await act(async () => emit("provider-cli-completed", { payload: completion }));
       expect(invoke).not.toHaveBeenCalledWith("complete_general_agent_first_run", expect.anything());
-      await act(async () => events.get("provider-cli-completed")!({ payload: { ...completion, tab_id: "own-install", success, summary: "opaque installer failure" } }));
+      await act(async () => emit("provider-cli-completed", { payload: { ...completion, tab_id: "own-install", success, summary: "opaque installer failure" } }));
       if (success) {
         expect(invoke).toHaveBeenCalledWith("complete_general_agent_first_run", { providerId: "fixture" });
         expect(navigation.show).toHaveBeenCalledExactlyOnceWith({ workspaceId: "welcome", tabId: "general" });
@@ -642,7 +642,7 @@ it("shows actionable official install route and retry when first-run install fai
     await act(async () => root.render(<FirstRunGeneralPicker providers={[missing]} />));
     const confirm = () => host.querySelector<HTMLButtonElement>("[data-testid=agent-picker-confirm]")!;
     await act(async () => confirm().click());
-    await act(async () => events.get("provider-cli-completed")!({
+    await act(async () => emit("provider-cli-completed", {
       payload: {
         provider: "fixture",
         operation: "install",
