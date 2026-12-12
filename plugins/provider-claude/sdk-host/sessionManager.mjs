@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  DIRECT_LOCAL_OWNER_ORIGIN,
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
@@ -36,12 +37,19 @@ import {
   validateRequestedModel,
 } from "./controls.mjs";
 import {
+  DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
+  createSessionRecord,
+  createSuggestionTailController,
   createTurnStreamState,
+  emptyPromptStream,
   extractMsgSessionId,
   handleSystemMessage,
   normalizeCommandsList,
   processTurnMessage,
+  resolveTurnOutcome,
+  teardownQueryHandle,
   validateAndBindRootSession,
+  withTimeout,
 } from "./stream.mjs";
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
@@ -62,31 +70,6 @@ export function defaultSdkLoader(
   });
 }
 
-function emptyPromptStream(signal) {
-  return {
-    async *[Symbol.asyncIterator]() {
-      if (signal?.aborted) return;
-      await new Promise((resolve) => {
-        if (!signal) {
-          resolve();
-          return;
-        }
-        signal.addEventListener("abort", resolve, { once: true });
-      });
-    },
-  };
-}
-
-function withTimeout(promise, ms, label) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
-}
-
 export class ClaudeSdkSessionManager {
   constructor({
     env = process.env,
@@ -96,6 +79,7 @@ export class ClaudeSdkSessionManager {
     allocateSessionId = () => crypto.randomUUID(),
     emit = () => {},
     controlTimeoutMs = DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
+    suggestionTailTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   } = {}) {
     this.env = env;
     this.secrets = collectSecrets(env);
@@ -121,6 +105,14 @@ export class ClaudeSdkSessionManager {
     this.activeTurn = null;
     this.pendingControls = new Map();
     this.closed = false;
+    this.suggestionTail = createSuggestionTailController({
+      emit: this.emit,
+      getSecrets: () => this.secrets,
+      isCurrentSession: (ref) => this.session === ref,
+      isClosed: () => this.closed,
+      hasActiveTurn: () => this.activeTurn !== null,
+      timeoutMs: suggestionTailTimeoutMs,
+    });
   }
 
   #fail(code, message, data) {
@@ -152,41 +144,8 @@ export class ClaudeSdkSessionManager {
     }));
   }
 
-  #createSessionRecord({
-    sessionId,
-    cwd,
-    model = null,
-    effort = null,
-    permissionMode = "default",
-    allowDangerouslySkipPermissions = false,
-    allowedTools = [],
-    disallowedTools = [],
-    systemPrompt = "",
-    persisted = false,
-    identityPinned = false,
-    forkedFrom = null,
-    forkConsumed = false,
-  }) {
-    return {
-      sessionId,
-      cwd,
-      model,
-      effort,
-      permissionMode,
-      allowDangerouslySkipPermissions,
-      allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
-      disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
-      systemPrompt,
-      persisted,
-      identityPinned,
-      forkedFrom,
-      forkConsumed,
-      knownChildren: new Map(),
-      childOrdinal: 0,
-      lastContextWindow: 0,
-      lastAutoCompactWindow: null,
-      scope: { ...this.launchScope },
-    };
+  #createSessionRecord(opts) {
+    return createSessionRecord(this.launchScope, opts);
   }
 
   handleClientResponse(id, result, error) {
@@ -487,6 +446,7 @@ export class ClaudeSdkSessionManager {
     const sdkMode = normalizeRuntimeModeToSdk(rawMode);
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
+    this.#cancelSuggestionTail();
     const sessionId = this.allocateSessionId();
     this.session = this.#createSessionRecord({
       sessionId,
@@ -559,6 +519,7 @@ export class ClaudeSdkSessionManager {
     const sdkMode = normalizeRuntimeModeToSdk(rawMode);
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
+    this.#cancelSuggestionTail();
     this.session = this.#createSessionRecord({
       sessionId: threadId,
       cwd,
@@ -590,6 +551,7 @@ export class ClaudeSdkSessionManager {
     if (!sourceThreadId) this.#fail(RPC_ERROR.INVALID_PARAMS, "Fork requires sessionId/sourceThreadId");
     const cwd = (typeof params.cwd === "string" && params.cwd.trim()) || this.session?.cwd || this.launchScope.cwd;
     const sdkMode = normalizeRuntimeModeToSdk(params.mode ?? params.permissionMode ?? this.session?.permissionMode ?? "default") || "default";
+    this.#cancelSuggestionTail();
 
     if (typeof this.sdk.forkSession === "function") {
       const forked = await this.sdk.forkSession(sourceThreadId, { dir: cwd });
@@ -746,6 +708,7 @@ export class ClaudeSdkSessionManager {
       auth,
       "Inference blocked until billing and entitlement authority are verified",
     );
+    this.#cancelSuggestionTail();
 
     const promptText = typeof params.prompt === "string" ? params.prompt : "";
     const attachments = Array.isArray(params.attachments) ? params.attachments : [];
@@ -801,6 +764,8 @@ export class ClaudeSdkSessionManager {
       sessionBindingOptions.sessionId = this.session.sessionId;
     }
 
+    const promptSuggestionsEnabled = params.promptSuggestions === true
+      && params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
     const queryOptions = {
       cwd: this.session.cwd,
       model: this.session.model || undefined,
@@ -815,6 +780,7 @@ export class ClaudeSdkSessionManager {
       replayUserMessages: true,
       extraArgs: { "replay-user-messages": null },
       includePartialMessages: true,
+      ...(promptSuggestionsEnabled ? { promptSuggestions: true } : {}),
       thinking: { type: "adaptive", display: "summarized" },
       settings: { showThinkingSummaries: true },
       pathToClaudeCodeExecutable: this.executablePath,
@@ -842,6 +808,8 @@ export class ClaudeSdkSessionManager {
       userText: promptText,
       attachments: sanitizedAttachments,
       releasePrompt,
+      controller,
+      promptSuggestionsEnabled,
       isDeferredForkTurn,
       forkSourceId,
     });
@@ -886,16 +854,24 @@ export class ClaudeSdkSessionManager {
     }
   }
 
+  #cancelSuggestionTail() {
+    return this.suggestionTail.cancel();
+  }
+
   async #drainTurn(turnId, queryHandle, {
     expectedUserUuid,
     sendId,
     userText,
     attachments,
     releasePrompt,
+    controller,
+    promptSuggestionsEnabled = false,
     isDeferredForkTurn = false,
     forkSourceId = null,
   }) {
     let emittedTurnStarted = false;
+    let sawStreamEof = false;
+    let pendingTail = null;
     const streamState = createTurnStreamState({
       expectedUserUuid,
       sendId,
@@ -903,10 +879,17 @@ export class ClaudeSdkSessionManager {
       attachments,
     });
     const ctx = this.#streamContext();
+    const iterator = queryHandle[Symbol.asyncIterator]();
 
     try {
-      for await (const msg of queryHandle) {
+      while (true) {
+        const step = await iterator.next();
+        if (step.done) {
+          sawStreamEof = true;
+          break;
+        }
         if (this.closed) break;
+        const msg = step.value;
         const guard = validateAndBindRootSession(this.session, msg, {
           allowFreshInitBind: !isDeferredForkTurn,
           allowDeferredForkBind: isDeferredForkTurn,
@@ -923,6 +906,9 @@ export class ClaudeSdkSessionManager {
         processTurnMessage(ctx, threadId, turnId, msg, streamState);
         if (streamState.sawResult) {
           releasePrompt();
+          if (promptSuggestionsEnabled) {
+            break;
+          }
         }
       }
 
@@ -943,24 +929,10 @@ export class ClaudeSdkSessionManager {
         }
       }
 
-      let status;
-      let error = null;
-      if (this.activeTurn?.controller.signal.aborted) {
-        status = "interrupted";
-      } else if (streamState.resultOutcome === "failed") {
-        status = "failed";
-        error = streamState.resultError || "Claude turn ended with an error";
-      } else if (streamState.resultOutcome === "success") {
-        if (streamState.sawUserAccepted) {
-          status = "completed";
-        } else {
-          status = "failed";
-          error = "Claude SDK finished without confirming user message delivery";
-        }
-      } else {
-        status = "failed";
-        error = "Claude SDK stream ended without a terminal result";
-      }
+      const { status, error } = resolveTurnOutcome(
+        streamState,
+        Boolean(this.activeTurn?.controller.signal.aborted),
+      );
 
       if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
@@ -969,6 +941,24 @@ export class ClaudeSdkSessionManager {
           status,
           ...(error ? { error } : {}),
         }));
+      }
+      if (
+        promptSuggestionsEnabled
+        && !sawStreamEof
+        && !this.closed
+        && status === "completed"
+        && this.session?.sessionId
+        && !controller?.signal?.aborted
+      ) {
+        pendingTail = {
+          iterator,
+          queryHandle,
+          controller,
+          releasePrompt,
+          threadId: this.session.sessionId,
+          turnId,
+          sessionRef: this.session,
+        };
       }
       return { status, error, userAccepted: streamState.sawUserAccepted };
     } catch (error) {
@@ -989,11 +979,17 @@ export class ClaudeSdkSessionManager {
       if (this.activeTurn?.turnId === turnId) {
         this.activeTurn = null;
       }
+      if (pendingTail) {
+        this.suggestionTail.start(pendingTail);
+      } else if (!sawStreamEof) {
+        void teardownQueryHandle(iterator, queryHandle);
+      }
     }
   }
 
   async interruptTurn() {
     this.#requireInitialized();
+    this.#cancelSuggestionTail();
     this.#cancelPendingControls("Turn interrupted by owner");
     if (!this.activeTurn) {
       return { interrupted: false };
@@ -1019,6 +1015,7 @@ export class ClaudeSdkSessionManager {
       await this.activeTurn.query.setModel(checked.model);
     }
     if (this.session) {
+      this.#cancelSuggestionTail();
       this.session.model = checked.model;
       this.#emitSessionUpdated();
     }
@@ -1069,6 +1066,13 @@ export class ClaudeSdkSessionManager {
       }
     }
 
+    if (
+      nextModel !== this.session.model
+      || nextEffort !== this.session.effort
+      || nextSdkMode !== this.session.permissionMode
+    ) {
+      this.#cancelSuggestionTail();
+    }
     this.session.model = nextModel;
     this.session.effort = nextEffort;
     this.session.permissionMode = nextSdkMode;
@@ -1100,6 +1104,7 @@ export class ClaudeSdkSessionManager {
       auth,
       "Compaction requires verified account authority",
     );
+    this.#cancelSuggestionTail();
 
     const controller = new AbortController();
     const scopedEnv = buildScopedSdkEnv(this.env, {
@@ -1160,6 +1165,7 @@ export class ClaudeSdkSessionManager {
   async close() {
     if (this.closed) return { closed: true };
     this.closed = true;
+    await this.#cancelSuggestionTail();
     this.#cancelPendingControls("Session closed");
     if (this.activeTurn) {
       this.activeTurn.controller.abort();

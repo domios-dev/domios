@@ -588,6 +588,9 @@ pub struct AgentConfig {
     pub continue_after_restart: bool,
     /// Owner-set `read-only` or `workspace-write` limit for delegated launches; unset keeps no limit.
     pub sandbox_ceiling: Option<String>,
+    /// Opt-in for native SDK next-prompt suggestions in the shared composer (off by default).
+    #[serde(default)]
+    pub native_prompt_suggestions: bool,
 }
 
 impl Default for AgentConfig {
@@ -599,6 +602,7 @@ impl Default for AgentConfig {
             resume_sessions: true,
             continue_after_restart: true,
             sandbox_ceiling: None,
+            native_prompt_suggestions: false,
         }
     }
 }

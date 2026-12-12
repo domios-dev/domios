@@ -15,6 +15,8 @@ pub(super) use compaction::CompactionState;
 #[path = "subscriber/apply.rs"]
 mod apply;
 pub(super) use apply::publish_events;
+#[cfg(test)]
+pub(crate) use apply::publish_live_events;
 
 #[path = "subscriber/turn_lifecycle.rs"]
 mod turn_lifecycle;

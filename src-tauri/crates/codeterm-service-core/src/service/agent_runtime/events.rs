@@ -96,6 +96,11 @@ pub enum RuntimeEvent {
         thread_id: String,
         title: String,
     },
+    PromptSuggestionOffered {
+        thread_id: String,
+        turn_id: String,
+        suggestion: String,
+    },
     Warning {
         id: String,
         message: String,
@@ -611,6 +616,15 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             thread_id: thread_id.clone(),
             title: title.clone(),
         },
+        AgentRuntimeEvent::PromptSuggestion {
+            thread_id,
+            turn_id,
+            suggestion,
+        } => RuntimeEvent::PromptSuggestionOffered {
+            thread_id: thread_id.clone(),
+            turn_id: turn_id.clone(),
+            suggestion: suggestion.clone(),
+        },
     }
 }
 
@@ -710,7 +724,9 @@ pub fn fold(maps: &mut RuntimeMaps, epoch: u64, event: &RuntimeEvent) {
             item.kind = "compaction".into();
             upsert_item(maps, thread_id, item);
         }
-        RuntimeEvent::ThreadReverted { .. } | RuntimeEvent::SessionTitleUpdated { .. } => {}
+        RuntimeEvent::ThreadReverted { .. }
+        | RuntimeEvent::SessionTitleUpdated { .. }
+        | RuntimeEvent::PromptSuggestionOffered { .. } => {}
         RuntimeEvent::Warning { id, message } => {
             let mut item = ChatMsg::default();
             item.id = id.clone();

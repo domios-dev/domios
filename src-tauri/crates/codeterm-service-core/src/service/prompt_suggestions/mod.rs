@@ -108,11 +108,49 @@ pub(crate) fn is_tab_eligible(svc: &ServiceContext, tab_id: &str) -> bool {
     true
 }
 
+pub(crate) fn provider_supports_native_prompt_suggestions(session: &Session) -> bool {
+    session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|provider| provider.agent_runtime())
+        .and_then(|cap| cap.sdk_runtime)
+        .is_some_and(|sdk| sdk.native_prompt_suggestions)
+}
+
+fn tab_provider_supports_native_prompt_suggestions(svc: &ServiceContext, tab_id: &str) -> bool {
+    let provider_id = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab_id).and_then(|tab| tab.agent_type.clone())
+    };
+    let Some(provider_id) = provider_id else {
+        return false;
+    };
+    svc.agent_registry
+        .with_provider(&provider_id, |provider| {
+            provider
+                .agent_runtime()
+                .and_then(|cap| cap.sdk_runtime)
+                .is_some_and(|sdk| sdk.native_prompt_suggestions)
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn is_native_sdk_turn_eligible(svc: &ServiceContext, tab_id: &str) -> bool {
+    let cfg = svc.configuration();
+    if !cfg.prompt_suggestions_enabled || !cfg.agent.native_prompt_suggestions {
+        return false;
+    }
+    is_tab_eligible(svc, tab_id)
+}
+
 fn is_error_message(msg: &ChatMsg) -> bool {
     if msg.kind == "error" || msg.tool_error == Some(true) {
         return true;
     }
-    if msg.kind == "system" && msg.system_subtype.as_deref() == Some("error") {
+    if msg.kind == "system"
+        && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error"))
+    {
         return true;
     }
     let lower = msg.content.trim().to_lowercase();
@@ -130,7 +168,8 @@ pub(crate) struct RecentExchange {
 pub(crate) fn extract_recent_exchange(messages: &[ChatMsg]) -> Option<RecentExchange> {
     let last_substantive = messages.iter().rev().find(|msg| {
         matches!(msg.kind.as_str(), "user" | "assistant" | "error")
-            || (msg.kind == "system" && msg.system_subtype.as_deref() == Some("error"))
+            || (msg.kind == "system"
+                && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error")))
     })?;
     if last_substantive.kind != "assistant"
         || last_substantive.content.trim().is_empty()
@@ -207,6 +246,106 @@ fn commit_and_emit(
     }
 }
 
+pub(crate) fn on_runtime_turn_working(
+    svc: &ServiceContext,
+    tab_id: &str,
+    binding_nonce: &str,
+    epoch: u64,
+    turn_id: Option<&str>,
+) {
+    if svc
+        .prompt_suggestion_store()
+        .observe_native_working(tab_id, binding_nonce, epoch, turn_id)
+    {
+        emit_changed(svc, &PromptSuggestionPayload::empty(tab_id));
+    }
+}
+
+pub(crate) fn prepare_native_turn_completed(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &Arc<Session>,
+    binding_nonce: &str,
+    epoch: u64,
+    thread_id: &str,
+    turn_id: &str,
+) {
+    if !provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
+    if !is_native_sdk_turn_eligible(svc, tab_id) {
+        svc.clear_prompt_suggestion(tab_id);
+        return;
+    }
+    let has_error_tail = {
+        let messages = session.cache.lock().snapshot();
+        messages
+            .iter()
+            .rev()
+            .find(|msg| {
+                matches!(msg.kind.as_str(), "user" | "assistant" | "error")
+                    || (msg.kind == "system"
+                        && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error")))
+            })
+            .is_some_and(is_error_message)
+    };
+    if has_error_tail {
+        svc.clear_prompt_suggestion(tab_id);
+        return;
+    }
+    let turn_key = format!("{thread_id}:{turn_id}");
+    if svc.prompt_suggestion_store().begin_native_turn(
+        tab_id,
+        binding_nonce,
+        epoch,
+        turn_id,
+        turn_key,
+    ) {
+        emit_changed(svc, &PromptSuggestionPayload::empty(tab_id));
+    }
+}
+
+pub(crate) fn on_native_runtime_suggestion(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &Arc<Session>,
+    binding_nonce: &str,
+    epoch: u64,
+    thread_id: &str,
+    turn_id: &str,
+    raw_suggestion: &str,
+    live: bool,
+) {
+    if !live
+        || !provider_supports_native_prompt_suggestions(session)
+        || !is_native_sdk_turn_eligible(svc, tab_id)
+    {
+        return;
+    }
+    if session.context.lock().active_turn_id.is_some() {
+        return;
+    }
+    if !session.completions.lock().contains(thread_id, turn_id) {
+        return;
+    }
+    let Some(filtered) = filter::accept_suggestion(raw_suggestion) else {
+        return;
+    };
+    let turn_key = format!("{thread_id}:{turn_id}");
+    if svc.prompt_suggestion_store().commit_native_turn(
+        tab_id,
+        binding_nonce,
+        epoch,
+        &turn_key,
+        filtered.clone(),
+    ) {
+        emit_changed(
+            svc,
+            &PromptSuggestionPayload::active(tab_id, turn_key, filtered),
+        );
+    }
+}
+
 pub(crate) fn on_runtime_turn_completed(
     svc: &ServiceContext,
     tab_id: &str,
@@ -214,6 +353,9 @@ pub(crate) fn on_runtime_turn_completed(
     thread_id: &str,
     turn_id: &str,
 ) {
+    if provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
     if !is_tab_eligible(svc, tab_id) {
         return;
     }
@@ -315,9 +457,59 @@ impl ServiceContext {
         emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
     }
 
+    pub fn dismiss_prompt_suggestion_for_turn(&self, tab_id: &str, turn_key: Option<&str>) {
+        match turn_key {
+            Some(expected) => {
+                if self
+                    .prompt_suggestion_store()
+                    .clear_if_turn(tab_id, expected)
+                {
+                    emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+                }
+            }
+            None => self.dismiss_prompt_suggestion(tab_id),
+        }
+    }
+
+    pub fn arm_native_prompt_suggestion_turn(&self, tab_id: &str, claim: store::NativeTurnClaim) {
+        if self.prompt_suggestion_store().arm_native_turn(tab_id, claim) {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn disarm_native_prompt_suggestion_claim(
+        &self,
+        tab_id: &str,
+        claim: &store::NativeTurnClaim,
+    ) {
+        self.prompt_suggestion_store()
+            .disarm_native_claim(tab_id, claim);
+    }
+
+    pub fn clear_displayed_prompt_suggestion(&self, tab_id: &str) {
+        if self.prompt_suggestion_store().clear_displayed(tab_id) {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
     pub fn clear_prompt_suggestion(&self, tab_id: &str) {
         if self.prompt_suggestion_store().clear(tab_id) {
             emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn clear_all_prompt_suggestions(&self) {
+        for tab_id in self.prompt_suggestion_store().clear_all() {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn clear_native_prompt_suggestions(&self) {
+        let tabs = self.prompt_suggestion_store().tab_ids();
+        for tab_id in tabs {
+            if tab_provider_supports_native_prompt_suggestions(self, &tab_id) {
+                self.clear_prompt_suggestion(&tab_id);
+            }
         }
     }
 

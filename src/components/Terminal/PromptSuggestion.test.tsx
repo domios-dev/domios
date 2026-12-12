@@ -22,7 +22,13 @@ import {
   type PromptSuggestionBlockers,
   type PromptSuggestionPayload,
 } from "./promptSuggestionModel";
-import { __setPromptSuggestionClientForTest } from "./usePromptSuggestion";
+import {
+  __setPromptSuggestionClientForTest,
+  isPromptSuggestionEnabledForProvider,
+  usePromptSuggestion,
+} from "./usePromptSuggestion";
+import { defaultConfig } from "../../hooks/useConfig";
+import type { ProviderDescriptor } from "../../lib/types";
 
 const PROMPT_SUGGESTION_CSS_PATH = path.resolve(
   process.cwd(),
@@ -708,5 +714,266 @@ describe("ChatComposer prompt suggestions", () => {
     const css = readFileSync(PROMPT_SUGGESTION_CSS_PATH, "utf8");
     expect(css).toMatch(/\.ct-prompt-suggestion\s*\{[^}]*animation:\s*[^;]+;/s);
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.ct-prompt-suggestion\s*\{[^}]*animation:\s*none;/s);
+  });
+
+  it("10. capability opt-in defaults off for native providers, respects global switch, and leaves Codex unchanged", () => {
+    const nativeProvider = {
+      id: "claude",
+      agent_runtime: { sdkRuntime: { nativePromptSuggestions: true } },
+    } as unknown as ProviderDescriptor;
+    const codexProvider = {
+      id: "codex",
+      agent_runtime: { sdkRuntime: { nativePromptSuggestions: false } },
+    } as unknown as ProviderDescriptor;
+
+    const def = defaultConfig();
+    expect(def.agent.native_prompt_suggestions).toBe(false);
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, def)).toBe(false);
+    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, def)).toBe(true);
+
+    const optedIn = { ...def, agent: { ...def.agent, native_prompt_suggestions: true } };
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, optedIn)).toBe(true);
+    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, optedIn)).toBe(true);
+
+    const globalOff = { ...optedIn, prompt_suggestions_enabled: false };
+    expect(isPromptSuggestionEnabledForProvider("claude", nativeProvider, globalOff)).toBe(false);
+    expect(isPromptSuggestionEnabledForProvider("codex", codexProvider, globalOff)).toBe(false);
+  });
+
+  it("11. typing invalidates pending server hints once and session switch/restore clears visible hints", async () => {
+    setCoarsePointerMatch(false);
+    const h = await mountComposer("tab-pending-inval", { initialSuggestion: null });
+    await typeInto(h.el, "a");
+    await typeInto(h.el, "ab");
+    await flush();
+    expect(h.dismissCalls).toEqual(["tab-pending-inval"]);
+
+    await typeInto(h.el, "");
+    await h.emitSuggestion({ tab_id: "tab-pending-inval", turn_key: "turn-restore", text: "Review diff" });
+    expect(h.host.querySelector('[data-testid="prompt-suggestion-text"]')?.textContent).toBe("Review diff");
+
+    await h.updateMux((s) => {
+      s.tabs["tab-pending-inval"] = {
+        ...s.tabs["tab-pending-inval"],
+        session_binding_nonce: "nonce-2",
+        agent_session_id: "session-2",
+      };
+    });
+    await flush();
+    expect(h.host.querySelector('[data-testid="prompt-suggestion-overlay"]')).toBeNull();
+  });
+});
+
+describe("usePromptSuggestion native invalidation lifecycle", () => {
+  interface HookProps {
+    tabId: string;
+    blockers: PromptSuggestionBlockers;
+    enabled: boolean;
+    sessionKey: string;
+    invalidateOnInactive: boolean;
+  }
+
+  async function mountHook(
+    initial: HookProps,
+    serverState: { current: PromptSuggestionPayload | null },
+  ) {
+    const dismissCalls: Array<{ tabId: string; turnKey?: string }> = [];
+    const subscribers = new Set<(payload: PromptSuggestionPayload) => void>();
+    __setPromptSuggestionClientForTest({
+      async fetch() {
+        return serverState.current;
+      },
+      async dismiss(id, turnKey) {
+        dismissCalls.push({ tabId: id, turnKey });
+        if (!turnKey || serverState.current?.turn_key === turnKey) {
+          serverState.current = null;
+        }
+      },
+      async subscribe(handler) {
+        subscribers.add(handler);
+        return () => { subscribers.delete(handler); };
+      },
+    });
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    let latest!: ReturnType<typeof usePromptSuggestion>;
+    let setProps!: (patch: Partial<HookProps>) => void;
+
+    function Probe() {
+      const [props, setState] = useState<HookProps>(initial);
+      setProps = (patch) => setState((prev) => ({ ...prev, ...patch }));
+      latest = usePromptSuggestion(
+        props.tabId,
+        props.blockers,
+        props.enabled,
+        props.sessionKey,
+        props.invalidateOnInactive,
+      );
+      return null;
+    }
+
+    await act(async () => { root.render(<Probe />); });
+    await flush();
+
+    return {
+      get current() { return latest; },
+      dismissCalls,
+      async update(patch: Partial<HookProps>) {
+        await act(async () => { setProps(patch); });
+        await flush();
+      },
+      async emit(payload: PromptSuggestionPayload) {
+        await act(async () => {
+          for (const handler of subscribers) handler(payload);
+        });
+        await flush();
+      },
+      async unmount() {
+        await act(async () => { root.unmount(); });
+        host.remove();
+      },
+    };
+  }
+
+  it("invalidates visible and pending native hints across switch-away-back and inactive mounts until a new eligible turn", async () => {
+    const server = { current: { tab_id: "tab-vis", turn_key: "t-vis-1", text: "Check logs" } as PromptSuggestionPayload | null };
+    const h1 = await mountHook({
+      tabId: "tab-vis",
+      blockers: unblocked(),
+      enabled: true,
+      sessionKey: "claude:n1",
+      invalidateOnInactive: true,
+    }, server);
+    try {
+      expect(h1.current.offered?.text).toBe("Check logs");
+      await h1.update({ blockers: { ...unblocked(), isActive: false } });
+      expect(h1.dismissCalls).toEqual([{ tabId: "tab-vis", turnKey: "t-vis-1" }]);
+      await h1.update({ blockers: unblocked() });
+      expect(h1.current.offered).toBeNull();
+      await h1.emit({ tab_id: "tab-vis", turn_key: "t-vis-1", text: "Check logs" });
+      expect(h1.current.offered).toBeNull();
+      // New eligible turn re-opens offering.
+      await h1.update({ blockers: { ...unblocked(), agentBusy: true } });
+      await h1.update({ blockers: unblocked() });
+      await h1.emit({ tab_id: "tab-vis", turn_key: "t-vis-2", text: "Run build" });
+      expect(h1.current.offered?.text).toBe("Run build");
+    } finally {
+      await h1.unmount();
+    }
+
+    // Pending hint: switch away before arrival, switch back, late offer dropped until new turn.
+    const pendingServer = { current: null as PromptSuggestionPayload | null };
+    const h2 = await mountHook({
+      tabId: "tab-pend",
+      blockers: unblocked(),
+      enabled: true,
+      sessionKey: "claude:n1",
+      invalidateOnInactive: true,
+    }, pendingServer);
+    try {
+      await h2.update({ blockers: { ...unblocked(), isActive: false } });
+      expect(h2.dismissCalls).toEqual([{ tabId: "tab-pend", turnKey: undefined }]);
+      await h2.update({ blockers: unblocked() });
+      await h2.emit({ tab_id: "tab-pend", turn_key: "t-pend-1", text: "Late after blur" });
+      expect(h2.current.offered).toBeNull();
+      expect(h2.dismissCalls.at(-1)).toEqual({ tabId: "tab-pend", turnKey: "t-pend-1" });
+      await h2.update({ blockers: { ...unblocked(), agentBusy: true } });
+      await h2.update({ blockers: unblocked() });
+      await h2.emit({ tab_id: "tab-pend", turn_key: "t-pend-2", text: "Fresh hint" });
+      expect(h2.current.offered?.text).toBe("Fresh hint");
+    } finally {
+      await h2.unmount();
+    }
+
+    // Mounted inactive: initial active and inactive arrivals are invalidated and never shown on entry.
+    const inactiveServer = { current: { tab_id: "tab-inact", turn_key: "t-inact-1", text: "Mounted inactive" } as PromptSuggestionPayload | null };
+    const h3 = await mountHook({
+      tabId: "tab-inact",
+      blockers: { ...unblocked(), isActive: false },
+      enabled: true,
+      sessionKey: "claude:n1",
+      invalidateOnInactive: true,
+    }, inactiveServer);
+    try {
+      expect(h3.current.offered).toBeNull();
+      expect(h3.dismissCalls).toEqual([{ tabId: "tab-inact", turnKey: "t-inact-1" }]);
+      await h3.emit({ tab_id: "tab-inact", turn_key: "t-inact-2", text: "Arrived while inactive" });
+      expect(h3.dismissCalls.at(-1)).toEqual({ tabId: "tab-inact", turnKey: "t-inact-2" });
+      await h3.update({ blockers: unblocked() });
+      expect(h3.current.offered).toBeNull();
+      await h3.update({ blockers: { ...unblocked(), agentBusy: true } });
+      await h3.update({ blockers: unblocked() });
+      await h3.emit({ tab_id: "tab-inact", turn_key: "t-inact-3", text: "New active turn" });
+      expect(h3.current.offered?.text).toBe("New active turn");
+    } finally {
+      await h3.unmount();
+    }
+  });
+
+  it("blocks delayed offer after typing and clearing during a turn, blocks stale re-enable, and keeps Codex unchanged", async () => {
+    const server = { current: null as PromptSuggestionPayload | null };
+    const h = await mountHook({
+      tabId: "tab-type",
+      blockers: { ...unblocked(), agentBusy: true },
+      enabled: true,
+      sessionKey: "claude:n1",
+      invalidateOnInactive: true,
+    }, server);
+    try {
+      await act(async () => { h.current.consumeOnInput(); });
+      await h.update({ blockers: { ...unblocked(), agentBusy: true, draftEmpty: false } });
+      await h.update({ blockers: { ...unblocked(), agentBusy: true, draftEmpty: true } });
+      await h.update({ blockers: unblocked() });
+      await h.emit({ tab_id: "tab-type", turn_key: "t-typed-1", text: "Delayed after type-clear" });
+      expect(h.current.offered).toBeNull();
+      expect(h.dismissCalls).toEqual([
+        { tabId: "tab-type", turnKey: undefined },
+        { tabId: "tab-type", turnKey: "t-typed-1" },
+      ]);
+
+      // New eligible turn works.
+      await h.update({ blockers: { ...unblocked(), agentBusy: true } });
+      await h.update({ blockers: unblocked() });
+      await h.emit({ tab_id: "tab-type", turn_key: "t-typed-2", text: "Review diff" });
+      expect(h.current.offered?.text).toBe("Review diff");
+
+      // Disable and re-enter does not resurrect stale server hint; unmount does not delete newer turns.
+      server.current = { tab_id: "tab-type", turn_key: "t-stale-dis", text: "Stale before disable" };
+      const dismissBeforeDisable = h.dismissCalls.length;
+      await h.update({ enabled: false });
+      expect(h.dismissCalls.length).toBe(dismissBeforeDisable);
+      await h.update({ enabled: true });
+      expect(h.current.offered).toBeNull();
+      expect(h.dismissCalls.at(-1)).toEqual({ tabId: "tab-type", turnKey: "t-stale-dis" });
+
+      const dismissBeforeUnmount = h.dismissCalls.length;
+      await h.unmount();
+      expect(h.dismissCalls.length).toBe(dismissBeforeUnmount);
+    } catch (err) {
+      await h.unmount();
+      throw err;
+    }
+
+    // Codex (invalidateOnInactive = false) preserves hide-and-reshow on tab switch.
+    const codexServer = { current: { tab_id: "tab-codex", turn_key: "cx-1", text: "Run cargo test" } as PromptSuggestionPayload | null };
+    const cx = await mountHook({
+      tabId: "tab-codex",
+      blockers: unblocked(),
+      enabled: true,
+      sessionKey: "codex:n1",
+      invalidateOnInactive: false,
+    }, codexServer);
+    try {
+      expect(cx.current.offered?.text).toBe("Run cargo test");
+      await cx.update({ blockers: { ...unblocked(), isActive: false } });
+      expect(cx.current.offered).toBeNull();
+      expect(cx.dismissCalls).toEqual([]);
+      await cx.update({ blockers: unblocked() });
+      expect(cx.current.offered?.text).toBe("Run cargo test");
+    } finally {
+      await cx.unmount();
+    }
   });
 });

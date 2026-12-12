@@ -44,6 +44,9 @@ export function AgentsOverview({
   const { providers, loading, error } = useAgentProviders(remoteTarget?.id);
   const authToken = daemonAuthToken(config.api);
   const apiHeaders: HeadersInit = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  const nativeSuggestionProviders = providers.filter(
+    (p) => p.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true,
+  );
 
   return (
     <div className="flex flex-col gap-3" data-testid="settings-agents-overview">
@@ -81,6 +84,15 @@ export function AgentsOverview({
       />
 
       <OrchestrationGroup config={config} onUpdate={onUpdate} />
+
+      {nativeSuggestionProviders.length > 0 && (
+        <NativePromptSuggestionsCard
+          globalEnabled={config.prompt_suggestions_enabled !== false}
+          checked={Boolean(config.agent?.native_prompt_suggestions)}
+          providerNames={nativeSuggestionProviders.map((p) => p.display_name)}
+          onChange={(v) => onUpdate("agent", { native_prompt_suggestions: v })}
+        />
+      )}
 
       <SettingsCardAnchor id="supporter-agent" focused={focusCard === "supporter-agent"}>
         {remoteTarget ? (
@@ -227,6 +239,17 @@ export function AgentProviderScreen({
           onChange={(v) => onProviderConfigChange(provider.id, { visible_in_menu: v })}
         />
       </SettingsCard>
+      {provider.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true && (
+        <NativePromptSuggestionsCard
+          globalEnabled={fullConfig.prompt_suggestions_enabled !== false}
+          checked={Boolean(fullConfig.agent?.native_prompt_suggestions)}
+          providerNames={[provider.display_name]}
+          onChange={(v) => onUpdateFullConfig({
+            ...fullConfig,
+            agent: { ...fullConfig.agent, native_prompt_suggestions: v },
+          })}
+        />
+      )}
       {supportsPresets && (
         remoteTarget ? (
           <SettingsCard
@@ -283,6 +306,39 @@ function NumberRow({
         className="w-20 bg-[var(--ct-bg)] border border-[var(--ct-border)] rounded px-3 py-1.5 text-xs text-[var(--ct-fg)] text-right focus:border-[var(--ct-accent)] focus:outline-none"
       />
     </label>
+  );
+}
+
+function NativePromptSuggestionsCard({
+  globalEnabled,
+  checked,
+  providerNames,
+  onChange,
+}: {
+  globalEnabled: boolean;
+  checked: boolean;
+  providerNames: string[];
+  onChange: (value: boolean) => void;
+}) {
+  const scopeLabel = providerNames.length > 0 ? providerNames.join(", ") : "supporting SDK harnesses";
+  return (
+    <div data-testid="settings-native-prompt-suggestions">
+      <SettingsCard
+        icon={<Sparkles size={16} />}
+        title="Next-prompt suggestions"
+        description={`Off by default. When enabled, eligible interactive ${scopeLabel} sessions offer one editable Tab suggestion after a completed reply without sending automatically.`}
+      >
+        <Toggle
+          label="Native next-prompt suggestions"
+          checked={checked}
+          disabled={!globalEnabled}
+          description={globalEnabled
+            ? "Uses the provider SDK's native post-turn suggestion stream on opted-in interactive turns only."
+            : "Global prompt suggestions (prompt_suggestions_enabled) are currently disabled."}
+          onChange={onChange}
+        />
+      </SettingsCard>
+    </div>
   );
 }
 

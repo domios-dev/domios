@@ -377,12 +377,16 @@ async fn run_inner(
         }
         validate_runtime_plan(&capability, &context, operation, &next)
             .map_err(|reason| RuntimeFailure::Refused(reason.to_string()))?;
+        let mut armed_native_suggestion_claim: Option<
+            crate::service::prompt_suggestions::store::NativeTurnClaim,
+        > = None;
         if capability.sdk_runtime.is_some() {
             if let RuntimeAction::Request { call } = &mut next.action {
                 if let Some(obj) = call.params.as_object_mut() {
-                    // Strip any plugin-authored origin/scope fields before host stamping.
+                    // Strip any plugin-authored origin/scope/suggestion fields before host stamping.
                     obj.remove("hostTurnOrigin");
                     obj.remove("expectedScope");
+                    obj.remove("promptSuggestions");
                     if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
@@ -399,6 +403,35 @@ async fn run_inner(
                         }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
+                        }
+                        let supports_native_suggestions = capability
+                            .sdk_runtime
+                            .as_ref()
+                            .is_some_and(|sdk| sdk.native_prompt_suggestions);
+                        let native_suggestions = direct_local_owner
+                            && supports_native_suggestions
+                            && crate::service::prompt_suggestions::is_native_sdk_turn_eligible(
+                                svc,
+                                &context.tab_id,
+                            );
+                        if native_suggestions {
+                            obj.insert("promptSuggestions".into(), Value::Bool(true));
+                            let turn_id = obj
+                                .get("turnId")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|id| !id.is_empty())
+                                .map(str::to_owned);
+                            let claim =
+                                crate::service::prompt_suggestions::store::NativeTurnClaim {
+                                    binding_nonce: context.binding_nonce.clone(),
+                                    epoch: context.epoch,
+                                    turn_id,
+                                };
+                            svc.arm_native_prompt_suggestion_turn(&context.tab_id, claim.clone());
+                            armed_native_suggestion_claim = Some(claim);
+                        } else if supports_native_suggestions {
+                            svc.clear_prompt_suggestion(&context.tab_id);
                         }
                     }
                 }
@@ -455,6 +488,8 @@ async fn run_inner(
                 let captured_login = super::super::login::declared_operation_witness(operation);
                 let captured_switch = switch_guard.clone();
                 let captured_claim = switch_authority.clone();
+                let captured_native_claim = armed_native_suggestion_claim.clone();
+                let captured_tab_id = context.tab_id.clone();
                 let fallback_witness = fallback_settings.as_ref().and(turn_starts.clone());
                 let guard: rpc::PrewriteGuard = Arc::new(move || {
                     let result = (|| {
@@ -520,6 +555,12 @@ async fn run_inner(
                         Ok(())
                     })();
                     result.map_err(|reason| {
+                        if let Some(native_claim) = &captured_native_claim {
+                            owner.disarm_native_prompt_suggestion_claim(
+                                &captured_tab_id,
+                                native_claim,
+                            );
+                        }
                         if captured_claim
                             .as_ref()
                             .is_some_and(|authority| authority.was_claimed())
@@ -550,7 +591,7 @@ async fn run_inner(
                         .iter()
                         .any(|kind| kind == operation.kind())
                 {
-                    return super::super::turn_requests::run(
+                    let outcome = super::super::turn_requests::run(
                         svc,
                         session,
                         process,
@@ -560,8 +601,19 @@ async fn run_inner(
                         Some(guard),
                     )
                     .await;
+                    if let (Err(err), Some(claim)) = (&outcome, &armed_native_suggestion_claim) {
+                        if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
+                            svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);
+                        }
+                    }
+                    return outcome;
                 }
                 let reply = process.client.request_guarded(call, Some(guard)).await;
+                if let (Err(err), Some(claim)) = (&reply, &armed_native_suggestion_claim) {
+                    if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
+                        svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);
+                    }
+                }
                 #[cfg(debug_assertions)]
                 submit_stages(&format!("rpc_reply:{}", call.method));
                 reply?

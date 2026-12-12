@@ -55,10 +55,18 @@ impl ServiceContext {
                     .map(|status| (tab_id.clone(), status))
             })
             .collect();
-        let clear_suggestion_tabs: Vec<String> = statuses
+        let working_clear_tabs: Vec<String> = statuses
             .iter()
             .filter(|(tab_id, status)| {
-                matches!(status, TabStatus::Working | TabStatus::Waiting)
+                matches!(status, TabStatus::Working)
+                    && status_transition(published.get(*tab_id).copied(), **status).is_some()
+            })
+            .map(|(tab_id, _)| tab_id.clone())
+            .collect();
+        let waiting_clear_tabs: Vec<String> = statuses
+            .iter()
+            .filter(|(tab_id, status)| {
+                matches!(status, TabStatus::Waiting)
                     && status_transition(published.get(*tab_id).copied(), **status).is_some()
             })
             .map(|(tab_id, _)| tab_id.clone())
@@ -86,7 +94,10 @@ impl ServiceContext {
             },
         );
         drop(published);
-        for tab_id in clear_suggestion_tabs {
+        for tab_id in working_clear_tabs {
+            self.clear_displayed_prompt_suggestion(&tab_id);
+        }
+        for tab_id in waiting_clear_tabs {
             self.clear_prompt_suggestion(&tab_id);
         }
         // A turn boundary follows its transcript write; re-read without waiting on FSEvents.

@@ -472,7 +472,8 @@
         "minHostRuntimeVersion": "18.14.0",
         "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
         "requiredCliBinary": "claude",
-        "nativeLocalOwnerSubscription": true
+        "nativeLocalOwnerSubscription": true,
+        "nativePromptSuggestions": true
       },
       "inheritedEnvironmentExclusions": [
         "CLAUDECODE",
@@ -540,6 +541,7 @@
         "usage/updated",
         "rateLimits/updated",
         "request/resolved",
+        "prompt/suggestion",
         "error"
       ],
       "runtimeModes": [

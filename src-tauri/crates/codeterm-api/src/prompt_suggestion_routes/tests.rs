@@ -103,7 +103,31 @@ async fn prompt_suggestion_routes_get_dismiss_and_auth() {
         PromptSuggestionPayload::active(&tab, "turn-7".into(), "commit the changes".into())
     );
 
+    let mismatched = app
+        .clone()
+        .oneshot(req(
+            Method::DELETE,
+            format!("/api/tabs/{tab}/prompt-suggestion?turn_key=other-turn"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(mismatched.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        svc_fixture.service.get_prompt_suggestion(&tab),
+        PromptSuggestionPayload::active(&tab, "turn-7".into(), "commit the changes".into())
+    );
+
     let dismissed = app
+        .clone()
+        .oneshot(req(
+            Method::DELETE,
+            format!("/api/tabs/{tab}/prompt-suggestion?turn_key=turn-7"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(dismissed.status(), StatusCode::NO_CONTENT);
+
+    let unscoped = app
         .clone()
         .oneshot(req(
             Method::DELETE,
@@ -111,7 +135,7 @@ async fn prompt_suggestion_routes_get_dismiss_and_auth() {
         ))
         .await
         .unwrap();
-    assert_eq!(dismissed.status(), StatusCode::NO_CONTENT);
+    assert_eq!(unscoped.status(), StatusCode::NO_CONTENT);
 
     let after = app
         .clone()
