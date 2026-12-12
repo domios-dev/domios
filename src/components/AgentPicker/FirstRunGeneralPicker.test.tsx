@@ -30,7 +30,13 @@ import { FirstRunControls } from "./FirstRunControls";
 import { invalidateAgentProviders, useAgentProviders } from "../../hooks/useAgentProviders";
 import type { ProviderCliStatus } from "../../lib/providerCli";
 
-const events = new Map<string, (event: { payload: unknown }) => void>();
+type Listener = (event: { payload: unknown }) => void;
+const events = new Map<string, Set<Listener>>();
+function emit(name: string, event: { payload: unknown }) {
+  const listeners = events.get(name);
+  if (!listeners?.size) throw new Error(`No listener for ${name}`);
+  for (const listener of [...listeners]) listener(event);
+}
 
 it("offers named cards while independent installation checks run and keeps the selected ready card usable", async () => {
   invalidateAgentProviders();
@@ -95,8 +101,13 @@ it("models installation, startup, readiness and failure recovery", () => {
 beforeEach(() => {
   localJson.mockReset().mockResolvedValue({ consent: "on", queued: 0, has_device_id: true, has_user_id: false });
   vi.mocked(listen).mockImplementation(async (name, handler) => {
-    events.set(name, handler as (event: { payload: unknown }) => void);
-    return () => { events.delete(name); };
+    const listeners = events.get(name) ?? new Set<Listener>();
+    listeners.add(handler as Listener);
+    events.set(name, listeners);
+    return () => {
+      listeners.delete(handler as Listener);
+      if (!listeners.size && events.get(name) === listeners) events.delete(name);
+    };
   });
 });
 
@@ -114,7 +125,7 @@ for (const stage of ["agent_ready", "spawn_failed"] as const) {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "get_config") return config;
       if (command === "complete_general_agent_first_run") {
-        events.get("config-changed")!({ payload: { ...config, general_agent: { ...config.general_agent, first_run_complete: true } } });
+        emit("config-changed", { payload: { ...config, general_agent: { ...config.general_agent, first_run_complete: true } } });
       }
       return command === "mux_get_state" ? snapshot() : undefined;
     });
@@ -134,15 +145,15 @@ for (const stage of ["agent_ready", "spawn_failed"] as const) {
       await act(async () => confirm.click());
       expect(confirm.disabled).toBe(true);
       expect(mesh.disabled).toBe(false);
-      await act(async () => events.get("tab-boot-stage")!({ payload: { tab_id: "unrelated", stage } satisfies TabBootStageEvent }));
+      await act(async () => emit("tab-boot-stage", { payload: { tab_id: "unrelated", stage } satisfies TabBootStageEvent }));
       expect(confirm.disabled).toBe(true);
       for (const pending of ["launch_binding_unconfirmed", "launch_deadline_elapsed"] as const) {
-        await act(async () => events.get("tab-boot-stage")!({ payload: { tab_id: "general", stage: pending, reason: "opaque pending binding" } satisfies TabBootStageEvent }));
+        await act(async () => emit("tab-boot-stage", { payload: { tab_id: "general", stage: pending, reason: "opaque pending binding" } satisfies TabBootStageEvent }));
         expect(confirm.disabled).toBe(true);
         expect(host.textContent).not.toContain("opaque pending binding");
         expect(events.has("tab-boot-stage")).toBe(true);
       }
-      await act(async () => events.get("tab-boot-stage")!({ payload: { tab_id: "general", stage, reason: "opaque launch error" } satisfies TabBootStageEvent }));
+      await act(async () => emit("tab-boot-stage", { payload: { tab_id: "general", stage, reason: "opaque launch error" } satisfies TabBootStageEvent }));
       expect(confirm.disabled).toBe(false);
       expect(mesh.disabled).toBe(false);
       expect(host.textContent?.includes("opaque launch error")).toBe(stage === "spawn_failed");

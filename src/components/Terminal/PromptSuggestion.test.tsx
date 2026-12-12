@@ -407,12 +407,13 @@ describe("promptSuggestionModel", () => {
 describe("ChatComposer prompt suggestions", () => {
   it.each([false, true])("keeps first-run waiting neutral for coarse pointer %s and permits typed work", async (coarse) => {
     setCoarsePointerMatch(coarse);
-    const h = await mountComposer("tab-first-run");
+    const tabId = coarse ? "tab-first-run-touch" : "tab-first-run-keyboard";
+    const h = await mountComposer(tabId);
     const placeholder = h.el.placeholder;
-    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "intro", text: "opaque hint" });
+    await h.emitSuggestion({ tab_id: tabId, turn_key: "intro", text: "opaque hint" });
     const staleButton = h.host.querySelector<HTMLButtonElement>('[data-testid="prompt-suggestion-accept"]');
     await h.updateProps({ awaitingFirstRunChoice: true });
-    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "intro-late", text: "opaque late hint" });
+    await h.emitSuggestion({ tab_id: tabId, turn_key: "intro-late", text: "opaque late hint" });
     expect(h.el.placeholder).toBe(placeholder);
     expect(h.el.getAttribute("aria-describedby")).toBeNull();
     h.el.focus();
@@ -427,10 +428,10 @@ describe("ChatComposer prompt suggestions", () => {
     await flush();
     expect(h.sends).toEqual(["opaque direct work"]);
     await h.updateProps({ awaitingFirstRunChoice: false });
-    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "intro-late", text: "opaque late hint" });
+    await h.emitSuggestion({ tab_id: tabId, turn_key: "intro-late", text: "opaque late hint" });
     await act(async () => { h.el.dispatchEvent(keydownEvent("Tab")); });
     expect(h.el.value).toBe("");
-    await h.emitSuggestion({ tab_id: "tab-first-run", turn_key: "fresh", text: "opaque fresh hint" });
+    await h.emitSuggestion({ tab_id: tabId, turn_key: "fresh", text: "opaque fresh hint" });
     h.el.focus();
     await act(async () => { h.el.dispatchEvent(keydownEvent("Tab")); });
     expect(h.el.value).toBe("opaque fresh hint");
