@@ -2346,9 +2346,9 @@ function projectBackgroundTaskRow(ctx, state, rawTask, turnId) {
     background_kind: kind,
     background_status: incomingStatus,
     background_is_backgrounded: rawTask.isBackgrounded === true,
-    background_can_stop: rawTask.canStop === true && incomingStatus === "running" && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0),
+    background_can_stop: rawTask.canStop === true && incomingStatus === "running" && rawTask.stopping !== true && rawTask.stopUnconfirmed !== true && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0),
     background_stopping: rawTask.stopping === true && incomingStatus === "running",
-    ...rawTask.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {},
+    ...rawTask.stopUnconfirmed === true && incomingStatus === "running" ? { background_stop_unconfirmed: true } : {},
     ...asText4(rawTask.label) ? { background_label: asText4(rawTask.label) } : {},
     ...asText4(rawTask.command) ? { background_command: asText4(rawTask.command) } : {},
     ...asText4(rawTask.description) ? { background_description: asText4(rawTask.description) } : {},
@@ -2714,7 +2714,7 @@ function runtimeReduce(ctx, raw, frames) {
         const startedAtMs = incomingStarted ?? (sameRun ? prevStarted : void 0);
         const completedAtMs = asNonNegInt(params.completedAtMs);
         const toolStatus = agentState === "running" ? "running" : agentState === "failed" ? "error" : agentState === "stopped" ? "interrupted" : "completed";
-        const canStopAgent = params.canStop === true && agentState === "running" && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0);
+        const canStopAgent = params.canStop === true && agentState === "running" && params.stopping !== true && params.stopUnconfirmed !== true && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0);
         const item = stamp(state, {
           id: `agent:${agentId}`,
           seq: state.seq + 1,
@@ -2742,7 +2742,7 @@ function runtimeReduce(ctx, raw, frames) {
             ...typeof params.isBackgrounded === "boolean" ? { background_is_backgrounded: params.isBackgrounded } : {},
             ...canStopAgent ? { background_can_stop: true } : {},
             ...params.stopping === true && agentState === "running" ? { background_stopping: true } : {},
-            ...params.stopUnconfirmed === true ? { background_stop_unconfirmed: true } : {},
+            ...params.stopUnconfirmed === true && agentState === "running" ? { background_stop_unconfirmed: true } : {},
             ...progress ? { background_progress: progress } : {},
             ...startedAtMs !== void 0 ? { background_started_at_ms: startedAtMs } : {},
             ...completedAtMs !== void 0 ? { background_completed_at_ms: completedAtMs } : {},
@@ -2791,7 +2791,8 @@ function runtimeReduce(ctx, raw, frames) {
               ...prevInput,
               background_status: "unknown",
               background_can_stop: false,
-              background_stopping: false
+              background_stopping: false,
+              background_stop_unconfirmed: false
             }
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: updated });
@@ -2810,7 +2811,8 @@ function runtimeReduce(ctx, raw, frames) {
               ...prevInput,
               background_status: "unknown",
               background_can_stop: false,
-              background_stopping: false
+              background_stopping: false,
+              background_stop_unconfirmed: false
             }
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: updated });
