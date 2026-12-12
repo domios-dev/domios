@@ -107,24 +107,29 @@ pub(crate) fn open(
                     if let Some(tab) = owner.mux.write().get_tab_mut(&target).filter(|tab| {
                         tab.session_binding_nonce.as_deref() == Some(binding.as_str())
                     }) {
-                        let existing_reason = tab
+                        let failure_code = tab
                             .agent_runtime_state
                             .as_ref()
                             .filter(|state| state["state"] == "degraded")
-                            .and_then(|state| state["reason"].as_str())
-                            .map(str::trim)
-                            .filter(|reason| !reason.is_empty())
-                            .map(|reason| safe_reason(reason, None));
-                        let reason = existing_reason
-                            .unwrap_or_else(|| safe_reason(&error.to_string(), None));
+                            .and_then(|state| {
+                                serde_json::from_value::<RuntimeFailureCode>(
+                                    state["failureCode"].clone(),
+                                )
+                                .ok()
+                            })
+                            .unwrap_or_else(|| runtime_failure_code(&error));
                         let epoch = tab
                             .agent_runtime_state
                             .as_ref()
                             .and_then(|state| state["epoch"].as_u64())
                             .unwrap_or(0);
-                        tab.agent_runtime_state = Some(
-                            json!({"state":"degraded","epoch":epoch,"auth":"unknown","reason":reason}),
-                        );
+                        tab.agent_runtime_state = Some(json!({
+                            "state": "degraded",
+                            "epoch": epoch,
+                            "auth": "unknown",
+                            "failureCode": failure_code,
+                            "reason": "Account sign-in could not start"
+                        }));
                     }
                     crate::service::provider_accounts::login_changed(&owner, &target);
                 }
@@ -187,4 +192,32 @@ pub(crate) async fn close(svc: &ServiceContext, context: &OpenedContext) -> Resu
     }
     engine::stop(svc, tab).await?;
     svc.close_tab_async(tab).await
+}
+
+fn runtime_failure_code(error: &RuntimeFailure) -> RuntimeFailureCode {
+    match error {
+        RuntimeFailure::Deadline => RuntimeFailureCode::Deadline,
+        RuntimeFailure::SpawnFailed { .. }
+        | RuntimeFailure::OwnedCleanupPending(_)
+        | RuntimeFailure::ProcessExited { .. }
+        | RuntimeFailure::PipeEof
+        | RuntimeFailure::PipeFailure { .. }
+        | RuntimeFailure::SseEventTooLarge { .. }
+        | RuntimeFailure::WrittenAwaitingEvidence => RuntimeFailureCode::ProcessUnavailable,
+        RuntimeFailure::InvalidFrame(_) | RuntimeFailure::ProtocolError { .. } => {
+            RuntimeFailureCode::ProtocolError
+        }
+        RuntimeFailure::HookFailed(_) => RuntimeFailureCode::HookFailed,
+        RuntimeFailure::Refused(_)
+        | RuntimeFailure::ReplyRefused { .. }
+        | RuntimeFailure::PrewriteRefused(_) => RuntimeFailureCode::RuntimeStartUnbound,
+        RuntimeFailure::SignInRequired => RuntimeFailureCode::AuthenticationRequired,
+        RuntimeFailure::ConversationMissing => RuntimeFailureCode::ThreadNotFound,
+        RuntimeFailure::ModelUnavailable { .. } => RuntimeFailureCode::ModelUnavailable,
+        RuntimeFailure::SessionLoadRefused(_) => RuntimeFailureCode::SessionLoadRefused,
+        RuntimeFailure::SessionStoreUnavailable { .. } => {
+            RuntimeFailureCode::SessionStoreUnavailable
+        }
+        RuntimeFailure::Superseded => RuntimeFailureCode::BindingMismatch,
+    }
 }

@@ -187,11 +187,13 @@ it("routes duplicate and failed additions to retry without adding a row or expos
   expect(login.render).not.toHaveBeenCalled();
   await click("Use a different account");
   expect(onAction).toHaveBeenLastCalledWith({ action: "retryAdd" });
-  snapshot = { ...snapshot, adding: { context, status: "failed", details: "opaque diagnostic" } };
+  snapshot = { ...snapshot, adding: { context, status: "failed", error: "opaque inline error", details: "opaque diagnostic" } };
   await render();
+  expect(host.textContent).toContain("Couldn't add the account.");
   const details = host.querySelector("details")!;
   expect(details.open).toBe(false);
   expect(details.textContent).toContain("opaque diagnostic");
+  expect(host.textContent).not.toContain("opaque inline error");
   await click("Try again");
   expect(onAction).toHaveBeenLastCalledWith({ action: "retryAdd" });
   expect(host.querySelectorAll("[data-account-id]")).toHaveLength(2);

@@ -327,21 +327,139 @@ fn cli_login_provider_with_agent_runtime_opens_method_picker_and_enforces_sdk_tr
 }
 
 #[test]
-fn degraded_sign_in_runtime_preserves_sanitized_reason_and_falls_back_when_empty() {
+fn degraded_sign_in_runtime_maps_typed_failure_codes_and_never_projects_untrusted_text() {
+    let secret = "opaque-secret-token-value";
+    let bearer = "Bearer opaque-bearer-credential";
+    let callback_url = "https://oauth.example.test/callback?code=opaque-callback-code";
+    let leaked_reason = format!("runtime failed: {secret} {bearer} {callback_url}");
+
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let provider = format!("degraded-fixture-{}", uuid::Uuid::new_v4().simple());
+    let usual = fixture.temp.path().join("usual-home");
+    std::fs::create_dir_all(&usual).unwrap();
+    super::super::test_support::configure(
+        &fixture.service,
+        fixture.temp.path().join("account-data"),
+        fixture.temp.path().join("config.json"),
+    )
+    .unwrap();
+    let manifest = PluginManifest::from_json_str(
+        &json!({
+            "id": provider,
+            "version": "1.0.0",
+            "displayName": "Fixture",
+            "capabilities": { "agentProvider": true, "binaryName": "fixture-cli", "cliBinary": "fixture-cli" },
+            "accounts": {
+                "homeEnvironment": "ACCOUNT_ACTOR_TEST_HOME",
+                "defaultHome": usual,
+                "secretEnvironment": ["ACCOUNT_ACTOR_TEST_TOKEN"],
+                "isolatedPaths": ["auth.json"],
+                "sharedPaths": [],
+                "continuation": "unverified"
+            },
+            "cliLogin": {
+                "methods": [{ "id": "browser", "label": "Browser", "args": ["login"] }],
+                "urlPattern": "(https://example.test/[^ ]+)",
+                "timeoutMs": 1000,
+                "codeInput": false
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(JsProvider::new(
+            manifest,
+            Arc::new(PluginVm::from_source(&provider, "module.exports={}".into()).unwrap()),
+        )));
+
+    begin(&fixture.service, &provider, None).unwrap();
+    let tab_id = project(&fixture.service, &provider)
+        .adding
+        .unwrap()
+        .context
+        .unwrap()
+        .tab_id;
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .agent_runtime_state = Some(json!({
+            "state": "degraded",
+            "epoch": 1,
+            "auth": "unknown",
+            "failureCode": "invalid_schema",
+            "reason": &leaked_reason,
+        }));
+    changed(&fixture.service, &tab_id);
+    let projected = project(&fixture.service, &provider);
+    let adding = projected.adding.as_ref().unwrap();
+    assert_eq!(adding.status, "failed");
+    assert_eq!(adding.error.as_deref(), Some("Couldn't add the account."));
     assert_eq!(
-        sanitized_runtime_reason(Some("  invalid_schema:\n\tinvalid\x07 runtime  ")),
-        "invalid_schema: invalid runtime"
+        adding.details.as_deref(),
+        Some("The sign-in runtime returned an incompatible protocol response. Cancel and try again.")
+    );
+    let serialized = serde_json::to_string(adding).unwrap();
+    for forbidden in [secret, bearer, callback_url, "opaque-callback-code"] {
+        assert!(
+            !serialized.contains(forbidden),
+            "unexpected secret or url fragment in projection: {forbidden}"
+        );
+    }
+    cancel(&fixture.service, &provider, None, projected.id.as_deref()).unwrap();
+    assert!(project(&fixture.service, &provider).adding.is_none());
+
+    assert_eq!(
+        degraded_runtime_details(&json!({
+            "state": "degraded",
+            "failureCode": "process_unavailable",
+            "reason": &leaked_reason,
+        })),
+        "The sign-in runtime failed to start or exited unexpectedly. Cancel and try again."
     );
     assert_eq!(
-        sanitized_runtime_reason(Some("   \n\t  ")),
+        degraded_runtime_details(&json!({
+            "state": "degraded",
+            "failureCode": "deadline",
+            "reason": &leaked_reason,
+        })),
+        "The sign-in runtime timed out before becoming ready. Cancel and try again."
+    );
+    assert_eq!(
+        degraded_runtime_details(&json!({
+            "state": "degraded",
+            "failureCode": "runtime_start_unbound",
+            "reason": &leaked_reason,
+        })),
+        "The sign-in runtime refused to initialize for this account. Cancel and try again."
+    );
+    assert_eq!(
+        degraded_runtime_details(&json!({
+            "state": "degraded",
+            "failureCode": "session_store_unavailable",
+            "reason": &leaked_reason,
+        })),
+        "The isolated account store is unavailable for sign-in. Cancel and try again."
+    );
+    let untrusted_code = degraded_runtime_details(&json!({
+        "state": "degraded",
+        "failureCode": format!("unknown:{secret}:{callback_url}"),
+        "reason": &leaked_reason,
+    }));
+    assert_eq!(
+        untrusted_code,
         "The sign-in runtime could not start. Cancel and try again."
     );
+    assert!(!untrusted_code.contains(secret));
+    assert!(!untrusted_code.contains(callback_url));
     assert_eq!(
-        sanitized_runtime_reason(None),
+        degraded_runtime_details(&json!({ "state": "degraded", "reason": &leaked_reason })),
         "The sign-in runtime could not start. Cancel and try again."
     );
-    let oversized = "x".repeat(400);
-    let bounded = sanitized_runtime_reason(Some(&oversized));
-    assert_eq!(bounded.chars().count(), 300);
-    assert!(bounded.ends_with('…'));
 }
