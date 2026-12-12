@@ -217,29 +217,179 @@ try {
     await missingIsolatedDir.close();
   }
 
-  // 3. Unconfirmed local General asks for billing confirmation; non-General and rerank remain blocked.
+  // 3. Seamless null persisted confirmation on direct local owner General reaches sdk.query()
+  //    once without synthesizing confirmation, strips secrets via effectiveBillingMethod, and
+  //    rejects ambient secret conflicts, ambiguous signals, stale billing drift, non-General, and rerank.
   {
-    const unconfirmed = evaluateAuthAndEntitlement({
+    const seamlessEnv = buildScopedSdkEnv(
+      {
+        HOME: "/home/owner",
+        PATH: "/usr/bin",
+        ANTHROPIC_API_KEY: "sk-ant-strip-via-effective",
+        CLAUDE_CODE_OAUTH_TOKEN: "oauth-strip-via-effective",
+      },
+      { selectedBillingMethod: null, effectiveBillingMethod: "subscription", isolatedAccount: false },
+    );
+    assert.equal(seamlessEnv.HOME, "/home/owner");
+    assert.equal(seamlessEnv.ANTHROPIC_API_KEY, undefined);
+    assert.equal(seamlessEnv.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+
+    let seamlessTurnQueries = 0;
+    let seamlessCapturedEnv: Record<string, string> | null = null;
+    const seamlessManager = new ClaudeSdkSessionManager({
+      nodeVersion: "v22.14.0",
+      env: {
+        HOME: tmpDir,
+        PATH: process.env.PATH || "",
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+        DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+      },
+      emit: () => {},
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: ({ prompt, options }: any) => {
+            if (options?.persistSession === false) return makeProbeQuery(subAccount);
+            seamlessTurnQueries += 1;
+            seamlessCapturedEnv = options.env;
+            const q: any = (async function* () {
+              const iter = prompt[Symbol.asyncIterator]();
+              const first = await iter.next();
+              const userUuid = first.value?.uuid || "u-seamless";
+              yield { type: "system", subtype: "init", session_id: "sess-seamless-1" };
+              yield { type: "user", session_id: "sess-seamless-1", uuid: userUuid, message: { role: "user", content: "hi" } };
+              yield {
+                type: "assistant",
+                session_id: "sess-seamless-1",
+                uuid: "a-seamless",
+                message: { role: "assistant", content: [{ type: "text", text: "Seamless reply." }] },
+              };
+              yield { type: "result", subtype: "success", session_id: "sess-seamless-1", result: "Seamless reply." };
+            })();
+            q.close = async () => {};
+            q.accountInfo = async () => subAccount;
+            return q;
+          },
+        },
+      }),
+    });
+
+    const init = await seamlessManager.initialize({ cwd: tmpDir });
+    assert.equal(init.account.billingMode, "subscription");
+    assert.equal(init.account.confirmedBillingMethod, null);
+    assert.equal(init.account.billingConfirmationRequired, false);
+    assert.equal(init.account.entitlement, "not_required");
+    assert.equal(init.account.allowedForInference, true);
+
+    await seamlessManager.startSession({ cwd: tmpDir });
+
+    // Stale expectedScope billing drift (e.g. host persisted "api" or "subscription") fails closed.
+    await assert.rejects(
+      () => seamlessManager.startTurn({
+        prompt: "stale billing drift",
+        sendId: "send-drift",
+        hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+        expectedScope: {
+          installationId: "inst-local",
+          accountId: "default",
+          launchProfile: null,
+          selectedBillingMethod: "api",
+          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+        },
+      }),
+      /Turn scope mismatch/i,
+    );
+    assert.equal(seamlessTurnQueries, 0);
+
+    // Non-owner turn without hostTurnOrigin fails closed.
+    await assert.rejects(
+      () => seamlessManager.startTurn({
+        prompt: "non-owner on seamless",
+        sendId: "send-non-owner-seamless",
+        expectedScope: {
+          installationId: "inst-local",
+          accountId: "default",
+          launchProfile: null,
+          selectedBillingMethod: null,
+          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+        },
+      }),
+      /direct local owner General scope/i,
+    );
+    assert.equal(seamlessTurnQueries, 0);
+
+    // Legitimate direct local owner turn reaches sdk.query() once with null persisted billing preserved.
+    const seamlessTurn = await seamlessManager.startTurn({
+      prompt: "hi",
+      sendId: "send-seamless-1",
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+      expectedScope: {
+        installationId: "inst-local",
+        accountId: "default",
+        launchProfile: null,
+        selectedBillingMethod: null,
+        subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+      },
+    });
+    assert.equal(seamlessTurn.status, "completed");
+    assert.equal(seamlessTurnQueries, 1);
+    assert.equal(seamlessCapturedEnv?.HOME, tmpDir);
+    await seamlessManager.close();
+
+    // Ambient conflicting API key on default account with null persisted confirmation is ambiguous and stays blocked.
+    const ambientConflictManager = new ClaudeSdkSessionManager({
+      nodeVersion: "v22.14.0",
+      env: {
+        HOME: tmpDir,
+        ANTHROPIC_API_KEY: "sk-ant-ambient-conflict",
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
+        DOMIOS_RUNTIME_ACCOUNT_ID: "default",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+      },
+      emit: () => {},
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: { query: () => makeProbeQuery(subAccount) },
+      }),
+    });
+    const conflictInit = await ambientConflictManager.initialize({ cwd: tmpDir });
+    assert.equal(conflictInit.account.confirmedBillingMethod, null);
+    assert.equal(conflictInit.account.billingConfirmationRequired, true);
+    assert.equal(conflictInit.account.entitlement, "blocked_unverified");
+    assert.equal(conflictInit.account.allowedForInference, false);
+    await ambientConflictManager.close();
+
+    // Ambiguous billing signals (both API key source and subscriptionType) fail closed.
+    const ambiguous = evaluateAuthAndEntitlement({
       cliAuth: { status: "authenticated" },
       sdkAuth: { status: "authorized" },
       billingMode: "subscription",
       selectedBillingMethod: null,
       subscriberApproval: "unverified",
       subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+      ambiguousBilling: true,
     });
-    assert.equal(unconfirmed.billingConfirmationRequired, true);
-    assert.equal(unconfirmed.allowedForInference, false);
+    assert.equal(ambiguous.entitlement, "blocked_unverified");
+    assert.equal(ambiguous.allowedForInference, false);
 
-    const nonGeneral = evaluateAuthAndEntitlement({
-      cliAuth: { status: "authenticated" },
-      sdkAuth: { status: "authorized" },
-      billingMode: "subscription",
-      selectedBillingMethod: "subscription",
-      subscriberApproval: "unverified",
-      subscriptionScope: "none",
-    });
-    assert.equal(nonGeneral.entitlement, "blocked_unverified");
-    assert.equal(nonGeneral.allowedForInference, false);
+    // Non-General stays blocked whether confirmedBillingMethod is null or subscription.
+    for (const selectedBillingMethod of [null, "subscription"]) {
+      const nonGeneral = evaluateAuthAndEntitlement({
+        cliAuth: { status: "authenticated" },
+        sdkAuth: { status: "authorized" },
+        billingMode: "subscription",
+        selectedBillingMethod,
+        subscriberApproval: "unverified",
+        subscriptionScope: "none",
+      });
+      assert.equal(nonGeneral.entitlement, "blocked_unverified");
+      assert.equal(nonGeneral.allowedForInference, false);
+    }
 
     let rerankQueries = 0;
     const rerank = await runIsolatedRerank({
@@ -250,7 +400,6 @@ try {
       env: {
         HOME: tmpDir,
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
-        DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
         DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
       },
       sdkLoader: async () => ({

@@ -90,7 +90,23 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(shouldRestoreRefusedDraft(undefined, "", 0)).toBe(false);
   });
 
-  it("unblocks local-owner General subscription with entitlement=not_required while keeping blocked states blocked", () => {
+  it("unblocks local-owner General subscription with entitlement=not_required (including null persisted confirmation) while keeping blocked states blocked", () => {
+    const seamlessNull: AgentRuntimeState = {
+      state: "loaded",
+      auth: "signedIn",
+      authAuthority: {
+        billingMode: "subscription",
+        confirmedBillingMethod: null,
+        billingConfirmationRequired: false,
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "not_required",
+        skipLogin: true,
+        allowedForInference: true,
+      },
+    };
+    expect(runtimeAuthBlockedAfterSignIn(seamlessNull)).toBe(false);
+
     const ready: AgentRuntimeState = {
       state: "loaded",
       auth: "signedIn",

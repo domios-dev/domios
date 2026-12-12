@@ -209,6 +209,7 @@ pub fn preflight_chat_send_auth_authority(
             ));
         }
         let billing_mode = auth.get("billingMode").and_then(Value::as_str);
+        let auth_confirmed = auth.get("confirmedBillingMethod").and_then(Value::as_str);
         if billing_mode == Some("subscription") {
             if !eligible {
                 return Err(refusal_before_write(
@@ -220,16 +221,35 @@ pub fn preflight_chat_send_auth_authority(
                     "Native subscription turns require a direct local owner send from General.",
                 ));
             }
-            if confirmed.as_deref() != Some("subscription") {
+            if !matches!(confirmed.as_deref(), None | Some("subscription")) {
                 return Err(refusal_before_write(
-                    "Confirm Subscription billing for this account before sending.",
+                    "Confirmed billing method conflicts with the active subscription account; update billing selection or recheck account access.",
                 ));
             }
-        } else if matches!(billing_mode, Some("api" | "sso"))
-            && confirmed.as_deref() != billing_mode
-        {
+            if auth_confirmed != confirmed.as_deref() {
+                return Err(refusal_before_write(
+                    "Account billing state changed since readiness was checked; recheck account access before sending.",
+                ));
+            }
+            let live_ready = auth.get("cliAuth").and_then(Value::as_str) == Some("authenticated")
+                && auth.get("sdkAuth").and_then(Value::as_str) == Some("authorized")
+                && auth.get("allowedForInference").and_then(Value::as_bool) == Some(true)
+                && matches!(
+                    auth.get("entitlement").and_then(Value::as_str),
+                    Some("not_required" | "verified")
+                );
+            if !live_ready {
+                return Err(refusal_before_write(auth_refusal_message(auth)));
+            }
+        } else if matches!(billing_mode, Some("api" | "sso")) {
+            if confirmed.as_deref() != billing_mode || auth_confirmed != confirmed.as_deref() {
+                return Err(refusal_before_write(
+                    "Confirmed billing method no longer matches the active account; recheck account access.",
+                ));
+            }
+        } else {
             return Err(refusal_before_write(
-                "Confirmed billing method no longer matches the active account; recheck account access.",
+                "Account billing mode is unknown or unverified; recheck account access before sending.",
             ));
         }
     } else if provider_supports_local_owner_subscription(svc, &provider_id)
@@ -313,22 +333,44 @@ pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
             )));
         }
         let billing_mode = auth.get("billingMode").and_then(Value::as_str);
+        let auth_confirmed = auth.get("confirmedBillingMethod").and_then(Value::as_str);
         if billing_mode == Some("subscription") {
             if !eligible || !direct_local_owner {
                 return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
                     "Native subscription turns require a direct local owner send in General.",
                 )));
             }
-            if confirmed.as_deref() != Some("subscription") {
+            if !matches!(confirmed.as_deref(), None | Some("subscription")) {
                 return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                    "Subscription billing confirmation is missing or stale; confirm billing before sending.",
+                    "Confirmed billing method conflicts with the active subscription account; update billing selection or recheck account access.",
                 )));
             }
-        } else if matches!(billing_mode, Some("api" | "sso"))
-            && confirmed.as_deref() != billing_mode
-        {
+            if auth_confirmed != confirmed.as_deref() {
+                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
+                    "Account billing state changed since readiness was checked; recheck account access before sending.",
+                )));
+            }
+            let live_ready = auth.get("cliAuth").and_then(Value::as_str) == Some("authenticated")
+                && auth.get("sdkAuth").and_then(Value::as_str) == Some("authorized")
+                && auth.get("allowedForInference").and_then(Value::as_bool) == Some(true)
+                && matches!(
+                    auth.get("entitlement").and_then(Value::as_str),
+                    Some("not_required" | "verified")
+                );
+            if !live_ready {
+                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
+                    auth_refusal_message(auth),
+                )));
+            }
+        } else if matches!(billing_mode, Some("api" | "sso")) {
+            if confirmed.as_deref() != billing_mode || auth_confirmed != confirmed.as_deref() {
+                return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
+                    "Confirmed billing method no longer matches the active account; recheck account access.",
+                )));
+            }
+        } else {
             return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                "Confirmed billing method no longer matches the active account; recheck account access.",
+                "Account billing mode is unknown or unverified; recheck account access before sending.",
             )));
         }
     } else if provider_supports_local_owner_subscription(svc, &session.provider)
