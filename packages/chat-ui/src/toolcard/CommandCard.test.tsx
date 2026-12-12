@@ -175,6 +175,26 @@ if (liveRunning.querySelector('[data-testid="chat-live-command-output"]')?.textC
   throw new Error("live command must preserve its live output line");
 }
 
+const untimedLiveExpanded = await render(
+  <CommandCard
+    event={event({
+      kind: "command",
+      title: "ACP success",
+      status: "pending",
+      result: "working 🌍",
+      message: { id: "run-untimed-open", type: "tool_call", content: "", toolStatus: "running" },
+    })}
+    expanded
+    onToggle={() => {}}
+  />,
+);
+if (untimedLiveExpanded.querySelector('[data-testid="toolcard-spinner"]')) {
+  throw new Error("expanded live running command must not duplicate inner Running indicator when header already conveys running status");
+}
+if (untimedLiveExpanded.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "running") {
+  throw new Error("expanded live running command must retain accessible running status in header");
+}
+
 const timedHost = document.createElement("div");
 document.body.append(timedHost);
 const timedRoot = createRoot(timedHost);

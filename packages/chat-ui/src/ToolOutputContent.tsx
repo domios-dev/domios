@@ -161,7 +161,7 @@ function TailFocusedOutput({ text, maxHeight }: { text: string; maxHeight: strin
           aria-expanded={showEarlier}
           aria-controls={outputId}
           onClick={() => setShowEarlier((value) => !value)}
-          className="inline-flex min-h-[28px] max-w-full items-center rounded-sm bg-transparent px-0 py-0.5 text-left text-xs text-[var(--ct-accent)] hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
+          className="inline-flex min-h-[28px] max-w-full items-center rounded-sm bg-transparent px-2 py-0.5 text-left text-xs text-[var(--ct-accent)] hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--ct-accent)]"
         >
           {toggleLabel}
         </button>

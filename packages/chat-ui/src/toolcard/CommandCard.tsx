@@ -2,11 +2,12 @@ import { toolCommandLabel, type ToolEvent } from "@codeterm/chat-core";
 import type { ReactNode } from "react";
 import { ToolOutputContent } from "../ToolOutputContent";
 import { ToolCardFrame } from "./ToolCardFrame";
-import { effectiveToolStatus, hasLiveProgressFact } from "./ToolOutcomeFacts";
+import { effectiveToolStatus } from "./ToolOutcomeFacts";
 import { toolKindVisual } from "./toolKindVisual";
 import { shellFileOperationPreview } from "./ShellFileOperations";
 import { toolCommandShape } from "../codeterm/commandShape";
 import { liveOutputTail } from "./LiveCommandOutput";
+import { isLiveToolEvent } from "./LivePreview";
 
 function resultTail(result: string | undefined): string | undefined {
   const lines = result ? liveOutputTail(result.trimEnd()).split("\n").map((line) => line.trim()).filter(Boolean) : [];
@@ -15,7 +16,7 @@ function resultTail(result: string | undefined): string | undefined {
 
 export function CommandOutputBody({ event, showSpinner = true }: { event: ToolEvent; showSpinner?: boolean }) {
   const status = effectiveToolStatus(event);
-  const showBodySpinner = showSpinner && status === "pending" && !hasLiveProgressFact(event);
+  const showBodySpinner = showSpinner && status === "pending" && !isLiveToolEvent(event);
   return (
     <>
       {showBodySpinner && (
