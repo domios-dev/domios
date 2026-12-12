@@ -519,3 +519,83 @@ test("merge requires explicit terminal proof and allows explicit authoritative e
   expect(reconcileRow(fullReply, { ...revertedPrefix, timestamp: at(3), seq: 9 }, "delta").content).toBe("Hello world");
   expect(reconcileRow(fullReply, { ...revertedPrefix, timestamp: at(4), seq: 4 }, "delta").content).toBe("Hello world");
 });
+
+test("unranged replay and in-place updates of committed IDs keep source order, group identity, still-pending B and remount parity", () => {
+  const runningA: NormalizedChatMessage = {
+    id: "A", type: "tool_call", content: "", toolId: "A", toolKind: "command",
+    toolName: "exec_command", toolInput: { command: "Get-Content receipt-A.json", commandBatchId: "files" },
+    toolStatus: "running", seq: 1, timestamp: at(1), toolStartedAtMs: 1_000,
+  };
+  const terminalA: NormalizedChatMessage = {
+    ...runningA, toolStatus: "completed", toolExitCode: 0, toolCompletedAtMs: 5_000,
+    toolResult: "Sanitized receipt A complete",
+  };
+  const runningB: NormalizedChatMessage = {
+    id: "B", type: "tool_call", content: "", toolId: "B", toolKind: "command",
+    toolName: "exec_command", toolInput: { command: "Get-Content live-B.log", commandBatchId: "files" },
+    toolStatus: "running", seq: 2, timestamp: at(2), toolStartedAtMs: 1_000,
+  };
+  const snapshotA = {
+    kind: "snapshot" as const, authority, range: { start: 0, end: 90, unit: "bytes" as const }, rows: [terminalA],
+  };
+
+  // Exact 4-step DEV replay sequence: live [A, B], delayed [0,90) terminal A, duplicate snapshot, stale running A replay.
+  let state = reduceTranscript(createTranscriptState(), {
+    kind: "delta", authority, range: null, rows: [runningA, runningB],
+  }).state;
+  state = reduceTranscript(state, snapshotA).state;
+  state = reduceTranscript(state, snapshotA).state;
+  state = reduceTranscript(state, {
+    kind: "delta", authority, range: null, rows: [runningA],
+  }).state;
+
+  const assertOrderAndGroup = (target: ReturnType<typeof createTranscriptState>, expectedIds: string[]) => {
+    const rows = projectTranscript(target, [], "source").rows;
+    expect(rows.map(row => row.id)).toEqual(expectedIds);
+    const [groupItem] = reduceToolEvents(rows);
+    expect(groupItem?.kind).toBe("tool");
+    const group = groupItem?.kind === "tool" ? groupItem.event : null;
+    expect(group?.id).toBe("A:commands");
+    expect(group?.status).toBe("pending");
+    expect(group?.message.toolStatus).toBe("running");
+    expect(group?.commandBatch?.map(member => [member.id, member.status, member.message.toolStatus])).toEqual([
+      ["A", "success", "completed"],
+      ["B", "pending", "running"],
+    ]);
+  };
+
+  expect(state.segments.map(segment => segment.rows.map(row => row.id))).toEqual([["A"], ["B"]]);
+  assertOrderAndGroup(state, ["A", "B"]);
+
+  // Same ID genuinely updated in place at its committed position while B stays pending, plus a fresh sibling row C.
+  const freshC: NormalizedChatMessage = {
+    id: "C", type: "assistant", content: "still working", seq: 3, timestamp: at(3),
+  };
+  let genuine = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 90, unit: "bytes" }, rows: [runningA],
+  }).state;
+  genuine = reduceTranscript(genuine, {
+    kind: "delta", authority, range: null, rows: [runningB],
+  }).state;
+  genuine = reduceTranscript(genuine, {
+    kind: "delta", authority, range: null, rows: [terminalA, freshC],
+  }).state;
+  expect(genuine.segments.map(segment => segment.rows.map(row => row.id))).toEqual([["A"], ["B", "C"]]);
+  assertOrderAndGroup(genuine, ["A", "B", "C"]);
+  expect(projectTranscript(genuine, [], "source").rows[0]?.toolResult).toBe(terminalA.toolResult);
+
+  // Remount parity: fresh snapshot hydration and delayed snapshot + live B + stale replay A match exact order and group.
+  const remountFull = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: 0, end: 180, unit: "bytes" }, rows: [terminalA, runningB],
+  }).state;
+  assertOrderAndGroup(remountFull, ["A", "B"]);
+
+  let remountSplit = reduceTranscript(createTranscriptState(), snapshotA).state;
+  remountSplit = reduceTranscript(remountSplit, {
+    kind: "delta", authority, range: null, rows: [runningB],
+  }).state;
+  remountSplit = reduceTranscript(remountSplit, {
+    kind: "delta", authority, range: null, rows: [runningA],
+  }).state;
+  assertOrderAndGroup(remountSplit, ["A", "B"]);
+});
