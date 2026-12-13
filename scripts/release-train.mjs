@@ -62,7 +62,7 @@ function diverged(remote, head) {
   return spawnSync('git', ['merge-base', '--is-ancestor', remote, head]).status !== 0;
 }
 
-export function collect({ version: requested, dryRun, publish }) {
+export function collect({ version: requested, dryRun, publish, keepLocal }) {
   const head = git('rev-parse', 'HEAD');
   const status = git('status', '--porcelain');
   const packageVersion = JSON.parse(git('show', 'HEAD:package.json')).version;
@@ -101,7 +101,7 @@ export function collect({ version: requested, dryRun, publish }) {
   }
   if (state.verification?.ok) {
     state.develop = readDevelop(state);
-    state.fleet = readFleet(version);
+    state.fleet = readFleet(version, keepLocal);
   }
   state.reportWritten = reportComplete(version);
   return state;
@@ -197,8 +197,8 @@ function fetchJson(url) {
   return JSON.parse(run('curl', ['-fsSL', url]));
 }
 
-export function readFleet(version) {
-  const fleet = [{ name: 'local', local: true, version: domiosJson(['identify']).version }];
+export function readFleet(version, keepLocal = false) {
+  const fleet = [{ name: 'local', local: true, held: keepLocal, version: domiosJson(['identify']).version }];
   for (const peer of domiosJson(['mesh', 'peers']).installations.filter(row => row.online)) {
     try {
       const identity = domiosJson(['identify', '--mesh', peer.name]);
@@ -371,7 +371,7 @@ const ACTIONS = {
     }
     // The local update restarts this run's host and cuts its own reply. The train exits here; Domios reports the lost
     // command, and the resumed train's report stage writes "complete" once the local version reports the release.
-    const local = state.fleet.find(row => row.local && !row.current);
+    const local = state.fleet.find(row => row.local && !row.current && !row.held);
     if (local) {
       log.push(`Handed off the local domios update last (${local.version} -> ${state.version}); the resumed train confirms it`);
       writeReport(state, log, 'local update handed off');
@@ -409,7 +409,7 @@ function contractJson(args, files) {
 function writeReport(state, log, outcome) {
   const file = reportPath(state.version);
   mkdirSync(path.dirname(file), { recursive: true });
-  const fleet = (state.fleet ?? []).map(peer => `- ${peer.name}: ${peer.unreachable ? `unreachable (${peer.reason})` : peer.version}`);
+  const fleet = (state.fleet ?? []).map(peer => `- ${peer.name}: ${peer.unreachable ? `unreachable (${peer.reason})` : `${peer.version}${peer.held ? ' (kept by --keep-local)' : ''}`}`);
   writeFileSync(file, [`# Release train ${state.tag}: ${outcome}`, '', `- Candidate: ${state.candidate.sha}`,
     `- Release PR: #${state.pr?.number}`, `- Release run: ${state.releaseRun?.id}`, '', '## Actions', '', ...log.map(row => `- ${row}`),
     '', '## Fleet', '', ...fleet, '', '## Stages', '', '```', describePlan(planStages(state)), '```', ''].join('\n'));
@@ -418,6 +418,7 @@ function writeReport(state, log, outcome) {
 export function main(argv) {
   const dryRun = argv.includes('--dry-run');
   const publish = argv.includes('--publish');
+  const keepLocal = argv.includes('--keep-local');
   const versionIndex = argv.indexOf('--version');
   const version = versionIndex >= 0 ? argv[versionIndex + 1] : undefined;
   if (version !== undefined && !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('--version takes X.Y.Z');
@@ -425,7 +426,7 @@ export function main(argv) {
   let previous = null;
   let repeats = 0, runVersion = null;
   for (;;) {
-    const state = collect({ version, dryRun, publish });
+    const state = collect({ version, dryRun, publish, keepLocal });
     if (runVersionEnded(runVersion, state.version)) { console.log(`\nv${runVersion} is published, verified and on the fleet.`); return 0; }
     runVersion ??= state.version;
     const plan = planStages(state);

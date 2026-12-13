@@ -71,7 +71,7 @@ export const STAGES = [
     done: s => s.develop?.synced === true,
     blocked: s => s.develop?.pr?.state === 'CLOSED' ? `develop sync PR #${s.develop.pr.number} was closed unmerged` : null },
   { id: 'fleet', title: 'Update every reachable mesh peer with domios update', writes: 'peer installs',
-    done: s => Array.isArray(s.fleet) && s.fleet.every(peer => peer.version === s.version || peer.unreachable),
+    done: s => Array.isArray(s.fleet) && s.fleet.every(peer => peer.version === s.version || peer.unreachable || peer.held),
     blocked: s => s.fleet?.find(peer => peer.error)?.error ?? null },
   { id: 'report', title: 'Write the final release report',
     done: s => s.reportWritten === true },

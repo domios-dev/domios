@@ -46,6 +46,7 @@ GitHub UI. The documented path is one command, run from the reviewed candidate c
 bash build.sh release-train --dry-run                    # stage plan and refusals, no writes
 bash build.sh release-train [--version X.Y.Z]            # release GO: run or resume up to a green release PR
 bash build.sh release-train --publish [--version X.Y.Z]  # the owner's word: merge, approve, publish, verify, fleet
+                                                       # add --keep-local when the owner wants this machine left as is
 ```
 
 Without `--publish` the train stops (exit 0) before the merge and the `release-publish` approval and
