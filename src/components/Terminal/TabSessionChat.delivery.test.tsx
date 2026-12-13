@@ -1106,7 +1106,7 @@ test("credential loss offers explicit in-chat sign-in while preserving the draft
     const lost = "tab_busy_refused: Tab fixture refused delivery (nothing written): runtime_auth_refused: access_sign_in: Sign in with the original subscription account.";
     const binding = { tabId, providerId: "lmstudio", account: "default", sessionId: "session-1", nonce: "nonce-1", epoch: 3 };
     const state: AgentRuntimeState = {
-      state: "loaded", epoch: 3, auth: "signedIn", loginBinding: binding, preferredLoginMethod: { method: "browser" },
+      state: "loaded", epoch: 3, auth: "signedIn", loginBinding: binding, preferredLoginMethod: { method: "browser", apiKey: false },
       authAuthority: { billingMode: "subscription", cliAuth: "authenticated", sdkAuth: "authorized",
         entitlement: "not_required", skipLogin: true, allowedForInference: true },
     };
