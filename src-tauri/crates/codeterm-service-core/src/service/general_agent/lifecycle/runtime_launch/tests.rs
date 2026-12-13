@@ -4,6 +4,46 @@ use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
 use std::sync::Arc;
 
 #[test]
+fn cold_general_retains_only_the_exact_unused_runtime_proof() {
+    let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.protected = true;
+    tab.restored_from_snapshot = true;
+    tab.agent_type = Some("fixture-runtime".into());
+    tab.agent_session_id = Some("own-thread".into());
+    tab.session_binding_nonce = Some("own-launch".into());
+    tab.reported_session_binding_nonce = tab.session_binding_nonce.clone();
+    tab.backing = crate::multiplexer::types::TabBacking::ChatBackend {
+        plugin_id: "fixture-runtime".into(),
+        session_id: "own-thread".into(),
+    };
+    tab.cwd = Some("/own-cwd".into());
+    let proof = serde_json::json!({"unusedThreadId":"own-thread","launchProfile":"own-profile"});
+    tab.agent_runtime_config = Some(proof.clone());
+    let retained = |tab: &crate::multiplexer::types::Tab| {
+        retained_unused_thread(
+            tab,
+            "fixture-runtime",
+            Some("own-profile"),
+            Some("own-thread"),
+            "/own-cwd",
+        )
+    };
+    assert_eq!(retained(tab).as_deref(), Some("own-thread"));
+    for (field, value) in [
+        ("unusedThreadId", "foreign-thread"),
+        ("launchProfile", "foreign-profile"),
+        ("usedThreadId", "own-thread"),
+        ("switchExactResume", "own-thread"),
+    ] {
+        let mut config = proof.clone();
+        config[field] = serde_json::json!(value);
+        tab.agent_runtime_config = Some(config);
+        assert!(retained(tab).is_none());
+    }
+}
+
+#[test]
 fn general_bootstrap_composition_follows_each_provider_capability() {
     let plugins = crate::test_support::fixture_manifest_dir().join("../../../plugins");
     let mut providers = 0;

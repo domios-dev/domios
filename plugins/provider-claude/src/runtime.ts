@@ -543,6 +543,10 @@ export function runtimeResponse(
   const state = asObject(rawState);
 
   if (reply.kind === "error") {
+    if (op.kind === "resumeThread" && reply.error.code === -32004
+      && asObject(reply.error.data).threadId === op.threadId) {
+      return refused(reply.error.message, "thread_not_found", false);
+    }
     if (op.kind === "control" && op.action === "mcp") {
       if (reply.error.code === -32012) {
         return refused("Live session handle changed or mismatched", "binding_mismatch", false);

@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
+import { RPC_ERROR } from "../sdk-host/protocol.mjs";
+import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import type { AgentEvent, RuntimeContext } from "@codeterm/plugin-sdk";
 import { accountAuthEvent, extractAuthAuthority } from "../src/runtimeAuth";
 import {
@@ -85,6 +91,18 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     threadId: "sess-1",
     claimedSends: [{ threadId: "sess-1", sendId: "send-1", input: { text: "ping", attachments: [] } }],
   });
+  const resumeOp = { kind: "resumeThread", threadId: "sess-1", instructions: "", settings: {} } as const;
+  for (const [code, threadId, expected] of [
+    [-32004, "sess-1", "thread_not_found"],
+    [-32004, "foreign-sess", "provider_refused"],
+    [-32010, "sess-1", "provider_refused"],
+  ] as const) {
+    const step = runtimeResponse(boundCtx, resumeOp, null, {
+      kind: "error", error: { code, message: "opaque", data: { threadId } },
+    });
+    assert.equal(step.kind, "refused");
+    assert.equal(step.reason.code, expected);
+  }
   const turnPlan = runtimePlan(boundCtx, {
     kind: "submitTurn",
     threadId: "sess-1",
@@ -729,6 +747,55 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     },
   );
   assert.equal(invalidUnavailable.kind, "refused");
+}
+
+// An empty SDK reply can hide an existing file or another read failure.
+{
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "domios-claude-resume-"));
+  try {
+    const fakeClaudeBin = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
+    fs.writeFileSync(fakeClaudeBin, "#!/bin/sh\n", { mode: 0o700 });
+    const ownerProjects = path.join(tmpDir, "projects");
+    const otherProject = path.join(ownerProjects, "other-project");
+    fs.mkdirSync(otherProject, { recursive: true });
+    let unreadable = false;
+    const ownerMgr = new ClaudeSdkSessionManager({
+      env: {
+        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: "local_owner_general",
+        CLAUDE_CONFIG_DIR: tmpDir,
+      },
+      sdkLoader: async () => ({
+        version: PINNED_SDK_VERSION,
+        module: {
+          query: () => Object.assign((async function* () {})(), {
+            initializationResult: async () => ({ commands: [] }),
+            accountInfo: async () => ({ email: "sub@example.test", subscriptionType: "pro", tokenSource: "oauth" }),
+            supportedCommands: async () => [],
+          }),
+          getSessionMessages: async () => {
+            if (unreadable) throw new Error("opaque read failure");
+            return [];
+          },
+        },
+      }),
+    });
+    await ownerMgr.handle("initialize", { cwd: tmpDir });
+    const absentThread = "99999999-9999-4999-8999-999999999999";
+    const resumeOwner = () => ownerMgr.handle("session/resume", { threadId: absentThread, cwd: tmpDir });
+    await assert.rejects(resumeOwner, (error: any) =>
+      error.rpcCode === RPC_ERROR.THREAD_NOT_FOUND && error.rpcData?.threadId === absentThread);
+    fs.writeFileSync(path.join(otherProject, `${absentThread}.jsonl`), "");
+    await assert.rejects(resumeOwner, (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE);
+    unreadable = true;
+    await assert.rejects(
+      () => ownerMgr.handle("session/resume", { threadId: "88888888-8888-4888-8888-888888888888", cwd: tmpDir }),
+      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE,
+    );
+
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 console.log("runtime-bridge.test.ts: all assertions passed");
