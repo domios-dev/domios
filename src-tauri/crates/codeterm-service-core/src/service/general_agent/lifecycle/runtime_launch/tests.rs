@@ -203,6 +203,9 @@ fn general_runtime_launch_refuses_missing_or_uninstalled_launch_profile() {
 #[path = "tests/capture.rs"]
 mod capture;
 
+#[path = "tests/subscription.rs"]
+mod subscription;
+
 #[test]
 fn general_runtime_restore_keeps_the_exact_thread_and_fresh_sibling_stays_independent() {
     assert_eq!(

@@ -241,9 +241,6 @@ fn launch(
         provider,
         Some(&svc.mem),
     );
-    let bootstrap = (ownership.bootstrap() && allow_bootstrap && !resuming)
-        .then(|| compose_startup_message(&svc.mem, &general_dir()))
-        .flatten();
     svc.set_agent_session_id(&tab_id, session_id.clone());
     let nonce = svc.ensure_session_binding_nonce(&tab_id);
     let pad = svc.ensure_agent_pad(&tab_id)?;
@@ -331,7 +328,12 @@ fn launch(
         selection.launch_profile.clone(),
         permission_bypass,
     );
-    prepare_bootstrap(svc, &tab_id, bootstrap.as_deref())?;
+    let bootstrap = if ownership.bootstrap() && allow_bootstrap && !resuming {
+        let bootstrap = compose_startup_message(&svc.mem, &general_dir());
+        prepare_bootstrap(svc, &tab_id, bootstrap.as_deref())?
+    } else {
+        None
+    };
     svc.launch_chatbackend_runtime_existing(&tab_id, &metadata, launch_config)?;
     if crate::service::agent_runtime::engine::for_tab(&tab_id).is_some_and(|session| {
         matches!(
@@ -341,7 +343,7 @@ fn launch(
     }) {
         return Ok(());
     }
-    if bootstrap.is_some() {
+    if bootstrap.is_some_and(|send_id| svc.chat_send_ledger.status(&send_id).is_some()) {
         state::mark_bootstrap_dispatched();
     }
     let bound_session = mux
@@ -362,8 +364,16 @@ fn prepare_bootstrap(
     svc: &crate::service::ServiceContext,
     tab_id: &str,
     bootstrap: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     if let Some(bootstrap) = bootstrap {
+        if svc
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(|tab| tab.pending_delivery.is_some())
+        {
+            return Ok(None);
+        }
         let send_id = uuid::Uuid::new_v4().to_string();
         svc.create_pending_delivery_with_send_id(
             tab_id,
@@ -373,8 +383,9 @@ fn prepare_bootstrap(
         )
         .map_err(|error| error.to_string())?;
         bootstrap_origin::register(tab_id, &send_id, bootstrap);
+        return Ok(Some(send_id));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn runtime_config(
