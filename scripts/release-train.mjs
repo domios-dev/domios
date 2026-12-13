@@ -356,7 +356,8 @@ const ACTIONS = {
         log.push(`domios update on ${peer.name} returned no answer (${lost.at(-1)}); waiting for it to report v${state.version}`);
         continue;
       }
-      if (result.answered_by?.instance_name !== peer.name) throw new Error(`update for ${peer.name} answered by another machine`);
+      // The install report names only its target; readFleet below proves which machine runs the new version.
+      if (result.peer !== peer.name) throw new Error(`update report for ${peer.name} names ${result.peer ?? 'no peer'}`);
       log.push(`Started domios update on ${peer.name}`);
     }
     // A peer restarts into the new version; wait for it to report back rather than starting the install again.
