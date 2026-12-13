@@ -2,7 +2,7 @@
 
 export type RuntimeSdkHost = { bundleScript: string, sdkPackage: string, sdkVersion: string, minHostRuntimeVersion: string, executableEnv: string, requiredCliBinary?: string,
 /**
- * Native local owner General turns may run via the installed CLI's own
+ * Native local owner turns in any tab may run via the installed CLI's own
  * existing subscription sign-in without a separate distribution approval.
  */
 nativeLocalOwnerSubscription?: boolean,
