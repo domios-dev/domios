@@ -110,9 +110,8 @@ pub(super) fn append(svc: &ServiceContext, session: &Session, marker: Marker<'_>
     true
 }
 
-/// Alias resolution (e.g. `haiku` -> `claude-haiku-5-5`) is the same model, not a switch.
-/// Two distinct concrete versions in one family (e.g. `claude-haiku-4-5` -> `claude-haiku-5-5`)
-/// still count as a real switch.
+/// Alias resolution (short alias -> concrete model id) is the same model, not a switch.
+/// Two distinct concrete versions in one family still count as a real switch.
 pub(super) fn same_model_for_marker(
     registry: &crate::agent::registry::AgentRegistry,
     provider: &str,
