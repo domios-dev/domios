@@ -126,6 +126,14 @@ pub(super) async fn handle(
                     );
                     continue;
                 }
+                if method == "host/debug" {
+                    log::debug!(
+                        "[agent-runtime] {}: {}",
+                        session.provider,
+                        params["message"]
+                    );
+                    continue;
+                }
                 if notification_allowed(session, &method) {
                     reducible.push(RuntimeFrame::Notification { method, params });
                     reducible_sequences.push(sequence);

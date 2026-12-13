@@ -16,7 +16,8 @@ pub(super) fn merge(
         captured_at: at,
         value: vec![],
     });
-    if at >= merged.captured_at {
+    // An update that measured nothing must not make the held percentages look freshly read.
+    if at >= merged.captured_at && !incoming.is_empty() {
         for mut window in incoming {
             match merged
                 .value
@@ -43,10 +44,11 @@ pub(super) fn merge(
     Ok(merged)
 }
 
+/// A window whose reset has passed says nothing about the cycle that follows it.
 pub(super) fn expire(reading: &mut Reading<Vec<RuntimeRateLimit>>, now: u64) {
-    for window in &mut reading.value {
-        window.resets_at = window.resets_at.filter(|reset| *reset > now);
-    }
+    reading
+        .value
+        .retain(|window| window.resets_at.is_none_or(|reset| reset > now));
 }
 
 #[cfg(test)]

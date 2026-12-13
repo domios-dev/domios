@@ -481,7 +481,7 @@ export function mapRateLimitEvent(info) {
     window = "primary";
     windowMinutes = 300;
   } else if (type === "seven_day" || type === "seven_day_opus" || type === "seven_day_sonnet") {
-    window = "secondary";
+    window = { seven_day: "secondary", seven_day_opus: "model:Opus", seven_day_sonnet: "model:Sonnet" }[type];
     windowMinutes = 10080;
   } else if (type) {
     window = type.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
