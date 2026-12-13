@@ -235,7 +235,11 @@ impl std::ops::Not for FireStart {
 
 fn fire_job(cron_state: &CronState, service: &ServiceState, spec: &FireSpec) -> FireStart {
     let Some(policy) = crate::service::role_policy::resolve(spec.role.as_deref()) else {
-        return fire_job_with_spawn(cron_state, service, spec, |spec| service.spawn_tab(spec));
+        return fire_job_with_spawn(cron_state, service, spec, |spec| {
+            service
+                .spawn_tab(spec)
+                .map_err(crate::service::provider_accounts::refusal::readable)
+        });
     };
     let Some(job) = cron_state.lock().get(&spec.job_id).cloned() else {
         return FireStart::Refused;
@@ -246,7 +250,11 @@ fn fire_job(cron_state: &CronState, service: &ServiceState, spec: &FireSpec) -> 
             cron_state,
             service,
             &role_launch_spec(spec, launch),
-            |spec| service.spawn_tab(spec),
+            |spec| {
+                service
+                    .spawn_tab(spec)
+                    .map_err(crate::service::provider_accounts::refusal::readable)
+            },
         ),
         Ok(None) => FireStart::Recorded,
         Err(error) => {

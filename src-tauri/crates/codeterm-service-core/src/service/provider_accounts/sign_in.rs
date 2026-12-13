@@ -620,7 +620,7 @@ fn verify(svc: &ServiceContext, provider: &str, entry: &Entry) -> Result<Verifie
         })
     {
         return Err(
-            "This sign-in belongs to a different account. Cancel and use Add account instead."
+            "This sign-in belongs to a different account. Cancel it, then sign in with the account shown here."
                 .into(),
         );
     }

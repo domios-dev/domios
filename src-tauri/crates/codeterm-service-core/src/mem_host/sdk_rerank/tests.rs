@@ -242,8 +242,14 @@ fn sdk_provider_without_confirmed_billing_or_on_account_error_preserves_local_or
         accounts.order = vec!["nonexistent-work-account".into()];
     }
     assert!(
-        crate::service::provider_accounts::starting_account(svc, "sdk-provider", None, None)
-            .is_err(),
+        crate::service::provider_accounts::starting_account(
+            svc,
+            "sdk-provider",
+            None,
+            None,
+            crate::service::provider_accounts::WhenSignedOut::Refuse,
+        )
+        .is_err(),
         "corrupted account policy must fail starting_account"
     );
     assert!(matches!(
