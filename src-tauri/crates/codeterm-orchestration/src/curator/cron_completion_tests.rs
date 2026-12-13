@@ -89,6 +89,7 @@ fn cron_completion_tool_reply_keeps_run_open_until_final_record_is_appended() {
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
+            check: None,
         })
         .unwrap();
     cron.lock()

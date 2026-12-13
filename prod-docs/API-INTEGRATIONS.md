@@ -164,9 +164,9 @@ With consent recorded, daemon start and provider plugin reload reconcile a missi
 | Method | Path | Body / Query | Description |
 |--------|------|------|-------------|
 | GET | `/api/crons` | `?workspace_id=ID` | List all cron jobs (optionally filter by workspace) |
-| POST | `/api/crons` | `{name, schedule, task, workspace_id, agent?, model?, cwd?, description?, oneshot?, jitter_max_ms?, tz?, timeout_seconds?}` | Create cron job |
+| POST | `/api/crons` | `{name, schedule, task, workspace_id, check?, agent?, model?, cwd?, description?, oneshot?, jitter_max_ms?, tz?, timeout_seconds?}` | Create cron job |
 | GET | `/api/crons/:id` | — | Get cron job by ID |
-| PUT | `/api/crons/:id` | `{name?, schedule?, task?, cwd?, description?, enabled?, agent?, model?, report_target_tab_id?, jitter_max_ms?, tz?, timeout_seconds?}` | Update cron job (prefer over delete+recreate). `tz: ""` clears back to UTC; `timeout_seconds: 0` clears the per-cron override. |
+| PUT | `/api/crons/:id` | `{name?, schedule?, task?, check?, cwd?, description?, enabled?, agent?, model?, report_target_tab_id?, jitter_max_ms?, tz?, timeout_seconds?}` | Update cron job (prefer over delete+recreate). `tz: ""` clears back to UTC; `check: ""` removes the check; `timeout_seconds: 0` clears the per-cron override. |
 | DELETE | `/api/crons/:id` | — | Delete cron job |
 | POST | `/api/crons/:id/enable` | — | Enable cron job |
 | POST | `/api/crons/:id/disable` | — | Disable cron job |
@@ -183,7 +183,9 @@ Recurring schedules must contain exactly five fields and have a fire time within
 
 **Fields.** `model` overrides the provider's default model (valid ids from `/api/agents/providers`). `jitter_max_ms`: omitted = 10% of the interval up to 30 min, `0` = exact, positive = requested cap in ms, limited to half the schedule interval. `tz`: IANA zone, omitted = UTC, invalid zones rejected, DST handled. `timeout_seconds` overrides `memory.worker_timeout_seconds` for this job; `0` on update clears it.
 
-**`CronRunStatus` enum:** `Running`, `AwaitingOwnerPrompt`, `Success`, `Failed`, `Cancelled`. Run objects expose optional `cancel_reason`: `user_cancel`, `superseded`, `restart_reconcile`, `timeout`, or `owner_closed`. Explicit cancel records `user_cancel`; startup orphan reconciliation records `restart_reconcile`. Historical runs without evidence of a cause omit it. A cron waiting on an owner prompt uses `AwaitingOwnerPrompt`; `POST /api/crons/:id/cancel` cancels both running states.
+**Check command:** `check` is a shell command (at most 4096 bytes) that must exit 0 before a timed run starts the agent; `domios docs RUNTIME-CONFIG` has the rules. It runs with the daemon user's rights, so a mesh peer needs Full access to set it or to change the `cwd` of a job that has one; other peers get `403`.
+
+**`CronRunStatus` enum:** `Running`, `AwaitingOwnerPrompt`, `Success`, `Failed`, `Cancelled`. Run objects expose optional `cancel_reason`: `user_cancel`, `superseded`, `restart_reconcile`, `timeout`, `owner_closed`, or `check_skipped`. Explicit cancel records `user_cancel`; startup orphan reconciliation records `restart_reconcile`. Historical runs without evidence of a cause omit it. A cron waiting on an owner prompt uses `AwaitingOwnerPrompt`; `POST /api/crons/:id/cancel` cancels both running states.
 
 **Hidden spawn:** cron runs no longer create visible tabs. Each run spawns a **hidden tab**; observe progress via the cron tabl / `cron_read_log`, not as a regular tab. A prompt that blocks the run reaches its creator tab when one is recorded, otherwise it notifies the user. Completed oneshot jobs are removed while their run history remains available by job ID. The agent calls `domios cron complete --run-id UUID` on success or adds `--status failed --summary "reason"` on failure (socket method `cron.complete`). A reported failure appears in run history and counts toward the usual consecutive-failure notifications. Logs are saved to `~/.domios/crons/<job_id>/<run_id>.log` with SUMMARY and RAW OUTPUT sections.
 
@@ -191,7 +193,7 @@ Recurring schedules must contain exactly five fields and have a fire time within
 
 **Report target:** `domios cron edit <name-or-id> --tab <tab-id>` sets the report destination; `--clear-tab` removes it. Omit both flags to leave it unchanged. The REST/socket patch uses `report_target_tab_id: ""` to clear and a live tab id to set, validated as on create. These edits preserve the job id and history. They change only report routing; creator and Team membership, including Team cleanup ownership, stay the same.
 
-**CLI:** Use `domios cron create <name> --schedule S --task T`, then `cron list|edit|enable|disable|trigger|cancel|history|delete ID`. Each run receives its completion instruction. Success is silent; spawn failures, second consecutive failures and auto-disable notify. Finished runs open their logs from the sidebar.
+**CLI:** Use `domios cron create <name> --schedule S --task T [--check COMMAND]`, then `cron list|edit|enable|disable|trigger|cancel|history|delete ID`. Each run receives its completion instruction. Success is silent; spawn failures, second consecutive failures and auto-disable notify. Finished runs open their logs from the sidebar.
 
 **Tauri events:** `cron-state-changed` on any cron CRUD operation; `cron-fired` when a cron fires, payload `{cron_id, run_id, tab_id, tab_id}`.
 
@@ -206,4 +208,4 @@ Recurring schedules must contain exactly five fields and have a fire time within
 
 Service registration, health, usage, logs, and activity: `domios docs API-SERVICES`. Notifications and webhooks: `domios docs API-TABS`. Secret storage and updates: `domios docs API-STATE`.
 
-<!-- revision: 42 -->
+<!-- revision: 43 -->

@@ -31,6 +31,7 @@ fn list_local_includes_cron_jobs_as_virtual_services() {
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
+            check: None,
         })
         .unwrap();
     cron_store.set_protected(&cron.id, true).unwrap();

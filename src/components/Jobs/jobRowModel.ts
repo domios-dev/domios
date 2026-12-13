@@ -4,10 +4,11 @@ import { describeSchedule, formatFuture } from "../../lib/formatters";
 import { formatDuration } from "../../lib/timeLabels";
 import type { CronJob } from "../../lib/types";
 import type { BlueprintScenarioJob } from "../Automation/scenarios";
+import { runOutcomeLabel } from "../MeshPanel/CronDrawerSection/parts";
 export function cronMeta(job: CronJob): string {
   const schedule = describeSchedule(job.schedule);
   const next = job.enabled && job.next_run ? `${schedule} · next ${formatFuture(job.next_run)}` : schedule;
-  return `${next} · last run: ${job.last_run?.status ?? "none"}`;
+  return `${next} · last run: ${job.last_run ? runOutcomeLabel(job.last_run) : "none"}`;
 }
 
 /** A Blueprint row's secondary line describes what it does; ids live only in the hover hint. */

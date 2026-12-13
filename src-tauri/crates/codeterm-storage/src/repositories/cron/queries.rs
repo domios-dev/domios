@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, HashMap};
 pub(crate) const JOB_COLUMNS: &str = "id, name, description, workspace_id, team_id, schedule, \
      enabled, agent, model, reasoning_effort, task, cwd, role, skill, creator_tab_id, \
      report_target_tab_id, oneshot, max_history, created_at, last_run_id, next_run, \
-     jitter_max_ms, tz, timeout_seconds, consecutive_failures, protected, next_occurrence_at";
+     jitter_max_ms, tz, timeout_seconds, consecutive_failures, protected, next_occurrence_at, \
+     check_command";
 
 const RUN_COLUMNS: &str = "job_id, run_id, ordinal, started_at, finished_at, status, tab_id, \
      session_id, cwd, summary, report_delivery, cancel_reason, provider, owner_instance_id, scheduled_occurrence_at, fired_at, late_by_ms";
@@ -66,6 +67,7 @@ struct RawJob {
     consecutive_failures: i64,
     protected: bool,
     next_occurrence_at: Option<i64>,
+    check: Option<String>,
 }
 
 fn raw_job(row: &Row<'_>) -> rusqlite::Result<RawJob> {
@@ -97,6 +99,7 @@ fn raw_job(row: &Row<'_>) -> rusqlite::Result<RawJob> {
         consecutive_failures: row.get(24)?,
         protected: row.get(25)?,
         next_occurrence_at: row.get(26)?,
+        check: row.get(27)?,
     })
 }
 
@@ -127,6 +130,7 @@ fn decode_job(raw: RawJob) -> Result<CronJobRecord, StorageError> {
         jitter_max_ms: optional_u64("cron jitter", raw.jitter_max_ms)?,
         tz: raw.tz,
         timeout_seconds: optional_u64("cron timeout", raw.timeout_seconds)?,
+        check: raw.check,
         consecutive_failures: u32::try_from(raw.consecutive_failures)
             .map_err(|_| corrupt("cron failure counter out of range"))?,
         protected: raw.protected,

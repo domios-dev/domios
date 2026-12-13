@@ -136,6 +136,7 @@ impl Scene {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: Some(60),
+                check: None,
             })
             .unwrap();
         let run = self

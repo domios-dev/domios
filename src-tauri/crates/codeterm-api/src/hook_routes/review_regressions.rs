@@ -63,6 +63,7 @@ fn hook_session_offruntime_keeps_runtime_responsive_while_cron_writer_is_held() 
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
+            check: None,
         })
         .unwrap();
     store

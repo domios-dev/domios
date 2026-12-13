@@ -363,6 +363,7 @@ fn user_owned_cron_prompt_stays_out_of_bell_and_tracks_waiting_state() {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: None,
+                check: None,
             })
             .unwrap();
         store

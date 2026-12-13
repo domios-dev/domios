@@ -41,7 +41,8 @@ const RUN_RESULT: Record<CronRunStatus, { label: string; tone: ChatBlockTone } |
 export function cronBlockInfo(cron: CronJob, now = Date.now()): JobBlockInfo {
   const label = cronState(cron);
   const state: JobRunState = label === "Running" ? "running" : cron.enabled ? "enabled" : "paused";
-  const result = cron.last_run ? RUN_RESULT[cron.last_run.status] : null;
+  const result = cron.last_run?.cancel_reason === "check_skipped" ? { label: "Skipped", tone: "muted" as const }
+    : cron.last_run ? RUN_RESULT[cron.last_run.status] : null;
   const at = cron.last_run ? cron.last_run.finished_at ?? cron.last_run.started_at : null;
   return {
     id: cron.id,

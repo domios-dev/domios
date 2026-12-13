@@ -53,6 +53,7 @@ fn make_params(name: &str, ws: &str, schedule: &str) -> CronCreateParams {
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
+        check: None,
     }
 }
 
@@ -432,6 +433,7 @@ fn test_cron_crud() {
                 jitter_max_ms: None,
                 tz: None,
                 timeout_seconds: None,
+                check: None,
             },
         )
         .unwrap();
@@ -677,6 +679,7 @@ fn update_can_set_clear_tz_and_timeout() {
                 jitter_max_ms: None,
                 tz: Some("Europe/Riga".into()),
                 timeout_seconds: Some(900),
+                check: None,
             },
         )
         .unwrap();
@@ -704,6 +707,7 @@ fn update_can_set_clear_tz_and_timeout() {
                 jitter_max_ms: None,
                 tz: Some("".into()),
                 timeout_seconds: Some(0),
+                check: None,
             },
         )
         .unwrap();
@@ -736,6 +740,7 @@ fn update_rejects_invalid_tz() {
             jitter_max_ms: None,
             tz: Some("Imaginary/Place".into()),
             timeout_seconds: None,
+            check: None,
         },
     );
     assert!(r.is_err());
@@ -775,6 +780,7 @@ fn update_schedule_only_recomputes_next_run() {
                 jitter_max_ms: None,
                 tz: None,
                 timeout_seconds: None,
+                check: None,
             },
         )
         .unwrap();

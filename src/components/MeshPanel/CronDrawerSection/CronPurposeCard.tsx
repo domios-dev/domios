@@ -19,6 +19,7 @@ export function CronPurposeCard({ job }: { job: CronJob }) {
       <Fact label="Runs" value={job.oneshot ? "Once" : "Recurring"} />
       <Fact label="Agent" value={job.model ? `${job.agent} · ${job.model}` : job.agent} mono />
       <Fact label="Directory" value={job.cwd ?? "Workspace directory"} mono={job.cwd !== null} />
+      {job.check && <Fact label="Starts only if" value={job.check} mono />}
     </dl>
   </CronCard>;
 }

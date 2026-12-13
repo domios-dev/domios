@@ -136,7 +136,8 @@ For backup, stop Domios cleanly and preserve the complete `storage/` directory, 
 | `agent` | `string` | `"claude"` | Agent provider id (see `domios agent providers`) |
 | `model` | `string?` | *(provider default)* | Model override within the provider (e.g. `"opus"`, `"haiku"`). Query valid values via `domios agent models <provider>`. |
 | `task` | `string` | — | Prompt sent to the agent via `-p` |
-| `cwd` | `string?` | *(workspace cwd)* | Working directory for the spawned agent |
+| `check` | `string?` | — | Command that must exit 0 before a timed run starts the agent (see *Check command* below) |
+| `cwd` | `string?` | *(workspace cwd)* | Working directory for the spawned agent and the check command |
 | `role` | `string?` | — | Optional hierarchy role to assign on spawn |
 | `report_target_tab_id` | `string?` | — | Tab that receives the completed cron run status and summary |
 | `oneshot` | `bool` | `false` | One-shot job: auto-disabled after first fire, deleted on completion |
@@ -162,6 +163,23 @@ Cron history shows the original scheduled occurrence, the scheduler fire time, a
 A pending recurring occurrence expires 10 minutes after its planned fire time. The scheduler records it as missed without launching an agent and advances to the next future occurrence. It processes at most one pending occurrence per job when resuming. One-shot jobs remain eligible after the window and carry the late marker when they fire.
 
 Recurring failures count toward automatic disabling and leave the next occurrence on its configured cadence.
+
+### Check command
+
+A job with a `check` starts its agent only when there is work, so an idle schedule spends no tokens. Set it with `domios cron create|edit --check "COMMAND"` or in the schedule editor; `--check ""` clears it. Each timed fire runs the command first, in the job's directory:
+
+| Check ends with | Result | History |
+|---|---|---|
+| Exit 0 | The agent starts | A normal run |
+| Any other exit code | No agent; the next occurrence is scheduled | `Cancelled` with `cancel_reason: "check_skipped"`, shown as skipped |
+| Exit 126 or 127, a timeout, a missing directory, or a command that cannot start | No agent; the next occurrence is scheduled | `Failed` with a "Check error" summary and no `fired_at`; counts as a failure, so it notifies and can auto-disable the job |
+
+- The command runs in Windows PowerShell on Windows and `/bin/sh` elsewhere, without a window, for at most 60 seconds. It has no Domios credentials and cannot use the `domios` CLI. At most four checks run at once; further due jobs wait.
+- The exit code decides, not the output. A tool that fails with an ordinary code looks like "no work": `grep` exits 2 for a missing file. Map such codes to 127 when they must be visible.
+- Output reaches the started agent after its task as data: standard output, then standard error, cut to 8 KiB, between `<check-output run="RUN_ID">` and `</check-output run="RUN_ID">`. The run id is created after the check ends, so the output cannot forge the closing tag. A check that prints nothing adds nothing.
+- **Run now** (`cron trigger`) ignores the check. Editing, pausing or deleting the job while its check runs discards the result; an edited job that is still due is checked again.
+- A one-shot job is used up by a skip or a check error: it is disabled and its history is kept.
+- Skips do not change `consecutive_failures`.
 
 ### Hidden spawn
 
@@ -310,4 +328,4 @@ When opening or resuming a Claude session on a remote Mesh peer, runtime discove
   - Missing `claude` CLI: install Claude Code for the target OS/architecture (`domios agent cli install claude`).
   - Missing or tampered SDK bundle: run `domios plugin update-system claude` or reinstall Domios.
 
-<!-- revision: 42 -->
+<!-- revision: 43 -->

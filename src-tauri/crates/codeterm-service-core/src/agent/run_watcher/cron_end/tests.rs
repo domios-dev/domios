@@ -66,6 +66,7 @@ fn oneshot_run_with_history(
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
+        check: None,
     };
     let job_id = commit(&cron, |store| store.prepare_create(params.clone()))
         .unwrap()

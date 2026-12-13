@@ -149,6 +149,7 @@ mod tests {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: None,
+                check: None,
             })
             .unwrap();
         (Arc::new(Mutex::new(store)), job.id)
