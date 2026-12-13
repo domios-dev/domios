@@ -241,9 +241,6 @@ fn launch(
         provider,
         Some(&svc.mem),
     );
-    let bootstrap = (ownership.bootstrap() && allow_bootstrap && !resuming)
-        .then(|| compose_startup_message(&svc.mem, &general_dir()))
-        .flatten();
     svc.set_agent_session_id(&tab_id, session_id.clone());
     let nonce = svc.ensure_session_binding_nonce(&tab_id);
     let pad = svc.ensure_agent_pad(&tab_id)?;
@@ -331,7 +328,17 @@ fn launch(
         selection.launch_profile.clone(),
         permission_bypass,
     );
-    prepare_bootstrap(svc, &tab_id, bootstrap.as_deref())?;
+    let bootstrap = ownership.bootstrap()
+        && allow_bootstrap
+        && !resuming
+        && prepare_startup_bootstrap(
+            svc,
+            &tab_id,
+            provider,
+            metadata.agent.account_id.as_deref(),
+            launch_config["launchProfile"].as_str(),
+            || compose_startup_message(&svc.mem, &general_dir()),
+        )?;
     svc.launch_chatbackend_runtime_existing(&tab_id, &metadata, launch_config)?;
     if crate::service::agent_runtime::engine::for_tab(&tab_id).is_some_and(|session| {
         matches!(
@@ -341,7 +348,7 @@ fn launch(
     }) {
         return Ok(());
     }
-    if bootstrap.is_some() {
+    if bootstrap {
         state::mark_bootstrap_dispatched();
     }
     let bound_session = mux
@@ -356,6 +363,44 @@ fn launch(
     );
     svc.emit_state_changed(MuxEmitCause::GeneralAgent);
     Ok(())
+}
+
+fn prepare_startup_bootstrap(
+    svc: &crate::service::ServiceContext,
+    tab_id: &str,
+    provider: &str,
+    account_id: Option<&str>,
+    launch_profile: Option<&str>,
+    compose: impl FnOnce() -> Option<String>,
+) -> Result<bool, String> {
+    let direct_owner_subscription = svc
+        .agent_registry
+        .with_provider(provider, |adapter| {
+            adapter
+                .agent_runtime()
+                .and_then(|runtime| runtime.sdk_runtime)
+                .is_some_and(|sdk| sdk.native_local_owner_subscription)
+        })
+        .unwrap_or(false);
+    if direct_owner_subscription {
+        let installation_id = crate::service::agent_runtime::login::local_installation_id(svc);
+        let account_id =
+            account_id.unwrap_or(codeterm_types::config::provider_accounts::IMPLICIT_ACCOUNT);
+        let billing = crate::service::provider_accounts::confirmed_billing_method(
+            svc,
+            installation_id.as_deref(),
+            provider,
+            account_id,
+            launch_profile,
+        );
+        // API and SSO require scoped billing confirmation even on the live send path.
+        if !matches!(billing.as_deref(), Some("api" | "sso")) {
+            return Ok(false);
+        }
+    }
+    let bootstrap = compose();
+    prepare_bootstrap(svc, tab_id, bootstrap.as_deref())?;
+    Ok(bootstrap.is_some())
 }
 
 fn prepare_bootstrap(
