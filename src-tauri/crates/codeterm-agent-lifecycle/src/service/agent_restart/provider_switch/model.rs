@@ -342,6 +342,17 @@ pub(super) fn reset_for_target(
     }
 }
 
+/// The host marks a thread it opened until its first turn starts; such a session has no history.
+pub(super) fn never_had_a_turn(source: &Tab, provider: &str, session_id: &str) -> bool {
+    source.agent_runtime_config.as_ref().is_some_and(|config| {
+        config["unusedThreadId"].as_str() == Some(session_id)
+            && config.get("usedThreadId").is_none()
+    }) && !source
+        .context_epoch_archives
+        .iter()
+        .any(|archive| archive.provider == provider && archive.session_id == session_id)
+}
+
 pub(super) fn has_resumable_visit_history(
     svc: &ServiceContext,
     provider: &str,

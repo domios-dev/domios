@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { LOCAL_OWNER_GENERAL_SCOPE, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
+import { OWNER_ORIGIN, OWNER_SUBSCRIPTION_SCOPE, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
@@ -267,8 +267,7 @@ async function run() {
       DOMIOS_RUNTIME_INSTALLATION_ID: "inst-owner",
       DOMIOS_RUNTIME_LAUNCH_PROFILE: "work",
       CLAUDE_CONFIG_DIR: configDir,
-      DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-      DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "approved_verified",
+      DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
     };
 
     const eagerMgr = new ClaudeSdkSessionManager({
@@ -322,8 +321,7 @@ async function run() {
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-owner",
         DOMIOS_RUNTIME_LAUNCH_PROFILE: "work",
         CLAUDE_CONFIG_DIR: foreignConfigDir,
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "approved_verified",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       nodeVersion: "v22.14.0",
       sdkLoader: async () => ({
@@ -528,7 +526,7 @@ async function run() {
     await reloadBeforeD.close();
 
     // Explicit send D on child continues from CHILD_SID once (no forkSession/resumeSessionAt) and emits verified live forkCursor.
-    const turnD = await eagerMgr.handle("turn/start", { prompt: "Prompt D", sendId: "send-d" });
+    const turnD = await eagerMgr.handle("turn/start", { prompt: "Prompt D", sendId: "send-d", hostTurnOrigin: OWNER_ORIGIN });
     assert.equal(turnD.threadId, CHILD_SID);
     assert.equal(turnD.status, "completed");
     assert.equal(queryCalls.length, 1);

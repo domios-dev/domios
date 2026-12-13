@@ -762,7 +762,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     const ownerMgr = new ClaudeSdkSessionManager({
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: "local_owner_general",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: "owner",
         CLAUDE_CONFIG_DIR: tmpDir,
       },
       sdkLoader: async () => ({

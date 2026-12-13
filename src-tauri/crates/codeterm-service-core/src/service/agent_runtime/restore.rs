@@ -99,6 +99,33 @@ pub(super) fn rpc_reason(error: &codeterm_plugin::agent_runtime::RpcFailure) -> 
     )
 }
 
+pub(super) fn refused_for_account(state: &serde_json::Value) -> bool {
+    state["state"] == "degraded"
+        && state["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains(super::login::AUTH_REFUSED_BEFORE_WRITE.trim()))
+}
+
+/// The account check precedes every write, so on a never-used thread the brief was not delivered.
+fn release_refused_brief(tab: &mut Tab) {
+    let never_used = tab.agent_session_id.as_deref().is_some_and(|thread| {
+        tab.agent_runtime_config.as_ref().is_some_and(|config| {
+            config["unusedThreadId"].as_str() == Some(thread)
+                && config.get("usedThreadId").is_none()
+        })
+    });
+    if never_used
+        && tab
+            .agent_runtime_state
+            .as_ref()
+            .is_some_and(refused_for_account)
+    {
+        if let Some(pending) = tab.pending_delivery.as_mut() {
+            pending.release_unwritten_attempt();
+        }
+    }
+}
+
 fn materialize(tab: &mut Tab, runtime_declared: bool) -> bool {
     if tab.restorable_launch.execution_mode.is_some()
         || !runtime_declared
@@ -120,8 +147,9 @@ fn materialize(tab: &mut Tab, runtime_declared: bool) -> bool {
         && tab.reported_session_binding_nonce == tab.session_binding_nonce;
     tab.agent_booting = !ready;
     if !ready {
-        // Stale pre-restart authAuthority (for example a prior unverified block) must never
-        // block a restored General tab before its live runtime re-verifies account readiness.
+        release_refused_brief(tab);
+        // Stale pre-restart authAuthority must never block a restored tab before its live
+        // runtime re-verifies account readiness.
         if let Some(state) = tab
             .agent_runtime_state
             .as_mut()

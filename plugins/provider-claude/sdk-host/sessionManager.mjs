@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   DIRECT_LOCAL_OWNER_ORIGIN,
-  LOCAL_OWNER_GENERAL_SCOPE,
+  isOwnerOrigin,
+  OWNER_SUBSCRIPTION_SCOPE,
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
@@ -310,10 +311,6 @@ export class ClaudeSdkSessionManager {
     const subscriptionScope = normalizeSubscriptionScope(this.env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
     const ambientSecretConflict =
       !isolatedAccount && !selectedBillingMethod && hasConflictingAmbientSecrets(this.env);
-    const subscriberApproval =
-      this.env.DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL === "approved_verified"
-        ? "approved_verified"
-        : "unverified";
 
     this.sdk = sdkMod;
     this.sdkVersion = sdkVer || expectedSdkVersion;
@@ -332,7 +329,6 @@ export class ClaudeSdkSessionManager {
       allowInheritedApiKey: false,
       selectedBillingMethod,
       subscriptionScope,
-      subscriberApproval,
     };
     this.initialized = true;
 
@@ -392,7 +388,6 @@ export class ClaudeSdkSessionManager {
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus }, sdkAuth: { status: sdkStatus },
       billingMode, selectedBillingMethod: this.launchScope.selectedBillingMethod,
-      subscriberApproval: this.launchScope.subscriberApproval,
       subscriptionScope: this.launchScope.subscriptionScope,
       configDirConflict: this.launchScope.configDirConflict,
       endpointConflict: this.launchScope.endpointConflict,
@@ -494,7 +489,7 @@ export class ClaudeSdkSessionManager {
       const configDir = this.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude");
       if (
         Array.isArray(existingMessages) &&
-        this.launchScope.subscriptionScope === LOCAL_OWNER_GENERAL_SCOPE &&
+        this.launchScope.subscriptionScope === OWNER_SUBSCRIPTION_SCOPE &&
         !this.launchScope.configDirConflict &&
         path.resolve(cwd) === path.resolve(this.launchScope.cwd) &&
         this.authState.billingMode === "subscription" &&
@@ -692,7 +687,7 @@ export class ClaudeSdkSessionManager {
     const promptSuggestionsEnabled = requestedPromptSuggestions
       && !sdkPromptSuggestionsOptedOut(scopedEnv, { cwd: this.session.cwd, fsPort: this.fsPort });
     const queryEnv = applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled);
-    const retainLiveQuery = isDirectLocalOwner;
+    const retainLiveQuery = isOwnerOrigin(params.hostTurnOrigin);
     const suggestionDiagnosticsEnabled = params.hostSuggestionDiagnostics === true;
     const fingerprint = buildQueryCompatibilityFingerprint({
       session: this.session,
@@ -1086,7 +1081,7 @@ export class ClaudeSdkSessionManager {
     }
     const auth = this.authState || (await this.readAccount());
     this.#assertTurnScopeAndAuthority(
-      params,
+      { ...params, hostTurnOrigin: params.hostControlOrigin ?? params.hostTurnOrigin },
       auth,
       "Compaction requires verified account authority",
     );

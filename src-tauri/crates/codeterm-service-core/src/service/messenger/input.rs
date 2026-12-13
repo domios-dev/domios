@@ -16,6 +16,41 @@ impl InputProvenance {
     }
 }
 
+/// Whose work a runtime request carries; only owner work may use the owner's subscription.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkOrigin {
+    DirectOwner,
+    Owner,
+    #[default]
+    Foreign,
+}
+
+impl WorkOrigin {
+    pub fn owner(direct: bool) -> Self {
+        if direct {
+            Self::DirectOwner
+        } else {
+            Self::Owner
+        }
+    }
+
+    pub fn is_direct_owner(self) -> bool {
+        self == Self::DirectOwner
+    }
+
+    pub fn is_owner(self) -> bool {
+        self != Self::Foreign
+    }
+
+    pub(crate) fn wire(self) -> Option<&'static str> {
+        match self {
+            Self::DirectOwner => Some("direct_local_owner"),
+            Self::Owner => Some("owner"),
+            Self::Foreign => None,
+        }
+    }
+}
+
 pub(super) fn escape_neighbor_text(body: &str) -> String {
     body.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -273,8 +308,12 @@ impl AgentInput {
         }
     }
 
-    pub fn is_direct_local_owner(&self) -> bool {
-        matches!(self, Self::Human(input) if input.direct_local_owner)
+    pub fn work_origin(&self) -> WorkOrigin {
+        match self {
+            Self::Framed(frame) if !frame.provenance.is_local() => WorkOrigin::Foreign,
+            Self::Human(input) => WorkOrigin::owner(input.direct_local_owner),
+            _ => WorkOrigin::Owner,
+        }
     }
 }
 

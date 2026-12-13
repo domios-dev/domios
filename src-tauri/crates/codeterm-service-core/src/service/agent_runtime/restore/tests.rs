@@ -631,3 +631,47 @@ fn materialize_strips_stale_auth_authority_from_restored_tab_without_live_sessio
         .and_then(|state| state.get("authAuthority"))
         .is_none());
 }
+
+#[test]
+fn restored_account_refusal_releases_only_a_brief_on_a_never_used_thread() {
+    use crate::multiplexer::types::{PendingDeliveryChannel, PendingDeliveryRecord};
+    for (config, reason, released) in [
+        (
+            "unusedThreadId",
+            "tab_busy_refused: runtime_auth_refused: opaque",
+            true,
+        ),
+        (
+            "usedThreadId",
+            "tab_busy_refused: runtime_auth_refused: opaque",
+            false,
+        ),
+        ("unusedThreadId", "opaque other refusal", false),
+    ] {
+        let (mut mux, tab_id) = MultiplexerState::new();
+        let tab = mux.get_tab_mut(&tab_id).unwrap();
+        tab.agent_type = Some("fixture".into());
+        tab.agent_session_id = Some("own-thread".into());
+        tab.restored_from_snapshot = true;
+        tab.agent_runtime_config = Some(serde_json::json!({ config: "own-thread" }));
+        tab.agent_runtime_state = Some(serde_json::json!({
+            "state": "degraded", "failureCode": "provider_refused", "reason": reason,
+        }));
+        let mut brief =
+            PendingDeliveryRecord::new("digest".into(), PendingDeliveryChannel::InteractiveInput)
+                .with_send_id("own-send".into());
+        brief
+            .begin_attempt(crate::service::launch_delivery::next_attempt())
+            .unwrap();
+        brief.mark_unconfirmed();
+        tab.pending_delivery = Some(brief);
+        assert!(super::materialize(tab, true));
+        let brief = tab.pending_delivery.as_ref().unwrap();
+        assert_eq!(super::super::bootstrap::claimable(brief), released);
+        assert_eq!(brief.send_id(), Some("own-send"));
+        assert_eq!(
+            super::refused_for_account(tab.agent_runtime_state.as_ref().unwrap()),
+            reason.contains("runtime_auth_refused")
+        );
+    }
+}

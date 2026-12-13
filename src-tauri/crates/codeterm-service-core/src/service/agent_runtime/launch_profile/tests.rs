@@ -718,7 +718,7 @@ fn sdk_runtime_executable_header_and_shell_checks_enforce_target_architecture() 
 }
 
 #[test]
-fn subscription_scope_is_local_owner_general_only_and_keeps_distribution_approval_unverified() {
+fn subscription_scope_covers_every_owner_tab_and_no_neighbor_tab() {
     use crate::multiplexer::state::MultiplexerState;
     use crate::service::test_fixture::ServiceFixture;
 
@@ -742,25 +742,20 @@ fn subscription_scope_is_local_owner_general_only_and_keeps_distribution_approva
         .expect("native sdk provider with local-owner subscription capability");
     let provider_id = provider.id().to_owned();
 
-    // Local General tab receives local_owner_general scope.
     let mut guard = fixture.service.mux.write();
     let target = guard.get_tab_mut(&tab).unwrap();
     target.agent_type = Some(provider_id);
-    crate::service::general_agent::identity::apply_general_agent_kind(target);
-    assert_eq!(
-        super::super::login::subscription_scope_for_tab(&fixture.service, target),
-        "local_owner_general"
-    );
-    // Team/worker membership immediately revokes local_owner_general scope.
+    let scope = |target: &crate::multiplexer::types::Tab| {
+        super::super::login::subscription_scope_for_tab(&fixture.service, target)
+    };
+    assert_eq!(scope(target), "owner");
     target.team_id = Some("team-worker".into());
-    assert_eq!(
-        super::super::login::subscription_scope_for_tab(&fixture.service, target),
-        "none"
-    );
-    target.team_id = None;
     target.parent_tab_id = Some("parent-tab".into());
-    assert_eq!(
-        super::super::login::subscription_scope_for_tab(&fixture.service, target),
-        "none"
-    );
+    assert_eq!(scope(target), "owner");
+    target.neighbor_authority = Some(crate::multiplexer::types::NeighborAuthority {
+        uid: "friend".into(),
+        friendship_id: "friendship".into(),
+        root_tab_id: None,
+    });
+    assert_eq!(scope(target), "none");
 }

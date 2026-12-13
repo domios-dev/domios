@@ -9,7 +9,60 @@ use crate::{
         test_fixture::ServiceFixture,
     },
 };
-use codeterm_types::pty::RemoteOwnership;
+
+fn neighbor() -> crate::multiplexer::types::NeighborAuthority {
+    crate::multiplexer::types::NeighborAuthority {
+        uid: "friend".into(),
+        friendship_id: "friendship".into(),
+        root_tab_id: None,
+    }
+}
+
+#[test]
+fn owner_work_runs_in_every_owner_tab_and_neighbor_work_is_refused() {
+    use crate::service::messenger::{AgentInput, InputProvenance, Messenger, WorkOrigin};
+
+    let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
+        engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+    );
+    let svc = &fixture.service;
+    let session = engine::for_tab(&tab).unwrap();
+    {
+        let mut mux = svc.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.team_id = Some("team".into());
+        target.parent_tab_id = Some("parent".into());
+        target.worker_id = Some("worker".into());
+        target.hidden = true;
+    }
+    let frame = || {
+        Messenger::restore_framed_delivery("<domios from=\"tab\" tab=\"peer\">opaque</domios>")
+            .unwrap()
+    };
+    let owner = AgentInput::Framed(frame()).work_origin();
+    let foreign =
+        AgentInput::Framed(frame().with_provenance(InputProvenance::Neighbor)).work_origin();
+    assert_eq!(owner, WorkOrigin::Owner);
+    assert_eq!(foreign, WorkOrigin::Foreign);
+
+    let scope = verify_send_auth_authority_sync(svc, &session, owner.is_owner())
+        .unwrap()
+        .unwrap();
+    assert_eq!(scope["subscriptionScope"], OWNER_SUBSCRIPTION_SCOPE);
+    assert!(matches!(
+        verify_send_auth_authority_sync(svc, &session, foreign.is_owner()),
+        Err(RuntimeFailure::PrewriteRefused(_))
+    ));
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .neighbor_authority = Some(neighbor());
+    assert!(matches!(
+        verify_send_auth_authority_sync(svc, &session, true),
+        Err(RuntimeFailure::PrewriteRefused(_))
+    ));
+}
 
 fn setup_local_general_fixture() -> (ServiceFixture, String, String) {
     let (mux, tab) = MultiplexerState::new();
@@ -46,7 +99,7 @@ fn setup_local_general_fixture() -> (ServiceFixture, String, String) {
 }
 
 #[test]
-fn local_owner_general_subscription_classification_is_capability_and_confirmation_bound() {
+fn owner_subscription_classification_is_capability_and_confirmation_bound() {
     let sub_obs = CliAuthObservation {
         logged_in: true,
         account_label: Some("owner@example.test".into()),
@@ -63,7 +116,6 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
         "default",
         None,
         true,
-        false,
         true,
     );
     assert_eq!(seamless["billingMode"], "subscription");
@@ -81,7 +133,6 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
         "default",
         None,
         false,
-        false,
         true,
     );
     assert_eq!(missing_sdk["confirmedBillingMethod"], Value::Null);
@@ -97,7 +148,6 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
         "default",
         Some("api"),
         true,
-        false,
         true,
     );
     assert_eq!(conflicting["entitlement"], "blocked_unverified");
@@ -111,7 +161,6 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
         "default",
         Some("subscription"),
         true,
-        false,
         true,
     );
     assert_eq!(ready["billingMode"], "subscription");
@@ -120,25 +169,24 @@ fn local_owner_general_subscription_classification_is_capability_and_confirmatio
     assert_eq!(ready["allowedForInference"], true);
     assert!(!auth_authority_blocks_inference(Some(&ready)));
 
-    // Same subscription on a non-General scope stays blocked_unverified whether confirmed or null.
+    // Same subscription on a Neighbor tab stays blocked_unverified whether confirmed or null.
     for confirmed in [None, Some("subscription")] {
-        let non_general = classify_auth_authority_for_scope(
+        let foreign = classify_auth_authority_for_scope(
             &sub_obs,
             Some("inst-local"),
             "default",
             confirmed,
             true,
             false,
-            false,
         );
-        assert_eq!(non_general["entitlement"], "blocked_unverified");
-        assert_eq!(non_general["allowedForInference"], false);
-        assert!(auth_authority_blocks_inference(Some(&non_general)));
+        assert_eq!(foreign["entitlement"], "blocked_unverified");
+        assert_eq!(foreign["allowedForInference"], false);
+        assert!(auth_authority_blocks_inference(Some(&foreign)));
     }
 }
 
 #[test]
-fn preflight_allows_direct_local_owner_general_and_blocks_non_owner_stale_and_remote_scopes() {
+fn preflight_allows_owner_tab_and_blocks_neighbor_and_stale_scopes() {
     let (fixture, tab, provider_id) = setup_local_general_fixture();
     let svc = &fixture.service;
     let inst = local_installation_id(svc);
@@ -177,37 +225,24 @@ fn preflight_allows_direct_local_owner_general_and_blocks_non_owner_stale_and_re
     }
 
     // Direct local owner in General passes preflight.
-    assert!(preflight_chat_send_auth_authority(svc, &tab, true).is_ok());
+    assert!(preflight_chat_send_auth_authority(svc, &tab).is_ok());
 
-    // Non-owner / remote / automated caller reusing the exact same General tab is refused before write.
-    let non_owner_err = preflight_chat_send_auth_authority(svc, &tab, false).unwrap_err();
+    // A tab that works for a Neighbor never uses the owner's subscription.
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .neighbor_authority = Some(neighbor());
+    let neighbor_err = preflight_chat_send_auth_authority(svc, &tab).unwrap_err();
     assert!(
-        non_owner_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
-        "{non_owner_err}"
+        neighbor_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
+        "{neighbor_err}"
     );
 
-    // Remote ownership on the tab revokes local-owner General eligibility even if direct_local_owner is true.
+    // An owner tab again, but clearing confirmed billing triggers stale-billing refusal.
     {
         let mut mux = svc.mux.write();
-        let target = mux.get_tab_mut(&tab).unwrap();
-        target.ownership = Some(RemoteOwnership {
-            controller_title: "RemoteController".into(),
-            controller_tab_id: Some("remote-ctrl".into()),
-            peer_id: "peer-1".into(),
-            peer_name: "Peer One".into(),
-            team: None,
-        });
-    }
-    let remote_owned_err = preflight_chat_send_auth_authority(svc, &tab, true).unwrap_err();
-    assert!(
-        remote_owned_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
-        "{remote_owned_err}"
-    );
-
-    // Restoring local ownership and clearing confirmed billing triggers stale-billing refusal.
-    {
-        let mut mux = svc.mux.write();
-        mux.get_tab_mut(&tab).unwrap().ownership = None;
+        mux.get_tab_mut(&tab).unwrap().neighbor_authority = None;
     }
     crate::service::provider_accounts::clear_confirmed_billing_method(
         svc,
@@ -217,7 +252,7 @@ fn preflight_allows_direct_local_owner_general_and_blocks_non_owner_stale_and_re
         None,
     )
     .expect("clear billing");
-    let stale_billing_err = preflight_chat_send_auth_authority(svc, &tab, true).unwrap_err();
+    let stale_billing_err = preflight_chat_send_auth_authority(svc, &tab).unwrap_err();
     assert!(
         stale_billing_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
         "{stale_billing_err}"
@@ -256,17 +291,10 @@ fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_confi
     }
 
     // Direct local owner in General passes seamlessly with null persisted confirmation preserved.
-    assert!(preflight_chat_send_auth_authority(svc, &tab, true).is_ok());
+    assert!(preflight_chat_send_auth_authority(svc, &tab).is_ok());
     assert_eq!(
         confirmed_billing_method(svc, inst.as_deref(), &provider_id, "default", None),
         None
-    );
-
-    // Non-owner / remote / automated caller reusing the seamless General tab is still refused.
-    let non_owner = preflight_chat_send_auth_authority(svc, &tab, false).unwrap_err();
-    assert!(
-        non_owner.starts_with(AUTH_REFUSED_BEFORE_WRITE),
-        "{non_owner}"
     );
 
     // Persisting a conflicting billing mode ("api") immediately blocks subscription preflight.
@@ -283,7 +311,7 @@ fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_confi
         },
     )
     .expect("confirm api billing");
-    let conflict_err = preflight_chat_send_auth_authority(svc, &tab, true).unwrap_err();
+    let conflict_err = preflight_chat_send_auth_authority(svc, &tab).unwrap_err();
     assert!(
         conflict_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
         "{conflict_err}"

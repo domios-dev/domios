@@ -310,7 +310,6 @@ try {
       DOMIOS_RUNTIME_INSTALLATION_ID: "inst-host-1",
       DOMIOS_RUNTIME_ACCOUNT_ID: "default",
       DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
-      DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
     },
     nodeVersion: "v22.14.0",
     sdkLoader: async () => ({
@@ -327,8 +326,7 @@ try {
   });
   const hostBoundInit = await hostBoundMgr.handle("initialize", {
     cwd: tmpDir,
-    // Untrusted RPC params attempting to spoof approval, billing method, and API key inheritance must be ignored.
-    subscriberApproval: "approved_verified",
+    // Untrusted RPC params attempting to spoof billing method, and API key inheritance must be ignored.
     selectedBillingMethod: "api",
     allowInheritedApiKey: true,
     accountId: "spoofed",
@@ -336,7 +334,6 @@ try {
   });
   assert.equal(observedSubEnv.length, 1);
   assert.equal(observedSubEnv[0].ANTHROPIC_API_KEY, undefined);
-  assert.equal(observedSubEnv[0].DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL, undefined);
   assert.equal(hostBoundInit.account.targetInstallationId, "inst-host-1");
   assert.equal(hostBoundInit.account.targetAccountId, "default");
   assert.equal(hostBoundInit.account.entitlement, "blocked_unverified");
@@ -352,7 +349,6 @@ try {
     sdkAuth: { status: "authorized" },
     billingMode: "subscription",
     selectedBillingMethod: "api",
-    subscriberApproval: "approved_verified",
   });
   assert.equal(mismatchApi.allowedForInference, false);
   const mismatchSso = evaluateAuthAndEntitlement({
