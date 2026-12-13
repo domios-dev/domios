@@ -126,7 +126,14 @@ fn refused_session_load_retains_binding_and_never_opens_even_an_unused_thread() 
 
 #[test]
 fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() {
-    for evidence in ["unused", "used", "unknown", "foreign", "pending-input", "archived"] {
+    for evidence in [
+        "unused",
+        "used",
+        "unknown",
+        "foreign",
+        "pending-input",
+        "archived",
+    ] {
         let never_used = evidence == "unused";
         let (fixture, tab, peer, _cleanup) = runtime_fixture_with(PROVIDER);
         let session = for_tab(&tab).unwrap();
@@ -169,7 +176,9 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
             } else if matches!(evidence, "pending-input" | "archived") {
                 bind(svc, &session, "own-thread", true).unwrap();
                 if evidence == "pending-input" {
-                    svc.chat_send_ledger.try_start(&tab, "opaque input", None).unwrap();
+                    svc.chat_send_ledger
+                        .try_start(&tab, "opaque input", None)
+                        .unwrap();
                 } else {
                     svc.mux
                         .write()

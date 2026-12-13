@@ -215,17 +215,15 @@ pub(crate) async fn load(
                 .as_ref()
                 .is_some_and(|restore| restore.exact_session)
             || tab.pending_delivery.is_some()
-            || tab.context_epoch_archives.iter().any(|archive| {
-                archive.provider == provider && archive.session_id == thread_id
-            })
+            || tab
+                .context_epoch_archives
+                .iter()
+                .any(|archive| archive.provider == provider && archive.session_id == thread_id)
             || svc.chat_send_ledger.input_revision_for_tab(&context.tab_id) != input_revision
             || svc.chat_send_ledger.has_records_for_tab(&context.tab_id)
-            || !tab
-                .agent_runtime_config
-                .as_ref()
-                .is_some_and(|config| {
-                    unused(config, &thread_id) && config.get("usedThreadId").is_none()
-                })
+            || !tab.agent_runtime_config.as_ref().is_some_and(|config| {
+                unused(config, &thread_id) && config.get("usedThreadId").is_none()
+            })
         {
             return result;
         }
