@@ -12,6 +12,7 @@ export function createChatErrorNotice(tabId: string, ports: NoticePorts & { dism
   let recovered = false;
   return {
     show(message: string, accountRecheckKey?: string) {
+      if (lastRecheckKey && !accountRecheckKey) return;
       if (message === lastError && accountRecheckKey === lastRecheckKey) return;
       lastRecheckKey = accountRecheckKey;
       lastError = message; recovered = false;
@@ -27,7 +28,7 @@ export function createChatErrorNotice(tabId: string, ports: NoticePorts & { dism
         : { title: "That didn't go through", detail: description.cause || description.title, raw: description.raw,
             ...(accountRecheckKey ? { accountRecheckKey } : {}) });
     },
-    dismiss() { lastError = null; ports.report(null); },
-    recover() { if (recovered) return; recovered = true; lastError = null; ports.dismissToast(id); ports.report(null); },
+    dismiss() { lastError = null; lastRecheckKey = undefined; ports.report(null); },
+    recover() { if (lastRecheckKey || recovered) return; recovered = true; lastError = null; ports.dismissToast(id); ports.report(null); },
   };
 }

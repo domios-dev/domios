@@ -33,7 +33,11 @@ function test(name: string, fn: TestFn) {
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
-
+function typeDraft(editor: HTMLTextAreaElement, value: string) {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(editor, value);
+  editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+  editor.dispatchEvent(new Event("change", { bubbles: true }));
+}
 test("a local preparation failure exposes its retained reason under the original bubble", async () => {
   const tabId = "local-image-refusal";
   const { host, root } = await renderChat(tabId);
@@ -516,12 +520,7 @@ test("composer accepts a live send during hydration and keeps its newer local re
     const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]');
     assert(editor, "composer stays available while the ledger is pending");
     assert(chatSendTabHydrationState(tabId) === "pending", "ledger remains explicitly pending");
-    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-    await act(async () => {
-      setValue?.call(editor, "local edit during hydration");
-      editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "local edit during hydration" }));
-      editor.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await act(async () => typeDraft(editor, "local edit during hydration"));
     assert(editor.value === "local edit during hydration", "typing updates immediately while persistence is pending");
     assert(host.querySelector('textarea[aria-label="Message composer"]') === editor, "input keeps the mounted composer node");
     await act(async () => addChatSend(tabId, {
@@ -529,7 +528,6 @@ test("composer accepts a live send during hydration and keeps its newer local re
     }));
     assert(host.textContent?.includes("current live value"), "live optimistic row renders during hydration");
     assert(editor.value === "local edit during hydration", `live row update keeps the local draft (${editor.value})`);
-
     const { __setInvokeForTest } = await import("../../lib/bridge");
     const status = {
       tab_id: tabId, send_id: "transaction-live", correlationId: "live-send", state: "written" as const,
@@ -547,7 +545,6 @@ test("composer accepts a live send during hydration and keeps its newer local re
     assert(sendRequests === 1, "send admission is not gated on persistence hydration");
     assert(host.querySelector('textarea[aria-label="Message composer"]') === editor, "send status keeps the composer mounted");
     assert(editor.value === "local edit during hydration", `send status keeps the local draft (${editor.value})`);
-
     await act(async () => {
       finishHydration();
       await ensureChatSendTabHydrated(tabId);
@@ -566,7 +563,6 @@ test("composer accepts a live send during hydration and keeps its newer local re
     __setChatSendRepositoryForTest(null);
   }
 });
-
 test("failed ledger hydration leaves the chat composer and send path usable", async () => {
   const tabId = "send-after-hydration-error";
   const repository = new MemoryChatSendRepository();
@@ -578,12 +574,7 @@ test("failed ledger hydration leaves the chat composer and send path usable", as
     assert(chatSendTabHydrationState(tabId) === "error", "storage failure is exposed as an error state");
     const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]');
     assert(editor, "storage failure does not remove the composer");
-    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
-    await act(async () => {
-      setValue?.call(editor, "draft after storage error");
-      editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "draft after storage error" }));
-      editor.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await act(async () => typeDraft(editor, "draft after storage error"));
     await act(async () => addChatSend(tabId, {
       id: "still-live", correlationId: "still-live", content: "usable after error", sentAtMs: 3,
     }));
@@ -1112,25 +1103,29 @@ test("Edit and resend restores text and images without sending and submits a fre
     assert(readChatSends(tabId).some(send => send.id === "original" && send.status?.state === "submit_unconfirmed"), "original never replays");
   } finally { __setInvokeForTest(null); await act(async () => root.unmount()); host.remove(); }
 });
-
 test("credential refusal offers one bound recheck and preserves the draft without replay", async () => {
   const { __setInvokeForTest } = await import("../../lib/bridge");
   for (const needsRecheck of [true, false]) {
     const tabId = needsRecheck ? "missing-login-file" : "other-auth-refusal";
     const binding = { tabId, providerId: "lmstudio", account: "default", sessionId: "session-1", nonce: "nonce-1", epoch: 3 };
-    const { host, root, setTabAccess } = await renderChat(tabId, {
+    const { host, root, setTabAccess, dispatch } = await renderChat(tabId, {
       state: "loaded", epoch: 3, auth: "signedIn", loginBinding: binding,
       authAuthority: { billingMode: "subscription", cliAuth: "authenticated", sdkAuth: "authorized",
         entitlement: "not_required", skipLogin: true, allowedForInference: true },
-    }, undefined, undefined, { authority: { agent_type: "lmstudio", role: "Manager", role_profile: "general_agent" } });
+    }, undefined, undefined, { authority: { agent_type: "lmstudio", role: "Manager", role_profile: "general_agent" },
+      messages: [{ id: "earlier-answer", type: "assistant", content: "Opaque earlier reply" }] });
     const draft = "opaque draft";
     let sendCount = 0;
     let checkCount = 0;
     let missing = true;
+    let receipt: ChatSendStatus | undefined;
     __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
       if (command === "chat_send_text") {
         sendCount++;
-        throw new Error(`runtime_auth_refused: ${needsRecheck ? "recheck_access: " : ""}Account access could not be verified.`);
+        if (!needsRecheck) throw new Error("runtime_auth_refused: Account access could not be verified.");
+        receipt = { tab_id: tabId, send_id: "accepted-send", correlationId: String(args?.clientToken),
+          state: "held", error: null, sequence: 2, ledger_id: "recheck-ledger", retained_from: 1 };
+        return receipt as T;
       }
       if (command === "agent_runtime_login") {
         checkCount++;
@@ -1146,13 +1141,16 @@ test("credential refusal offers one bound recheck and preserves the draft withou
     try {
       const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]');
       assert(editor, "composer is available with signed-in allowed state");
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(editor, draft);
-        editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: draft }));
-        editor.dispatchEvent(new Event("change", { bubbles: true }));
-      });
+      await act(async () => typeDraft(editor, draft));
       await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
       const actions = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Recheck access");
+      if (needsRecheck) {
+        assert(receipt && !editor.value && host.querySelector('[data-testid="user-bubble-row"]'), "admission leaves an optimistic send above the empty composer");
+        receipt = { ...receipt, state: "failed", sequence: 3,
+          error: "tab_busy_refused: Tab fixture refused delivery (nothing written): runtime_auth_refused: recheck_access: Account access could not be verified for this session." };
+        await act(async () => dispatch("chat-send-status", receipt));
+        assert(!host.querySelector('[data-testid="user-bubble-row"]') && host.textContent?.includes("Opaque earlier reply"), "late refusal removes the optimistic tail and leaves the earlier reply");
+      }
       assert(sendCount === 1 && editor.value === draft, "zero-write refusal restores the original draft");
       assert(actions().length === Number(needsRecheck), "only the typed recheck refusal offers the action");
       if (needsRecheck) {
@@ -1166,6 +1164,8 @@ test("credential refusal offers one bound recheck and preserves the draft withou
         missing = false;
         await act(async () => actions()[0].click());
         assert(actions().length === 0 && Number(checkCount) === 2, "successful recheck dismisses the refusal");
+        await act(async () => dispatch("chat-send-status", receipt));
+        assert(actions().length === 0, "a duplicate ledger failure cannot reopen the refusal");
         assert(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]')?.value === draft,
           "recheck leaves the draft in the composer");
       }

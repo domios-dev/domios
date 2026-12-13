@@ -1,5 +1,5 @@
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
-import { accountRecheckBindingKey } from "./prewriteAuthRefusal";
+import { accountRecheckBinding } from "./prewriteAuthRefusal";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { useProviderPromptLifecycle } from "./useProviderPromptLifecycle";
 import { tabActivity } from "../../lib/tabActivity";
@@ -259,10 +259,11 @@ function TabSessionChatBody({
   const transcriptMounted = sessionActive ?? isActive;
   const resolvePeerName = useMeshPeerNameResolver(isActive);
   const resolvePluginName = usePluginDisplayNameResolver();
-
   const [composerError, setComposerError] = useState<ChatErrorIssue | null>(null);
   const composerErrorNotice = useMemo(() => createChatErrorNotice(tabId, { upsertToast, dismissToast, report: setComposerError }), [tabId, upsertToast, dismissToast]);
   const showComposerError = composerErrorNotice.show;
+  const recheckBinding = accountRecheckBinding(tabId, tab, runtime.state);
+  const staleRecheck = Boolean(composerError?.accountRecheckKey && composerError.accountRecheckKey !== recheckBinding?.key);
   const hostAccountRows=useMemo(()=>accountNoticeRows(tab?.account?.notices ?? [],tab?.agent_type,agentSessionId),[tab?.account?.notices,tab?.agent_type,agentSessionId]);
   const {
     loading,
@@ -319,8 +320,9 @@ function TabSessionChatBody({
   useTransientChatSend(transientChat, isActive && showChatComposer && !readOnly && !remoteChat.sendUnavailableReason && !ptyComposerPlaceholder
     && (snapshotReady || !agentSessionId || lazyFirstTurnComposerIsLive(tab)), tab, addOptimistic, observeChatSendStatus);
   useEffect(() => {
-    if (attachmentState === "attached" && !recovering && !error) composerErrorNotice.recover();
-  }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId]);
+    if (staleRecheck) composerErrorNotice.dismiss();
+    else if (attachmentState === "attached" && !recovering && !error) composerErrorNotice.recover();
+  }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId, staleRecheck]);
   const retryChatDelivery = useLatestCallback(async (id: string) => {
     if (recoveryBlocksSend()) return;
     const send = beginChatSendRetry(tabId, id);
@@ -375,8 +377,7 @@ function TabSessionChatBody({
   const hasHeldWindow = heldAuthority != null
     && heldAuthority.sourceSessionId === agentSessionId
     && heldAuthority.sessionBindingNonce === (tab?.session_binding_nonce ?? null);
-  // 'Loading chat' gates on the CHAT channel only (transcript authority + chat
-  // reachability); remote PTY/output channel state never gates it.
+  // Chat readiness follows transcript authority and chat reachability.
   const runtimeDeadlinePending = runtimeResponseDeadlinePending(runtime.state);
   const runtimeUnavailable = runtimeStatusPresentation(runtime.state) !== null && !runtimeDeadlinePending;
   const sessionIntent = useSessionIntent(allMessages);
@@ -385,8 +386,7 @@ function TabSessionChatBody({
   const signInState = !showRemoteState && runtimeSignInRequired(runtime.state) ? runtime.state : null;
   const authBlockedState = !showRemoteState && !signInState && runtimeAuthBlockedAfterSignIn(runtime.state) ? runtime.state : null;
   const authBlockedSummary = runtimeAuthBlockedSummary(authBlockedState);
-  const accountRecheckKey = !readOnly && !tabLock.locked && !remoteChat.peerId && !signInState && !authBlockedState
-    ? accountRecheckBindingKey(tabId, tab, runtime.state) : undefined;
+  const accountRecheckKey = !readOnly && !remoteChat.peerId && !signInState && !authBlockedState && recheckBinding?.eligible ? recheckBinding.key : undefined;
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -1181,7 +1181,7 @@ function TabSessionChatBody({
         isGeneralAgent={isGeneralAgent(tab)} iconSvg={provider?.iconSvg} providerId={tabProvider ?? undefined} onCheck={() => { void runtime.retry(); }} />}
       {tab && !signInState && <AccountTransitionActions tab={tab} />}
       <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
-        composerError={composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
+        composerError={staleRecheck ? null : composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
         accountRecheck={accountRecheckKey && composerError?.accountRecheckKey === accountRecheckKey && tabProvider && runtime.state ? { providerId: tabProvider, state: runtime.state } : undefined}
         bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={provider?.displayName ?? "The agent"}
         onResend={readOnly ? undefined : resendRecovery} />
