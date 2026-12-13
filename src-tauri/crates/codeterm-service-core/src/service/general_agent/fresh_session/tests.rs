@@ -384,15 +384,22 @@ fn fresh_general_binds_the_requested_account_and_credential_home() {
         failure: "pending".into(),
     });
     drop(config);
+    let refused = provider_accounts::starting_account(
+        svc,
+        provider,
+        Some(&request.workspace_id),
+        Some("work"),
+        provider_accounts::WhenSignedOut::OpenTab,
+    )
+    .unwrap_err();
+    let (refusal, _) =
+        provider_accounts::refusal::AccountRefusal::from_error_message(&refused).unwrap();
     assert_eq!(
-        provider_accounts::starting_account(
-            svc,
-            provider,
-            Some(&request.workspace_id),
-            Some("work")
-        ),
-        Err("The selected harness account is unavailable".into())
+        refusal.reason,
+        provider_accounts::refusal::RefusalReason::Removing
     );
+    assert_eq!(refusal.provider, provider);
+    assert_eq!(refusal.account_id, "work");
 }
 
 #[test]

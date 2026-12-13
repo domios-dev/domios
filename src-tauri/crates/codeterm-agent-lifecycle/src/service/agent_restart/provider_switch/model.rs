@@ -1,4 +1,5 @@
 use super::*;
+use crate::service::provider_accounts::refusal::{AccountRefusal, RefusalReason};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetRoute {
@@ -70,7 +71,14 @@ pub(super) fn resolve_return(
         target,
         workspace.as_deref(),
         None,
-    )?;
+        crate::service::provider_accounts::WhenSignedOut::Refuse,
+    )
+    .map_err(|error| match AccountRefusal::from_error_message(&error) {
+        Some((refusal, text)) if refusal.reason == RefusalReason::SignedOut => {
+            format!("provider_switch_auth_required: {text}")
+        }
+        _ => error,
+    })?;
     let namespace = account
         .as_deref()
         .filter(|id| *id != "default")

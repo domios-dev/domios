@@ -174,6 +174,7 @@ pub(super) fn resolve_sdk_rerank(
         provider.id(),
         None,
         None,
+        crate::service::provider_accounts::WhenSignedOut::RefuseWithoutWaiting,
     ) {
         Ok(Some(account)) if !account.trim().is_empty() => account,
         Ok(None) => IMPLICIT_ACCOUNT.to_owned(),

@@ -43,7 +43,7 @@ export async function relayToPeer(client: TabsTransportClient, peer: string, met
     const response = isRead
         ? await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request, { timeoutMs: REST_READ_TIMEOUT_MS })
         : await client.json<RelayResponse>("POST", "/api/mesh/relay-to", request);
-    if (!response.ok) throw new Error(response.error ?? `${peer} did not answer ${method} ${path}`);
+    if (!response.ok) throw Object.assign(new Error(response.error ?? `${peer} did not answer ${method} ${path}`), { cause: response.data });
     if (response.peer?.instance_id !== peer) throw new Error("Relay answered for a different installation");
     return response.data;
 }

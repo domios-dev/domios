@@ -282,7 +282,9 @@ fn spawn_worker(
                     inherited_path: std::env::var_os("PATH").unwrap_or_default(),
                 },
             )?;
-            svc_blocking.spawn_tab(spec)
+            svc_blocking
+                .spawn_tab(spec)
+                .map_err(crate::service::provider_accounts::refusal::readable)
         })
         .await;
 

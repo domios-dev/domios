@@ -273,7 +273,7 @@ impl ServiceContext {
             Ok(handle) => handle,
             Err(error) => {
                 RUNS.runs.lock().remove(&run_id);
-                return Err(error);
+                return Err(super::provider_accounts::refusal::readable(error));
             }
         };
         let ended_early = if let Some(run) = RUNS.runs.lock().get_mut(&run_id) {

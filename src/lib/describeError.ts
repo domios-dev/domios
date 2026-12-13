@@ -1,3 +1,5 @@
+import { parseAccountRefusal } from "./accountRefusal";
+import { formatTime } from "./formatters";
 import { parseProviderNotInstalled } from "./providerNotInstalled";
 
 export type ErrorAction = "choose-folder" | "retry" | "sign-in" | "check-access" | "choose-smaller-file" | "check-executable" | "start-new-conversation" | "open-terminal";
@@ -196,6 +198,19 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: detailRaw ?? "" };
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
     return result("This action could not be sent yet.", "", ["retry"], true);
+  }
+  const refusal = parseAccountRefusal(input);
+  if (refusal) {
+    const name = refusal.providerName;
+    if (refusal.code === "provider_signed_out") {
+      return result(`${name} is signed out`, `Sign in to ${name}, then start it again.`, ["sign-in", "retry"]);
+    }
+    if (refusal.code === "provider_at_limit") {
+      return result(`${name} has reached its limit`, refusal.resetsAtMs === null
+        ? "Wait for the limit to reset, or use another account or harness."
+        : `The limit resets at ${formatTime(refusal.resetsAtMs)}. Until then, use another account or harness.`, ["retry"]);
+    }
+    return result(`This ${name} account is being removed`, "Choose another account, or wait until the removal finishes.", ["retry"]);
   }
   if (switching) {
     const cooldown = raw.match(/provider_switch_rate_limited:\s*(\d+)|RateLimited\s*\{\s*retry_after_secs:\s*(\d+)/);
