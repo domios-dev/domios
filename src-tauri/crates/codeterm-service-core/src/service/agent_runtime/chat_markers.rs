@@ -110,15 +110,43 @@ pub(super) fn append(svc: &ServiceContext, session: &Session, marker: Marker<'_>
     true
 }
 
+/// Alias resolution (e.g. `haiku` -> `claude-haiku-5-5`) is the same model, not a switch.
+/// Two distinct concrete versions in one family (e.g. `claude-haiku-4-5` -> `claude-haiku-5-5`)
+/// still count as a real switch.
+pub(super) fn same_model_for_marker(
+    registry: &crate::agent::registry::AgentRegistry,
+    provider: &str,
+    previous: &str,
+    current: &str,
+) -> bool {
+    let prev = previous.trim();
+    let curr = current.trim();
+    if prev.eq_ignore_ascii_case(curr) {
+        return true;
+    }
+    if crate::service::spawn::catalogue_models_match(registry, provider, prev, curr) {
+        return true;
+    }
+    let norm_prev = crate::service::spawn::normalize_session_model(prev);
+    let norm_curr = crate::service::spawn::normalize_session_model(curr);
+    norm_prev.eq_ignore_ascii_case(&norm_curr)
+        && (prev.eq_ignore_ascii_case(&norm_prev) || curr.eq_ignore_ascii_case(&norm_curr))
+}
+
 /// A model change the host applied to a runtime tab. Blocks on the transcript write, so
 /// only synchronous control paths may call it.
 pub fn model_switched(svc: &ServiceContext, tab: &str, previous: Option<&str>, current: &str) {
-    if current.is_empty() || previous == Some(current) {
+    if current.is_empty() {
         return;
     }
     let Some(session) = engine::for_tab(tab) else {
         return;
     };
+    if previous.is_some_and(|prev| {
+        same_model_for_marker(&svc.agent_registry, &session.provider, prev, current)
+    }) {
+        return;
+    }
     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
     // The confirmed settings may already have marked it; the write still has to reach disk.
     append(svc, &session, Marker::ModelSwitch { model: current }, at);

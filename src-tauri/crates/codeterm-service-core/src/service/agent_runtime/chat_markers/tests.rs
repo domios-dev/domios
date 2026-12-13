@@ -46,3 +46,38 @@ fn each_model_change_marks_once() {
     history.push(row("user", None, None));
     assert!(mark(&mut history, first));
 }
+
+#[test]
+fn alias_resolution_is_not_a_model_switch_but_family_and_version_changes_are() {
+    let registry = crate::agent::registry::AgentRegistry::new();
+    assert!(same_model_for_marker(
+        &registry,
+        "claude",
+        "haiku",
+        "claude-haiku-5-5"
+    ));
+    assert!(same_model_for_marker(
+        &registry,
+        "claude",
+        "claude-haiku-5-5",
+        "haiku"
+    ));
+    assert!(!same_model_for_marker(
+        &registry,
+        "claude",
+        "haiku",
+        "claude-sonnet-5-5"
+    ));
+    assert!(!same_model_for_marker(
+        &registry,
+        "claude",
+        "claude-haiku-4-5",
+        "claude-haiku-5-5"
+    ));
+    assert!(!same_model_for_marker(
+        &registry,
+        "claude",
+        "opus",
+        "claude-opus-5-5[1m]"
+    ));
+}
