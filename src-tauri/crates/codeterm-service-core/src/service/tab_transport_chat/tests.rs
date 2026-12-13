@@ -470,17 +470,26 @@ fn closed_chat_is_viewable_but_refuses_delivery_even_with_a_competing_binding() 
 #[test]
 fn closed_chat_host_context_reaches_only_the_first_explicit_turn() {
     use crate::agent::chat_types::ChatMsg;
+    use crate::chatbackend::ChatBackendProvider;
     use crate::multiplexer::{state::MultiplexerState, types::TabBacking};
     use crate::service::messenger::{AgentInput, HumanInput};
-    use crate::service::tab_chat::{chatbackend_history::ChatBackendHistory, tab_chat_snapshot};
+    use crate::service::tab_chat::{chatbackend_history as history, tab_chat_snapshot};
     use crate::service::test_fixture::ServiceFixture;
 
     let (mut mux, _) = MultiplexerState::new();
     let workspace = mux.list_workspaces()[0].id.clone();
     let original = mux.create_tab(&workspace).unwrap();
-    let plugin = "closed-host-context-fixture";
     let old_session = uuid::Uuid::new_v4().to_string();
     let new_session = uuid::Uuid::new_v4().to_string();
+    let opens = Arc::new(Mutex::new(Vec::new()));
+    let turns = Arc::new(Mutex::new(Vec::new()));
+    let provider = Arc::new(InstructionRecordingBackend {
+        open_contexts: opens.clone(),
+        host_turns: Some(turns.clone()),
+        session_id: Some(new_session.clone()),
+        ..Default::default()
+    });
+    let plugin = provider.id();
     let original_nonce = "fixture-original-nonce";
     let tab = mux.get_tab_mut(&original).unwrap();
     tab.agent_type = Some(plugin.into());
@@ -494,22 +503,16 @@ fn closed_chat_host_context_reaches_only_the_first_explicit_turn() {
 
     let fixture = ServiceFixture::new(mux);
     let service = &fixture.service;
-    let opens = Arc::new(Mutex::new(Vec::new()));
-    let turns = Arc::new(Mutex::new(Vec::new()));
-    let provider = Arc::new(InstructionRecordingBackend {
-        open_contexts: opens.clone(),
-        host_turns: Some(turns.clone()),
-        session_id: Some(new_session.clone()),
-        ..Default::default()
-    });
     service
         .chatbackend_registry
         .register(plugin, provider.clone());
-    let mut history = ChatBackendHistory::open(plugin, &old_session);
-    history.ensure_meta(&json!({}));
+    let source = history::session_path(plugin, &old_session);
+    let destination = history::session_path(plugin, &new_session);
+    let mut writer = history::ChatBackendHistory::open(plugin, &old_session);
+    writer.ensure_meta(&json!({}));
     let a = AgentInput::Human(HumanInput::composer("a-68ce"));
     super::dispatch_chatbackend_send(provider.as_ref(), plugin, &old_session, &a).unwrap();
-    assert!(history.upsert(&[
+    let prior_rows = [
         ChatMsg {
             id: "fixture-user".into(),
             kind: "user".into(),
@@ -523,9 +526,13 @@ fn closed_chat_host_context_reaches_only_the_first_explicit_turn() {
             content: "r-57e9".into(),
             ..Default::default()
         },
-    ]));
-    drop(history);
+    ];
+    assert!(writer.upsert(&prior_rows));
+    drop(writer);
+    let prior_rows = prior_rows.map(ChatMsg::with_segments);
+    assert_eq!(history::try_read_messages(&source).unwrap(), prior_rows);
     service.mux.write().close_tab(&original).unwrap();
+    assert_eq!(history::try_read_messages(&source).unwrap(), prior_rows);
 
     let recovered = service.reopen_closed_tab(&workspace, None).unwrap();
     assert_ne!(recovered, original);
@@ -544,6 +551,10 @@ fn closed_chat_host_context_reaches_only_the_first_explicit_turn() {
         assert_eq!(opened[0]["tabId"], recovered.as_str());
         assert_eq!(opened[0]["bindingNonce"], binding.binding_nonce.as_str());
     }
+    assert_eq!(
+        history::try_read_messages(&destination).unwrap(),
+        prior_rows
+    );
     let (rows, count) = tab_chat_snapshot(service, &recovered, 0).unwrap();
     assert_eq!(count, 2);
     assert_eq!(
