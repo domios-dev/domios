@@ -1093,10 +1093,13 @@ pub async fn ensure_locked(
     session
         .thread_loaded
         .store(true, std::sync::atomic::Ordering::Release);
+    super::model_unavailable::FALLBACK
+        .scope(
+            fallback,
+            super::bootstrap::finish_launch(svc, session, &process, exact_resume),
+        )
+        .await?;
     if !exact_resume {
-        super::model_unavailable::FALLBACK
-            .scope(fallback, super::bootstrap::submit(svc, session, &process))
-            .await?;
         super::owned_context::inject_abort_note(svc, session, &process, &thread_id).await;
     }
     if !session.state.lock().load(context.epoch, &thread_id) {

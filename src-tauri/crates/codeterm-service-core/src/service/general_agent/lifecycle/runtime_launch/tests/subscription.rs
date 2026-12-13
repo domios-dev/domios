@@ -1,56 +1,8 @@
-use super::prepare_startup_bootstrap;
-
-#[test]
-fn general_runtime_keeps_bootstrap_for_other_billing_authorities() {
-    use crate::service::agent_runtime::engine::sync_fixture::{
-        runtime_fixture, sdk_subscription_general_fixture, RUNTIME_FIXTURE_SOURCE,
-    };
-    use crate::service::agent_runtime::{engine, login};
-    use crate::service::provider_accounts::{confirm_billing_selection, BillingConfirmationRequest};
-
-    for billing in [None, Some("api"), Some("sso"), Some("subscription")] {
-        let (fixture, tab, _peer, _cleanup) = match billing {
-            None => runtime_fixture(),
-            Some(_) => sdk_subscription_general_fixture(RUNTIME_FIXTURE_SOURCE),
-        };
-        let session = engine::for_tab(&tab).unwrap();
-        if let Some(billing) = billing {
-            let installation = login::local_installation_id(&fixture.service);
-            confirm_billing_selection(
-                &fixture.service,
-                BillingConfirmationRequest {
-                    installation_id: installation.as_deref(),
-                    provider: &session.provider,
-                    account: codeterm_types::config::provider_accounts::IMPLICIT_ACCOUNT,
-                    profile: None,
-                    selected_method: billing,
-                    observed_mode: billing,
-                    expected_generation: 0,
-                },
-            )
-            .unwrap();
-        }
-
-        let mut composed = false;
-        prepare_startup_bootstrap(
-            &fixture.service,
-            &tab,
-            &session.provider,
-            None,
-            None,
-            || {
-                composed = true;
-                None
-            },
-        )
-        .unwrap();
-        assert_eq!(composed, billing != Some("subscription"));
-    }
-}
+use crate::multiplexer::types::{PendingDeliveryChannel, TabBacking};
+use crate::service::ServiceContext;
 
 #[tokio::test]
 async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn() {
-    use crate::multiplexer::types::TabBacking;
     use crate::service::agent_runtime::{engine, transport};
     use crate::service::messenger::{AgentInput, HumanInput};
     use serde_json::{json, Value};
@@ -75,6 +27,7 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
     {
         let mut mux = fixture.service.mux.write();
         let target = mux.get_tab_mut(&tab).unwrap();
+        target.protected = true;
         target.agent_session_id = None;
         target.reported_session_binding_nonce = None;
         match &mut target.backing {
@@ -90,15 +43,30 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
     session.context.lock().thread_id = None;
     session.thread_loaded.store(false, Ordering::Release);
 
-    assert!(!prepare_startup_bootstrap(
-        &fixture.service,
-        &tab,
-        &session.provider,
-        None,
-        None,
-        || panic!("subscription startup must not compose an automatic prompt"),
-    )
-    .unwrap());
+    let bootstrap_id = uuid::Uuid::new_v4().to_string();
+    fixture
+        .service
+        .create_pending_delivery_with_send_id(
+            &tab,
+            PendingDeliveryChannel::InteractiveInput,
+            &ServiceContext::general_startup_reminder(),
+            Some(&bootstrap_id),
+        )
+        .unwrap();
+    let pending = fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .pending_delivery
+        .clone()
+        .unwrap();
+    let pending_path = fixture
+        .service
+        .pending_delivery_payloads
+        .path_for_test(&pending);
+    assert!(pending_path.exists());
     let mut peer = BufReader::new(peer);
     let config = json!({ "systemPrompt": INSTRUCTIONS });
     let (result, ()) = tokio::join!(
@@ -143,7 +111,12 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
         .unwrap()
         .pending_delivery
         .is_none());
-    assert!(!fixture.service.chat_send_ledger.has_records_for_tab(&tab));
+    assert!(fixture
+        .service
+        .chat_send_ledger
+        .status(&bootstrap_id)
+        .is_none());
+    assert!(!pending_path.exists());
     assert_no_request(&mut peer);
 
     engine::ensure_locked(

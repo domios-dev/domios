@@ -171,12 +171,20 @@ fn compose_startup_message_with(
     if general_agent_first_run_complete(mem, general_dir) {
         return None;
     }
-    Some(
-        crate::service::messenger::Messenger::from(
-            crate::service::messenger::MessageEnvelope::codeterm_reminder("general-bootstrap"),
-        )
-        .wrap(&render()),
+    Some(frame_startup_instructions(&render()))
+}
+
+fn frame_startup_instructions(instructions: &str) -> String {
+    crate::service::messenger::Messenger::from(
+        crate::service::messenger::MessageEnvelope::codeterm_reminder("general-bootstrap"),
     )
+    .wrap(instructions)
+}
+
+impl crate::service::ServiceContext {
+    pub(crate) fn general_startup_reminder() -> String {
+        frame_startup_instructions(&instructions::render_bootstrap_instructions())
+    }
 }
 
 struct GeneralAgentLaunchInstructions {
