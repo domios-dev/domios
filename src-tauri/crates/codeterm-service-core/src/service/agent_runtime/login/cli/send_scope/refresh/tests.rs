@@ -1,0 +1,308 @@
+use super::*;
+use crate::service::{
+    agent_runtime::{subscriber, transport},
+    messenger::{AgentInput, HumanInput},
+    test_fixture::ServiceFixture,
+};
+use codeterm_plugin::agent_runtime::{RpcCall, RuntimeAuthState};
+use codeterm_usage::contract::BillingMode;
+use serde_json::json;
+use std::{
+    pin::Pin,
+    task::{Context, Poll, Waker},
+};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, DuplexStream, ReadBuf};
+
+const OWNER: &str = "owner@example.test";
+const INPUT: &str = "opaque turn input";
+
+fn auth_detail(label: &str) -> String {
+    json!({
+        "kind": "auth_authority",
+        "version": 1,
+        "targetAccount": "default",
+        "accountLabel": label,
+        "billingMode": "subscription",
+        "cliAuth": "authenticated",
+        "sdkAuth": "authorized",
+        "entitlement": "not_required",
+        "allowedForInference": true,
+    })
+    .to_string()
+}
+
+fn provider_source() -> String {
+    engine::sync_fixture::RUNTIME_FIXTURE_SOURCE
+        .replace("initialize:'fixture/initialize'", "control:'fixture/control',initialize:'fixture/initialize'")
+        .replace(
+            "if (op.kind === 'initialize')",
+            "if (op.kind === 'control') return {kind:'complete',result:{kind:'done'},events: reply.value.events}; if (op.kind === 'initialize')",
+        )
+}
+
+async fn prepare(fixture: &ServiceFixture, session: &Arc<Session>) -> std::path::PathBuf {
+    let path = fixture.temp.path().join("synthetic-login");
+    std::fs::write(&path, "original").unwrap();
+    *session.credential_stamp.lock() = Some(CredentialStamp::for_test(path.clone()));
+    let epoch = session.context.lock().epoch;
+    subscriber::publish_events(
+        &fixture.service,
+        session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: Some(BillingMode::Subscription),
+            detail: Some(auth_detail(OWNER)),
+        }],
+        0,
+    )
+    .await
+    .unwrap();
+    std::fs::write(&path, "rotated synthetic login").unwrap();
+    path
+}
+
+async fn read(peer: &mut BufReader<DuplexStream>) -> Value {
+    let mut line = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_line(&mut line))
+        .await
+        .unwrap()
+        .unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+async fn reply(peer: &mut BufReader<DuplexStream>, request: &Value, result: Value) {
+    let frame = json!({"jsonrpc":"2.0", "id":request["id"], "result":result});
+    peer.get_mut()
+        .write_all(format!("{frame}\n").as_bytes())
+        .await
+        .unwrap();
+}
+
+async fn answer_probe(peer: &mut BufReader<DuplexStream>, label: Option<&str>) {
+    let probe = read(peer).await;
+    assert_eq!(probe["method"], "fixture/control");
+    assert_eq!(probe["params"]["threadId"], "own-thread");
+    assert_eq!(probe["params"]["action"], "auth");
+    assert!(probe["params"].get("input").is_none());
+    let events = label
+        .map(|label| vec![json!({
+            "kind":"auth", "state":"signedIn", "billingMode":"subscription", "detail":auth_detail(label),
+        })])
+        .unwrap_or_default();
+    reply(peer, &probe, json!({"events":events})).await;
+}
+
+fn assert_no_write(peer: &mut BufReader<DuplexStream>) {
+    let mut bytes = [0; 1];
+    assert!(matches!(
+        Pin::new(peer).poll_read(
+            &mut Context::from_waker(Waker::noop()),
+            &mut ReadBuf::new(&mut bytes)
+        ),
+        Poll::Pending
+    ));
+}
+
+#[tokio::test]
+async fn refreshed_subscription_sends_once_on_the_same_thread() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    prepare(&fixture, &session).await;
+    let before = session.context.lock().clone();
+    let pending = fixture
+        .service
+        .chat_send_ledger
+        .try_start(&tab, INPUT, None)
+        .unwrap();
+    let (outcome, ()) = tokio::join!(
+        transport::submit_loaded(
+            &fixture.service,
+            &session,
+            &process,
+            &pending.send_id,
+            AgentInput::Human(HumanInput::local_owner_composer(INPUT)),
+        ),
+        async {
+            answer_probe(&mut peer, Some(OWNER)).await;
+            let request = read(&mut peer).await;
+            assert_eq!(request["method"], "fixture/submit");
+            assert_eq!(request["params"]["threadId"], "own-thread");
+            assert_eq!(request["params"]["input"]["text"], INPUT);
+            assert_eq!(request["params"]["sendId"], pending.send_id);
+            reply(&mut peer, &request, json!({"turnId":"accepted"})).await;
+        },
+    );
+    assert!(outcome.is_ok(), "{outcome:?}");
+    assert_no_write(&mut peer);
+    let context = session.context.lock().clone();
+    assert_eq!(context.thread_id, before.thread_id);
+    assert_eq!(context.binding_nonce, before.binding_nonce);
+    assert_eq!(context.epoch, before.epoch);
+    assert!(session
+        .process
+        .lock()
+        .as_ref()
+        .is_some_and(|p| Arc::ptr_eq(p, &process)));
+    let guard = verify_send_auth_authority(&fixture.service, &session, &process, &context, true)
+        .await
+        .unwrap()
+        .unwrap();
+    crate::async_runtime::spawn(async move { guard() })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_no_write(&mut peer);
+}
+
+#[tokio::test]
+async fn changed_or_unproven_subscription_refuses_before_prompt_write() {
+    for label in [Some("different@example.test"), None] {
+        let (fixture, tab, peer, _cleanup) =
+            engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+        let mut peer = BufReader::new(peer);
+        let session = engine::for_tab(&tab).unwrap();
+        let process = session.process.lock().clone().unwrap();
+        let _permit = session.gate.acquire().await.unwrap();
+        prepare(&fixture, &session).await;
+        let pending = fixture
+            .service
+            .chat_send_ledger
+            .try_start(&tab, INPUT, None)
+            .unwrap();
+        let (outcome, ()) = tokio::join!(
+            transport::submit_loaded(
+                &fixture.service,
+                &session,
+                &process,
+                &pending.send_id,
+                AgentInput::Human(HumanInput::local_owner_composer(INPUT)),
+            ),
+            answer_probe(&mut peer, label),
+        );
+        let error = outcome.unwrap_err();
+        assert!(transport::rejected_before_write(&error));
+        assert!(!error.bytes_written());
+        assert!(!fixture
+            .service
+            .chat_send_ledger
+            .has_rpc_handoff(&pending.send_id));
+        assert_no_write(&mut peer);
+        if label.is_some() {
+            let context = session.context.lock().clone();
+            assert!(verify_send_auth_authority(
+                &fixture.service,
+                &session,
+                &process,
+                &context,
+                true
+            )
+            .await
+            .is_err());
+            assert_no_write(&mut peer);
+        }
+    }
+}
+
+#[tokio::test]
+async fn rotation_after_refresh_refuses_at_the_runtime_writer() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    let path = prepare(&fixture, &session).await;
+    let context = session.context.lock().clone();
+    let (guard, ()) = tokio::join!(
+        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    let guard = guard.unwrap().unwrap();
+    std::fs::write(path, "third synthetic credential generation").unwrap();
+    let result = process
+        .client
+        .notify_guarded(
+            &RpcCall {
+                method: "fixture/submit".into(),
+                params: json!({"input":INPUT}),
+                target: None,
+            },
+            Some(guard),
+        )
+        .await;
+    assert!(
+        matches!(result, Err(RuntimeFailure::PrewriteRefused(detail)) if detail.starts_with("runtime_auth_refused: recheck_access:"))
+    );
+    assert_no_write(&mut peer);
+}
+
+#[tokio::test]
+async fn missing_credentials_require_explicit_recheck_without_sending() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let path = prepare(&fixture, &session).await;
+    std::fs::remove_file(&path).unwrap();
+    let pending = fixture
+        .service
+        .chat_send_ledger
+        .try_start(&tab, INPUT, None)
+        .unwrap();
+    let permit = session.gate.acquire().await.unwrap();
+    let err = transport::submit_loaded(
+        &fixture.service,
+        &session,
+        &process,
+        &pending.send_id,
+        AgentInput::Human(HumanInput::local_owner_composer(INPUT)),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err, crate::service::delivery_error::DeliveryError::TabBusyRefused { detail, .. }
+        if detail.starts_with("runtime_auth_refused: recheck_access:"))
+    );
+    assert_eq!(
+        session.login.lock().auth_authority.as_ref().unwrap()["allowedForInference"],
+        true
+    );
+    assert_no_write(&mut peer);
+    drop(permit);
+
+    let binding = session_login_binding(&fixture.service, &tab, &session);
+    let request = || {
+        serde_json::from_value(json!({
+            "action": "recheck_send_access", "providerId": binding.provider_id, "binding": binding,
+        }))
+        .unwrap()
+    };
+    assert!(
+        crate::service::agent_runtime::login::operate(&fixture.service, &tab, request())
+            .await
+            .is_err()
+    );
+    assert_no_write(&mut peer);
+
+    std::fs::write(&path, "restored synthetic login").unwrap();
+    let (reply, ()) = tokio::join!(
+        crate::service::agent_runtime::login::operate(&fixture.service, &tab, request()),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    assert_eq!(reply.unwrap()["outcome"], "completed");
+    assert_eq!(
+        session_login_binding(&fixture.service, &tab, &session),
+        binding
+    );
+    assert!(!fixture
+        .service
+        .chat_send_ledger
+        .has_rpc_handoff(&pending.send_id));
+    assert_no_write(&mut peer);
+}

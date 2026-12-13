@@ -407,7 +407,21 @@ pub(crate) async fn submit_loaded(
         }
     }
     let direct_local_owner = classified.is_direct_local_owner();
-    super::login::verify_send_auth_authority(svc, session, direct_local_owner).await?;
+    let auth_guard = super::login::verify_send_auth_authority(
+        svc,
+        session,
+        process,
+        &context,
+        direct_local_owner,
+    )
+    .await
+    .map_err(|reason| match reason {
+        RuntimeFailure::PrewriteRefused(detail) => DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail,
+        },
+        other => before_write(tab, other),
+    })?;
     if !svc.chat_send_ledger.bind_rpc_send(
         &pending.send_id,
         SendLiveBinding {
@@ -430,8 +444,15 @@ pub(crate) async fn submit_loaded(
     let operation = submit_operation(&context, &thread, &pending.send_id, input);
     let starts = svc.runtime_turn_starts(tab, &context.binding_nonce, context.epoch);
     let before_start = starts.sequence();
-    let (result, handed_off) =
-        engine::run_submit_with_origin(svc, session, process, operation, direct_local_owner).await;
+    let (result, handed_off) = engine::run_submit_with_guard(
+        svc,
+        session,
+        process,
+        operation,
+        direct_local_owner,
+        auth_guard,
+    )
+    .await;
     let result = match result {
         Err(reason) if !handed_off => Err(RuntimeFailure::PrewriteRefused(match reason {
             RuntimeFailure::PrewriteRefused(reason) => reason,

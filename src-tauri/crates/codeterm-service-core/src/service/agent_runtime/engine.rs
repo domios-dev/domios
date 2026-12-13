@@ -24,6 +24,7 @@ use std::{
 mod accounts;
 mod credential_stamp;
 pub(super) use credential_stamp::changed as credentials_changed;
+pub(super) use credential_stamp::CredentialStamp;
 #[cfg(test)]
 pub(crate) use recovery::TestProcessFactory;
 pub(super) mod recovery;
@@ -1127,8 +1128,10 @@ pub async fn ensure_locked(
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
+pub(super) use operation::run_auth_probe;
 #[cfg(test)]
 pub(crate) use operation::run_submit;
+pub(super) use operation::run_submit_with_guard;
 pub(crate) use operation::run_submit_with_origin;
 
 pub(crate) fn record_completed_turn(session: &Session, thread: &str, turn: Option<&str>) {

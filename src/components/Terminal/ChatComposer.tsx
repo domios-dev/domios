@@ -189,6 +189,7 @@ function ChatComposerImpl({
   updateOptimistic,
   observeChatSendStatus,
   showComposerError,
+  accountRecheckKey,
   promptDock,
   idlePlaceholder,
   awaitingFirstRunChoice = false,
@@ -219,7 +220,8 @@ function ChatComposerImpl({
   addOptimistic: (content: string) => string;
   updateOptimistic: (id: string, content: string) => void;
   observeChatSendStatus: (status: ChatSendStatus) => void;
-  showComposerError: (message: string) => void;
+  showComposerError: (message: string, accountRecheckKey?: string) => void;
+  accountRecheckKey?: string;
   promptDock?: ReactNode;
   /** What the empty input says instead of "Message", e.g. while the agent waits for a sign-in. */
   idlePlaceholder?: string;
@@ -348,12 +350,10 @@ function ChatComposerImpl({
   const [delayedModal, setDelayedModal] = useState<DelayedModalTarget | null>(null);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [transcriptionFailure, setTranscriptionFailure] = useState<string | null>(null);
-  // Screen-reader-visible mirror of showComposerError: the field's current
-  // content was rejected, until the user edits it again.
   const [composerInvalid, setComposerInvalid] = useState(false);
-  const flagComposerError = useLatestCallback((message: string) => {
+  const flagComposerError = useLatestCallback((message: string, recheckKey?: string) => {
     setComposerInvalid(true);
-    showComposerError(message);
+    showComposerError(message, recheckKey);
   }, [showComposerError]);
   const muxStore = useMuxStateStore();
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
@@ -434,7 +434,7 @@ function ChatComposerImpl({
     refocusComposer();
     return restored;
   }, []);
-  const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, onRefusal: flagComposerError });
+  const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
 
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
@@ -1184,6 +1184,7 @@ export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   && a.updateOptimistic === b.updateOptimistic
   && a.observeChatSendStatus === b.observeChatSendStatus
   && a.showComposerError === b.showComposerError
+  && a.accountRecheckKey === b.accountRecheckKey
   && a.replacement === b.replacement
   && a.promptDock === b.promptDock
   && a.idlePlaceholder === b.idlePlaceholder

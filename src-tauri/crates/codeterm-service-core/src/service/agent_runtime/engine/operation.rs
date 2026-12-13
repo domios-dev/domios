@@ -2,6 +2,10 @@ use super::super::{capture, owned_context, rpc, subscriber};
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod authority;
+pub(in crate::service::agent_runtime) use authority::run_auth_probe;
+use authority::OperationAuthority;
+
 #[cfg(any(debug_assertions, test))]
 fn policy_label(value: Option<&Value>) -> &'static str {
     match value {
@@ -120,7 +124,7 @@ pub async fn run(
         process,
         operation,
         &AtomicBool::new(false),
-        false,
+        OperationAuthority::default(),
     )
     .await
 }
@@ -143,6 +147,17 @@ pub(crate) async fn run_submit_with_origin(
     operation: RuntimeOperation,
     direct_local_owner: bool,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
+    run_submit_with_guard(svc, session, process, operation, direct_local_owner, None).await
+}
+
+pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    operation: RuntimeOperation,
+    direct_local_owner: bool,
+    guard: Option<rpc::PrewriteGuard>,
+) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
     let handed_off = AtomicBool::new(false);
     let result = run_tracked(
         svc,
@@ -150,7 +165,11 @@ pub(crate) async fn run_submit_with_origin(
         process,
         operation,
         &handed_off,
-        direct_local_owner,
+        OperationAuthority {
+            direct_local_owner,
+            guard,
+            auth_reply: None,
+        },
     )
     .await;
     (result, handed_off.load(Ordering::Acquire))
@@ -172,21 +191,14 @@ async fn run_tracked(
     process: &Arc<Process>,
     operation: RuntimeOperation,
     handed_off: &AtomicBool,
-    direct_local_owner: bool,
+    authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            run_inner(
-                svc,
-                session,
-                process,
-                &mut guard.0,
-                handed_off,
-                direct_local_owner,
-            ),
+            run_inner(svc, session, process, &mut guard.0, handed_off, authority),
         )
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
@@ -202,8 +214,9 @@ async fn run_inner(
     process: &Arc<Process>,
     operation: &mut RuntimeOperation,
     handed_off: &AtomicBool,
-    direct_local_owner: bool,
+    mut authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
+    let direct_local_owner = authority.direct_local_owner;
     let tab_id = session.context.lock().tab_id.clone();
     let transcript_handoff = match &*operation {
         RuntimeOperation::SubmitTurn { send_id, .. } => {
@@ -600,6 +613,7 @@ async fn run_inner(
                 });
                 let captured_login = super::super::login::declared_operation_witness(operation);
                 let captured_switch = switch_guard.clone();
+                let submit_guard = authority.guard.clone();
                 let captured_claim = switch_authority.clone();
                 let captured_native_claim = armed_native_suggestion_claim.clone();
                 let captured_tab_id = context.tab_id.clone();
@@ -661,12 +675,13 @@ async fn run_inner(
                             }
                             let tab = runtime.context.lock().tab_id.clone();
                             capture::validate_if_present(&owner, &tab, send)?;
-                            super::super::login::verify_send_auth_authority_sync(
-                                &owner,
-                                &runtime,
-                                direct_local_owner,
-                            )
-                            .map(|_| ())?;
+                            if submit_guard.is_none() {
+                                super::super::login::verify_send_auth_authority_sync(
+                                    &owner,
+                                    &runtime,
+                                    direct_local_owner,
+                                )?;
+                            }
                         }
                         if let Some((nonce, thread, process, send_owner)) = &submit_binding {
                             if cli_context.binding_nonce != *nonce
@@ -691,6 +706,9 @@ async fn run_inner(
                             }
                         }
                         if let Some(guard) = &captured_switch {
+                            guard()?;
+                        }
+                        if let Some(guard) = &submit_guard {
                             guard()?;
                         }
                         Ok(())
@@ -1016,7 +1034,7 @@ async fn run_inner(
                 }
                 if let Some(events) = events {
                     let current = session.context.lock().clone();
-                    let events = events
+                    let events: Vec<_> = events
                         .into_iter()
                         .filter(|event| {
                             if let (
@@ -1039,6 +1057,11 @@ async fn run_inner(
                                 && model::accepts_response_event(&context, &current, event)
                         })
                         .collect();
+                    if let Some(reply) = authority.auth_reply.as_deref_mut().filter(|_| {
+                        !refused && matches!(&next.action, RuntimeAction::Request { .. })
+                    }) {
+                        *reply = super::super::login::probe_reply_authority(svc, session, &events);
+                    }
                     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
                     subscriber::publish_events(svc, session, context.epoch, events, at).await?;
                 }
