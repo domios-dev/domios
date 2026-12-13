@@ -161,10 +161,11 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
 
     async fn read_request(peer: &mut BufReader<tokio::io::DuplexStream>) -> Value {
         let mut line = String::new();
-        let bytes = tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_line(&mut line))
-            .await
-            .unwrap()
-            .unwrap();
+        let bytes =
+            tokio::time::timeout(std::time::Duration::from_secs(2), peer.read_line(&mut line))
+                .await
+                .unwrap()
+                .unwrap();
         assert_ne!(bytes, 0);
         serde_json::from_str(&line).unwrap()
     }

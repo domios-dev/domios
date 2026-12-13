@@ -75,7 +75,10 @@ async fn owner_only_general_keeps_attempted_claimed_and_other_pending_input() {
             Some(&retained)
         );
         assert_eq!(
-            service.pending_delivery_payloads.resolve(&retained).unwrap(),
+            service
+                .pending_delivery_payloads
+                .resolve(&retained)
+                .unwrap(),
             payload
         );
     }

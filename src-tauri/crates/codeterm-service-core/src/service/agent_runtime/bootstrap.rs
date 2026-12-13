@@ -115,13 +115,14 @@ fn retire_general_reminder(
         }
         tab.pending_delivery = None;
     }
-    let saved = crate::service::session_persist::write_session_snapshot(svc, &svc.mux)
-        .and_then(|outcome| match outcome {
+    let saved = crate::service::session_persist::write_session_snapshot(svc, &svc.mux).and_then(
+        |outcome| match outcome {
             crate::session::store::SaveOutcome::Saved => Ok(()),
             crate::session::store::SaveOutcome::RefusedReduction(_) => {
                 Err("General reminder retirement snapshot was refused".into())
             }
-        });
+        },
+    );
     if let Err(reason) = saved {
         if let Some(tab) = svc.mux.write().get_tab_mut(&context.tab_id).filter(|tab| {
             owns_general_binding(tab, context, provider) && tab.pending_delivery.is_none()
@@ -140,7 +141,11 @@ fn retire_general_reminder(
     }
     let live_keys = crate::service::pending_delivery_payloads::live_payload_keys(&snapshot);
     svc.pending_delivery_payloads
-        .free_terminal_pair(&mut Some(record), "general_bootstrap_owner_only", &live_keys)
+        .free_terminal_pair(
+            &mut Some(record),
+            "general_bootstrap_owner_only",
+            &live_keys,
+        )
         .map_err(|error| error.to_string())
 }
 
