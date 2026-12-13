@@ -445,7 +445,7 @@ pub(crate) struct NativeTaskControlRequest {
     pub task_id: String,
     pub run_token: String,
     pub handle_generation: u64,
-    pub direct_local_owner: bool,
+    pub origin: crate::service::messenger::WorkOrigin,
 }
 
 async fn run_native_task_control(
@@ -497,7 +497,7 @@ async fn run_native_task_control(
         })
         .ok_or_else(|| "Live runtime process is unavailable".to_string())?;
     // Verify active account/session authority before submitting the control request.
-    super::login::verify_send_auth_authority_sync(svc, &session, request.direct_local_owner)
+    super::login::verify_send_auth_authority_sync(svc, &session, request.origin.is_owner())
         .map_err(|reason| reason.to_string())?;
     let ((result, _), captured) = run_in_native_control_scope(
         tab,
@@ -519,7 +519,7 @@ async fn run_native_task_control(
                     "expectedGeneration": request.handle_generation,
                 }),
             },
-            request.direct_local_owner,
+            request.origin,
         ),
     )
     .await;

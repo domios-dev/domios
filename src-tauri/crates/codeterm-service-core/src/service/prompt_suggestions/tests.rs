@@ -610,10 +610,13 @@ fn native_prompt_suggestion_store_lifecycle_and_invalidation() {
 fn direct_local_owner_provenance_distinguishes_explicit_owner_from_automated_human_input() {
     use crate::service::messenger::{AgentInput, HumanInput};
 
-    assert!(!AgentInput::Human(HumanInput::composer("automated route")).is_direct_local_owner());
+    assert!(!AgentInput::Human(HumanInput::composer("automated route"))
+        .work_origin()
+        .is_direct_owner());
     assert!(
         AgentInput::Human(HumanInput::local_owner_composer("explicit owner"))
-            .is_direct_local_owner()
+            .work_origin()
+            .is_direct_owner()
     );
 }
 

@@ -88,7 +88,7 @@ pub fn read_output_with_origin(
             task_id: target.task_id.clone(),
             run_token,
             handle_generation,
-            direct_local_owner,
+            origin: crate::service::messenger::WorkOrigin::owner(direct_local_owner),
         };
         let data = crate::service::agent_runtime::blocking::task(async move {
             crate::service::agent_runtime::background::request_native_task_output(
@@ -199,7 +199,7 @@ pub fn ask_stop_with_origin(
             task_id: target.task_id,
             run_token,
             handle_generation,
-            direct_local_owner,
+            origin: crate::service::messenger::WorkOrigin::owner(direct_local_owner),
         };
         return crate::service::agent_runtime::blocking::task(async move {
             crate::service::agent_runtime::background::stop_native_task(

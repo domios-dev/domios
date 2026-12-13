@@ -244,7 +244,6 @@ pub(super) fn classify_auth_authority(
     target_account: &str,
     confirmed_billing_method: Option<&str>,
     sdk_ready: bool,
-    subscriber_approved: bool,
 ) -> Value {
     classify_auth_authority_for_scope(
         obs,
@@ -252,7 +251,6 @@ pub(super) fn classify_auth_authority(
         target_account,
         confirmed_billing_method,
         sdk_ready,
-        subscriber_approved,
         false,
     )
 }
@@ -263,7 +261,6 @@ pub(super) fn classify_auth_authority_for_scope(
     target_account: &str,
     confirmed_billing_method: Option<&str>,
     sdk_ready: bool,
-    subscriber_approved: bool,
     local_owner_subscription_eligible: bool,
 ) -> Value {
     let billing_mode = classify_billing_mode(obs);
@@ -286,7 +283,6 @@ pub(super) fn classify_auth_authority_for_scope(
         target_installation_id,
         target_account,
         confirmed_billing_method,
-        subscriber_approved,
         local_owner_subscription_eligible,
         false,
     )
@@ -302,12 +298,10 @@ fn build_host_auth_authority(
     target_installation_id: Option<&str>,
     target_account: &str,
     confirmed_billing_method: Option<&str>,
-    subscriber_approved: bool,
     local_owner_subscription_eligible: bool,
     plugin_reported_blocked: bool,
 ) -> Value {
-    let subscription_allowed_here = subscriber_approved || local_owner_subscription_eligible;
-    let subscriber_unapproved = billing_mode == "subscription" && !subscription_allowed_here;
+    let foreign_subscription = billing_mode == "subscription" && !local_owner_subscription_eligible;
     let seamless_local_owner_subscription = local_owner_subscription_eligible
         && logged_in
         && billing_mode == "subscription"
@@ -316,7 +310,7 @@ fn build_host_auth_authority(
         && !plugin_reported_blocked;
     let billing_confirmation_required = logged_in
         && confirmed_billing_method.is_none()
-        && !subscriber_unapproved
+        && !foreign_subscription
         && !(local_owner_subscription_eligible
             && billing_mode == "subscription"
             && !plugin_reported_blocked);
@@ -331,9 +325,7 @@ fn build_host_auth_authority(
         } else if billing_mode == "sso" && logged_in && confirmed_billing_method == Some("sso") {
             "verified"
         } else if billing_mode == "subscription" {
-            if subscriber_approved && confirmed_billing_method == Some("subscription") {
-                "verified"
-            } else if seamless_local_owner_subscription {
+            if seamless_local_owner_subscription {
                 "not_required"
             } else if local_owner_subscription_eligible
                 && logged_in
@@ -355,16 +347,18 @@ fn build_host_auth_authority(
         && ((billing_mode == "api" && entitlement == "api_key_authorized")
             || (billing_mode == "sso" && entitlement == "verified")
             || (billing_mode == "subscription"
-                && ((subscriber_approved && entitlement == "verified")
-                    || (seamless_local_owner_subscription && entitlement == "not_required"))));
+                && seamless_local_owner_subscription
+                && entitlement == "not_required"));
     // Skip redundant CLI login whenever the selected installation/profile is already authenticated.
     let skip_login = logged_in;
     let recovery_action: Option<&'static str> = if billing_confirmation_required {
         Some("CLI is already signed in for this installation and profile; explicitly confirm the billing method without repeating sign-in.")
     } else if logged_in && billing_mismatch {
         Some("Selected billing method does not match the active account; update account setup or billing selection without repeating sign-in.")
+    } else if logged_in && foreign_subscription {
+        Some("This tab works for a Neighbor, so it cannot use the owner's subscription.")
     } else if logged_in && entitlement == "blocked_unverified" {
-        Some("Subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key.")
+        Some("Account access could not be verified; check the account and billing method, then recheck access.")
     } else if logged_in && sdk_auth == "missing" {
         Some("CLI sign-in is already active for this installation; configure SDK access without repeating sign-in.")
     } else if !logged_in {
@@ -599,7 +593,6 @@ fn validate_untrusted_auth_authority(
         installation_id.as_deref(),
         &account,
         confirmed_billing.as_deref(),
-        false,
         local_owner_subscription_eligible,
         plugin_reported_blocked,
     ))

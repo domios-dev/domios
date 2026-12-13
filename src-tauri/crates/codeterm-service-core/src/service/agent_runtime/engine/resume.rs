@@ -180,7 +180,9 @@ pub(crate) async fn load(
         || !session.turn_requests.lock().is_empty()
         || !session.prompts.lock().is_empty()
         || !session.cache.lock().tail(1).is_empty()
-        || svc.chat_send_ledger.has_records_for_tab(&context.tab_id)
+        || svc
+            .chat_send_ledger
+            .may_have_written_for_tab(&context.tab_id)
     {
         return result;
     }
@@ -214,13 +216,18 @@ pub(crate) async fn load(
                 .close_restore
                 .as_ref()
                 .is_some_and(|restore| restore.exact_session)
-            || tab.pending_delivery.is_some()
+            || tab
+                .pending_delivery
+                .as_ref()
+                .is_some_and(|pending| !super::super::bootstrap::claimable(pending))
             || tab
                 .context_epoch_archives
                 .iter()
                 .any(|archive| archive.provider == provider && archive.session_id == thread_id)
             || svc.chat_send_ledger.input_revision_for_tab(&context.tab_id) != input_revision
-            || svc.chat_send_ledger.has_records_for_tab(&context.tab_id)
+            || svc
+                .chat_send_ledger
+                .may_have_written_for_tab(&context.tab_id)
             || !tab.agent_runtime_config.as_ref().is_some_and(|config| {
                 unused(config, &thread_id) && config.get("usedThreadId").is_none()
             })

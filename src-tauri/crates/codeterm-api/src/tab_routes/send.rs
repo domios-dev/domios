@@ -117,7 +117,6 @@ pub async fn chat_send_text(
         codeterm_service_core::service::agent_runtime::login::preflight_chat_send_auth_authority(
             &state.svc,
             &tab_id,
-            direct_local_owner,
         )
         .map_err(|detail| chat_admission_rejection(&tab_id, detail))?;
         if check_text.as_deref().is_some_and(|text| {

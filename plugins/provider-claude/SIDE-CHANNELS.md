@@ -30,6 +30,12 @@ scraping or terminal screen parsing:
   once. Rate-limit windows come strictly from SDK `rate_limit_event` frames;
   local OAuth credential scraping (`api.anthropic.com/api/oauth/usage`) is
   removed.
+- **Account access**: a signed-in Claude subscription runs every tab of its
+  owner (General, Team, Worker, project, schedules, paired machines) through
+  the unmodified Claude CLI sign-in. The host sends the `owner` scope and an
+  owner turn origin; a Neighbor tab or message gets neither and is refused. A
+  selected billing method never changes silently, and conflicting credentials
+  block the turn until the owner resolves them.
 
 ## Legacy interactive PTY permission hook side channel
 

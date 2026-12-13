@@ -749,14 +749,8 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
         subscription_type: Some("pro".into()),
         config_directory: Some("/home/owner/.provider".into()),
     };
-    let authority = classify_auth_authority(
-        &obs,
-        Some("inst-a"),
-        "work",
-        Some("subscription"),
-        false,
-        false,
-    );
+    let authority =
+        classify_auth_authority(&obs, Some("inst-a"), "work", Some("subscription"), false);
     assert_eq!(authority["targetInstallationId"], "inst-a");
     assert_eq!(authority["targetAccount"], "work");
     assert_eq!(authority["accountLabel"], "owner@example.test");
@@ -769,7 +763,7 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
     assert_eq!(authority["skipLogin"], true);
     assert!(authority["recoveryAction"]
         .as_str()
-        .is_some_and(|s| s.contains("unverified")));
+        .is_some_and(|s| s.contains("Neighbor")));
 
     let api_obs = CliAuthObservation {
         logged_in: true,
@@ -779,8 +773,7 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
         config_directory: None,
     };
     // Authenticated reopen missing confirmation skips login and requests explicit owner confirmation.
-    let unconfirmed_api =
-        classify_auth_authority(&api_obs, Some("inst-a"), "default", None, false, false);
+    let unconfirmed_api = classify_auth_authority(&api_obs, Some("inst-a"), "default", None, false);
     assert_eq!(unconfirmed_api["skipLogin"], true);
     assert_eq!(unconfirmed_api["billingConfirmationRequired"], true);
     assert_eq!(unconfirmed_api["entitlement"], "blocked_unverified");
@@ -789,14 +782,7 @@ fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverifie
         .is_some_and(|s| s.contains("without repeating sign-in")));
 
     // Confirmed Console/API selection authorizes paid API usage cleanly.
-    let api_auth = classify_auth_authority(
-        &api_obs,
-        Some("inst-a"),
-        "default",
-        Some("api"),
-        false,
-        false,
-    );
+    let api_auth = classify_auth_authority(&api_obs, Some("inst-a"), "default", Some("api"), false);
     assert_eq!(api_auth["billingMode"], "api");
     assert_eq!(api_auth["confirmedBillingMethod"], "api");
     assert_eq!(api_auth["billingConfirmationRequired"], false);
@@ -1072,8 +1058,7 @@ async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_author
 fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks_billing_mismatch()
 {
     let sub_obs = signed_in_observation();
-    let unconfirmed_sub =
-        classify_auth_authority(&sub_obs, Some("inst-a"), "default", None, true, false);
+    let unconfirmed_sub = classify_auth_authority(&sub_obs, Some("inst-a"), "default", None, true);
     assert_eq!(unconfirmed_sub["billingMode"], "subscription");
     assert_eq!(unconfirmed_sub["billingConfirmationRequired"], false);
     assert_eq!(unconfirmed_sub["entitlement"], "blocked_unverified");
@@ -1094,20 +1079,13 @@ fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks
         "default",
         Some("subscription"),
         true,
-        false,
     );
     assert_eq!(mismatched["entitlement"], "blocked_unverified");
     assert_eq!(mismatched["allowedForInference"], false);
     assert!(auth_authority_blocks_inference(Some(&mismatched)));
 
-    let allowed_api = classify_auth_authority(
-        &api_obs,
-        Some("inst-a"),
-        "default",
-        Some("api"),
-        true,
-        false,
-    );
+    let allowed_api =
+        classify_auth_authority(&api_obs, Some("inst-a"), "default", Some("api"), true);
     assert_eq!(allowed_api["entitlement"], "api_key_authorized");
     assert_eq!(allowed_api["allowedForInference"], true);
     assert!(!auth_authority_blocks_inference(Some(&allowed_api)));

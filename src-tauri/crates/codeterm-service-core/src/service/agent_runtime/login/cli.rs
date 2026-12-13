@@ -316,7 +316,6 @@ fn store_idle_job(
         &account,
         confirmed_billing,
         false,
-        false,
         send_scope::tab_id_supports_local_owner_subscription(svc, tab),
     );
     snapshot["authAuthority"] = authority.clone();
