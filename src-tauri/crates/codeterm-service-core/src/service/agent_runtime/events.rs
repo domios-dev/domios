@@ -101,6 +101,12 @@ pub enum RuntimeEvent {
         turn_id: String,
         suggestion: String,
     },
+    PromptCacheUpdated {
+        thread_id: String,
+        context_tokens: u64,
+        age_ms: u64,
+        ttl_ms: Option<u64>,
+    },
     Warning {
         id: String,
         message: String,
@@ -625,6 +631,17 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             turn_id: turn_id.clone(),
             suggestion: suggestion.clone(),
         },
+        AgentRuntimeEvent::PromptCache {
+            thread_id,
+            context_tokens,
+            age_ms,
+            ttl_ms,
+        } => RuntimeEvent::PromptCacheUpdated {
+            thread_id: thread_id.clone(),
+            context_tokens: *context_tokens,
+            age_ms: *age_ms,
+            ttl_ms: *ttl_ms,
+        },
     }
 }
 
@@ -726,7 +743,8 @@ pub fn fold(maps: &mut RuntimeMaps, epoch: u64, event: &RuntimeEvent) {
         }
         RuntimeEvent::ThreadReverted { .. }
         | RuntimeEvent::SessionTitleUpdated { .. }
-        | RuntimeEvent::PromptSuggestionOffered { .. } => {}
+        | RuntimeEvent::PromptSuggestionOffered { .. }
+        | RuntimeEvent::PromptCacheUpdated { .. } => {}
         RuntimeEvent::Warning { id, message } => {
             let mut item = ChatMsg::default();
             item.id = id.clone();

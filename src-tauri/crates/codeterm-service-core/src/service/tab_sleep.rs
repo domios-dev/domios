@@ -140,6 +140,10 @@ fn check_tab_snapshot_eligibility(tab: &Tab) -> Result<(), TabSleepError> {
             "Only agent tabs can be put to sleep; utility shells and plain terminals are not eligible".into(),
         ));
     }
+    check_tab_activity(tab)
+}
+
+fn check_tab_activity(tab: &Tab) -> Result<(), TabSleepError> {
     if tab
         .close_restore
         .as_ref()
@@ -318,6 +322,19 @@ fn check_live_busy_state(
         )));
     }
     Ok(())
+}
+
+/// Refuses a tab with open work, and one that is asleep or not fully started.
+pub(crate) fn require_idle(svc: &ServiceContext, tab_id: &str) -> Result<(), TabSleepError> {
+    let pty_id = {
+        let mux = svc.mux.read();
+        let tab = mux
+            .get_tab(tab_id)
+            .ok_or_else(|| TabSleepError::NotFound(format!("Tab {tab_id} not found")))?;
+        check_tab_activity(tab)?;
+        tab.pty_id.clone()
+    };
+    check_live_busy_state(svc, tab_id, pty_id.as_deref())
 }
 
 fn prepare_sleep(svc: &ServiceContext, tab_id: &str) -> Result<SleepPlan, TabSleepError> {

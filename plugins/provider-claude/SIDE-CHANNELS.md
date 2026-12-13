@@ -30,6 +30,12 @@ scraping or terminal screen parsing:
   once. Rate-limit windows come strictly from SDK `rate_limit_event` frames;
   local OAuth credential scraping (`api.anthropic.com/api/oauth/usage`) is
   removed.
+- **Prompt cache (`cache/updated`)**: every root `message_start` reports the
+  prompt size, the request's age and the cache lifetime from
+  `usage.cache_creation`. Any five-minute write wins over a one-hour write; a
+  pure read keeps the lifetime last reported for the same model; otherwise the
+  lifetime is omitted. `session/compact` uses the turn's own query options, so
+  it reads that cache instead of writing the context again.
 
 ## Legacy interactive PTY permission hook side channel
 

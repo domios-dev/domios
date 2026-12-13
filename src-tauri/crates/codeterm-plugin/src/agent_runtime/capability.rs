@@ -213,6 +213,10 @@ pub struct RuntimeSdkHost {
     /// SDK runtime emits native per-turn prompt suggestions when explicitly opted in.
     #[serde(default, skip_serializing_if = "is_false")]
     pub native_prompt_suggestions: bool,
+    /// SDK runtime reports the prompt cache lifetime of every request, so an idle chat can be
+    /// compacted before that cache expires.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub prompt_cache_lifetime: bool,
     /// SDK runtime exposes live session-scoped MCP server status, reconnect and toggle controls.
     #[serde(default, skip_serializing_if = "is_false")]
     pub live_mcp_controls: bool,

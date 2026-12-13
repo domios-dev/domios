@@ -69,10 +69,13 @@ open_settings = "Ctrl+,"
 # continue_after_restart: one system continue per mid-turn agent tab after any stop.
 # Omit it until onboarding or the first agent launch asks the user.
 # sandbox_ceiling: optional "read-only" or "workspace-write" cap for delegated spawns.
+# compact_idle_chats: compact a Chat with at least 200k context tokens once per idle period,
+#                     shortly before its one-hour prompt cache expires (docs API-AGENTS). Default false.
 poll_interval_ms = 500
 idle_timeout_s = 2
 resume_sessions = true
 continue_after_restart = true  # false disables it (domios docs TAB-LIFECYCLE)
+compact_idle_chats = false
 
 [supporter]
 adapter = "typesafe-jev"
@@ -256,4 +259,4 @@ Each Workspace App runs on its own origin. Origins are named by the app's id and
 
 Per platform: on Windows every app is `http://<app-label>.localhost:<origin_port>` on one listener. On Linux every app gets its own loopback address `127.0.x.y` on `origin_port`; when another process holds an address the next one is probed, and an app that finds none falls back to `127.0.0.1` on an ephemeral port. On macOS only `127.0.0.1` exists, so every app runs on its own ephemeral port: app origins, and with them app browser storage, do not survive a restart there. `domios app root show` reports the `strategy` and whether origins are `stable_across_restarts`.
 
-<!-- revision: 141 -->
+<!-- revision: 142 -->

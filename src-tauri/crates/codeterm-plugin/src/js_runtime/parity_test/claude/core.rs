@@ -1024,6 +1024,7 @@ fn agent_runtime_and_cli_login_capability_native_js_parity() {
     assert_eq!(sdk.bundle_script, "sdk-host/index.mjs");
     assert!(sdk.native_local_owner_subscription);
     assert!(sdk.native_prompt_suggestions);
+    assert!(sdk.prompt_cache_lifetime);
     assert!(sdk.live_mcp_controls);
     let required_cli = sdk
         .required_cli_binary

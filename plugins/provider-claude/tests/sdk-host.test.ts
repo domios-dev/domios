@@ -426,6 +426,7 @@ try {
   let sawPermDecision: any = null;
   let sawDeniedToolDecision: any = null;
   let sawCompactCall = false;
+  let compactOptions: any, turnOptions: any;
   let mgrRef: ClaudeSdkSessionManager | null = null;
   const fullMgr = new ClaudeSdkSessionManager({
     env: {
@@ -508,6 +509,7 @@ try {
           }
           if (prompt === "/compact") {
             sawCompactCall = true;
+            compactOptions = options;
             const cgen: any = (async function* () {
               // Foreign compact boundary must be ignored without mutating session.
               yield { type: "system", subtype: "compact_boundary", uuid: "cmp-foreign", session_id: "foreign-sess", compact_metadata: { post_tokens: 99 } };
@@ -518,6 +520,7 @@ try {
           }
           const gen: any = (async function* () {
             assert.ok(Array.isArray(options.disallowedTools) && options.disallowedTools.includes("Bash(rm *)"));
+            turnOptions = options;
             const iter = prompt[Symbol.asyncIterator]();
             const first = (await iter.next()).value;
             sawPromptBlocks = first.message.content;
@@ -648,6 +651,10 @@ try {
   const compacted = await fullMgr.handle("session/compact");
   assert.equal(compacted.compacted, true);
   assert.equal(sawCompactCall, true);
+  // Compaction reads the turn's prompt cache only when everything that shapes the prompt matches.
+  for (const key of ["cwd", "effort", "disallowedTools", "allowedTools", "systemPrompt", "thinking", "settings"]) assert.deepEqual(compactOptions[key], turnOptions[key], key);
+  assert.equal(compactOptions.resume, providerCorrelatedId);
+  assert.equal((await compactOptions.canUseTool("Bash", {}, {})).behavior, "deny");
   const compactEvents = iFrames.filter((f) => f.method === "compaction/completed");
   assert.equal(compactEvents.length, 1);
   assert.equal(compactEvents[0].params.threadId, providerCorrelatedId);
