@@ -45,7 +45,8 @@ fn send_router(state: super::AppState) -> Router {
 
 #[test]
 fn chat_send_route_preserves_direct_local_owner_origin_through_chat_backend_runtime_pipe() {
-    let (fixture, tab_id, peer, _cleanup) = sdk_subscription_general_fixture(RUNTIME_FIXTURE_SOURCE);
+    let (fixture, tab_id, peer, _cleanup) =
+        sdk_subscription_general_fixture(RUNTIME_FIXTURE_SOURCE);
     let state = crate::transport_tabs::fixture::app_state(&fixture);
     let router = send_router(state);
     let loopback = SocketAddr::from(([127, 0, 0, 1], 43210));
@@ -102,7 +103,8 @@ fn chat_send_route_preserves_direct_local_owner_origin_through_chat_backend_runt
 
 #[test]
 fn non_owner_and_programmatic_routes_are_refused_before_runtime_write_on_subscription_general() {
-    let (fixture, tab_id, peer, _cleanup) = sdk_subscription_general_fixture(RUNTIME_FIXTURE_SOURCE);
+    let (fixture, tab_id, peer, _cleanup) =
+        sdk_subscription_general_fixture(RUNTIME_FIXTURE_SOURCE);
     let state = crate::transport_tabs::fixture::app_state(&fixture);
     let router = send_router(state.clone());
     let loopback = SocketAddr::from(([127, 0, 0, 1], 43210));
