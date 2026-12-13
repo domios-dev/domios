@@ -1,8 +1,9 @@
 import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
-import { clearTranscriptWindows, useTranscriptWindow } from "./transcriptStore";
+import { HistoryGapProvider, TimelineMarkerRow } from "@codeterm/chat-ui";
+import { clearTranscriptWindows, transcriptWindowKey, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView } from "./useChatWindowView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -15,6 +16,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = undefined;
   clearTranscriptWindows();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 
@@ -81,17 +83,121 @@ it("fills an initially short raw snapshot in visible units, then reveals only on
   expect(mounted.view().enrichedMessages[0].msg.id).toBe("m-105");
 });
 
-it("archives use the same 100-message step, reuse fetched rows and remove the exhausted gap", async () => {
-  const gap: NormalizedChatMessage = { id: "archive-gap", type: "system", content: "opaque",
-    timelineMarker: { kind: "history_gap", source: "provider_session", session_id: "archive", before_offset: 100 } };
-  let loads = 0;
-  const mounted = await mount(0, 2, [...rows(1000, 1001), gap, ...rows(1001, 1002)], async () => { loads++; return rows(0, 245); });
-  for (const count of [103, 203, 247]) {
-    await act(async () => mounted.view().loadHistoryGap(gap));
-    expect(mounted.view().enrichedMessages).toHaveLength(count);
+it("continues an inline visit gap after returning to the same harness in one tab", async () => {
+  const observers = new Map<Element, () => void>();
+  vi.stubGlobal("IntersectionObserver", class {
+    private target?: Element;
+    constructor(private callback: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      this.target = target;
+      observers.set(target, () => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    }
+    disconnect() {
+      if (this.target) observers.delete(this.target);
+    }
+  });
+  const visitGap = (session_id: string, before_offset: number): NormalizedChatMessage => ({
+    id: `history-gap:${session_id}:${before_offset}`, type: "system", content: "Earlier history is not loaded.",
+    timelineMarker: { kind: "history_gap", source: "provider_session", session_id, before_offset },
+  });
+  const gap = visitGap("visit:a-first:session-a", 500);
+  const next = visitGap("visit:a-first:session-a", 275);
+  const stale = Promise.withResolvers<NormalizedChatMessage[] | null>();
+  const requests: string[] = [];
+  let staleSignal: AbortSignal | undefined;
+  let failNext = true;
+  const contexts = [
+    { sourceSessionId: "session-a", sessionBindingNonce: "a-first", rows: rows(999, 1000) },
+    { sourceSessionId: "session-b", sessionBindingNonce: "b-first", rows: [...rows(800, 801), gap, ...rows(801, 802)] },
+    { sourceSessionId: "session-a", sessionBindingNonce: "a-return", rows: [...rows(1000, 1001), gap, ...rows(1001, 1002)] },
+  ];
+  const host = document.createElement("main");
+  document.body.append(host);
+  function Harness({ visit, ready }: { visit: number; ready: boolean }) {
+    const { rows: snapshot, ...binding } = contexts[visit];
+    const transcript = reduceTranscript(createTranscriptState(), {
+      kind: "snapshot", authority: binding, range: { start: 0, end: snapshot.length, unit: "items" }, rows: snapshot,
+    }).state;
+    const followTailRef = useRef(true);
+    const windowKey = transcriptWindowKey("paging-switch", binding.sourceSessionId);
+    const { anchorKey } = useTranscriptWindow(windowKey);
+    const view = useChatWindowView({
+      tabId: "paging-switch", windowKey, transcript, anchorKey, followTailRef, attachmentGeneration: visit, historyReady: ready,
+      loadOlderPage: async () => { throw new Error("An inline gap must read its own visit cursor"); },
+      loadHistoryPage: async (message, signal) => {
+        requests.push(`${binding.sessionBindingNonce}:${message.id}`);
+        if (binding.sessionBindingNonce === "b-first" && message.id === gap.id) {
+          staleSignal = signal;
+          return stale.promise;
+        }
+        if (message.id === gap.id) return [next, ...rows(20, 245), ...rows(1001, 1002)];
+        if (message.id === next.id) {
+          if (failNext) {
+            failNext = false;
+            throw new Error("synthetic read failure");
+          }
+          return rows(0, 21);
+        }
+        throw new Error(`Unexpected cursor ${message.id}`);
+      },
+    });
+    return <HistoryGapProvider label={view.historyGapLabel} scope={view.historyGapScope} onLoad={view.historyGapScope ? view.loadHistoryGap : undefined}>
+      <ol>{view.enrichedMessages.map(({ msg }) => <li key={msg.id} data-row-id={msg.id}>
+        {msg.timelineMarker ? <TimelineMarkerRow message={msg} /> : msg.content}
+      </li>)}</ol>
+    </HistoryGapProvider>;
   }
-  expect(loads).toBe(1);
-  expect(mounted.view().enrichedMessages.some(entry => entry.msg.id === gap.id)).toBe(false);
+  root = createRoot(host);
+  const switchTo = (visit: number, ready = true) => act(async () => root!.render(<Harness visit={visit} ready={ready} />));
+  const ids = () => [...host.querySelectorAll("li")].map(li => li.dataset.rowId);
+  const divider = () => host.querySelector('[role="group"][aria-label="Earlier history not loaded"]');
+  const button = () => divider()?.querySelector("button");
+  const approach = () => act(async () => {
+    const notify = observers.get(divider()!);
+    expect(notify).toBeDefined();
+    notify!();
+  });
+  const expectPage = (start: number, hasGap: boolean) => {
+    expect(ids()).toEqual(["m-1000", ...(hasGap ? [gap.id] : []),
+      ...rows(start, 245).map(row => row.id), "m-1001"]);
+  };
+
+  await switchTo(0);
+  expect(ids()).toEqual(["m-999"]);
+  await switchTo(1);
+  const firstRequests = [`b-first:${gap.id}`];
+  const returnRequests = [...firstRequests, `a-return:${gap.id}`];
+  expect(requests).toEqual([]);
+  expect(button()).toBeNull();
+  await approach();
+  expect(requests).toEqual(firstRequests);
+  expect(button()).toBeNull();
+  await switchTo(2, false);
+  expect(staleSignal?.aborted).toBe(true);
+  expectPage(245, true);
+  expect(button()).toBeNull();
+  expect(observers.size).toBe(0);
+  expect(requests).toEqual(firstRequests);
+  await switchTo(2);
+  await approach();
+  expectPage(145, true);
+  await act(async () => stale.resolve(rows(700, 701)));
+  expectPage(145, true);
+  expect(observers.size).toBe(0);
+  expect(requests).toEqual(returnRequests);
+
+  expect(button()?.textContent).toBe("Load previous 100 messages");
+  await act(async () => button()!.click());
+  expectPage(45, true);
+  expect(requests).toEqual(returnRequests);
+
+  await act(async () => button()!.click());
+  expectPage(45, true);
+  expect(button()?.textContent).toBe("Retry");
+  await act(async () => button()!.click());
+  expectPage(0, false);
+  expect(divider()).toBeNull();
+  expect(requests).toEqual([...returnRequests, `a-return:${next.id}`, `a-return:${next.id}`]);
 });
 
 

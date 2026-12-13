@@ -984,6 +984,7 @@ export function useChatSession({
     evictedOlder: view.evictedOlder,
     olderMessageLabel: view.olderMessageLabel,
     historyGapLabel: view.historyGapLabel,
+    historyGapScope: view.historyGapScope,
     newerMessageCount: view.newerMessageCount,
     hasNewerMessages: view.hasNewerMessages,
     newerMessageLabel: view.newerMessageLabel,
