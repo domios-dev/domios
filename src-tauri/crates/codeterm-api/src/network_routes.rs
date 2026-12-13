@@ -12,6 +12,15 @@ use codeterm_service_core::api_support::OptionalJson;
 
 mod reads;
 
+pub(crate) fn host_router() -> axum::Router<AppState> {
+    use axum::routing::{get, post};
+    axum::Router::new()
+        .route("/api/machine-load", get(machine_load_handler))
+        .route("/api/keepawake", get(keepawake_status_handler))
+        .route("/api/keepawake/start", post(keepawake_start_handler))
+        .route("/api/keepawake/stop", post(keepawake_stop_handler))
+}
+
 pub async fn web_link_token(
     AxumState(state): AxumState<AppState>,
     caller: Option<axum::Extension<crate::auth::CallerIdentity>>,
