@@ -642,7 +642,7 @@ fn native_suggestion_provider(
 fn register_sampling_provider(fixture: &ServiceFixture) -> String {
     use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
 
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../plugins");
+    let root = crate::test_support::fixture_manifest_dir().join("../../../plugins");
     let channel: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join("channel.json")).unwrap()).unwrap();
     for plugin in channel["plugins"].as_array().unwrap() {

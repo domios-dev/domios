@@ -768,7 +768,8 @@ fn native_cli_login_oauth_fixture() -> (String, String, String, String) {
         .expect("registered native cli-login provider");
     let provider_id = provider.id().to_owned();
     let url_pattern = provider.cli_login().expect("native cli_login").url_pattern;
-    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest_dir = crate::test_support::fixture_manifest_dir();
+    let repo_root = manifest_dir
         .ancestors()
         .find(|root| root.join("plugins/channel.json").is_file())
         .expect("repository containing plugins/channel.json");

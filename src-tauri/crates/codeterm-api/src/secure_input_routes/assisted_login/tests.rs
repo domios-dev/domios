@@ -134,7 +134,8 @@ pub(in super::super) fn register_native_cli_login_provider(
         .find(|p| p.cli_login().is_some())
         .expect("registered native cli-login provider");
     let provider_id = provider.id().to_owned();
-    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let manifest_dir = codeterm_service_core::test_support::fixture_manifest_dir();
+    let repo_root = manifest_dir
         .ancestors()
         .find(|root| root.join("plugins/channel.json").is_file())
         .expect("repository containing plugins/channel.json");
