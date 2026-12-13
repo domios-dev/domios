@@ -288,10 +288,101 @@ export function classifyAccountProbe(info, probeVerified) {
   return { billingMode, ambiguousBilling, accountLabel, hasAccountProof, cliStatus, sdkStatus };
 }
 
-export function sdkPromptSuggestionsOptedOut(env) {
-  return Object.entries(env).some(([name, value]) =>
-    name.toUpperCase() === "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
-    && ["false", "0", "no", "off"].includes(value.trim().toLowerCase()));
+function parsePromptSuggestionToggle(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().toLowerCase();
+  if (["false", "0", "no", "off"].includes(normalized)) return false;
+  if (["true", "1", "yes", "on"].includes(normalized)) return true;
+  return null;
+}
+
+function readEnvPromptSuggestionToggle(env) {
+  let toggle = null;
+  for (const [name, value] of Object.entries(env || {})) {
+    if (name.toUpperCase() !== "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION") continue;
+    const parsed = parsePromptSuggestionToggle(value);
+    if (parsed === false) return false;
+    if (parsed !== null) toggle = parsed;
+  }
+  return toggle;
+}
+
+function readSettingsPromptSuggestionToggle(filePath, fsPort) {
+  if (!filePath || typeof fsPort?.readFileSync !== "function") return null;
+  try {
+    const raw = fsPort.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    let toggle = parsePromptSuggestionToggle(parsed.promptSuggestionEnabled);
+    if (parsed.env && typeof parsed.env === "object" && !Array.isArray(parsed.env)) {
+      const envToggle = readEnvPromptSuggestionToggle(parsed.env);
+      if (envToggle !== null) toggle = envToggle;
+    }
+    return toggle;
+  } catch {
+    return null;
+  }
+}
+
+function resolveUserClaudeConfigDir(env) {
+  const explicit = typeof env?.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
+  if (explicit) return explicit;
+  const home = (typeof env?.HOME === "string" && env.HOME.trim())
+    || (typeof env?.USERPROFILE === "string" && env.USERPROFILE.trim())
+    || "";
+  return home ? path.join(home, ".claude") : null;
+}
+
+function resolveManagedClaudeSettingsPath(env, platform) {
+  if (platform === "win32") {
+    const programFiles = (typeof env?.ProgramFiles === "string" && env.ProgramFiles.trim())
+      || "C:\\Program Files";
+    return path.join(programFiles, "ClaudeCode", "managed-settings.json");
+  }
+  if (platform === "darwin") {
+    return "/Library/Application Support/ClaudeCode/managed-settings.json";
+  }
+  return "/etc/claude-code/managed-settings.json";
+}
+
+export function sdkPromptSuggestionsOptedOut(
+  env,
+  { cwd = "", fsPort = fs, platform = process.platform } = {},
+) {
+  let enabled = true;
+  const userConfigDir = resolveUserClaudeConfigDir(env);
+  const projectRoot = typeof cwd === "string" ? cwd.trim() : "";
+  const settingsPaths = [
+    userConfigDir ? path.join(userConfigDir, "settings.json") : null,
+    projectRoot ? path.join(projectRoot, ".claude", "settings.json") : null,
+    projectRoot ? path.join(projectRoot, ".claude", "settings.local.json") : null,
+  ];
+  for (const filePath of settingsPaths) {
+    const toggle = readSettingsPromptSuggestionToggle(filePath, fsPort);
+    if (toggle !== null) enabled = toggle;
+  }
+  const envToggle = readEnvPromptSuggestionToggle(env);
+  if (envToggle !== null) enabled = envToggle;
+  const managedToggle = readSettingsPromptSuggestionToggle(
+    resolveManagedClaudeSettingsPath(env, platform),
+    fsPort,
+  );
+  if (managedToggle !== null) enabled = managedToggle;
+  return !enabled;
+}
+
+// Scope explicit opt-in strictly to eligible direct-owner queries so Claude Code does not
+// auto-pause native suggestions near usage limits while preserving all provider opt-outs.
+export function applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled) {
+  if (!promptSuggestionsEnabled) return scopedEnv;
+  const out = {};
+  for (const [key, value] of Object.entries(scopedEnv || {})) {
+    if (key.toUpperCase() === "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION") continue;
+    out[key] = value;
+  }
+  out.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "true";
+  return out;
 }
 
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {

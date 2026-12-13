@@ -8,6 +8,7 @@ import {
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
+  applySdkPromptSuggestionsEnv,
   buildScopedSdkEnv,
   classifyAccountProbe,
   evaluateAuthAndEntitlement,
@@ -688,7 +689,9 @@ export class ClaudeSdkSessionManager {
     const resumedHistory = Boolean(this.session.persisted);
     const isDirectLocalOwner = params.hostTurnOrigin === DIRECT_LOCAL_OWNER_ORIGIN;
     const requestedPromptSuggestions = params.promptSuggestions === true && isDirectLocalOwner;
-    const promptSuggestionsEnabled = requestedPromptSuggestions && !sdkPromptSuggestionsOptedOut(scopedEnv);
+    const promptSuggestionsEnabled = requestedPromptSuggestions
+      && !sdkPromptSuggestionsOptedOut(scopedEnv, { cwd: this.session.cwd, fsPort: this.fsPort });
+    const queryEnv = applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled);
     const retainLiveQuery = isDirectLocalOwner;
     const suggestionDiagnosticsEnabled = params.hostSuggestionDiagnostics === true;
     const fingerprint = buildQueryCompatibilityFingerprint({
@@ -697,7 +700,7 @@ export class ClaudeSdkSessionManager {
       executablePath: this.executablePath,
       auth,
       launchScope: this.launchScope,
-      scopedEnv,
+      scopedEnv: queryEnv,
     });
 
     const reuseCheck = !retainLiveQuery
@@ -732,7 +735,7 @@ export class ClaudeSdkSessionManager {
         sessionBindingOptions,
         promptSuggestionsEnabled,
         executablePath: this.executablePath,
-        scopedEnv,
+        scopedEnv: queryEnv,
         abortController: queryController,
         canUseTool: (toolName, input, opts) => (
           reusable?.activeToolHandler

@@ -468,6 +468,101 @@ try {
     await mgr.close();
   }
 
+  // 4. Child-scoped CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true on eligible direct-owner turns,
+  // honoring settings.json provider opt-out and Domios/non-owner vetoes across query reuse.
+  {
+    const evs: any[] = [];
+    const cfgDir = path.join(tmpDir, "claude-cfg-optout");
+    const projDir = path.join(tmpDir, "claude-proj-optout");
+    fs.mkdirSync(cfgDir, { recursive: true });
+    fs.mkdirSync(path.join(projDir, ".claude"), { recursive: true });
+    const harness = createInteractiveQueryHarness({
+      sid,
+      onTurn: async (_turn, user, { emit }) => {
+        emit({ type: "user", uuid: user.uuid, session_id: sid, parent_tool_use_id: null, message: user.message });
+        emit({ type: "result", subtype: "success", is_error: false, session_id: sid });
+      },
+    });
+    const hostEnv: Record<string, string> = {
+      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      CLAUDE_CONFIG_DIR: cfgDir,
+      DOMIOS_RUNTIME_BILLING_METHOD: "api",
+    };
+    const mgr = new ClaudeSdkSessionManager({
+      env: hostEnv,
+      nodeVersion: "v22.14.0",
+      emit: (msg: any) => evs.push(msg),
+      sdkLoader: harness.sdkLoader,
+    });
+    await mgr.handle("initialize", { cwd: projDir });
+    await mgr.handle("session/start", { cwd: projDir, model: "haiku" });
+
+    // Eligible direct-owner turn with no opt-out injects child-scoped env=true without mutating hostEnv.
+    await mgr.handle("turn/start", {
+      prompt: "eligible turn",
+      sendId: "s-opt-1",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(harness.queries[0].options.promptSuggestions, true);
+    assert.equal(harness.queries[0].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "true");
+    assert.equal(hostEnv.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
+
+    // User settings.json promptSuggestionEnabled=false vetoes and breaks query reuse.
+    fs.writeFileSync(path.join(cfgDir, "settings.json"), JSON.stringify({ promptSuggestionEnabled: false }));
+    const vetoedBySettings = await mgr.handle("turn/start", {
+      prompt: "settings opt-out",
+      sendId: "s-opt-2",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await harness.queries[0].onClose.promise;
+    assert.equal(harness.queries.length, 2);
+    assert.equal(harness.queries[1].options.promptSuggestions, undefined);
+    assert.equal(harness.queries[1].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
+    const settingsTail = evs.find((e) => e.params?.turnId === vetoedBySettings.turnId && e.params?.stage === "sdk_tail");
+    assert.equal(settingsTail?.params.outcome, "disabled_provider");
+
+    // Re-enabling in user settings restores opt-in, while project local env opt-out wins over user settings.
+    fs.writeFileSync(path.join(cfgDir, "settings.json"), JSON.stringify({ promptSuggestionEnabled: true }));
+    fs.writeFileSync(
+      path.join(projDir, ".claude", "settings.local.json"),
+      JSON.stringify({ env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" } }),
+    );
+    await mgr.handle("turn/start", {
+      prompt: "project local opt-out",
+      sendId: "s-opt-3",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    assert.equal(harness.queries.length, 2);
+    assert.equal(harness.queries[1].options.promptSuggestions, undefined);
+
+    // Clearing project opt-out re-enables for direct owner; non-owner turn never injects env=true.
+    fs.rmSync(path.join(projDir, ".claude", "settings.local.json"));
+    await mgr.handle("turn/start", {
+      prompt: "re-enabled turn",
+      sendId: "s-opt-4",
+      promptSuggestions: true,
+      hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
+    });
+    await harness.queries[1].onClose.promise;
+    assert.equal(harness.queries.length, 3);
+    assert.equal(harness.queries[2].options.promptSuggestions, true);
+    assert.equal(harness.queries[2].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, "true");
+
+    await mgr.handle("turn/start", {
+      prompt: "non-owner turn",
+      sendId: "s-opt-5",
+      promptSuggestions: true,
+    });
+    await harness.queries[2].onClose.promise;
+    assert.equal(harness.queries.length, 4);
+    assert.equal(harness.queries[3].options.promptSuggestions, undefined);
+    assert.equal(harness.queries[3].options.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, undefined);
+    await mgr.close();
+  }
+
   console.log("sdk-host-prompt-suggestions.test.ts: all assertions passed");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
