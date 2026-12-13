@@ -284,7 +284,7 @@ pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
     direct_local_owner: bool,
 ) -> Result<Option<Value>, RuntimeFailure> {
     if session.login.lock().lost_subscription_scope.is_some() {
-        return Err(subscription_login_required());
+        return Err(refresh::subscription_login_required());
     }
     verify_send_auth_scope(svc, session, direct_local_owner, None)
 }
