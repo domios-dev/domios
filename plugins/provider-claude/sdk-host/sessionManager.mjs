@@ -73,6 +73,7 @@ import {
   withTimeout,
 } from "./stream.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
+import { createPlanUsageReader } from "./planUsage.mjs";
 import { proveTranscriptAbsent } from "./transcriptStore.mjs";
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
@@ -116,6 +117,7 @@ export class ClaudeSdkSessionManager {
     });
     this.allocateSessionId = allocateSessionId;
     this.emit = emit;
+    this.refreshPlanUsage = createPlanUsageReader({ emit });
     this.controlTimeoutMs = controlTimeoutMs;
     this.suggestionTailTimeoutMs = suggestionTailTimeoutMs;
     this.idleQueryTtlMs = idleQueryTtlMs;
@@ -952,6 +954,14 @@ export class ClaudeSdkSessionManager {
         this.sessionGeneration += 1;
       }
       void reusable.finishTurn({ keepAlive: keepReusable, armSuggestion });
+      if (keepReusable) {
+        const session = this.session;
+        void this.refreshPlanUsage({
+          queryHandle: reusable.queryHandle,
+          applies: this.authState?.billingMode === "subscription",
+          currentThreadId: () => (!this.closed && this.session === session ? session?.sessionId : null),
+        });
+      }
     }
   }
 

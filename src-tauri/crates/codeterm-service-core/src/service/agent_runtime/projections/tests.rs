@@ -46,6 +46,28 @@ fn ordinary_two_windows_keep_the_existing_session_and_weekly_meaning() {
 }
 
 #[test]
+fn a_per_model_week_is_listed_beside_the_account_windows() {
+    let sample = rate_sample(
+        "fixture",
+        &[
+            window("primary", 10.0, 300),
+            window("secondary", 20.0, 10080),
+            window("model:Large", 90.0, 10080),
+        ],
+        100,
+    );
+    assert_eq!(sample.session_pct, Some(10.0));
+    assert_eq!(sample.weekly_pct, Some(20.0));
+    let details = sample.usage_details.unwrap();
+    assert_eq!(details["limits"].as_array().unwrap().len(), 1);
+    assert_eq!(details["limits"][0]["kind"], "weekly_scoped");
+    assert_eq!(details["limits"][0]["percent"], 90.0);
+    assert_eq!(details["limits"][0]["resets_at"], 9000);
+    let alone = rate_sample("fixture", &[window("model:Large", 90.0, 10080)], 100);
+    assert_eq!((alone.session_pct, alone.weekly_pct), (None, None));
+}
+
+#[test]
 fn secondary_window_never_becomes_the_session_window() {
     let sample = rate_sample("fixture", &[window("secondary", 80.0, 10080)], 100);
     assert_eq!(sample.session_pct, None);

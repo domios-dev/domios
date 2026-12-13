@@ -461,7 +461,7 @@ pub async fn rate_limits(
     sample.session_resets_at_ms = reported.session_resets_at_ms;
     sample.weekly_resets_at_ms = reported.weekly_resets_at_ms;
     let store = svc.usage_store.clone();
-    let snapshot_id = if merged.value.is_empty() {
+    let snapshot_id = if limits.is_empty() || merged.value.is_empty() {
         None
     } else {
         Some(
@@ -501,33 +501,64 @@ pub async fn rate_limits(
     Ok(())
 }
 
+/// Marks a limit on one model; the rest of the window name is the model to show.
+const MODEL_WINDOW: &str = "model:";
+
 fn rate_sample(
     provider: &str,
     limits: &[RuntimeRateLimit],
     at: u64,
 ) -> codeterm_usage::UsageSample {
+    let (scoped, limits): (Vec<_>, Vec<_>) = limits
+        .iter()
+        .partition(|window| window.window.starts_with(MODEL_WINDOW));
+    let scoped = scoped
+        .into_iter()
+        .map(|window| {
+            serde_json::json!({
+                "kind": "weekly_scoped",
+                "label": format!("Weekly · {}", &window.window[MODEL_WINDOW.len()..]),
+                "percent": window.used_percent,
+                "resets_at": window.resets_at,
+            })
+        })
+        .collect::<Vec<_>>();
     let highest = limits
         .iter()
+        .copied()
         .max_by(|a, b| a.used_percent.total_cmp(&b.used_percent));
-    let longest = limits.iter().max_by_key(|window| window.window_minutes);
-    let shortest = limits.iter().min_by_key(|window| window.window_minutes);
-    let named = limits
+    let longest = limits
         .iter()
-        .all(|window| matches!(window.window.as_str(), "primary" | "secondary"));
+        .copied()
+        .max_by_key(|window| window.window_minutes);
+    let shortest = limits
+        .iter()
+        .copied()
+        .min_by_key(|window| window.window_minutes);
+    let named = limits.is_empty()
+        || limits
+            .iter()
+            .any(|window| matches!(window.window.as_str(), "primary" | "secondary"));
     let session = if named {
-        limits.iter().find(|window| window.window == "primary")
+        limits
+            .iter()
+            .copied()
+            .find(|window| window.window == "primary")
     } else if highest == longest {
         shortest
     } else {
         highest
     };
     let weekly = if named {
-        limits.iter().find(|window| window.window == "secondary")
+        limits
+            .iter()
+            .copied()
+            .find(|window| window.window == "secondary")
     } else {
         longest.filter(|window| Some(*window) != session)
     };
     codeterm_usage::UsageSample {
-        usage_details: None,
+        usage_details: (!scoped.is_empty()).then(|| serde_json::json!({ "limits": scoped })),
         provider: provider.into(),
         billing_mode: codeterm_usage::contract::BillingMode::Subscription,
         limits_reported: !limits.is_empty(),

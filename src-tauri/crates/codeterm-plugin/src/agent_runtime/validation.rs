@@ -1075,7 +1075,7 @@ fn validate_host_timestamp(event: &HostAgentRuntimeEvent) -> Result<(), RuntimeF
 }
 
 pub fn validate_rate_limits(limits: &[RuntimeRateLimit]) -> Result<(), RuntimeFailure> {
-    if limits.len() > 4
+    if limits.len() > 8
         || limits.iter().any(|limit| {
             !identifier(&limit.window)
                 || !limit.used_percent.is_finite()
