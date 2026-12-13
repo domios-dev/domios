@@ -1124,7 +1124,6 @@ pub async fn ensure_locked(
     Ok(())
 }
 
-#[path = "engine/operation.rs"]
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
