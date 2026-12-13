@@ -813,7 +813,19 @@ async fn run_inner(
         let refused = reply.is_err();
         let reply = match reply {
             Ok(value) => RpcReply::Success { value },
-            Err(error) => RpcReply::Error { error },
+            Err(error) => {
+                if let Some(reason) = error
+                    .data
+                    .as_ref()
+                    .and_then(|data| data["diagnostic"].as_str())
+                {
+                    log::debug!(
+                        "[runtime-rpc] tab={} refused reason={reason}",
+                        context.tab_id
+                    );
+                }
+                RpcReply::Error { error }
+            }
         };
         #[cfg(debug_assertions)]
         if let RuntimeAction::Request { call } = &next.action {

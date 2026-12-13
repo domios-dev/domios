@@ -5,6 +5,7 @@ import path from "node:path";
 import { PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { RPC_ERROR } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
+import { proveTranscriptAbsent } from "../sdk-host/transcriptStore.mjs";
 import type { AgentEvent, RuntimeContext } from "@codeterm/plugin-sdk";
 import { accountAuthEvent, extractAuthAuthority } from "../src/runtimeAuth";
 import {
@@ -785,6 +786,39 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     const resumeOwner = () => ownerMgr.handle("session/resume", { threadId: absentThread, cwd: tmpDir });
     await assert.rejects(resumeOwner, (error: any) =>
       error.rpcCode === RPC_ERROR.THREAD_NOT_FOUND && error.rpcData?.threadId === absentThread);
+    const linkType = process.platform === "win32" ? "junction" : "dir";
+    const linkTarget = path.join(tmpDir, "linked-project");
+    fs.mkdirSync(linkTarget);
+    fs.symlinkSync(linkTarget, path.join(ownerProjects, "linked"), linkType);
+    fs.symlinkSync(path.join(tmpDir, "missing"), path.join(ownerProjects, "dangling"), linkType);
+    await assert.rejects(resumeOwner, (error: any) => error.rpcCode === RPC_ERROR.THREAD_NOT_FOUND);
+
+    const denied = { ...fs.promises, stat: async () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); } };
+    assert.deepEqual(await proveTranscriptAbsent(tmpDir, absentThread, denied), { absent: false, reason: "project_EACCES" });
+
+    let newProjects = 0;
+    const growing = (limit: number) => ({
+      ...fs.promises,
+      opendir: async (root: string) => {
+        if (newProjects < limit) {
+          const before = fs.statSync(root);
+          fs.mkdirSync(path.join(root, `new-project-${newProjects++}`));
+          fs.utimesSync(root, before.atime, new Date(before.mtimeMs + 1000));
+        }
+        return fs.promises.opendir(root);
+      },
+    });
+    assert.equal((await proveTranscriptAbsent(tmpDir, absentThread, growing(2))).absent, true);
+    newProjects = 0;
+    fs.readdirSync(ownerProjects).filter((name) => name.startsWith("new-project-"))
+      .forEach((name) => fs.rmdirSync(path.join(ownerProjects, name)));
+    assert.equal((await proveTranscriptAbsent(tmpDir, absentThread, growing(3))).reason, "store_changed");
+
+    const linkedTranscript = path.join(linkTarget, `${absentThread}.jsonl`);
+    fs.writeFileSync(linkedTranscript, "");
+    await assert.rejects(resumeOwner, (error: any) =>
+      error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE && error.rpcData?.diagnostic === "transcript_present");
+    fs.rmSync(linkedTranscript);
     fs.writeFileSync(path.join(otherProject, `${absentThread}.jsonl`), "");
     await assert.rejects(resumeOwner, (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE);
     unreadable = true;

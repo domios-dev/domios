@@ -73,50 +73,11 @@ import {
   withTimeout,
 } from "./stream.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
+import { proveTranscriptAbsent } from "./transcriptStore.mjs";
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
 const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
 const HISTORY_PAGE_LIMIT = 200;
-const MAX_TRANSCRIPT_PROJECTS = 4096;
-
-async function exactTranscriptAbsent(configDir, threadId) {
-  if (!path.isAbsolute(configDir) || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(threadId)) {
-    return false;
-  }
-  try {
-    if (!(await fs.promises.lstat(configDir)).isDirectory()) return false;
-    const root = path.join(configDir, "projects");
-    let rootStat;
-    let projects;
-    try {
-      rootStat = await fs.promises.lstat(root);
-      if (!rootStat.isDirectory()) return false;
-      projects = await fs.promises.opendir(root);
-    } catch (error) {
-      return rootStat === undefined && error.code === "ENOENT";
-    }
-    let count = 0;
-    for await (const project of projects) {
-      if (++count > MAX_TRANSCRIPT_PROJECTS || project.isSymbolicLink()) return false;
-      if (!project.isDirectory()) continue;
-      const directory = path.join(root, project.name);
-      const before = await fs.promises.lstat(directory);
-      if (!before.isDirectory()) return false;
-      try {
-        await fs.promises.lstat(path.join(directory, `${threadId}.jsonl`));
-        return false;
-      } catch (error) {
-        if (error.code !== "ENOENT") return false;
-      }
-      const after = await fs.promises.lstat(directory);
-      if (before.ino !== after.ino || before.mtimeMs !== after.mtimeMs) return false;
-    }
-    const after = await fs.promises.lstat(root);
-    return rootStat.ino === after.ino && rootStat.mtimeMs === after.mtimeMs;
-  } catch {
-    return false;
-  }
-}
 
 export function defaultSdkLoader(
   packageName = PINNED_SDK_PACKAGE,
@@ -487,20 +448,23 @@ export class ClaudeSdkSessionManager {
     }
     if (!Array.isArray(existingMessages) || existingMessages.length === 0) {
       const configDir = this.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude");
-      if (
+      const ownerScope =
         Array.isArray(existingMessages) &&
         this.launchScope.subscriptionScope === OWNER_SUBSCRIPTION_SCOPE &&
         !this.launchScope.configDirConflict &&
         path.resolve(cwd) === path.resolve(this.launchScope.cwd) &&
         this.authState.billingMode === "subscription" &&
-        this.authState.allowedForInference &&
-        await exactTranscriptAbsent(configDir.normalize("NFC"), threadId)
-      ) {
+        this.authState.allowedForInference;
+      const proof = ownerScope
+        ? await proveTranscriptAbsent(configDir.normalize("NFC"), threadId)
+        : { absent: false, reason: "outside_owner_scope" };
+      if (proof.absent) {
         this.#fail(RPC_ERROR.THREAD_NOT_FOUND, "Exact transcript is absent from the scoped session store", { threadId });
       }
       this.#fail(
         RPC_ERROR.RUNTIME_UNAVAILABLE,
         `No persisted Claude transcript found for session '${threadId}'`,
+        { diagnostic: proof.reason },
       );
     }
 
