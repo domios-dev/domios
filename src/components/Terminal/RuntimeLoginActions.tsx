@@ -374,5 +374,6 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
   </section>;
   if (!dock) return card;
   return <RecoveryNotice cause="auth" severity="yellow" testId="chat-sign-in" title={title} detail={hint} details={failure}
-    primary={primaryAction} body={card} bodyLabel={primaryAction && !pending ? "Other ways" : undefined} bodyOpen={Boolean(pending || failure)} />;
+    primary={primaryAction} body={credentialRecovery && !pending && !failure && !busy ? undefined : card}
+    bodyLabel={!credentialRecovery && primaryAction && !pending ? "Other ways" : undefined} bodyOpen={Boolean(pending || failure)} />;
 }
