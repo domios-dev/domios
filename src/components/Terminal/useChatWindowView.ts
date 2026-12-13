@@ -615,6 +615,7 @@ export function useChatWindowView({
     evictedOlder: transcript.evictedOlder,
     olderMessageLabel,
     historyGapLabel: gaps.label,
+    historyGapScope: historyReady ? JSON.stringify([windowKey, attachmentGeneration]) : undefined,
     loadHistoryGap,
     newerMessageCount,
     hasNewerMessages,

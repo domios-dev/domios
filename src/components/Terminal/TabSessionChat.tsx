@@ -287,7 +287,7 @@ function TabSessionChatBody({
     backfillNotice,
     loadOlder,
     loadHistoryGap,
-    historyGapLabel,
+    historyGapLabel, historyGapScope,
     showLatest, revealNewer,
     prepareMessage,
     setHistoryReading,
@@ -1024,7 +1024,7 @@ function TabSessionChatBody({
     <ChatBlockHostProvider value={chatBlockHost}>
     <ChatBlockActivityProvider active={isActive}>
     <PluginNameProvider resolve={resolvePluginName}>
-    <HistoryGapProvider label={historyGapLabel} onLoad={handleLoadHistoryGap}>
+    <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? handleLoadHistoryGap : undefined}>
     <div
       ref={chatRootRef}
       className="ct-chat-shell w-full h-full flex flex-col relative"
