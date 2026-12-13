@@ -147,7 +147,6 @@ pub(super) fn start_main(
         );
         return;
     }
-    svc.clear_tab_restored_flag(&tab.id);
     start(
         svc,
         mux,
@@ -241,6 +240,15 @@ fn launch(
         provider,
         Some(&svc.mem),
     );
+    let unused_thread = mux.read().get_tab(&tab_id).and_then(|tab| {
+        retained_unused_thread(
+            tab,
+            provider,
+            selection.launch_profile.as_deref(),
+            session_id.as_deref(),
+            &cwd,
+        )
+    });
     svc.set_agent_session_id(&tab_id, session_id.clone());
     let nonce = svc.ensure_session_binding_nonce(&tab_id);
     let pad = svc.ensure_agent_pad(&tab_id)?;
@@ -321,13 +329,17 @@ fn launch(
         },
         params,
     };
-    let launch_config = runtime_config(
+    let mut launch_config = runtime_config(
         prompt,
         resolution.model,
         selection.reasoning_effort,
         selection.launch_profile.clone(),
         permission_bypass,
     );
+    if let Some(thread) = unused_thread {
+        launch_config["unusedThreadId"] = serde_json::Value::String(thread);
+    }
+    svc.clear_tab_restored_flag(&tab_id);
     let bootstrap = if ownership.bootstrap() && allow_bootstrap && !resuming {
         let bootstrap = compose_startup_message(&svc.mem, &general_dir());
         prepare_bootstrap(svc, &tab_id, bootstrap.as_deref())?
@@ -358,6 +370,36 @@ fn launch(
     );
     svc.emit_state_changed(MuxEmitCause::GeneralAgent);
     Ok(())
+}
+
+fn retained_unused_thread(
+    tab: &crate::multiplexer::types::Tab,
+    provider: &str,
+    profile: Option<&str>,
+    thread: Option<&str>,
+    cwd: &str,
+) -> Option<String> {
+    let thread = thread?;
+    let config = tab.agent_runtime_config.as_ref()?;
+    (tab.protected
+        && tab.restored_from_snapshot
+        && tab.agent_type.as_deref() == Some(provider)
+        && tab.agent_session_id.as_deref() == Some(thread)
+        && matches!(
+            &tab.backing,
+            crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
+                if plugin_id == provider && session_id == thread
+        )
+        && tab.session_binding_nonce.is_some()
+        && tab.reported_session_binding_nonce == tab.session_binding_nonce
+        && tab.cwd.as_deref() == Some(cwd)
+        && tab.restorable_launch.account_id.is_none()
+        && tab.restorable_launch.account_namespace.is_none()
+        && config["launchProfile"].as_str() == profile
+        && config["unusedThreadId"].as_str() == Some(thread)
+        && config.get("switchExactResume").is_none()
+        && config.get("usedThreadId").is_none())
+    .then(|| thread.to_owned())
 }
 
 fn prepare_bootstrap(
