@@ -287,7 +287,12 @@ pub(super) fn launch_agent_in_background_inner(
     let mut launch = LaunchGeneration::begin(&tab_id, "pending".into());
     let startup_invocation =
         startup.then(|| account.resolve_bounded(&svc, &tab_id, invocation.clone()));
+    let setup_guard = svc
+        .extensions
+        .get_or_init(crate::service::launch_session_detection::in_flight::LaunchDetections::default)
+        .enter();
     std::thread::spawn(move || {
+        let mut setup_guard = Some(setup_guard);
         let _startup = startup.then(|| {
             crate::service::provider_accounts::provisioning::StartupScope::enter(&svc, &tab_id)
         });
@@ -425,6 +430,7 @@ pub(super) fn launch_agent_in_background_inner(
                     }
                 },
             };
+            drop(setup_guard.take());
             let BackendPty {
                 id: candidate_pty_id,
                 reader: reader_readiness,

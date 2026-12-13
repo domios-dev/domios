@@ -16,8 +16,8 @@ async fn admits_before_network(
     };
     let (client, _messages) = Client::channel(None, 16, 16);
     let (written, receipt) = oneshot::channel();
-    let boundary = RuntimeFailure::PrewriteRefused("fixture network boundary".into());
-    let expected_reason = boundary.to_string();
+    let expected_reason = "fixture network boundary";
+    let boundary = RuntimeFailure::PrewriteRefused(expected_reason.into());
     execute(
         &client,
         &reqwest::Client::new(),

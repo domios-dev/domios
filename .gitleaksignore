@@ -62,3 +62,8 @@ tests/fixtures/chat/image-stress.jsonl:generic-api-key:31
 # Export preset identifier and synthetic secret-rejection fixture in the Video Studio import.
 9627e62bc61e60fbce86faf880f822ca82f87e5b:apps-src/video-studio/server/config.mjs:generic-api-key:286
 9627e62bc61e60fbce86faf880f822ca82f87e5b:apps-src/video-studio/tests/curated-coverage.test.mjs:generic-api-key:781
+
+# Verified synthetic redaction fixtures and usage-parser unknown-key test input; never real credentials.
+76cc8779884a0d10fc2dd75aa0c9b95bec134c4e:src/components/Terminal/ChatWindowRow.live.test.tsx:generic-api-key:153
+76cc8779884a0d10fc2dd75aa0c9b95bec134c4e:src/components/Terminal/chatTranscriptActivity.test.ts:generic-api-key:244
+d0df085c0ad42397752f96e470a99edc1a1bfedd:plugins/provider-claude/tests/usage.test.ts:generic-api-key:20

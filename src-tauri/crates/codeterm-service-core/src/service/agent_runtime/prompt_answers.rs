@@ -427,6 +427,29 @@ fn automatic_bridge_enabled(svc: &ServiceContext, tab: &str) -> bool {
         .is_some_and(|tab| tab.auto_approve || tab.permission_auto_confirm)
 }
 
+fn should_handle_prompt_response(
+    svc: &ServiceContext,
+    tab: &str,
+    expected: Option<&PromptIdentity>,
+) -> bool {
+    if expected.is_some_and(|identity| identity.request_id.is_some()) {
+        return true;
+    }
+    if !super::requested_for_tab(svc, tab) {
+        return false;
+    }
+    if engine::for_tab(tab).is_none()
+        && svc
+            .mux
+            .read()
+            .get_tab(tab)
+            .is_some_and(|tab| tab.pty_id.is_some())
+    {
+        return false;
+    }
+    true
+}
+
 async fn respond_inner(
     svc: &ServiceContext,
     tab: &str,
@@ -434,9 +457,7 @@ async fn respond_inner(
     expected: Option<&PromptIdentity>,
     automatic_bridge: bool,
 ) -> Option<Result<RespondPromptOutcome, String>> {
-    let runtime = super::requested_for_tab(svc, tab);
-    let has_token = expected.is_some_and(|identity| identity.request_id.is_some());
-    if !runtime && !has_token {
+    if !should_handle_prompt_response(svc, tab, expected) {
         return None;
     }
     Some(
@@ -574,9 +595,7 @@ pub fn respond_blocking(
     value: &str,
     expected: Option<&PromptIdentity>,
 ) -> Option<Result<RespondPromptOutcome, String>> {
-    if !super::requested_for_tab(svc, tab)
-        && !expected.is_some_and(|identity| identity.request_id.is_some())
-    {
+    if !should_handle_prompt_response(svc, tab, expected) {
         return None;
     }
     let owner = svc.clone();
