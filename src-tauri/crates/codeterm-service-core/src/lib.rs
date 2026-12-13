@@ -23,6 +23,7 @@ pub mod keepawake;
 mod liveness;
 pub mod lock_hold;
 pub mod logs;
+pub mod machine_load;
 pub mod mem;
 pub mod mem_host;
 pub mod mem_ops;

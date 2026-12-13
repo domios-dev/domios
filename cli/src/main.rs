@@ -767,6 +767,10 @@ fn main_impl() {
             cmd::sessions::handle_sessions(cli.json, action, &http, &base_url, token.as_deref());
             return;
         }
+        Commands::MachineLoad => {
+            cmd::machine_load::handle(cli.json);
+            return;
+        }
         Commands::Usage { action } => {
             let (base_url, token) = read_api_config();
             let http = match build_local_api() {

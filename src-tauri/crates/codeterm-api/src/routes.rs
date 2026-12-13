@@ -311,6 +311,10 @@ pub(super) fn create_router_with_preview_admission(
             post(network_routes::serve_disable_handler),
         )
         .route(
+            "/api/machine-load",
+            get(network_routes::machine_load_handler),
+        )
+        .route(
             "/api/keepawake",
             get(network_routes::keepawake_status_handler),
         )

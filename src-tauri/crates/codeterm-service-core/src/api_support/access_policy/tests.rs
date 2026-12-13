@@ -39,6 +39,13 @@ fn remote_team_plan_reads_require_read_plan_and_keep_writes_full() {
 }
 
 #[test]
+fn machine_load_is_readable_by_full_and_read_only_peers() {
+    let read = |access: &AccessLevel| check_access(access, &Method::GET, "/api/machine-load");
+    assert!(read(&AccessLevel::Full) && read(&AccessLevel::ReadOnly));
+    assert!(!read(&AccessLevel::AgentIsolated));
+}
+
+#[test]
 fn local_only_paths_are_denied_at_every_peer_access_level() {
     for path in [
         "/api/secrets/opaque/value",

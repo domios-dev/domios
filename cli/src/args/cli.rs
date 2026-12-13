@@ -116,6 +116,9 @@ pub enum Commands {
     /// Show Domios version and system info
     Identify,
 
+    /// Show CPU load, available memory and free data-disk space of this machine or a peer (--mesh)
+    MachineLoad,
+
     /// Read-only local owner diagnostics.
     Diagnostics {
         #[command(subcommand)]

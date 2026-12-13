@@ -388,6 +388,12 @@ pub fn run_via_mesh(cli: super::Cli, target: &str) {
         relay::mesh_close_tab_and_forget_remote_worker(&base, target, id, cli.json);
         return;
     }
+    if !cli.json && matches!(cli.command, Commands::MachineLoad) {
+        let answer = relay::mesh_relay_invoke_with_peer(target, &method, &path, None, false);
+        relay::announce_answering_peer(target, answer.peer.as_ref());
+        print!("{}", crate::cmd::machine_load::render(&answer.data));
+        return;
+    }
     if matches!(
         cli.command,
         Commands::Tab {

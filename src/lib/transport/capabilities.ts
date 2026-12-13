@@ -134,6 +134,7 @@ export function createCapabilitiesTransport(client: CapabilitiesClient) {
       const resp = await webJson<{ themes?: string[] }>("GET", "/api/themes");
       return resp.themes ?? [];
     },
+    machine_load: (a = {}) => peerScoped(a, "GET", "/api/machine-load"),
     mark_notification_read: (a) =>
       webJson("POST", `/api/notifications/${enc(s(a, "id"))}/read`),
     mesh_get_status: () => webJson("GET", "/api/mesh/status"),
