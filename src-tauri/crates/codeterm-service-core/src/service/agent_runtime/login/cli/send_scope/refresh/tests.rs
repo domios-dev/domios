@@ -54,7 +54,7 @@ async fn prepare(fixture: &ServiceFixture, session: &Arc<Session>) -> std::path:
             billing_mode: Some(BillingMode::Subscription),
             detail: Some(auth_detail(OWNER)),
         }],
-        0,
+        1_700_000_000_000,
     )
     .await
     .unwrap();
