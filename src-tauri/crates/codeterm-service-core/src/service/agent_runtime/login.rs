@@ -23,8 +23,9 @@ pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
 pub use cli::send_scope::preflight_chat_send_auth_authority;
 pub(in crate::service::agent_runtime) use cli::send_scope::{
-    session_requires_direct_local_owner, subscription_scope_for_tab, verify_send_auth_authority,
-    verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE, DIRECT_LOCAL_OWNER_ORIGIN,
+    probe_reply_authority, session_requires_direct_local_owner, subscription_scope_for_tab,
+    verify_send_auth_authority, verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
+    DIRECT_LOCAL_OWNER_ORIGIN,
 };
 
 struct Completion(tokio::sync::watch::Sender<bool>);
@@ -182,6 +183,8 @@ pub(super) struct LoginState {
     pub auth_authority: Option<Value>,
     #[serde(skip)]
     pub auth_authority_seq: u64,
+    #[serde(skip)]
+    pub initial_auth_authority: Option<Value>,
 }
 
 pub(super) fn parse_runtime_auth_authority(

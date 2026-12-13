@@ -8,7 +8,6 @@ use crate::{
             login::local_installation_id,
             model::RuntimeFailure,
         },
-        delivery_error::DeliveryError,
         provider_accounts::{confirmed_billing_method, selected_account},
         ServiceContext,
     },
@@ -19,6 +18,11 @@ pub(crate) const LOCAL_OWNER_GENERAL_SCOPE: &str = "local_owner_general";
 pub(crate) const NO_SUBSCRIPTION_SCOPE: &str = "none";
 pub(crate) const DIRECT_LOCAL_OWNER_ORIGIN: &str = "direct_local_owner";
 pub(crate) const AUTH_REFUSED_BEFORE_WRITE: &str = "runtime_auth_refused: ";
+
+mod refresh;
+pub(in crate::service::agent_runtime) use refresh::{
+    probe_reply_authority, verify_send_auth_authority,
+};
 
 const SIGN_IN_CONTEXT_DESCRIPTION: &str = "domios:provider-account-sign-in";
 
@@ -392,38 +396,6 @@ pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
         "selectedBillingMethod": confirmed,
         "subscriptionScope": scope,
     })))
-}
-
-/// Async pre-submit check called in `transport::submit_loaded` before binding any RPC handoff.
-/// Also checks filesystem metadata credential stamp (without reading credential contents).
-pub(in crate::service::agent_runtime) async fn verify_send_auth_authority(
-    svc: &ServiceContext,
-    session: &Session,
-    direct_local_owner: bool,
-) -> Result<(), DeliveryError> {
-    let tab = session.context.lock().tab_id.clone();
-    match verify_send_auth_authority_sync(svc, session, direct_local_owner) {
-        Ok(None) => return Ok(()),
-        Ok(Some(_)) => {}
-        Err(RuntimeFailure::PrewriteRefused(detail)) => {
-            return Err(DeliveryError::TabBusyRefused { tab, detail });
-        }
-        Err(other) => {
-            return Err(DeliveryError::TabBusyRefused {
-                tab,
-                detail: format!("runtime_preflight_before_write: {other}"),
-            });
-        }
-    }
-    if engine::credentials_changed(svc, session).await {
-        return Err(DeliveryError::TabBusyRefused {
-            tab,
-            detail: refusal_before_write(
-                "Account credentials changed since this session started; recheck account access before sending.",
-            ),
-        });
-    }
-    Ok(())
 }
 
 #[cfg(test)]

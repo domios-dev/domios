@@ -6,9 +6,54 @@ use std::{
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::service::agent_runtime) struct CredentialStamp(
-    Vec<(String, Option<(u64, Option<u128>)>)>,
-);
+pub(in crate::service::agent_runtime) struct CredentialStamp(Vec<(PathBuf, CredentialFile)>);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CredentialFile {
+    Missing,
+    Present { len: u64, modified: u128 },
+    Unavailable,
+}
+
+impl CredentialStamp {
+    #[cfg(test)]
+    pub(in crate::service::agent_runtime) fn for_test(path: PathBuf) -> Self {
+        Self(vec![snapshot(path)])
+    }
+
+    pub(in crate::service::agent_runtime) fn current(&self) -> Self {
+        Self(
+            self.0
+                .iter()
+                .map(|(path, _)| snapshot(path.clone()))
+                .collect(),
+        )
+    }
+
+    pub(in crate::service::agent_runtime) fn permits_refresh_to(&self, current: &Self) -> bool {
+        self.0.len() == current.0.len()
+            && self
+                .0
+                .iter()
+                .zip(&current.0)
+                .all(|((old_path, old), (path, new))| {
+                    old_path == path
+                        && matches!(
+                            (old, new),
+                            (
+                                CredentialFile::Present { .. },
+                                CredentialFile::Present { .. }
+                            )
+                        )
+                })
+    }
+
+    pub(in crate::service::agent_runtime) fn still_current(&self) -> bool {
+        self.0.iter().all(|(path, state)| {
+            !matches!(state, CredentialFile::Unavailable) && file_metadata(path) == *state
+        })
+    }
+}
 
 pub(super) fn capture(
     svc: &ServiceContext,
@@ -54,45 +99,33 @@ pub(in crate::service::agent_runtime) async fn changed(
 }
 
 fn stamp_in(home: &Path, files: &[String]) -> CredentialStamp {
-    let entries = files
-        .iter()
-        .map(|name| {
-            let state = std::fs::metadata(home.join(name)).ok().map(|meta| {
-                let modified = meta
-                    .modified()
-                    .ok()
-                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-                    .map(|duration| duration.as_nanos());
-                (meta.len(), modified)
-            });
-            (name.clone(), state)
-        })
-        .collect();
-    CredentialStamp(entries)
+    CredentialStamp(files.iter().map(|name| snapshot(home.join(name))).collect())
+}
+
+fn snapshot(path: PathBuf) -> (PathBuf, CredentialFile) {
+    let state = file_metadata(&path);
+    (path, state)
+}
+
+fn file_metadata(path: &Path) -> CredentialFile {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => {
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+            match modified {
+                Some(time) => CredentialFile::Present {
+                    len: meta.len(),
+                    modified: time.as_nanos(),
+                },
+                None => CredentialFile::Unavailable,
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => CredentialFile::Missing,
+        _ => CredentialFile::Unavailable,
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn credential_stamp_detects_creation_update_and_removal_without_reading_contents() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = vec!["auth.json".to_string()];
-        let missing = stamp_in(dir.path(), &files);
-        assert_eq!(missing, stamp_in(dir.path(), &files));
-
-        let auth = dir.path().join("auth.json");
-        std::fs::write(&auth, b"opaque-a").unwrap();
-        let created = stamp_in(dir.path(), &files);
-        assert_ne!(missing, created);
-        assert_eq!(created, stamp_in(dir.path(), &files));
-
-        std::fs::write(&auth, b"opaque-longer-credential").unwrap();
-        let updated = stamp_in(dir.path(), &files);
-        assert_ne!(created, updated);
-
-        std::fs::remove_file(&auth).unwrap();
-        assert_eq!(stamp_in(dir.path(), &files), missing);
-    }
-}
+mod tests;

@@ -220,6 +220,7 @@ pub fn attach_runtime_peer(
 }
 
 pub fn sdk_subscription_general_fixture(
+    source: &str,
 ) -> (ServiceFixture, String, tokio::io::DuplexStream, Cleanup) {
     const PROVIDER: &str = "sdk-sub-general-fixture";
     let (mut mux, tab_id) = MultiplexerState::new();
@@ -288,7 +289,7 @@ pub fn sdk_subscription_general_fixture(
         .agent_registry
         .register_provider(Box::new(JsProvider::new(
             manifest,
-            Arc::new(PluginVm::from_source(PROVIDER, RUNTIME_FIXTURE_SOURCE.into()).unwrap()),
+            Arc::new(PluginVm::from_source(PROVIDER, source.into()).unwrap()),
         )));
     let (peer, cleanup) = attach_runtime_peer(&fixture, &tab_id);
     let inst = super::super::login::local_installation_id(&fixture.service);
