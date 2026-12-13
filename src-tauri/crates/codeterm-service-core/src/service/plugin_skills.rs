@@ -120,7 +120,8 @@ fn installed_plugin_entries_at(
         {
             continue;
         }
-        let manifest_path = entry.path().join("plugin.json");
+        let manifest_path =
+            codeterm_plugins::system_fallback::running_dir(&entry.path()).join("plugin.json");
         if !manifest_path.exists() {
             continue;
         }

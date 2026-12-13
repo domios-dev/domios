@@ -42,7 +42,8 @@ pub(super) fn update_one(id: &str) -> Result<(), String> {
         }
     };
     refresh_channel(Some(channel))?;
-    let status = installed_update_status(id, before.as_deref(), Some(&provenance));
+    let running = crate::system_fallback::running_version(&plugin_dir(&parsed_id));
+    let status = installed_update_status(id, running.as_deref(), Some(&provenance));
     if status.reason != "newer_version" {
         return Err(format!("plugin '{id}' is not updatable: {}", status.reason));
     }
@@ -175,11 +176,13 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
             blocked.push(format!("system plugin '{id}' {reason}"));
             continue;
         }
-        let before = manifest_version(&plugin_dir(&parsed_id)).ok().flatten();
+        let installed_dir = plugin_dir(&parsed_id);
+        let before = manifest_version(&installed_dir).ok().flatten();
+        let running = crate::system_fallback::running_version(&installed_dir);
         let after = manifest_version(&source_dir).ok().flatten();
         let version = plugin.version.or_else(|| after.clone());
         let decision = update_availability(
-            before.as_deref().or(after.as_deref()),
+            running.as_deref().or(after.as_deref()),
             UpdateSource::Channel(SYSTEM_CHANNEL_NAME),
             Some(UpdateOffer {
                 channel: SYSTEM_CHANNEL_NAME,
@@ -198,8 +201,10 @@ pub(super) fn update_system_cached(id: Option<String>) -> Result<serde_json::Val
             ));
             continue;
         }
+        // The bundled stand-in already runs this version; keep the newer copy for a newer host.
         if decision.reason == "same_version"
-            && manifest_hash(&plugin_dir(&parsed_id)).ok() == manifest_hash(&source_dir).ok()
+            && (crate::system_fallback::active(&installed_dir).is_some()
+                || manifest_hash(&installed_dir).ok() == manifest_hash(&source_dir).ok())
         {
             continue;
         }

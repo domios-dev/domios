@@ -184,12 +184,29 @@ fn convert_channel(action: PluginChannelAction) -> ChannelAction {
     }
 }
 
+/// One line per system plugin whose bundled copy stands in for an installed one.
+fn print_fallbacks(value: &serde_json::Value) {
+    for plugin in value["plugins"].as_array().into_iter().flatten() {
+        let fallback = &plugin["fallback"];
+        if fallback.is_object() {
+            println!(
+                "{}: running bundled {}; installed {} cannot load: {}",
+                plugin["id"].as_str().unwrap_or("?"),
+                fallback["running_version"].as_str().unwrap_or("?"),
+                fallback["installed_version"].as_str().unwrap_or("?"),
+                fallback["reason"].as_str().unwrap_or("unknown reason")
+            );
+        }
+    }
+}
+
 fn print_human(value: &serde_json::Value) {
     if crate::cmd::output::is_collection()
         && !crate::cmd::output::verbose()
         && crate::cmd::output::has_collection(value)
     {
         print!("{}", crate::cmd::output::compact_list(value, None));
+        print_fallbacks(value);
         return;
     }
     if let Some(arr) = value.get("plugins").and_then(|v| v.as_array()) {
@@ -208,6 +225,7 @@ fn print_human(value: &serde_json::Value) {
             let remote = p["update"]["remote_version"].as_str().unwrap_or("-");
             println!("{id}\t{version}\t{path}\tupdate={reason}\tchannel_version={remote}");
         }
+        print_fallbacks(value);
         return;
     }
     if let Some(arr) = value.get("channels").and_then(|v| v.as_array()) {

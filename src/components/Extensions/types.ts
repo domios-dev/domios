@@ -14,7 +14,10 @@ export type PluginInstallSource = import("../../../gen/PluginInstallSource").Plu
  * provider — the daemon's `snapshot.plugins`. */
 export type PluginLoadError = Pick<import("../../../gen/PluginLoadError").PluginLoadError, "message" | "path" | "at_ms" | "kept_previous">;
 
-export type InstalledPlugin = Omit<Pick<WireInstalled, "id"> & Partial<Omit<WireInstalled, "id">>, "capabilities" | "sensitive_permissions" | "update" | "load_error" | "version" | "display_name"> & { capabilities?: PluginCapabilities | null; sensitive_permissions?: SensitivePermission[] | null; update?: SnapshotUpdate; load_error?: PluginLoadError | null; version?: WireInstalled["version"] | null; display_name?: WireInstalled["display_name"] | null };
+/** The bundled copy runs because this host cannot load the installed one. */
+export interface PluginFallback { installed_version: string | null; running_version: string; reason: string }
+
+export type InstalledPlugin = Omit<Pick<WireInstalled, "id"> & Partial<Omit<WireInstalled, "id">>, "capabilities" | "sensitive_permissions" | "update" | "load_error" | "version" | "display_name"> & { fallback?: PluginFallback; capabilities?: PluginCapabilities | null; sensitive_permissions?: SensitivePermission[] | null; update?: SnapshotUpdate; load_error?: PluginLoadError | null; version?: WireInstalled["version"] | null; display_name?: WireInstalled["display_name"] | null };
 
 export type ChannelRecord = OptionalFields<import("../../../gen/PluginChannelRecord").PluginChannelRecord, "path" | "system" | "removable">;
 

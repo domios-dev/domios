@@ -309,12 +309,16 @@ pub(super) fn compat_check(min: Option<&str>) -> Result<(), String> {
             compat_reason(min, None)
         ));
     };
+    compat_against(min, &app)
+}
+
+pub(super) fn compat_against(min: &str, app: &str) -> Result<(), String> {
     let app_version =
-        semver::Version::parse(&app).map_err(|_| format!("invalid Domios version: {app}"))?;
+        semver::Version::parse(app).map_err(|_| format!("invalid Domios version: {app}"))?;
     let minimum =
         semver::Version::parse(min).map_err(|_| format!("invalid minCodeterm version: {min}"))?;
     if app_version.cmp_precedence(&minimum).is_lt() {
-        Err(compat_reason(min, Some(&app)))
+        Err(compat_reason(min, Some(app)))
     } else {
         Ok(())
     }

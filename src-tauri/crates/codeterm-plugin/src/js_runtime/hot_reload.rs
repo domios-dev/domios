@@ -939,7 +939,8 @@ impl HotReloadRegistry {
                     continue;
                 }
                 let manifest_path = path.join("plugin.json");
-                if !manifest_path.exists() {
+                if !manifest_path.exists() || codeterm_plugins::system_fallback::is_set_aside(&path)
+                {
                     continue;
                 }
                 let manifest = match PluginManifest::load(&manifest_path) {

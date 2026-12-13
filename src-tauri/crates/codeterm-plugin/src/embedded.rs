@@ -1,3 +1,4 @@
+use codeterm_plugins::system_fallback::{self, PluginFallback, SystemCopy};
 use include_dir::Dir;
 
 fn embedded() -> &'static Dir<'static> {
@@ -36,6 +37,61 @@ pub fn bootstrap_into(user_plugins_dir: &std::path::Path) -> std::io::Result<Vec
         }
     }
     Ok(written)
+}
+
+/// Stands the bundled copy in for every installed system plugin this host cannot load, and
+/// retires stand-ins no longer needed. Run after `bootstrap_into`; the installed copy is kept.
+pub fn select_running_copies(
+    user_plugins_dir: &std::path::Path,
+    host_version: Option<&str>,
+) -> Vec<(String, PluginFallback)> {
+    let mut fallbacks = Vec::new();
+    for id in ids() {
+        match select_running_copy(id, &user_plugins_dir.join(id), host_version) {
+            Ok(Some(fallback)) => fallbacks.push((id.to_string(), fallback)),
+            Ok(None) => {}
+            Err(error) => log::error!("[plugin/fallback] {id}: {error}"),
+        }
+    }
+    fallbacks
+}
+
+fn select_running_copy(
+    id: &str,
+    installed: &std::path::Path,
+    host_version: Option<&str>,
+) -> Result<Option<PluginFallback>, String> {
+    let Some(running_version) = embedded_version(id) else {
+        return Ok(None);
+    };
+    let installed_version = installed_version(installed);
+    let copy = system_fallback::select_system_copy(
+        &running_version,
+        installed_version.as_deref(),
+        host_version,
+        || {
+            crate::js_runtime::manifest::PluginManifest::load(&installed.join("plugin.json"))
+                .map(|manifest| manifest.min_codeterm)
+        },
+    );
+    let SystemCopy::Bundled { reason } = copy else {
+        system_fallback::clear(installed).map_err(|error| error.to_string())?;
+        return Ok(None);
+    };
+    let stand_in = system_fallback::bundled_dir(installed)
+        .ok_or("the installed folder is outside the plugins root")?;
+    if installed_hash_differs_from_current_system(id, &stand_in) {
+        system_fallback::clear(installed).map_err(|error| error.to_string())?;
+        let root = stand_in.parent().ok_or("the stand-in folder has no root")?;
+        extract_to(id, root).map_err(|error| error.to_string())?;
+    }
+    let fallback = PluginFallback {
+        installed_version,
+        running_version,
+        reason,
+    };
+    system_fallback::record(installed, &fallback)?;
+    Ok(Some(fallback))
 }
 
 /// Extract one plugin's tree into `<dst_root>/<id>/`. Idempotent — if
@@ -165,6 +221,9 @@ fn write_dir(dir: &Dir<'_>, dst: &std::path::Path) -> std::io::Result<()> {
 #[cfg(test)]
 #[path = "embedded/browser_tests.rs"]
 mod browser_tests;
+#[cfg(test)]
+#[path = "embedded/fallback_tests.rs"]
+mod fallback_tests;
 
 #[cfg(test)]
 mod tests {

@@ -7,6 +7,9 @@
 //! * `<data-dir>/plugins/` — user-installed plugins. This is where
 //!   third-party drop-ins live.
 //!
+//! `<data-dir>/plugins-bundled/` joins them while it holds a bundled copy standing in for an
+//! installed system plugin this host cannot load (`codeterm_plugins::system_fallback`).
+//!
 //! For each `<root>/<plugin-id>/plugin.json` we parse the manifest, read
 //! the bundled `dist/plugin.js`, spin up a `PluginVm`, and yield a
 //! `JsProvider`. Failures on a single plugin are logged and skipped —
@@ -14,6 +17,8 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+use codeterm_plugins::system_fallback;
 
 use super::{JsProvider, PluginManifest, PluginVm};
 
@@ -73,6 +78,17 @@ fn scan_one(root: &Path, providers: &mut Vec<JsProvider>, report: &mut Vec<LoadO
         }
         let manifest_path = path.join("plugin.json");
         if !manifest_path.exists() {
+            continue;
+        }
+        if system_fallback::is_set_aside(&path) {
+            let reason = system_fallback::active(&path).map_or_else(
+                || "the installed system plugin is in use".to_string(),
+                |fallback| fallback.reason,
+            );
+            report.push(LoadOutcome::Skipped {
+                path: manifest_path,
+                reason,
+            });
             continue;
         }
         match load_one(&manifest_path) {
@@ -536,11 +552,13 @@ pub fn default_roots(workspace_root: Option<&Path>) -> Vec<PathBuf> {
         std::env::var_os("CODETERM_DEV_WORKSPACE_ROOT").map(PathBuf::from),
         dev,
     );
-    ordered_roots(
-        workspace.as_deref(),
-        codeterm_paths::data_dir().join("plugins"),
-        dev,
-    )
+    let data_dir = codeterm_paths::data_dir();
+    let bundled = system_fallback::bundled_root(&data_dir);
+    let mut roots = ordered_roots(workspace.as_deref(), data_dir.join("plugins"), dev);
+    if bundled.is_dir() {
+        roots.insert(0, bundled);
+    }
+    roots
 }
 
 fn selected_workspace_root(

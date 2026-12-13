@@ -93,7 +93,9 @@ pub fn plugin_ui_dir(plugin_id: &str) -> Option<std::path::PathBuf> {
     let workspace = workspace_root();
     for root in crate::js_runtime::default_roots(Some(workspace.as_path())) {
         let dir = root.join(plugin_id);
-        if dir.join("ui").join("index.html").exists() {
+        if dir.join("ui").join("index.html").exists()
+            && !codeterm_plugins::system_fallback::is_set_aside(&dir)
+        {
             return Some(dir.join("ui"));
         }
     }
