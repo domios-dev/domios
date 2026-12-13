@@ -47,6 +47,7 @@ interface RuntimeLoginActionsProps {
   actions?: ReactNode;
   onCancel?:()=>void;
   onLoginReply?: (reply: RuntimeLoginReply) => void;
+  credentialRecovery?: boolean;
 }
 
 export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
@@ -198,7 +199,7 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
   );
 }
 
-function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply }: RuntimeLoginActionsProps) {
+function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
   const [keyEntry, setKeyEntry] = useState(false);
   const [keyMethod, setKeyMethod] = useState<string | undefined>();
   const [code, setCode] = useState("");
@@ -237,7 +238,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
   const preferredStarted=useRef(false);
   useEffect(()=>{
     const preferred=state.preferredLoginMethod;
-    if(!preferred || preferredStarted.current || login || state.state==="loading" || busy || remote)return;
+    if(credentialRecovery || !preferred || preferredStarted.current || login || state.state==="loading" || busy || remote)return;
     const declaredMethod=preferred.methodId?state.authentication?.methods.find(entry=>entry.id===preferred.methodId && entry.available):undefined;
     const choice=preferred.choice?state.loginChoices?.find(entry=>entry.id===preferred.choice):undefined;
     if(preferred.methodId && !declaredMethod)return;
@@ -246,7 +247,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     preferredStarted.current=true;
     if(preferred.apiKey || preferred.method==="apiKey" || declaredMethod?.input==="apiKey") {setKeyMethod(preferred.methodId);setKeyEntry(true);}
     else void operate(preferred.methodId?{methodId:preferred.methodId}:{method:preferred.method,account:preferred.choice});
-  },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate]);
+  },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery]);
   const failure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
   const center = variant === "center";
   const openLink = (url: string) => (event: React.MouseEvent) => {
@@ -271,7 +272,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
         onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? "Notification requested" : "Send to my phone"}</button>}
       <button className={quiet} type="button" disabled={!login.loginId} onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>
-    </> : <>
+    </> : !credentialRecovery && <>
       {login?.loginId && login.error && <button className={quiet} type="button" disabled={busy} onClick={() => { void operate({action:"cancel"}); }}>Cancel expired sign-in</button>}
       {state.authentication?.methods.map(entry => {
         const needsKey = entry.input === "apiKey" || Boolean(state.apiKeyMethods?.includes(entry.id));
@@ -298,7 +299,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
   // The dock's one filled button: the harness's first sign-in that needs nothing typed.
   const firstDeclared = state.authentication?.methods.find(entry => entry.available && entry.input !== "apiKey" && !state.apiKeyMethods?.includes(entry.id));
   const firstChoice = state.loginChoices?.[0];
-  const start = firstDeclared ? { methodId: firstDeclared.id }
+  const start = credentialRecovery ? { action: "recover_send_login", method: "browser" as const }
+    : firstDeclared ? { methodId: firstDeclared.id }
     : firstChoice ? { method: "browser" as const, account: firstChoice.id }
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
@@ -362,10 +364,10 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     </output>}
 
     {failure && <div className="w-full text-left"><InlineErrorNotice error={failure} operation="signing in" blocking /></div>}
-    <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId} error={login?.error} busy={busy}
-      onRecover={async()=>{if(!await operate({action:"backupCredentials",ownerConfirmed:true})) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");}} />
+    {!credentialRecovery && <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId} error={login?.error} busy={busy}
+      onRecover={async()=>{if(!await operate({action:"backupCredentials",ownerConfirmed:true})) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");}} />}
 
-    {!pending && <div className={`flex flex-wrap items-center gap-1 ${center ? "justify-center" : ""}`}>
+    {!pending && !credentialRecovery && <div className={`flex flex-wrap items-center gap-1 ${center ? "justify-center" : ""}`}>
       {onCheck && <button className={quiet} type="button" disabled={busy} onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>I already signed in</button>}
       <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? "Opening…" : "Ask the General agent"}</button>
     </div>}

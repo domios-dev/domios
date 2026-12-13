@@ -13,6 +13,7 @@ enum CredentialFile {
     Missing,
     Present { len: u64, modified: u128 },
     Unavailable,
+    Temporary,
 }
 
 impl CredentialStamp {
@@ -38,20 +39,51 @@ impl CredentialStamp {
                 .zip(&current.0)
                 .all(|((old_path, old), (path, new))| {
                     old_path == path
-                        && matches!(
+                        && (matches!(
+                            (old, new),
+                            (CredentialFile::Missing, CredentialFile::Missing)
+                        ) || matches!(
                             (old, new),
                             (
                                 CredentialFile::Present { .. },
                                 CredentialFile::Present { .. }
                             )
-                        )
+                        ))
                 })
     }
 
-    pub(in crate::service::agent_runtime) fn still_current(&self) -> bool {
-        self.0.iter().all(|(path, state)| {
-            !matches!(state, CredentialFile::Unavailable) && file_metadata(path) == *state
-        })
+    pub(in crate::service::agent_runtime) fn lost_required_file(&self, current: &Self) -> bool {
+        self.0
+            .iter()
+            .zip(&current.0)
+            .any(|((old_path, old), (path, new))| {
+                old_path == path
+                    && matches!(
+                        (old, new),
+                        (CredentialFile::Present { .. }, CredentialFile::Missing)
+                    )
+            })
+    }
+
+    pub(in crate::service::agent_runtime) fn temporarily_unavailable(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(_, file)| matches!(file, CredentialFile::Temporary))
+    }
+
+    pub(in crate::service::agent_runtime) fn matches_usable(&self, current: &Self) -> bool {
+        self == current
+            && self.0.iter().all(|(_, state)| {
+                !matches!(
+                    state,
+                    CredentialFile::Unavailable | CredentialFile::Temporary
+                )
+            })
+    }
+
+    #[cfg(test)]
+    fn still_current(&self) -> bool {
+        self.matches_usable(&self.current())
     }
 }
 
@@ -123,8 +155,18 @@ fn file_metadata(path: &Path) -> CredentialFile {
             }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => CredentialFile::Missing,
+        Err(err) if transient_metadata_error(&err) => CredentialFile::Temporary,
         _ => CredentialFile::Unavailable,
     }
+}
+
+fn transient_metadata_error(err: &std::io::Error) -> bool {
+    matches!(
+        err.kind(),
+        std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::TimedOut
+    ) || cfg!(windows) && matches!(err.raw_os_error(), Some(32 | 33))
 }
 
 #[cfg(test)]

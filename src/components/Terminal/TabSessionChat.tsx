@@ -263,7 +263,7 @@ function TabSessionChatBody({
   const composerErrorNotice = useMemo(() => createChatErrorNotice(tabId, { upsertToast, dismissToast, report: setComposerError }), [tabId, upsertToast, dismissToast]);
   const showComposerError = composerErrorNotice.show;
   const recheckBinding = accountRecheckBinding(tabId, tab, runtime.state);
-  const staleRecheck = Boolean(composerError?.accountRecheckKey && composerError.accountRecheckKey !== recheckBinding?.key);
+  const staleRecheck = Boolean(composerError?.access && composerError.access.key !== recheckBinding?.key);
   const hostAccountRows=useMemo(()=>accountNoticeRows(tab?.account?.notices ?? [],tab?.agent_type,agentSessionId),[tab?.account?.notices,tab?.agent_type,agentSessionId]);
   const {
     loading,
@@ -377,16 +377,16 @@ function TabSessionChatBody({
   const hasHeldWindow = heldAuthority != null
     && heldAuthority.sourceSessionId === agentSessionId
     && heldAuthority.sessionBindingNonce === (tab?.session_binding_nonce ?? null);
-  // Chat readiness follows transcript authority and chat reachability.
   const runtimeDeadlinePending = runtimeResponseDeadlinePending(runtime.state);
   const runtimeUnavailable = runtimeStatusPresentation(runtime.state) !== null && !runtimeDeadlinePending;
   const sessionIntent = useSessionIntent(allMessages);
   const showRemoteState = Boolean(remoteChat.state && !tabLock.locked);
   const queueEditable = showChatComposer && !readOnly && !showRemoteState;
-  const signInState = !showRemoteState && runtimeSignInRequired(runtime.state) ? runtime.state : null;
-  const authBlockedState = !showRemoteState && !signInState && runtimeAuthBlockedAfterSignIn(runtime.state) ? runtime.state : null;
+  const accessRecovery = !readOnly && !remoteChat.peerId && !staleRecheck && composerError?.access && recheckBinding?.eligible;
+  const signInState = !showRemoteState && !accessRecovery && runtimeSignInRequired(runtime.state) ? runtime.state : null;
+  const authBlockedState = !showRemoteState && !accessRecovery && !signInState && runtimeAuthBlockedAfterSignIn(runtime.state) ? runtime.state : null;
   const authBlockedSummary = runtimeAuthBlockedSummary(authBlockedState);
-  const accountRecheckKey = !readOnly && !remoteChat.peerId && !signInState && !authBlockedState && recheckBinding?.eligible ? recheckBinding.key : undefined;
+  const accountRecheckKey = !readOnly && !remoteChat.peerId && recheckBinding?.eligible && runtime.state?.state === "loaded" && runtime.state.authAuthority?.billingMode === "subscription" ? recheckBinding.key : undefined;
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -490,7 +490,7 @@ function TabSessionChatBody({
   const appEmbedHost = useTabAppEmbedHost({ tabId, teamId: tab?.team_id ?? null, workspaceId, isActive, userScrolling: gestureOwned, readOnly, scrollRef, addOptimistic, followSentMessage, observeChatSendStatus });
   const chatBlockHost = useMemo(() => ({ ...tabBlockHost, choice: closedChatReadOnly ? undefined : choiceHost, appEmbed: appEmbedHost }), [tabBlockHost, choiceHost, closedChatReadOnly, appEmbedHost]);
 
-  const willSendMessage = useLatestCallback(() => { followSentMessage(); }, []);
+  const willSendMessage = useLatestCallback(() => { composerErrorNotice.cancelTemporaryAccess(); followSentMessage(); }, [composerErrorNotice, followSentMessage]);
   const resendRecovery = useLatestCallback((text: string) => { if (!closedChatReadOnly) submitUserText(tabId, text, followSentMessage, addOptimistic, observeChatSendStatus, showComposerError); }, [tabId]);
   const [answeredInteractiveIds, setAnsweredInteractiveIds] = useState<Set<string>>(new Set());
   const [pendingThreadRevertTurn, setPendingThreadRevertTurn] = useState<string | null>(null);
@@ -978,7 +978,7 @@ function TabSessionChatBody({
   const toolbarOnStop = canInterrupt && composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user" ? handleStopAgent : undefined;
   const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
   const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;
-  const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? null;
+  const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? (accessRecovery && composerError?.access?.kind === "signIn" ? "Sign in to send messages." : null);
   const composerDock = useMemo(() => closedChatReadOnly ? null : (
       <ChatComposerSurface tab={tab} lock={tabLock} view={setupView} providerId={tabProvider ?? undefined} tabId={tabId} turnInProgress={turnInProgress}
         above={(isWatcherTab && watcherSpec) || showChatComposer ? undefined : <div className="ct-composer-status w-full">{composerStatus}</div>}>
@@ -1182,7 +1182,7 @@ function TabSessionChatBody({
       {tab && !signInState && <AccountTransitionActions tab={tab} />}
       <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
         composerError={staleRecheck ? null : composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
-        accountRecheck={accountRecheckKey && composerError?.accountRecheckKey === accountRecheckKey && tabProvider && runtime.state ? { providerId: tabProvider, state: runtime.state } : undefined}
+        accountRecovery={accessRecovery && tabProvider && runtime.state ? { providerId: tabProvider, state: runtime.state, active: isActive } : undefined}
         bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={provider?.displayName ?? "The agent"}
         onResend={readOnly ? undefined : resendRecovery} />
       {uploadStatus}

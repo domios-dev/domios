@@ -20,6 +20,9 @@ pub(crate) const DIRECT_LOCAL_OWNER_ORIGIN: &str = "direct_local_owner";
 pub(crate) const AUTH_REFUSED_BEFORE_WRITE: &str = "runtime_auth_refused: ";
 
 mod refresh;
+pub(super) use refresh::{
+    commit_credential_login, credential_login_start, finish_credential_login,
+};
 pub(in crate::service::agent_runtime) use refresh::{
     probe_reply_authority, recheck_send_access, verify_send_auth_authority,
 };
@@ -280,12 +283,26 @@ pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
     session: &Session,
     direct_local_owner: bool,
 ) -> Result<Option<Value>, RuntimeFailure> {
+    if session.login.lock().lost_subscription_scope.is_some() {
+        return Err(subscription_login_required());
+    }
+    verify_send_auth_scope(svc, session, direct_local_owner, None)
+}
+
+fn verify_send_auth_scope(
+    svc: &ServiceContext,
+    session: &Session,
+    direct_local_owner: bool,
+    original: Option<&Value>,
+) -> Result<Option<Value>, RuntimeFailure> {
     if !provider_uses_sdk_runtime(svc, &session.provider) {
         return Ok(None);
     }
     let context = session.context.lock().clone();
     let account = session.account.lock().clone();
-    let authority = session.login.lock().auth_authority.clone();
+    let authority = original
+        .cloned()
+        .or_else(|| session.login.lock().auth_authority.clone());
     let (profile, eligible) = {
         let mux = svc.mux.read();
         let target = mux

@@ -5,7 +5,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use codeterm_service_core::service::agent_runtime::login::{operate, LoginRequest};
+use codeterm_service_core::service::agent_runtime::login::{
+    operate, requires_local_credential_recovery, LoginRequest,
+};
 use codeterm_service_core::service::background_work::{self, BackgroundWorkTarget};
 
 pub(super) async fn tab_usage(
@@ -200,6 +202,20 @@ pub(super) async fn login(
     Path(tab): Path<String>,
     Json(request): Json<LoginRequest>,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
+    if requires_local_credential_recovery(&state.svc, &tab, &request)
+        && !matches!(
+            crate::auth::authenticated_request(&state, &headers)?,
+            (
+                crate::auth::CallerIdentity::Local,
+                crate::auth::AuthenticatedOrigin::Owner
+            )
+        )
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Credential recovery requires the local owner.".into(),
+        ));
+    }
     let is_code_request = request.action.as_deref() == Some("code") || request.code.is_some();
     let is_confirm_billing = request.action.as_deref() == Some("confirm_billing");
     let installation_id = state.mesh.lock().ident.identity.instance_id.clone();

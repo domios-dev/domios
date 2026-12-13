@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { removeChatSend, subscribePrewriteAuthRefusal } from "./chatSendStore";
-import { formatPrewriteAuthRefusal, isAccountRecheckRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, type AccountAccessIssue } from "./prewriteAuthRefusal";
 
 const MAX_TRACKED_SENDS = 8;
 
@@ -9,6 +9,7 @@ export interface TrackedDraftEntry {
   portable: string;
   editSeq: number;
   accountRecheckKey?: string;
+  startedAt?: number;
 }
 
 export function shouldRestoreRefusedDraft(
@@ -27,6 +28,7 @@ export interface PrewriteDraftTrackerState {
   pendingClear: boolean;
   submittedInput: string | null;
   restoringValue: string | null;
+  latestSend?: string;
 }
 
 export function createPrewriteDraftTracker(initialInput = ""): PrewriteDraftTrackerState {
@@ -81,7 +83,8 @@ export function trackPrewriteSend(
   state.input = "";
   state.restoringValue = null;
   state.pending.delete(sendKey);
-  state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey });
+  state.latestSend = sendKey;
+  state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey, startedAt: performance.now() });
   while (state.pending.size > MAX_TRACKED_SENDS) {
     const oldest = state.pending.keys().next().value;
     if (oldest == null) break;
@@ -105,7 +108,7 @@ export function resolvePrewriteRefusalDraft(
   state: PrewriteDraftTrackerState,
   sendKey: string,
   serverSendId?: string,
-): { resolvedKey: string; restorePortable: string | null; tracked?: true; accountRecheckKey?: string } {
+): { resolvedKey: string; restorePortable: string | null; entry?: TrackedDraftEntry } {
   const canonicalKey = state.pending.has(sendKey)
     ? sendKey
     : serverSendId && state.pending.has(serverSendId)
@@ -122,11 +125,11 @@ export function resolvePrewriteRefusalDraft(
     if (target === canonicalKey) state.aliases.delete(alias);
   }
   if (!shouldRestoreRefusedDraft(entry, state.input, state.editSeq)) {
-    return { resolvedKey: canonicalKey, restorePortable: null, tracked: true, accountRecheckKey: entry.accountRecheckKey };
+    return { resolvedKey: canonicalKey, restorePortable: null, entry };
   }
   state.pendingClear = false;
   state.submittedInput = null;
-  return { resolvedKey: canonicalKey, restorePortable: entry.portable, tracked: true, accountRecheckKey: entry.accountRecheckKey };
+  return { resolvedKey: canonicalKey, restorePortable: entry.portable, entry };
 }
 
 export function markPrewriteDraftRestored(
@@ -144,7 +147,7 @@ interface UseComposerPrewriteRefusalOptions {
   input: string;
   restoreDraft: (portable: string) => string | void;
   accountRecheckKey?: string;
-  onRefusal: (message: string, accountRecheckKey?: string) => void;
+  onRefusal: (message: string, access?: AccountAccessIssue) => void;
 }
 
 /**
@@ -173,6 +176,7 @@ export function useComposerPrewriteRefusal({
     tracker.pendingClear = false;
     tracker.submittedInput = null;
     tracker.restoringValue = null;
+    tracker.latestSend = undefined;
   }, [tabId]);
 
   const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
@@ -187,9 +191,11 @@ export function useComposerPrewriteRefusal({
     if (serverSendId && serverSendId !== resolvedKey) {
       removeChatSend(tabId, serverSendId);
     }
-    const needsRecheck = isAccountRecheckRefusal(reason);
-    if (!needsRecheck || refusal.tracked) {
-      onRefusal(formatPrewriteAuthRefusal(reason), needsRecheck ? refusal.accountRecheckKey : undefined);
+    const kind = accountAccessKind(reason);
+    if (!kind) {
+      onRefusal(formatPrewriteAuthRefusal(reason));
+    } else if (resolvedKey === tracker.latestSend && refusal.entry?.accountRecheckKey && refusal.entry.startedAt !== undefined) {
+      onRefusal("", { kind, key: refusal.entry.accountRecheckKey, startedAt: refusal.entry.startedAt });
     }
   }, [tabId, restoreDraft, onRefusal]);
 

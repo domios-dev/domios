@@ -185,6 +185,10 @@ pub(super) struct LoginState {
     pub auth_authority_seq: u64,
     #[serde(skip)]
     pub initial_auth_authority: Option<Value>,
+    #[serde(skip)]
+    pub lost_subscription_scope: Option<Value>,
+    #[serde(skip)]
+    pub temporary_subscription_scope: Option<Value>,
 }
 
 pub(super) fn parse_runtime_auth_authority(
@@ -553,6 +557,17 @@ pub async fn operate(
     operate_with_expected_scope(svc, tab, request, None).await
 }
 
+pub fn requires_local_credential_recovery(
+    svc: &ServiceContext,
+    tab: &str,
+    request: &LoginRequest,
+) -> bool {
+    matches!(
+        request.action.as_deref(),
+        Some("recheck_send_access" | "recover_send_login")
+    ) || cli::has_credential_recovery(svc, tab)
+}
+
 /// Runs `operate` pinned to an exact owner-authorized `(account, profile)` scope, verifying the
 /// bound tab before resolving its credential invocation and again inside `cli::operate_scoped`.
 pub async fn operate_for_exact_scope(
@@ -636,7 +651,9 @@ async fn operate_with_expected_scope(
     })
     .await
     .map_err(|error| error.to_string())??;
-    crate::service::provider_accounts::remember_login_method(svc, tab, &request);
+    if request.action.as_deref() != Some("recover_send_login") {
+        crate::service::provider_accounts::remember_login_method(svc, tab, &request);
+    }
     codeterm_plugin::provider_account::scope(
         invocation,
         operate_unlogged(svc, tab, request, expected_scope),

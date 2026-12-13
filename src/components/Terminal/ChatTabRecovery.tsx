@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { Tab } from "../../lib/types";
 import type { TabActivity } from "../../lib/tabActivity";
@@ -13,19 +13,22 @@ import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import { redactSecrets } from "./recovery/recoveryQueue";
 import { restartRecovery } from "./recovery/restartRecovery";
 import { LostTurnRecovery } from "./recovery/LostTurnRecovery";
-import { useRuntimeLogin } from "./useRuntimeLogin";
+import { RuntimeLoginActions } from "./RuntimeLoginActions";
+import { invoke } from "../../lib/bridge";
+import { useLatestCallback } from "../../hooks/useLatestCallback";
+import { recoverTemporaryAccess, type AccountAccessIssue, type AccountAccessResult } from "./prewriteAuthRefusal";
 
-type AccountRecheck = { providerId: string; state: AgentRuntimeState };
+type AccountRecovery = { providerId: string; state: AgentRuntimeState; active: boolean };
 
 /** The chat tab's problems that no other surface owns. */
-export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, accountRecheck, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
+export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, accountRecovery, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
   tabId: string;
   tab: Tab | null | undefined;
   activity: TabActivity;
   restartable: boolean;
   composerError: ChatErrorIssue | null;
-  onDismissError: () => void;
-  accountRecheck?: AccountRecheck;
+  onDismissError: (expected?: AccountAccessIssue) => void;
+  accountRecovery?: AccountRecovery;
   bindingSessionId: string | null;
   canRepair: boolean;
   heldElsewhere: number;
@@ -48,42 +51,68 @@ export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activ
     <LostTurnRecovery tab={tab} messages={messages} working={activity.kind === "working"} providerName={providerName} onResend={onResend} />
     {canRepair && <BindingRepair tabId={tabId} sessionId={bindingSessionId} />}
     {refusedModel && <ModelUnavailableCard tab={tab ?? undefined} model={typeof model === "string" ? model : undefined} detail={refusedModel.content} />}
-    {composerError && <ComposerRecoveryNotice
-      key={`${tabId}\0${accountRecheck ? composerError.accountRecheckKey : ""}\0${composerError.raw}`}
-      tabId={tabId} issue={composerError} raw={composerRaw} onDismiss={onDismissError} accountRecheck={accountRecheck}
-    />}
+    {composerError?.access ? <AccountAccessNotice
+      key={`${composerError.access.key}\0${composerError.access.startedAt}`}
+      tabId={tabId} issue={composerError.access} target={accountRecovery} dismiss={onDismissError} />
+      : composerError && <RecoveryNotice key={`${tabId}\0${composerError.raw}`}
+        cause="composer" severity="grey" testId="chat-composer-error"
+        title={composerError.title} detail={composerError.detail} details={composerError.raw}
+        bodyLabel={composerRaw ? "Details" : undefined}
+        body={composerRaw ? <ComposerErrorDetails raw={composerRaw} /> : undefined}
+        onDismiss={() => onDismissError()} />}
     {heldElsewhere > 0 && <RecoveryNotice cause="held" severity="yellow" testId="chat-unowned-held"
       title={`${heldElsewhere} ${heldElsewhere === 1 ? "message" : "messages"} from another window held for this agent`} />}
   </>;
 });
 
-function ComposerRecoveryNotice({ tabId, issue, raw, onDismiss, accountRecheck }: {
+function AccountAccessNotice({ tabId, issue, target, dismiss }: {
   tabId: string;
-  issue: ChatErrorIssue;
-  raw: string;
-  onDismiss: () => void;
-  accountRecheck?: AccountRecheck;
+  issue: AccountAccessIssue;
+  target?: AccountRecovery;
+  dismiss: (expected: AccountAccessIssue) => void;
 }) {
-  const { busy, error, operate } = useRuntimeLogin(tabId, accountRecheck?.providerId, accountRecheck?.state,
-    reply => { if (reply.outcome === "completed") onDismiss(); });
-  return <RecoveryNotice
-    cause="composer"
-    severity="grey"
-    testId="chat-composer-error"
-    title={accountRecheck ? "Account access needs a recheck" : issue.title}
-    detail={error ?? issue.detail}
-    details={issue.raw}
-    primary={accountRecheck ? {
-      label: "Recheck access",
-      run: () => { void operate({ action: "recheck_send_access" }); },
-      loading: busy,
-      disabled: busy,
-    } : undefined}
-    busy={busy}
-    bodyLabel={raw ? "Details" : undefined}
-    body={raw ? <ComposerErrorDetails raw={raw} /> : undefined}
-    onDismiss={onDismiss}
-  />;
+  const [phase, setPhase] = useState(issue.kind);
+  const [checking, setChecking] = useState(false);
+  const previousLogin = useRef(target?.state.login?.loginId);
+  const signedOut = target?.state.auth === "signedOut";
+  const active = target?.active === true;
+  const finish = useLatestCallback(() => dismiss(issue), [issue]);
+  const check = useLatestCallback(async (): Promise<AccountAccessResult> => {
+    if (!target?.active || !target.state.loginBinding) return "stopped";
+    const result = await invoke<{ access: AccountAccessResult }>("agent_runtime_login", { tabId, request: {
+      action: "recheck_send_access", providerId: target.providerId, binding: target.state.loginBinding,
+    } });
+    return result.access;
+  }, [tabId]);
+  useEffect(() => {
+    if (phase !== "temporary") return;
+    if (!active) { finish(); return; }
+    if (signedOut) { setPhase("signIn"); return; }
+    const controller = new AbortController();
+    void recoverTemporaryAccess(issue.startedAt, controller.signal, check, () => setChecking(true)).then(result => {
+      if (controller.signal.aborted) return;
+      if (result === "ready" || result === "stopped") finish();
+      else setPhase(result);
+    });
+    return () => controller.abort();
+  }, [active, check, finish, issue, phase, signedOut]);
+  const login = target?.state.login;
+  useEffect(() => {
+    if (phase === "signIn" && login?.status === "completed" && login.loginId !== previousLogin.current
+      && target?.state.auth === "signedIn") finish();
+  }, [finish, login, phase, target?.state.auth]);
+  if (!target) return null;
+  if (phase === "signIn") return <RuntimeLoginActions tabId={tabId} providerId={target.providerId}
+    variant="dock" credentialRecovery hint="Sign in with the original subscription account. Your draft will stay here."
+    state={{ ...target.state, state: "loginPending", auth: "signedOut", authAuthority: undefined,
+      login: login?.status === "completed" && login.loginId === previousLogin.current ? undefined : login }} />;
+  if (phase === "temporary") return checking ? <RecoveryNotice cause="composer" severity="grey"
+    title="Checking account access" busy primary={{ label: "Cancel", run: finish }} /> : null;
+  return <RecoveryNotice cause="composer" severity="grey" title="Account access is unavailable"
+    detail="Verify the original account before sending."
+    primary={{ label: "Account settings", run: () => window.dispatchEvent(new CustomEvent("codeterm:open-panel", {
+      detail: { panel: `settings:accounts:${target.providerId}` },
+    })) }} onDismiss={finish} />;
 }
 
 function ComposerErrorDetails({ raw }: { raw: string }) {

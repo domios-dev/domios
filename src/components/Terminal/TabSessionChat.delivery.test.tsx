@@ -2,8 +2,7 @@ import { act } from "react";
 import { Window } from "happy-dom";
 import type { Root } from "react-dom/client";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
-import type { Tab } from "../../lib/types";
-import type { ProviderDescriptor } from "../../lib/types";
+import type { Tab, ProviderDescriptor } from "../../lib/types";
 import { setAgentDescriptors } from "../../lib/agentDescriptorCache";
 import {
   MultiplexerActionsContext,
@@ -17,19 +16,16 @@ import { addChatSend, readChatSends, failChatSendRequest, setChatSendDraft,
   observeChatSendDismissal, observeDeliveryStatus } from "./chatSendStore";
 import { encodeChatSend } from "./chatSendDurableModel";
 import { MemoryChatSendRepository } from "./chatSendRepository.testSupport";
-import { reconcileTrackedChatMessages, sendTrackedChatMessage } from "./chatSendStatus";
-import type { ChatSendStatus } from "./chatSendStatus";
+import { reconcileTrackedChatMessages, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 import type { ComposerSendQueue } from "./composerQueueModel";
 import { CHAT_TOOL_SHOW_DELAY_MS } from "./chatTranscriptActivity";
 import { withChatToolClock } from "./chatTranscriptActivity.testSupport";
 
 type TestFn = () => void | Promise<void>;
 const tests: Array<[string, TestFn]> = [];
-
 function test(name: string, fn: TestFn) {
   tests.push([name, fn]);
 }
-
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -1103,38 +1099,43 @@ test("Edit and resend restores text and images without sending and submits a fre
     assert(readChatSends(tabId).some(send => send.id === "original" && send.status?.state === "submit_unconfirmed"), "original never replays");
   } finally { __setInvokeForTest(null); await act(async () => root.unmount()); host.remove(); }
 });
-test("credential refusal offers one bound recheck and preserves the draft without replay", async () => {
+test("credential loss offers explicit in-chat sign-in while preserving the draft", async () => {
   const { __setInvokeForTest } = await import("../../lib/bridge");
-  for (const needsRecheck of [true, false]) {
-    const tabId = needsRecheck ? "missing-login-file" : "other-auth-refusal";
+  for (const delivery of ["direct", "late", "unrelated"]) {
+    const tabId = `credential-${delivery}`;
+    const lost = "tab_busy_refused: Tab fixture refused delivery (nothing written): runtime_auth_refused: access_sign_in: Sign in with the original subscription account.";
     const binding = { tabId, providerId: "lmstudio", account: "default", sessionId: "session-1", nonce: "nonce-1", epoch: 3 };
-    const { host, root, setTabAccess, dispatch } = await renderChat(tabId, {
-      state: "loaded", epoch: 3, auth: "signedIn", loginBinding: binding,
+    const state: AgentRuntimeState = {
+      state: "loaded", epoch: 3, auth: "signedIn", loginBinding: binding, preferredLoginMethod: { method: "browser" },
       authAuthority: { billingMode: "subscription", cliAuth: "authenticated", sdkAuth: "authorized",
         entitlement: "not_required", skipLogin: true, allowedForInference: true },
-    }, undefined, undefined, { authority: { agent_type: "lmstudio", role: "Manager", role_profile: "general_agent" },
+    };
+    const { host, root, setTabAccess, dispatch } = await renderChat(tabId, state, undefined, undefined, {
+      authority: { agent_type: "lmstudio", role: "Manager", role_profile: "general_agent" },
       messages: [{ id: "earlier-answer", type: "assistant", content: "Opaque earlier reply" }] });
     const draft = "opaque draft";
     let sendCount = 0;
-    let checkCount = 0;
+    let loginCount = 0;
     let missing = true;
     let receipt: ChatSendStatus | undefined;
     __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
       if (command === "chat_send_text") {
         sendCount++;
-        if (!needsRecheck) throw new Error("runtime_auth_refused: Account access could not be verified.");
+        if (delivery !== "late") throw new Error(delivery === "direct" ? lost : "runtime_auth_refused: Account access could not be verified.");
         receipt = { tab_id: tabId, send_id: "accepted-send", correlationId: String(args?.clientToken),
           state: "held", error: null, sequence: 2, ledger_id: "recheck-ledger", retained_from: 1 };
         return receipt as T;
       }
       if (command === "agent_runtime_login") {
-        checkCount++;
+        loginCount++;
         const request = args?.request as { action?: string; providerId?: string; binding?: unknown };
-        assert(args?.tabId === tabId && request.action === "recheck_send_access" && request.providerId === binding.providerId,
-          "recheck targets the current local tab and provider");
-        assert(JSON.stringify(request.binding) === JSON.stringify(binding), "recheck passes the complete current session binding");
-        if (missing) throw new Error("Restore access for the original account, then recheck access again.");
-        return { outcome: "completed" } as T;
+        assert(args?.tabId === tabId && request.action === "recover_send_login" && request.providerId === binding.providerId,
+          "only explicit sign-in targets the current local tab and provider");
+        assert(JSON.stringify(request.binding) === JSON.stringify(binding), "sign-in passes the complete current session binding");
+        if (missing) throw new Error("Account sign-in did not finish.");
+        dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: binding.nonce,
+          state: { ...state, login: { loginId: "new-login", status: "completed" } } });
+        return {} as T;
       }
       return [] as T;
     });
@@ -1143,33 +1144,32 @@ test("credential refusal offers one bound recheck and preserves the draft withou
       assert(editor, "composer is available with signed-in allowed state");
       await act(async () => typeDraft(editor, draft));
       await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
-      const actions = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Recheck access");
-      if (needsRecheck) {
+      const actions = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Sign in");
+      if (delivery === "late") {
         assert(receipt && !editor.value && host.querySelector('[data-testid="user-bubble-row"]'), "admission leaves an optimistic send above the empty composer");
-        receipt = { ...receipt, state: "failed", sequence: 3,
-          error: "tab_busy_refused: Tab fixture refused delivery (nothing written): runtime_auth_refused: recheck_access: Account access could not be verified for this session." };
+        receipt = { ...receipt, state: "failed", sequence: 3, error: lost };
         await act(async () => dispatch("chat-send-status", receipt));
         assert(!host.querySelector('[data-testid="user-bubble-row"]') && host.textContent?.includes("Opaque earlier reply"), "late refusal removes the optimistic tail and leaves the earlier reply");
       }
       assert(sendCount === 1 && editor.value === draft, "zero-write refusal restores the original draft");
-      assert(actions().length === Number(needsRecheck), "only the typed recheck refusal offers the action");
-      if (needsRecheck) {
+      assert(loginCount === 0 && actions().length === Number(delivery !== "unrelated"), "only credential loss offers sign-in, with no automatic request");
+      if (delivery !== "unrelated") {
         await act(async () => setTabAccess({ locked: true }));
-        assert(actions().length === 0, "locked input offers no recheck");
+        assert(actions().length === 0, "locked input offers no sign-in");
         await act(async () => setTabAccess({ locked: false, remote_peer_id: "peer" }));
-        assert(actions().length === 0, "a remote projection offers no direct recheck");
+        assert(actions().length === 0, "a remote projection offers no direct sign-in");
         await act(async () => setTabAccess({ remote_peer_id: undefined }));
         await act(async () => actions()[0].click());
-        assert(host.textContent?.includes("Restore access for the original account"), "missing credentials leave actionable feedback");
+        assert(host.textContent?.includes("Account sign-in did not finish"), "failed sign-in leaves actionable feedback");
         missing = false;
         await act(async () => actions()[0].click());
-        assert(actions().length === 0 && Number(checkCount) === 2, "successful recheck dismisses the refusal");
-        await act(async () => dispatch("chat-send-status", receipt));
+        assert(actions().length === 0 && Number(loginCount) === 2, "successful sign-in dismisses the refusal");
+        if (receipt) await act(async () => dispatch("chat-send-status", receipt));
         assert(actions().length === 0, "a duplicate ledger failure cannot reopen the refusal");
         assert(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]')?.value === draft,
-          "recheck leaves the draft in the composer");
+          "sign-in leaves the draft in the composer");
       }
-      assert(Number(sendCount) === 1, "recheck performs no send");
+      assert(Number(sendCount) === 1, "sign-in performs no send");
     } finally { __setInvokeForTest(null); await act(async () => root.unmount()); host.remove(); }
   }
 });
