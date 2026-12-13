@@ -102,7 +102,8 @@ it("continues an inline visit gap after returning to the same harness in one tab
   });
   const gap = visitGap("visit:a-first:session-a", 500);
   const next = visitGap("visit:a-first:session-a", 275);
-  const stale = Promise.withResolvers<NormalizedChatMessage[] | null>();
+  let resolveStale!: (messages: NormalizedChatMessage[]) => void;
+  const stalePage = new Promise<NormalizedChatMessage[]>(resolve => { resolveStale = resolve; });
   const requests: string[] = [];
   let staleSignal: AbortSignal | undefined;
   let failNext = true;
@@ -128,7 +129,7 @@ it("continues an inline visit gap after returning to the same harness in one tab
         requests.push(`${binding.sessionBindingNonce}:${message.id}`);
         if (binding.sessionBindingNonce === "b-first" && message.id === gap.id) {
           staleSignal = signal;
-          return stale.promise;
+          return stalePage;
         }
         if (message.id === gap.id) return [next, ...rows(20, 245), ...rows(1001, 1002)];
         if (message.id === next.id) {
@@ -181,7 +182,7 @@ it("continues an inline visit gap after returning to the same harness in one tab
   await switchTo(2);
   await approach();
   expectPage(145, true);
-  await act(async () => stale.resolve(rows(700, 701)));
+  await act(async () => resolveStale(rows(700, 701)));
   expectPage(145, true);
   expect(observers.size).toBe(0);
   expect(requests).toEqual(returnRequests);

@@ -4,6 +4,7 @@ use crate::{
     multiplexer::state::MultiplexerState,
     service::{
         agent_runtime::{capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON, transport},
+        delivery_error::DeliveryError,
         provider_accounts::{confirm_billing_selection, BillingConfirmationRequest},
         test_fixture::ServiceFixture,
     },
