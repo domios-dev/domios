@@ -1,7 +1,7 @@
 {
   "id": "claude",
-  "version": "1.14.55",
-  "minCodeterm": "1.24.2",
+  "version": "1.15.0",
+  "minCodeterm": "1.24.5",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -45,6 +45,13 @@
     "continuation": "unverified"
   },
   "generalAgentOfferWhenAbsent": true,
+  "firstRunOnboarding": {
+    "theme": true,
+    "securityAcknowledgement": true,
+    "directoryTrust": true,
+    "environmentSetup": true,
+    "bypassWarning": true
+  },
   "displayName": "Claude Code",
   "binaryName": "claude",
   "cliBinary": "claude",
@@ -246,6 +253,10 @@
           "auth",
           "login",
           "--claudeai"
+        ],
+        "aliases": [
+          "claudeai",
+          "claude.ai"
         ]
       },
       {
@@ -269,7 +280,11 @@
     ],
     "urlPattern": "(https://(?:claude\\.ai|console\\.anthropic\\.com|platform\\.claude\\.com)/oauth/authorize\\?[^\\s\\x1b\\x07]+)[\\s\\x1b\\x07]",
     "timeoutMs": 900000,
-    "codeInput": true
+    "codeInput": true,
+    "logoutArgs": [
+      "auth",
+      "logout"
+    ]
   },
   "installer": {
     "macos": "curl -fsSL https://claude.ai/install.sh | bash",
@@ -387,6 +402,7 @@
     "subprocess": {
       "allow": [
         "claude",
+        "node",
         "security"
       ]
     },
@@ -433,9 +449,147 @@
       "imagePaths": true
     },
     "agentProvider": true,
+    "chatBackend": {
+      "spawnable": true,
+      "sessionConfig": true,
+      "agentTasks": true
+    },
+    "agentRuntime": {
+      "runtime": "stdio-jsonrpc",
+      "envelope": "jsonrpc2",
+      "localImagePaths": true,
+      "hostApprovals": true,
+      "storedHistory": true,
+      "usage": true,
+      "command": {
+        "binary": "node",
+        "args": []
+      },
+      "sdkRuntime": {
+        "bundleScript": "sdk-host/index.mjs",
+        "sdkPackage": "@anthropic-ai/claude-agent-sdk",
+        "sdkVersion": "0.3.321",
+        "minHostRuntimeVersion": "18.14.0",
+        "executableEnv": "DOMIOS_CLAUDE_EXECUTABLE",
+        "requiredCliBinary": "claude",
+        "nativeLocalOwnerSubscription": true,
+        "nativePromptSuggestions": true,
+        "liveMcpControls": true
+      },
+      "infrastructureProcesses": [
+        {
+          "executable": "claude",
+          "argsPrefix": [
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--input-format",
+            "stream-json"
+          ]
+        }
+      ],
+      "inheritedEnvironmentExclusions": [
+        "CLAUDECODE",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR"
+      ],
+      "storeEnvironment": [
+        {
+          "variable": "CLAUDE_CONFIG_DIR",
+          "role": "config",
+          "defaultPath": "~/.claude",
+          "kind": "directory"
+        }
+      ],
+      "interrupt": {
+        "beforeFirstTurn": true
+      },
+      "turnScopedRequests": [
+        "submitTurn"
+      ],
+      "requestMethods": {
+        "initialize": [
+          "initialize"
+        ],
+        "openThread": [
+          "session/start"
+        ],
+        "resumeThread": [
+          "session/resume"
+        ],
+        "forkThread": [
+          "session/fork"
+        ],
+        "readHistory": [
+          "session/history"
+        ],
+        "submitTurn": [
+          "turn/start"
+        ],
+        "interrupt": [
+          "turn/interrupt"
+        ],
+        "answer": [],
+        "answerQuestion": [],
+        "control": [
+          "account/read",
+          "commands/list",
+          "session/setModel",
+          "session/setSettings",
+          "session/mcpStatus",
+          "session/mcpReconnect",
+          "session/mcpToggle",
+          "session/stopTask",
+          "session/taskOutput",
+          "session/compact",
+          "session/close"
+        ]
+      },
+      "notificationMethods": [
+        "account/updated",
+        "session/updated",
+        "turn/started",
+        "user/delivered",
+        "turn/completed",
+        "item/started",
+        "item/delta",
+        "item/completed",
+        "subagent/updated",
+        "background/taskUpdated",
+        "background/tasksChanged",
+        "compaction/completed",
+        "context/updated",
+        "usage/updated",
+        "rateLimits/updated",
+        "request/resolved",
+        "prompt/suggestion",
+        "error"
+      ],
+      "runtimeModes": [
+        {
+          "id": "approval-required",
+          "displayName": "Approval required"
+        },
+        {
+          "id": "auto-accept-edits",
+          "displayName": "Auto accept edits"
+        },
+        {
+          "id": "auto",
+          "displayName": "Auto"
+        },
+        {
+          "id": "full-access",
+          "displayName": "Full access"
+        }
+      ]
+    },
     "subagentVisibility": true,
     "recordSources": {
       "sessionTranscript": {
+        "format": "jsonl",
+        "filter": {}
+      },
+      "storedHistory": {
         "format": "jsonl",
         "filter": {}
       }

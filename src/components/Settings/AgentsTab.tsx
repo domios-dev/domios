@@ -20,6 +20,7 @@ import { ModelDefaultsCard } from "./ModelDefaultsCard";
 import { SettingsCardAnchor } from "./SettingsCardAnchor";
 import type { SettingsCardAnchorId } from "./sections";
 import { RemoteLocalOnlyNotice, SettingsCard, SettingsPill, Toggle } from "./shared";
+import { LiquidToggle } from "../shared/LiquidToggle";
 import { useSettingsRemoteTarget } from "./useSettingsTarget";
 import { AgentIcon } from "../AgentIcon";
 import { PresetManager } from "../Extensions/PresetManager";
@@ -28,6 +29,7 @@ import { NumericInput } from "../shared/NumericInput";
 export function AgentsOverview({
   config,
   onUpdate,
+  onUpdateFullConfig,
   onOpenProvider,
   onOpenGuide,
   focusCard,
@@ -35,6 +37,7 @@ export function AgentsOverview({
 }: {
   config: AppConfig;
   onUpdate: <K extends keyof AppConfig>(section: K, patch: Partial<AppConfig[K]>) => void;
+  onUpdateFullConfig?: (next: AppConfig) => void;
   onOpenProvider: (providerId: string) => void;
   onOpenGuide: (section: HelpSectionId) => void;
   focusCard?: SettingsCardAnchorId;
@@ -44,6 +47,9 @@ export function AgentsOverview({
   const { providers, loading, error } = useAgentProviders(remoteTarget?.id);
   const authToken = daemonAuthToken(config.api);
   const apiHeaders: HeadersInit = authToken ? { Authorization: `Bearer ${authToken}` } : {};
+  const nativeSuggestionProviders = providers.filter(
+    (p) => p.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true,
+  );
 
   return (
     <div className="flex flex-col gap-3" data-testid="settings-agents-overview">
@@ -81,6 +87,18 @@ export function AgentsOverview({
       />
 
       <OrchestrationGroup config={config} onUpdate={onUpdate} />
+
+      {nativeSuggestionProviders.length > 0 && (
+        <NativePromptSuggestionsCard
+          globalEnabled={config.prompt_suggestions_enabled !== false}
+          checked={config.agent?.native_prompt_suggestions !== false}
+          providerNames={nativeSuggestionProviders.map((p) => p.display_name)}
+          onChange={(v) => onUpdate("agent", { native_prompt_suggestions: v })}
+          onEnableGlobal={onUpdateFullConfig
+            ? () => onUpdateFullConfig({ ...config, prompt_suggestions_enabled: true })
+            : undefined}
+        />
+      )}
 
       <SettingsCardAnchor id="supporter-agent" focused={focusCard === "supporter-agent"}>
         {remoteTarget ? (
@@ -227,6 +245,21 @@ export function AgentProviderScreen({
           onChange={(v) => onProviderConfigChange(provider.id, { visible_in_menu: v })}
         />
       </SettingsCard>
+      {provider.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true && (
+        <NativePromptSuggestionsCard
+          globalEnabled={fullConfig.prompt_suggestions_enabled !== false}
+          checked={fullConfig.agent?.native_prompt_suggestions !== false}
+          providerNames={[provider.display_name]}
+          onChange={(v) => onUpdateFullConfig({
+            ...fullConfig,
+            agent: { ...fullConfig.agent, native_prompt_suggestions: v },
+          })}
+          onEnableGlobal={() => onUpdateFullConfig({
+            ...fullConfig,
+            prompt_suggestions_enabled: true,
+          })}
+        />
+      )}
       {supportsPresets && (
         remoteTarget ? (
           <SettingsCard
@@ -283,6 +316,63 @@ function NumberRow({
         className="w-20 bg-[var(--ct-bg)] border border-[var(--ct-border)] rounded px-3 py-1.5 text-xs text-[var(--ct-fg)] text-right focus:border-[var(--ct-accent)] focus:outline-none"
       />
     </label>
+  );
+}
+
+function formatSuggestionProviderCopy(providerNames: string[]): string {
+  const names = providerNames.map((n) => n.trim()).filter(Boolean);
+  const label = names.length === 0
+    ? "your agent"
+    : names.length === 1
+      ? names[0]
+      : names.length === 2
+        ? `${names[0]} and ${names[1]}`
+        : `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+  const verb = names.length > 1 ? "draft" : "drafts";
+  return `After some replies, ${label} ${verb} your next message in the empty input. Press Tab or tap Use to edit it. Nothing is sent until you send it.`;
+}
+
+function NativePromptSuggestionsCard({
+  globalEnabled,
+  checked,
+  providerNames,
+  onChange,
+  onEnableGlobal,
+}: {
+  globalEnabled: boolean;
+  checked: boolean;
+  providerNames: string[];
+  onChange: (value: boolean) => void;
+  onEnableGlobal?: () => void;
+}) {
+  return (
+    <div data-testid="settings-native-prompt-suggestions">
+      <SettingsCard
+        icon={<Sparkles size={16} />}
+        title="Suggest the next message"
+        description={globalEnabled
+          ? formatSuggestionProviderCopy(providerNames)
+          : "Suggestions are off for all agents."}
+        headerRight={globalEnabled ? (
+          <LiquidToggle
+            aria-label="Suggest the next message"
+            data-testid="settings-toggle"
+            data-settings-toggle="suggest-the-next-message"
+            checked={checked}
+            onCheckedChange={onChange}
+          />
+        ) : onEnableGlobal ? (
+          <button
+            type="button"
+            onClick={onEnableGlobal}
+            className="ct-bar-pill ct-settings-link shrink-0"
+            data-testid="settings-native-prompt-suggestions-turn-on"
+          >
+            Turn on
+          </button>
+        ) : undefined}
+      />
+    </div>
   );
 }
 

@@ -26,6 +26,7 @@ mod read_home;
 mod schemas;
 mod sessions;
 mod signals;
+mod stored_history;
 mod subagents;
 mod usage;
 
@@ -66,10 +67,35 @@ impl ClaudeProvider {
 }
 
 impl AgentProvider for ClaudeProvider {
+    fn agent_runtime(&self) -> Option<crate::agent_runtime::AgentRuntimeCapability> {
+        serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
+            .ok()?
+            .capabilities
+            .agent_runtime
+    }
+
+    fn runtime_stored_history_available(&self, cwd: &str, session_id: &str) -> bool {
+        stored_history::runtime_stored_history_available(cwd, session_id)
+    }
+
+    fn runtime_stored_history(
+        &self,
+        session_id: &str,
+        records: &str,
+    ) -> Result<Vec<codeterm_types::agent::chat_types::ChatMsg>, String> {
+        stored_history::runtime_stored_history(session_id, records)
+    }
+
     fn account_capability(&self) -> Option<crate::provider_account::storage::AccountCapability> {
         serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
             .ok()?
             .accounts
+    }
+
+    fn first_run_onboarding(&self) -> Option<crate::provider::FirstRunOnboardingCapability> {
+        serde_json::from_str::<crate::js_runtime::PluginManifest>(MANIFEST_JSON)
+            .ok()?
+            .first_run_onboarding
     }
 
     fn general_agent_offer_when_absent(&self) -> bool {
@@ -354,6 +380,13 @@ impl AgentProvider for ClaudeProvider {
 
     fn usage_accounting(&self) -> crate::token_usage::UsageAccounting {
         crate::token_usage::UsageAccounting::Transcript
+    }
+
+    fn runtime_usage_accounting(
+        &self,
+        _context: &crate::agent_runtime::RuntimeContext,
+    ) -> crate::token_usage::UsageAccounting {
+        crate::token_usage::UsageAccounting::RuntimeTurn
     }
 
     fn parse_usage_record(

@@ -60,6 +60,29 @@ fn add(
     }
 }
 
+const TASK_OUTPUT_ROOT: &str = "claude";
+
+fn valid_shell_output_path(path: Option<&str>, session: Option<&str>, id: &str) -> Option<String> {
+    let path = path?;
+    let session = session?;
+    let parts: Vec<_> = path.rsplit(['/', '\\']).take(5).collect();
+    let filename = format!("{id}.output");
+    match parts.as_slice() {
+        [name, "tasks", owner, key, root]
+            if *name == filename
+                && *owner == session
+                && !key.is_empty()
+                && (*root == TASK_OUTPUT_ROOT
+                    || root.strip_prefix("claude-").is_some_and(|uid| {
+                        !uid.is_empty() && uid.bytes().all(|ch| ch.is_ascii_digit())
+                    })) =>
+        {
+            Some(path.into())
+        }
+        _ => None,
+    }
+}
+
 fn shell_output_path(row: &Value, id: &str) -> Option<String> {
     let session = row["sessionId"].as_str()?;
     let prefix =
@@ -79,28 +102,56 @@ fn shell_output_path(row: &Value, id: &str) -> Option<String> {
                     .0,
             )
         })?;
-    let parts: Vec<_> = path.rsplit(['/', '\\']).take(5).collect();
-    let filename = format!("{id}.output");
-    match parts.as_slice() {
-        [name, "tasks", owner, key, root]
-            if *name == filename
-                && *owner == session
-                && !key.is_empty()
-                && (*root == "claude"
-                    || root.strip_prefix("claude-").is_some_and(|uid| {
-                        !uid.is_empty() && uid.bytes().all(|ch| ch.is_ascii_digit())
-                    })) =>
-        {
-            Some(path.into())
+    valid_shell_output_path(Some(path), Some(session), id)
+}
+
+fn classify_task_kind(task_type: Option<&str>, has_agent_id: bool) -> Option<BackgroundWorkKind> {
+    let normalized = task_type.unwrap_or("").trim().to_ascii_lowercase();
+    match normalized.as_str() {
+        "local_bash" | "bash" | "shell" | "command" | "monitor" => Some(BackgroundWorkKind::Shell),
+        "local_agent" | "remote_agent" | "in_process_teammate" | "subagent" | "agent" => {
+            Some(BackgroundWorkKind::Subagent)
         }
+        "" if has_agent_id => Some(BackgroundWorkKind::Subagent),
         _ => None,
     }
 }
+
+fn system_task_id<'a>(
+    row: &'a Value,
+    patch: Option<&'a Value>,
+    kind: Option<BackgroundWorkKind>,
+) -> Option<&'a str> {
+    if let Some(id) = row["task_id"]
+        .as_str()
+        .filter(|id| valid_id(id))
+        .or_else(|| {
+            patch
+                .and_then(|p| p["task_id"].as_str())
+                .filter(|id| valid_id(id))
+        })
+    {
+        return Some(id);
+    }
+    if kind == Some(BackgroundWorkKind::Subagent) {
+        return row["agent_id"]
+            .as_str()
+            .filter(|id| valid_id(id))
+            .or_else(|| row["subagent_id"].as_str().filter(|id| valid_id(id)))
+            .or_else(|| {
+                patch
+                    .and_then(|p| p["agent_id"].as_str())
+                    .filter(|id| valid_id(id))
+            });
+    }
+    None
+}
+
 fn notification_end_state(status: Option<&str>) -> Option<&'static str> {
     match status? {
         "completed" => Some("completed"),
         "killed" | "stopped" => Some("killed"),
-        "failed" => Some("failed"),
+        "failed" | "error" => Some("failed"),
         _ => None,
     }
 }
@@ -131,7 +182,10 @@ pub(super) fn parse_tool_calls(row: &Value) -> Vec<BackgroundToolCall> {
         let name = block["name"].as_str().unwrap_or("").trim();
         let lower = name.to_ascii_lowercase();
         let input = &block["input"];
-        if matches!(lower.as_str(), "bash" | "shell" | "exec") {
+        if matches!(
+            lower.as_str(),
+            "bash" | "shell" | "exec" | "powershell" | "pwsh"
+        ) {
             if let Some(command) = bounded_label(input["command"].as_str()) {
                 calls.push(BackgroundToolCall {
                     id: call_id.into(),
@@ -166,6 +220,168 @@ pub(super) fn parse(row: &Value) -> Vec<BackgroundWorkObservation> {
             state: BackgroundWorkState::SessionBoundary,
             ..Default::default()
         }];
+    }
+    if row["type"] == "system" {
+        let mut events = Vec::new();
+        let subtype = row["subtype"].as_str().unwrap_or("");
+        let session = row["sessionId"]
+            .as_str()
+            .or_else(|| row["session_id"].as_str());
+        if subtype == "task_started" {
+            if row["is_backgrounded"] == Value::Bool(false) {
+                return events;
+            }
+            let has_agent_id = row["agent_id"].as_str().is_some_and(valid_id)
+                || row["subagent_id"].as_str().is_some_and(valid_id);
+            let kind = classify_task_kind(row["task_type"].as_str(), has_agent_id);
+            let Some(id) = system_task_id(row, None, kind) else {
+                return events;
+            };
+            let label = if kind == Some(BackgroundWorkKind::Shell) {
+                bounded_label(
+                    row["command"]
+                        .as_str()
+                        .or_else(|| row["description"].as_str()),
+                )
+            } else {
+                bounded_label(
+                    row["description"]
+                        .as_str()
+                        .or_else(|| row["command"].as_str()),
+                )
+            };
+            let tool_use_id = row["tool_use_id"]
+                .as_str()
+                .filter(|id| valid_id(id))
+                .map(str::to_owned);
+            let output_path = (kind == Some(BackgroundWorkKind::Shell))
+                .then(|| {
+                    valid_shell_output_path(
+                        row["output_file"]
+                            .as_str()
+                            .or_else(|| row["output_path"].as_str()),
+                        session,
+                        id,
+                    )
+                })
+                .flatten();
+            add(
+                &mut events,
+                Some(id),
+                Some("running"),
+                kind,
+                label,
+                tool_use_id,
+                output_path,
+            );
+            return events;
+        }
+        if subtype == "task_updated" {
+            let Some(patch) = row["patch"].as_object().map(|_| &row["patch"]) else {
+                return events;
+            };
+            let has_agent_id = row["agent_id"].as_str().is_some_and(valid_id)
+                || row["subagent_id"].as_str().is_some_and(valid_id)
+                || patch["agent_id"].as_str().is_some_and(valid_id);
+            let kind = classify_task_kind(
+                patch["task_type"]
+                    .as_str()
+                    .or_else(|| row["task_type"].as_str()),
+                has_agent_id,
+            );
+            let Some(id) = system_task_id(row, Some(patch), kind) else {
+                return events;
+            };
+            let tool_use_id = row["tool_use_id"]
+                .as_str()
+                .or_else(|| patch["tool_use_id"].as_str())
+                .filter(|id| valid_id(id))
+                .map(str::to_owned);
+            let label = if kind == Some(BackgroundWorkKind::Shell) {
+                bounded_label(
+                    patch["command"]
+                        .as_str()
+                        .or_else(|| row["command"].as_str())
+                        .or_else(|| patch["description"].as_str())
+                        .or_else(|| row["description"].as_str()),
+                )
+            } else {
+                bounded_label(
+                    patch["description"]
+                        .as_str()
+                        .or_else(|| row["description"].as_str())
+                        .or_else(|| patch["command"].as_str())
+                        .or_else(|| row["command"].as_str()),
+                )
+            };
+            if let Some(end_state) = notification_end_state(patch["status"].as_str()) {
+                add(
+                    &mut events,
+                    Some(id),
+                    Some(end_state),
+                    kind,
+                    label,
+                    tool_use_id,
+                    None,
+                );
+                return events;
+            }
+            if patch["is_backgrounded"] == Value::Bool(true) {
+                let output_path = (kind == Some(BackgroundWorkKind::Shell))
+                    .then(|| {
+                        valid_shell_output_path(
+                            patch["output_file"]
+                                .as_str()
+                                .or_else(|| patch["output_path"].as_str())
+                                .or_else(|| row["output_file"].as_str())
+                                .or_else(|| row["output_path"].as_str()),
+                            session,
+                            id,
+                        )
+                    })
+                    .flatten();
+                add(
+                    &mut events,
+                    Some(id),
+                    Some("running"),
+                    kind,
+                    label,
+                    tool_use_id,
+                    output_path,
+                );
+            }
+            return events;
+        }
+        if subtype == "task_notification" {
+            let Some(end_state) = notification_end_state(row["status"].as_str()) else {
+                return events;
+            };
+            let has_agent_id = row["agent_id"].as_str().is_some_and(valid_id)
+                || row["subagent_id"].as_str().is_some_and(valid_id);
+            let kind = classify_task_kind(row["task_type"].as_str(), has_agent_id);
+            let Some(id) = system_task_id(row, None, kind) else {
+                return events;
+            };
+            let tool_use_id = row["tool_use_id"]
+                .as_str()
+                .filter(|id| valid_id(id))
+                .map(str::to_owned);
+            let label = bounded_label(
+                row["description"]
+                    .as_str()
+                    .or_else(|| row["command"].as_str()),
+            );
+            add(
+                &mut events,
+                Some(id),
+                Some(end_state),
+                kind,
+                label,
+                tool_use_id,
+                None,
+            );
+        }
+        return events;
     }
     let mut events = Vec::new();
     let content = &row["message"]["content"];

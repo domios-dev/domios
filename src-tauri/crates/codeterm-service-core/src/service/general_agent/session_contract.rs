@@ -110,7 +110,30 @@ pub(super) struct TabLaunch<'a> {
     pub selection: FreshLaunchSelection,
 }
 
+pub(super) fn main_launch_selection(
+    provider: &str,
+    tab: Option<&Tab>,
+    configured: FreshLaunchSelection,
+) -> FreshLaunchSelection {
+    match tab {
+        Some(tab) => {
+            preserved_launch_selection(provider, TabModelChoice::from_tab(tab), configured)
+        }
+        None => configured,
+    }
+}
+
 impl LaunchOwnership {
+    pub(super) fn runtime_accounts(self, tab: Option<&Tab>) -> (Option<String>, Option<String>) {
+        match (self, tab) {
+            (Self::FreshSession, Some(tab)) => (
+                tab.restorable_launch.account_id.clone(),
+                tab.restorable_launch.account_namespace.clone(),
+            ),
+            _ => (None, None),
+        }
+    }
+
     pub(super) fn select_session(self, session: Option<String>) -> Option<String> {
         session.filter(|_| self == Self::Main)
     }

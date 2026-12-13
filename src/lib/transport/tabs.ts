@@ -70,6 +70,7 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
         },
         agent_runtime_answer_question: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/questions/${enc(s(a, "itemId"))}/answer`, { answers: a.answers }),
         agent_runtime_goal: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/goal`, a.request),
+        agent_runtime_mcp: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/mcp`, a.request),
         agent_runtime_thread_history: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/thread-history`, a.request),
         agent_runtime_reset_credits: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/reset-credits`, a.request),
         agent_runtime_controls: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/agent/runtime/controls`, a.request),
@@ -415,8 +416,10 @@ export function createTabsTransport(client: TabsTransportClient, cursors: PtyCur
             ...(a.cancel === true ? { cancel: true } : {}),
             ...(a.restartResume === true ? { restart_resume: true } : {}),
         }),
+        prepare_general_agent_first_run: (a: Args) => clientFor(a).json("GET", `/api/agents/general/first-run-context/${enc(s(a, "providerId", "provider_id"))}`),
         complete_general_agent_first_run: (a: Args) => clientFor(a).json("POST", "/api/agents/general/complete-first-run", {
             provider_id: s(a, "providerId", "provider_id"),
+            ...(a.consent ? { consent: a.consent } : {}),
         }),
         mux_link_pty: (a: Args) => clientFor(a).json("POST", `/api/tabs/${enc(s(a, "tabId"))}/link-pty`, {
             pty_id: a.ptyId,

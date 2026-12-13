@@ -181,6 +181,7 @@ impl SpawnTabSpec {
             purpose: Default::default(),
             icon: None,
             cmd: None,
+            resume_lost_command: false,
             visibility: TabVisibility::Visible,
             audience: params.audience,
             timeout: None,

@@ -564,6 +564,66 @@ async fn runtime_goal_native_quickjs_parity() {
 }
 
 #[tokio::test]
+async fn runtime_mcp_servers_native_quickjs_parity() {
+    let js = generic_provider(&generic_paths());
+    let native = native::NativeRuntime(js.agent_runtime().unwrap());
+    let fixture: GenericFixture = serde_json::from_str(
+        &std::fs::read_to_string(generic_paths().join("shared.json")).unwrap(),
+    )
+    .unwrap();
+    let mut ctx = fixture.context;
+    ctx.thread_id = Some("fixture-thread".into());
+    let op = RuntimeOperation::Control {
+        thread_id: ctx.thread_id.clone(),
+        action: "mcp".into(),
+        value: json!({"action":"status"}),
+    };
+    let reply = RpcReply::Success {
+        value: json!({
+            "available": true,
+            "generation": 2,
+            "servers": [{
+                "name": "alpha",
+                "status": "connected",
+                "transport": "stdio",
+                "scope": "project",
+                "toolCount": 3,
+                "canReconnect": true,
+                "canToggle": true
+            }]
+        }),
+    };
+    let a = native
+        .runtime_response(&ctx, &op, &Value::Null, &reply)
+        .await
+        .unwrap();
+    let b = js
+        .runtime_response(&ctx, &op, &Value::Null, &reply)
+        .await
+        .unwrap();
+    assert_eq!(a, b);
+    let RuntimeStep::Complete {
+        result:
+            RuntimeResult::McpServers {
+                thread_id,
+                available,
+                servers,
+                generation,
+                ..
+            },
+        ..
+    } = a
+    else {
+        panic!("mcpServers result required")
+    };
+    assert_eq!(Some(thread_id), ctx.thread_id);
+    assert!(available);
+    assert_eq!(generation, 2);
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].name, "alpha");
+}
+
+#[tokio::test]
 async fn thread_history_capability_native_quickjs_parity() {
     let js = generic_provider(&generic_paths());
     let native = native::NativeRuntime(js.agent_runtime().unwrap());

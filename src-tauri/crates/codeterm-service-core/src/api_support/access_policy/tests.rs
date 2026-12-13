@@ -445,3 +445,69 @@ fn team_close_matches_workspace_close_authority() {
     assert!(request_scope(&Method::POST, "/api/teams/team-1/close/extra").is_none());
     assert!(request_scope(&Method::POST, "/api/teams//close").is_none());
 }
+
+#[test]
+fn assisted_login_and_browser_action_routes_enforce_full_peer_or_local_only_boundary() {
+    for (method, path) in [
+        (Method::POST, "/api/secure-input/deliver"),
+        (
+            Method::POST,
+            "/api/secure-input/provider-login/browser-action",
+        ),
+        (
+            Method::POST,
+            "/api/secure-input/provider-login/notify-changed",
+        ),
+        (Method::POST, "/api/secure-input/provider-login/start"),
+        (Method::POST, "/api/secure-input/provider-login/assist"),
+        (Method::GET, "/api/secure-input/provider-login/assist/req-1"),
+        (
+            Method::POST,
+            "/api/secure-input/provider-login/assist/req-1/cancel",
+        ),
+    ] {
+        let scope = request_scope(&method, path)
+            .unwrap_or_else(|| panic!("expected scope for {method} {path}"));
+        assert_eq!(
+            scope,
+            PeerScope::new(PeerOperation::FullPeerOnly, PeerResource::Host),
+            "{method} {path}"
+        );
+        assert!(scope.allowed(&AccessLevel::Full), "{method} {path}");
+        assert!(!scope.allowed(&AccessLevel::ReadOnly), "{method} {path}");
+        assert!(
+            !scope.allowed(&AccessLevel::AgentIsolated),
+            "{method} {path}"
+        );
+        assert!(
+            !scope.allowed(&AccessLevel::Custom(vec![Permission::Admin])),
+            "{method} {path}"
+        );
+    }
+
+    assert!(check_access(
+        &AccessLevel::Custom(vec![Permission::Admin]),
+        &Method::PATCH,
+        "/api/config",
+    ));
+
+    for local_only in [
+        "/api/secure-input/requests",
+        "/api/secure-input/requests/req-1",
+        "/api/secure-input/requests/req-1/submit",
+        "/api/secure-input/requests/req-1/provider-login/start",
+        "/api/secure-input/provider-login/assist/initiate",
+        "/api/secure-input/provider-login/assist/status/peer-a/req-1",
+        "/api/secure-input/provider-login/assist/cancel/peer-a/req-1",
+    ] {
+        assert!(is_local_only_path(local_only), "{local_only}");
+        assert!(
+            request_scope(&Method::POST, local_only).is_none(),
+            "{local_only}"
+        );
+        assert!(
+            request_scope(&Method::GET, local_only).is_none(),
+            "{local_only}"
+        );
+    }
+}

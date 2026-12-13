@@ -20,6 +20,7 @@ pub async fn chat_send_queue(
 pub async fn chat_send_queue_change(
     AxumState(state): AxumState<AppState>,
     headers: HeaderMap,
+    origin: authority::DirectLocalOwner,
     Path(id): Path<String>,
     Json(action): Json<QueuedSendAction>,
 ) -> Result<Json<QueuedSendOutcome>, SendRejection> {
@@ -32,12 +33,16 @@ pub async fn chat_send_queue_change(
     let tab = crate::routes::resolve_tab_async(&state, &id)
         .await
         .map_err(SendRejection::from)?;
+    let direct_local_owner = origin.0;
     let outcome = tokio::task::spawn_blocking(move || {
         chat_send_allowed(&state, &tab)?;
-        state.svc.change_composer_send_queue(&tab, action).map_err(|message| SendRejection {
-            status: StatusCode::CONFLICT,
-            body: serde_json::json!({"ok": false, "error": {"code": "queue_change_unavailable", "message": message}}),
-        })
+        state
+            .svc
+            .change_composer_send_queue_with_origin(&tab, action, direct_local_owner)
+            .map_err(|message| SendRejection {
+                status: StatusCode::CONFLICT,
+                body: serde_json::json!({"ok": false, "error": {"code": "queue_change_unavailable", "message": message}}),
+            })
     })
     .await
     .map_err(|_| SendRejection::from((StatusCode::INTERNAL_SERVER_ERROR, "Queue edit failed")))??;

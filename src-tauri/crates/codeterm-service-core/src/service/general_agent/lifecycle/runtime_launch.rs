@@ -1,6 +1,7 @@
 use super::*;
 use crate::service::general_agent::session_contract::{LaunchOwnership, TabLaunch};
 use crate::service::spawn::{AgentSpawnSpec, ChatBackendLaunchMetadata};
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::MuxEmitCause;
 
 fn is_same_runtime_target(
@@ -146,7 +147,6 @@ pub(super) fn start_main(
         );
         return;
     }
-    svc.clear_tab_restored_flag(&tab.id);
     start(
         svc,
         mux,
@@ -214,11 +214,8 @@ fn launch(
         let tab = m
             .get_tab(&tab_id)
             .ok_or("General runtime tab disappeared")?;
-        selection = super::super::session_contract::preserved_launch_selection(
-            provider,
-            super::super::session_contract::TabModelChoice::from_tab(tab),
-            selection,
-        );
+        selection =
+            super::super::session_contract::main_launch_selection(provider, Some(tab), selection);
     }
     super::super::validate_general_agent_provider(
         &svc.agent_registry,
@@ -243,9 +240,15 @@ fn launch(
         provider,
         Some(&svc.mem),
     );
-    let bootstrap = (ownership.bootstrap() && allow_bootstrap && !resuming)
-        .then(|| compose_startup_message(&svc.mem, &general_dir().join("bootstrap.md")))
-        .flatten();
+    let unused_thread = mux.read().get_tab(&tab_id).and_then(|tab| {
+        retained_unused_thread(
+            tab,
+            provider,
+            selection.launch_profile.as_deref(),
+            session_id.as_deref(),
+            &cwd,
+        )
+    });
     svc.set_agent_session_id(&tab_id, session_id.clone());
     let nonce = svc.ensure_session_binding_nonce(&tab_id);
     let pad = svc.ensure_agent_pad(&tab_id)?;
@@ -282,14 +285,7 @@ fn launch(
             runtime_cfg.remove("launchProfile");
         }
         crate::service::spawn::persist_model_launch_identity(tab, None, &resolution);
-        if ownership == LaunchOwnership::FreshSession {
-            (
-                tab.restorable_launch.account_id.clone(),
-                tab.restorable_launch.account_namespace.clone(),
-            )
-        } else {
-            (None, None)
-        }
+        ownership.runtime_accounts(Some(tab))
     };
     let params = crate::service::SpawnAgentParams {
         agent: Some(provider.into()),
@@ -333,14 +329,23 @@ fn launch(
         },
         params,
     };
-    let launch_config = runtime_config(
+    let mut launch_config = runtime_config(
         prompt,
         resolution.model,
         selection.reasoning_effort,
         selection.launch_profile.clone(),
         permission_bypass,
     );
-    prepare_bootstrap(svc, &tab_id, bootstrap.as_deref())?;
+    if let Some(thread) = unused_thread {
+        launch_config["unusedThreadId"] = serde_json::Value::String(thread);
+    }
+    svc.clear_tab_restored_flag(&tab_id);
+    let bootstrap = if ownership.bootstrap() && allow_bootstrap && !resuming {
+        let bootstrap = compose_startup_message(&svc.mem, &general_dir());
+        prepare_bootstrap(svc, &tab_id, bootstrap.as_deref())?
+    } else {
+        None
+    };
     svc.launch_chatbackend_runtime_existing(&tab_id, &metadata, launch_config)?;
     if crate::service::agent_runtime::engine::for_tab(&tab_id).is_some_and(|session| {
         matches!(
@@ -350,7 +355,7 @@ fn launch(
     }) {
         return Ok(());
     }
-    if bootstrap.is_some() {
+    if bootstrap.is_some_and(|send_id| svc.chat_send_ledger.status(&send_id).is_some()) {
         state::mark_bootstrap_dispatched();
     }
     let bound_session = mux
@@ -367,21 +372,62 @@ fn launch(
     Ok(())
 }
 
+fn retained_unused_thread(
+    tab: &crate::multiplexer::types::Tab,
+    provider: &str,
+    profile: Option<&str>,
+    thread: Option<&str>,
+    cwd: &str,
+) -> Option<String> {
+    let thread = thread?;
+    let config = tab.agent_runtime_config.as_ref()?;
+    (tab.protected
+        && tab.restored_from_snapshot
+        && tab.agent_type.as_deref() == Some(provider)
+        && tab.agent_session_id.as_deref() == Some(thread)
+        && matches!(
+            &tab.backing,
+            crate::multiplexer::types::TabBacking::ChatBackend { plugin_id, session_id }
+                if plugin_id == provider && session_id == thread
+        )
+        && tab.session_binding_nonce.is_some()
+        && tab.reported_session_binding_nonce == tab.session_binding_nonce
+        && tab.cwd.as_deref() == Some(cwd)
+        && tab.restorable_launch.account_id.is_none()
+        && tab.restorable_launch.account_namespace.is_none()
+        && config["launchProfile"].as_str() == profile
+        && config["unusedThreadId"].as_str() == Some(thread)
+        && config.get("switchExactResume").is_none()
+        && config.get("usedThreadId").is_none())
+    .then(|| thread.to_owned())
+}
+
 fn prepare_bootstrap(
     svc: &crate::service::ServiceContext,
     tab_id: &str,
     bootstrap: Option<&str>,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     if let Some(bootstrap) = bootstrap {
+        if svc
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(|tab| tab.pending_delivery.is_some())
+        {
+            return Ok(None);
+        }
+        let send_id = uuid::Uuid::new_v4().to_string();
         svc.create_pending_delivery_with_send_id(
             tab_id,
             crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
             bootstrap,
-            Some(&uuid::Uuid::new_v4().to_string()),
+            Some(&send_id),
         )
         .map_err(|error| error.to_string())?;
+        bootstrap_origin::register(tab_id, &send_id, bootstrap);
+        return Ok(Some(send_id));
     }
-    Ok(())
+    Ok(None)
 }
 
 fn runtime_config(

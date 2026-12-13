@@ -476,6 +476,12 @@
         "/api/tabs/tab/agent/model"
       ]
     ],
+    "prepare_general_agent_first_run": [
+      [
+        "GET",
+        "/api/agents/general/first-run-context/provider"
+      ]
+    ],
     "complete_general_agent_first_run": [
       [
         "POST",
@@ -1290,6 +1296,12 @@
       [
         "POST",
         "/api/tabs/tab/agent/runtime/goal"
+      ]
+    ],
+    "agent_runtime_mcp": [
+      [
+        "POST",
+        "/api/tabs/tab/agent/runtime/mcp"
       ]
     ],
     "agent_runtime_thread_history": [

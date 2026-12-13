@@ -110,6 +110,17 @@ Local account routes refuse Mesh. POST `/api/account/mesh/session-revoke {instal
 | GET | `/api/secure-input/requests/{id}` | — | Local Owner or creating Tab. Read typed request status without exposing submitted values. |
 | POST | `/api/secure-input/requests/{id}/submit` | `{value}` | Strictly Local Owner only. Submit a secret value once for direct delivery to its declared consumer. |
 | POST | `/api/secure-input/requests/{id}/cancel` | `{}` | Local Owner or creating Tab. Cancel a pending secure input request. |
+| POST | `/api/secure-input/requests/{id}/browser-action/refresh` | — | Local Owner only. Refresh or clear the verified browser action on the existing request. |
+| POST | `/api/secure-input/requests/{id}/provider-login/start` | `{expectedInstallationId?, methodId}` | Local Owner only. Authorize the selected sign-in method for the request's remote target. |
+| POST | `/api/secure-input/provider-login/assist/initiate` | `{ownerPeer, tabId, providerId, reason, account?, profile?, loginId?, sessionId?, nonce?, epoch?, methodId?, ttlSecs?}` | Local Owner or authorized Tab. Request help from a paired Full-access owner machine. The requester receives status only. |
+| GET | `/api/secure-input/provider-login/assist/status/{owner_peer}/{id}` | — | Read the remote request's status through the local machine. |
+| POST | `/api/secure-input/provider-login/assist/cancel/{owner_peer}/{id}` | `{reason?}` | Forward cancellation to the owner machine under the caller's identity. |
+| POST | `/api/secure-input/provider-login/assist` | `{tabId, providerId, reason, account?, profile?, loginId?, sessionId?, nonce?, epoch?, methodId?, ttlSecs?, requesterTabId?, awaitingOwnerStart?}` | Active Full-access peer. Create an owner request bound to the calling machine and target tab. |
+| GET | `/api/secure-input/provider-login/assist/{id}` | — | Active Full-access peer. Read requester-scoped status without the owner's browser action. |
+| POST | `/api/secure-input/provider-login/assist/{id}/cancel` | `{reason?, requesterTabId?}` | Active Full-access peer. Cancel a request within the requesting peer and tab scope. |
+| POST | `/api/secure-input/provider-login/start` | `{targetInstallationId, tabId, providerId, expectedAccount?, expectedProfile?, methodId}` | Full-access peer with Owner origin. Start sign-in after verifying the target installation, tab and account scope. |
+| POST | `/api/secure-input/provider-login/browser-action` | `{targetInstallationId, tabId, providerId, account?, loginId, nonce, epoch}` | Full-access peer with Owner origin. Retrieve the verified browser action for the exact pending flow. |
+| POST | `/api/secure-input/provider-login/notify-changed` | — | Full-access peer with trusted origin. Invalidate pending browser actions for this peer so the owner can refresh them. Carries no URL or secret. |
 | POST | `/api/secure-input/deliver` | `{payload}` | Target machine (Local Owner or Full-access Peer with Owner origin). Route an owner-submitted value directly to its declared consumer. |
 
 An identity mutation reports `saved` with the identity or `awaiting_owner` with the notification ID.
@@ -334,4 +345,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 282 -->
+<!-- revision: 283 -->

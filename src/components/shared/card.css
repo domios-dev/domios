@@ -578,6 +578,7 @@ button.ct-card__head {
 }
 /* The running call echoed at the tail once a reply landed below its card: same live edge, one quiet line. */
 .ct-chat-live-tail { margin-top: 4px; }
+.ct-chat-live-tail .activity-dots { align-self: center; }
 .ct-chat-live-tail__label {
   flex: 0 1 auto;
   min-width: 0;

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyDeliveryStatus, canDeleteChatSend, canEditChatSend, canRetryChatSend, deliveryError, deliveryState, deliveryPresentation, needsAdmissionEvidence, nextUnconfirmedGraceEnd, queuedBehindTurn, reconcileDeliverySnapshot, UNCONFIRMED_GRACE_MS, sendForRow, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, deliveryProjectionSends, undeliveredSends, unownedHeldSends, visibleDeliveryRows, type DeliverySend } from "./chatDeliveryModel";
-import { deliverySendForRow } from "./chatDeliveryModel";
+import { deliverySendForRow, sendMatchesRow, sendsForRow } from "./chatDeliveryModel";
+import { chatSendDismissalIdentity, chatSendDismissalMatchesIdentity, decodeChatSend, encodeChatSend, encodeChatSendDismissalMarker } from "./chatSendDurableModel";
 import { createTranscriptState, reduceTranscript, projectTranscript } from "@codeterm/chat-core";
 import type { ChatSendStatus } from "./chatSendStatus";
 import type { MessageSegment, NormalizedChatMessage } from "@codeterm/chat-core";
@@ -63,6 +64,64 @@ test("own send ordering stays at send time through admission and delivery, and w
         state === "held" ? ["earlier", "later", "bubble"] : ["earlier", "bubble", "later"]);
     }
   }
+});
+
+test("one send keeps one bubble when the host's row renders its attachment differently, through status, echo and reload", () => {
+  const at = 1_800_000_000_000;
+  const local = `opaque <domios type="attachment" kind="image" path="local/shot.png" label="first" /> tail`;
+  const recorded = `opaque <domios type="attachment" kind="image" path="inbox/copy-shot.png" label="second" /> tail`;
+  const segments: MessageSegment[] = [{ type: "text", text: "opaque " },
+    { type: "attachment", kind: "image", path: "inbox/copy-shot.png", label: "second", body: null, status: null },
+    { type: "text", text: " tail" }];
+  const attachments = [{ id: "attachment:local/shot.png", mimeType: "image/png", path: "inbox/copy-shot.png" }];
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
+    rows: [
+      { id: "transaction", type: "user", content: recorded, segments, attachments, timestamp: String(at + 5) },
+      { id: "reply", type: "assistant", content: "later", timestamp: String(at + 1000) },
+    ],
+  }).state;
+  for (const state of ["written", "submit_unconfirmed", "delivered"] as const) {
+    const tracked = applyDeliveryStatus({ ...send(), content: local, sentAtMs: at }, status(state, 1));
+    for (const value of [tracked, JSON.parse(JSON.stringify(tracked)) as DeliverySend]) {
+      const projected = projectTranscript(transcript, deliveryProjectionSends([value]));
+      assert.deepEqual(projected.rows.map(row => row.id), ["transaction", "reply"], state);
+      assert.deepEqual(projected.pending, [], state);
+      const echoed = { ...value, echo: projected.echoes.get(value.id) };
+      assert.equal(sendForRow([echoed], projected.rows[0])?.id, value.id, state);
+      assert.deepEqual(visibleDeliveryRows(projected.rows, [{ ...echoed, dismissed: true }]).map(row => row.id), ["reply"], state);
+    }
+  }
+});
+
+test("a host-written row belongs to its own send even when another send's row has the same text and time", () => {
+  const at = 1_800_000_000_000;
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: { sourceSessionId: "own", sessionBindingNonce: "launch" }, range: null,
+    rows: [
+      { id: "tx-a", type: "user", content: "opaque", timestamp: String(at + 5) },
+      { id: "tx-b", type: "user", content: "opaque", timestamp: String(at + 5) },
+    ],
+  }).state;
+  const boundary = { sourceSessionId: "own", sessionBindingNonce: "launch", lastRowId: null };
+  const written = (id: string, sendId: string) => applyDeliveryStatus({ id, correlationId: id, content: "opaque", sentAtMs: at, echoBoundary: boundary },
+    { ...status("written", 1), send_id: sendId, correlationId: id });
+  const live = [written("bubble-a", "tx-a"), written("bubble-b", "tx-b")];
+  const projected = projectTranscript(transcript, deliveryProjectionSends(live));
+  assert.deepEqual(projected.rows.map(row => row.id), ["tx-a", "tx-b"]);
+  const echoed = live.map(send => ({ ...send, echo: projected.echoes.get(send.id) }));
+  const [rowA, rowB] = projected.rows;
+  assert.deepEqual(sendsForRow(echoed, rowA).map(send => send.id), ["bubble-a"]);
+  assert.deepEqual(sendsForRow(echoed, rowB).map(send => send.id), ["bubble-b"]);
+  assert.equal(sendMatchesRow(echoed[0], rowB, echoed), false);
+  const dismissed = [{ ...echoed[0], dismissed: true }, echoed[1]];
+  const reloaded = dismissed.map(send => decodeChatSend(encodeChatSend("tab", send))!);
+  for (const sends of [dismissed, reloaded]) {
+    assert.deepEqual(visibleDeliveryRows(projected.rows, sends).map(row => row.id), ["tx-b"]);
+  }
+  const marker = encodeChatSendDismissalMarker("tab", dismissed[0]);
+  assert.equal(chatSendDismissalMatchesIdentity(marker, chatSendDismissalIdentity(rowA)!), true);
+  assert.equal(chatSendDismissalMatchesIdentity(marker, chatSendDismissalIdentity(rowB)!), false);
 });
 
 test("sending becomes delivered without changing the bubble", () => {

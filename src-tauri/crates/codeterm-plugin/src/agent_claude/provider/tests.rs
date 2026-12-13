@@ -177,6 +177,14 @@ fn claude_settings_schema_round_trips_as_json() {
     let accounts = desc.accounts.as_mut().expect("account access");
     assert!(accounts.onboarding_flag.take().is_some());
     assert!(accounts.process_registry_directory.take().is_some());
+    let login = desc.cli_login.as_mut().expect("cli login");
+    assert!(login
+        .methods
+        .iter()
+        .any(|method| !method.aliases.is_empty()));
+    for method in &mut login.methods {
+        method.aliases.clear();
+    }
     assert_eq!(desc, decoded);
 }
 

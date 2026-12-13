@@ -26,7 +26,7 @@ pub(in crate::service::agent_runtime) struct Member {
 }
 impl Member {
     pub(super) fn open(boundary: &Boundary, pid: u32) -> Result<Option<Self>, String> {
-        let Some(member) = Self::retain(pid)? else {
+        let Some(member) = Self::retain_with_boundary(Some(boundary), pid)? else {
             return Ok(None);
         };
         if !unsafe { boundary.job.contains_process(member.handle as HANDLE) }? {
@@ -36,6 +36,10 @@ impl Member {
     }
 
     fn retain(pid: u32) -> Result<Option<Self>, String> {
+        Self::retain_with_boundary(None, pid)
+    }
+
+    fn retain_with_boundary(boundary: Option<&Boundary>, pid: u32) -> Result<Option<Self>, String> {
         let handle = unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
@@ -46,6 +50,11 @@ impl Member {
         if handle.is_null() {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+                return Ok(None);
+            }
+            if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32)
+                && Self::access_denied_is_exited_or_outside_job(boundary, pid)?
+            {
                 return Ok(None);
             }
             return Err(format!("OpenProcess pid={pid} access=QUERY_LIMITED_INFORMATION|TERMINATE|SYNCHRONIZE: {error}"));
@@ -66,6 +75,44 @@ impl Member {
         }
         member.born = ((u128::from(born.dwHighDateTime)) << 32) | u128::from(born.dwLowDateTime);
         Ok(Some(member))
+    }
+
+    // Windows returns ERROR_ACCESS_DENIED for PROCESS_TERMINATE on a dying/exited process or
+    // when an exited PID has already been recycled to a privileged process outside the Job.
+    fn access_denied_is_exited_or_outside_job(
+        boundary: Option<&Boundary>,
+        pid: u32,
+    ) -> Result<bool, String> {
+        let probe = unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                0,
+                pid,
+            )
+        };
+        if !probe.is_null() {
+            let member = Self {
+                handle: probe as usize,
+                born: 0,
+            };
+            if member.exited()? {
+                return Ok(true);
+            }
+            if let Some(boundary) = boundary {
+                return Ok(!unsafe { boundary.job.contains_process(member.handle as HANDLE) }?);
+            }
+            return Ok(false);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            return Ok(true);
+        }
+        if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
+            if let Some(boundary) = boundary {
+                return Ok(!ids(boundary)?.contains(&pid));
+            }
+        }
+        Ok(false)
     }
     pub(super) fn token(&self) -> u128 {
         self.born

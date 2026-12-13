@@ -332,6 +332,15 @@ impl crate::service::ServiceContext {
         tab_id: &str,
         action: QueuedSendAction,
     ) -> Result<QueuedSendOutcome, String> {
+        self.change_composer_send_queue_with_origin(tab_id, action, false)
+    }
+
+    pub fn change_composer_send_queue_with_origin(
+        &self,
+        tab_id: &str,
+        action: QueuedSendAction,
+        direct_local_owner: bool,
+    ) -> Result<QueuedSendOutcome, String> {
         self.require_tab_input_allowed(tab_id, None)?;
         self.bind_user_send_owner();
         let store = &self.pending_delivery_payloads.user_sends;
@@ -357,6 +366,12 @@ impl crate::service::ServiceContext {
                 let Some(record) = store.queue_edit_target(tab_id, &key)? else {
                     return Ok(QueuedSendOutcome::Unavailable);
                 };
+                if record.direct_local_owner && !direct_local_owner {
+                    return Err(
+                        "Queued direct local owner sends can only be edited by the direct local owner."
+                            .into(),
+                    );
+                }
                 if self
                     .chat_send_ledger
                     .status(&key.send_id)

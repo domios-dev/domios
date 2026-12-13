@@ -256,6 +256,23 @@ pub use spawn_strategy::*;
 pub use usage_snapshot::*;
 pub use worker_lane_setting::*;
 
+/// Provider-declared first-run onboarding requirements. Core checks this
+/// capability rather than branching on provider IDs.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FirstRunOnboardingCapability {
+    #[serde(default)]
+    pub theme: bool,
+    #[serde(default)]
+    pub security_acknowledgement: bool,
+    #[serde(default)]
+    pub directory_trust: bool,
+    #[serde(default)]
+    pub environment_setup: bool,
+    #[serde(default)]
+    pub bypass_warning: bool,
+}
+
 /// Wire format describing one agent provider to the frontend.
 /// Built from the trait via `AgentProvider::describe()`.
 ///
@@ -267,6 +284,9 @@ pub struct ProviderDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub accounts: Option<crate::provider_account::storage::AccountCapability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub first_run_onboarding: Option<FirstRunOnboardingCapability>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub general_agent_offer_when_absent: bool,
     #[serde(default)]

@@ -225,6 +225,7 @@ function hiddenChecklistNotice(entry: EnrichedChatEntry): boolean {
 }
 
 export function enrichSingleUserItem(message: ChatMessage, item: TimelineItem): EnrichedChatEntry[] {
+  if (message.systemSubtype === "host_general_bootstrap") return [];
   return enrichUserMessage(message, item).filter((entry) => !emptySystemNotice(entry) && !hiddenChecklistNotice(entry));
 }
 

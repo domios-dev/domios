@@ -14,7 +14,8 @@ struct UnplannedFixture {
     plan_id: String,
     team_id: String,
     owner_tab: String,
-    project: tempfile::TempDir,
+    _project_root: tempfile::TempDir,
+    project: std::path::PathBuf,
     delivered_brief: std::sync::Arc<parking_lot::Mutex<Option<String>>>,
 }
 
@@ -68,22 +69,14 @@ fn fixture() -> UnplannedFixture {
     let startups = super::startup_tasks::StartupTasks::install(&fixture.service);
     let storage = fixture.install_seeded_storage_desk();
     install_team_close_ports(&fixture, &storage);
-    let project = tempfile::tempdir().unwrap();
-    super::git(project.path(), &["init", "-q"]);
-    super::git(
-        project.path(),
-        &["config", "user.email", "test@example.com"],
-    );
-    super::git(project.path(), &["config", "user.name", "Test"]);
-    std::fs::write(project.path().join("README.md"), "fixture").unwrap();
-    super::git(project.path(), &["add", "README.md"]);
-    super::git(project.path(), &["commit", "-qm", "fixture"]);
+    // Keep both the checkout and its sibling worktrees inside the fixture's temporary root.
+    let (project_root, project) = super::git_project();
     let mut plan = fixture
         .service
         .plan_store
         .create_plan_for_team(
             "unplanned dispatch".into(),
-            project.path().display().to_string(),
+            project.display().to_string(),
             OrchestratorRef {
                 tab_id: Some(owner_tab.clone()),
                 session_id: Some("unplanned-owner-session".into()),
@@ -113,6 +106,7 @@ fn fixture() -> UnplannedFixture {
         plan_id: plan.id,
         team_id,
         owner_tab,
+        _project_root: project_root,
         project,
         delivered_brief: std::sync::Arc::new(parking_lot::Mutex::new(None)),
     }
@@ -128,7 +122,7 @@ fn params(harness: &UnplannedFixture, reason: &str) -> Option<Value> {
         "session_id": "unplanned-owner-session",
         "session_binding_nonce": "unplanned-owner-nonce",
         "agent": "unplanned-dispatch-provider",
-        "cwd": harness.project.path().display().to_string(),
+        "cwd": harness.project.display().to_string(),
     }))
 }
 
@@ -206,7 +200,7 @@ fn unplanned_worker_spawn_creates_and_dispatches_an_unplanned_task() {
     assert!(task.lane.worktree_path.is_some());
     assert_ne!(
         task.lane.worktree_path.as_deref(),
-        Some(harness.project.path().to_str().unwrap())
+        Some(harness.project.to_str().unwrap())
     );
     let tab_id = response["tab_id"].as_str().unwrap();
     let attempt_id = response["attempt_id"].as_str().unwrap();
@@ -543,7 +537,7 @@ fn unplanned_foreign_repository_worktree_never_provisions_a_project_lane() {
         foreign_worktree.to_str().unwrap()
     ));
     assert_eq!(task.lane.branch.as_deref(), Some("foreign-work"));
-    assert_eq!(super::git_worktree_count(harness.project.path()), 1);
+    assert_eq!(super::git_worktree_count(&harness.project), 1);
     assert_eq!(super::git_worktree_count(&foreign_project), 2);
     assert_eq!(
         task.execution_attempts[0].worktree_path.as_deref(),

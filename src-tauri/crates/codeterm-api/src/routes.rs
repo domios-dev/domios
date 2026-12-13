@@ -41,7 +41,6 @@ pub struct AppState {
     /// Some only in debug builds started with CODETERM_TEST_CLOCK=1 —
     /// powers /api/debug/clock time travel for the cron e2e suite.
     pub test_clock: Option<std::sync::Arc<codeterm_service_core::cron::clock::MockClock>>,
-    /// System event bus — feeds the web mirror's SSE stream.
     pub events: crate::events::EventBroadcasterState,
     /// Directory holding the built React bundle, served at the daemon root.
     pub web_dist: Option<std::path::PathBuf>,
@@ -108,6 +107,7 @@ pub(super) fn create_router_with_preview_admission(
             ),
         )
         .merge(super::tab_media_routes::router())
+        .merge(super::secure_input_routes::router_for(&state))
         .route(
             "/api/automation/blueprints/solutions/list",
             post(super::blueprint_solution_routes::list),
@@ -935,6 +935,14 @@ pub(super) fn create_router_with_preview_admission(
             post(agent_routes::restart_general_agent_tab),
         )
         .route(
+            "/api/agents/general/first-run-auth/{provider_id}",
+            get(agent_routes::general_agent_first_run_auth),
+        )
+        .route(
+            "/api/agents/general/first-run-context/{provider_id}",
+            get(agent_routes::prepare_general_agent_first_run),
+        )
+        .route(
             "/api/agents/general/complete-first-run",
             post(agent_routes::complete_general_agent_first_run),
         )
@@ -1160,7 +1168,6 @@ fn domain_transport_routes(router: Router<AppState>) -> Router<AppState> {
         .merge(super::transport_orchestration::router())
         .merge(super::team_template_routes::router())
         .merge(super::frontend_shell_routes::router())
-        .merge(super::secure_input_routes::router())
 }
 
 #[cfg(test)]

@@ -129,7 +129,37 @@ pub(crate) async fn load(
     operation: RuntimeOperation,
     exact: bool,
 ) -> Result<RuntimeResult, RuntimeFailure> {
+    if matches!(operation, RuntimeOperation::ForkThread { .. }) {
+        validate_binding(svc, session)?;
+    }
     let result = run(svc, provider, session, process, operation.clone()).await;
+    if let RuntimeOperation::ForkThread {
+        source_thread_id,
+        turn_id,
+    } = &operation
+    {
+        validate_binding(svc, session)?;
+        return match result? {
+            RuntimeResult::ThreadForked {
+                source_thread_id: resp_source,
+                thread_id,
+                turn_id: resp_turn,
+            } if resp_source == *source_thread_id
+                && resp_turn == *turn_id
+                && !thread_id.is_empty()
+                && thread_id != *source_thread_id =>
+            {
+                Ok(RuntimeResult::ThreadForked {
+                    source_thread_id: resp_source,
+                    thread_id,
+                    turn_id: resp_turn,
+                })
+            }
+            _ => Err(RuntimeFailure::HookFailed(
+                "Fork load response failed exact source/cursor/child verification".into(),
+            )),
+        };
+    }
     let RuntimeOperation::ResumeThread {
         thread_id,
         instructions,
@@ -143,6 +173,32 @@ pub(crate) async fn load(
     }
     validate_binding(svc, session)?;
     let context = session.context.lock().clone();
+    if context.active_turn_id.is_some()
+        || !context.active_turns.is_empty()
+        || !context.claimed_sends.is_empty()
+        || context.pending_request.is_some()
+        || !session.turn_requests.lock().is_empty()
+        || !session.prompts.lock().is_empty()
+        || !session.cache.lock().tail(1).is_empty()
+        || svc.chat_send_ledger.has_records_for_tab(&context.tab_id)
+    {
+        return result;
+    }
+    let input_revision = svc.chat_send_ledger.input_revision_for_tab(&context.tab_id);
+    let owner = svc.clone();
+    let tab_id = context.tab_id.clone();
+    let user_queue_empty = tokio::task::spawn_blocking(move || {
+        owner
+            .pending_delivery_payloads
+            .user_sends
+            .records(&tab_id)
+            .is_ok_and(|records| records.is_empty())
+    })
+    .await
+    .unwrap_or(false);
+    if !user_queue_empty {
+        return result;
+    }
     {
         let mut mux = svc.mux.write();
         let tab = mux
@@ -153,10 +209,21 @@ pub(crate) async fn load(
         {
             return Err(RuntimeFailure::Superseded);
         }
-        if !tab
-            .agent_runtime_config
-            .as_ref()
-            .is_some_and(|config| unused(config, &thread_id))
+        if tab.fork_source_session_id.is_some()
+            || tab
+                .close_restore
+                .as_ref()
+                .is_some_and(|restore| restore.exact_session)
+            || tab.pending_delivery.is_some()
+            || tab
+                .context_epoch_archives
+                .iter()
+                .any(|archive| archive.provider == provider && archive.session_id == thread_id)
+            || svc.chat_send_ledger.input_revision_for_tab(&context.tab_id) != input_revision
+            || svc.chat_send_ledger.has_records_for_tab(&context.tab_id)
+            || !tab.agent_runtime_config.as_ref().is_some_and(|config| {
+                unused(config, &thread_id) && config.get("usedThreadId").is_none()
+            })
         {
             return result;
         }

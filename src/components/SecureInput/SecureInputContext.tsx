@@ -25,6 +25,7 @@ import {
 } from "./secureInputUiModel";
 
 const CHANGED_EVENT = "secure-input-requests-changed";
+const MESH_CHANGED_EVENT = "mesh-state-changed";
 
 export interface SecureInputContextValue {
   requests: readonly SecureInputRequestView[];
@@ -35,6 +36,12 @@ export interface SecureInputContextValue {
     expectedInstallationId: string,
   ) => Promise<SecureInputRequestView>;
   refuse: (requestId: string) => Promise<void>;
+  refreshBrowserAction: (requestId: string) => Promise<SecureInputRequestView | null>;
+  authorizeProviderLoginStart?: (
+    requestId: string,
+    expectedInstallationId: string,
+    methodId: string,
+  ) => Promise<SecureInputRequestView | null>;
   dismiss: (requestId: string) => void;
   setTabDocked: (tabId: string, docked: boolean) => void;
 }
@@ -48,6 +55,8 @@ const DEFAULT_CONTEXT: SecureInputContextValue = {
     throw new Error("SecureInputProvider is not mounted");
   },
   refuse: async () => {},
+  refreshBrowserAction: async () => null,
+  authorizeProviderLoginStart: async () => null,
   dismiss: () => {},
   setTabDocked: () => {},
 };
@@ -88,11 +97,19 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
     let active = true;
     void refresh();
     let unlisten: (() => void) | null = null;
+    let unlistenMesh: (() => void) | null = null;
     // The event carries no metadata (P1-6); always fetch through the owner-only REST route.
     void listen<Record<string, never>>(CHANGED_EVENT, () => {
       if (active) void refresh();
     }).then((fn) => {
       if (active) unlisten = fn;
+      else fn();
+    });
+    // Reconcile immediately when mesh peer access or reachability changes so stale actions clear.
+    void listen<Record<string, unknown>>(MESH_CHANGED_EVENT, () => {
+      if (active) void refresh();
+    }).then((fn) => {
+      if (active) unlistenMesh = fn;
       else fn();
     });
     const onReconnect = () => {
@@ -102,6 +119,7 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
       unlisten?.();
+      unlistenMesh?.();
       window.removeEventListener(EVENT_STREAM_READY, onReconnect);
     };
   }, [refresh]);
@@ -134,6 +152,35 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
     );
   }, []);
 
+  const refreshBrowserAction = useCallback(async (requestId: string) => {
+    const updated =
+      await selectedDaemonTransport.localJson<SecureInputRequestView>(
+        "POST",
+        `/api/secure-input/requests/${encodeURIComponent(requestId)}/browser-action/refresh`,
+        {},
+      );
+    setRequests((prev) =>
+      prev.map((item) => (item.requestId === requestId ? updated : item)),
+    );
+    return updated;
+  }, []);
+
+  const authorizeProviderLoginStart = useCallback(
+    async (requestId: string, expectedInstallationId: string, methodId: string) => {
+      const updated =
+        await selectedDaemonTransport.localJson<SecureInputRequestView>(
+          "POST",
+          `/api/secure-input/requests/${encodeURIComponent(requestId)}/provider-login/start`,
+          { expectedInstallationId, methodId },
+        );
+      setRequests((prev) =>
+        prev.map((item) => (item.requestId === requestId ? updated : item)),
+      );
+      return updated;
+    },
+    [],
+  );
+
   const dismiss = useCallback((requestId: string) => {
     setDismissedIds((prev) => {
       const next = new Set(prev);
@@ -159,10 +206,21 @@ export function SecureInputProvider({ children }: { children: ReactNode }) {
       dismissedIds,
       submit,
       refuse,
+      refreshBrowserAction,
+      authorizeProviderLoginStart,
       dismiss,
       setTabDocked,
     }),
-    [requests, dismissedIds, submit, refuse, dismiss, setTabDocked],
+    [
+      requests,
+      dismissedIds,
+      submit,
+      refuse,
+      refreshBrowserAction,
+      authorizeProviderLoginStart,
+      dismiss,
+      setTabDocked,
+    ],
   );
 
   return (
@@ -243,6 +301,8 @@ export function useTabSecureInput(
             request={req}
             onSubmit={ctx.submit}
             onRefuse={ctx.refuse}
+            onRefreshBrowserAction={ctx.refreshBrowserAction}
+            onAuthorizeProviderLoginStart={ctx.authorizeProviderLoginStart}
             onDismiss={ctx.dismiss}
             onReturnFocus={returnFocusToComposer}
           />

@@ -14,6 +14,7 @@ export interface PromptSuggestionBlockers {
   hasAttachments: boolean;
   hasCapsules: boolean;
   hasReply: boolean;
+  awaitingFirstRunChoice?: boolean;
   agentBusy: boolean;
   hasPendingPrompt: boolean;
   hasPluginError: boolean;
@@ -152,6 +153,7 @@ function hasPromptSuggestionBlocker(blockers: PromptSuggestionBlockers): boolean
     || blockers.hasAttachments
     || blockers.hasCapsules
     || blockers.hasReply
+    || blockers.awaitingFirstRunChoice === true
     || blockers.agentBusy
     || blockers.hasPendingPrompt
     || blockers.hasPluginError

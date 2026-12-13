@@ -100,6 +100,10 @@ A transcript read that starts after its source's first record begins with a gap 
 A chat backend that declares `capabilities.chatBackend.historyPage` keeps older rows in its own log. When the host log reaches its first record, the window starts with a `backend_log` gap whose optional `cursor` is the backend's opaque page cursor (`before_offset` is 0). Send `{source: "backend_log", session_id, cursor}` to the same route; each page holds about 100 rows, oldest first, led by the next `backend_log` gap while older rows remain. Only an awake Tab's current session pages, through the backend binding that is open now; a sleeping or reopened Tab gets no `backend_log` gap, and its old cursors are refused with 409. A page that repeats its request cursor is also refused with 409. Rows keep their live `id`s, so clients drop rows they already show. Clients request one page on scroll to top, or once to fill a short view, never on a timer and never several per scroll.
 
 
+#### Composer next-prompt suggestions
+
+`GET /api/tabs/{id}/prompt-suggestion` reads and `DELETE /api/tabs/{id}/prompt-suggestion` dismisses the current editable Tab suggestion for an eligible interactive agent tab; updates arrive on `prompt-suggestion-changed`. Global `prompt_suggestions_enabled` governs all prompt suggestions. SDK runtimes that declare `capabilities.agentRuntime.sdkRuntime.nativePromptSuggestions` additionally respect the per-capability toggle `agent.native_prompt_suggestions` (default `true` when omitted, explicit `false` persisted across reload, configurable in Settings → Agents) and deliver at most one filtered post-result native hint for the latest successful interactive user turn without fallback sampling or extra queries.
+
 ## Additional REST routes
 
 Chat requests use the target tab's owned session. Bridge thread changes require explicit selection and caller authority.
@@ -112,5 +116,8 @@ Chat requests use the target tab's owned session. Bridge thread changes require 
 | POST | `/api/tabs/{id}/chat-raw/history` | Read paginated raw chat history. |
 | POST | `/api/tabs/{id}/chat-raw/resume` | Resume raw chat streaming. |
 | POST | `/api/tabs/{id}/chat-send/admissions` | Read admission results for submitted chat sends. |
+| POST | `/api/tabs/{id}/agent/runtime/mcp` | Local owner only: inspect sanitized live MCP server status (`status`) or reconnect/toggle an approved named server (`reconnect`, `toggle`) on the tab's existing live SDK session without spawning. |
+| GET | `/api/tabs/{id}/prompt-suggestion` | Read the tab's current composer next-prompt suggestion. |
+| DELETE | `/api/tabs/{id}/prompt-suggestion` | Dismiss the tab's current or pending composer next-prompt suggestion (optional `?turn_key=...` scopes dismissal to that turn). |
 
-<!-- revision: 20 -->
+<!-- revision: 23 -->

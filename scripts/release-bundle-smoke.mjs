@@ -7,6 +7,7 @@ import { tmpdir, platform, arch } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateManifest } from './package-server-component-manifest.mjs';
+import { runtimeFiles, validateSdkRuntimeFiles } from './plugin-runtime-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export function machine(bytes) {
@@ -97,8 +98,33 @@ export function checkComponentManifest(extracted, executables, kind) {
 function run(command, args, cwd, timeout = 120000) {
   return execFileSync(command, args, { cwd, encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
 }
+export function checkSdkRuntimePackaging(serverBytes, extractedFiles = [], pluginsRoot = path.join(root, 'plugins')) {
+  for (const item of extractedFiles) {
+    if (/(?:^|[/\\])@anthropic-ai[/\\]claude-agent-sdk-|[/\\]claude-agent-sdk-(?:darwin|linux|win32)-/.test(item)) {
+      throw new Error(`Forbidden optional Claude SDK platform binary packaged: ${item}`);
+    }
+  }
+  const plugins = readdirSync(pluginsRoot)
+    .filter(name => name.startsWith('provider-') || ['analytics', 'browser'].includes(name))
+    .filter(name => existsSync(path.join(pluginsRoot, name, 'plugin.json')));
+  for (const name of plugins) {
+    const dir = path.join(pluginsRoot, name);
+    const manifest = JSON.parse(readFileSync(path.join(dir, 'plugin.json'), 'utf8'));
+    if (!manifest?.capabilities?.agentRuntime?.sdkRuntime) continue;
+    const files = runtimeFiles(dir);
+    const sdk = validateSdkRuntimeFiles(dir, manifest, files);
+    const required = [sdk.scriptRel, sdk.manifestRel, sdk.bundleRel, ...(sdk.rerankRel ? [sdk.rerankRel] : [])];
+    for (const rel of required) {
+      const content = readFileSync(path.join(dir, rel));
+      if (!content.length || !serverBytes.includes(content)) {
+        throw new Error(`Missing embedded SDK runtime bytes in server: ${name}/${rel}`);
+      }
+    }
+  }
+}
+
 // The native client carries the source SHA; system plugins are embedded in the server it starts.
-export function checkContents(appBytes, serverBytes, sha) {
+export function checkContents(appBytes, serverBytes, sha, extractedFiles = []) {
   if (!/^[a-f0-9]{40}$/.test(sha) || !appBytes.includes(Buffer.from(sha))) throw new Error('App does not contain exact source SHA');
   const plugins = readdirSync(path.join(root, 'plugins'))
     .filter(name => name.startsWith('provider-') || ['analytics', 'browser'].includes(name))
@@ -109,6 +135,7 @@ export function checkContents(appBytes, serverBytes, sha) {
       if (!content.length || !serverBytes.includes(content)) throw new Error(`Missing embedded plugin bytes: ${name}/${filename}`);
     }
   }
+  checkSdkRuntimePackaging(serverBytes, extractedFiles);
 }
 // A macOS x64 bundle built on Apple Silicon must run its CLI there, which needs Rosetta.
 export function canExecuteTarget(target, host = { platform: platform(), arch: arch() }, rosetta = existsSync('/Library/Apple/usr/libexec/oah/libRosettaRuntime')) {
@@ -160,7 +187,7 @@ export function smoke(kind, directory, sha, expectedArch) {
         if (missing.length) throw new Error(`${path.basename(executable)} needs DLLs a clean Windows lacks: ${missing.join(', ')}`);
       }
     }
-    checkContents(readFileSync(app), readFileSync(server), sha);
+    checkContents(readFileSync(app), readFileSync(server), sha, extracted);
     one(extracted, file => file.endsWith(`${path.sep}dist${path.sep}index.html`), 'frontend entry point');
     if (kind === 'linux') {
       const deb = one(artifacts, file => file.endsWith('.deb'), 'Debian package');
@@ -198,7 +225,7 @@ export function smoke(kind, directory, sha, expectedArch) {
         }
       }
       for (const executable of Object.values(packaged)) assertMachine(readFileSync(executable), expectedArch, format);
-      checkContents(readFileSync(packaged.app), readFileSync(packaged.server), sha);
+      checkContents(readFileSync(packaged.app), readFileSync(packaged.server), sha, debFiles);
       one(debFiles, file => file.endsWith(`${path.sep}dist${path.sep}index.html`), 'Debian frontend entry point');
     }
     if (kind === 'windows') {

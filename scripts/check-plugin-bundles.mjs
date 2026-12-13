@@ -24,7 +24,13 @@ for (const id of pluginIds) {
   });
 }
 
-const bundlePaths = ["plugins/*/plugin.js", "plugins/*/ui/index.html", "plugins/*/ui/app-*.js"];
+const bundlePaths = [
+  "plugins/*/plugin.js",
+  "plugins/*/ui/index.html",
+  "plugins/*/ui/app-*.js",
+  "plugins/*/sdk-host/vendor/claude-agent-sdk.mjs",
+  "plugins/*/sdk-host/vendor/claude-agent-sdk.manifest.json",
+];
 
 let diff;
 try {

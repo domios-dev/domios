@@ -125,6 +125,27 @@ impl TranscriptStore {
         session_reservation_path(&self.inner.root, provider, session).try_exists()
     }
 
+    pub(in crate::service) fn persisted_router_session(
+        runtime_dir: &Path,
+        provider: &str,
+        session: &str,
+    ) -> io::Result<bool> {
+        let owners = match std::fs::read_dir(runtime_dir.join("transcripts")) {
+            Ok(owners) => owners,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        for owner in owners {
+            let owner = owner?;
+            if owner.file_type()?.is_dir()
+                && session_reservation_path(&owner.path(), provider, session).try_exists()?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn epoch_archive_source(&self, epoch: &ConciergeEpoch) -> io::Result<ContextEpochArchive> {
         let state = self.inner.state.lock();
         state.require_healthy()?;

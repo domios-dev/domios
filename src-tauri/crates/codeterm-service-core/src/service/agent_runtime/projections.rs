@@ -187,7 +187,12 @@ pub fn controls(svc: &ServiceContext, session: &Session, settings: RuntimeSettin
         super::model::RuntimePhase::Ready
     );
     if let (true, Some(previous), Some(current)) = (ready, &context.settings.model, &model) {
-        if previous != current {
+        if !super::chat_markers::same_model_for_marker(
+            &svc.agent_registry,
+            &session.provider,
+            previous,
+            current,
+        ) {
             let marker = super::chat_markers::Marker::ModelSwitch { model: current };
             super::chat_markers::append(svc, session, marker, at_now());
         }

@@ -38,6 +38,19 @@ pub(super) fn validate(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> 
             usage.compaction_threshold_tokens,
             usage.cost_micros,
         ),
+        AgentRuntimeEvent::PromptSuggestion {
+            turn_id,
+            suggestion,
+            ..
+        } => {
+            if !identifier(turn_id)
+                || suggestion.trim().is_empty()
+                || suggestion.chars().count() > 512
+            {
+                return Err(invalid("invalid prompt suggestion"));
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

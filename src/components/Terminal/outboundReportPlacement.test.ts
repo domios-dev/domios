@@ -1,5 +1,6 @@
 import { describe, expect, finish, it } from "../../test/standaloneTest";
-import { messageTimeMs, normalizeEpochMs, placeOutboundReports } from "./outboundReportPlacement";
+import { chatEntryTimeMs, messageTimeMs, normalizeEpochMs, placeOutboundReports } from "./outboundReportPlacement";
+import { placeChatRails } from "./chatBodyVisibility";
 
 const at = (ms: number | null) => ({ at: ms });
 const timeOf = (m: { at: number | null }) => m.at;
@@ -242,6 +243,67 @@ it("places a hidden issuing tool after the preceding visible source row", () => 
   });
   expect([...placed.afterIndex]).toEqual([[0, [0]]]);
   expect(placed.trailing).toEqual([]);
+});
+
+describe("answered ask sequence across live tool timestamps and eviction", () => {
+  it("anchors an earlier answered ask before later live tool rows whose time lives in toolStartedAtMs", () => {
+    const t0918 = Date.parse("2026-12-12T09:18:00.000Z");
+    const t0919 = Date.parse("2026-12-12T09:19:00.000Z");
+    const t1022 = Date.parse("2026-12-12T10:22:00.000Z");
+    const entries = [
+      { msg: { id: "m-0918", timestamp: new Date(t0918).toISOString() } },
+      { msg: { id: "tool-1022", toolStartedAtMs: t1022, toolCompletedAtMs: t1022 + 5_000 } },
+      { msg: { id: "reply-1022" } },
+    ];
+    const placed = placeChatRails({
+      visible: true,
+      hiddenBefore: false,
+      hiddenAfter: false,
+      messages: entries,
+      messageTimeMs: chatEntryTimeMs,
+      reportTimes: [],
+      askTimes: [t0919],
+    });
+    expect([...placed.asks.afterIndex.entries()]).toEqual([[0, [0]]]);
+    expect(placed.asks.trailing).toEqual([]);
+  });
+
+  it("uses askPositions when surrounding messages are untimed and hides older asks behind evicted history", () => {
+    const t0919 = Date.parse("2026-12-12T09:19:00.000Z");
+    const t1022 = Date.parse("2026-12-12T10:22:00.000Z");
+    const untimed = [
+      { msg: { id: "ask-origin", timestamp: undefined } },
+      { msg: { id: "later-work", timestamp: undefined } },
+    ];
+    const anchored = placeChatRails({
+      visible: true,
+      hiddenBefore: false,
+      hiddenAfter: false,
+      messages: untimed,
+      messageTimeMs: (entry) => chatEntryTimeMs(entry),
+      reportTimes: [],
+      askTimes: [t0919],
+      askPositions: {
+        sourceMessageIds: ["ask-origin", "later-work"],
+        messageId: ({ msg }) => msg.id,
+        reportMessageIds: ["ask-origin"],
+      },
+    });
+    expect([...anchored.asks.afterIndex.entries()]).toEqual([[0, [0]]]);
+    expect(anchored.asks.trailing).toEqual([]);
+
+    const afterEviction = placeChatRails({
+      visible: true,
+      hiddenBefore: true,
+      hiddenAfter: false,
+      messages: [{ msg: { id: "tail-1022", timestamp: new Date(t1022).toISOString() } }],
+      messageTimeMs: chatEntryTimeMs,
+      reportTimes: [],
+      askTimes: [t0919],
+    });
+    expect(afterEviction.asks.afterIndex.size).toBe(0);
+    expect(afterEviction.asks.trailing).toEqual([]);
+  });
 });
 
 finish();

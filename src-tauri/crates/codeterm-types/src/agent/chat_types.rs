@@ -266,6 +266,14 @@ where
     parse_known_vec(items).map_err(serde::de::Error::custom)
 }
 
+fn deserialize_display_subtype<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?
+        .filter(|value| value != "host_general_bootstrap"))
+}
+
 fn deserialize_known_optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -331,6 +339,11 @@ pub struct ChatMsg {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub inherited_from_session_id: Option<String>,
+    /// Verified provider-owned message cursor for branching from this complete
+    /// own-session assistant boundary; absent unless explicitly proven.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub fork_cursor: Option<String>,
     #[serde(rename = "type")]
     pub kind: String,
     pub content: String,
@@ -463,6 +476,7 @@ pub struct ChatMsg {
     /// System-message provenance (skill_context, <cmd>_meta, meta, …).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
+    #[serde(deserialize_with = "deserialize_display_subtype")]
     pub system_subtype: Option<String>,
     #[serde(
         rename = "timelineMarker",

@@ -1,5 +1,37 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Output;
+use std::sync::{Condvar, Mutex, PoisonError};
+
+static REMOVING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static REMOVED: Condvar = Condvar::new();
+
+pub struct RemovalClaim(String);
+
+/// Removal checks then deletes, so a second remover of the same lane waits here
+/// instead of reading a half-deleted checkout.
+pub fn claim_removal(worktree: &str) -> RemovalClaim {
+    let plain = codeterm_paths::strip_verbatim_prefix(worktree).replace('\\', "/");
+    let lane = comparable(&codeterm_paths::canonical_cwd_of_possibly_missing(&plain));
+    let mut removing = REMOVED
+        .wait_while(
+            REMOVING.lock().unwrap_or_else(PoisonError::into_inner),
+            |removing| removing.contains(&lane),
+        )
+        .unwrap_or_else(PoisonError::into_inner);
+    removing.insert(lane.clone());
+    RemovalClaim(lane)
+}
+
+impl Drop for RemovalClaim {
+    fn drop(&mut self) {
+        REMOVING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
+        REMOVED.notify_all();
+    }
+}
 
 pub fn git(cwd: &str, args: &[&str]) -> Result<Output, String> {
     let mut command = crate::process_util::git_command();

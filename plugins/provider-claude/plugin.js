@@ -1304,15 +1304,2330 @@ function parseSessionObservations(value) {
   return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object3(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
 }
 
+// plugins/provider-claude/src/runtimeAuth.ts
+function asObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function asText(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+function normalizeBillingMode(value) {
+  if (value === "subscription" || value === "api" || value === "sso") return value;
+  return "unknown";
+}
+function normalizeConfirmedBillingMethod(value) {
+  if (value === "subscription" || value === "api" || value === "sso") return value;
+  return null;
+}
+function normalizeCliAuth(value) {
+  if (value === "authenticated" || value === "signed_out") return value;
+  return "unknown";
+}
+function normalizeSdkAuth(value) {
+  if (value === "authorized" || value === "missing") return value;
+  return "unknown";
+}
+function normalizeEntitlement(value) {
+  if (value === "verified" || value === "blocked_unverified" || value === "api_key_authorized" || value === "not_required") {
+    return value;
+  }
+  return "unknown";
+}
+function extractAuthAuthority(value) {
+  const root = asObject(value);
+  const src = root.account && typeof root.account === "object" ? asObject(root.account) : root;
+  const billingMode = normalizeBillingMode(src.billingMode);
+  const confirmedBillingMethod = normalizeConfirmedBillingMethod(src.confirmedBillingMethod);
+  const cliAuth = normalizeCliAuth(src.cliAuth);
+  const sdkAuth = normalizeSdkAuth(src.sdkAuth);
+  let entitlement = normalizeEntitlement(src.entitlement);
+  if (billingMode === "subscription" && entitlement !== "verified" && entitlement !== "not_required") {
+    entitlement = "blocked_unverified";
+  }
+  const skipLogin = cliAuth === "authenticated";
+  const billingConfirmationRequired = src.billingConfirmationRequired === true || skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified";
+  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && (entitlement === "verified" || entitlement === "not_required" && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription")));
+  const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key." : sdkAuth === "missing" ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login." : cliAuth === "signed_out" ? "Sign in with Claude through the approved provider flow." : null : null);
+  return {
+    targetInstallationId: asText(src.targetInstallationId),
+    targetAccountId: asText(src.targetAccountId),
+    accountLabel: asText(src.accountLabel),
+    billingMode,
+    confirmedBillingMethod,
+    billingConfirmationRequired,
+    cliAuth,
+    sdkAuth,
+    entitlement,
+    skipLogin,
+    allowedForInference,
+    recoveryAction
+  };
+}
+function structuredAuthAuthorityDetail(authority) {
+  return JSON.stringify({
+    kind: "auth_authority",
+    version: 1,
+    targetInstallationId: authority.targetInstallationId,
+    targetAccount: authority.targetAccountId,
+    accountLabel: authority.accountLabel,
+    billingMode: authority.billingMode,
+    confirmedBillingMethod: authority.confirmedBillingMethod,
+    billingConfirmationRequired: authority.billingConfirmationRequired,
+    cliAuth: authority.cliAuth,
+    sdkAuth: authority.sdkAuth,
+    entitlement: authority.entitlement,
+    skipLogin: authority.skipLogin,
+    allowedForInference: authority.allowedForInference
+  });
+}
+function accountAuthEvent(value) {
+  const authority = extractAuthAuthority(value);
+  const billingMode = authority.billingMode === "sso" ? "unknown" : authority.billingMode;
+  const detail = structuredAuthAuthorityDetail(authority);
+  if (authority.cliAuth === "signed_out") {
+    return {
+      kind: "auth",
+      state: "signedOut",
+      billingMode,
+      detail
+    };
+  }
+  if (authority.cliAuth === "authenticated") {
+    return {
+      kind: "auth",
+      state: "signedIn",
+      billingMode,
+      detail
+    };
+  }
+  return {
+    kind: "auth",
+    state: "unknown",
+    billingMode,
+    detail
+  };
+}
+
+// plugins/provider-claude/src/runtimePrompts.ts
+function asObject2(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function asText2(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+function toJson(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+function fail(code, message) {
+  throw { code, message };
+}
+function normalizePermissionAction(value) {
+  if (value === "read" || value === "write" || value === "command" || value === "other") {
+    return value;
+  }
+  return "other";
+}
+function extractQuestionItems(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const out = [];
+  const seenIds = /* @__PURE__ */ new Set();
+  for (let i = 0; i < list.length && out.length < 16; i++) {
+    const item = asObject2(list[i]);
+    const question = asText2(item.question);
+    if (!question) continue;
+    let id = asText2(item.id) ?? `q-${i + 1}`;
+    if (seenIds.has(id)) id = `q-${i + 1}-${out.length + 1}`;
+    seenIds.add(id);
+    const header = asText2(item.header) ?? `Question ${out.length + 1}`;
+    const rawOpts = Array.isArray(item.options) ? item.options : [];
+    const options = [];
+    const seenOpts = /* @__PURE__ */ new Set();
+    for (const rawOpt of rawOpts) {
+      const optObj = asObject2(rawOpt);
+      const label = asText2(optObj.label) ?? (typeof rawOpt === "string" ? asText2(rawOpt) : void 0);
+      if (!label || seenOpts.has(label)) continue;
+      seenOpts.add(label);
+      options.push({ label, description: asText2(optObj.description) ?? "" });
+    }
+    out.push({
+      id,
+      header,
+      question,
+      options,
+      multiSelect: item.multiSelect === true
+    });
+  }
+  return out;
+}
+function buildPermissionPromptEvent(threadId, requestId, params, turnId) {
+  const toolName = asText2(params.toolName) ?? "tool";
+  const summary = asText2(params.summary) ?? `Allow ${toolName}?`;
+  const allowAlways = params.allowAlways === true;
+  const action = normalizePermissionAction(params.action);
+  const options = [
+    { label: "Allow once", value: "allow_once" },
+    ...allowAlways ? [{ label: "Always allow", value: "allow_always" }] : [],
+    { label: "Reject", value: "reject_once" },
+    { label: "Always reject", value: "reject_always" }
+  ];
+  const permission = {
+    action,
+    options: [
+      { value: "allow_once", decision: "allow_once" },
+      ...allowAlways ? [{ value: "allow_always", decision: "allow_always" }] : [],
+      { value: "reject_once", decision: "reject_once" },
+      { value: "reject_always", decision: "reject_always" }
+    ]
+  };
+  const fileDiffs = Array.isArray(params.fileDiffs) && params.fileDiffs.length > 0 ? toJson(params.fileDiffs) : void 0;
+  const prompt = {
+    question: summary,
+    options
+  };
+  return [
+    {
+      kind: "prompt",
+      threadId,
+      requestId,
+      prompt,
+      permission,
+      ...fileDiffs ? { fileDiffs } : {}
+    },
+    {
+      kind: "turnState",
+      threadId,
+      ...turnId ? { turnId } : {},
+      state: "needs_input",
+      detail: "awaitingApproval"
+    }
+  ];
+}
+function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
+  const questions = extractQuestionItems(params.questions ?? asObject2(params.input).questions);
+  if (questions.length === 0) return [];
+  const headline = questions.length === 1 ? questions[0].question : `${questions[0].header}: ${questions[0].question}`;
+  const prompt = {
+    question: headline,
+    options: []
+  };
+  const elicitation = toJson({
+    mode: "questions",
+    message: headline,
+    questions
+  });
+  return [
+    {
+      kind: "prompt",
+      threadId,
+      requestId,
+      prompt,
+      elicitation
+    },
+    {
+      kind: "turnState",
+      threadId,
+      ...turnId ? { turnId } : {},
+      state: "needs_input",
+      detail: "awaitingInput"
+    }
+  ];
+}
+function buildRuntimeAnswerReply(method, params, answer2) {
+  const data = asObject2(params);
+  if (method === "permission/request") {
+    if (answer2.kind === "cancel") {
+      return { decision: "reject_once", message: "Permission cancelled by owner" };
+    }
+    if (answer2.kind !== "choice" || answer2.values.length !== 1) {
+      fail("invalid_schema", "Permission answer requires exactly one declared option");
+    }
+    const chosen = answer2.values[0];
+    const allowed = data.allowAlways === true ? ["allow_once", "allow_always", "reject_once", "reject_always"] : ["allow_once", "reject_once", "reject_always"];
+    if (!allowed.includes(chosen)) {
+      fail("invalid_schema", `Permission option '${chosen}' is not valid for this request`);
+    }
+    return { decision: chosen };
+  }
+  if (method === "question/request") {
+    if (answer2.kind === "cancel") {
+      return { action: "cancel" };
+    }
+    if (answer2.kind !== "text") {
+      fail("invalid_schema", "Structured question requires a JSON answer payload");
+    }
+    let parsed;
+    try {
+      const raw = JSON.parse(answer2.text);
+      parsed = asObject2(raw);
+    } catch {
+      fail("invalid_schema", "Structured question answer must be valid JSON");
+    }
+    if (parsed.action === "cancel") {
+      return { action: "cancel" };
+    }
+    if (parsed.action !== "answer") {
+      fail("invalid_schema", "Structured question action must be 'answer' or 'cancel'");
+    }
+    const answersObj = asObject2(parsed.answers);
+    const questions = extractQuestionItems(data.questions ?? asObject2(data.input).questions);
+    if (questions.length === 0) {
+      fail("invalid_schema", "Pending question request has no declared questions");
+    }
+    const validIds = new Set(questions.map((q) => q.id));
+    for (const key of Object.keys(answersObj)) {
+      if (!validIds.has(key)) {
+        fail("invalid_schema", `Unknown question id '${key}'`);
+      }
+    }
+    const normalized = {};
+    for (const q of questions) {
+      const rawValue = answersObj[q.id];
+      if (Array.isArray(rawValue)) {
+        const items = rawValue.filter((item) => typeof item === "string" && item.trim().length > 0).map((item) => item.trim());
+        if (items.length === 0) {
+          fail("invalid_schema", `Question '${q.header}' requires at least one answer`);
+        }
+        if (!q.multiSelect && items.length > 1) {
+          fail("invalid_schema", `Question '${q.header}' accepts a single answer`);
+        }
+        normalized[q.id] = q.multiSelect ? items : items[0];
+      } else if (typeof rawValue === "string" && rawValue.trim().length > 0) {
+        normalized[q.id] = rawValue.trim();
+      } else {
+        fail("invalid_schema", `Question '${q.header}' requires an answer`);
+      }
+    }
+    return toJson({ action: "answer", answers: normalized });
+  }
+  fail("unsupported", `Unsupported pending Claude runtime request: ${method}`);
+}
+
+// plugins/provider-claude/src/runtimeStoredHistory.ts
+var MAX_TOOL_RESULT_CHARS = 32768;
+var NATIVE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isNativeClaudeAssistantUuid(value) {
+  return typeof value === "string" && value.length === 36 && NATIVE_UUID_RE.test(value);
+}
+function asObject3(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function asText3(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+function toJson2(value) {
+  return JSON.parse(JSON.stringify(value ?? {}));
+}
+function isSidechainRecord(raw) {
+  return raw.isSidechain === true || raw.is_sidechain === true;
+}
+function isMetaRecord(raw) {
+  return raw.isMeta === true || raw.is_meta === true;
+}
+function isTranscriptOnlyRecord(raw) {
+  return raw.isVisibleInTranscriptOnly === true || raw.is_visible_in_transcript_only === true;
+}
+function isCompactSummaryRecord(raw) {
+  return raw.isCompactSummary === true || raw.is_compact_summary === true;
+}
+function isApiErrorRecord(raw) {
+  return raw.isApiErrorMessage === true || raw.is_api_error_message === true;
+}
+function toClaudeEntry(raw, messageContent) {
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : void 0;
+  const content = messageContent !== void 0 ? messageContent : typeof rawMessage?.content === "string" ? rawMessage.content : typeof raw.content === "string" ? raw.content : void 0;
+  const metaFlag = isMetaRecord(raw) ? true : typeof raw.isMeta === "boolean" ? raw.isMeta : typeof raw.is_meta === "boolean" ? raw.is_meta : void 0;
+  return {
+    ...typeof raw.type === "string" ? { type: raw.type } : {},
+    ...metaFlag !== void 0 ? { isMeta: metaFlag } : {},
+    ...content !== void 0 ? { message: { content } } : {}
+  };
+}
+function summarizeTool(toolName, input) {
+  const lower = toolName.toLowerCase();
+  let toolKind = "generic";
+  if (["read", "glob", "grep", "ls", "webfetch", "websearch", "notebookread"].includes(lower)) {
+    toolKind = "read";
+  } else if (["edit", "write", "multiedit", "notebookedit"].includes(lower)) {
+    toolKind = "edit";
+  } else if (["bash", "bashoutput", "killshell"].includes(lower)) {
+    toolKind = "command";
+  } else if (["agent", "task"].includes(lower)) {
+    toolKind = "agent";
+  }
+  const obj = asObject3(input);
+  const rawArg = asText3(obj.command) ?? asText3(obj.file_path) ?? asText3(obj.path) ?? asText3(obj.pattern) ?? asText3(obj.url) ?? asText3(obj.description);
+  const toolArgs = rawArg ? rawArg.replace(/\s+/g, " ").slice(0, 140) : void 0;
+  return { toolKind, ...toolArgs ? { toolArgs } : {} };
+}
+function extractToolResultText(content) {
+  let raw = "";
+  if (typeof content === "string") {
+    raw = content;
+  } else if (Array.isArray(content)) {
+    raw = content.map((entry) => {
+      if (typeof entry === "string") return entry;
+      const obj = asObject3(entry);
+      if (typeof obj.text === "string") return obj.text;
+      return JSON.stringify(entry);
+    }).join("\n");
+  } else if (content && typeof content === "object") {
+    raw = JSON.stringify(content);
+  }
+  return raw.length > MAX_TOOL_RESULT_CHARS ? `${raw.slice(0, MAX_TOOL_RESULT_CHARS)}
+[truncated]` : raw;
+}
+function claudeStoredHistoryAvailable(sessionId, head) {
+  if (!sessionId || !head) return false;
+  let matched = false;
+  for (const line of head.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      continue;
+    }
+    const obj = asObject3(parsed);
+    const sid = asText3(obj.sessionId) ?? asText3(obj.session_id);
+    if (sid && sid !== sessionId) return false;
+    if (sid === sessionId) matched = true;
+  }
+  return matched;
+}
+function runtimeStoredHistory(sessionId, records) {
+  const parsed = [];
+  const lines = String(records || "").split("\n");
+  for (let row = 0; row < lines.length; row++) {
+    const trimmed = lines[row].trim();
+    if (!trimmed) continue;
+    try {
+      parsed.push({ row, value: JSON.parse(trimmed) });
+    } catch {
+    }
+  }
+  return projectClaudeRecords(sessionId, parsed);
+}
+function runtimeStoredRecords(sessionId, records) {
+  const normalized = [];
+  for (const record3 of records) {
+    if (record3.oversized) {
+      normalized.push({
+        row: record3.row,
+        value: {
+          type: "oversized_record",
+          uuid: `oversized-${record3.row}`
+        }
+      });
+    } else {
+      normalized.push({ row: record3.row, value: record3.value });
+    }
+  }
+  return projectClaudeRecords(sessionId, normalized);
+}
+function isToolResultOnlyUserRecord(raw) {
+  if (raw.type !== "user" || isCompactSummaryRecord(raw)) return false;
+  const msg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : raw;
+  if (!Array.isArray(msg.content) || msg.content.length === 0) return false;
+  let sawToolResult = false;
+  for (const entry of msg.content) {
+    const block = asObject3(entry);
+    if (block.type === "tool_result") {
+      sawToolResult = true;
+      continue;
+    }
+    if (block.type === "text" && typeof block.text === "string" && (!block.text.trim() || isImageDisplayMetadata(toClaudeEntry(raw, block.text)))) {
+      continue;
+    }
+    return false;
+  }
+  return sawToolResult;
+}
+function assistantContentStats(raw) {
+  const rawMsg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : void 0;
+  const msg = rawMsg ?? raw;
+  const msgId = rawMsg ? asText3(rawMsg.id) : void 0;
+  const syntheticModel = rawMsg?.model === "<synthetic>";
+  const toolUseStopReason = rawMsg?.stop_reason === "tool_use" || rawMsg?.stop_reason === "pause_turn" || rawMsg?.stop_reason === "refusal";
+  if (typeof msg.content === "string") {
+    return {
+      hasText: msg.content.length > 0,
+      lastTextBlockIndex: msg.content.length > 0 ? 0 : -1,
+      hasToolUse: false,
+      msgId,
+      syntheticModel,
+      toolUseStopReason
+    };
+  }
+  if (!Array.isArray(msg.content)) {
+    return { hasText: false, lastTextBlockIndex: -1, hasToolUse: false, msgId, syntheticModel, toolUseStopReason };
+  }
+  let hasToolUse = false;
+  let lastTextBlockIndex = -1;
+  for (let b = 0; b < msg.content.length; b++) {
+    const block = asObject3(msg.content[b]);
+    if (block.type === "tool_use") hasToolUse = true;
+    if (block.type === "text" && typeof block.text === "string" && block.text.length > 0) {
+      lastTextBlockIndex = b;
+    }
+  }
+  return {
+    hasText: lastTextBlockIndex >= 0,
+    lastTextBlockIndex,
+    hasToolUse,
+    msgId,
+    syntheticModel,
+    toolUseStopReason
+  };
+}
+function withForkCursor(row, cursor) {
+  return cursor ? { ...row, forkCursor: cursor } : row;
+}
+function computeEligibleAssistantCursors(records, sessionId) {
+  const uuidCounts = /* @__PURE__ */ new Map();
+  const byUuid = /* @__PURE__ */ new Map();
+  const msgIdsWithToolUse = /* @__PURE__ */ new Set();
+  const lastTextIndexByMsgId = /* @__PURE__ */ new Map();
+  let hasChainLinks = false;
+  let activeLeafUuid;
+  for (let idx = 0; idx < records.length; idx++) {
+    const raw = asObject3(records[idx].value);
+    if (isSidechainRecord(raw)) continue;
+    const uuid = asText3(raw.uuid);
+    if (uuid) {
+      uuidCounts.set(uuid, (uuidCounts.get(uuid) ?? 0) + 1);
+      if (raw.type !== "progress") {
+        byUuid.set(uuid, raw);
+        const hasParentLink = Boolean(asText3(raw.parentUuid) || asText3(raw.logicalParentUuid));
+        if (hasParentLink) hasChainLinks = true;
+        const isChainNode = raw.type === "user" || raw.type === "assistant" || raw.type === "attachment" || raw.type === "system" && raw.subtype === "compact_boundary";
+        if (isChainNode && hasParentLink) {
+          activeLeafUuid = uuid;
+        }
+      }
+    }
+    if (raw.type === "assistant" && !isMetaRecord(raw) && !isTranscriptOnlyRecord(raw) && !isCompactSummaryRecord(raw) && !isApiErrorRecord(raw) && raw.parent_tool_use_id == null && !raw.parent_agent_id) {
+      const stats = assistantContentStats(raw);
+      if (stats.msgId) {
+        if (stats.hasToolUse || stats.toolUseStopReason) msgIdsWithToolUse.add(stats.msgId);
+        if (stats.hasText) lastTextIndexByMsgId.set(stats.msgId, idx);
+      }
+    }
+  }
+  let activeChainUuids = null;
+  if (hasChainLinks && activeLeafUuid) {
+    activeChainUuids = /* @__PURE__ */ new Set();
+    let current = activeLeafUuid;
+    while (current && !activeChainUuids.has(current)) {
+      activeChainUuids.add(current);
+      const node = byUuid.get(current);
+      if (!node) break;
+      current = asText3(node.parentUuid) ?? asText3(node.logicalParentUuid);
+    }
+  }
+  const eligible = /* @__PURE__ */ new Map();
+  for (let idx = 0; idx < records.length; idx++) {
+    const raw = asObject3(records[idx].value);
+    if (raw.type !== "assistant" || isSidechainRecord(raw) || isMetaRecord(raw) || isCompactSummaryRecord(raw) || isTranscriptOnlyRecord(raw) || isApiErrorRecord(raw) || raw.parent_tool_use_id != null || Boolean(raw.parent_agent_id)) {
+      continue;
+    }
+    const recordSid = asText3(raw.sessionId) ?? asText3(raw.session_id);
+    if (!recordSid || recordSid !== sessionId) continue;
+    const rawUuid = asText3(raw.uuid);
+    if (!isNativeClaudeAssistantUuid(rawUuid)) continue;
+    if (uuidCounts.get(rawUuid) !== 1) continue;
+    if (activeChainUuids !== null && !activeChainUuids.has(rawUuid)) continue;
+    const stats = assistantContentStats(raw);
+    if (stats.syntheticModel || stats.toolUseStopReason || stats.hasToolUse || !stats.hasText) continue;
+    if (stats.msgId && (msgIdsWithToolUse.has(stats.msgId) || lastTextIndexByMsgId.get(stats.msgId) !== idx)) continue;
+    let followedByToolResult = false;
+    for (let next = idx + 1; next < records.length; next++) {
+      const candidate = asObject3(records[next].value);
+      if (isSidechainRecord(candidate) || isMetaRecord(candidate) || isTranscriptOnlyRecord(candidate) || isCompactSummaryRecord(candidate) || candidate.type === "progress" || candidate.type === "system") {
+        continue;
+      }
+      if (isToolResultOnlyUserRecord(candidate)) followedByToolResult = true;
+      break;
+    }
+    if (followedByToolResult) continue;
+    eligible.set(idx, { uuid: rawUuid, lastTextBlockIndex: stats.lastTextBlockIndex });
+  }
+  return eligible;
+}
+function projectClaudeRecords(sessionId, records) {
+  const rows = [];
+  const toolRowsById = /* @__PURE__ */ new Map();
+  const blockCursorByMsgId = /* @__PURE__ */ new Map();
+  const seenUuidBlockByMsgId = /* @__PURE__ */ new Map();
+  let seq = 0;
+  let childOrdinal = 0;
+  for (const { value } of records) {
+    const raw = asObject3(value);
+    const recordSid = asText3(raw.sessionId) ?? asText3(raw.session_id);
+    if (recordSid && recordSid !== sessionId) {
+      throw new Error("Stored Claude session identity differs");
+    }
+  }
+  const eligibleCursors = computeEligibleAssistantCursors(records, sessionId);
+  for (let idx = 0; idx < records.length; idx++) {
+    const { row, value } = records[idx];
+    const raw = asObject3(value);
+    if (isSidechainRecord(raw) || isImageDisplayMetadata(toClaudeEntry(raw)) || isMetaRecord(raw) && !isCompactSummaryRecord(raw)) continue;
+    const baseId = asText3(raw.uuid) ?? `hist-${row}`;
+    const timestamp2 = asText3(raw.timestamp);
+    if (raw.type === "oversized_record") {
+      rows.push({
+        id: baseId,
+        seq: ++seq,
+        type: "system",
+        content: "[content truncated: history item exceeds display budget]"
+      });
+      continue;
+    }
+    if (raw.type === "system") {
+      if (raw.subtype === "compact_boundary") {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "system",
+          systemSubtype: "compact_boundary",
+          content: "Context compacted",
+          ...timestamp2 ? { timestamp: timestamp2 } : {}
+        });
+      } else if (raw.subtype === "api_error" && typeof raw.error === "string") {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "system",
+          systemSubtype: "api_error",
+          content: raw.error,
+          ...timestamp2 ? { timestamp: timestamp2 } : {}
+        });
+      }
+      continue;
+    }
+    if (raw.type === "user") {
+      const msg = raw.message && typeof raw.message === "object" ? asObject3(raw.message) : raw;
+      if (isCompactSummaryRecord(raw)) {
+        const text2 = typeof msg.content === "string" ? msg.content : "";
+        if (text2.trim()) {
+          rows.push({
+            id: baseId,
+            seq: ++seq,
+            type: "system",
+            systemSubtype: "compact_summary",
+            content: text2,
+            collapsed: true,
+            ...timestamp2 ? { timestamp: timestamp2 } : {}
+          });
+        }
+        continue;
+      }
+      if (typeof msg.content === "string") {
+        if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "user",
+          content: msg.content,
+          ...timestamp2 ? { timestamp: timestamp2 } : {}
+        });
+        continue;
+      }
+      if (!Array.isArray(msg.content)) continue;
+      const textParts = [];
+      const attachments = [];
+      let imageIndex = 0;
+      for (const entry of msg.content) {
+        const block = asObject3(entry);
+        if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
+          const target = toolRowsById.get(block.tool_use_id);
+          if (target) {
+            target.toolResult = extractToolResultText(block.content);
+            target.toolError = block.is_error === true;
+            target.toolStatus = block.is_error === true ? "error" : "completed";
+            target.toolPairing = "paired";
+          }
+          continue;
+        }
+        if (block.type === "text" && typeof block.text === "string") {
+          if (!isImageDisplayMetadata(toClaudeEntry(raw, block.text))) textParts.push(block.text);
+        } else if (block.type === "image") {
+          imageIndex++;
+          const source = asObject3(block.source);
+          attachments.push({
+            id: `${baseId}:img:${imageIndex}`,
+            mimeType: typeof source.media_type === "string" ? source.media_type : "image/png"
+          });
+        } else if (block.type === "document") {
+          imageIndex++;
+          const source = asObject3(block.source);
+          attachments.push({
+            id: `${baseId}:doc:${imageIndex}`,
+            mimeType: typeof source.media_type === "string" ? source.media_type : "application/pdf"
+          });
+        }
+      }
+      const content = textParts.join("\n").trim();
+      if (content || attachments.length > 0) {
+        rows.push({
+          id: baseId,
+          seq: ++seq,
+          type: "user",
+          content,
+          ...attachments.length > 0 ? { attachments } : {},
+          ...timestamp2 ? { timestamp: timestamp2 } : {}
+        });
+      }
+      continue;
+    }
+    if (raw.type === "assistant") {
+      const rawMsg = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject3(raw.message) : void 0;
+      const msg = rawMsg ?? raw;
+      const msgId = rawMsg ? asText3(rawMsg.id) : void 0;
+      const rawUuid = asText3(raw.uuid);
+      const cursorInfo = eligibleCursors.get(idx);
+      if (typeof msg.content === "string") {
+        if (!msg.content) continue;
+        rows.push(withForkCursor({
+          id: msgId ? `${msgId}:text:0` : baseId,
+          seq: ++seq,
+          type: "assistant",
+          content: msg.content,
+          ...timestamp2 ? { timestamp: timestamp2 } : {}
+        }, cursorInfo?.uuid));
+        continue;
+      }
+      if (!Array.isArray(msg.content)) continue;
+      let singleBlockIdx;
+      if (msgId) {
+        if (msg.content.length === 1) {
+          const apiIdx = typeof raw.apiBlockIndex === "number" && Number.isSafeInteger(raw.apiBlockIndex) && raw.apiBlockIndex >= 0 ? raw.apiBlockIndex : void 0;
+          const uuidKey = rawUuid ? `${msgId}:${rawUuid}` : void 0;
+          if (apiIdx !== void 0) {
+            singleBlockIdx = apiIdx;
+          } else if (uuidKey && seenUuidBlockByMsgId.has(uuidKey)) {
+            singleBlockIdx = seenUuidBlockByMsgId.get(uuidKey);
+          } else {
+            singleBlockIdx = blockCursorByMsgId.get(msgId) ?? 0;
+          }
+          if (uuidKey && singleBlockIdx !== void 0) {
+            seenUuidBlockByMsgId.set(uuidKey, singleBlockIdx);
+          }
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, (singleBlockIdx ?? 0) + 1));
+        } else if (msg.content.length > 1) {
+          blockCursorByMsgId.set(msgId, Math.max(blockCursorByMsgId.get(msgId) ?? 0, msg.content.length));
+        }
+      }
+      for (let b = 0; b < msg.content.length; b++) {
+        const block = asObject3(msg.content[b]);
+        const blockIdx = singleBlockIdx !== void 0 ? singleBlockIdx : b;
+        if (block.type === "thinking") {
+          const thought = typeof block.thinking === "string" ? block.thinking : typeof block.text === "string" ? block.text : "";
+          if (!thought) continue;
+          rows.push({
+            id: msgId ? `${msgId}:thinking:${blockIdx}` : `${baseId}:thinking:${b}`,
+            seq: ++seq,
+            type: "thinking",
+            content: thought,
+            collapsed: true,
+            ...timestamp2 ? { timestamp: timestamp2 } : {}
+          });
+        } else if (block.type === "text" && typeof block.text === "string" && block.text) {
+          rows.push(withForkCursor({
+            id: msgId ? `${msgId}:text:${blockIdx}` : b === 0 && msg.content.length === 1 ? baseId : `${baseId}:text:${b}`,
+            seq: ++seq,
+            type: "assistant",
+            content: block.text,
+            ...timestamp2 ? { timestamp: timestamp2 } : {}
+          }, cursorInfo && cursorInfo.lastTextBlockIndex === b ? cursorInfo.uuid : void 0));
+        } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+          const { toolKind, toolArgs } = summarizeTool(block.name, block.input);
+          const inputObj = asObject3(block.input);
+          const row2 = toolKind === "agent" ? {
+            id: block.id,
+            seq: ++seq,
+            type: "tool_call",
+            content: "",
+            toolId: block.id,
+            toolKind: "agent",
+            toolName: "agent_activity",
+            toolStatus: "completed",
+            ...toolArgs ? { toolArgs } : {},
+            // Historical child rows never carry live binding markers so replay cannot invent active work.
+            toolInput: toJson2({
+              agent_ordinal: ++childOrdinal,
+              agent_state: "completed",
+              ...typeof inputObj.description === "string" ? { agent_description: inputObj.description } : {},
+              ...typeof inputObj.model === "string" ? { agent_model: inputObj.model } : {}
+            }),
+            collapsed: true,
+            ...timestamp2 ? { timestamp: timestamp2 } : {}
+          } : {
+            id: block.id,
+            seq: ++seq,
+            type: "tool_call",
+            content: "",
+            toolId: block.id,
+            toolKind,
+            toolName: block.name,
+            toolStatus: "completed",
+            ...toolArgs ? { toolArgs } : {},
+            toolInput: toJson2(inputObj),
+            collapsed: true,
+            ...timestamp2 ? { timestamp: timestamp2 } : {}
+          };
+          toolRowsById.set(block.id, row2);
+          rows.push(row2);
+        }
+      }
+    }
+  }
+  return rows;
+}
+
+// plugins/provider-claude/src/runtimeReduce.ts
+var STREAM_ITEM_CAP = 512;
+var ASCII_ONLY = /^[\x00-\x7f]*$/;
+var NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
+function utf8ByteLength(value) {
+  if (ASCII_ONLY.test(value)) return value.length;
+  let bytes2 = value.length;
+  NON_ASCII_RUN.lastIndex = 0;
+  for (let match = NON_ASCII_RUN.exec(value); match; match = NON_ASCII_RUN.exec(value)) {
+    const code = match[0].charCodeAt(0);
+    bytes2 += code <= 2047 || code >= 55296 && code <= 56319 && match[0].length >= 2 ? match[0].length : match[0].length * 2;
+  }
+  return bytes2;
+}
+function textDigest(value) {
+  let a = 2166136261;
+  let b = 2135587861;
+  for (let i = 0; i < value.length; i++) {
+    const unit = value.charCodeAt(i);
+    a = Math.imul(a ^ unit, 16777619) >>> 0;
+    const mixed = Math.imul(b ^ unit, 2654435761) >>> 0;
+    b = (mixed ^ mixed >>> 15) >>> 0;
+  }
+  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
+}
+function boundStreamItems(map) {
+  const keys = Object.keys(map);
+  if (keys.length <= STREAM_ITEM_CAP) return;
+  let excess = keys.length - STREAM_ITEM_CAP;
+  for (const key of keys) {
+    if (excess <= 0) break;
+    if (map[key].finalized) {
+      delete map[key];
+      excess--;
+    }
+  }
+  if (excess > 0) {
+    for (const key of Object.keys(map)) {
+      if (excess <= 0) break;
+      delete map[key];
+      excess--;
+    }
+  }
+}
+function asObject4(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function asText4(value) {
+  return typeof value === "string" && value.trim() ? value : void 0;
+}
+function asNonNegInt(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : void 0;
+}
+function toJson3(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+function initState(ctx, raw) {
+  const prev = asObject4(raw);
+  if (prev.epoch === ctx.epoch && prev.bindingNonce === ctx.bindingNonce && prev.threadId === ctx.threadId) {
+    const items = /* @__PURE__ */ Object.create(null);
+    const prevItems = asObject4(prev.items);
+    for (const [id, item] of Object.entries(prevItems)) {
+      items[id] = { ...item };
+    }
+    const streamItems = /* @__PURE__ */ Object.create(null);
+    const prevStreamItems = asObject4(prev.streamItems);
+    for (const [id, rawStream] of Object.entries(prevStreamItems)) {
+      const s = asObject4(rawStream);
+      const kind = s.type === "thinking" ? "thinking" : s.type === "assistant" ? "assistant" : void 0;
+      if (kind && typeof s.seq === "number" && Number.isSafeInteger(s.seq) && typeof s.bytes === "number" && Number.isSafeInteger(s.bytes) && s.bytes >= 0) {
+        streamItems[id] = {
+          seq: s.seq,
+          type: kind,
+          ...typeof s.turnId === "string" && s.turnId ? { turnId: s.turnId } : {},
+          bytes: s.bytes,
+          finalized: s.finalized === true,
+          ...typeof s.finalDigest === "string" ? { finalDigest: s.finalDigest } : {}
+        };
+      }
+    }
+    const children = /* @__PURE__ */ Object.create(null);
+    const prevChildren = asObject4(prev.children);
+    for (const [id, child] of Object.entries(prevChildren)) {
+      const c = asObject4(child);
+      if (typeof c.parentThreadId === "string" && typeof c.ordinal === "number") {
+        children[id] = { parentThreadId: c.parentThreadId, ordinal: c.ordinal };
+      }
+    }
+    return {
+      epoch: ctx.epoch,
+      bindingNonce: ctx.bindingNonce,
+      threadId: ctx.threadId,
+      seq: typeof prev.seq === "number" ? prev.seq : 0,
+      activeTurnId: typeof prev.activeTurnId === "string" ? prev.activeTurnId : ctx.activeTurnId,
+      ...typeof prev.lastSuccessfulTurnId === "string" ? { lastSuccessfulTurnId: prev.lastSuccessfulTurnId } : {},
+      items,
+      streamItems,
+      completedTurns: Array.isArray(prev.completedTurns) ? [...prev.completedTurns] : [],
+      suggestedTurns: Array.isArray(prev.suggestedTurns) ? [...prev.suggestedTurns] : [],
+      evidencedSends: Array.isArray(prev.evidencedSends) ? [...prev.evidencedSends] : [],
+      children
+    };
+  }
+  return {
+    epoch: ctx.epoch,
+    bindingNonce: ctx.bindingNonce,
+    threadId: ctx.threadId,
+    seq: 0,
+    activeTurnId: ctx.activeTurnId,
+    items: /* @__PURE__ */ Object.create(null),
+    streamItems: /* @__PURE__ */ Object.create(null),
+    completedTurns: [],
+    suggestedTurns: [],
+    evidencedSends: [],
+    children: /* @__PURE__ */ Object.create(null)
+  };
+}
+function stamp(state, row, turnId) {
+  const prev = state.items[row.id];
+  const stamped = {
+    ...row,
+    seq: prev?.seq ?? ++state.seq,
+    ...turnId && !row.toolFlowId ? { toolFlowId: turnId } : {}
+  };
+  state.items[row.id] = stamped;
+  return stamped;
+}
+function normalizeCommands(raw) {
+  if (!Array.isArray(raw)) return void 0;
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of raw) {
+    if (out.length >= 128) break;
+    const obj = asObject4(entry);
+    const name = asText4(obj.name);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const description = typeof obj.description === "string" ? obj.description.trim().slice(0, 256) : "";
+    const argumentHint = asText4(obj.argumentHint);
+    out.push({ name, description, ...argumentHint ? { argumentHint } : {} });
+  }
+  return out;
+}
+function parseUsage(params, threadId, turnId) {
+  const u = asObject4(params.usage);
+  const inputTokens = asNonNegInt(u.input_tokens);
+  const outputTokens = asNonNegInt(u.output_tokens);
+  if (inputTokens === void 0 || outputTokens === void 0) return void 0;
+  const cacheRead = asNonNegInt(u.cache_read_tokens ?? u.cache_read_input_tokens);
+  const cacheWrite = asNonNegInt(u.cache_write_tokens ?? u.cache_creation_input_tokens);
+  const costMicros = asNonNegInt(u.cost_micros) ?? (typeof params.totalCostUsd === "number" && Number.isFinite(params.totalCostUsd) && params.totalCostUsd >= 0 ? Math.round(params.totalCostUsd * 1e6) : void 0);
+  const responseId = asText4(params.responseId) ?? (turnId ? `${threadId}:${turnId}` : void 0);
+  const usedTokens = asNonNegInt(params.used_tokens ?? u.used_tokens);
+  const windowTokens = asNonNegInt(params.window_tokens ?? u.window_tokens);
+  const threshold = asNonNegInt(params.compaction_threshold_tokens ?? u.compaction_threshold_tokens);
+  return {
+    ...responseId ? { response_id: responseId } : {},
+    input_tokens: inputTokens,
+    output_tokens: outputTokens,
+    ...costMicros !== void 0 ? { cost_micros: costMicros } : {},
+    ...cacheRead !== void 0 ? { cache_read_tokens: cacheRead } : {},
+    ...cacheWrite !== void 0 ? { cache_write_tokens: cacheWrite } : {},
+    ...usedTokens !== void 0 ? { used_tokens: usedTokens } : {},
+    ...windowTokens !== void 0 ? { window_tokens: windowTokens } : {},
+    ...threshold !== void 0 ? { compaction_threshold_tokens: threshold } : {}
+  };
+}
+function parseRateLimits(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (out.length >= 4) break;
+    const obj = asObject4(item);
+    const window = asText4(obj.window);
+    const usedPercent = typeof obj.usedPercent === "number" && Number.isFinite(obj.usedPercent) ? Math.max(0, Math.min(100, obj.usedPercent)) : void 0;
+    if (!window || usedPercent === void 0) continue;
+    const resetsAt = asNonNegInt(obj.resetsAt);
+    const windowMinutes = asNonNegInt(obj.windowMinutes);
+    out.push({
+      window,
+      usedPercent,
+      ...resetsAt !== void 0 && resetsAt > 0 ? { resetsAt } : {},
+      ...windowMinutes !== void 0 && windowMinutes > 0 ? { windowMinutes } : {}
+    });
+  }
+  return out;
+}
+function extractLegacyDeltaText(message) {
+  if (typeof message.text === "string") return message.text;
+  if (typeof message.delta === "string") return message.delta;
+  const nested = asObject4(message.message);
+  if (typeof nested.content === "string") return nested.content;
+  if (Array.isArray(nested.content)) {
+    return nested.content.map((part) => {
+      const block = asObject4(part);
+      return block.type === "text" && typeof block.text === "string" ? block.text : "";
+    }).join("");
+  }
+  return "";
+}
+function toClaudeEntry2(raw, messageContent) {
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject4(raw.message) : void 0;
+  const content = messageContent !== void 0 ? messageContent : typeof rawMessage?.content === "string" ? rawMessage.content : typeof raw.content === "string" ? raw.content : void 0;
+  return {
+    ...typeof raw.type === "string" ? { type: raw.type } : {},
+    ...typeof raw.isMeta === "boolean" ? { isMeta: raw.isMeta } : {},
+    ...content !== void 0 ? { message: { content } } : {}
+  };
+}
+var BG_TASK_PREFIX = "bg:task:";
+var TERMINAL_BG_STATES = /* @__PURE__ */ new Set(["completed", "failed", "stopped"]);
+function isTerminalBgState(value) {
+  return typeof value === "string" && TERMINAL_BG_STATES.has(value);
+}
+function projectBackgroundTaskRow(ctx, state, rawTask, turnId) {
+  const taskId = asText4(rawTask.taskId);
+  if (!taskId) return null;
+  const rowId = `${BG_TASK_PREFIX}${taskId}`;
+  const prev = state.items[rowId];
+  const prevInput = asObject4(prev?.toolInput);
+  const incomingStatus = asText4(rawTask.status) ?? "running";
+  const incomingRunToken = asText4(rawTask.runToken);
+  const prevRunToken = asText4(prevInput.background_run_token);
+  const sameRun = prevRunToken && incomingRunToken ? prevRunToken === incomingRunToken : !prevRunToken && !incomingRunToken;
+  if (sameRun && isTerminalBgState(prevInput.background_status) && incomingStatus === "running" && (rawTask.toolUseId === void 0 || rawTask.toolUseId === prevInput.background_tool_use_id) && rawTask.startedAtMs === prevInput.background_started_at_ms) {
+    return null;
+  }
+  const kind = rawTask.kind === "shell" || rawTask.kind === "subagent" ? rawTask.kind : "unknown";
+  const nativeTaskId = asText4(rawTask.nativeTaskId);
+  const agentId = asText4(rawTask.agentId);
+  const toolUseId = asText4(rawTask.toolUseId) ?? (sameRun ? asText4(prevInput.background_tool_use_id) : void 0);
+  const handleGeneration = asNonNegInt(rawTask.handleGeneration) ?? 0;
+  const startedAtMs = asNonNegInt(rawTask.startedAtMs) ?? (sameRun ? asNonNegInt(prevInput.background_started_at_ms) : void 0);
+  const completedAtMs = asNonNegInt(rawTask.completedAtMs);
+  const recentSteps = Array.isArray(rawTask.recentSteps) ? rawTask.recentSteps.filter((step) => typeof step === "string" && Boolean(step.trim())).slice(-12) : sameRun && Array.isArray(prevInput.background_recent_steps) ? prevInput.background_recent_steps : void 0;
+  const incomingOutputSeq = asNonNegInt(rawTask.outputSeq);
+  const prevOutputSeq = sameRun ? asNonNegInt(prevInput.background_output_seq) : void 0;
+  let outputTail;
+  let outputSeq;
+  if (typeof rawTask.outputTail === "string") {
+    if (prevOutputSeq !== void 0 && incomingOutputSeq !== void 0 && incomingOutputSeq < prevOutputSeq) {
+      outputTail = typeof prevInput.background_output_tail === "string" ? prevInput.background_output_tail : rawTask.outputTail;
+      outputSeq = prevOutputSeq;
+    } else {
+      outputTail = rawTask.outputTail;
+      outputSeq = incomingOutputSeq ?? (prevOutputSeq !== void 0 ? prevOutputSeq + 1 : 1);
+    }
+  } else if (sameRun && typeof prevInput.background_output_tail === "string") {
+    outputTail = prevInput.background_output_tail;
+    outputSeq = prevOutputSeq;
+  }
+  const nextInput = {
+    background_task_id: taskId,
+    ...nativeTaskId ? { background_native_task_id: nativeTaskId } : {},
+    ...incomingRunToken ? { background_run_token: incomingRunToken } : {},
+    ...agentId ? { background_agent_id: agentId } : {},
+    ...toolUseId ? { background_tool_use_id: toolUseId } : {},
+    background_kind: kind,
+    background_status: incomingStatus,
+    background_is_backgrounded: rawTask.isBackgrounded === true,
+    background_can_stop: rawTask.canStop === true && incomingStatus === "running" && rawTask.stopping !== true && rawTask.stopUnconfirmed !== true && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0),
+    background_stopping: rawTask.stopping === true && incomingStatus === "running",
+    ...rawTask.stopUnconfirmed === true && incomingStatus === "running" ? { background_stop_unconfirmed: true } : {},
+    ...asText4(rawTask.label) ? { background_label: asText4(rawTask.label) } : {},
+    ...asText4(rawTask.command) ? { background_command: asText4(rawTask.command) } : {},
+    ...asText4(rawTask.description) ? { background_description: asText4(rawTask.description) } : {},
+    ...asText4(rawTask.progress) ? { background_progress: asText4(rawTask.progress) } : {},
+    ...asText4(rawTask.summary) ? { background_summary: asText4(rawTask.summary) } : {},
+    ...asText4(rawTask.model) ? { background_model: asText4(rawTask.model) } : {},
+    ...typeof rawTask.exitCode === "number" && Number.isSafeInteger(rawTask.exitCode) ? { background_exit_code: rawTask.exitCode } : {},
+    ...startedAtMs !== void 0 ? { background_started_at_ms: startedAtMs } : {},
+    ...completedAtMs !== void 0 ? { background_completed_at_ms: completedAtMs } : {},
+    ...asText4(rawTask.outputPath) ? { background_output_path: asText4(rawTask.outputPath) } : {},
+    ...outputTail !== void 0 ? { background_output_tail: outputTail } : {},
+    ...outputSeq !== void 0 ? { background_output_seq: outputSeq } : {},
+    ...recentSteps?.length ? { background_recent_steps: recentSteps } : {},
+    background_handle_generation: handleGeneration,
+    background_binding_nonce: ctx.bindingNonce,
+    background_runtime_epoch: ctx.epoch
+  };
+  return stamp(state, {
+    id: rowId,
+    seq: prev?.seq ?? state.seq + 1,
+    type: "custom",
+    content: "",
+    ...startedAtMs !== void 0 ? { timestamp: new Date(startedAtMs).toISOString() } : {},
+    toolName: "background_task",
+    toolBackgroundTaskId: taskId,
+    toolInput: nextInput
+  }, turnId);
+}
+function normalizeIncomingItem(raw, state) {
+  const id = asText4(raw.id) ?? asText4(raw.uuid);
+  const type = asText4(raw.type);
+  if (!id || !type) return null;
+  const rawMessage = raw.message && typeof raw.message === "object" && !Array.isArray(raw.message) ? asObject4(raw.message) : void 0;
+  const content = typeof raw.content === "string" ? raw.content : typeof rawMessage?.content === "string" ? rawMessage.content : "";
+  if (type === "user" && isImageDisplayMetadata(toClaudeEntry2(raw, content || void 0))) return null;
+  const cleaned = { ...raw };
+  delete cleaned.isMeta;
+  delete cleaned.message;
+  delete cleaned.uuid;
+  const row = {
+    ...cleaned,
+    id,
+    type,
+    content,
+    seq: state.streamItems[id]?.seq ?? state.items[id]?.seq ?? state.seq + 1
+  };
+  return row;
+}
+function runtimeReduce(ctx, raw, frames) {
+  const state = initState(ctx, raw);
+  const events = [];
+  for (const frame of frames) {
+    const params = asObject4(frame.params);
+    if (frame.kind === "notification" && frame.method === "account/updated") {
+      events.push(accountAuthEvent(params));
+      continue;
+    }
+    const frameThreadId = asText4(params.threadId) ?? asText4(params.sessionId);
+    if (!ctx.threadId || frameThreadId !== ctx.threadId) {
+      continue;
+    }
+    const threadId = ctx.threadId;
+    const turnId = asText4(params.turnId);
+    if (frame.kind === "request") {
+      if (frame.method === "permission/request") {
+        events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
+      } else if (frame.method === "question/request") {
+        events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
+      }
+      continue;
+    }
+    switch (frame.method) {
+      case "session/updated": {
+        const model = asText4(params.model);
+        const effort = asText4(params.effort);
+        const mode = asText4(params.mode);
+        const commands = normalizeCommands(params.commands);
+        if (model || effort || mode || commands) {
+          events.push({
+            kind: "controlsConfirmed",
+            threadId,
+            settings: {
+              ...model ? { model } : {},
+              ...effort ? { effort } : {},
+              ...mode ? { mode } : {},
+              ...commands ? { commands } : {}
+            }
+          });
+        }
+        break;
+      }
+      case "turn/started": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        state.activeTurnId = turnId;
+        delete state.lastSuccessfulTurnId;
+        events.push({ kind: "turnState", threadId, turnId, state: "working" });
+        break;
+      }
+      case "user/delivered": {
+        const sendId = asText4(params.sendId);
+        const itemId = asText4(params.itemId);
+        if (!turnId || !sendId || !itemId || state.evidencedSends.includes(sendId)) break;
+        const claim = ctx.claimedSends.find((c) => c.sendId === sendId && c.threadId === threadId);
+        if (!claim) break;
+        state.evidencedSends.push(sendId);
+        const userRow = stamp(state, {
+          id: itemId,
+          seq: state.seq + 1,
+          type: "user",
+          content: claim.input.text,
+          ...claim.input.attachments.length > 0 ? { attachments: [...claim.input.attachments] } : {}
+        }, turnId);
+        events.push(
+          { kind: "chatItem", threadId, item: userRow },
+          { kind: "sendEvidence", threadId, sendId, turnId, itemId }
+        );
+        break;
+      }
+      case "turn/completed": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        state.completedTurns.push(turnId);
+        if (state.activeTurnId === turnId) {
+          delete state.activeTurnId;
+        }
+        const status = asText4(params.status);
+        const errorText = asText4(params.error);
+        if (errorText) {
+          const row = stamp(state, {
+            id: `${turnId}:error`,
+            seq: state.seq + 1,
+            type: "system",
+            content: errorText,
+            systemSubtype: "api_error"
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: row });
+        }
+        const detail = status === "interrupted" ? "interrupted" : status === "failed" ? "failed" : void 0;
+        if (detail) {
+          delete state.lastSuccessfulTurnId;
+        } else {
+          state.lastSuccessfulTurnId = turnId;
+        }
+        events.push({
+          kind: "turnState",
+          threadId,
+          turnId,
+          state: "idle",
+          ...detail ? { detail } : {}
+        });
+        break;
+      }
+      case "prompt/suggestion": {
+        const suggestion = asText4(params.suggestion)?.trim();
+        if (!turnId || !suggestion || state.activeTurnId || state.lastSuccessfulTurnId !== turnId || state.suggestedTurns.includes(turnId)) {
+          break;
+        }
+        state.suggestedTurns.push(turnId);
+        if (state.suggestedTurns.length > 64) {
+          state.suggestedTurns.splice(0, state.suggestedTurns.length - 64);
+        }
+        events.push({
+          kind: "promptSuggestion",
+          threadId,
+          turnId,
+          suggestion: suggestion.slice(0, 512)
+        });
+        break;
+      }
+      case "item/started":
+      case "item/completed": {
+        const rawItem = asObject4(params.item);
+        const parsed = normalizeIncomingItem(rawItem, state);
+        if (!parsed) break;
+        if (parsed.type === "assistant" || parsed.type === "thinking") {
+          const stream = state.streamItems[parsed.id];
+          if (stream?.turnId && turnId && stream.turnId !== turnId) {
+            break;
+          }
+          const bytes2 = utf8ByteLength(parsed.content);
+          if (frame.method === "item/started") {
+            if (turnId && state.completedTurns.includes(turnId)) break;
+            if (stream && (stream.finalized || stream.bytes > bytes2 || stream.type === parsed.type && stream.bytes === bytes2)) {
+              break;
+            }
+            const seq2 = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
+            const ownerTurn2 = stream?.turnId ?? turnId;
+            state.streamItems[parsed.id] = {
+              seq: seq2,
+              type: parsed.type,
+              ...ownerTurn2 ? { turnId: ownerTurn2 } : {},
+              bytes: bytes2,
+              finalized: false
+            };
+            boundStreamItems(state.streamItems);
+            const row3 = {
+              ...parsed,
+              seq: seq2,
+              ...ownerTurn2 && !parsed.toolFlowId ? { toolFlowId: ownerTurn2 } : {}
+            };
+            events.push({ kind: "chatItem", threadId, item: row3 });
+            break;
+          }
+          const digest = textDigest(parsed.content);
+          if (stream?.finalized && stream.type === parsed.type && stream.bytes === bytes2 && stream.finalDigest === digest) {
+            break;
+          }
+          const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
+          const ownerTurn = stream?.turnId ?? turnId;
+          state.streamItems[parsed.id] = {
+            seq,
+            type: parsed.type,
+            ...ownerTurn ? { turnId: ownerTurn } : {},
+            bytes: bytes2,
+            finalized: true,
+            finalDigest: digest
+          };
+          boundStreamItems(state.streamItems);
+          const row2 = {
+            ...parsed,
+            seq,
+            ...ownerTurn && !parsed.toolFlowId ? { toolFlowId: ownerTurn } : {}
+          };
+          events.push({ kind: "chatItem", threadId, item: row2 });
+          break;
+        }
+        const prev = state.items[parsed.id];
+        if (prev && prev.type === parsed.type && prev.content === parsed.content && prev.toolStatus === parsed.toolStatus && prev.toolResult === parsed.toolResult && prev.toolError === parsed.toolError && JSON.stringify(prev.fileDiffs ?? null) === JSON.stringify(parsed.fileDiffs ?? null)) {
+          break;
+        }
+        const row = stamp(state, parsed, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
+      case "item/delta": {
+        const structuredItemId = asText4(params.itemId);
+        const deltaText = typeof params.delta === "string" ? params.delta : void 0;
+        if (structuredItemId && deltaText) {
+          if (turnId && state.completedTurns.includes(turnId)) break;
+          if (params.offset !== void 0 && (typeof params.offset !== "number" || !Number.isSafeInteger(params.offset) || params.offset < 0)) {
+            break;
+          }
+          const stream = state.streamItems[structuredItemId];
+          if (stream) {
+            if (stream.finalized) break;
+            if (stream.turnId && turnId && stream.turnId !== turnId) break;
+            const expectedOffset = stream.bytes;
+            const reportedOffset = typeof params.offset === "number" ? params.offset : expectedOffset;
+            if (reportedOffset === expectedOffset) {
+              stream.bytes = expectedOffset + utf8ByteLength(deltaText);
+              events.push({
+                kind: "chatItemAppend",
+                threadId,
+                itemId: structuredItemId,
+                content: deltaText,
+                offset: expectedOffset
+              });
+            }
+            break;
+          }
+          const prev2 = state.items[structuredItemId];
+          const itemType2 = asText4(params.itemType) ?? prev2?.type ?? "assistant";
+          if (!prev2) {
+            if (params.offset !== void 0 && params.offset !== 0) break;
+            const seq = ++state.seq;
+            const deltaBytes = utf8ByteLength(deltaText);
+            if (itemType2 === "assistant" || itemType2 === "thinking") {
+              state.streamItems[structuredItemId] = {
+                seq,
+                type: itemType2,
+                ...turnId ? { turnId } : {},
+                bytes: deltaBytes,
+                finalized: false
+              };
+              boundStreamItems(state.streamItems);
+              events.push({
+                kind: "chatItem",
+                threadId,
+                item: {
+                  id: structuredItemId,
+                  seq,
+                  type: itemType2,
+                  content: deltaText,
+                  ...itemType2 === "thinking" ? { collapsed: true } : {},
+                  ...turnId ? { toolFlowId: turnId } : {}
+                }
+              });
+            } else {
+              const row2 = stamp(state, {
+                id: structuredItemId,
+                seq,
+                type: itemType2,
+                content: deltaText
+              }, turnId);
+              events.push({ kind: "chatItem", threadId, item: row2 });
+            }
+          } else {
+            if (prev2.toolFlowId && turnId && prev2.toolFlowId !== turnId) break;
+            const expectedOffset = utf8ByteLength(prev2.content);
+            const reportedOffset = typeof params.offset === "number" ? params.offset : expectedOffset;
+            if (reportedOffset === expectedOffset) {
+              prev2.content += deltaText;
+              events.push({
+                kind: "chatItemAppend",
+                threadId,
+                itemId: structuredItemId,
+                content: deltaText,
+                offset: expectedOffset
+              });
+            }
+          }
+          break;
+        }
+        if (turnId && state.completedTurns.includes(turnId)) break;
+        const msg = asObject4(params.message);
+        const text2 = extractLegacyDeltaText(msg);
+        if (!text2 || isImageDisplayMetadata(toClaudeEntry2(msg, text2))) break;
+        const nested = asObject4(msg.message);
+        const itemId = asText4(msg.id) ?? asText4(msg.uuid) ?? asText4(nested.id) ?? `${turnId ?? "turn"}:assistant`;
+        const prev = state.items[itemId];
+        const msgType = asText4(msg.type);
+        const itemType = prev?.type ?? (msgType === "user" ? "user" : msgType === "thinking" ? "thinking" : "assistant");
+        const row = stamp(state, {
+          ...prev ?? { id: itemId, seq: state.seq + 1, type: itemType, content: "" },
+          content: (prev?.content ?? "") + text2
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
+      case "subagent/updated": {
+        const agentId = asText4(params.agentId);
+        const parentThreadId = asText4(params.parentThreadId) ?? threadId;
+        const ordinal = asNonNegInt(params.ordinal);
+        if (!agentId || agentId === threadId || agentId === parentThreadId || !ordinal || ordinal > 64) {
+          break;
+        }
+        const existing = state.children[agentId];
+        if (existing && existing.parentThreadId !== parentThreadId) {
+          break;
+        }
+        if (!existing && Object.keys(state.children).length >= 64) {
+          break;
+        }
+        state.children[agentId] = { parentThreadId, ordinal };
+        const prevRow = state.items[`agent:${agentId}`];
+        const prevInput = asObject4(prevRow?.toolInput);
+        const agentState = asText4(params.state) ?? "running";
+        const incomingRunToken = asText4(params.runToken);
+        const prevRunToken = asText4(prevInput.background_run_token);
+        const sameRun = prevRunToken && incomingRunToken ? prevRunToken === incomingRunToken : !prevRunToken && !incomingRunToken;
+        const prevStarted = asNonNegInt(prevInput.background_started_at_ms);
+        const incomingStarted = asNonNegInt(params.startedAtMs);
+        if (sameRun && isTerminalBgState(prevInput.agent_state) && agentState === "running" && incomingStarted === prevStarted) {
+          break;
+        }
+        const description = asText4(params.description) ?? (sameRun ? asText4(prevInput.agent_description) : void 0);
+        const model = asText4(params.model) ?? (sameRun ? asText4(prevInput.agent_model) : void 0);
+        const summary = asText4(params.summary);
+        const nativeTaskId = asText4(params.taskId) ?? (sameRun ? asText4(prevInput.background_task_id) : void 0);
+        const toolUseId = asText4(params.toolUseId) ?? (sameRun ? asText4(prevInput.background_tool_use_id) : void 0);
+        const handleGeneration = asNonNegInt(params.handleGeneration) ?? 0;
+        const progress = asText4(params.progress);
+        const recentSteps = Array.isArray(params.recentSteps) ? params.recentSteps.filter((step) => typeof step === "string" && Boolean(step.trim())).slice(-12) : void 0;
+        const startedAtMs = incomingStarted ?? (sameRun ? prevStarted : void 0);
+        const completedAtMs = asNonNegInt(params.completedAtMs);
+        const toolStatus = agentState === "running" ? "running" : agentState === "failed" ? "error" : agentState === "stopped" ? "interrupted" : "completed";
+        const canStopAgent = params.canStop === true && agentState === "running" && params.stopping !== true && params.stopUnconfirmed !== true && Boolean(nativeTaskId && incomingRunToken && handleGeneration > 0);
+        const item = stamp(state, {
+          id: `agent:${agentId}`,
+          seq: state.seq + 1,
+          type: "tool_call",
+          content: "",
+          ...startedAtMs !== void 0 ? { timestamp: new Date(startedAtMs).toISOString() } : {},
+          toolId: agentId,
+          toolKind: "agent",
+          toolName: "agent_activity",
+          toolStatus,
+          ...summary ? { toolResult: summary } : {},
+          toolInput: {
+            agent_id: agentId,
+            agent_parent_thread_id: parentThreadId,
+            agent_ordinal: ordinal,
+            agent_state: agentState,
+            agent_binding_nonce: ctx.bindingNonce,
+            agent_runtime_epoch: ctx.epoch,
+            ...description ? { agent_description: description } : {},
+            ...model ? { agent_model: model } : {},
+            ...nativeTaskId ? { background_task_id: nativeTaskId } : {},
+            ...incomingRunToken ? { background_run_token: incomingRunToken } : {},
+            ...handleGeneration > 0 ? { background_handle_generation: handleGeneration } : {},
+            ...toolUseId ? { background_tool_use_id: toolUseId } : {},
+            ...typeof params.isBackgrounded === "boolean" ? { background_is_backgrounded: params.isBackgrounded } : {},
+            ...canStopAgent ? { background_can_stop: true } : {},
+            ...params.stopping === true && agentState === "running" ? { background_stopping: true } : {},
+            ...params.stopUnconfirmed === true && agentState === "running" ? { background_stop_unconfirmed: true } : {},
+            ...progress ? { background_progress: progress } : {},
+            ...startedAtMs !== void 0 ? { background_started_at_ms: startedAtMs } : {},
+            ...completedAtMs !== void 0 ? { background_completed_at_ms: completedAtMs } : {},
+            ...recentSteps?.length ? { agent_actions: recentSteps.map((step, index) => ({ id: `${agentId}:step:${index}`, kind: "generic", summary: step, status: index === recentSteps.length - 1 && agentState === "running" ? "pending" : "success" })) } : {}
+          },
+          collapsed: true
+        }, turnId);
+        events.push(
+          { kind: "chatItem", threadId, item },
+          {
+            kind: "turnState",
+            threadId: agentId,
+            parentThreadId,
+            state: agentState === "running" ? "working" : "idle",
+            ...agentState === "failed" ? { detail: "failed" } : agentState === "stopped" ? { detail: "interrupted" } : {}
+          }
+        );
+        break;
+      }
+      case "background/taskUpdated": {
+        const rawTask = asObject4(params.task);
+        const row = projectBackgroundTaskRow(ctx, state, rawTask, turnId);
+        if (row) {
+          events.push({ kind: "chatItem", threadId, item: row });
+        }
+        break;
+      }
+      case "background/tasksChanged": {
+        const list = Array.isArray(params.tasks) ? params.tasks : [];
+        const presentRowIds = /* @__PURE__ */ new Set();
+        for (const entry of list) {
+          const rawTask = asObject4(entry);
+          const row = projectBackgroundTaskRow(ctx, state, rawTask, turnId);
+          if (row) {
+            presentRowIds.add(row.id);
+            events.push({ kind: "chatItem", threadId, item: row });
+          }
+        }
+        for (const [id, existingRow] of Object.entries(state.items)) {
+          if (!id.startsWith(BG_TASK_PREFIX) || presentRowIds.has(id)) continue;
+          const prevInput = asObject4(existingRow.toolInput);
+          if (prevInput.background_status !== "running") continue;
+          const updated = stamp(state, {
+            ...existingRow,
+            toolInput: {
+              ...prevInput,
+              background_status: "unknown",
+              background_can_stop: false,
+              background_stopping: false,
+              background_stop_unconfirmed: false
+            }
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: updated });
+        }
+        break;
+      }
+      case "compaction/completed": {
+        delete state.lastSuccessfulTurnId;
+        for (const [id, existingRow] of Object.entries(state.items)) {
+          if (!id.startsWith(BG_TASK_PREFIX)) continue;
+          const prevInput = asObject4(existingRow.toolInput);
+          if (prevInput.background_status !== "running") continue;
+          const updated = stamp(state, {
+            ...existingRow,
+            toolInput: {
+              ...prevInput,
+              background_status: "unknown",
+              background_can_stop: false,
+              background_stopping: false,
+              background_stop_unconfirmed: false
+            }
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: updated });
+        }
+        const itemId = asText4(params.itemId);
+        if (itemId) {
+          events.push({ kind: "contextCompacted", threadId, itemId });
+        }
+        break;
+      }
+      case "context/updated": {
+        const used = asNonNegInt(params.used_tokens);
+        const windowTokens = asNonNegInt(params.window_tokens) ?? 0;
+        if (used === void 0) break;
+        const threshold = asNonNegInt(params.compaction_threshold_tokens);
+        const costMicros = asNonNegInt(params.cost_micros);
+        events.push({
+          kind: "context",
+          threadId,
+          used_tokens: used,
+          window_tokens: windowTokens,
+          ...threshold !== void 0 ? { compaction_threshold_tokens: threshold } : {},
+          ...costMicros !== void 0 ? { cost_micros: costMicros } : {}
+        });
+        break;
+      }
+      case "usage/updated": {
+        const usage2 = parseUsage(params, threadId, turnId);
+        if (usage2) {
+          events.push({ kind: "usage", threadId, usage: usage2 });
+        }
+        break;
+      }
+      case "rateLimits/updated": {
+        const rateLimits = parseRateLimits(params.rateLimits);
+        if (rateLimits.length > 0) {
+          events.push({ kind: "rateLimits", threadId, rateLimits });
+        }
+        break;
+      }
+      case "request/resolved": {
+        const requestId = params.requestId;
+        if (typeof requestId === "string" || typeof requestId === "number") {
+          events.push({ kind: "promptResolved", threadId, requestId });
+        }
+        break;
+      }
+      case "error": {
+        delete state.lastSuccessfulTurnId;
+        const message = asText4(params.message) ?? asText4(asObject4(params.error).message);
+        if (message) {
+          const row = stamp(state, {
+            id: `${turnId ?? "runtime"}:error`,
+            seq: state.seq + 1,
+            type: "system",
+            content: message,
+            systemSubtype: "api_error"
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: row });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return {
+    state: toJson3(state),
+    events
+  };
+}
+
+// plugins/provider-claude/src/runtime.ts
+var PREWRITE_RPC_ERROR_CODES = /* @__PURE__ */ new Set([-32601, -32602, -32010, -32011, -32012, -32013, -32096]);
+function asObject5(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function asText5(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : void 0;
+}
+function toJson4(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+function fail2(code, message) {
+  throw { code, message };
+}
+function rpcRequest(method, params, state = { stage: method }, target) {
+  return {
+    action: {
+      kind: "request",
+      call: {
+        method,
+        params: toJson4(params),
+        ...target ? { target } : {}
+      }
+    },
+    state: toJson4(state)
+  };
+}
+function refused(message, code = "provider_refused", beforeAcceptance = false) {
+  return { kind: "refused", reason: { code, message }, beforeAcceptance };
+}
+function normalizeCommands2(raw) {
+  if (!Array.isArray(raw)) return void 0;
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of raw) {
+    if (out.length >= 128) break;
+    const obj = asObject5(entry);
+    const name = asText5(obj.name);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const description = typeof obj.description === "string" ? obj.description.trim().slice(0, 256) : "";
+    const argumentHint = asText5(obj.argumentHint);
+    out.push({ name, description, ...argumentHint ? { argumentHint } : {} });
+  }
+  return out;
+}
+var MCP_FORBIDDEN_KEYS = /* @__PURE__ */ new Set([
+  "mcpServers",
+  "servers",
+  "config",
+  "command",
+  "args",
+  "env",
+  "url",
+  "headers",
+  "executable",
+  "executablePath",
+  "pathToClaudeCodeExecutable",
+  "transport",
+  "type"
+]);
+var MCP_KNOWN_STATUSES = /* @__PURE__ */ new Set([
+  "connected",
+  "failed",
+  "needs-auth",
+  "pending",
+  "disabled"
+]);
+var MCP_ACTIONABLE_TRANSPORTS = /* @__PURE__ */ new Set([
+  "stdio",
+  "sse",
+  "http",
+  "claudeai-proxy"
+]);
+var MCP_DISPLAY_TRANSPORTS = /* @__PURE__ */ new Set([
+  ...MCP_ACTIONABLE_TRANSPORTS,
+  "sdk"
+]);
+var MCP_RECONNECTABLE_SCOPES = /* @__PURE__ */ new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic",
+  "plugin",
+  "claudeai"
+]);
+var MCP_TOGGLEABLE_SCOPES = /* @__PURE__ */ new Set([
+  "project",
+  "user",
+  "local",
+  "dynamic"
+]);
+var MCP_DISPLAY_SCOPES = /* @__PURE__ */ new Set([
+  ...MCP_RECONNECTABLE_SCOPES,
+  "managed"
+]);
+var MCP_STATIC_ERRORS = /* @__PURE__ */ new Set([
+  "Authentication required",
+  "Connection failed",
+  "Ambiguous server entry"
+]);
+var MCP_STATIC_REASONS = /* @__PURE__ */ new Set([
+  "Live session handle is not active.",
+  "MCP server inspection is unavailable on this runtime."
+]);
+var MCP_INFO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/;
+var MCP_INFO_VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/;
+var MCP_CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
+function sanitizeMcpServerList(raw) {
+  if (!Array.isArray(raw) || raw.length > 64) return null;
+  const out = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const obj = entry;
+    if (typeof obj.name !== "string") return null;
+    const name = obj.name;
+    if (!name || name.trim() !== name || name.length > 128 || MCP_CONTROL_CHARS_RE.test(name) || seen.has(name)) {
+      return null;
+    }
+    seen.add(name);
+    const rawStatus = typeof obj.status === "string" ? obj.status : "";
+    const hasKnownStatus = MCP_KNOWN_STATUSES.has(rawStatus);
+    const status = hasKnownStatus ? rawStatus : rawStatus === "unknown" ? "unknown" : null;
+    if (!status) return null;
+    const rawTransport = typeof obj.transport === "string" ? obj.transport : void 0;
+    if (rawTransport !== void 0 && !MCP_DISPLAY_TRANSPORTS.has(rawTransport)) return null;
+    const rawScope = typeof obj.scope === "string" ? obj.scope : void 0;
+    if (rawScope !== void 0 && !MCP_DISPLAY_SCOPES.has(rawScope)) return null;
+    let serverInfo;
+    if (obj.serverInfo !== void 0) {
+      if (!obj.serverInfo || typeof obj.serverInfo !== "object" || Array.isArray(obj.serverInfo)) return null;
+      const infoObj = obj.serverInfo;
+      if (typeof infoObj.name !== "string" || !MCP_INFO_NAME_RE.test(infoObj.name)) return null;
+      let version;
+      if (infoObj.version !== void 0) {
+        if (typeof infoObj.version !== "string" || !MCP_INFO_VERSION_RE.test(infoObj.version)) return null;
+        version = infoObj.version;
+      }
+      serverInfo = { name: infoObj.name, ...version ? { version } : {} };
+    }
+    const toolCount = typeof obj.toolCount === "number" && Number.isSafeInteger(obj.toolCount) && obj.toolCount >= 0 ? Math.min(1024, obj.toolCount) : void 0;
+    const rawError = typeof obj.error === "string" && MCP_STATIC_ERRORS.has(obj.error) ? obj.error : void 0;
+    const actionableTransport = rawTransport !== void 0 && MCP_ACTIONABLE_TRANSPORTS.has(rawTransport);
+    const canReconnect = obj.canReconnect === true && hasKnownStatus && status !== "disabled" && actionableTransport && rawScope !== void 0 && MCP_RECONNECTABLE_SCOPES.has(rawScope);
+    const canToggle = obj.canToggle === true && hasKnownStatus && actionableTransport && rawScope !== void 0 && MCP_TOGGLEABLE_SCOPES.has(rawScope);
+    out.push({
+      name,
+      status,
+      ...rawTransport ? { transport: rawTransport === "claudeai-proxy" ? "provider-proxy" : rawTransport } : {},
+      ...rawScope ? { scope: rawScope === "claudeai" ? "provider" : rawScope } : {},
+      ...serverInfo ? { serverInfo } : {},
+      ...toolCount !== void 0 ? { toolCount } : {},
+      ...rawError ? { error: rawError } : {},
+      canReconnect,
+      canToggle
+    });
+  }
+  return out;
+}
+function planMcpControl(ctx, op) {
+  const threadId = op.threadId ?? ctx.threadId;
+  if (!threadId) {
+    fail2("binding_mismatch", "MCP control requires a bound Claude SDK session");
+  }
+  if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
+    fail2("invalid_schema", "MCP control requires an object payload");
+  }
+  const next = asObject5(op.value);
+  for (const key of Object.keys(next)) {
+    if (MCP_FORBIDDEN_KEYS.has(key)) {
+      fail2("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+    }
+    if (!["action", "serverName", "enabled", "expectedGeneration"].includes(key)) {
+      fail2("invalid_schema", "Unexpected MCP control field");
+    }
+  }
+  const action = asText5(next.action);
+  const expectedGeneration = next.expectedGeneration;
+  if (expectedGeneration !== void 0 && expectedGeneration !== null) {
+    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0) {
+      fail2("invalid_schema", "MCP expectedGeneration must be a non-negative integer");
+    }
+  }
+  const genParam = typeof expectedGeneration === "number" ? { expectedGeneration } : {};
+  if (action === "status") {
+    if (next.serverName !== void 0 || next.enabled !== void 0) {
+      fail2("invalid_schema", "MCP status does not accept mutation fields");
+    }
+    return rpcRequest("session/mcpStatus", { threadId, ...genParam }, { stage: "session/mcp", action, threadId });
+  }
+  if (action === "reconnect" || action === "toggle") {
+    if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+      fail2("invalid_schema", "MCP mutation requires a positive expectedGeneration");
+    }
+    const rawName = next.serverName;
+    if (typeof rawName !== "string") {
+      fail2("invalid_schema", "MCP control requires a serverName string");
+    }
+    const serverName = rawName.trim();
+    if (!serverName || serverName !== rawName || serverName.length > 128 || MCP_CONTROL_CHARS_RE.test(serverName)) {
+      fail2("invalid_schema", "MCP serverName is malformed");
+    }
+    if (action === "reconnect") {
+      if (next.enabled !== void 0) {
+        fail2("invalid_schema", "MCP reconnect does not accept enabled");
+      }
+      return rpcRequest(
+        "session/mcpReconnect",
+        { threadId, serverName, expectedGeneration },
+        { stage: "session/mcp", action, threadId, serverName }
+      );
+    }
+    if (typeof next.enabled !== "boolean") {
+      fail2("invalid_schema", "MCP toggle requires a boolean enabled flag");
+    }
+    return rpcRequest(
+      "session/mcpToggle",
+      { threadId, serverName, enabled: next.enabled, expectedGeneration },
+      { stage: "session/mcp", action, threadId, serverName, enabled: next.enabled }
+    );
+  }
+  fail2("invalid_schema", "Unsupported MCP control action");
+}
+var TASK_ID_RE = /^[A-Za-z0-9_-]{1,256}$/;
+var RUN_TOKEN_RE = /^[A-Za-z0-9_-]{8,160}$/;
+var VALID_STOP_TASK_STATUSES = /* @__PURE__ */ new Set(["pending", "stopped", "completed", "failed"]);
+function planBackgroundTaskControl(ctx, op, method) {
+  const threadId = op.threadId ?? ctx.threadId;
+  if (!threadId) {
+    fail2("binding_mismatch", "Background task control requires a bound Claude SDK session");
+  }
+  if (!op.value || typeof op.value !== "object" || Array.isArray(op.value)) {
+    fail2("invalid_schema", "Background task control requires an object payload");
+  }
+  const next = asObject5(op.value);
+  for (const key of Object.keys(next)) {
+    if (!["taskId", "runToken", "expectedGeneration"].includes(key)) {
+      fail2("invalid_schema", "Unexpected background task control field");
+    }
+  }
+  const taskId = asText5(next.taskId);
+  if (!taskId || !TASK_ID_RE.test(taskId)) {
+    fail2("invalid_schema", "Background task control requires a valid native taskId");
+  }
+  const runToken = asText5(next.runToken);
+  if (!runToken || !RUN_TOKEN_RE.test(runToken)) {
+    fail2("invalid_schema", "Background task control requires an exact runToken");
+  }
+  const expectedGeneration = next.expectedGeneration;
+  if (typeof expectedGeneration !== "number" || !Number.isSafeInteger(expectedGeneration) || expectedGeneration <= 0) {
+    fail2("invalid_schema", "Background task control requires a positive expectedGeneration");
+  }
+  return rpcRequest(
+    method,
+    { threadId, taskId, runToken, expectedGeneration },
+    { stage: method, threadId, taskId, runToken, expectedGeneration }
+  );
+}
+function ownsOrDescends(ctx, threadId) {
+  if (ctx.threadId === threadId) return true;
+  return ctx.threadParents.some((parent) => parent.threadId === threadId);
+}
+function validateBinding(ctx, op) {
+  if (op.kind === "readHistory") {
+    if (!ctx.threadId || !ownsOrDescends(ctx, op.threadId)) {
+      fail2("binding_mismatch", "History thread does not belong to this Claude SDK session");
+    }
+    return;
+  }
+  if ("threadId" in op && op.threadId && ctx.threadId && op.threadId !== ctx.threadId) {
+    fail2("binding_mismatch", "Thread differs from the bound Claude SDK session");
+  }
+  if ("activeTurnId" in op && op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) {
+    fail2("binding_mismatch", "Active turn differs from the bound Claude SDK turn");
+  }
+}
+function runtimePlan(ctx, op) {
+  validateBinding(ctx, op);
+  switch (op.kind) {
+    case "initialize":
+      return rpcRequest("initialize", {
+        cwd: ctx.cwd,
+        clientInfo: { name: "domios", version: ctx.hostVersion }
+      });
+    case "openThread":
+      return rpcRequest("session/start", {
+        cwd: ctx.cwd,
+        model: op.settings.model,
+        effort: op.settings.effort,
+        mode: op.settings.mode ?? "approval-required",
+        systemPrompt: op.instructions
+      });
+    case "resumeThread":
+      return rpcRequest("session/resume", {
+        threadId: op.threadId,
+        cwd: ctx.cwd,
+        model: op.settings.model,
+        effort: op.settings.effort,
+        mode: op.settings.mode ?? "approval-required",
+        systemPrompt: op.instructions
+      });
+    case "forkThread": {
+      if (ctx.threadId || ctx.activeTurnId) {
+        fail2("binding_mismatch", "Fork requires an unbound child runtime");
+      }
+      const rawTurnId = asText5(op.turnId);
+      const isWholeSession = !rawTurnId || rawTurnId === "latest";
+      if (!isWholeSession && !isNativeClaudeAssistantUuid(rawTurnId)) {
+        fail2("invalid_schema", "Claude message branch requires a verified native assistant UUID cursor");
+      }
+      return rpcRequest("session/fork", {
+        sessionId: op.sourceThreadId,
+        sourceThreadId: op.sourceThreadId,
+        turnId: rawTurnId ?? "",
+        ...isWholeSession ? {} : { upToMessageId: rawTurnId },
+        cwd: ctx.cwd
+      });
+    }
+    case "readHistory":
+      if (!ctx.threadId) {
+        fail2("binding_mismatch", "History requires a bound Claude SDK session");
+      }
+      return rpcRequest(
+        "session/history",
+        {
+          threadId: op.threadId,
+          cursor: op.cursor ?? null,
+          order: op.order ?? "asc"
+        },
+        { stage: "readHistory", threadId: op.threadId },
+        { threadId: op.threadId }
+      );
+    case "submitTurn": {
+      const turnId = `${op.threadId}:turn:${op.sendId}`;
+      return rpcRequest(
+        "turn/start",
+        {
+          threadId: op.threadId,
+          turnId,
+          sendId: op.sendId,
+          prompt: op.input.text,
+          attachments: op.input.attachments,
+          model: op.settings.model,
+          effort: op.settings.effort,
+          mode: op.settings.mode ?? "approval-required"
+        },
+        { stage: "turn/start", turnId },
+        { threadId: op.threadId, turnId }
+      );
+    }
+    case "interrupt": {
+      const turnId = op.activeTurnId ?? ctx.activeTurnId;
+      const isActive = turnId ? ctx.activeTurns.some((t) => t.threadId === op.threadId && t.turnId === turnId) : false;
+      const beforeFirst = !turnId && !ctx.activeTurnId && ctx.claimedSends.some((c) => c.threadId === op.threadId);
+      if (!isActive && !beforeFirst) {
+        fail2("provider_refused", "Interrupt requires an active Claude turn or pending first send");
+      }
+      return rpcRequest(
+        "turn/interrupt",
+        {
+          threadId: op.threadId,
+          ...turnId ? { turnId } : {}
+        },
+        { stage: "turn/interrupt" },
+        { threadId: op.threadId, ...turnId ? { turnId } : {} }
+      );
+    }
+    case "answer": {
+      const pending = ctx.pendingRequest;
+      if (!pending || pending.requestId !== op.requestId) {
+        fail2("binding_mismatch", "Answer has no exact pending request");
+      }
+      const value = buildRuntimeAnswerReply(pending.method, pending.params, op.answer);
+      return {
+        action: {
+          kind: "reply",
+          requestId: op.requestId,
+          result: { kind: "success", value }
+        },
+        state: { stage: "answer", method: pending.method }
+      };
+    }
+    case "answerQuestion":
+      fail2("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
+    case "control": {
+      if (op.action === "auth") {
+        return rpcRequest("account/read", {}, { stage: "auth" });
+      }
+      if (op.action === "compact") {
+        return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });
+      }
+      if (op.action === "commands") {
+        return rpcRequest("commands/list", {}, { stage: "commands" });
+      }
+      if (op.action === "model") {
+        if (typeof op.value !== "string" || !op.value.trim()) {
+          fail2("invalid_schema", "Model control requires a non-empty model id");
+        }
+        return rpcRequest(
+          "session/setModel",
+          {
+            threadId: op.threadId ?? ctx.threadId,
+            model: op.value.trim()
+          },
+          { stage: "session/setModel", model: op.value.trim() }
+        );
+      }
+      if (op.action === "mcp") {
+        return planMcpControl(ctx, op);
+      }
+      if (op.action === "stopTask") {
+        return planBackgroundTaskControl(ctx, op, "session/stopTask");
+      }
+      if (op.action === "taskOutput") {
+        return planBackgroundTaskControl(ctx, op, "session/taskOutput");
+      }
+      if (op.action === "settings") {
+        const next = asObject5(op.value);
+        for (const key of Object.keys(next)) {
+          if (MCP_FORBIDDEN_KEYS.has(key)) {
+            fail2("invalid_schema", "Caller-supplied MCP server configuration or executable is forbidden");
+          }
+        }
+        const payload = { threadId: op.threadId ?? ctx.threadId };
+        if (next.model !== void 0) {
+          if (typeof next.model !== "string" || !next.model.trim()) {
+            fail2("invalid_schema", "Settings model must be a non-empty string");
+          }
+          payload.model = next.model.trim();
+        }
+        if (next.effort !== void 0) {
+          if (next.effort !== null && typeof next.effort !== "string") {
+            fail2("invalid_schema", "Settings effort must be a string or null");
+          }
+          payload.effort = next.effort;
+        }
+        if (next.mode !== void 0) {
+          if (typeof next.mode !== "string" || !next.mode.trim()) {
+            fail2("invalid_schema", "Settings mode must be a non-empty string");
+          }
+          payload.mode = next.mode.trim();
+        }
+        return rpcRequest("session/setSettings", payload, { stage: "session/setSettings" });
+      }
+      if (op.action === "close") {
+        return rpcRequest("session/close", {}, { stage: "close" });
+      }
+      fail2("unsupported", `Unsupported Claude SDK control: ${op.action}`);
+    }
+    case "backgroundProcesses":
+      fail2("unsupported", "Background process control is not supported by Claude SDK host");
+  }
+}
+function runtimeResponse(ctx, op, rawState, reply) {
+  validateBinding(ctx, op);
+  const state = asObject5(rawState);
+  if (reply.kind === "error") {
+    if (op.kind === "resumeThread" && reply.error.code === -32004 && asObject5(reply.error.data).threadId === op.threadId) {
+      return refused(reply.error.message, "thread_not_found", false);
+    }
+    if (op.kind === "control" && op.action === "mcp") {
+      if (reply.error.code === -32012) {
+        return refused("Live session handle changed or mismatched", "binding_mismatch", false);
+      }
+      if (reply.error.code === -32011) {
+        return refused("Account access is blocked pending verified authority", "authentication_required", false);
+      }
+      if (reply.error.code === -32010) {
+        return refused("Live session handle is unavailable", "provider_refused", false);
+      }
+      if (reply.error.code === -32601) {
+        return refused("MCP server action is unsupported by this runtime", "provider_refused", false);
+      }
+      if (reply.error.code === -32602) {
+        return refused("MCP control request was refused by session policy", "provider_refused", false);
+      }
+      return refused("MCP control failed", "provider_refused", false);
+    }
+    if (op.kind === "control" && (op.action === "stopTask" || op.action === "taskOutput")) {
+      if (reply.error.code === -32011) {
+        const errorData2 = asObject5(reply.error.data);
+        const code2 = errorData2.cliAuth === "signed_out" ? "authentication_required" : "provider_refused";
+        return refused("Account access is blocked pending verified billing or entitlement authority", code2, false);
+      }
+      if (reply.error.code === -32012) {
+        return refused("Live session handle or task run changed or mismatched", "binding_mismatch", false);
+      }
+      if (reply.error.code === -32010) {
+        return refused("Live session handle is unavailable", "provider_refused", false);
+      }
+      if (reply.error.code === -32601) {
+        return refused("Background task action is unsupported by this runtime", "provider_refused", false);
+      }
+      if (reply.error.code === -32602) {
+        return refused(reply.error.message || "Background task request was refused", "provider_refused", false);
+      }
+      return refused(reply.error.message || "Background task request failed", "provider_refused", false);
+    }
+    const errorData = asObject5(reply.error.data);
+    const isEntitlementBlocked = reply.error.code === -32011;
+    const code = reply.error.code === -32012 ? "binding_mismatch" : isEntitlementBlocked && (op.kind === "submitTurn" || errorData.cliAuth === "signed_out") ? "authentication_required" : "provider_refused";
+    const beforeAcceptance = op.kind === "submitTurn" && PREWRITE_RPC_ERROR_CODES.has(reply.error.code);
+    const message = isEntitlementBlocked ? "Account access is blocked pending verified billing or entitlement authority" : reply.error.message;
+    return refused(message, code, beforeAcceptance);
+  }
+  const value = asObject5(reply.value);
+  switch (op.kind) {
+    case "initialize": {
+      const caps = asObject5(value.sessionCapabilities);
+      return {
+        kind: "complete",
+        result: {
+          kind: "initialized",
+          ...asText5(value.binaryVersion) ? { binaryVersion: asText5(value.binaryVersion) } : {},
+          ...asText5(value.agentName) ? { agentName: asText5(value.agentName) } : {},
+          midTurnInput: value.midTurnInput === true,
+          sessionCapabilities: {
+            compact: caps.compact === true,
+            ...asText5(caps.compactCommand) ? { compactCommand: asText5(caps.compactCommand) } : {},
+            fork: caps.fork === true,
+            ...caps.assistantCursorFork === true ? { assistantCursorFork: true } : {},
+            list: caps.list === true,
+            close: caps.close === true
+          }
+        },
+        events: [accountAuthEvent(value.account)]
+      };
+    }
+    case "openThread":
+    case "resumeThread": {
+      const threadId = asText5(value.threadId);
+      if (!threadId) return refused("Claude SDK session identity unverified");
+      if (op.kind === "resumeThread" && threadId !== op.threadId) {
+        return refused("Resumed Claude SDK session identity mismatch", "binding_mismatch");
+      }
+      const commands = normalizeCommands2(value.commands);
+      const effectiveSettings = {
+        ...op.settings,
+        ...asText5(value.model) ? { model: asText5(value.model) } : {},
+        ...asText5(value.effort) ? { effort: asText5(value.effort) } : {},
+        ...asText5(value.mode) ? { mode: asText5(value.mode) } : {},
+        ...commands ? { commands } : {}
+      };
+      return {
+        kind: "complete",
+        result: { kind: "threadLoaded", threadId, settings: effectiveSettings },
+        ...value.account ? { events: [accountAuthEvent(value.account)] } : {}
+      };
+    }
+    case "forkThread": {
+      const threadId = asText5(value.threadId);
+      const sourceThreadId = asText5(value.sourceThreadId);
+      const expectedTurnId = asText5(op.turnId);
+      const isCursorFork = Boolean(expectedTurnId && expectedTurnId !== "latest");
+      const responseTurnId = asText5(value.turnId);
+      if (!threadId || threadId === op.sourceThreadId) {
+        return refused("Forked Claude SDK session identity unverified");
+      }
+      if (isCursorFork && !sourceThreadId) {
+        return refused("Forked Claude SDK source session missing", "binding_mismatch");
+      }
+      if (sourceThreadId && sourceThreadId !== op.sourceThreadId) {
+        return refused("Forked Claude SDK source session mismatch", "binding_mismatch");
+      }
+      if (isCursorFork && responseTurnId !== expectedTurnId) {
+        return refused("Forked Claude SDK assistant cursor mismatch", "binding_mismatch");
+      }
+      return {
+        kind: "complete",
+        result: {
+          kind: "threadForked",
+          sourceThreadId: op.sourceThreadId,
+          threadId,
+          turnId: op.turnId
+        }
+      };
+    }
+    case "readHistory": {
+      const responseThreadId = asText5(value.threadId);
+      if (responseThreadId !== op.threadId || !Array.isArray(value.items)) {
+        return refused("Claude SDK session history payload unverified", "binding_mismatch");
+      }
+      const items = value.items.filter(
+        (row) => Boolean(row && typeof row === "object" && typeof row.id === "string")
+      );
+      const nextCursor = asText5(value.nextCursor);
+      return {
+        kind: "complete",
+        result: {
+          kind: "historyPage",
+          threadId: op.threadId,
+          items,
+          openItems: [],
+          ...nextCursor ? { nextCursor } : {},
+          ...op.order ? { order: op.order } : {}
+        }
+      };
+    }
+    case "submitTurn": {
+      const turnId = asText5(value.turnId) ?? asText5(state.turnId);
+      return {
+        kind: "complete",
+        result: {
+          kind: "turnAccepted",
+          threadId: op.threadId,
+          sendId: op.sendId,
+          ...turnId ? { turnId } : {}
+        }
+      };
+    }
+    case "interrupt":
+    case "answer":
+    case "answerQuestion":
+      return { kind: "complete", result: { kind: "done" } };
+    case "control": {
+      if (state.stage === "auth") {
+        return {
+          kind: "complete",
+          result: { kind: "done" },
+          events: [accountAuthEvent(value)]
+        };
+      }
+      if (state.stage === "session/setModel") {
+        const model = asText5(value.model);
+        const threadId = op.threadId ?? ctx.threadId;
+        return {
+          kind: "complete",
+          result: { kind: "done" },
+          ...threadId && model ? { events: [{ kind: "controlsConfirmed", threadId, settings: { model } }] } : {}
+        };
+      }
+      if (state.stage === "session/setSettings") {
+        const threadId = op.threadId ?? ctx.threadId;
+        const commands = normalizeCommands2(value.commands);
+        const confirmed = {
+          ...asText5(value.model) ? { model: asText5(value.model) } : {},
+          ...asText5(value.effort) ? { effort: asText5(value.effort) } : {},
+          ...asText5(value.mode) ? { mode: asText5(value.mode) } : {},
+          ...commands ? { commands } : {}
+        };
+        return {
+          kind: "complete",
+          result: { kind: "done" },
+          ...threadId && Object.keys(confirmed).length > 0 ? { events: [{ kind: "controlsConfirmed", threadId, settings: confirmed }] } : {}
+        };
+      }
+      if (state.stage === "session/mcp") {
+        const expectedThreadId = asText5(state.threadId) ?? op.threadId ?? ctx.threadId;
+        const responseThreadId = asText5(value.threadId);
+        if (!expectedThreadId || responseThreadId !== expectedThreadId) {
+          return refused("Claude SDK MCP status thread mismatch", "binding_mismatch");
+        }
+        if (typeof value.available !== "boolean") {
+          return refused("Claude SDK MCP status availability unverified", "invalid_schema");
+        }
+        if (typeof value.generation !== "number" || !Number.isSafeInteger(value.generation) || value.generation < 0) {
+          return refused("Claude SDK MCP status generation unverified", "invalid_schema");
+        }
+        if (value.available && value.generation <= 0) {
+          return refused("Claude SDK MCP available status requires positive generation", "invalid_schema");
+        }
+        if (!value.available && value.generation !== 0) {
+          return refused("Claude SDK MCP unavailable status requires zero generation", "invalid_schema");
+        }
+        const servers = sanitizeMcpServerList(value.servers);
+        if (!servers || !value.available && servers.length > 0) {
+          return refused("Claude SDK MCP server inventory payload unverified", "invalid_schema");
+        }
+        const reason = typeof value.reason === "string" && MCP_STATIC_REASONS.has(value.reason) ? value.reason : !value.available ? "Live session handle is not active." : void 0;
+        return {
+          kind: "complete",
+          result: {
+            kind: "mcpServers",
+            threadId: expectedThreadId,
+            available: value.available,
+            ...reason ? { reason } : {},
+            servers,
+            generation: value.generation
+          }
+        };
+      }
+      if (state.stage === "session/stopTask" || state.stage === "session/taskOutput") {
+        const expectedThreadId = asText5(state.threadId) ?? op.threadId ?? ctx.threadId;
+        const responseThreadId = asText5(value.threadId);
+        const expectedTaskId = asText5(state.taskId);
+        const responseTaskId = asText5(value.taskId);
+        const expectedRunToken = asText5(state.runToken);
+        const responseRunToken = asText5(value.runToken);
+        const expectedGeneration = typeof state.expectedGeneration === "number" ? state.expectedGeneration : 0;
+        const responseGeneration = typeof value.generation === "number" && Number.isSafeInteger(value.generation) ? value.generation : 0;
+        if (!expectedThreadId || responseThreadId !== expectedThreadId || !expectedTaskId || responseTaskId !== expectedTaskId || !expectedRunToken || responseRunToken !== expectedRunToken || expectedGeneration <= 0 || responseGeneration !== expectedGeneration) {
+          return refused("Claude SDK background task reply identity mismatch", "binding_mismatch");
+        }
+        if (state.stage === "session/stopTask") {
+          const status = asText5(value.status);
+          if (!status || !VALID_STOP_TASK_STATUSES.has(status)) {
+            return refused("Claude SDK stopTask reply status unverified", "invalid_schema");
+          }
+        } else {
+          if (typeof value.output !== "string") {
+            return refused("Claude SDK taskOutput reply lacked output payload", "invalid_schema");
+          }
+          if (typeof value.outputSeq !== "number" || !Number.isSafeInteger(value.outputSeq) || value.outputSeq <= 0) {
+            return refused("Claude SDK taskOutput reply lacked valid outputSeq", "invalid_schema");
+          }
+        }
+        return { kind: "complete", result: { kind: "done" } };
+      }
+      if (state.stage === "commands") {
+        const threadId = op.threadId ?? ctx.threadId;
+        const commands = normalizeCommands2(value.commands);
+        return {
+          kind: "complete",
+          result: { kind: "done" },
+          ...threadId && commands ? { events: [{ kind: "controlsConfirmed", threadId, settings: { commands } }] } : {}
+        };
+      }
+      return { kind: "complete", result: { kind: "done" } };
+    }
+    case "backgroundProcesses":
+      return refused("Unsupported operation");
+  }
+}
+
 // plugins/provider-claude/src/backgroundWork.ts
 var TASK_ID = /^[A-Za-z0-9_-]{1,256}$/;
 function notificationEndState(status) {
   if (status === "completed" || status === "killed" || status === "failed") return status;
   if (status === "stopped") return "killed";
+  if (status === "error") return "failed";
   return void 0;
 }
 function object4(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function validId(value) {
+  return typeof value === "string" && TASK_ID.test(value) ? value : void 0;
+}
+function validShellOutputPath(path, session, id) {
+  if (typeof path !== "string" || typeof session !== "string") return void 0;
+  const [root, key, owner, directory, filename] = path.split(/[\\/]/).slice(-5);
+  return /^claude(?:-[0-9]+)?$/.test(root ?? "") && key && owner === session && directory === "tasks" && filename === `${id}.output` ? path : void 0;
 }
 function shellOutputPath(content, session, id) {
   if (!Array.isArray(content) || typeof session !== "string") return;
@@ -1323,10 +3638,26 @@ function shellOutputPath(content, session, id) {
     if (!block.content.startsWith(prefix)) continue;
     const end = block.content.indexOf(". You will be notified", prefix.length);
     if (end < 0) continue;
-    const path = block.content.slice(prefix.length, end);
-    const [root, key, owner, directory, filename] = path.split(/[\\/]/).slice(-5);
-    return /^claude(?:-[0-9]+)?$/.test(root ?? "") && key && owner === session && directory === "tasks" && filename === `${id}.output` ? path : void 0;
+    return validShellOutputPath(block.content.slice(prefix.length, end), session, id);
   }
+}
+function classifyTaskKind(taskType, hasAgentId) {
+  const normalized = typeof taskType === "string" ? taskType.trim().toLowerCase() : "";
+  if (normalized === "local_bash" || normalized === "bash" || normalized === "shell" || normalized === "command" || normalized === "monitor") {
+    return "shell";
+  }
+  if (normalized === "local_agent" || normalized === "remote_agent" || normalized === "in_process_teammate" || normalized === "subagent" || normalized === "agent") {
+    return "subagent";
+  }
+  return !normalized && hasAgentId ? "subagent" : void 0;
+}
+function systemTaskId(row, patch, kind) {
+  const direct = validId(row.task_id) ?? validId(patch?.task_id);
+  if (direct) return direct;
+  if (kind === "subagent") {
+    return validId(row.agent_id) ?? validId(row.subagent_id) ?? validId(patch?.agent_id);
+  }
+  return void 0;
 }
 function boundedLabel(value) {
   if (typeof value !== "string") return void 0;
@@ -1353,7 +3684,7 @@ function parseBackgroundToolCalls(value) {
     const name = typeof block.name === "string" ? block.name.trim() : "";
     const lower = name.toLowerCase();
     const input = object4(block.input);
-    if (lower === "bash" || lower === "shell" || lower === "exec") {
+    if (lower === "bash" || lower === "shell" || lower === "exec" || lower === "powershell" || lower === "pwsh") {
       const command = boundedLabel(input?.command);
       if (command) calls.push({ id: block.id, label: command, kind: "shell" });
     } else if ((name === "Agent" || name === "Task") && typeof input?.prompt === "string") {
@@ -1368,6 +3699,78 @@ function parseBackgroundWork(value) {
   if (!row) return [];
   if (row.type === "summary" || row.isCompactSummary === true || row.type === "system" && ["compact_boundary", "init", "resume"].includes(String(row.subtype))) {
     return [{ id: "", state: "session_boundary" }];
+  }
+  if (row.type === "system") {
+    const subtype = typeof row.subtype === "string" ? row.subtype : "";
+    const session = row.sessionId ?? row.session_id;
+    if (subtype === "task_started") {
+      if (row.is_backgrounded === false) return [];
+      const kind = classifyTaskKind(row.task_type, Boolean(validId(row.agent_id) || validId(row.subagent_id)));
+      const id = systemTaskId(row, null, kind);
+      if (!id) return [];
+      const label = kind === "shell" ? boundedLabel(row.command ?? row.description) : boundedLabel(row.description ?? row.command);
+      const toolUseId = validId(row.tool_use_id);
+      const outputPath = kind === "shell" ? validShellOutputPath(row.output_file ?? row.output_path, session, id) : void 0;
+      return [{
+        id,
+        state: "running",
+        ...kind && { kind },
+        ...label && { label },
+        ...toolUseId && { tool_use_id: toolUseId },
+        ...outputPath && { output_path: outputPath }
+      }];
+    }
+    if (subtype === "task_updated") {
+      const patch = object4(row.patch);
+      if (!patch) return [];
+      const kind = classifyTaskKind(
+        patch.task_type ?? row.task_type,
+        Boolean(validId(row.agent_id) || validId(row.subagent_id) || validId(patch.agent_id))
+      );
+      const id = systemTaskId(row, patch, kind);
+      if (!id) return [];
+      const toolUseId = validId(row.tool_use_id ?? patch.tool_use_id);
+      const label = kind === "shell" ? boundedLabel(patch.command ?? row.command ?? patch.description ?? row.description) : boundedLabel(patch.description ?? row.description ?? patch.command ?? row.command);
+      const endState = notificationEndState(typeof patch.status === "string" ? patch.status : void 0);
+      if (endState) {
+        return [{
+          id,
+          state: endState,
+          ...kind && { kind },
+          ...label && { label },
+          ...toolUseId && { tool_use_id: toolUseId }
+        }];
+      }
+      if (patch.is_backgrounded === true) {
+        const outputPath = kind === "shell" ? validShellOutputPath(patch.output_file ?? patch.output_path ?? row.output_file ?? row.output_path, session, id) : void 0;
+        return [{
+          id,
+          state: "running",
+          ...kind && { kind },
+          ...label && { label },
+          ...toolUseId && { tool_use_id: toolUseId },
+          ...outputPath && { output_path: outputPath }
+        }];
+      }
+      return [];
+    }
+    if (subtype === "task_notification") {
+      const endState = notificationEndState(typeof row.status === "string" ? row.status : void 0);
+      if (!endState) return [];
+      const kind = classifyTaskKind(row.task_type, Boolean(validId(row.agent_id) || validId(row.subagent_id)));
+      const id = systemTaskId(row, null, kind);
+      if (!id) return [];
+      const toolUseId = validId(row.tool_use_id);
+      const label = boundedLabel(row.description ?? row.command);
+      return [{
+        id,
+        state: endState,
+        ...kind && { kind },
+        ...label && { label },
+        ...toolUseId && { tool_use_id: toolUseId }
+      }];
+    }
+    return [];
   }
   const result = object4(row.toolUseResult);
   const content = object4(row.message)?.content;
@@ -1506,44 +3909,6 @@ function logRefusal(pid, reason) {
   host.log("debug", `[claude-pid-registry] pid=${pid} refused: ${reason}`);
 }
 
-// plugins/provider-claude/src/credentials.ts
-function* readClaudeOAuthToken(host2) {
-  const configuredHome = host2.envGet("CLAUDE_SECURESTORAGE_CONFIG_DIR") || host2.envGet("CLAUDE_CONFIG_DIR");
-  const credentialHome = configuredHome?.startsWith("~/") || configuredHome === "~" ? host2.expandHome(configuredHome) : configuredHome;
-  if (configuredHome && !credentialHome) return null;
-  const keychainToken = oauthToken(yield* readMacOsCredentials(host2, credentialHome));
-  if (keychainToken) return keychainToken;
-  const credentialsPath = effectiveReadPath(credentialHome, host2.expandHome("~/.claude/.credentials.json"), ".credentials.json", host2.platform() === "windows" ? "\\" : "/");
-  return credentialsPath ? oauthToken(parseCredentials(yield* host2.io.fs.readFile(credentialsPath))) : null;
-}
-function oauthToken(credentials) {
-  const oauth = credentials?.claudeAiOauth;
-  const token = oauth && typeof oauth === "object" ? oauth.accessToken : null;
-  return typeof token === "string" && token ? token : null;
-}
-function* readMacOsCredentials(host2, home) {
-  if (host2.platform() !== "macos") return null;
-  const suffix = home ? host2.sha256?.(home.replace(/\/+$/, "")).slice(0, 8) : null;
-  if (home && !suffix) return null;
-  const service = suffix ? `Claude Code-credentials-${suffix}` : "Claude Code-credentials";
-  const user = host2.envGet("USER");
-  const args = ["find-generic-password"];
-  if (user) args.push("-a", user);
-  args.push("-w", "-s", service);
-  const result = parseCredentials(yield* ioEncoded(host2.io.exec({ bin: "security", args, timeoutMs: 5e3 })));
-  if (result?.code !== 0) return null;
-  return parseCredentials(result.stdout);
-}
-function parseCredentials(raw) {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
 // plugins/provider-claude/src/usage.ts
 function usageNormalize(raw) {
   let out = "";
@@ -1559,82 +3924,6 @@ function usageNormalize(raw) {
   return out;
 }
 var CLAUDE_USAGE_KIND = "codeterm_usage_v1";
-function* fetchClaudeUsage(host2) {
-  const accessToken = yield* readClaudeOAuthToken(host2);
-  if (!accessToken) throw new Error("usage credentials unavailable");
-  const response = safeJson(yield* ioEncoded(host2.io.fetch({
-    url: "https://api.anthropic.com/api/oauth/usage",
-    method: "GET",
-    timeoutMs: 6e3,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "anthropic-beta": "oauth-2025-04-20",
-      "User-Agent": "codeterm-usage/1.7.8"
-    }
-  })));
-  const fetchError = stringAt(response, "error");
-  if (fetchError) throw new Error(`usage request failed: ${fetchError}`);
-  const status = numberAt(response, "status");
-  if (status !== 200) throw new Error(`usage request failed: HTTP ${status ?? "unknown"}`);
-  const body = safeJson(stringAt(response, "body"));
-  const normalized = normalizeClaudeUsage(body);
-  if (!normalized) throw new Error("usage response missing quota windows");
-  return JSON.stringify({ kind: CLAUDE_USAGE_KIND, ...normalized });
-}
-function normalizeClaudeUsage(body) {
-  if (!body) return null;
-  const limits = Array.isArray(body.limits) ? body.limits.slice(0, 64) : [];
-  const session = limits.find((value) => stringAt(value, "kind") === "session");
-  const weekly = limits.find((value) => stringAt(value, "kind") === "weekly_all");
-  const oldSession = objectAt(body, "five_hour");
-  const oldWeekly = objectAt(body, "seven_day");
-  const scoped = limits.filter((value) => stringAt(value, "kind") === "weekly_scoped");
-  if (!session && !weekly && !oldSession && !oldWeekly && !scoped.length) return null;
-  const extra = objectAt(body, "extra_usage");
-  const details = {
-    limits: limits.flatMap((value) => {
-      const kind = stringAt(value, "kind");
-      const percent = numberAt(value, "percent");
-      if (!["session", "weekly_all", "weekly_scoped"].includes(kind ?? "") || percent === null) return [];
-      const model = objectAt(objectAt(value, "scope"), "model");
-      return [{
-        kind,
-        label: kind === "session" ? "Session" : kind === "weekly_all" ? "Weekly" : `Weekly \xB7 ${stringAt(model, "display_name") ?? "Scoped"}`,
-        percent,
-        resets_at: isoToMs(stringAt(value, "resets_at")),
-        is_active: objectAtValue(value, "is_active") === true,
-        critical: stringAt(value, "severity") === "critical"
-      }];
-    }),
-    dollar_credits: Object.values(body).flatMap((value) => {
-      const limit = numberAt(value, "limit_dollars");
-      const remaining = numberAt(value, "remaining_dollars");
-      if (limit === null || limit <= 0 || remaining === null || remaining < 0) return [];
-      return [{ remaining_dollars: remaining, resets_at: isoToMs(stringAt(value, "resets_at")) }];
-    }),
-    extra_usage: extra ? {
-      enabled: objectAtValue(extra, "user_disabled") !== true,
-      effective_enabled: objectAtValue(extra, "is_enabled") === true,
-      disabled_reason: stringAt(extra, "disabled_reason"),
-      decimal_places: numberAt(extra, "decimal_places") ?? 2,
-      spend_limit_reached: objectAtValue(extra, "spend_limit_reached") === true,
-      used: numberAt(extra, "used_credits"),
-      limit: numberAt(extra, "monthly_limit"),
-      currency: stringAt(extra, "currency") ?? "USD",
-      settings_url: "https://claude.ai/settings/usage"
-    } : null
-  };
-  return {
-    session_pct: numberAt(session, "percent") ?? numberAt(oldSession, "utilization"),
-    session_resets_at_ms: isoToMs(stringAt(session, "resets_at") ?? stringAt(oldSession, "resets_at")),
-    weekly_pct: numberAt(weekly, "percent") ?? numberAt(oldWeekly, "utilization"),
-    weekly_resets_at_ms: isoToMs(stringAt(weekly, "resets_at") ?? stringAt(oldWeekly, "resets_at")),
-    usage_details: details
-  };
-}
-function objectAtValue(value, key) {
-  return value && typeof value === "object" ? value[key] : void 0;
-}
 function parseFetchedClaudeUsage(raw, nowMs) {
   const fetched = safeJson(raw);
   if (stringAt(fetched, "kind") !== CLAUDE_USAGE_KIND) return void 0;
@@ -1675,11 +3964,6 @@ function numberAt(value, key) {
   if (!value || typeof value !== "object") return null;
   const nested = value[key];
   return typeof nested === "number" && Number.isFinite(nested) ? nested : null;
-}
-function isoToMs(value) {
-  if (!value) return null;
-  const parsed = Date.parse(value);
-  return Number.isFinite(parsed) ? parsed : null;
 }
 function usageBlockIsComplete(block) {
   return block.pct === null || block.resetsMs !== null;
@@ -1842,19 +4126,15 @@ function manifestModels() {
   }));
 }
 function* fetchLiveModels(key) {
+  if (!key) return null;
   let raw;
   try {
-    const token = key ? null : yield* readClaudeOAuthToken(host);
-    if (!key && !token) return null;
     raw = yield* ioEncoded(host.io.fetch({
       url: "https://api.anthropic.com/v1/models?limit=1000",
       method: "GET",
       timeoutMs: 3e3,
       headers: {
-        ...key ? { "x-api-key": key } : {
-          Authorization: `Bearer ${token}`,
-          "anthropic-beta": "oauth-2025-04-20"
-        },
+        "x-api-key": key,
         "anthropic-version": "2023-06-01"
       }
     }));
@@ -3430,6 +5710,7 @@ function retainForeignCommands(entry, owned) {
 }
 var plugin = {
   usageAccounting: () => "transcript",
+  runtimeUsageAccounting: () => "runtime_turn",
   parseUsageRecord,
   ...runPromptSteps(() => host.agentRun),
   sessionResume: () => ({ exact: true }),
@@ -3701,9 +5982,6 @@ var plugin = {
       weekly_resets_at_ms: weekly.resetsMs,
       raw_text: raw
     };
-  },
-  *fetchUsage() {
-    return yield* fetchClaudeUsage(host);
   },
   // Duplicated by design across provider bundles (QuickJS, no imports) — parity guarded by provider-helper-parity.test.ts. Change both or the test fails.
   // Parse `user`/`assistant` lines and map content blocks to SessionMessage.
@@ -3987,6 +6265,16 @@ var plugin = {
   },
   *detectLaunchSession(evidence) {
     return yield* detectClaudeLaunchSession(evidence);
+  },
+  runtimePlan,
+  runtimeResponse,
+  runtimeReduce,
+  runtimeStoredHistory,
+  runtimeStoredRecords,
+  *runtimeStoredHistoryAvailable(cwd, sessionId) {
+    const path = claudeSessionFilePath(cwd, sessionId);
+    const head = path ? yield* host.io.fs.readFileHead(path, 262144) : null;
+    return claudeStoredHistoryAvailable(sessionId, head);
   }
 };
 function exactSourceIdentity(value) {

@@ -3,7 +3,7 @@ import { useEffect,useRef,useState, type ReactNode } from "react";
 import { Check, Copy, KeyRound, Monitor, SquareTerminal } from "lucide-react";
 import { useRuntimeLogin, type RuntimeLoginReply } from "./useRuntimeLogin";
 import { nativeBridge } from "../../lib/nativeBridge";
-import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { spawnAiHelper, withAiHelperContext } from "../../lib/aiHelperSpawn";
 import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
 import { ProviderGlyph } from "../ProviderGlyph";
@@ -15,6 +15,8 @@ function runtimeSignedIn(state: AgentRuntimeState): boolean {
   return state.auth === "signedIn" || (state.auth !== "signedOut" && state.authentication?.state === "authenticated");
 }
 
+const VALID_PROVIDER_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+
 /**
  * Whether a tab must sign in before it can start: the agent said so (needs_auth), a sign-in is under way, the harness
  * reports it is signed out with a way to sign in, or credentials are missing. An agent that has not reported its state
@@ -25,7 +27,7 @@ export function runtimeSignInRequired(state: AgentRuntimeState | null | undefine
   if (state.state === "loginPending" || state.login?.status === "pending") return true;
   if (state.authentication?.state === "needs_auth") return true;
   if (state.requiredSecrets?.length) return true;
-  return state.auth === "signedOut" && Boolean(state.loginMethods?.length);
+  return state.auth === "signedOut" && Boolean(state.loginMethods?.length || state.loginChoices?.length);
 }
 
 const method = "inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--ct-border)] bg-[var(--ct-bg)] px-3.5 py-1.5 text-[13px] text-[var(--ct-fg)] transition-colors hover:bg-[var(--ct-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ct-border-focus)] disabled:opacity-50";
@@ -39,14 +41,19 @@ const field = "min-w-0 flex-1 rounded-full border border-[var(--ct-border)] bg-[
  */
 interface RuntimeLoginActionsProps {
   providerId?: string; tabId: string; state: AgentRuntimeState; iconSvg?: string | null; onCheck?: () => void; variant?: "center" | "inline" | "dock";
+  isGeneralAgent?: boolean;
   title?: string;
   hint?: string;
   actions?: ReactNode;
   onCancel?:()=>void;
   onLoginReply?: (reply: RuntimeLoginReply) => void;
+  credentialRecovery?: boolean;
 }
 
 export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
+  if (runtimeAuthBlockedAfterSignIn(props.state)) {
+    return <RuntimeAuthenticatedAuthorityCard {...props} />;
+  }
   if (runtimeSignedIn(props.state)) return null;
   const remote = props.tabId.startsWith("mesh:");
   // Detached remote cards merge live loginBinding/epoch replies in place; keep those out of the key so codeState survives.
@@ -56,7 +63,143 @@ export function RuntimeLoginActions(props: RuntimeLoginActionsProps) {
   return <RuntimeLoginContext key={contextKey} {...props} />;
 }
 
-function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply }: RuntimeLoginActionsProps) {
+function formatBillingModeLabel(mode?: NonNullable<AgentRuntimeState["authAuthority"]>["billingMode"]): string | null {
+  if (mode === "subscription") return "Subscription";
+  if (mode === "api") return "Console / API";
+  if (mode === "sso") return "SSO";
+  return null;
+}
+
+function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneralAgent, onCheck, onLoginReply }: RuntimeLoginActionsProps) {
+  const authority = state.authAuthority!;
+  const summary = runtimeAuthBlockedSummary(state);
+  const provider = state.loginProviderName ?? state.agentName ?? "Provider";
+  const remote = tabId.startsWith("mesh:");
+  const { busy, error, operate } = useRuntimeLogin(tabId, providerId, state, onLoginReply);
+  const canOpenAccountSettings = !remote && Boolean(providerId && VALID_PROVIDER_ID.test(providerId));
+  const canOpenAgentSettings = !remote && Boolean(isGeneralAgent);
+  const canRecheck = Boolean(providerId || state.loginChoices?.length || onCheck);
+  const billingLabel = formatBillingModeLabel(authority.billingMode);
+  const nonDefaultProfile = authority.targetAccount && authority.targetAccount !== "default"
+    ? authority.targetAccount
+    : null;
+  const confirmChoices = authority.billingConfirmationRequired
+    ? (state.loginChoices?.length
+        ? state.loginChoices
+        : [
+            { id: "subscription", label: "Subscription" },
+            { id: "console", label: "Console / API" },
+            { id: "sso", label: "SSO" },
+          ])
+    : [];
+  const openPanel = (panel: string) => {
+    window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel } }));
+  };
+  const recheck = () => {
+    if (providerId || state.loginChoices?.length) {
+      void operate({ action: "check" });
+    } else {
+      onCheck?.();
+    }
+  };
+  return (
+    <section
+      role="status"
+      aria-label={`${provider} authorization status`}
+      className="mx-auto mb-2 flex w-full max-w-4xl flex-col gap-1.5 rounded-xl border border-[var(--ct-border)] bg-[color-mix(in_srgb,var(--ct-surface)_70%,transparent)] px-4 py-3 text-[12px] text-[var(--ct-muted-fg)]"
+    >
+      <div className="font-semibold text-[var(--ct-fg)]">
+        {summary?.title ?? `${provider} is already signed in`}
+      </div>
+      {summary?.detail && (
+        <p className="m-0 text-[var(--ct-fg)]">{summary.detail}</p>
+      )}
+      {(authority.accountLabel || nonDefaultProfile || billingLabel) && (
+        <div className="flex flex-wrap gap-x-3 gap-y-1">
+          {authority.accountLabel && <span>Account: {authority.accountLabel}</span>}
+          {nonDefaultProfile && <span>Profile: {nonDefaultProfile}</span>}
+          {billingLabel && <span>Billing: {billingLabel}</span>}
+        </div>
+      )}
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        {confirmChoices.map((choice) => (
+          <button
+            key={choice.id}
+            type="button"
+            className={primary}
+            disabled={busy}
+            onClick={() => {
+              void operate({
+                action: "confirm_billing",
+                account: choice.id,
+                ownerConfirmed: true,
+              });
+            }}
+          >
+            Confirm {choice.label}
+          </button>
+        ))}
+        {canOpenAccountSettings && (
+          <button
+            type="button"
+            className={confirmChoices.length > 0 ? method : primary}
+            disabled={busy}
+            onClick={() => openPanel(`settings:accounts:${providerId}`)}
+          >
+            Account settings
+          </button>
+        )}
+        {canOpenAgentSettings && (
+          <button
+            type="button"
+            className={method}
+            disabled={busy}
+            onClick={() => openPanel("settings:agents")}
+          >
+            Agent settings
+          </button>
+        )}
+        {canRecheck && (
+          <button
+            type="button"
+            className={method}
+            disabled={busy}
+            onClick={recheck}
+          >
+            {busy ? "Checking…" : "Recheck access"}
+          </button>
+        )}
+      </div>
+      <details className="mt-0.5 text-[11px] text-[var(--ct-muted-fg)]">
+        <summary className="cursor-pointer select-none hover:text-[var(--ct-fg)]">
+          Technical details
+        </summary>
+        <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px]">
+          {authority.targetInstallationId && <span>Target: {authority.targetInstallationId}</span>}
+          {authority.targetAccount && <span>Profile: {authority.targetAccount}</span>}
+          {authority.billingMode && <span>Billing: {authority.billingMode}</span>}
+          {authority.confirmedBillingMethod && (
+            <span>Confirmed: {authority.confirmedBillingMethod}</span>
+          )}
+          <span>CLI: {authority.cliAuth}</span>
+          <span>SDK: {authority.sdkAuth}</span>
+          <span>Entitlement: {authority.entitlement}</span>
+        </div>
+      </details>
+      {error && (
+        <div className="w-full text-left">
+          <InlineErrorNotice
+            error={error}
+            operation={authority.billingConfirmationRequired ? "confirming billing method" : "checking account access"}
+            blocking
+          />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, variant = "inline", title: customTitle, hint: customHint,actions:customActions,onCancel,onLoginReply,credentialRecovery }: RuntimeLoginActionsProps) {
   const [keyEntry, setKeyEntry] = useState(false);
   const [keyMethod, setKeyMethod] = useState<string | undefined>();
   const [code, setCode] = useState("");
@@ -95,7 +238,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
   const preferredStarted=useRef(false);
   useEffect(()=>{
     const preferred=state.preferredLoginMethod;
-    if(!preferred || preferredStarted.current || login || state.state==="loading" || busy || remote)return;
+    if(credentialRecovery || !preferred || preferredStarted.current || login || state.state==="loading" || busy || remote)return;
     const declaredMethod=preferred.methodId?state.authentication?.methods.find(entry=>entry.id===preferred.methodId && entry.available):undefined;
     const choice=preferred.choice?state.loginChoices?.find(entry=>entry.id===preferred.choice):undefined;
     if(preferred.methodId && !declaredMethod)return;
@@ -104,7 +247,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     preferredStarted.current=true;
     if(preferred.apiKey || preferred.method==="apiKey" || declaredMethod?.input==="apiKey") {setKeyMethod(preferred.methodId);setKeyEntry(true);}
     else void operate(preferred.methodId?{methodId:preferred.methodId}:{method:preferred.method,account:preferred.choice});
-  },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate]);
+  },[state.preferredLoginMethod,state.state,state.authentication?.methods,state.loginChoices,login,busy,remote,methods,operate,credentialRecovery]);
   const failure = error ?? login?.error ?? (state.state==="degraded" ? state.reason ?? undefined : undefined);
   const center = variant === "center";
   const openLink = (url: string) => (event: React.MouseEvent) => {
@@ -129,7 +272,7 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
       {login.url && <button className={method} type="button" disabled={busy || sentLogin === login.loginId}
         onClick={() => { void operate({ action: "notify" }).then(sent => { if (sent) setSentLogin(login.loginId); }); }}>{sentLogin === login.loginId ? "Notification requested" : "Send to my phone"}</button>}
       <button className={quiet} type="button" disabled={!login.loginId} onClick={() => { if(onCancel)onCancel();else void operate({ action: "cancel" }); }}>Cancel</button>
-    </> : <>
+    </> : !credentialRecovery && <>
       {login?.loginId && login.error && <button className={quiet} type="button" disabled={busy} onClick={() => { void operate({action:"cancel"}); }}>Cancel expired sign-in</button>}
       {state.authentication?.methods.map(entry => {
         const needsKey = entry.input === "apiKey" || Boolean(state.apiKeyMethods?.includes(entry.id));
@@ -156,7 +299,8 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
   // The dock's one filled button: the harness's first sign-in that needs nothing typed.
   const firstDeclared = state.authentication?.methods.find(entry => entry.available && entry.input !== "apiKey" && !state.apiKeyMethods?.includes(entry.id));
   const firstChoice = state.loginChoices?.[0];
-  const start = firstDeclared ? { methodId: firstDeclared.id }
+  const start = credentialRecovery ? { action: "recover_send_login", method: "browser" as const }
+    : firstDeclared ? { methodId: firstDeclared.id }
     : firstChoice ? { method: "browser" as const, account: firstChoice.id }
     : !declared && methods.includes("browser") ? { method: "browser" as const }
     : !declared && methods.includes("device") ? { method: "device" as const } : null;
@@ -220,15 +364,16 @@ function RuntimeLoginContext({ tabId, state, iconSvg, onCheck, providerId, varia
     </output>}
 
     {failure && <div className="w-full text-left"><InlineErrorNotice error={failure} operation="signing in" blocking /></div>}
-    <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId} error={login?.error} busy={busy}
-      onRecover={async()=>{if(!await operate({action:"backupCredentials",ownerConfirmed:true})) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");}} />
+    {!credentialRecovery && <CredentialOwnerRecovery key={login?.loginId} tabId={tabId} providerId={providerId} loginId={login?.loginId} error={login?.error} busy={busy}
+      onRecover={async()=>{if(!await operate({action:"backupCredentials",ownerConfirmed:true})) throw new Error("The saved sign-in could not be backed up. Check the sign-in error and try again.");}} />}
 
-    {!pending && <div className={`flex flex-wrap items-center gap-1 ${center ? "justify-center" : ""}`}>
+    {!pending && !credentialRecovery && <div className={`flex flex-wrap items-center gap-1 ${center ? "justify-center" : ""}`}>
       {onCheck && <button className={quiet} type="button" disabled={busy} onClick={state.loginChoices?.length ? () => { void operate({ action: "check" }); } : onCheck}>I already signed in</button>}
       <button className={quiet} type="button" disabled={helper.launching} onClick={askGeneral}>{helper.launching ? "Opening…" : "Ask the General agent"}</button>
     </div>}
   </section>;
   if (!dock) return card;
   return <RecoveryNotice cause="auth" severity="yellow" testId="chat-sign-in" title={title} detail={hint} details={failure}
-    primary={primaryAction} body={card} bodyLabel={primaryAction && !pending ? "Other ways" : undefined} bodyOpen={Boolean(pending || failure)} />;
+    primary={primaryAction} body={credentialRecovery && !pending && !failure && !busy ? undefined : card}
+    bodyLabel={!credentialRecovery && primaryAction && !pending ? "Other ways" : undefined} bodyOpen={Boolean(pending || failure)} />;
 }

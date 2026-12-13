@@ -5,6 +5,7 @@ use crate::{
 };
 use std::{collections::HashSet, path::Path, sync::LazyLock};
 
+pub(crate) mod bootstrap_origin;
 pub(crate) mod handoff_origin;
 mod projection;
 
@@ -192,7 +193,7 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
             provider.id(),
         )
     });
-    let Some(stored) =
+    let Some(mut stored) =
         codeterm_plugin::provider_account::with_store_environment(store_env, || {
             read_stored_window(
                 provider.as_ref(),
@@ -205,6 +206,13 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
     else {
         return Ok(None);
     };
+    bootstrap_origin::restore(
+        tab_id,
+        provider.id(),
+        session,
+        tab.cwd.as_deref().unwrap_or_default(),
+        &mut stored.messages,
+    );
     let current = svc.mux.read().get_tab(tab_id).is_some_and(|current| {
         current.agent_type == tab.agent_type
             && current.agent_session_id == tab.agent_session_id
@@ -293,6 +301,9 @@ fn read_stored_window(
         ),
     };
     stamp_stored_item_cursors(&mut messages);
+    for row in &mut messages {
+        bootstrap_origin::clear(row);
+    }
     handoff_origin::restore(provider.id(), session, &mut messages);
     let messages: Vec<ChatMsg> = messages.into_iter().map(ChatMsg::with_segments).collect();
     let projection_us = projecting.elapsed().as_micros();

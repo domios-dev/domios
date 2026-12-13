@@ -27,9 +27,9 @@ pub(super) fn start(
     if ownership == LaunchOwnership::Main {
         let mux_guard = mux.read();
         if let Some(tab) = mux_guard.get_tab(&tab_id) {
-            selection = super::super::session_contract::preserved_launch_selection(
+            selection = super::super::session_contract::main_launch_selection(
                 provider_name,
-                super::super::session_contract::TabModelChoice::from_tab(tab),
+                Some(tab),
                 selection,
             );
         }
@@ -377,7 +377,7 @@ pub(super) fn start(
             .with_provider(provider_name, |provider| provider.system_prompt_delivery())
             .unwrap_or(crate::agent::provider::SystemPromptDelivery::External);
         let bootstrap_message = (ownership.bootstrap() && allow_bootstrap)
-            .then(|| compose_startup_message(&svc.mem, &general_dir().join("bootstrap.md")))
+            .then(|| compose_startup_message(&svc.mem, &general_dir()))
             .flatten();
         bootstrap_included = bootstrap_message.is_some();
         let launch_instructions =

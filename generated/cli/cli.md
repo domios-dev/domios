@@ -4669,6 +4669,7 @@ Plain shell tab, inheriting the calling tab's workspace and Team. For an AI tab 
 - `--list-shells` — List available shell profiles without creating a tab
 - `--no-team` — Keep the new shell outside the calling tab's Team
 - `--purpose` — Utility shell purpose shown in the sidebar
+- `--resume-lost-command` — Opt in to re-issuing --cmd once to a fresh shell if a daemon restart kills it mid-run
 - `--shell` — Shell profile id (discover with --list-shells)
 - `--team` — Explicit Team membership cross-check. Ordinary shells already inherit the calling Tab's Team
 - `--timeout` — Agent-owned per-command timeout (60m recommended), or none; dev servers take none. Requires a live creating agent (CODETERM_TAB_ID); omit for human shells

@@ -21,6 +21,12 @@ mod declared;
 mod relay;
 pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
+pub use cli::send_scope::preflight_chat_send_auth_authority;
+pub(in crate::service::agent_runtime) use cli::send_scope::{
+    probe_reply_authority, session_requires_direct_local_owner, subscription_scope_for_tab,
+    verify_send_auth_authority, verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
+    DIRECT_LOCAL_OWNER_ORIGIN,
+};
 
 struct Completion(tokio::sync::watch::Sender<bool>);
 impl Completion {
@@ -137,6 +143,8 @@ pub struct LoginBinding {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
     pub nonce: String,
     pub epoch: u64,
@@ -171,6 +179,51 @@ pub(super) struct LoginState {
     declared: Option<declared::Claim>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code_submission: Option<CodeSubmissionRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_authority: Option<Value>,
+    #[serde(skip)]
+    pub auth_authority_seq: u64,
+    #[serde(skip)]
+    pub initial_auth_authority: Option<Value>,
+    #[serde(skip)]
+    pub lost_subscription_scope: Option<Value>,
+    #[serde(skip)]
+    pub temporary_subscription_scope: Option<Value>,
+}
+
+pub(super) fn parse_runtime_auth_authority(
+    svc: &ServiceContext,
+    session: &Session,
+    auth_state: &RuntimeAuthState,
+    billing_mode: Option<codeterm_usage::contract::BillingMode>,
+    detail: Option<&str>,
+) -> Option<Value> {
+    cli::parse_runtime_auth_authority(svc, session, auth_state, billing_mode, detail)
+}
+
+#[cfg(test)]
+pub(in crate::service::agent_runtime) use cli::{
+    refresh_live_session_authority_for_test, LiveRefreshScope,
+};
+
+pub(super) fn classify_prewrite_auth_refusal(
+    svc: &ServiceContext,
+    session: &Session,
+    reply: &RpcReply,
+    code: RuntimeFailureCode,
+    before_acceptance: bool,
+    input_only: bool,
+    observed: bool,
+) -> Option<RuntimeFailure> {
+    cli::classify_prewrite_auth_refusal(
+        svc,
+        session,
+        reply,
+        code,
+        before_acceptance,
+        input_only,
+        observed,
+    )
 }
 
 pub(crate) fn local_installation_id(svc: &ServiceContext) -> Option<String> {
@@ -183,6 +236,7 @@ pub(crate) fn build_login_binding(
     svc: &ServiceContext,
     tab_id: &str,
     provider_id: &str,
+    account: Option<&str>,
     session_id: Option<&str>,
     nonce: &str,
     epoch: u64,
@@ -191,6 +245,7 @@ pub(crate) fn build_login_binding(
         installation_id: local_installation_id(svc),
         tab_id: Some(tab_id.to_owned()),
         provider_id: Some(provider_id.to_owned()),
+        account: account.filter(|s| !s.is_empty()).map(str::to_owned),
         session_id: session_id.filter(|s| !s.is_empty()).map(str::to_owned),
         nonce: nonce.to_owned(),
         epoch,
@@ -203,6 +258,7 @@ pub(crate) fn session_login_binding(
     session: &Session,
 ) -> LoginBinding {
     let context = session.context.lock();
+    let account = session.account.lock().clone();
     let tab_session_id = svc
         .mux
         .read()
@@ -213,10 +269,69 @@ pub(crate) fn session_login_binding(
         svc,
         tab_id,
         &session.provider,
+        Some(account.as_str()),
         session_id,
         &context.binding_nonce,
         context.epoch,
     )
+}
+
+pub use cli::{PendingCliBrowserAction, PendingCliLoginBinding};
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_browser_action(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<PendingCliBrowserAction> {
+    cli::pending_browser_action(svc, tab_id, provider_id, account, login_id, nonce, epoch)
+}
+
+pub fn tab_login_scope(
+    svc: &ServiceContext,
+    tab_id: &str,
+) -> Result<(String, Option<String>), String> {
+    cli::tab_scope(svc, tab_id)
+}
+
+pub async fn probe_cli_authenticated(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    expected_account: Option<&str>,
+    expected_profile: Option<&str>,
+) -> Result<bool, String> {
+    cli::probe_authenticated(svc, tab_id, provider_id, expected_account, expected_profile).await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_login_binding(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<PendingCliLoginBinding> {
+    cli::pending_login_binding(svc, tab_id, provider_id, account, login_id, nonce, epoch)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn pending_cli_official_url(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider_id: Option<&str>,
+    account: Option<&str>,
+    login_id: Option<&str>,
+    nonce: Option<&str>,
+    epoch: Option<u64>,
+) -> Option<String> {
+    cli::pending_official_url(svc, tab_id, provider_id, account, login_id, nonce, epoch)
 }
 
 pub(super) fn validate_binding_fields(
@@ -242,6 +357,11 @@ pub(super) fn validate_binding_fields(
     if let Some(provided_provider) = provided.provider_id.as_deref() {
         if expected.provider_id.as_deref() != Some(provided_provider) {
             return Err("Sign-in belongs to a different provider".into());
+        }
+    }
+    if let Some(provided_account) = provided.account.as_deref() {
+        if expected.account.as_deref() != Some(provided_account) {
+            return Err("Sign-in belongs to a different account".into());
         }
     }
     if require_exact_context {
@@ -434,6 +554,44 @@ pub async fn operate(
     tab: &str,
     request: LoginRequest,
 ) -> Result<Value, String> {
+    operate_with_expected_scope(svc, tab, request, None).await
+}
+
+pub fn requires_local_credential_recovery(
+    svc: &ServiceContext,
+    tab: &str,
+    request: &LoginRequest,
+) -> bool {
+    matches!(
+        request.action.as_deref(),
+        Some("recheck_send_access" | "recover_send_login")
+    ) || cli::has_credential_recovery(svc, tab)
+}
+
+/// Runs `operate` pinned to an exact owner-authorized `(account, profile)` scope, verifying the
+/// bound tab before resolving its credential invocation and again inside `cli::operate_scoped`.
+pub async fn operate_for_exact_scope(
+    svc: &ServiceContext,
+    tab: &str,
+    expected_account: &str,
+    expected_profile: Option<&str>,
+    request: LoginRequest,
+) -> Result<Value, String> {
+    operate_with_expected_scope(
+        svc,
+        tab,
+        request,
+        Some((expected_account, expected_profile)),
+    )
+    .await
+}
+
+async fn operate_with_expected_scope(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
+) -> Result<Value, String> {
     let label = request_label(&request);
     let secret = request
         .api_key
@@ -478,29 +636,48 @@ pub async fn operate(
     let owner = svc.clone();
     let target = tab.to_owned();
     let requested = request.provider_id.clone();
+    let owned_expected =
+        expected_scope.map(|(acc, prof)| (acc.to_owned(), prof.map(str::to_owned)));
     let invocation = codeterm_plugin::js_runtime::spawn_blocking(move || {
+        if let Some((exp_account, exp_profile)) = owned_expected {
+            let (actual_account, actual_profile) = cli::tab_scope(&owner, &target)?;
+            if actual_account != exp_account || actual_profile != exp_profile {
+                return Err(
+                    "Target tab account or profile does not match owner-authorized scope".into(),
+                );
+            }
+        }
         cli::invocation(&owner, &target, requested.as_deref())
     })
     .await
     .map_err(|error| error.to_string())??;
-    crate::service::provider_accounts::remember_login_method(svc, tab, &request);
-    codeterm_plugin::provider_account::scope(invocation, operate_unlogged(svc, tab, request))
-        .await
-        .map_err(|reason| {
-            let reason = safe_reason(&reason, secret.as_deref().map(String::as_str));
-            log::warn!("[agent_runtime.login] tab={tab} request={label} refused: {reason}");
-            reason
-        })
+    if request.action.as_deref() != Some("recover_send_login") {
+        crate::service::provider_accounts::remember_login_method(svc, tab, &request);
+    }
+    codeterm_plugin::provider_account::scope(
+        invocation,
+        operate_unlogged(svc, tab, request, expected_scope),
+    )
+    .await
+    .map_err(|reason| {
+        let reason = safe_reason(&reason, secret.as_deref().map(String::as_str));
+        log::warn!("[agent_runtime.login] tab={tab} request={label} refused: {reason}");
+        reason
+    })
 }
 
 async fn operate_unlogged(
     svc: &ServiceContext,
     tab: &str,
     request: LoginRequest,
+    expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     cli::cleanup(svc);
+    if request.action.as_deref() == Some("recheck_send_access") {
+        return cli::send_scope::recheck_send_access(svc, tab, request).await;
+    }
     if cli::supported(svc, tab, request.provider_id.as_deref()) {
-        return cli::operate(svc, tab, request).await;
+        return cli::operate_scoped(svc, tab, request, expected_scope).await;
     }
     if request.account.is_some() {
         return Err("This provider does not support CLI account sign-in".into());
@@ -848,6 +1025,88 @@ pub(super) fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
+}
+
+#[derive(Default)]
+struct ProviderLoginChangeHook(parking_lot::Mutex<Option<Weak<dyn Fn() + Send + Sync>>>);
+
+/// Registers a non-owning (`Weak`) metadata-free notification callback fired whenever local CLI
+/// login state changes (URL observed, cancelled, finished, or expired) so paired Full-access owner
+/// peers can refresh or clear pending remote sign-in browser actions without retaining `ServiceContext`.
+pub fn register_provider_login_change_hook(
+    svc: &ServiceContext,
+    hook: Weak<dyn Fn() + Send + Sync>,
+) {
+    let slot = svc.ext_or_init::<ProviderLoginChangeHook>(ProviderLoginChangeHook::default);
+    *slot.0.lock() = Some(hook);
+}
+
+pub(super) fn notify_provider_login_browser_action_changed(svc: &ServiceContext, tab: &str) {
+    let now = crate::service::secure_input::now_ms();
+    let pending = svc
+        .secure_input()
+        .pending_provider_login_requests(None, Some(tab), now);
+    let mut any_changed = false;
+    for req in pending {
+        let crate::service::secure_input::SecureInputConsumer::ProviderLogin {
+            tab_id,
+            provider_id,
+            account,
+            login_id,
+            nonce,
+            epoch,
+            ..
+        } = &req.consumer
+        else {
+            continue;
+        };
+        let next_action = pending_cli_browser_action(
+            svc,
+            tab_id,
+            provider_id.as_deref(),
+            account.as_deref(),
+            login_id.as_deref(),
+            nonce.as_deref(),
+            *epoch,
+        )
+        .and_then(|local| {
+            let provider = svc.agent_registry.provider_arc(&local.provider_id)?;
+            let cli_login = provider.cli_login()?;
+            let (url, destination_host) =
+                crate::service::secure_input::validate_official_provider_login_url(
+                    &local.url,
+                    &cli_login.url_pattern,
+                )
+                .ok()?;
+            Some(crate::service::secure_input::SecureInputBrowserAction {
+                url,
+                destination_host,
+                account_label: local.account_label,
+                billing_mode: local.billing_mode,
+                cli_auth_state: local.cli_auth_state,
+                sdk_auth_state: local.sdk_auth_state,
+                entitlement_state: local.entitlement_state,
+                next_action: None,
+                recovery_action: None,
+                callback_supported: local.callback_supported.or(Some(cli_login.code_input)),
+            })
+        });
+        if let Some((_, changed)) =
+            svc.secure_input()
+                .update_browser_action(&req.request_id, next_action, now)
+        {
+            any_changed |= changed;
+        }
+    }
+    if any_changed {
+        crate::service::secure_input::emit_requests_changed(svc);
+    }
+    if let Some(slot) = svc.try_ext::<ProviderLoginChangeHook>() {
+        let upgraded = slot.0.lock().as_ref().and_then(Weak::upgrade);
+        if let Some(hook) = upgraded {
+            hook();
+        }
+    }
 }
 
 pub(super) fn project(login: Option<&RuntimeLoginState>, now: u64) -> Option<RuntimeLoginState> {

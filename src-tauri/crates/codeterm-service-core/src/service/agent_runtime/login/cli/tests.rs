@@ -12,9 +12,12 @@ fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
     let fixture = ServiceFixture::new(mux);
     let (stop, stopping) = watch::channel(false);
     JOBS.lock().insert(tab.clone(), Job {
+        job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
         installation_id: None,
         provider: "fixture".into(),
         account: "default".into(),
+        profile: None,
+        attempt_generation: 0,
         session_id: None,
         nonce: Some("own-nonce".into()),
         epoch: 1,
@@ -31,8 +34,47 @@ fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
         stop: Some(stop),
         notification: None,
         input: None,
+        credential_recovery: None,
     });
     (fixture, tab, stopping)
+}
+
+#[test]
+fn generic_actions_on_a_credential_recovery_job_remain_local_only() {
+    let (fixture, tab, _stopping) = pending();
+    let code = serde_json::from_value(json!({"action": "code", "code": "opaque"})).unwrap();
+    let requires_local =
+        || super::super::requires_local_credential_recovery(&fixture.service, &tab, &code);
+    assert!(!requires_local());
+    {
+        let mut jobs = JOBS.lock();
+        let job = jobs.get_mut(&tab).unwrap();
+        job.credential_recovery = Some(job_binding(job, &tab));
+    }
+    assert!(requires_local());
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .session_binding_nonce = Some("replacement".into());
+    assert!(!requires_local());
+    JOBS.lock().remove(&tab);
+}
+
+fn signed_in_observation() -> CliAuthObservation {
+    CliAuthObservation {
+        logged_in: true,
+        account_label: Some("owner@example.test".into()),
+        auth_method: Some("oauth".into()),
+        subscription_type: Some("pro".into()),
+        config_directory: Some("/home/owner/.provider".into()),
+    }
+}
+
+fn signed_out_observation() -> CliAuthObservation {
+    CliAuthObservation::default()
 }
 
 #[tokio::test]
@@ -145,19 +187,32 @@ fn cli_login_pending_publication_reaches_the_runtime_event_bus() {
     close(&tab);
 }
 
-#[test]
-fn cli_login_requires_own_completion_and_verified_authentication() {
+#[tokio::test]
+async fn cli_login_requires_own_completion_and_verified_authentication() {
     let (fixture, tab, _stopping) = pending();
-    finish(&fixture.service, &tab, "foreign-login", Ok(true));
+    finish(
+        &fixture.service,
+        &tab,
+        "foreign-login",
+        Ok(signed_in_observation()),
+    )
+    .await;
     assert_eq!(
         show(&fixture.service, &tab).unwrap()["state"]["auth"],
         "signedOut"
     );
-    finish(&fixture.service, &tab, "own-login", Ok(false));
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login",
+        Ok(signed_out_observation()),
+    )
+    .await;
     let failure = show(&fixture.service, &tab).unwrap();
     assert_eq!(failure["state"]["auth"], "signedOut");
     assert_eq!(failure["login"]["status"], "failed");
     assert!(failure["login"].get("url").is_none());
+    assert_eq!(failure["state"]["authAuthority"]["cliAuth"], "signed_out");
     close(&tab);
 }
 
@@ -192,32 +247,52 @@ fn cli_login_rejects_stale_tab_binding_and_close_cancels_process_owner() {
     });
 }
 
-#[test]
-fn cli_login_canceled_attempt_cannot_become_signed_in() {
+#[tokio::test]
+async fn cli_login_canceled_attempt_cannot_become_signed_in() {
     let (fixture, tab, _stopping) = pending();
     JOBS.lock().get_mut(&tab).unwrap().state["login"] =
         json!({"status":"canceled","loginId":"own-login"});
-    finish(&fixture.service, &tab, "own-login", Ok(true));
-    assert_eq!(
-        show(&fixture.service, &tab).unwrap()["state"]["auth"],
-        "signedOut"
-    );
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login",
+        Ok(signed_in_observation()),
+    )
+    .await;
+    let shown = show(&fixture.service, &tab).unwrap();
+    assert_eq!(shown["state"]["auth"], "signedOut");
+    assert_eq!(shown["login"]["status"], "canceled");
     close(&tab);
 }
 
-#[test]
-fn cli_login_verified_completion_clears_link_and_code() {
+#[tokio::test]
+async fn cli_login_verified_completion_clears_link_and_code() {
     let (fixture, tab, _stopping) = pending();
-    finish(&fixture.service, &tab, "own-login", Ok(true));
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login",
+        Ok(signed_in_observation()),
+    )
+    .await;
     let ready = show(&fixture.service, &tab).unwrap();
     assert_eq!(ready["state"]["auth"], "signedIn");
     assert_eq!(ready["login"]["status"], "completed");
     assert!(ready["login"].get("url").is_none());
+    assert_eq!(ready["state"]["authAuthority"]["cliAuth"], "authenticated");
+    assert_eq!(
+        ready["state"]["authAuthority"]["accountLabel"],
+        "owner@example.test"
+    );
+    assert_eq!(
+        ready["state"]["authAuthority"]["billingMode"],
+        "subscription"
+    );
     close(&tab);
 }
 
-#[test]
-fn cli_login_old_account_cannot_publish_or_complete_under_the_same_nonce() {
+#[tokio::test]
+async fn cli_login_old_account_cannot_publish_or_complete_under_the_same_nonce() {
     let (fixture, tab, mut stopping) = pending();
     fixture
         .service
@@ -227,7 +302,13 @@ fn cli_login_old_account_cannot_publish_or_complete_under_the_same_nonce() {
         .unwrap()
         .restorable_launch
         .account_id = Some("account-b".into());
-    finish(&fixture.service, &tab, "own-login", Ok(true));
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login",
+        Ok(signed_in_observation()),
+    )
+    .await;
     observe(
         &fixture.service,
         &tab,
@@ -246,10 +327,8 @@ fn cli_login_old_account_cannot_publish_or_complete_under_the_same_nonce() {
         .is_none());
     cleanup(&fixture.service);
     assert!(!has(&tab));
-    crate::async_runtime::block_on(async {
-        stopping.changed().await.unwrap();
-        assert!(*stopping.borrow_and_update());
-    });
+    stopping.changed().await.unwrap();
+    assert!(*stopping.borrow_and_update());
 }
 
 #[test]
@@ -318,9 +397,12 @@ fn pending_with_code_channel(
     JOBS.lock().insert(
         tab.clone(),
         Job {
+            job_id: NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed),
             installation_id: Some("inst-target".into()),
             provider: "fixture".into(),
             account: "default".into(),
+            profile: None,
+            attempt_generation: 0,
             session_id: Some("own-session".into()),
             nonce: Some("own-nonce".into()),
             epoch,
@@ -350,6 +432,7 @@ fn pending_with_code_channel(
             stop: Some(stop),
             notification: None,
             input: Some(input),
+            credential_recovery: None,
         },
     );
     (fixture, tab, codes)
@@ -599,5 +682,472 @@ async fn cli_code_submission_never_leaks_secret_to_logs_events_or_state() {
             "secret leaked into system event bus"
         );
     }
+    close(&tab);
+}
+
+#[test]
+fn classify_auth_authority_skips_login_independently_of_sdk_and_blocks_unverified_subscriber() {
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let mut manager = codeterm_plugin::PluginManager::new();
+    manager.set_registrar(fixture.service.agent_registry.clone());
+    manager
+        .activate_builtin_native_plugins()
+        .expect("activate built-in native plugins");
+    let native = fixture
+        .service
+        .agent_registry
+        .all_provider_arcs()
+        .into_iter()
+        .find(|p| p.cli_login().is_some())
+        .expect("registered native cli-login provider");
+    let subscription_aliases = native
+        .cli_login()
+        .expect("native cli_login")
+        .methods
+        .into_iter()
+        .find(|m| m.id == "subscription")
+        .expect("native subscription method")
+        .aliases;
+    assert!(subscription_aliases.len() >= 2);
+    for alias in &subscription_aliases {
+        let mapped = authority::normalize_observed_auth_method(native.as_ref(), alias.clone());
+        assert_eq!(mapped, "subscription");
+        let alias_only_obs = CliAuthObservation {
+            logged_in: true,
+            account_label: None,
+            auth_method: Some(mapped),
+            subscription_type: None,
+            config_directory: None,
+        };
+        assert_eq!(classify_billing_mode(&alias_only_obs), "subscription");
+    }
+
+    // Explicit API and SSO auth methods always take precedence over subscription_type hints.
+    for (method, expected) in [
+        ("console", "api"),
+        ("api_key", "api"),
+        ("sso", "sso"),
+        ("enterprise_sso", "sso"),
+    ] {
+        let explicit_obs = CliAuthObservation {
+            logged_in: true,
+            account_label: None,
+            auth_method: Some(method.into()),
+            subscription_type: Some("pro".into()),
+            config_directory: None,
+        };
+        assert_eq!(classify_billing_mode(&explicit_obs), expected);
+    }
+
+    let normalized_primary =
+        authority::normalize_observed_auth_method(native.as_ref(), subscription_aliases[0].clone());
+    let obs = CliAuthObservation {
+        logged_in: true,
+        account_label: Some("owner@example.test".into()),
+        auth_method: Some(normalized_primary),
+        subscription_type: Some("pro".into()),
+        config_directory: Some("/home/owner/.provider".into()),
+    };
+    let authority = classify_auth_authority(
+        &obs,
+        Some("inst-a"),
+        "work",
+        Some("subscription"),
+        false,
+        false,
+    );
+    assert_eq!(authority["targetInstallationId"], "inst-a");
+    assert_eq!(authority["targetAccount"], "work");
+    assert_eq!(authority["accountLabel"], "owner@example.test");
+    assert_eq!(authority["billingMode"], "subscription");
+    assert_eq!(authority["confirmedBillingMethod"], "subscription");
+    assert_eq!(authority["billingConfirmationRequired"], false);
+    assert_eq!(authority["cliAuth"], "authenticated");
+    assert_eq!(authority["sdkAuth"], "missing");
+    assert_eq!(authority["entitlement"], "blocked_unverified");
+    assert_eq!(authority["skipLogin"], true);
+    assert!(authority["recoveryAction"]
+        .as_str()
+        .is_some_and(|s| s.contains("unverified")));
+
+    let api_obs = CliAuthObservation {
+        logged_in: true,
+        account_label: None,
+        auth_method: Some("console".into()),
+        subscription_type: None,
+        config_directory: None,
+    };
+    // Authenticated reopen missing confirmation skips login and requests explicit owner confirmation.
+    let unconfirmed_api =
+        classify_auth_authority(&api_obs, Some("inst-a"), "default", None, false, false);
+    assert_eq!(unconfirmed_api["skipLogin"], true);
+    assert_eq!(unconfirmed_api["billingConfirmationRequired"], true);
+    assert_eq!(unconfirmed_api["entitlement"], "blocked_unverified");
+    assert!(unconfirmed_api["recoveryAction"]
+        .as_str()
+        .is_some_and(|s| s.contains("without repeating sign-in")));
+
+    // Confirmed Console/API selection authorizes paid API usage cleanly.
+    let api_auth = classify_auth_authority(
+        &api_obs,
+        Some("inst-a"),
+        "default",
+        Some("api"),
+        false,
+        false,
+    );
+    assert_eq!(api_auth["billingMode"], "api");
+    assert_eq!(api_auth["confirmedBillingMethod"], "api");
+    assert_eq!(api_auth["billingConfirmationRequired"], false);
+    assert_eq!(api_auth["cliAuth"], "authenticated");
+    assert_eq!(api_auth["sdkAuth"], "authorized");
+    assert_eq!(api_auth["entitlement"], "api_key_authorized");
+    assert_eq!(api_auth["skipLogin"], true);
+    assert!(api_auth["recoveryAction"].is_null());
+}
+
+#[tokio::test]
+async fn cli_code_submission_rejects_mismatched_account_binding() {
+    let (fixture, tab, _codes) = pending_with_code_channel(14, now_ms().saturating_add(60_000));
+    let req: LoginRequest = serde_json::from_value(json!({
+        "action": "code",
+        "code": "opaque-code-account-check",
+        "loginId": "flow-current",
+        "providerId": "fixture",
+        "binding": {
+            "installationId": "inst-target",
+            "tabId": tab,
+            "providerId": "fixture",
+            "account": "other-account",
+            "sessionId": "own-session",
+            "nonce": "own-nonce",
+            "epoch": 14
+        }
+    }))
+    .unwrap();
+    let err = operate(&fixture.service, &tab, req).await.unwrap_err();
+    assert!(err.contains("different account"), "{err}");
+    close(&tab);
+}
+
+#[test]
+fn pending_official_url_requires_exact_binding_and_live_pending_flow() {
+    let (fixture, tab, _codes) = pending_with_code_channel(15, now_ms().saturating_add(60_000));
+    assert_eq!(
+        pending_official_url(
+            &fixture.service,
+            &tab,
+            Some("fixture"),
+            Some("default"),
+            Some("flow-current"),
+            Some("own-nonce"),
+            Some(15),
+        )
+        .as_deref(),
+        Some("https://example.test/oauth/authorize?state=current")
+    );
+    assert!(pending_official_url(
+        &fixture.service,
+        &tab,
+        Some("fixture"),
+        Some("other-account"),
+        Some("flow-current"),
+        Some("own-nonce"),
+        Some(15),
+    )
+    .is_none());
+    assert!(pending_official_url(
+        &fixture.service,
+        &tab,
+        Some("fixture"),
+        Some("default"),
+        Some("flow-stale"),
+        Some("own-nonce"),
+        Some(15),
+    )
+    .is_none());
+    assert!(pending_official_url(
+        &fixture.service,
+        &tab,
+        Some("fixture"),
+        Some("default"),
+        Some("flow-current"),
+        Some("own-nonce"),
+        Some(99),
+    )
+    .is_none());
+    close(&tab);
+}
+
+#[tokio::test]
+async fn cli_login_finish_enforces_expiry_generation_and_observed_billing_authority() {
+    use crate::service::provider_accounts::{advance_scope_generation, confirmed_billing_method};
+
+    let configure = |fixture: &ServiceFixture| {
+        let root = fixture.temp.path().join("accounts");
+        let config_path = fixture.temp.path().join("config.toml");
+        crate::service::provider_accounts::test_support::configure(
+            &fixture.service,
+            root,
+            config_path,
+        )
+        .expect("configure account fixture");
+    };
+
+    // 1. Expired login fails without committing billing confirmation.
+    let (fixture, tab, _stopping) = pending();
+    configure(&fixture);
+    let gen_expired = advance_scope_generation(
+        &fixture.service,
+        Some("inst-finish"),
+        "fixture",
+        "default",
+        None,
+    );
+    {
+        let mut jobs = JOBS.lock();
+        let job = jobs.get_mut(&tab).unwrap();
+        job.installation_id = Some("inst-finish".into());
+        job.attempt_generation = gen_expired;
+        job.expires_at_ms = Some(now_ms().saturating_sub(1));
+        job.state["login"]["choice"] = json!("subscription");
+    }
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login",
+        Ok(signed_in_observation()),
+    )
+    .await;
+    let expired = show(&fixture.service, &tab).unwrap();
+    assert_eq!(expired["state"]["auth"], "signedOut");
+    assert_eq!(expired["login"]["status"], "failed");
+    assert!(expired["login"].get("url").is_none());
+    assert_eq!(
+        confirmed_billing_method(
+            &fixture.service,
+            Some("inst-finish"),
+            "fixture",
+            "default",
+            None,
+        ),
+        None
+    );
+    close(&tab);
+
+    // 2. Observed billing mismatch (selected console/api vs observed subscription) fails closed.
+    let (fixture, tab, _stopping) = pending();
+    configure(&fixture);
+    let gen_mismatch = advance_scope_generation(
+        &fixture.service,
+        Some("inst-finish"),
+        "fixture",
+        "default",
+        None,
+    );
+    {
+        let mut jobs = JOBS.lock();
+        let job = jobs.get_mut(&tab).unwrap();
+        job.installation_id = Some("inst-finish".into());
+        job.attempt_generation = gen_mismatch;
+        job.state["login"]["choice"] = json!("console");
+    }
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login",
+        Ok(signed_in_observation()),
+    )
+    .await;
+    let mismatched = show(&fixture.service, &tab).unwrap();
+    assert_eq!(mismatched["state"]["auth"], "signedOut");
+    assert_eq!(mismatched["login"]["status"], "failed");
+    assert!(mismatched["login"].get("url").is_none());
+    assert_eq!(
+        confirmed_billing_method(
+            &fixture.service,
+            Some("inst-finish"),
+            "fixture",
+            "default",
+            None,
+        ),
+        None
+    );
+    close(&tab);
+
+    // 3. Superseded attempt generation fails closed; matching generation and billing commits.
+    let (fixture, tab, _stopping) = pending();
+    configure(&fixture);
+    let stale_gen = advance_scope_generation(
+        &fixture.service,
+        Some("inst-finish"),
+        "fixture",
+        "default",
+        None,
+    );
+    let current_gen = advance_scope_generation(
+        &fixture.service,
+        Some("inst-finish"),
+        "fixture",
+        "default",
+        None,
+    );
+    {
+        let mut jobs = JOBS.lock();
+        let job = jobs.get_mut(&tab).unwrap();
+        job.installation_id = Some("inst-finish".into());
+        job.attempt_generation = stale_gen;
+        job.state["login"]["choice"] = json!("subscription");
+    }
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login",
+        Ok(signed_in_observation()),
+    )
+    .await;
+    let superseded = show(&fixture.service, &tab).unwrap();
+    assert_eq!(superseded["state"]["auth"], "signedOut");
+    assert_eq!(superseded["login"]["status"], "failed");
+    assert_eq!(
+        confirmed_billing_method(
+            &fixture.service,
+            Some("inst-finish"),
+            "fixture",
+            "default",
+            None,
+        ),
+        None
+    );
+
+    let (stop, _stopping) = watch::channel(false);
+    {
+        let mut jobs = JOBS.lock();
+        let job = jobs.get_mut(&tab).unwrap();
+        job.attempt_generation = current_gen;
+        job.stop = Some(stop);
+        job.state["login"] = json!({
+            "status": "pending",
+            "loginId": "own-login-current",
+            "choice": "subscription",
+            "url": "https://example.test/current"
+        });
+    }
+    finish(
+        &fixture.service,
+        &tab,
+        "own-login-current",
+        Ok(signed_in_observation()),
+    )
+    .await;
+    let completed = show(&fixture.service, &tab).unwrap();
+    assert_eq!(completed["state"]["auth"], "signedIn");
+    assert_eq!(completed["login"]["status"], "completed");
+    assert_eq!(completed["login"]["confirmedBillingMethod"], "subscription");
+    assert!(completed["login"].get("url").is_none());
+    assert_eq!(
+        completed["state"]["authAuthority"]["confirmedBillingMethod"],
+        "subscription"
+    );
+    assert_eq!(
+        completed["state"]["authAuthority"]["billingConfirmationRequired"],
+        false
+    );
+    assert_eq!(
+        confirmed_billing_method(
+            &fixture.service,
+            Some("inst-finish"),
+            "fixture",
+            "default",
+            None,
+        )
+        .as_deref(),
+        Some("subscription")
+    );
+    close(&tab);
+}
+
+#[test]
+fn classify_auth_authority_avoids_pointless_subscriber_reconfirmation_and_blocks_billing_mismatch()
+{
+    let sub_obs = signed_in_observation();
+    let unconfirmed_sub =
+        classify_auth_authority(&sub_obs, Some("inst-a"), "default", None, true, false);
+    assert_eq!(unconfirmed_sub["billingMode"], "subscription");
+    assert_eq!(unconfirmed_sub["billingConfirmationRequired"], false);
+    assert_eq!(unconfirmed_sub["entitlement"], "blocked_unverified");
+    assert_eq!(unconfirmed_sub["allowedForInference"], false);
+    assert_eq!(unconfirmed_sub["skipLogin"], true);
+    assert!(auth_authority_blocks_inference(Some(&unconfirmed_sub)));
+
+    let api_obs = CliAuthObservation {
+        logged_in: true,
+        account_label: Some("api@example.test".into()),
+        auth_method: Some("console".into()),
+        subscription_type: None,
+        config_directory: None,
+    };
+    let mismatched = classify_auth_authority(
+        &api_obs,
+        Some("inst-a"),
+        "default",
+        Some("subscription"),
+        true,
+        false,
+    );
+    assert_eq!(mismatched["entitlement"], "blocked_unverified");
+    assert_eq!(mismatched["allowedForInference"], false);
+    assert!(auth_authority_blocks_inference(Some(&mismatched)));
+
+    let allowed_api = classify_auth_authority(
+        &api_obs,
+        Some("inst-a"),
+        "default",
+        Some("api"),
+        true,
+        false,
+    );
+    assert_eq!(allowed_api["entitlement"], "api_key_authorized");
+    assert_eq!(allowed_api["allowedForInference"], true);
+    assert!(!auth_authority_blocks_inference(Some(&allowed_api)));
+}
+
+#[test]
+fn stale_job_replacement_is_rejected_without_overwriting_newer_job() {
+    let (fixture, tab, _stopping) = pending();
+    let old_job_id = JOBS.lock().get(&tab).unwrap().job_id;
+    let replacement_id = NEXT_JOB_ID.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut jobs = JOBS.lock();
+        let current = jobs.get_mut(&tab).unwrap();
+        current.job_id = replacement_id;
+        current.state["authAuthority"] = json!({"entitlement": "api_key_authorized"});
+    }
+    let scope = authority::LiveRefreshScope {
+        tab: &tab,
+        provider: "fixture",
+        account: "default",
+        profile: None,
+        nonce: Some("own-nonce"),
+        expected_epoch: 1,
+    };
+    let err = apply_live_refresh_to_job(
+        &fixture.service,
+        &scope,
+        old_job_id,
+        2,
+        json!({"entitlement": "blocked_unverified"}),
+    )
+    .unwrap_err();
+    assert!(err.contains("replaced"));
+    let jobs = JOBS.lock();
+    let kept = jobs.get(&tab).unwrap();
+    assert_eq!(kept.job_id, replacement_id);
+    assert_eq!(
+        kept.state["authAuthority"]["entitlement"],
+        "api_key_authorized"
+    );
+    drop(jobs);
     close(&tab);
 }

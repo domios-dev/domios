@@ -49,24 +49,16 @@ impl ServiceContext {
     pub(crate) fn spawn_agent_sync_for_runtime_fork(
         &self,
         params: SpawnAgentParams,
-        source_thread_id: String,
-        turn_id: String,
+        runtime_fork: crate::service::spawn_chatbackend::runtime_launch::RuntimeForkScope,
     ) -> Result<SpawnResult, String> {
-        self.spawn_agent_sync_with_runtime_fork(
-            params,
-            None,
-            Some(crate::service::spawn::RuntimeForkLaunch {
-                source_thread_id,
-                turn_id,
-            }),
-        )
+        self.spawn_agent_sync_with_runtime_fork(params, None, Some(runtime_fork))
     }
 
     fn spawn_agent_sync_with_runtime_fork(
         &self,
         mut params: SpawnAgentParams,
         ready_tx: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
-        runtime_fork: Option<crate::service::spawn::RuntimeForkLaunch>,
+        runtime_fork: Option<crate::service::spawn_chatbackend::runtime_launch::RuntimeForkScope>,
     ) -> Result<SpawnResult, String> {
         self.neighbors()
             .inherit_neighbor_agent_spawn_sync(&mut params)?;
@@ -92,8 +84,31 @@ impl ServiceContext {
         }
         self.validate_agent_spawn_workspace(&params)?;
         let admission = self.admit_spawn_role(&mut params)?;
+        if let Some(fork) = runtime_fork.as_ref() {
+            params.account_id = Some(fork.source_account_id.clone());
+            params.account_namespace = fork.source_account_namespace.clone();
+            params.launch_profile = fork.source_launch_profile.clone();
+        }
         let (mut params, invocation, _account_reservation) =
             crate::service::provider_accounts::spawn_params(self, params)?;
+        if let Some(fork) = runtime_fork.as_ref() {
+            let resolved_account = params
+                .account_id
+                .as_deref()
+                .filter(|id| !id.is_empty())
+                .unwrap_or("default");
+            if resolved_account != fork.source_account_id
+                || params.account_namespace != fork.source_account_namespace
+                || params.launch_profile != fork.source_launch_profile
+                || crate::service::agent_runtime::login::local_installation_id(self)
+                    != fork.source_installation_id
+            {
+                return Err(
+                    "Fork launch scope drifted from trusted parent account, namespace, profile, or installation"
+                        .into(),
+                );
+            }
+        }
         codeterm_plugin::provider_account::with_context(invocation, || {
             let role = params.role.clone();
             let role_profile = params.role_profile.clone();
@@ -130,14 +145,21 @@ impl ServiceContext {
                 self.chatbackend_registry.as_ref(),
                 params,
             );
-            if let Some(runtime_fork) = runtime_fork {
+            if let Some(fork) = runtime_fork.as_ref() {
                 let metadata = spec
                     .chatbackend_launch
                     .as_mut()
                     .ok_or("Runtime fork requires a chat backend spawn")?;
-                metadata.runtime_fork = Some(runtime_fork);
+                metadata.runtime_fork = Some(crate::service::spawn::RuntimeForkLaunch {
+                    source_thread_id: fork.source_thread_id.clone(),
+                    turn_id: fork.turn_id.clone(),
+                });
             }
-            let handle = self.spawn_tab_with_ready(spec, ready_tx)?;
+            let handle =
+                crate::service::spawn_chatbackend::runtime_launch::with_runtime_fork_scope(
+                    runtime_fork,
+                    || self.spawn_tab_with_ready(spec, ready_tx),
+                )?;
             if let Some(tab) = self.mux.write().get_tab_mut(&handle.tab_id) {
                 crate::service::reasoning_effort::persist_completed_launch_identity(
                     tab,

@@ -7,10 +7,11 @@ import type { ResetCreditOutcome } from "./ResetCreditOutcome";
 import type { RuntimeBackgroundProcess } from "./RuntimeBackgroundProcess";
 import type { RuntimeHistoryQuestion } from "./RuntimeHistoryQuestion";
 import type { RuntimeListedSession } from "./RuntimeListedSession";
+import type { RuntimeMcpServer } from "./RuntimeMcpServer";
 import type { RuntimeSessionCapabilities } from "./RuntimeSessionCapabilities";
 import type { RuntimeSettings } from "./RuntimeSettings";
 
-export type RuntimeResult = { "kind": "goal", threadId: string, intent: ChatSessionIntent | null, } | { "kind": "backgroundProcesses", threadId: string, processes: Array<RuntimeBackgroundProcess>, nextCursor: string | null, } | { "kind": "backgroundProcessTermination", threadId: string, processId: string, acknowledged: boolean, } | { "kind": "initialized", binaryVersion?: string, agentName?: string,
+export type RuntimeResult = { "kind": "goal", threadId: string, intent: ChatSessionIntent | null, } | { "kind": "mcpServers", threadId: string, available: boolean, reason?: string, servers: Array<RuntimeMcpServer>, generation: number, } | { "kind": "backgroundProcesses", threadId: string, processes: Array<RuntimeBackgroundProcess>, nextCursor: string | null, } | { "kind": "backgroundProcessTermination", threadId: string, processId: string, acknowledged: boolean, } | { "kind": "initialized", binaryVersion?: string, agentName?: string,
 /**
  * This agent takes input into a running turn, as it declared for this process.
  */

@@ -1,9 +1,17 @@
 //! Account availability and switch claims; runtime lifecycle owns process and turn delivery.
 
 pub(crate) mod admission;
+mod billing;
 mod closing;
 pub mod policy;
 mod removal;
+#[cfg(test)]
+pub(crate) use billing::normalize_billing_method;
+pub(crate) use billing::{
+    advance_scope_generation, clear_confirmed_billing_method, confirm_billing_selection,
+    confirmed_billing_method, current_scope_generation, selected_billing_method,
+    BillingConfirmationRequest,
+};
 pub(crate) use closing::{closed as tab_closed, prepare as prepare_tab_close};
 mod credentials;
 mod receipt;
@@ -48,6 +56,24 @@ pub(crate) struct State {
     closing: parking_lot::Mutex<closing::PendingCloses>,
     scheduler: parking_lot::Mutex<scheduler::Scheduler>,
     continuation_refusals: parking_lot::Mutex<std::collections::BTreeSet<String>>,
+    billing_generations: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
+}
+
+pub(crate) fn first_run_scope_generation(
+    svc: &super::ServiceContext,
+    installation: Option<&str>,
+    provider: &str,
+    account: &str,
+    profile: Option<&str>,
+) -> u64 {
+    if svc.try_ext::<State>().is_none() {
+        return 0;
+    }
+    current_scope_generation(svc, installation, provider, account, profile)
+}
+
+pub(crate) fn first_run_probe_permit() -> Option<tokio::sync::OwnedSemaphorePermit> {
+    roster::PROBES.clone().try_acquire_owned().ok()
 }
 
 impl Default for State {
@@ -69,6 +95,7 @@ impl Default for State {
             closing: Default::default(),
             scheduler: Default::default(),
             continuation_refusals: Default::default(),
+            billing_generations: Default::default(),
         }
     }
 }

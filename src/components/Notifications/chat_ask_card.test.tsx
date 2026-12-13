@@ -199,19 +199,45 @@ async function run() {
   );
 
   const answeredAsk = stored();
-  view = await renderCard(answeredAsk, answerThroughStore);
+  const answeredCalls: Array<[string, string]> = [];
+  await act(async () => root.render(<div />));
+  view = await renderCard(answeredAsk, (id, label) => {
+    answeredCalls.push([id, label]);
+  });
+  const answeredCard = view.querySelector('[data-testid="chat-ask-card"]') as HTMLElement;
+  const answeredRow = view.querySelector('[data-testid="chat-ask-answered"]');
+  assert(answeredCalls.length === 0, "rendering an answered card must not send an answer");
   assert(
-    view.querySelector('[data-testid="chat-sent-header"]'),
-    "the answer should render with the shared sent-message header",
+    view.querySelectorAll('[data-testid="chat-ask-answered"]').length === 1
+      && answeredRow?.textContent?.includes(FIRST_CHOICE),
+    "the confirmed answer should render once inside the card",
   );
   assert(
-    view.querySelector('[data-testid="chat-sent-message"]'),
-    "the answer should render inside the shared sent-message bubble",
+    !view.querySelector('[data-testid="chat-sent-to-card"]')
+      && !view.querySelector('[data-testid="chat-sent-header"]')
+      && !view.querySelector('[data-testid="chat-sent-message"]')
+      && !view.querySelector('[data-testid="chat-sent-status"]'),
+    "an answered ask must not render a duplicate sent-message bubble or unknown-result status",
   );
   assert(
-    view.querySelector('[data-testid="chat-sent-message"]')?.textContent?.includes(FIRST_CHOICE),
-    "the transcript bubble should display the chosen answer",
+    view.querySelector('[data-testid="chat-ask-body"]')?.textContent === answeredAsk.body,
+    "the original question body should remain accessible after answering",
   );
+  assert(
+    answeredCard.getAttribute("aria-label") === answeredAsk.title
+      && answeredCard.getAttribute("aria-label") !== askAccessibleName("action_needed", answeredAsk.title),
+    `an answered card should name the question title without its open-level prefix, got: ${answeredCard.getAttribute("aria-label")}`,
+  );
+  assert(
+    answeredAsk.actions?.length === 2,
+    "rendering an answered card should preserve the underlying notification choices",
+  );
+  const answeredToggle = view.querySelector('[aria-expanded="true"]') as HTMLElement;
+  await act(async () => answeredToggle.click());
+  assert(!view.querySelector('[data-testid="chat-ask-body"]'), "an answered card still collapses its body");
+  await act(async () => (view.querySelector('[aria-expanded="false"]') as HTMLElement).click());
+  assert(view.querySelector('[data-testid="chat-ask-body"]')?.textContent === answeredAsk.body, "an answered card reopens its body");
+  assert(answeredCalls.length === 0, "toggling an answered card must not send an answer");
 
   // 5. Accessible names are composed from the level and the label the question
   //    carries, so they move when either does.
@@ -264,6 +290,31 @@ async function run() {
   const failedView = await renderCard(ask({ answer_error: "Tab unavailable" }), answerThroughStore);
   assert(failedView.querySelector('[role="alert"] details pre')?.textContent === "Tab unavailable", "chat exposes delivery failure");
   assert(Array.from(failedView.querySelectorAll<HTMLButtonElement>('[data-testid="chat-ask-choice"]')).every((button) => !button.disabled), "chat re-enables failed choices");
+
+  for (const [label, variant, marker] of [
+    [
+      "unconfirmed",
+      ask({ answer: { asked_from_tab: ASKING_TAB, answered: FIRST_CHOICE, delivered: false } }),
+      '[role="status"]',
+    ],
+    ["resolved", ask({ resolved: true }), '[data-testid="chat-ask-resolved"]'],
+    [
+      "undeliverable",
+      ask({ answer: { asked_from_tab: null, answered: null, delivered: false } }),
+      '[data-testid="chat-ask-undeliverable"]',
+    ],
+  ] as const) {
+    const phaseView = await renderCard(variant, answerThroughStore);
+    const phaseCard = phaseView.querySelector('[data-testid="chat-ask-card"]') as HTMLElement;
+    assert(
+      phaseCard.getAttribute("aria-label") === askAccessibleName("action_needed", variant.title),
+      `${label} asks should keep their level accessible name`,
+    );
+    assert(phaseView.querySelector(marker), `${label} asks should render their distinct status`);
+    assert(choiceButtons(phaseView).length === 0, `${label} asks should not offer active choices`);
+    assert(!phaseView.querySelector('[data-testid="chat-ask-answered"]'), `${label} asks must not render as confirmed answered`);
+    assert(!phaseView.querySelector('[data-testid="chat-sent-message"]'), `${label} asks must not render a sent-message bubble`);
+  }
 
   // Once the store owns the tap, the card shows its label and locks the choices.
   await act(async () => root.render(<div />));

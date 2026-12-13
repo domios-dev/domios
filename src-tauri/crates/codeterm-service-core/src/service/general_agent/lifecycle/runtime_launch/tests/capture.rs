@@ -28,6 +28,9 @@ fn capture_launch(version: &str, bootstrap: Option<&str>) {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         if manifest.general_agent_offer_when_absent
             && manifest.capabilities.chat_backend.enabled()
+            && directory
+                .join("tests/fixtures/app-server-0.157.1.json")
+                .is_file()
             && manifest
                 .capabilities
                 .agent_runtime

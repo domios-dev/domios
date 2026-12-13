@@ -11,6 +11,7 @@ use super::{
 };
 
 mod accounts;
+mod mcp;
 mod profiles;
 
 pub(crate) fn mount(router: Router<AppState>) -> Router<AppState> {
@@ -59,6 +60,10 @@ pub(crate) fn mount(router: Router<AppState>) -> Router<AppState> {
             delete(profiles::registry::remove).route_layer(middleware::from_fn(
                 super::plugin_host_action_routes::require_local_owner,
             )),
+        )
+        .route(
+            "/api/tabs/{id}/agent/runtime/mcp",
+            post(mcp::operate).layer(axum::extract::DefaultBodyLimit::max(4096)),
         )
         .route(
             "/api/tabs/{id}/agent/capabilities/refresh",

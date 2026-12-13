@@ -97,9 +97,54 @@ async fn prompt_suggestion_routes_get_dismiss_and_auth() {
         .await
         .unwrap();
     assert_eq!(active.status(), StatusCode::OK);
+    #[cfg(debug_assertions)]
+    assert!(active
+        .headers()
+        .get("x-domios-prompt-suggestion-diag")
+        .is_none());
     let active_body = to_bytes(active.into_body(), 4096).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<PromptSuggestionPayload>(&active_body).unwrap(),
+        PromptSuggestionPayload::active(&tab, "turn-7".into(), "commit the changes".into())
+    );
+
+    #[cfg(debug_assertions)]
+    {
+        svc_fixture
+            .service
+            .prompt_suggestion_store()
+            .record_diag_submit(&tab, true, true, true, true);
+        let with_diag = app
+            .clone()
+            .oneshot(req(
+                Method::GET,
+                format!("/api/tabs/{tab}/prompt-suggestion"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(with_diag.status(), StatusCode::OK);
+        let hdr = with_diag
+            .headers()
+            .get("x-domios-prompt-suggestion-diag")
+            .and_then(|v| v.to_str().ok())
+            .unwrap();
+        assert_eq!(
+            hdr,
+            "req=1;owner=1;global=1;native=1;sdk_opt=none;resumed=none;reused=none;reuse_reject=none;init_ack=none;q_sends=0;mismatch=0;pre_sugg=0;idle_state=0;idle_other=0;idle_kind=none;sdk_stage=none;sdk=pending;host=pending"
+        );
+    }
+
+    let mismatched = app
+        .clone()
+        .oneshot(req(
+            Method::DELETE,
+            format!("/api/tabs/{tab}/prompt-suggestion?turn_key=other-turn"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(mismatched.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        svc_fixture.service.get_prompt_suggestion(&tab),
         PromptSuggestionPayload::active(&tab, "turn-7".into(), "commit the changes".into())
     );
 
@@ -107,11 +152,21 @@ async fn prompt_suggestion_routes_get_dismiss_and_auth() {
         .clone()
         .oneshot(req(
             Method::DELETE,
-            format!("/api/tabs/{tab}/prompt-suggestion"),
+            format!("/api/tabs/{tab}/prompt-suggestion?turn_key=turn-7"),
         ))
         .await
         .unwrap();
     assert_eq!(dismissed.status(), StatusCode::NO_CONTENT);
+
+    let unscoped = app
+        .clone()
+        .oneshot(req(
+            Method::DELETE,
+            format!("/api/tabs/{tab}/prompt-suggestion"),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unscoped.status(), StatusCode::NO_CONTENT);
 
     let after = app
         .clone()
