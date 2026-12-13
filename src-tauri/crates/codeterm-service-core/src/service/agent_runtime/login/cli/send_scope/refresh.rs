@@ -2,7 +2,10 @@ use super::{refusal_before_write, verify_send_auth_authority_sync};
 use crate::service::{
     agent_runtime::{
         engine::{self, CredentialStamp, Session},
-        login::{has_live_pending, parse_runtime_auth_authority, pending_cli_login_binding},
+        login::{
+            has_live_pending, parse_runtime_auth_authority, pending_cli_login_binding,
+            session_login_binding, LoginRequest,
+        },
         model::RuntimeFailure,
         process::Process,
         rpc::PrewriteGuard,
@@ -15,7 +18,7 @@ use std::sync::Arc;
 
 fn recheck_required() -> RuntimeFailure {
     RuntimeFailure::PrewriteRefused(refusal_before_write(
-        "Account access could not be verified for this session. Recheck account access before sending.",
+        "recheck_access: Account access could not be verified for this session.",
     ))
 }
 
@@ -143,19 +146,37 @@ pub(in crate::service::agent_runtime) async fn verify_send_auth_authority(
     context: &RuntimeContext,
     direct_local_owner: bool,
 ) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
+    prepare_send_authority(svc, session, process, context, direct_local_owner, false).await
+}
+
+async fn prepare_send_authority(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    context: &RuntimeContext,
+    direct_local_owner: bool,
+    require_fresh: bool,
+) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
     let Some(scope) = verify_send_auth_authority_sync(svc, session, direct_local_owner)? else {
         return Ok(None);
     };
     let Some(accepted_stamp) = session.credential_stamp.lock().clone() else {
         return Ok(None);
     };
-    let authority = SendAuthority {
-        scope,
-        account: session.login.lock().auth_authority.clone(),
-        direct_local_owner,
+    let authority = {
+        let login = session.login.lock();
+        SendAuthority {
+            scope,
+            account: if require_fresh {
+                login.initial_auth_authority.clone()
+            } else {
+                login.auth_authority.clone()
+            },
+            direct_local_owner,
+        }
     };
     let observed = observe(accepted_stamp.clone()).await?;
-    let refreshed = observed != accepted_stamp;
+    let refreshed = require_fresh || observed != accepted_stamp;
     if refreshed {
         // The caller already owns the session gate for this send.
         verify_probe_target(svc, session, process, context)?;
@@ -165,7 +186,9 @@ pub(in crate::service::agent_runtime) async fn verify_send_auth_authority(
         {
             return Err(recheck_required());
         }
-        authority.validate(svc, session)?;
+        if !require_fresh {
+            authority.validate(svc, session)?;
+        }
         let fresh = engine::run_auth_probe(svc, session, process, context.thread_id.clone())
             .await
             .map_err(|_| recheck_required())?;
@@ -198,6 +221,48 @@ pub(in crate::service::agent_runtime) async fn verify_send_auth_authority(
         }
         Ok(())
     })))
+}
+
+pub(in crate::service::agent_runtime) async fn recheck_send_access(
+    svc: &ServiceContext,
+    tab: &str,
+    request: LoginRequest,
+) -> Result<Value, String> {
+    if request.api_key.is_some()
+        || request.code.is_some()
+        || request.method.is_some()
+        || request.method_id.is_some()
+        || request.account.is_some()
+        || request.owner_confirmed
+    {
+        return Err("Account access recheck only accepts the current session binding.".into());
+    }
+    let session =
+        engine::for_tab(tab).ok_or("The runtime session changed. Open its current chat.")?;
+    let _permit = session
+        .gate
+        .try_acquire()
+        .map_err(|_| "Wait for the current agent operation to finish, then recheck access.")?;
+    let binding = session_login_binding(svc, tab, &session);
+    if binding.session_id.is_none()
+        || request.binding.as_ref() != Some(&binding)
+        || request.provider_id.as_deref() != Some(session.provider.as_str())
+    {
+        return Err("The runtime session changed. Open its current chat.".into());
+    }
+    let context = session.context.lock().clone();
+    let process = session
+        .process
+        .lock()
+        .clone()
+        .ok_or("The runtime session ended.")?;
+    let verified = prepare_send_authority(svc, &session, &process, &context, true, true)
+        .await
+        .map_err(|_| "Restore access for the original account, then recheck access again.")?;
+    if verified.is_none() || session_login_binding(svc, tab, &session) != binding {
+        return Err("Account access could not be verified for the current session.".into());
+    }
+    Ok(serde_json::json!({ "outcome": "completed" }))
 }
 
 #[cfg(test)]

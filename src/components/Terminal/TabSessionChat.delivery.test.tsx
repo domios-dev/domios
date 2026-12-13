@@ -161,15 +161,16 @@ function muxActions(): MultiplexerActionsContextType {
 type ChatEventHandler = (event: { payload: unknown }) => void;
 
 async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeState, sessionIntent?: { title: string; goal: string }, chatError?: string,
-  seed: { messages?: unknown[]; working?: boolean; statuses?: unknown[]; general?: boolean; pty?: boolean; queue?: ComposerSendQueue; authority?: Pick<Tab, "managed" | "neighbor_authority"> } = {}): Promise<{
+  seed: { messages?: unknown[]; working?: boolean; statuses?: unknown[]; general?: boolean; pty?: boolean; queue?: ComposerSendQueue; authority?: Partial<Pick<Tab, "managed" | "neighbor_authority" | "agent_type" | "role" | "role_profile">> } = {}): Promise<{
   host: HTMLDivElement;
   root: Root;
   dispatch: (event: string, payload: unknown) => void;
   calls: string[];
   setWorking: (working: boolean) => void;
   setManaged: (managed: Tab["managed"]) => void;
+  setTabAccess: (patch: Pick<Tab, "locked" | "remote_peer_id">) => void;
 }> {
-  setAgentDescriptors([{ id: "lmstudio", agent_runtime: { goals: { actions: ["read"] } } }] as unknown as ProviderDescriptor[]);
+  setAgentDescriptors([{ id: "lmstudio", available_models: [], agent_runtime: { goals: { actions: ["read"] } } }] as unknown as ProviderDescriptor[]);
   const { __setInvokeForTest, __setListenForTest } = await import("../../lib/bridge");
   const { createRoot } = await import("react-dom/client");
   const { TabSessionChat } = await import("./TabSessionChat");
@@ -239,6 +240,10 @@ async function renderChat(tabId = "delivery-tab", runtimeState?: AgentRuntimeSta
     },
     setManaged: managed => {
       state = { ...state, tabs: { ...state.tabs, [tabId]: { ...state.tabs[tabId], managed } } };
+      store.notify();
+    },
+    setTabAccess: patch => {
+      state = { ...state, tabs: { ...state.tabs, [tabId]: { ...state.tabs[tabId], ...patch } } };
       store.notify();
     },
     dispatch: (event, payload) => {
@@ -1108,6 +1113,66 @@ test("Edit and resend restores text and images without sending and submits a fre
   } finally { __setInvokeForTest(null); await act(async () => root.unmount()); host.remove(); }
 });
 
+test("credential refusal offers one bound recheck and preserves the draft without replay", async () => {
+  const { __setInvokeForTest } = await import("../../lib/bridge");
+  for (const needsRecheck of [true, false]) {
+    const tabId = needsRecheck ? "missing-login-file" : "other-auth-refusal";
+    const binding = { tabId, providerId: "lmstudio", account: "default", sessionId: "session-1", nonce: "nonce-1", epoch: 3 };
+    const { host, root, setTabAccess } = await renderChat(tabId, {
+      state: "loaded", epoch: 3, auth: "signedIn", loginBinding: binding,
+      authAuthority: { billingMode: "subscription", cliAuth: "authenticated", sdkAuth: "authorized",
+        entitlement: "not_required", skipLogin: true, allowedForInference: true },
+    }, undefined, undefined, { authority: { agent_type: "lmstudio", role: "Manager", role_profile: "general_agent" } });
+    const draft = "opaque draft";
+    let sendCount = 0;
+    let checkCount = 0;
+    let missing = true;
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      if (command === "chat_send_text") {
+        sendCount++;
+        throw new Error(`runtime_auth_refused: ${needsRecheck ? "recheck_access: " : ""}Account access could not be verified.`);
+      }
+      if (command === "agent_runtime_login") {
+        checkCount++;
+        const request = args?.request as { action?: string; providerId?: string; binding?: unknown };
+        assert(args?.tabId === tabId && request.action === "recheck_send_access" && request.providerId === binding.providerId,
+          "recheck targets the current local tab and provider");
+        assert(JSON.stringify(request.binding) === JSON.stringify(binding), "recheck passes the complete current session binding");
+        if (missing) throw new Error("Restore access for the original account, then recheck access again.");
+        return { outcome: "completed" } as T;
+      }
+      return [] as T;
+    });
+    try {
+      const editor = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]');
+      assert(editor, "composer is available with signed-in allowed state");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(editor, draft);
+        editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: draft }));
+        editor.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await act(async () => editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true })));
+      const actions = () => [...host.querySelectorAll("button")].filter(button => button.textContent === "Recheck access");
+      assert(sendCount === 1 && editor.value === draft, "zero-write refusal restores the original draft");
+      assert(actions().length === Number(needsRecheck), "only the typed recheck refusal offers the action");
+      if (needsRecheck) {
+        await act(async () => setTabAccess({ locked: true }));
+        assert(actions().length === 0, "locked input offers no recheck");
+        await act(async () => setTabAccess({ locked: false, remote_peer_id: "peer" }));
+        assert(actions().length === 0, "a remote projection offers no direct recheck");
+        await act(async () => setTabAccess({ remote_peer_id: undefined }));
+        await act(async () => actions()[0].click());
+        assert(host.textContent?.includes("Restore access for the original account"), "missing credentials leave actionable feedback");
+        missing = false;
+        await act(async () => actions()[0].click());
+        assert(actions().length === 0 && Number(checkCount) === 2, "successful recheck dismisses the refusal");
+        assert(host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message composer"]')?.value === draft,
+          "recheck leaves the draft in the composer");
+      }
+      assert(Number(sendCount) === 1, "recheck performs no send");
+    } finally { __setInvokeForTest(null); await act(async () => root.unmount()); host.remove(); }
+  }
+});
 async function main() {
   const window = setupDom();
   try {

@@ -236,7 +236,73 @@ async fn rotation_after_refresh_refuses_at_the_runtime_writer() {
         )
         .await;
     assert!(
-        matches!(result, Err(RuntimeFailure::PrewriteRefused(detail)) if detail.contains("Recheck account access"))
+        matches!(result, Err(RuntimeFailure::PrewriteRefused(detail)) if detail.starts_with("runtime_auth_refused: recheck_access:"))
     );
+    assert_no_write(&mut peer);
+}
+
+#[tokio::test]
+async fn missing_credentials_require_explicit_recheck_without_sending() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let path = prepare(&fixture, &session).await;
+    std::fs::remove_file(&path).unwrap();
+    let pending = fixture
+        .service
+        .chat_send_ledger
+        .try_start(&tab, INPUT, None)
+        .unwrap();
+    let permit = session.gate.acquire().await.unwrap();
+    let err = transport::submit_loaded(
+        &fixture.service,
+        &session,
+        &process,
+        &pending.send_id,
+        AgentInput::Human(HumanInput::local_owner_composer(INPUT)),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(err, crate::service::delivery_error::DeliveryError::TabBusyRefused { detail, .. }
+        if detail.starts_with("runtime_auth_refused: recheck_access:"))
+    );
+    assert_eq!(
+        session.login.lock().auth_authority.as_ref().unwrap()["allowedForInference"],
+        true
+    );
+    assert_no_write(&mut peer);
+    drop(permit);
+
+    let binding = session_login_binding(&fixture.service, &tab, &session);
+    let request = || {
+        serde_json::from_value(json!({
+            "action": "recheck_send_access", "providerId": binding.provider_id, "binding": binding,
+        }))
+        .unwrap()
+    };
+    assert!(
+        crate::service::agent_runtime::login::operate(&fixture.service, &tab, request())
+            .await
+            .is_err()
+    );
+    assert_no_write(&mut peer);
+
+    std::fs::write(&path, "restored synthetic login").unwrap();
+    let (reply, ()) = tokio::join!(
+        crate::service::agent_runtime::login::operate(&fixture.service, &tab, request()),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    assert_eq!(reply.unwrap()["outcome"], "completed");
+    assert_eq!(
+        session_login_binding(&fixture.service, &tab, &session),
+        binding
+    );
+    assert!(!fixture
+        .service
+        .chat_send_ledger
+        .has_rpc_handoff(&pending.send_id));
     assert_no_write(&mut peer);
 }

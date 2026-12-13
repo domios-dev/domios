@@ -656,6 +656,9 @@ async fn operate_unlogged(
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     cli::cleanup(svc);
+    if request.action.as_deref() == Some("recheck_send_access") {
+        return cli::send_scope::recheck_send_access(svc, tab, request).await;
+    }
     if cli::supported(svc, tab, request.provider_id.as_deref()) {
         return cli::operate_scoped(svc, tab, request, expected_scope).await;
     }

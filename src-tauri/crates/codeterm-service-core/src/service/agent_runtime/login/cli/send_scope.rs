@@ -21,7 +21,7 @@ pub(crate) const AUTH_REFUSED_BEFORE_WRITE: &str = "runtime_auth_refused: ";
 
 mod refresh;
 pub(in crate::service::agent_runtime) use refresh::{
-    probe_reply_authority, verify_send_auth_authority,
+    probe_reply_authority, recheck_send_access, verify_send_auth_authority,
 };
 
 const SIGN_IN_CONTEXT_DESCRIPTION: &str = "domios:provider-account-sign-in";

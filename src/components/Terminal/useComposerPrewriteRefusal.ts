@@ -1,13 +1,14 @@
 import { useEffect, useRef } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { removeChatSend, subscribePrewriteAuthRefusal } from "./chatSendStore";
-import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { formatPrewriteAuthRefusal, isAccountRecheckRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 
 const MAX_TRACKED_SENDS = 8;
 
 export interface TrackedDraftEntry {
   portable: string;
   editSeq: number;
+  accountRecheckKey?: string;
 }
 
 export function shouldRestoreRefusedDraft(
@@ -71,6 +72,7 @@ export function trackPrewriteSend(
   sendKey: string,
   portable: string,
   submittedInput: string,
+  accountRecheckKey?: string,
 ): void {
   // Record the pending submit clear immediately so fast refusals arriving before
   // React commits `setInput("")` still see an empty, unedited composer.
@@ -79,7 +81,7 @@ export function trackPrewriteSend(
   state.input = "";
   state.restoringValue = null;
   state.pending.delete(sendKey);
-  state.pending.set(sendKey, { portable, editSeq: state.editSeq });
+  state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey });
   while (state.pending.size > MAX_TRACKED_SENDS) {
     const oldest = state.pending.keys().next().value;
     if (oldest == null) break;
@@ -103,7 +105,7 @@ export function resolvePrewriteRefusalDraft(
   state: PrewriteDraftTrackerState,
   sendKey: string,
   serverSendId?: string,
-): { resolvedKey: string; restorePortable: string | null } {
+): { resolvedKey: string; restorePortable: string | null; tracked?: true; accountRecheckKey?: string } {
   const canonicalKey = state.pending.has(sendKey)
     ? sendKey
     : serverSendId && state.pending.has(serverSendId)
@@ -120,11 +122,11 @@ export function resolvePrewriteRefusalDraft(
     if (target === canonicalKey) state.aliases.delete(alias);
   }
   if (!shouldRestoreRefusedDraft(entry, state.input, state.editSeq)) {
-    return { resolvedKey: canonicalKey, restorePortable: null };
+    return { resolvedKey: canonicalKey, restorePortable: null, tracked: true, accountRecheckKey: entry.accountRecheckKey };
   }
   state.pendingClear = false;
   state.submittedInput = null;
-  return { resolvedKey: canonicalKey, restorePortable: entry.portable };
+  return { resolvedKey: canonicalKey, restorePortable: entry.portable, tracked: true, accountRecheckKey: entry.accountRecheckKey };
 }
 
 export function markPrewriteDraftRestored(
@@ -141,7 +143,8 @@ interface UseComposerPrewriteRefusalOptions {
   tabId: string;
   input: string;
   restoreDraft: (portable: string) => string | void;
-  onRefusal: (message: string) => void;
+  accountRecheckKey?: string;
+  onRefusal: (message: string, accountRecheckKey?: string) => void;
 }
 
 /**
@@ -153,6 +156,7 @@ export function useComposerPrewriteRefusal({
   tabId,
   input,
   restoreDraft,
+  accountRecheckKey,
   onRefusal,
 }: UseComposerPrewriteRefusalOptions) {
   const trackerRef = useRef<PrewriteDraftTrackerState | null>(null);
@@ -173,7 +177,8 @@ export function useComposerPrewriteRefusal({
 
   const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
     const tracker = trackerRef.current!;
-    const { resolvedKey, restorePortable } = resolvePrewriteRefusalDraft(tracker, sendKey, serverSendId);
+    const refusal = resolvePrewriteRefusalDraft(tracker, sendKey, serverSendId);
+    const { resolvedKey, restorePortable } = refusal;
     if (restorePortable !== null) {
       const restored = restoreDraft(restorePortable);
       markPrewriteDraftRestored(tracker, typeof restored === "string" ? restored : restorePortable);
@@ -182,7 +187,10 @@ export function useComposerPrewriteRefusal({
     if (serverSendId && serverSendId !== resolvedKey) {
       removeChatSend(tabId, serverSendId);
     }
-    onRefusal(formatPrewriteAuthRefusal(reason));
+    const needsRecheck = isAccountRecheckRefusal(reason);
+    if (!needsRecheck || refusal.tracked) {
+      onRefusal(formatPrewriteAuthRefusal(reason), needsRecheck ? refusal.accountRecheckKey : undefined);
+    }
   }, [tabId, restoreDraft, onRefusal]);
 
   useEffect(() => subscribePrewriteAuthRefusal(tabId, (status) => {
@@ -190,8 +198,8 @@ export function useComposerPrewriteRefusal({
   }), [tabId, applyRefusal]);
 
   const trackSend = useLatestCallback((sendKey: string, portable: string) => {
-    trackPrewriteSend(trackerRef.current!, sendKey, portable, input);
-  }, [input]);
+    trackPrewriteSend(trackerRef.current!, sendKey, portable, input, accountRecheckKey);
+  }, [input, accountRecheckKey]);
 
   const bindSendId = useLatestCallback((sendKey: string, serverSendId: string) => {
     bindPrewriteSendId(trackerRef.current!, sendKey, serverSendId);
