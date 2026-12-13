@@ -1,7 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { __setInvokeForTest } from "../../lib/bridge";
+import { tabActivity } from "../../lib/tabActivity";
 import { runtimeAuthBlockedAfterSignIn, type AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { ChatTabRecovery } from "./ChatTabRecovery";
 import { runtimeSignInRequired } from "./RuntimeLoginActions";
-import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, recoverTemporaryAccess } from "./prewriteAuthRefusal";
 import {
   bindPrewriteSendId,
   createPrewriteDraftTracker,
@@ -24,6 +29,118 @@ import {
 describe("prewrite auth refusal and local-owner subscription readiness", () => {
   beforeEach(() => {
     forgetChatSendsInMemory();
+  });
+
+  it("only retries typed transient access with bounded delays and no send operation", async () => {
+    vi.useFakeTimers();
+    try {
+      expect(accountAccessKind("runtime_auth_refused: access_sign_in: missing")).toBe("signIn");
+      expect(accountAccessKind("runtime_auth_refused: access_settings: wrong account")).toBe("settings");
+      expect(accountAccessKind("admission_unknown: runtime_auth_refused: access_temporary: unknown")).toBeUndefined();
+      const start = Date.now();
+      const attempts: number[] = [];
+      const clock = {
+        now: Date.now,
+        schedule: (action: () => void, delay: number) => {
+          const handle = setTimeout(action, delay);
+          return () => clearTimeout(handle);
+        },
+      };
+      const check = async () => { attempts.push(Date.now() - start); return "temporary" as const; };
+      const exhausted = recoverTemporaryAccess(start, new AbortController().signal, check, vi.fn(), clock);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await exhausted).toBe("settings");
+      expect(attempts.map((time, index) => time - (attempts[index - 1] ?? 0)))
+        .toEqual([250, 500, 1000, 2000, ...Array(10).fill(4000)]);
+      for (const result of ["ready", "settings", "signIn"] as const) {
+        const probe = vi.fn(async () => result);
+        const checking = vi.fn();
+        const episode = recoverTemporaryAccess(Date.now(), new AbortController().signal, probe, checking, clock);
+        await vi.advanceTimersByTimeAsync(250);
+        expect(await episode).toBe(result);
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect(checking).not.toHaveBeenCalled();
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("cancels the next access-only check and bounds an in-flight check by the original deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const clock = {
+        now: Date.now,
+        schedule: (action: () => void, delay: number) => {
+          const handle = setTimeout(action, delay);
+          return () => clearTimeout(handle);
+        },
+      };
+      const owner = new AbortController();
+      const check = vi.fn(() => new Promise<"ready">(() => {}));
+      const canceled = recoverTemporaryAccess(Date.now(), owner.signal, check, vi.fn(), clock);
+      owner.abort();
+      expect(await canceled).toBe("stopped");
+      expect(check).not.toHaveBeenCalled();
+      const hung = recoverTemporaryAccess(Date.now() - 59_000, new AbortController().signal, check, vi.fn(), clock);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await hung).toBe("settings");
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("renders quiet transient access, an actionable exhaustion, and cancels inactive chat recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const binding = { tabId: "own", providerId: "fixture", account: "default", sessionId: "thread", nonce: "nonce", epoch: 1 };
+    const state: AgentRuntimeState = { state: "loaded", epoch: 1, auth: "signedIn", loginBinding: binding };
+    const calls: string[] = [];
+    let response: "ready" | "temporary" = "temporary";
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      const request = args?.request as { action?: string; binding?: unknown };
+      expect(command).toBe("agent_runtime_login");
+      expect(request.action).toBe("recheck_send_access");
+      expect(request.binding).toEqual(binding);
+      calls.push(command);
+      return { access: response } as T;
+    });
+    const onDismissError = vi.fn();
+    const render = (key: string, active = true) => act(async () => root.render(createElement(ChatTabRecovery, {
+      tabId: "own", tab: null, activity: tabActivity(null), restartable: false, onDismissError,
+      composerError: { title: "", detail: "", raw: "", access: { key, kind: "temporary", startedAt: performance.now() } },
+      accountRecovery: { active, providerId: "fixture", state },
+      bindingSessionId: null, canRepair: false, heldElsewhere: 0, messages: [], providerName: "Fixture",
+    })));
+    try {
+      await render("quiet");
+      expect(host.textContent).toBe("");
+      response = "ready";
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(calls).toHaveLength(1);
+      expect(onDismissError).toHaveBeenCalledTimes(1);
+
+      response = "temporary";
+      await render("exhausted");
+      await act(async () => vi.advanceTimersByTimeAsync(750));
+      expect(host.textContent).toContain("Checking account access");
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect([...host.querySelectorAll("button")].filter(button => button.textContent === "Account settings")).toHaveLength(1);
+      expect(host.textContent).not.toContain("Checking account access");
+      expect(calls).toHaveLength(15);
+
+      await render("inactive");
+      await render("inactive", false);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(calls).toHaveLength(15);
+      expect(host.textContent).toBe("");
+    } finally {
+      await act(async () => root.unmount());
+      __setInvokeForTest(null);
+      delete reactEnv.IS_REACT_ACT_ENVIRONMENT;
+      vi.useRealTimers();
+    }
   });
 
   it("classifies proven zero-write auth refusals without treating admission_unknown as prewrite", () => {

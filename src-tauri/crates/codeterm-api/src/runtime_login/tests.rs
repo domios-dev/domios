@@ -352,6 +352,35 @@ async fn runtime_login_get_and_all_post_actions_require_owner_or_full_peer_autho
         .await,
         StatusCode::FORBIDDEN
     );
+    for action in ["recheck_send_access", "recover_send_login"] {
+        let body = serde_json::json!({"action": action});
+        assert_eq!(
+            post_status("owner-token".into(), body.clone()).await,
+            StatusCode::CONFLICT,
+            "local owner reaches validation even with no live runtime"
+        );
+        assert_eq!(
+            post_status(agent_token.clone(), body.clone()).await,
+            StatusCode::FORBIDDEN
+        );
+        for origin in [AuthenticatedOrigin::Owner, AuthenticatedOrigin::Mesh] {
+            let token = sign_request_with_origin(&full_priv, "peer-full", origin).unwrap();
+            assert_eq!(
+                post_status(token, body.clone()).await,
+                StatusCode::FORBIDDEN
+            );
+            let token = sign_request_with_origin(&full_priv, "peer-full", origin).unwrap();
+            assert_eq!(
+                post_status(
+                    token,
+                    serde_json::json!({"action": action, "code": "opaque"})
+                )
+                .await,
+                StatusCode::FORBIDDEN,
+                "a mixed code request cannot bypass the local-only action"
+            );
+        }
+    }
 }
 
 #[tokio::test]

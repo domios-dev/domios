@@ -220,7 +220,7 @@ function ChatComposerImpl({
   addOptimistic: (content: string) => string;
   updateOptimistic: (id: string, content: string) => void;
   observeChatSendStatus: (status: ChatSendStatus) => void;
-  showComposerError: (message: string, accountRecheckKey?: string) => void;
+  showComposerError: (message: string, access?: import("./prewriteAuthRefusal").AccountAccessIssue) => void;
   accountRecheckKey?: string;
   promptDock?: ReactNode;
   /** What the empty input says instead of "Message", e.g. while the agent waits for a sign-in. */
@@ -351,9 +351,9 @@ function ChatComposerImpl({
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [transcriptionFailure, setTranscriptionFailure] = useState<string | null>(null);
   const [composerInvalid, setComposerInvalid] = useState(false);
-  const flagComposerError = useLatestCallback((message: string, recheckKey?: string) => {
-    setComposerInvalid(true);
-    showComposerError(message, recheckKey);
+  const flagComposerError = useLatestCallback((message: string, access?: import("./prewriteAuthRefusal").AccountAccessIssue) => {
+    setComposerInvalid(!access || access.kind !== "temporary");
+    showComposerError(message, access);
   }, [showComposerError]);
   const muxStore = useMuxStateStore();
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);

@@ -42,7 +42,8 @@ pub(in crate::service::agent_runtime) use authority::{
     refresh_live_session_authority as refresh_live_session_authority_for_test, LiveRefreshScope,
 };
 pub use authority::{PendingCliBrowserAction, PendingCliLoginBinding};
-use completion::finish;
+pub(super) use completion::has_credential_recovery;
+use completion::{finish, observe};
 
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 static NEXT_JOB_ID: AtomicU64 = AtomicU64::new(1);
@@ -63,6 +64,7 @@ struct Job {
     stop: Option<watch::Sender<bool>>,
     notification: Option<String>,
     input: Option<mpsc::Sender<CodeSubmission>>,
+    credential_recovery: Option<super::LoginBinding>,
 }
 
 struct Run {
@@ -336,6 +338,7 @@ fn store_idle_job(
             stop: None,
             notification: None,
             input: None,
+            credential_recovery: None,
         },
     );
     if live_session.is_none() {
@@ -466,7 +469,8 @@ fn publish(svc: &ServiceContext, tab: &str) {
     let Some(job) = jobs.get(tab) else {
         return;
     };
-    let live_idle_session = (job.state["login"]["status"] != "pending")
+    let live_idle_session = (job.credential_recovery.is_none()
+        && job.state["login"]["status"] != "pending")
         .then(|| live_session_for_tab(tab, &job.provider, &job.account, job.nonce.as_deref()))
         .flatten();
     if let Some(session) = live_idle_session {
@@ -995,7 +999,7 @@ pub(super) async fn operate_scoped(
             )
             .await;
         }
-        None | Some("start" | "check") => {}
+        None | Some("start" | "check" | "recover_send_login") => {}
         _ => return Err("Unsupported CLI sign-in action".into()),
     }
     if request.api_key.is_some() || request.code.is_some() {
@@ -1026,7 +1030,14 @@ pub(super) async fn operate_scoped(
             );
         }
     }
-    let obs = probe_auth_observation(provider.clone()).await?;
+    let credential_recovery = (request.action.as_deref() == Some("recover_send_login"))
+        .then(|| send_scope::credential_login_start(svc, tab, &request))
+        .transpose()?;
+    let obs = if credential_recovery.is_some() {
+        CliAuthObservation::default()
+    } else {
+        probe_auth_observation(provider.clone()).await?
+    };
     let signed_in = obs.logged_in;
     if tab_identity(svc, tab)? != (account.clone(), nonce.clone(), session_id.clone())
         || tab_profile(svc, tab) != profile
@@ -1085,7 +1096,7 @@ pub(super) async fn operate_scoped(
     if !browser_requested {
         return Err("This provider supports browser sign-in".into());
     }
-    let method = match selected_choice {
+    let method = match selected_choice.or(credential_recovery.as_ref().map(|_| "subscription")) {
         Some(id) => cap.methods.iter().find(|method| method.id == id),
         None => cap.methods.first(),
     }
@@ -1124,6 +1135,7 @@ pub(super) async fn operate_scoped(
         job.stop = Some(stop);
         job.input = Some(input);
         job.expires_at_ms = Some(expires_at_ms);
+        job.credential_recovery = credential_recovery;
         job.state["login"] = json!({
             "status": "pending",
             "loginId": id,
@@ -1173,27 +1185,6 @@ pub(super) async fn operate_scoped(
         },
     ));
     Ok(response)
-}
-
-fn observe(svc: &ServiceContext, tab: &str, id: &str, url: String) {
-    let mut jobs = JOBS.lock();
-    let Some(job) = jobs.get_mut(tab).filter(|job| {
-        job.state["login"]["loginId"] == id
-            && job.stop.is_some()
-            && svc
-                .mux
-                .read()
-                .get_tab(tab)
-                .is_some_and(|target| matches_tab(job, target))
-    }) else {
-        return;
-    };
-    if job.state["login"]["url"] == url {
-        return;
-    }
-    job.state["login"]["url"] = json!(url);
-    drop(jobs);
-    publish(svc, tab);
 }
 
 #[cfg(test)]

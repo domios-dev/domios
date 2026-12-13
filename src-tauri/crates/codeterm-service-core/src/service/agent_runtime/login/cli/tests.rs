@@ -34,8 +34,33 @@ fn pending() -> (ServiceFixture, String, watch::Receiver<bool>) {
         stop: Some(stop),
         notification: None,
         input: None,
+        credential_recovery: None,
     });
     (fixture, tab, stopping)
+}
+
+#[test]
+fn generic_actions_on_a_credential_recovery_job_remain_local_only() {
+    let (fixture, tab, _stopping) = pending();
+    let code = serde_json::from_value(json!({"action": "code", "code": "opaque"})).unwrap();
+    let requires_local =
+        || super::super::requires_local_credential_recovery(&fixture.service, &tab, &code);
+    assert!(!requires_local());
+    {
+        let mut jobs = JOBS.lock();
+        let job = jobs.get_mut(&tab).unwrap();
+        job.credential_recovery = Some(job_binding(job, &tab));
+    }
+    assert!(requires_local());
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .session_binding_nonce = Some("replacement".into());
+    assert!(!requires_local());
+    JOBS.lock().remove(&tab);
 }
 
 fn signed_in_observation() -> CliAuthObservation {
@@ -407,6 +432,7 @@ fn pending_with_code_channel(
             stop: Some(stop),
             notification: None,
             input: Some(input),
+            credential_recovery: None,
         },
     );
     (fixture, tab, codes)

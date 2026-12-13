@@ -663,7 +663,16 @@ pub async fn ensure_locked(
             *session.completions.lock() = Default::default();
             session.initialization.reset();
             super::login::forget(session);
-            *session.login.lock() = Default::default();
+            {
+                let mut login = session.login.lock();
+                let loss = login.lost_subscription_scope.take();
+                let authority = loss
+                    .as_ref()
+                    .and_then(|_| login.initial_auth_authority.take());
+                *login = Default::default();
+                login.lost_subscription_scope = loss;
+                login.initial_auth_authority = authority;
+            }
             *session.auth.lock() = RuntimeAuthState::Unknown;
             *session.credential_stamp.lock() = None;
             publish(svc, tab, session);
@@ -858,6 +867,9 @@ pub async fn ensure_locked(
             .await?;
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
+        if session.login.lock().lost_subscription_scope.is_some() {
+            return Err(RuntimeFailure::SignInRequired);
+        }
         if matches!(*session.auth.lock(), RuntimeAuthState::SignedOut) {
             let thread_id = session.context.lock().thread_id.clone();
             run(

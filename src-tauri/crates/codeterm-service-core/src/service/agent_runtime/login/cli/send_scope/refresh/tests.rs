@@ -236,13 +236,43 @@ async fn rotation_after_refresh_refuses_at_the_runtime_writer() {
         )
         .await;
     assert!(
-        matches!(result, Err(RuntimeFailure::PrewriteRefused(detail)) if detail.starts_with("runtime_auth_refused: recheck_access:"))
+        matches!(result, Err(RuntimeFailure::PrewriteRefused(detail)) if detail.starts_with("runtime_auth_refused: access_temporary:"))
     );
     assert_no_write(&mut peer);
 }
 
 #[tokio::test]
-async fn missing_credentials_require_explicit_recheck_without_sending() {
+async fn authoritative_signed_out_probe_requires_login_without_a_prompt() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    prepare(&fixture, &session).await;
+    let context = session.context.lock().clone();
+    let (result, ()) = tokio::join!(
+        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        async {
+            let request = read(&mut peer).await;
+            assert_eq!(request["method"], "fixture/control");
+            let detail = json!({
+                "kind": "auth_authority", "version": 1, "targetAccount": "default",
+                "billingMode": "subscription", "cliAuth": "signed_out", "sdkAuth": "missing",
+                "allowedForInference": false,
+            });
+            reply(&mut peer, &request, json!({"events":[{
+                "kind":"auth", "state":"signedOut", "billingMode":"subscription", "detail":detail.to_string(),
+            }]})).await;
+        },
+    );
+    assert!(matches!(result, Err(error) if access_result(&error) == "signIn"));
+    assert!(session.login.lock().lost_subscription_scope.is_some());
+    assert_no_write(&mut peer);
+}
+
+#[tokio::test]
+async fn missing_credentials_require_original_subscription_sign_in_without_sending() {
     let (fixture, tab, peer, _cleanup) =
         engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
     let mut peer = BufReader::new(peer);
@@ -267,7 +297,7 @@ async fn missing_credentials_require_explicit_recheck_without_sending() {
     .unwrap_err();
     assert!(
         matches!(err, crate::service::delivery_error::DeliveryError::TabBusyRefused { detail, .. }
-        if detail.starts_with("runtime_auth_refused: recheck_access:"))
+        if detail.starts_with("runtime_auth_refused: access_sign_in:"))
     );
     assert_eq!(
         session.login.lock().auth_authority.as_ref().unwrap()["allowedForInference"],
@@ -283,19 +313,77 @@ async fn missing_credentials_require_explicit_recheck_without_sending() {
         }))
         .unwrap()
     };
-    assert!(
-        crate::service::agent_runtime::login::operate(&fixture.service, &tab, request())
-            .await
-            .is_err()
-    );
+    let response = crate::service::agent_runtime::login::operate(&fixture.service, &tab, request())
+        .await
+        .unwrap();
+    assert_eq!(response["access"], "signIn");
     assert_no_write(&mut peer);
 
+    let login_request = serde_json::from_value(json!({
+        "action": "recover_send_login", "method": "browser",
+        "providerId": binding.provider_id, "binding": binding,
+    }))
+    .unwrap();
+    assert_eq!(
+        credential_login_start(&fixture.service, &tab, &login_request).unwrap(),
+        binding
+    );
     std::fs::write(&path, "restored synthetic login").unwrap();
+    let same_account = super::super::super::authority::CliAuthObservation {
+        logged_in: true,
+        account_label: Some(OWNER.into()),
+        auth_method: Some("subscription".into()),
+        ..Default::default()
+    };
+    for (subject, method) in [("different@example.test", "subscription"), (OWNER, "api")] {
+        let switched = super::super::super::authority::CliAuthObservation {
+            account_label: Some(subject.into()),
+            auth_method: Some(method.into()),
+            ..same_account.clone()
+        };
+        assert!(
+            finish_credential_login(&fixture.service, &tab, &binding, &switched)
+                .await
+                .is_err()
+        );
+        assert_no_write(&mut peer);
+    }
     let (reply, ()) = tokio::join!(
-        crate::service::agent_runtime::login::operate(&fixture.service, &tab, request()),
+        finish_credential_login(&fixture.service, &tab, &binding, &same_account),
         answer_probe(&mut peer, Some(OWNER)),
     );
-    assert_eq!(reply.unwrap()["outcome"], "completed");
+    reply.unwrap();
+    session.context.lock().epoch += 1;
+    assert!(commit_credential_login(&fixture.service, &tab, &binding).is_err());
+    assert!(session.login.lock().lost_subscription_scope.is_some());
+    session.context.lock().epoch = binding.epoch;
+
+    use super::super::super::{completion, Job, JOBS};
+    use crate::service::provider_accounts::{confirmed_billing_method, current_scope_generation};
+    let svc = &fixture.service;
+    let installation = binding.installation_id.as_deref();
+    let attempt_generation =
+        current_scope_generation(svc, installation, &session.provider, "default", None);
+    let (stop, _stopping) = tokio::sync::watch::channel(false);
+    JOBS.lock().insert(tab.clone(), Job {
+        job_id: 1, installation_id: binding.installation_id.clone(), provider: session.provider.clone(),
+        account: "default".into(), profile: None, attempt_generation, session_id: binding.session_id.clone(),
+        nonce: Some(binding.nonce.clone()), epoch: binding.epoch, expires_at_ms: None, code_submission: None,
+        state: json!({"login": {"loginId": "credential-flow", "status": "pending", "choice": "subscription"}}),
+        stop: Some(stop), notification: None, input: None, credential_recovery: Some(binding.clone()),
+    });
+    tokio::join!(
+        completion::finish(svc, &tab, "credential-flow", Ok(same_account)),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    let job = JOBS.lock().remove(&tab).unwrap();
+    assert_eq!(job.state["login"]["status"], "completed");
+    assert!(job.state["authAuthority"]["confirmedBillingMethod"].is_null());
+    assert_eq!(
+        confirmed_billing_method(svc, installation, &session.provider, "default", None),
+        None
+    );
+    assert!(session.login.lock().lost_subscription_scope.is_none());
     assert_eq!(
         session_login_binding(&fixture.service, &tab, &session),
         binding

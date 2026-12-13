@@ -435,7 +435,7 @@ fn apply(
                 let mut login = session.login.lock();
                 let changed = login.auth_authority != authority;
                 if authority.is_some() {
-                    if login.auth_authority_seq == 0 {
+                    if login.auth_authority_seq == 0 && login.initial_auth_authority.is_none() {
                         login.initial_auth_authority = authority.clone();
                     }
                     login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
