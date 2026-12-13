@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { promptCacheTtlMs } from "../sdk-host/messages.mjs";
-import { processTurnMessage } from "../sdk-host/stream.mjs";
+import { createTurnStreamState, processTurnMessage } from "../sdk-host/stream.mjs";
 
 const HOUR = 3_600_000;
 const written = (hour: number, fiveMinutes: number) => ({
@@ -18,13 +18,13 @@ assert.equal(promptCacheTtlMs({ input_tokens: 9 }, HOUR), null);
 
 const frames: any[] = [];
 const session: any = { sessionId: "own", promptCache: null, knownChildren: new Map() };
-const ctx: any = { emit: (frame: any) => frames.push(frame), session, secrets: [] };
+const ctx: any = { emit: (frame: any) => frames.push(frame), session, secrets: [], onSessionUpdated: () => {} };
 const start = (model: string, usage: object, extra: object = {}) => processTurnMessage(ctx, "own", "turn", {
   type: "stream_event",
   ttft_ms: 750,
   event: { type: "message_start", message: { id: "msg", model, usage } },
   ...extra,
-} as any, { blocksByIndex: new Map() } as any);
+} as any, createTurnStreamState());
 
 start("m1", { input_tokens: 100, cache_read_input_tokens: 20, ...written(10, 0) });
 start("m1", { input_tokens: 5 }, { parent_tool_use_id: "child" });
