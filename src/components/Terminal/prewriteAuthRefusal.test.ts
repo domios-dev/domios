@@ -1,0 +1,314 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { __setInvokeForTest } from "../../lib/bridge";
+import { tabActivity } from "../../lib/tabActivity";
+import { runtimeAuthBlockedAfterSignIn, type AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { ChatTabRecovery } from "./ChatTabRecovery";
+import { runtimeSignInRequired } from "./RuntimeLoginActions";
+import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, recoverTemporaryAccess } from "./prewriteAuthRefusal";
+import {
+  bindPrewriteSendId,
+  createPrewriteDraftTracker,
+  markPrewriteDraftRestored,
+  resolvePrewriteRefusalDraft,
+  shouldRestoreRefusedDraft,
+  syncPrewriteDraftInput,
+  trackPrewriteSend,
+} from "./useComposerPrewriteRefusal";
+import { isProvenAdmissionRefusal } from "./chatSendStatus";
+import {
+  addChatSend,
+  forgetChatSendsInMemory,
+  observeDeliveryStatus,
+  readChatSends,
+  reconcileDeliveryStatuses,
+  subscribePrewriteAuthRefusal,
+} from "./chatSendStore";
+
+describe("prewrite auth refusal and local-owner subscription readiness", () => {
+  beforeEach(() => {
+    forgetChatSendsInMemory();
+  });
+
+  it("only retries typed transient access with bounded delays and no send operation", async () => {
+    vi.useFakeTimers();
+    try {
+      expect(accountAccessKind("runtime_auth_refused: access_sign_in: missing")).toBe("signIn");
+      expect(accountAccessKind("runtime_auth_refused: access_settings: wrong account")).toBe("settings");
+      expect(accountAccessKind("admission_unknown: runtime_auth_refused: access_temporary: unknown")).toBeUndefined();
+      const start = Date.now();
+      const attempts: number[] = [];
+      const clock = {
+        now: Date.now,
+        schedule: (action: () => void, delay: number) => {
+          const handle = setTimeout(action, delay);
+          return () => clearTimeout(handle);
+        },
+      };
+      const check = async () => { attempts.push(Date.now() - start); return "temporary" as const; };
+      const exhausted = recoverTemporaryAccess(start, new AbortController().signal, check, vi.fn(), clock);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await exhausted).toBe("settings");
+      expect(attempts.map((time, index) => time - (attempts[index - 1] ?? 0)))
+        .toEqual([250, 500, 1000, 2000, ...Array(10).fill(4000)]);
+      for (const result of ["ready", "settings", "signIn"] as const) {
+        const probe = vi.fn(async () => result);
+        const checking = vi.fn();
+        const episode = recoverTemporaryAccess(Date.now(), new AbortController().signal, probe, checking, clock);
+        await vi.advanceTimersByTimeAsync(250);
+        expect(await episode).toBe(result);
+        expect(probe).toHaveBeenCalledTimes(1);
+        expect(checking).not.toHaveBeenCalled();
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("cancels the next access-only check and bounds an in-flight check by the original deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      const clock = {
+        now: Date.now,
+        schedule: (action: () => void, delay: number) => {
+          const handle = setTimeout(action, delay);
+          return () => clearTimeout(handle);
+        },
+      };
+      const owner = new AbortController();
+      const check = vi.fn(() => new Promise<"ready">(() => {}));
+      const canceled = recoverTemporaryAccess(Date.now(), owner.signal, check, vi.fn(), clock);
+      owner.abort();
+      expect(await canceled).toBe("stopped");
+      expect(check).not.toHaveBeenCalled();
+      const hung = recoverTemporaryAccess(Date.now() - 59_000, new AbortController().signal, check, vi.fn(), clock);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await hung).toBe("settings");
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("renders quiet transient access, an actionable exhaustion, and cancels inactive chat recovery", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const binding = { tabId: "own", providerId: "fixture", account: "default", sessionId: "thread", nonce: "nonce", epoch: 1 };
+    const state: AgentRuntimeState = { state: "loaded", epoch: 1, auth: "signedIn", loginBinding: binding };
+    const calls: string[] = [];
+    let response: "ready" | "temporary" = "temporary";
+    __setInvokeForTest(async <T,>(command: string, args?: Record<string, unknown>) => {
+      const request = args?.request as { action?: string; binding?: unknown };
+      expect(command).toBe("agent_runtime_login");
+      expect(request.action).toBe("recheck_send_access");
+      expect(request.binding).toEqual(binding);
+      calls.push(command);
+      return { access: response } as T;
+    });
+    const onDismissError = vi.fn();
+    const render = (key: string, active = true) => act(async () => root.render(createElement(ChatTabRecovery, {
+      tabId: "own", tab: null, activity: tabActivity(null), restartable: false, onDismissError,
+      composerError: { title: "", detail: "", raw: "", access: { key, kind: "temporary", startedAt: performance.now() } },
+      accountRecovery: { active, providerId: "fixture", state },
+      bindingSessionId: null, canRepair: false, heldElsewhere: 0, messages: [], providerName: "Fixture",
+    })));
+    try {
+      await render("quiet");
+      expect(host.textContent).toBe("");
+      response = "ready";
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(calls).toHaveLength(1);
+      expect(onDismissError).toHaveBeenCalledTimes(1);
+
+      response = "temporary";
+      await render("exhausted");
+      await act(async () => vi.advanceTimersByTimeAsync(750));
+      expect(host.textContent).toContain("Checking account access");
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect([...host.querySelectorAll("button")].filter(button => button.textContent === "Account settings")).toHaveLength(1);
+      expect(host.textContent).not.toContain("Checking account access");
+      expect(calls).toHaveLength(15);
+
+      await render("inactive");
+      await render("inactive", false);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(calls).toHaveLength(15);
+      expect(host.textContent).toBe("");
+    } finally {
+      await act(async () => root.unmount());
+      __setInvokeForTest(null);
+      delete reactEnv.IS_REACT_ACT_ENVIRONMENT;
+      vi.useRealTimers();
+    }
+  });
+
+  it("classifies proven zero-write auth refusals without treating admission_unknown as prewrite", () => {
+    expect(isProvenPrewriteAuthRefusal("runtime_auth_refused: Confirm Subscription billing")).toBe(true);
+    expect(isProvenPrewriteAuthRefusal(new Error("auth_authority_blocked"))).toBe(true);
+    expect(isProvenPrewriteAuthRefusal("admission_unknown: runtime_auth_refused: ambiguous")).toBe(false);
+    expect(isProvenAdmissionRefusal("runtime_auth_refused: scope changed")).toBe(true);
+    expect(formatPrewriteAuthRefusal("runtime_auth_refused: Scope changed")).toBe("Scope changed");
+    expect(formatPrewriteAuthRefusal("auth_authority_blocked")).toContain("account access is currently blocked");
+  });
+
+  it("removes optimistic bubble and notifies composer on late prewrite refusal without leaving a retry bubble", () => {
+    const tabId = "general-tab";
+    addChatSend(tabId, {
+      id: "corr-1",
+      correlationId: "corr-1",
+      content: "hello claude",
+      sentAtMs: 1000,
+    });
+    const onRefusal = vi.fn();
+    const unsub = subscribePrewriteAuthRefusal(tabId, onRefusal);
+
+    observeDeliveryStatus({
+      send_id: "srv-1",
+      tab_id: tabId,
+      state: "failed",
+      error: "runtime_auth_refused: Subscription billing confirmation is missing or stale",
+      ledger_id: "ledger-1",
+      sequence: 1,
+      retained_from: 0,
+      correlationId: "corr-1",
+    });
+
+    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(onRefusal).toHaveBeenCalledTimes(1);
+    expect(onRefusal.mock.calls[0][0].error).toContain("Subscription billing confirmation");
+    unsub();
+  });
+
+  it("also prunes optimistic bubbles on reconciled prewrite auth refusals without duplicate replay", () => {
+    const tabId = "general-tab-reconcile";
+    addChatSend(tabId, {
+      id: "corr-2",
+      correlationId: "corr-2",
+      content: "draft text",
+      sentAtMs: 1000,
+    });
+    const onRefusal = vi.fn();
+    const unsub = subscribePrewriteAuthRefusal(tabId, onRefusal);
+
+    reconcileDeliveryStatuses(tabId, [
+      {
+        send_id: "srv-2",
+        tab_id: tabId,
+        state: "failed",
+        error: "auth_authority_blocked",
+        ledger_id: "ledger-1",
+        sequence: 2,
+        retained_from: 0,
+        correlationId: "corr-2",
+      },
+    ]);
+
+    expect(readChatSends(tabId)).toHaveLength(0);
+    expect(onRefusal).toHaveBeenCalledTimes(1);
+    unsub();
+  });
+
+  it("restores refused draft only when the composer stayed empty and unedited, preserving newer edits", () => {
+    expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "", 3)).toBe(true);
+    expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "newer text", 4)).toBe(false);
+    expect(shouldRestoreRefusedDraft({ portable: "first draft", editSeq: 3 }, "", 4)).toBe(false);
+    expect(shouldRestoreRefusedDraft(undefined, "", 0)).toBe(false);
+  });
+
+  it("retains the submitted draft when a refusal arrives before React commits the submit clear", () => {
+    const tracker = createPrewriteDraftTracker("existing draft");
+    trackPrewriteSend(tracker, "opt-fast", "existing draft", "existing draft");
+
+    // Stale pre-commit render still sees the submitted text while setInput("") is queued.
+    syncPrewriteDraftInput(tracker, "existing draft");
+    const refusal = resolvePrewriteRefusalDraft(tracker, "opt-fast");
+    expect(refusal.restorePortable).toBe("existing draft");
+
+    // Restoring marks the value restored; a later genuine edit still advances editSeq.
+    markPrewriteDraftRestored(tracker, "existing draft");
+    syncPrewriteDraftInput(tracker, "existing draft");
+    trackPrewriteSend(tracker, "opt-second", "existing draft", "existing draft");
+    syncPrewriteDraftInput(tracker, "");
+    syncPrewriteDraftInput(tracker, "newer user edit");
+    expect(resolvePrewriteRefusalDraft(tracker, "opt-second").restorePortable).toBeNull();
+  });
+
+  it("matches late prewrite refusals by bound server send_id when correlationId is omitted", () => {
+    const tracker = createPrewriteDraftTracker("hello claude");
+    trackPrewriteSend(tracker, "opt-late", "hello claude", "hello claude");
+    syncPrewriteDraftInput(tracker, "");
+    bindPrewriteSendId(tracker, "opt-late", "srv-uuid-99");
+
+    const refusal = resolvePrewriteRefusalDraft(tracker, "srv-uuid-99", "srv-uuid-99");
+    expect(refusal.resolvedKey).toBe("opt-late");
+    expect(refusal.restorePortable).toBe("hello claude");
+  });
+
+  it("unblocks local-owner General subscription with entitlement=not_required (including null persisted confirmation) while keeping blocked states blocked", () => {
+    const seamlessNull: AgentRuntimeState = {
+      epoch: 1,
+      state: "loaded",
+      auth: "signedIn",
+      authAuthority: {
+        billingMode: "subscription",
+        confirmedBillingMethod: null,
+        billingConfirmationRequired: false,
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "not_required",
+        skipLogin: true,
+        allowedForInference: true,
+      },
+    };
+    expect(runtimeAuthBlockedAfterSignIn(seamlessNull)).toBe(false);
+    expect(runtimeSignInRequired(seamlessNull)).toBe(false);
+
+    const signedOutWithChoices: AgentRuntimeState = {
+      epoch: 1,
+      state: "loaded",
+      auth: "signedOut",
+      loginChoices: [
+        { id: "subscription", label: "Subscription" },
+        { id: "console", label: "Console" },
+        { id: "sso", label: "SSO" },
+      ],
+    };
+    expect(runtimeSignInRequired(signedOutWithChoices)).toBe(true);
+    expect(runtimeAuthBlockedAfterSignIn(signedOutWithChoices)).toBe(false);
+
+    const ready: AgentRuntimeState = {
+      epoch: 1,
+      state: "loaded",
+      auth: "signedIn",
+      authAuthority: {
+        billingMode: "subscription",
+        confirmedBillingMethod: "subscription",
+        billingConfirmationRequired: false,
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "not_required",
+        skipLogin: true,
+        allowedForInference: true,
+      },
+    };
+    expect(runtimeAuthBlockedAfterSignIn(ready)).toBe(false);
+
+    const blocked: AgentRuntimeState = {
+      epoch: 1,
+      state: "loaded",
+      auth: "signedIn",
+      authAuthority: {
+        billingMode: "subscription",
+        confirmedBillingMethod: null,
+        billingConfirmationRequired: true,
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "blocked_unverified",
+        skipLogin: true,
+        allowedForInference: false,
+      },
+    };
+    expect(runtimeAuthBlockedAfterSignIn(blocked)).toBe(true);
+  });
+});

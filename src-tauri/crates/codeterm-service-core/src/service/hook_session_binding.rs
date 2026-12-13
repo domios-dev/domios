@@ -45,6 +45,22 @@ pub fn escaped_hook_log_field(value: &str) -> String {
     format!("{value:?}")
 }
 
+/// Propagates an exact nonce-verified `agentRuntime` thread binding to cron and graph worker stores.
+pub fn propagate_runtime_session(
+    svc: &crate::service::ServiceContext,
+    tab_id: &str,
+    session_id: &str,
+    binding_nonce: &str,
+) {
+    let verified = svc.mux.read().get_tab(tab_id).is_some_and(|tab| {
+        tab.agent_session_id.as_deref() == Some(session_id)
+            && tab.session_binding_nonce.as_deref() == Some(binding_nonce)
+    });
+    if verified {
+        run_session::propagate(svc, tab_id, session_id);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SessionBindingSource {
     Hook,

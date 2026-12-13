@@ -241,6 +241,88 @@ impl PlanDatabase {
         load_documents::<Spec>(&connection, "spec", "SELECT id, row_json FROM specs")
     }
 
+    /// Reads open attempts and non-terminal task tab bindings for `id` inside the
+    /// plan mutation writer; returns `Ok(None)` when the plan row does not exist.
+    pub(in crate::service_plan) fn plan_delete_worker_candidates(
+        &self,
+        id: &str,
+    ) -> Result<Option<Vec<super::store_queries::PlanDeleteWorkerCandidate>>, PlanError> {
+        let connection = self.connection.lock();
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM plans WHERE id = ?1)",
+                [id],
+                |row| row.get(0),
+            )
+            .map_err(db_error)?;
+        if !exists {
+            return Ok(None);
+        }
+        let mut candidates = Vec::new();
+        {
+            let mut stmt = connection
+                .prepare_cached(
+                    "SELECT a.task_id, a.attempt_id, a.executor_tab_id, \
+                            json_extract(a.row_json, '$.mesh_peer') \
+                     FROM plan_task_attempts a \
+                     WHERE a.plan_id = ?1 AND a.open = 1 \
+                     ORDER BY a.task_id, a.position",
+                )
+                .map_err(db_error)?;
+            let rows = stmt
+                .query_map([id], |row| {
+                    Ok(super::store_queries::PlanDeleteWorkerCandidate {
+                        task_id: row.get(0)?,
+                        attempt_id: Some(row.get(1)?),
+                        tab_id: row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                        mesh_peer: row.get(3)?,
+                        open_attempt: true,
+                    })
+                })
+                .map_err(db_error)?;
+            for row in rows {
+                candidates.push(row.map_err(db_error)?);
+            }
+        }
+        {
+            let mut stmt = connection
+                .prepare_cached(
+                    "SELECT t.task_id, t.assigned_tab_id, json_extract(t.row_json, '$.lane.tab_id') \
+                     FROM plan_tasks t \
+                     WHERE t.plan_id = ?1 \
+                       AND t.status NOT IN ('done', 'cancelled') \
+                       AND (t.assigned_tab_id IS NOT NULL \
+                            OR json_extract(t.row_json, '$.lane.tab_id') IS NOT NULL) \
+                     ORDER BY t.position, t.task_id",
+                )
+                .map_err(db_error)?;
+            let rows = stmt
+                .query_map([id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })
+                .map_err(db_error)?;
+            for row in rows {
+                let (task_id, assigned_tab_id, lane_tab_id) = row.map_err(db_error)?;
+                for tab_id in [assigned_tab_id, lane_tab_id].into_iter().flatten() {
+                    if !tab_id.trim().is_empty() {
+                        candidates.push(super::store_queries::PlanDeleteWorkerCandidate {
+                            task_id: task_id.clone(),
+                            attempt_id: None,
+                            tab_id,
+                            mesh_peer: None,
+                            open_attempt: false,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(Some(candidates))
+    }
+
     /// Every parseable plan, for test oracles only; the store loads plans one at a time.
     #[cfg(test)]
     pub(super) fn load_plans_for_test(&self) -> Vec<Plan> {

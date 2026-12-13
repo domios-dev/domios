@@ -81,4 +81,36 @@ check("a child thread's own items appear as actions on its agent row while the p
   const stranger = stream([[note("item/started",{threadId:"stranger",item:childCommand("inProgress")})]])[0];
   assert.deepEqual(stranger,[]);
 });
+
+check("late outputDelta and reordered item/started cannot mutate or revive a completed command, while child turn failures stay distinct",()=>{
+  const cmdStart = {id:"cmd-done",type:"commandExecution",command:"cargo check",status:"inProgress",commandActions:[{type:"unknown",command:"cargo check"}]};
+  const cmdEnd = {...cmdStart,status:"completed",exitCode:0,aggregatedOutput:"done\n"};
+  const cmdFresh = {id:"cmd-fresh",type:"commandExecution",command:"cargo fmt",status:"inProgress",commandActions:[{type:"unknown",command:"cargo fmt"}]};
+  const [doneBatch,lateBatch,freshBatch] = stream([
+    [
+      note("turn/started",{threadId:thread,turn:{id:"t-late"}}),
+      note("item/started",{threadId:thread,turnId:"t-late",item:cmdStart}),
+      note("item/completed",{threadId:thread,turnId:"t-late",item:cmdEnd}),
+    ],
+    [
+      note("item/commandExecution/outputDelta",{threadId:thread,turnId:"t-late",itemId:"cmd-done",delta:"late noise\n"}),
+      note("item/started",{threadId:thread,turnId:"t-late",item:cmdStart}),
+    ],
+    [
+      note("item/started",{threadId:thread,turnId:"t-late",item:cmdFresh}),
+    ],
+  ]);
+  assert.equal(rows(doneBatch).at(-1)?.toolStatus,"completed");
+  assert.deepEqual(rows(lateBatch),[]);
+  assert.equal(rows(freshBatch).at(-1)?.id,"cmd-fresh");
+  assert.equal(rows(freshBatch).at(-1)?.toolStatus,"running");
+
+  const spawn = {id:"spawn-fail",type:"collabAgentToolCall",tool:"spawnAgent",status:"inProgress",receiverThreadIds:["child-fail"],prompt:"Check",agentsStates:{"child-fail":{status:"running"}}};
+  const [,childDone] = stream([
+    [note("turn/started",{threadId:thread,turn:{id:"t-parent"}}),note("item/started",{threadId:thread,turnId:"t-parent",item:spawn})],
+    [note("turn/started",{threadId:"child-fail",turn:{id:"t-child"}}),note("turn/completed",{threadId:"child-fail",turn:{id:"t-child",status:"failed"}})],
+  ]);
+  const childTurnEnd = childDone.find(e => e.kind === "turnState" && e.threadId === "child-fail" && e.state === "idle");
+  assert.ok(childTurnEnd && childTurnEnd.kind === "turnState" && childTurnEnd.detail === "failed");
+});
 console.log(`Codex live work: ${count} checks passed`);

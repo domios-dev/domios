@@ -2,6 +2,10 @@ use super::super::{capture, owned_context, rpc, subscriber};
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod authority;
+pub(in crate::service::agent_runtime) use authority::run_auth_probe;
+use authority::OperationAuthority;
+
 #[cfg(any(debug_assertions, test))]
 fn policy_label(value: Option<&Value>) -> &'static str {
     match value {
@@ -114,18 +118,60 @@ pub async fn run(
     process: &Arc<Process>,
     operation: RuntimeOperation,
 ) -> Result<RuntimeResult, RuntimeFailure> {
-    run_tracked(svc, session, process, operation, &AtomicBool::new(false)).await
+    run_tracked(
+        svc,
+        session,
+        process,
+        operation,
+        &AtomicBool::new(false),
+        OperationAuthority::default(),
+    )
+    .await
 }
 
 /// Also reports whether any frame reached the runtime writer, so a failure before it is a proven zero-write.
+#[cfg(test)]
 pub(crate) async fn run_submit(
     svc: &ServiceContext,
     session: &Arc<Session>,
     process: &Arc<Process>,
     operation: RuntimeOperation,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
+    run_submit_with_origin(svc, session, process, operation, false).await
+}
+
+pub(crate) async fn run_submit_with_origin(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    operation: RuntimeOperation,
+    direct_local_owner: bool,
+) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
+    run_submit_with_guard(svc, session, process, operation, direct_local_owner, None).await
+}
+
+pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    operation: RuntimeOperation,
+    direct_local_owner: bool,
+    guard: Option<rpc::PrewriteGuard>,
+) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
     let handed_off = AtomicBool::new(false);
-    let result = run_tracked(svc, session, process, operation, &handed_off).await;
+    let result = run_tracked(
+        svc,
+        session,
+        process,
+        operation,
+        &handed_off,
+        OperationAuthority {
+            direct_local_owner,
+            guard,
+            auth_reply: None,
+        },
+    )
+    .await;
     (result, handed_off.load(Ordering::Acquire))
 }
 
@@ -145,13 +191,14 @@ async fn run_tracked(
     process: &Arc<Process>,
     operation: RuntimeOperation,
     handed_off: &AtomicBool,
+    authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout(
             std::time::Duration::from_secs(60),
-            run_inner(svc, session, process, &mut guard.0, handed_off),
+            run_inner(svc, session, process, &mut guard.0, handed_off, authority),
         )
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
@@ -167,7 +214,9 @@ async fn run_inner(
     process: &Arc<Process>,
     operation: &mut RuntimeOperation,
     handed_off: &AtomicBool,
+    mut authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
+    let direct_local_owner = authority.direct_local_owner;
     let tab_id = session.context.lock().tab_id.clone();
     let transcript_handoff = match &*operation {
         RuntimeOperation::SubmitTurn { send_id, .. } => {
@@ -332,6 +381,22 @@ async fn run_inner(
         if session.context.lock().epoch != context.epoch {
             return Err(RuntimeFailure::Superseded);
         }
+        if matches!(
+            operation,
+            RuntimeOperation::Control { action, .. }
+                if matches!(action.as_str(), "stopTask" | "taskOutput")
+        ) {
+            if !for_tab(&context.tab_id).is_some_and(|current| Arc::ptr_eq(&current, session))
+                || !session
+                    .process
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, process))
+            {
+                return Err(RuntimeFailure::Superseded);
+            }
+            super::super::login::verify_send_auth_authority_sync(svc, session, direct_local_owner)?;
+        }
         if matches!(operation, RuntimeOperation::Answer { .. })
             && !matches!(&next.action, RuntimeAction::Reply { .. })
         {
@@ -341,6 +406,147 @@ async fn run_inner(
         }
         validate_runtime_plan(&capability, &context, operation, &next)
             .map_err(|reason| RuntimeFailure::Refused(reason.to_string()))?;
+        let mut armed_native_suggestion_claim: Option<
+            crate::service::prompt_suggestions::store::NativeTurnClaim,
+        > = None;
+        if capability.sdk_runtime.is_some() {
+            if let RuntimeAction::Request { call } = &mut next.action {
+                if let Some(obj) = call.params.as_object_mut() {
+                    // Strip any plugin-authored origin/scope/suggestion fields before host stamping.
+                    obj.remove("hostTurnOrigin");
+                    obj.remove("hostControlOrigin");
+                    obj.remove("expectedScope");
+                    obj.remove("expectedAccountId");
+                    obj.remove("expectedInstallationId");
+                    obj.remove("expectedLaunchProfile");
+                    obj.remove("expectedConfigDir");
+                    obj.remove("promptSuggestions");
+                    obj.remove("hostSuggestionDiagnostics");
+                    if let RuntimeOperation::ForkThread {
+                        source_thread_id,
+                        turn_id,
+                    } = operation
+                    {
+                        super::super::thread_history::stamp_sdk_fork_scope(
+                            svc,
+                            session,
+                            &context,
+                            source_thread_id,
+                            turn_id,
+                            obj,
+                        )?;
+                    } else if matches!(operation, RuntimeOperation::Control { action, .. } if action == "mcp")
+                    {
+                        if !capability
+                            .sdk_runtime
+                            .as_ref()
+                            .is_some_and(|sdk| sdk.live_mcp_controls)
+                        {
+                            return Err(RuntimeFailure::Refused(
+                                "Live MCP controls are unsupported by this provider".into(),
+                            ));
+                        }
+                        if !direct_local_owner {
+                            return Err(RuntimeFailure::Refused(
+                                "Live MCP controls require local owner authority".into(),
+                            ));
+                        }
+                        let expected_scope = super::super::login::verify_send_auth_authority_sync(
+                            svc,
+                            session,
+                            direct_local_owner,
+                        )?;
+                        obj.insert(
+                            "hostControlOrigin".into(),
+                            Value::String(super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into()),
+                        );
+                        if let Some(scope) = expected_scope {
+                            obj.insert("expectedScope".into(), scope);
+                        }
+                    } else if matches!(
+                        operation,
+                        RuntimeOperation::Control { action, .. }
+                            if matches!(action.as_str(), "stopTask" | "taskOutput")
+                    ) {
+                        let expected_scope = super::super::login::verify_send_auth_authority_sync(
+                            svc,
+                            session,
+                            direct_local_owner,
+                        )?;
+                        if direct_local_owner {
+                            obj.insert(
+                                "hostControlOrigin".into(),
+                                Value::String(
+                                    super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
+                                ),
+                            );
+                        }
+                        if let Some(scope) = expected_scope {
+                            obj.insert("expectedScope".into(), scope);
+                        }
+                    } else if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
+                        let expected_scope = super::super::login::verify_send_auth_authority_sync(
+                            svc,
+                            session,
+                            direct_local_owner,
+                        )?;
+                        if direct_local_owner {
+                            obj.insert(
+                                "hostTurnOrigin".into(),
+                                Value::String(
+                                    super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
+                                ),
+                            );
+                        }
+                        if let Some(scope) = expected_scope {
+                            obj.insert("expectedScope".into(), scope);
+                        }
+                        let supports_native_suggestions = capability
+                            .sdk_runtime
+                            .as_ref()
+                            .is_some_and(|sdk| sdk.native_prompt_suggestions);
+                        let native_suggestions = direct_local_owner
+                            && supports_native_suggestions
+                            && crate::service::prompt_suggestions::is_native_sdk_turn_eligible(
+                                svc,
+                                &context.tab_id,
+                            );
+                        #[cfg(debug_assertions)]
+                        if supports_native_suggestions {
+                            let cfg = svc.configuration();
+                            obj.insert("hostSuggestionDiagnostics".into(), Value::Bool(true));
+                            crate::service::prompt_suggestions::record_native_submit_diag(
+                                svc,
+                                &context.tab_id,
+                                direct_local_owner,
+                                cfg.prompt_suggestions_enabled,
+                                cfg.agent.native_prompt_suggestions,
+                                native_suggestions,
+                            );
+                        }
+                        if native_suggestions {
+                            obj.insert("promptSuggestions".into(), Value::Bool(true));
+                            let turn_id = obj
+                                .get("turnId")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|id| !id.is_empty())
+                                .map(str::to_owned);
+                            let claim =
+                                crate::service::prompt_suggestions::store::NativeTurnClaim {
+                                    binding_nonce: context.binding_nonce.clone(),
+                                    epoch: context.epoch,
+                                    turn_id,
+                                };
+                            svc.arm_native_prompt_suggestion_turn(&context.tab_id, claim.clone());
+                            armed_native_suggestion_claim = Some(claim);
+                        } else if supports_native_suggestions {
+                            svc.clear_prompt_suggestion(&context.tab_id);
+                        }
+                    }
+                }
+            }
+        }
         let reply = match &next.action {
             RuntimeAction::Local => Ok(Value::Null),
             RuntimeAction::Refused { reason } => {
@@ -389,9 +595,28 @@ async fn run_inner(
                 });
                 let captured_read = matches!(operation, RuntimeOperation::ReadHistory { .. })
                     .then(|| operation.clone());
+                let captured_mcp = matches!(
+                    operation,
+                    RuntimeOperation::Control { action, .. } if action == "mcp"
+                );
+                let captured_bg_control = matches!(
+                    operation,
+                    RuntimeOperation::Control { action, .. }
+                        if matches!(action.as_str(), "stopTask" | "taskOutput")
+                )
+                .then(|| {
+                    (
+                        context.binding_nonce.clone(),
+                        context.thread_id.clone(),
+                        process.clone(),
+                    )
+                });
                 let captured_login = super::super::login::declared_operation_witness(operation);
                 let captured_switch = switch_guard.clone();
+                let submit_guard = authority.guard.clone();
                 let captured_claim = switch_authority.clone();
+                let captured_native_claim = armed_native_suggestion_claim.clone();
+                let captured_tab_id = context.tab_id.clone();
                 let fallback_witness = fallback_settings.as_ref().and(turn_starts.clone());
                 let guard: rpc::PrewriteGuard = Arc::new(move || {
                     let result = (|| {
@@ -414,6 +639,34 @@ async fn run_inner(
                         if let Some(read) = &captured_read {
                             super::model::validate_operation_thread(&runtime.context.lock(), read)?;
                         }
+                        if captured_mcp {
+                            super::super::login::verify_send_auth_authority_sync(
+                                &owner,
+                                &runtime,
+                                direct_local_owner,
+                            )
+                            .map(|_| ())?;
+                        }
+                        if let Some((nonce, thread, expected_process)) = &captured_bg_control {
+                            super::super::login::verify_send_auth_authority_sync(
+                                &owner,
+                                &runtime,
+                                direct_local_owner,
+                            )
+                            .map(|_| ())?;
+                            if cli_context.binding_nonce != *nonce
+                                || cli_context.thread_id != *thread
+                                || !for_tab(&cli_context.tab_id)
+                                    .is_some_and(|current| Arc::ptr_eq(&current, &runtime))
+                                || !runtime
+                                    .process
+                                    .lock()
+                                    .as_ref()
+                                    .is_some_and(|current| Arc::ptr_eq(current, expected_process))
+                            {
+                                return Err(RuntimeFailure::Superseded);
+                            }
+                        }
                         if let Some(send) = &captured_send {
                             if runtime.compaction.lock().held(epoch) {
                                 return Err(RuntimeFailure::Refused(
@@ -422,6 +675,13 @@ async fn run_inner(
                             }
                             let tab = runtime.context.lock().tab_id.clone();
                             capture::validate_if_present(&owner, &tab, send)?;
+                            if submit_guard.is_none() {
+                                super::super::login::verify_send_auth_authority_sync(
+                                    &owner,
+                                    &runtime,
+                                    direct_local_owner,
+                                )?;
+                            }
                         }
                         if let Some((nonce, thread, process, send_owner)) = &submit_binding {
                             if cli_context.binding_nonce != *nonce
@@ -448,9 +708,18 @@ async fn run_inner(
                         if let Some(guard) = &captured_switch {
                             guard()?;
                         }
+                        if let Some(guard) = &submit_guard {
+                            guard()?;
+                        }
                         Ok(())
                     })();
                     result.map_err(|reason| {
+                        if let Some(native_claim) = &captured_native_claim {
+                            owner.disarm_native_prompt_suggestion_claim(
+                                &captured_tab_id,
+                                native_claim,
+                            );
+                        }
                         if captured_claim
                             .as_ref()
                             .is_some_and(|authority| authority.was_claimed())
@@ -481,7 +750,7 @@ async fn run_inner(
                         .iter()
                         .any(|kind| kind == operation.kind())
                 {
-                    return super::super::turn_requests::run(
+                    let outcome = super::super::turn_requests::run(
                         svc,
                         session,
                         process,
@@ -491,8 +760,19 @@ async fn run_inner(
                         Some(guard),
                     )
                     .await;
+                    if let (Err(err), Some(claim)) = (&outcome, &armed_native_suggestion_claim) {
+                        if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
+                            svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);
+                        }
+                    }
+                    return outcome;
                 }
                 let reply = process.client.request_guarded(call, Some(guard)).await;
+                if let (Err(err), Some(claim)) = (&reply, &armed_native_suggestion_claim) {
+                    if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
+                        svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);
+                    }
+                }
                 #[cfg(debug_assertions)]
                 submit_stages(&format!("rpc_reply:{}", call.method));
                 reply?
@@ -578,6 +858,22 @@ async fn run_inner(
         validate_binding(svc, session)?;
         if session.context.lock().epoch != context.epoch {
             return Err(RuntimeFailure::Superseded);
+        }
+        if matches!(
+            operation,
+            RuntimeOperation::Control { action, .. }
+                if matches!(action.as_str(), "stopTask" | "taskOutput")
+        ) {
+            if !for_tab(&context.tab_id).is_some_and(|current| Arc::ptr_eq(&current, session))
+                || !session
+                    .process
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, process))
+            {
+                return Err(RuntimeFailure::Superseded);
+            }
+            super::super::login::verify_send_auth_authority_sync(svc, session, direct_local_owner)?;
         }
         match step {
             RuntimeStep::Continue {
@@ -738,7 +1034,7 @@ async fn run_inner(
                 }
                 if let Some(events) = events {
                     let current = session.context.lock().clone();
-                    let events = events
+                    let events: Vec<_> = events
                         .into_iter()
                         .filter(|event| {
                             if let (
@@ -761,6 +1057,11 @@ async fn run_inner(
                                 && model::accepts_response_event(&context, &current, event)
                         })
                         .collect();
+                    if let Some(reply) = authority.auth_reply.as_deref_mut().filter(|_| {
+                        !refused && matches!(&next.action, RuntimeAction::Request { .. })
+                    }) {
+                        *reply = super::super::login::probe_reply_authority(svc, session, &events);
+                    }
                     let at = chrono::Utc::now().timestamp_millis().max(0) as u64;
                     subscriber::publish_events(svc, session, context.epoch, events, at).await?;
                 }
@@ -781,6 +1082,70 @@ async fn run_inner(
                     return Ok(result);
                 }
                 owned_context::record(svc, session, &context, operation, &result)?;
+                if let (
+                    RuntimeOperation::Control {
+                        action,
+                        value: request_value,
+                        ..
+                    },
+                    RuntimeResult::Done,
+                    RpcReply::Success { value: reply_value },
+                ) = (&*operation, &result, &reply)
+                {
+                    let control_action = match action.as_str() {
+                        "stopTask" => Some(super::super::background::NativeControlAction::StopTask),
+                        "taskOutput" => {
+                            Some(super::super::background::NativeControlAction::TaskOutput)
+                        }
+                        _ => None,
+                    };
+                    if let (
+                        Some(control_action),
+                        Some(thread_id),
+                        Some(task_id),
+                        Some(run_token),
+                        Some(handle_generation),
+                    ) = (
+                        control_action,
+                        context.thread_id.as_deref(),
+                        request_value.get("taskId").and_then(Value::as_str),
+                        request_value.get("runToken").and_then(Value::as_str),
+                        request_value
+                            .get("expectedGeneration")
+                            .and_then(Value::as_u64),
+                    ) {
+                        let reply_matches = reply_value.get("threadId").and_then(Value::as_str)
+                            == Some(thread_id)
+                            && reply_value.get("taskId").and_then(Value::as_str) == Some(task_id)
+                            && reply_value.get("runToken").and_then(Value::as_str)
+                                == Some(run_token)
+                            && reply_value.get("generation").and_then(Value::as_u64)
+                                == Some(handle_generation);
+                        let payload = match control_action {
+                            super::super::background::NativeControlAction::TaskOutput => {
+                                reply_value.get("output").and_then(Value::as_str)
+                            }
+                            super::super::background::NativeControlAction::StopTask => {
+                                reply_value.get("status").and_then(Value::as_str)
+                            }
+                        };
+                        if reply_matches {
+                            if let Some(payload) = payload {
+                                super::super::background::capture_native_control_reply(
+                                    super::super::background::NativeControlReplyEvidence {
+                                        tab: &context.tab_id,
+                                        thread_id,
+                                        task_id,
+                                        run_token,
+                                        handle_generation,
+                                        action: control_action,
+                                        payload,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
                 if let (RuntimeResult::TurnAccepted { .. }, Some(settings)) =
                     (&result, fallback_settings.as_ref())
                 {

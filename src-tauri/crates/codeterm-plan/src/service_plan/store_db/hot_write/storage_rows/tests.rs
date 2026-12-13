@@ -92,6 +92,7 @@ fn explicit_import_and_retention_need_no_stored_plan_preimage() {
     load_audit::start(&store);
     let mut payload = plan.clone();
     payload.title = "explicit import".into();
+    payload.tasks[0].execution_attempts[0].closed_at = Some(2);
     store.import_plan(&mut payload, 20).unwrap();
     assert!(store.plan_loads_for_test().is_empty());
     assert!(store

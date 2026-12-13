@@ -177,3 +177,14 @@ pub fn stop_test(tab: &str) {
         }
     }
 }
+
+#[cfg(test)]
+pub(in crate::service) async fn publish_live_events(
+    svc: &crate::service::ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    events: Vec<codeterm_plugin::agent_runtime::AgentRuntimeEvent>,
+    at: u64,
+) -> Result<(), super::super::model::RuntimeFailure> {
+    super::super::subscriber::publish_live_events(svc, session, epoch, events, at).await
+}

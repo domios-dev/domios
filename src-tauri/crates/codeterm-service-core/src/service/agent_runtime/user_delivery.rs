@@ -66,6 +66,14 @@ pub(in crate::service) fn restore_input(
     record: &crate::service::pending_delivery_payloads::user_sends::UserSendRecord,
     text: &str,
 ) -> Result<crate::service::messenger::AgentInput, String> {
+    restore_input_with_epoch(record, text, false)
+}
+
+fn restore_input_with_epoch(
+    record: &crate::service::pending_delivery_payloads::user_sends::UserSendRecord,
+    text: &str,
+    current_epoch: bool,
+) -> Result<crate::service::messenger::AgentInput, String> {
     use crate::service::messenger::{AgentInput, HumanInput, Messenger};
     if record
         .client_token
@@ -75,6 +83,8 @@ pub(in crate::service) fn restore_input(
         Ok(AgentInput::Framed(
             Messenger::restore_framed_delivery(text)?.with_provenance(record.input_provenance),
         ))
+    } else if record.direct_local_owner && current_epoch {
+        Ok(AgentInput::Human(HumanInput::local_owner_composer(text)))
     } else {
         Ok(AgentInput::Human(HumanInput::composer(text)))
     }
@@ -515,7 +525,15 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
         let claim_us = claim_started.elapsed().as_micros();
         let input = match &digest {
             Some(digest) => digest.input.clone(),
-            None => restore_input(&record, &text)?,
+            None => {
+                let current_epoch = store.is_current_epoch(&record);
+                #[cfg(debug_assertions)]
+                log::debug!(
+                    "[sub-origin] stage=user_delivery_restore record_direct_local_owner={} current_epoch={current_epoch}",
+                    record.direct_local_owner
+                );
+                restore_input_with_epoch(&record, &text, current_epoch)?
+            }
         };
         #[cfg(debug_assertions)]
         let submit_started = Instant::now();

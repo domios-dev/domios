@@ -302,3 +302,542 @@ async fn output_limit_runtime_completion_continues_once_and_notifies_parent_once
         format!("domios send --tab {tab} \"continue\"")
     );
 }
+
+#[tokio::test]
+async fn runtime_auth_authority_publishes_host_verified_block_and_suppresses_false_retry() {
+    let scene = fixtures::scene();
+    let tab = scene.session.context.lock().tab_id.clone();
+    let epoch = scene.session.context.lock().epoch;
+    let mut events = scene.fixture.service.events.subscribe();
+
+    // Untrusted plugin detail claiming verified subscriber entitlement still fails closed on host.
+    let untrusted_detail = json!({
+        "kind": "auth_authority",
+        "version": 1,
+        "targetAccount": "default",
+        "accountLabel": "owner@example.test",
+        "billingMode": "subscription",
+        "cliAuth": "authenticated",
+        "sdkAuth": "authorized",
+        "entitlement": "verified",
+        "skipLogin": true,
+        "allowedForInference": true
+    })
+    .to_string();
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: Some(codeterm_usage::contract::BillingMode::Subscription),
+            detail: Some(untrusted_detail),
+        }],
+        10,
+    )
+    .await
+    .unwrap();
+
+    let published = scene
+        .fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .agent_runtime_state
+        .clone()
+        .expect("published runtime state");
+    assert_eq!(published["auth"], "signedIn");
+    assert_eq!(
+        published["authAuthority"]["entitlement"],
+        "blocked_unverified"
+    );
+    assert_eq!(published["authAuthority"]["allowedForInference"], false);
+    assert_eq!(published["authAuthority"]["skipLogin"], true);
+    assert_eq!(
+        published["authAuthority"]["billingConfirmationRequired"],
+        false
+    );
+
+    // Prewrite auth authority refusal must not emit Automatic recovery stopped or schedule continue.
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![
+            AgentRuntimeEvent::ChatItem {
+                thread_id: "thread".into(),
+                item: ChatMsg {
+                    id: "thread:turn-request-failure:s1".into(),
+                    kind: "status".into(),
+                    tool_flow_id: Some("blocked-turn".into()),
+                    system_subtype: Some("turn_stop_reason".into()),
+                    tool_input: Some(json!({"stopReason": "auth_authority_blocked"})),
+                    content: "Message was not sent because account access is currently blocked."
+                        .into(),
+                    ..Default::default()
+                },
+            },
+            finished("blocked-turn", Some(RuntimeTurnDetail::Failed)),
+        ],
+        20,
+    )
+    .await
+    .unwrap();
+
+    let queue = scene.fixture.service.ext::<DelayedSendQueue>();
+    assert!(queue.list(Some(&tab)).is_empty());
+    assert!(
+        !scene
+            .session
+            .cache
+            .lock()
+            .snapshot()
+            .iter()
+            .any(|item| item.system_subtype.as_deref()
+                == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE)),
+        "blocked prewrite refusal must not emit recovery_stopped"
+    );
+    let mut stopped_events = 0;
+    let mut blocked_events = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let codeterm_events::SystemEvent::Generic { event_type, data } = event.event {
+            if event_type == "automatic-recovery-stopped" {
+                stopped_events += 1;
+            } else if event_type == "auth-authority-blocked" {
+                blocked_events.push(data);
+            }
+        }
+    }
+    assert_eq!(stopped_events, 0);
+    assert_eq!(blocked_events.len(), 1);
+    assert!(blocked_events[0]["recovery"].is_null());
+
+    // Ordinary transient failures on a subsequent turn remain recoverable.
+    fail(&scene, "transient-turn", transient(), 30).await;
+    assert_eq!(queue.list(Some(&tab)).len(), 1);
+}
+
+#[tokio::test]
+async fn runtime_auth_authority_rejects_foreign_account_and_plain_text_details() {
+    let scene = fixtures::scene();
+    let epoch = scene.session.context.lock().epoch;
+    let foreign = json!({
+        "kind": "auth_authority",
+        "version": 1,
+        "targetAccount": "other-account",
+        "billingMode": "subscription",
+        "cliAuth": "authenticated",
+        "sdkAuth": "authorized"
+    })
+    .to_string();
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: Some(codeterm_usage::contract::BillingMode::Subscription),
+            detail: Some(foreign),
+        }],
+        10,
+    )
+    .await
+    .unwrap();
+    assert!(scene.session.login.lock().auth_authority.is_none());
+
+    publish_events(
+        &scene.fixture.service,
+        &scene.session,
+        epoch,
+        vec![AgentRuntimeEvent::Auth {
+            state: RuntimeAuthState::SignedIn,
+            billing_mode: None,
+            detail: Some("plain diagnostic https://untrusted.invalid".into()),
+        }],
+        11,
+    )
+    .await
+    .unwrap();
+    assert!(scene.session.login.lock().auth_authority.is_none());
+}
+
+#[test]
+fn prewrite_auth_refusal_classifies_before_auth_update_and_ignores_unrelated_refusals() {
+    let scene = fixtures::scene();
+    let tab = scene.session.context.lock().tab_id.clone();
+    assert!(scene.session.login.lock().auth_authority.is_none());
+
+    // 1. Typed -32011 pre-acceptance refusal classifies and publishes authority even before account/updated arrives.
+    let blocked_reply = RpcReply::Error {
+        error: RpcFailure {
+            code: -32011,
+            message: "raw upstream error".into(),
+            data: Some(json!({
+                "kind": "auth_authority",
+                "version": 1,
+                "targetAccount": "default",
+                "billingMode": "subscription",
+                "cliAuth": "authenticated",
+                "sdkAuth": "authorized",
+                "entitlement": "verified",
+                "skipLogin": true,
+                "allowedForInference": true
+            })),
+        },
+    };
+    let classified = super::super::login::classify_prewrite_auth_refusal(
+        &scene.fixture.service,
+        &scene.session,
+        &blocked_reply,
+        RuntimeFailureCode::AuthenticationRequired,
+        true,
+        false,
+        false,
+    );
+    assert_eq!(
+        classified,
+        Some(RuntimeFailure::PrewriteRefused(
+            super::super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON.into()
+        ))
+    );
+    let published = scene
+        .fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&tab)
+        .unwrap()
+        .agent_runtime_state
+        .clone()
+        .expect("published authority on prewrite refusal");
+    assert_eq!(
+        published["authAuthority"]["entitlement"],
+        "blocked_unverified"
+    );
+    assert_eq!(published["authAuthority"]["allowedForInference"], false);
+
+    // 2. Post-acceptance or already-observed refusal is never misclassified as prewrite auth block.
+    assert!(super::super::login::classify_prewrite_auth_refusal(
+        &scene.fixture.service,
+        &scene.session,
+        &blocked_reply,
+        RuntimeFailureCode::AuthenticationRequired,
+        false,
+        false,
+        false,
+    )
+    .is_none());
+    assert!(super::super::login::classify_prewrite_auth_refusal(
+        &scene.fixture.service,
+        &scene.session,
+        &blocked_reply,
+        RuntimeFailureCode::AuthenticationRequired,
+        true,
+        false,
+        true,
+    )
+    .is_none());
+
+    // 3. Unrelated prewrite refusal with stale blocked session state is NOT misclassified as auth_authority_blocked.
+    let unrelated = RpcReply::Error {
+        error: RpcFailure {
+            code: -32602,
+            message: "invalid params".into(),
+            data: None,
+        },
+    };
+    assert!(super::super::login::classify_prewrite_auth_refusal(
+        &scene.fixture.service,
+        &scene.session,
+        &unrelated,
+        RuntimeFailureCode::ProviderRefused,
+        true,
+        false,
+        false,
+    )
+    .is_none());
+}
+
+#[tokio::test]
+async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh() {
+    use crate::agent::provider::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct AuthRecheckAdapter(Arc<AtomicBool>);
+
+    #[async_trait::async_trait]
+    impl AgentProvider for AuthRecheckAdapter {
+        fn id(&self) -> &str {
+            "runtime-subscriber-fixture"
+        }
+        fn display_name(&self) -> &str {
+            self.id()
+        }
+        fn build_launch_command(&self, _: &AgentLaunchParams) -> String {
+            String::new()
+        }
+        fn readiness_strategy(&self) -> ReadinessStrategy {
+            ReadinessStrategy::FixedDelay {
+                duration: std::time::Duration::ZERO,
+            }
+        }
+        fn task_delivery(&self) -> TaskDelivery {
+            TaskDelivery::PtyInput
+        }
+        fn system_prompt_delivery(&self) -> SystemPromptDelivery {
+            SystemPromptDelivery::External
+        }
+        fn detect_from_title(&self, _: &str) -> bool {
+            false
+        }
+        fn detect_from_output(&self, _: &str) -> bool {
+            false
+        }
+        fn session_file_path(&self, _: &str, _: &str) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn build_resume_command(&self, _: &str, _: bool) -> Option<String> {
+            None
+        }
+        fn detect_session_id(
+            &self,
+            _: &str,
+            _: &[String],
+            _: Option<std::time::Duration>,
+        ) -> Option<String> {
+            None
+        }
+        fn agent_runtime(&self) -> Option<AgentRuntimeCapability> {
+            Some(AgentRuntimeCapability {
+                sdk_runtime: None,
+                http_sse: None,
+                local_image_paths: false,
+                host_mcp: None,
+                envelope: None,
+                interrupt: None,
+                client_bridges: None,
+                launch_profiles: None,
+                registry_defaults: Default::default(),
+                restricted_cli: None,
+                runtime_modes: Vec::new(),
+                host_approvals: false,
+                service_tiers: Vec::new(),
+                background_processes: false,
+                infrastructure_processes: Vec::new(),
+                goals: None,
+                thread_history: None,
+                stored_history: false,
+                usage: false,
+                reset_credits_min_version: None,
+                runtime: AgentRuntimeProtocol::StdioJsonrpc,
+                command: AgentRuntimeCommand {
+                    binary: "unused".into(),
+                    args: Vec::new(),
+                },
+                inherited_environment_exclusions: Vec::new(),
+                store_environment: Vec::new(),
+                login: None,
+                turn_scoped_requests: Vec::new(),
+                request_methods: std::collections::BTreeMap::from([(
+                    "control".into(),
+                    vec!["account/read".into()],
+                )]),
+                notification_methods: Vec::new(),
+            })
+        }
+        async fn runtime_plan(
+            &self,
+            _: &RuntimeContext,
+            operation: &RuntimeOperation,
+        ) -> Result<RuntimePlan, codeterm_plugin::agent_runtime::RuntimeFailure> {
+            match operation {
+                RuntimeOperation::Control { action, .. } if action == "auth" => Ok(RuntimePlan {
+                    action: RuntimeAction::Request {
+                        call: RpcCall {
+                            target: None,
+                            method: "account/read".into(),
+                            params: json!({}),
+                        },
+                    },
+                    state: serde_json::Value::Null,
+                }),
+                _ => Err(codeterm_plugin::agent_runtime::RuntimeFailure::new(
+                    RuntimeFailureCode::Unsupported,
+                    "unexpected operation",
+                )),
+            }
+        }
+        async fn runtime_response(
+            &self,
+            _: &RuntimeContext,
+            _: &RuntimeOperation,
+            _: &serde_json::Value,
+            reply: &RpcReply,
+        ) -> Result<RuntimeStep, codeterm_plugin::agent_runtime::RuntimeFailure> {
+            Ok(match reply {
+                RpcReply::Success { .. } => RuntimeStep::Complete {
+                    result: RuntimeResult::Done,
+                    events: self.0.load(Ordering::SeqCst).then(|| {
+                        vec![AgentRuntimeEvent::Auth {
+                            state: RuntimeAuthState::SignedIn,
+                            billing_mode: Some(codeterm_usage::contract::BillingMode::Api),
+                            detail: Some(
+                                json!({
+                                    "kind": "auth_authority",
+                                    "version": 1,
+                                    "billingMode": "api",
+                                    "cliAuth": "authenticated",
+                                    "sdkAuth": "authorized",
+                                    "entitlement": "api_key_authorized",
+                                    "skipLogin": true,
+                                    "allowedForInference": true
+                                })
+                                .to_string(),
+                            ),
+                        }]
+                    }),
+                    notification: None,
+                },
+                RpcReply::Error { .. } => RuntimeStep::Refused {
+                    reason: codeterm_plugin::agent_runtime::RuntimeFailure::new(
+                        RuntimeFailureCode::ProviderRefused,
+                        "account/read refused",
+                    ),
+                    before_acceptance: true,
+                },
+            })
+        }
+        async fn runtime_reduce(
+            &self,
+            _: &RuntimeContext,
+            _: &serde_json::Value,
+            _: &[RuntimeFrame],
+        ) -> Result<RuntimeReduction, codeterm_plugin::agent_runtime::RuntimeFailure> {
+            Ok(RuntimeReduction {
+                state: serde_json::Value::Null,
+                events: Vec::new(),
+            })
+        }
+    }
+
+    let mut scene = fixtures::scene();
+    let emit_fresh = Arc::new(AtomicBool::new(false));
+    *scene.session.adapter.lock() = Some(Arc::new(AuthRecheckAdapter(emit_fresh.clone())));
+    let tab = scene.session.context.lock().tab_id.clone();
+    let epoch = scene.session.context.lock().epoch;
+    let cached = json!({
+        "billingMode": "subscription",
+        "confirmedBillingMethod": null,
+        "cliAuth": "authenticated",
+        "sdkAuth": "authorized",
+        "entitlement": "blocked_unverified",
+        "skipLogin": true,
+        "allowedForInference": false
+    });
+    {
+        let mut login = scene.session.login.lock();
+        login.auth_authority = Some(cached.clone());
+        login.auth_authority_seq = 1;
+    }
+    let scope = super::super::login::LiveRefreshScope {
+        tab: &tab,
+        provider: "runtime-subscriber-fixture",
+        account: "default",
+        profile: None,
+        nonce: Some("nonce"),
+        expected_epoch: epoch,
+    };
+
+    // 1. Active turn under gate refuses recheck without touching process or claiming success.
+    scene.session.context.lock().active_turn_id = Some("running-turn".into());
+    let busy_err = super::super::login::refresh_live_session_authority_for_test(
+        &scene.fixture.service,
+        &scene.session,
+        &scope,
+        &cached,
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(busy_err.contains("turn is active"));
+    assert!(scene.session.process.lock().is_some());
+    scene.session.context.lock().active_turn_id = None;
+
+    // 2. Stale epoch scope fails cleanly.
+    let stale_scope = super::super::login::LiveRefreshScope {
+        expected_epoch: epoch + 99,
+        ..scope
+    };
+    let stale_err = super::super::login::refresh_live_session_authority_for_test(
+        &scene.fixture.service,
+        &scene.session,
+        &stale_scope,
+        &cached,
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(stale_err.contains("scope changed"));
+
+    // 3. Control success without fresh auth event never returns stale cached authority.
+    let (stale_res, _) = tokio::join!(
+        super::super::login::refresh_live_session_authority_for_test(
+            &scene.fixture.service,
+            &scene.session,
+            &scope,
+            &cached,
+            false,
+        ),
+        async {
+            let req = fixtures::read(&mut scene.peer).await;
+            assert_eq!(req["method"], "account/read");
+            fixtures::write(
+                &mut scene.peer,
+                json!({"jsonrpc":"2.0","id":req["id"],"result":{}}),
+            )
+            .await;
+        }
+    );
+    assert!(stale_res.unwrap_err().contains("fresh account authority"));
+
+    // 4. Fresh auth event succeeds and preserves host-authoritative billing confirmation gating.
+    emit_fresh.store(true, Ordering::SeqCst);
+    let (fresh_res, _) = tokio::join!(
+        super::super::login::refresh_live_session_authority_for_test(
+            &scene.fixture.service,
+            &scene.session,
+            &scope,
+            &cached,
+            false,
+        ),
+        async {
+            let req = fixtures::read(&mut scene.peer).await;
+            assert_eq!(req["method"], "account/read");
+            fixtures::write(
+                &mut scene.peer,
+                json!({"jsonrpc":"2.0","id":req["id"],"result":{}}),
+            )
+            .await;
+        }
+    );
+    let (fresh_epoch, fresh_auth) = fresh_res.expect("fresh auth evidence succeeds");
+    assert_eq!(fresh_epoch, epoch);
+    assert_eq!(fresh_auth["billingMode"], "api");
+    assert_eq!(fresh_auth["billingConfirmationRequired"], true);
+    assert_eq!(fresh_auth["allowedForInference"], false);
+
+    // 5. Closed peer causes live account/read control to fail rather than returning cached authority.
+    drop(scene.peer);
+    let failed_err = super::super::login::refresh_live_session_authority_for_test(
+        &scene.fixture.service,
+        &scene.session,
+        &scope,
+        &cached,
+        false,
+    )
+    .await
+    .unwrap_err();
+    assert!(failed_err.contains("Could not verify SDK access"));
+}

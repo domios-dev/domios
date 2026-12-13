@@ -58,11 +58,27 @@ impl ServiceContext {
         let session = source
             .agent_session_id
             .as_deref()
+            .filter(|id| !id.is_empty())
             .ok_or("source tab has no verified session")?;
         let cwd = source
             .cwd
             .as_deref()
+            .filter(|path| !path.is_empty())
             .ok_or("source session working directory is unavailable")?;
+        let is_runtime_tab = matches!(
+            source.backing,
+            crate::multiplexer::types::TabBacking::ChatBackend { .. }
+        ) && super::agent_runtime::requested_for_tab(self, &source.id);
+        if is_runtime_tab {
+            if super::agent_runtime::thread_history::supports_session_fork(&source.id) {
+                return super::agent_runtime::thread_history::fork_live_session_blocking(
+                    self, &source.id,
+                );
+            }
+            return Err(
+                "session_fork_unsupported: this provider does not declare session forks".into(),
+            );
+        }
         let supported = self
             .agent_registry
             .with_provider(provider, |provider| provider.fork_session_args().is_some())

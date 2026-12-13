@@ -134,7 +134,7 @@ pub(super) async fn deliver_plugin_input(
                     err,
                 );
             }
-            super::deliver_vault_slot(svc, vault_name, true, value).await
+            super::vault_delivery::deliver_vault_slot(svc, vault_name, true, value).await
         }
     }
 }

@@ -580,6 +580,7 @@ export function SettingsPanel({
                   onSwitchGeneralProvider={switchGeneralProvider}
                   config={localConfig}
                   onUpdate={(section, patch) => update(section, patch)}
+                  onUpdateFullConfig={saveDraft}
                   onOpenProvider={(providerId) => push({ kind: "agent-provider", providerId })}
                   onOpenGuide={(helpSection) => push({ kind: "section", id: "guide", helpSection })}
                   focusCard={top.card}

@@ -147,6 +147,7 @@ fn command_from_receipt(mut command: AgentRuntimeCommand) -> AgentRuntimeCommand
 
 fn runtime_binary_failure(
     adapter: &dyn AgentProvider,
+    capability: &AgentRuntimeCapability,
     binary: &str,
     error: codeterm_plugin::js_runtime::manifest::RuntimeManifestError,
 ) -> RuntimeFailure {
@@ -154,8 +155,18 @@ fn runtime_binary_failure(
         error,
         codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable
     ) {
-        let platform = crate::agent::provider::current_platform_tag();
         let probe = adapter.probe_cli_binary(binary);
+        if let Some(sdk) = capability.sdk_runtime.as_ref() {
+            return RuntimeFailure::SpawnFailed {
+                reason: super::sdk_runtime_preflight::missing_host_runtime_diagnostic(
+                    adapter,
+                    binary,
+                    &sdk.min_host_runtime_version,
+                    &probe.searched,
+                ),
+            };
+        }
+        let platform = crate::agent::provider::current_platform_tag();
         let preflight = crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable {
             provider_id: adapter.id().to_string(),
             display_name: adapter.display_name().to_string(),
@@ -168,6 +179,164 @@ fn runtime_binary_failure(
         };
     }
     RuntimeFailure::Refused(error.to_string())
+}
+
+#[cfg(test)]
+fn verify_min_runtime_version(
+    raw_output: &str,
+    min_version: &str,
+) -> Result<String, RuntimeFailure> {
+    super::sdk_runtime_preflight::verify_min_runtime_version(raw_output, min_version)
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })
+}
+
+fn resolve_sdk_runtime(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+    adapter: &dyn AgentProvider,
+    binary: &std::path::Path,
+    selected: &mut SelectedLaunch,
+) -> Result<(), RuntimeFailure> {
+    let Some(sdk) = selected.capability.sdk_runtime.clone() else {
+        return Ok(());
+    };
+    super::sdk_runtime_preflight::verify_plugin_trust(adapter)
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    let bundle_dir = adapter
+        .bundle_dir()
+        .ok_or_else(|| RuntimeFailure::SpawnFailed {
+            reason: format!(
+                "{} SDK runtime bundle directory is unavailable",
+                adapter.display_name()
+            ),
+        })?;
+    let script = selected
+        .capability
+        .resolve_bundle_script(&bundle_dir)
+        .map_err(|error| RuntimeFailure::SpawnFailed {
+            reason: format!(
+                "{} SDK runtime host script invalid: {error}",
+                adapter.display_name()
+            ),
+        })?
+        .ok_or_else(|| RuntimeFailure::SpawnFailed {
+            reason: format!("{} SDK runtime host script missing", adapter.display_name()),
+        })?;
+    let vendor = super::sdk_runtime_preflight::verify_packaged_sdk_vendor(
+        adapter,
+        &script,
+        &bundle_dir,
+        &sdk,
+    )
+    .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    super::sdk_runtime_preflight::verify_executable_binary(binary, "Host runtime")
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    let host_version = super::sdk_runtime_preflight::probe_host_runtime_version(
+        binary,
+        &sdk.min_host_runtime_version,
+    )
+    .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+    let script_arg = codeterm_paths::strip_verbatim_prefix(&script.to_string_lossy());
+    selected.capability.command.args.insert(0, script_arg);
+    if let Some(cli_bin) = sdk.required_cli_binary.as_deref() {
+        let probe = adapter.probe_cli_binary(cli_bin);
+        let resolved_cli = match probe.resolution {
+            codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
+            codeterm_plugin::js_runtime::BinResolution::Missing => {
+                let platform = crate::agent::provider::current_platform_tag();
+                let preflight =
+                    crate::service::spawn_cli::ProviderPreflightError::BinaryUnavailable {
+                        provider_id: adapter.id().to_string(),
+                        display_name: adapter.display_name().to_string(),
+                        binary: cli_bin.to_string(),
+                        searched: probe.searched,
+                        install_hint: adapter.install_command(platform),
+                    };
+                return Err(RuntimeFailure::SpawnFailed {
+                    reason: preflight.to_string(),
+                });
+            }
+            codeterm_plugin::js_runtime::BinResolution::Unknown => {
+                return Err(RuntimeFailure::SpawnFailed {
+                    reason: format!(
+                        "{} executable '{cli_bin}' availability could not be verified",
+                        adapter.display_name()
+                    ),
+                });
+            }
+        };
+        super::sdk_runtime_preflight::verify_executable_binary(
+            &resolved_cli,
+            adapter.display_name(),
+        )
+        .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
+        selected.env.insert(
+            sdk.executable_env.clone(),
+            codeterm_paths::strip_verbatim_prefix(&resolved_cli.to_string_lossy()),
+        );
+    }
+    selected
+        .env
+        .insert("DOMIOS_SDK_PACKAGE".into(), sdk.sdk_package);
+    selected
+        .env
+        .insert("DOMIOS_SDK_PINNED_VERSION".into(), sdk.sdk_version);
+    selected
+        .env
+        .insert("DOMIOS_SDK_HOST_RUNTIME_VERSION".into(), host_version);
+    selected
+        .env
+        .insert("DOMIOS_SDK_VENDOR_SHA256".into(), vendor.sha256);
+    if let Some(installation_id) = super::login::local_installation_id(svc) {
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_INSTALLATION_ID".into(), installation_id);
+    }
+    if let Some(profile_name) = selected.profile.as_deref() {
+        selected.env.insert(
+            "DOMIOS_RUNTIME_LAUNCH_PROFILE".into(),
+            profile_name.to_owned(),
+        );
+    }
+    let (account_id, billing_method, subscription_scope) = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab)
+            .map(|target| {
+                let account =
+                    crate::service::provider_accounts::selected_account(target).to_owned();
+                let billing = crate::service::provider_accounts::selected_billing_method(
+                    svc,
+                    target,
+                    adapter.id(),
+                    &account,
+                    selected.profile.as_deref(),
+                );
+                let scope = super::login::subscription_scope_for_tab(svc, target);
+                (Some(account), billing, scope)
+            })
+            .unwrap_or((None, None, "none"))
+    };
+    if let Some(account_id) = account_id {
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_ACCOUNT_ID".into(), account_id);
+    }
+    if let Some(method) = billing_method {
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
+    }
+    // Distribution approval remains separate and unverified; local-owner General
+    // scope is strictly host-owned and derived from live tab + capability state.
+    selected.env.insert(
+        "DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE".into(),
+        subscription_scope.into(),
+    );
+    selected.env.insert(
+        "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(),
+        "unverified".into(),
+    );
+    Ok(())
 }
 
 pub(super) fn resolve(
@@ -222,16 +391,27 @@ pub(super) fn resolve(
             adapter
                 .authorize_agent_runtime(authority, selected.profile.as_deref())
                 .map_err(|error| {
-                    runtime_binary_failure(adapter, &selected.capability.command.binary, error)
+                    runtime_binary_failure(
+                        adapter,
+                        &selected.capability,
+                        &selected.capability.command.binary,
+                        error,
+                    )
                 })?
         }
     } else {
         adapter
             .authorize_agent_runtime(authority, selected.profile.as_deref())
             .map_err(|error| {
-                runtime_binary_failure(adapter, &selected.capability.command.binary, error)
+                runtime_binary_failure(
+                    adapter,
+                    &selected.capability,
+                    &selected.capability.command.binary,
+                    error,
+                )
             })?
     };
+    resolve_sdk_runtime(svc, tab, adapter, &binary, &mut selected)?;
     let working_directory = match (selected.profile.as_deref(), profile) {
         (Some(name), Some(profile)) => {
             super::working_directory::resolve(&authority.binding().provider_id, name, profile)?

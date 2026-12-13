@@ -40,6 +40,35 @@ pub fn capture_result_in(
     extra_dirs: &[std::path::PathBuf],
     probe: &AuthStatusProbe,
 ) -> Result<Value, ProbeFailure> {
+    capture_configured(binary, extra_dirs, probe, |_| {})
+}
+
+pub(crate) fn capture_scoped_in(
+    binary: &str,
+    extra_dirs: &[std::path::PathBuf],
+    probe: &AuthStatusProbe,
+    cwd: &std::path::Path,
+    environment: std::sync::Arc<std::collections::BTreeMap<String, Option<String>>>,
+    removals: &[String],
+) -> Result<Value, ProbeFailure> {
+    codeterm_plugin::provider_account::with_context(None, || {
+        codeterm_plugin::provider_account::with_store_environment(Some(environment), || {
+            capture_configured(binary, extra_dirs, probe, |command| {
+                command.current_dir(cwd);
+                for key in removals {
+                    command.env_remove(key);
+                }
+            })
+        })
+    })
+}
+
+fn capture_configured(
+    binary: &str,
+    extra_dirs: &[std::path::PathBuf],
+    probe: &AuthStatusProbe,
+    configure: impl FnOnce(&mut std::process::Command),
+) -> Result<Value, ProbeFailure> {
     let codeterm_plugin::js_runtime::BinResolution::Found(binary) =
         codeterm_plugin::js_runtime::probe_bin_with_extra_dirs(binary, extra_dirs).resolution
     else {
@@ -51,7 +80,8 @@ pub fn capture_result_in(
         .map_err(|_| ProbeFailure::Unavailable)?;
     runtime.block_on(async {
         await_probe(probe.timeout_ms, async {
-            let command = codeterm_plugin::provider_command::command(&binary).ok()?;
+            let mut command = codeterm_plugin::provider_command::command(&binary).ok()?;
+            configure(&mut command);
             let mut command = tokio::process::Command::from(command);
             codeterm_util::process_util::no_window_std(command.as_std_mut());
             let mut child = command

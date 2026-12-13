@@ -58,11 +58,28 @@ pub(super) async fn handle_stamped(
 ) -> Step {
     let through = frames.last().map_or(0, |frame| frame.sequence);
     let lagged = lagged || frames.iter().any(|frame| frame.frame.is_none());
+    let mut suggestion_outcomes = Vec::new();
     let (frames, sequences) = frames
         .into_iter()
         .filter_map(|entry| entry.frame.map(|frame| (frame, entry.sequence)))
+        .filter_map(|(frame, sequence)| match frame {
+            RuntimeFrame::Notification { method, params }
+                if method == "prompt/suggestionDiagnostic" && params["stage"] == "sdk_tail" =>
+            {
+                suggestion_outcomes.push(params);
+                None
+            }
+            frame => Some((frame, sequence)),
+        })
         .unzip();
     let result = handle(svc, session, process, epoch, frames, sequences, lagged).await;
+    if !suggestion_outcomes.is_empty() && engine::validate_binding(svc, session).is_ok() {
+        for params in suggestion_outcomes {
+            crate::service::prompt_suggestions::settle_native_sdk_tail(
+                svc, session, epoch, &params,
+            );
+        }
+    }
     if session.context.lock().epoch == epoch {
         let previous = *session.stream_progress.borrow();
         session.stream_progress.send_replace(previous.max(through));
@@ -99,6 +116,16 @@ pub(super) async fn handle(
     for (frame, sequence) in frames.into_iter().zip(sequences) {
         match frame {
             RuntimeFrame::Notification { method, params } => {
+                #[cfg(debug_assertions)]
+                if method == "prompt/suggestionDiagnostic" {
+                    let diag_tab_id = session.context.lock().tab_id.clone();
+                    crate::service::prompt_suggestions::record_native_sdk_diagnostic(
+                        svc,
+                        &diag_tab_id,
+                        &params,
+                    );
+                    continue;
+                }
                 if notification_allowed(session, &method) {
                     reducible.push(RuntimeFrame::Notification { method, params });
                     reducible_sequences.push(sequence);

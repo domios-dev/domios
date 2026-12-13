@@ -197,7 +197,33 @@ pub struct RuntimeInfrastructureProcess {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeSdkHost {
+    pub bundle_script: String,
+    pub sdk_package: String,
+    pub sdk_version: String,
+    pub min_host_runtime_version: String,
+    pub executable_env: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub required_cli_binary: Option<String>,
+    /// Native local owner General turns may run via the installed CLI's own
+    /// existing subscription sign-in without a separate distribution approval.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub native_local_owner_subscription: bool,
+    /// SDK runtime emits native per-turn prompt suggestions when explicitly opted in.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub native_prompt_suggestions: bool,
+    /// SDK runtime exposes live session-scoped MCP server status, reconnect and toggle controls.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub live_mcp_controls: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentRuntimeCapability {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sdk_runtime: Option<RuntimeSdkHost>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub http_sse: Option<super::RuntimeHttpSse>,

@@ -1,6 +1,7 @@
 use super::super::engine::{self, Session};
 use super::super::events::{self, RuntimeEvent};
 use super::super::model::{RuntimeFailure, RuntimePhase};
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
@@ -16,7 +17,7 @@ pub(in crate::service::agent_runtime) async fn publish_events(
     publish_with_origin(svc, session, epoch, events, at, false).await
 }
 
-pub(super) async fn publish_live_events(
+pub(in crate::service::agent_runtime) async fn publish_live_events(
     svc: &ServiceContext,
     session: &Arc<Session>,
     epoch: u64,
@@ -42,6 +43,7 @@ async fn publish_with_origin(
     super::super::turn_requests::publish_written_inputs(svc, session, epoch).await?;
     session.maps.lock().sync_active_turn(&context);
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
+    bootstrap_origin::observe(&context, &session.provider, &events).await;
     let enriched = events
         .into_iter()
         .map(|event| HostAgentRuntimeEvent { at, event })
@@ -85,10 +87,14 @@ async fn publish_with_origin(
         let mut runtime = if append {
             let mut maps = session.maps.lock();
             maps.ensure_epoch(epoch);
-            let Some(runtime) = events::translate_with_items(&event.event, &mut maps, loading)
+            let Some(mut runtime) = events::translate_with_items(&event.event, &mut maps, loading)
             else {
                 continue;
             };
+            // Streaming content appends or patches mutate the row, so any prior fork_cursor is stale.
+            if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
+                item.fork_cursor = None;
+            }
             events::fold(&mut maps, epoch, &runtime);
             runtime
         } else {
@@ -96,25 +102,46 @@ async fn publish_with_origin(
         };
         if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
             item.runtime_source_item_id = None;
+            crate::service::tab_chat::fork_history::sanitize_row_fork_cursor(item);
+            bootstrap_origin::clear(item);
             super::super::model::omit_user_image_data(item);
         }
-        let written = session
-            .maps
-            .lock()
-            .project_written_item(&runtime, &evidence);
+        let project_bootstrap = match &runtime {
+            RuntimeEvent::ItemUpdated { item, .. } => {
+                bootstrap_origin::allows_projection(&context, &session.provider, item, &evidence)
+            }
+            _ => true,
+        };
+        let written = project_bootstrap
+            .then(|| {
+                session
+                    .maps
+                    .lock()
+                    .project_written_item(&runtime, &evidence)
+            })
+            .flatten();
         if !super::turn_lifecycle::prepare(svc, session, at, &mut runtime) {
             continue;
         }
         if !append {
             events::fold(&mut session.maps.lock(), epoch, &runtime);
         }
-        session
-            .maps
-            .lock()
-            .project_routed_item(&mut runtime, &evidence);
+        if project_bootstrap {
+            session
+                .maps
+                .lock()
+                .project_routed_item(&mut runtime, &evidence);
+        }
         if let Some(written) = written {
             runtime = written;
             events::fold(&mut session.maps.lock(), epoch, &runtime);
+        }
+        if let RuntimeEvent::ItemUpdated { item, .. } = &mut runtime {
+            if project_bootstrap {
+                bootstrap_origin::mark(&context, &session.provider, item);
+            } else {
+                bootstrap_origin::clear(item);
+            }
         }
         if let RuntimeEvent::RequestUpdated {
             thread_id,
@@ -274,7 +301,23 @@ async fn publish_with_origin(
             if session.completions.lock().contains(&thread, &turn) {
                 run_completed = true;
                 if suggestable {
-                    completed_suggestion_turn = Some((thread, turn));
+                    if crate::service::prompt_suggestions::provider_supports_native_prompt_suggestions(
+                        session,
+                    ) {
+                        crate::service::prompt_suggestions::prepare_native_turn_completed(
+                            svc,
+                            &context.tab_id,
+                            session,
+                            &context.binding_nonce,
+                            context.epoch,
+                            &thread,
+                            &turn,
+                        );
+                    } else {
+                        completed_suggestion_turn = Some((thread, turn));
+                    }
+                } else {
+                    svc.clear_prompt_suggestion(&context.tab_id);
                 }
             }
         }
@@ -381,6 +424,25 @@ fn apply(
             ..
         } => {
             super::super::projections::billing(svc, session, billing_mode.unwrap_or_default(), at);
+            let authority = super::super::login::parse_runtime_auth_authority(
+                svc,
+                session,
+                &state,
+                billing_mode,
+                detail.as_deref(),
+            );
+            let authority_changed = {
+                let mut login = session.login.lock();
+                let changed = login.auth_authority != authority;
+                if authority.is_some() {
+                    if login.auth_authority_seq == 0 && login.initial_auth_authority.is_none() {
+                        login.initial_auth_authority = authority.clone();
+                    }
+                    login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
+                }
+                login.auth_authority = authority;
+                changed
+            };
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
             if matches!(state, RuntimeAuthState::SignedIn)
                 && matches!(previous, RuntimeAuthState::SignedOut)
@@ -397,14 +459,16 @@ fn apply(
                 }
                 engine::publish(svc, &context.tab_id, session);
                 mux_changed = true;
+            } else if authority_changed && !matches!(state, RuntimeAuthState::SignedOut) {
+                engine::publish(svc, &context.tab_id, session);
+                mux_changed = true;
             }
             if matches!(state, RuntimeAuthState::SignedOut) {
-                if let Some(detail) = detail {
-                    log::debug!(
-                        "[runtime-auth] tab={} sign-in pending: {detail}",
-                        context.tab_id
-                    );
-                }
+                log::debug!(
+                    "[runtime-auth] tab={} sign-in pending (authority_present={})",
+                    context.tab_id,
+                    session.login.lock().auth_authority.is_some()
+                );
                 session
                     .state
                     .lock()
@@ -627,13 +691,22 @@ fn apply(
             };
             crate::agent::state_verdict::apply_live(&svc.mux, &context.tab_id, &thread_id, live);
             svc.record_turn_resume_edge(&context.tab_id);
+            let working_turn_id = matches!(state, RuntimeTurnState::Working)
+                .then(|| turn_id.clone())
+                .flatten();
             session.context.lock().active_turn_id = match state {
                 RuntimeTurnState::Idle => None,
                 _ => turn_id,
             };
             match state {
                 RuntimeTurnState::Working => {
-                    svc.clear_prompt_suggestion(&context.tab_id);
+                    crate::service::prompt_suggestions::on_runtime_turn_working(
+                        svc,
+                        &context.tab_id,
+                        &context.binding_nonce,
+                        context.epoch,
+                        working_turn_id.as_deref(),
+                    );
                     svc.mark_agent_turn_started(&context.tab_id);
                 }
                 RuntimeTurnState::Idle => {
@@ -745,11 +818,31 @@ fn apply(
             mux_changed = true;
         }
         RuntimeEvent::CompactionUpdated { thread_id, item_id } if owned(&thread_id) => {
+            svc.clear_prompt_suggestion(&context.tab_id);
             let _ = super::compaction::schedule(svc, session, epoch, &thread_id, &item_id);
         }
-        RuntimeEvent::ThreadReverted { .. } => {}
+        RuntimeEvent::ThreadReverted { thread_id } if owned(&thread_id) => {
+            svc.clear_prompt_suggestion(&context.tab_id);
+        }
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
             apply_session_description(svc, &context.tab_id, &title);
+        }
+        RuntimeEvent::PromptSuggestionOffered {
+            thread_id,
+            turn_id,
+            suggestion,
+        } if owned(&thread_id) => {
+            crate::service::prompt_suggestions::on_native_runtime_suggestion(
+                svc,
+                &context.tab_id,
+                session,
+                &context.binding_nonce,
+                context.epoch,
+                &thread_id,
+                &turn_id,
+                &suggestion,
+                live,
+            );
         }
         _ => {}
     }

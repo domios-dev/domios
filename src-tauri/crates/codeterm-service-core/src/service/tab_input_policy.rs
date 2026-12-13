@@ -30,11 +30,31 @@ fn authorize(
 }
 
 impl ServiceContext {
+    pub fn require_closed_chat_input_ready(&self, target: &str) -> Result<(), String> {
+        use super::tab_transport_chat::{
+            closed_chat_context_refusal, needs_closed_chat_context_proof,
+        };
+        let provider = {
+            let mux = self.mux.read();
+            mux.resolve_tab_id(target)
+                .and_then(|id| mux.get_tab(&id))
+                .filter(|tab| needs_closed_chat_context_proof(tab))
+                .map(|tab| tab.agent_type.clone())
+        };
+        if provider.is_some_and(|provider| {
+            !provider.is_some_and(|id| super::agent_runtime::engine::requested(self, &id))
+        }) {
+            return Err(closed_chat_context_refusal());
+        }
+        Ok(())
+    }
+
     pub(crate) fn require_enveloped_input_allowed(
         &self,
         target: &str,
         envelope: &super::messenger::MessageEnvelope,
     ) -> Result<(), String> {
+        self.require_closed_chat_input_ready(target)?;
         if envelope.kind == super::messenger::MessageKind::System {
             return Ok(());
         }
@@ -60,6 +80,7 @@ impl ServiceContext {
         target: &str,
         send_id: Option<&str>,
     ) -> Result<(), String> {
+        self.require_closed_chat_input_ready(target)?;
         let routed = send_id
             .and_then(|id| self.chat_send_ledger.status(id))
             .is_some_and(|status| status.tab_id == target && status.system_send.is_some());

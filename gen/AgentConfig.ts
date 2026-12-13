@@ -8,4 +8,8 @@ continue_after_restart: boolean,
 /**
  * Owner-set `read-only` or `workspace-write` limit for delegated launches; unset keeps no limit.
  */
-sandbox_ceiling: string | null, };
+sandbox_ceiling: string | null,
+/**
+ * Per-capability switch for native SDK next-prompt suggestions in the shared composer (on by default).
+ */
+native_prompt_suggestions: boolean, };

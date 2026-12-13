@@ -53,6 +53,7 @@ export type RuntimeStep = (Omit<Extract<import("./gen/RuntimeStep").RuntimeStep,
 export type AgentEvent =
   | Exclude<RuntimeAuthoringView<import("./gen/AgentRuntimeEvent").AgentRuntimeEvent>, {kind: "prompt"} | {kind: "usage"}>
   | {kind: "usage"; threadId: string; usage: TokenUsage}
+  | {kind: "promptSuggestion"; threadId: string; turnId: string; suggestion: string}
   | (Omit<Extract<RuntimeAuthoringView<import("./gen/AgentRuntimeEvent").AgentRuntimeEvent>, {kind: "prompt"}>, "fileDiffs" | "elicitation"> & {fileDiffs?: readonly JsonValue[]; elicitation?: JsonValue});
 export type ResetCredit = OptionalWireFields<import("./gen/ResetCredit").ResetCredit, "title" | "description">;
 export type ResetCredits = Omit<import("./gen/ResetCredits").ResetCredits, "credits"> & {credits: Readonly<import("./gen/ResetCredits").ResetCredits["credits"]>};

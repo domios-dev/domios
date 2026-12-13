@@ -23,7 +23,13 @@ function tests(directory) {
 }
 
 node("scripts/build-plugin.mjs", plugin.id);
-const assets = [`plugins/${plugin.path}/plugin.js`, `plugins/${plugin.path}/ui/index.html`, `plugins/${plugin.path}/ui/app-*.js`];
+const assets = [
+  `plugins/${plugin.path}/plugin.js`,
+  `plugins/${plugin.path}/ui/index.html`,
+  `plugins/${plugin.path}/ui/app-*.js`,
+  `plugins/${plugin.path}/sdk-host/vendor/claude-agent-sdk.mjs`,
+  `plugins/${plugin.path}/sdk-host/vendor/claude-agent-sdk.manifest.json`,
+];
 execFileSync("git", ["diff", "--exit-code", "--", ...assets], { cwd: root, stdio: "inherit" });
 const untracked = execFileSync("git", ["ls-files", "--others", "--exclude-standard", "--", ...assets], { cwd: root, encoding: "utf8" }).trim();
 if (untracked) throw new Error(`Commit generated plugin assets before publication:\n${untracked}`);

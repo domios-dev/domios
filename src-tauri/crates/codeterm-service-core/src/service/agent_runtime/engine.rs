@@ -24,6 +24,7 @@ use std::{
 mod accounts;
 mod credential_stamp;
 pub(super) use credential_stamp::changed as credentials_changed;
+pub(super) use credential_stamp::CredentialStamp;
 #[cfg(test)]
 pub(crate) use recovery::TestProcessFactory;
 pub(super) mod recovery;
@@ -662,7 +663,16 @@ pub async fn ensure_locked(
             *session.completions.lock() = Default::default();
             session.initialization.reset();
             super::login::forget(session);
-            *session.login.lock() = Default::default();
+            {
+                let mut login = session.login.lock();
+                let loss = login.lost_subscription_scope.take();
+                let authority = loss
+                    .as_ref()
+                    .and_then(|_| login.initial_auth_authority.take());
+                *login = Default::default();
+                login.lost_subscription_scope = loss;
+                login.initial_auth_authority = authority;
+            }
             *session.auth.lock() = RuntimeAuthState::Unknown;
             *session.credential_stamp.lock() = None;
             publish(svc, tab, session);
@@ -857,6 +867,9 @@ pub async fn ensure_locked(
             .await?;
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
+        if session.login.lock().lost_subscription_scope.is_some() {
+            return Err(RuntimeFailure::SignInRequired);
+        }
         if matches!(*session.auth.lock(), RuntimeAuthState::SignedOut) {
             let thread_id = session.context.lock().thread_id.clone();
             run(
@@ -1015,6 +1028,9 @@ pub async fn ensure_locked(
     codeterm_plugin::js_runtime::spawn_blocking(move || {
         super::session_store::finalize_bound_tab(&owner, &target, &nonce, pending_store);
         owner.finalize_runtime_worker_session(&target, &thread, &nonce)?;
+        crate::service::hook_session_binding::propagate_runtime_session(
+            &owner, &target, &thread, &nonce,
+        );
         crate::service::general_agent::persist_switched_tab_session(&owner.mux, &target, &thread);
         Ok::<(), String>(())
     })
@@ -1089,10 +1105,13 @@ pub async fn ensure_locked(
     session
         .thread_loaded
         .store(true, std::sync::atomic::Ordering::Release);
+    super::model_unavailable::FALLBACK
+        .scope(
+            fallback,
+            super::bootstrap::finish_launch(svc, session, &process, exact_resume),
+        )
+        .await?;
     if !exact_resume {
-        super::model_unavailable::FALLBACK
-            .scope(fallback, super::bootstrap::submit(svc, session, &process))
-            .await?;
         super::owned_context::inject_abort_note(svc, session, &process, &thread_id).await;
     }
     if !session.state.lock().load(context.epoch, &thread_id) {
@@ -1120,11 +1139,14 @@ pub async fn ensure_locked(
     Ok(())
 }
 
-#[path = "engine/operation.rs"]
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
+pub(super) use operation::run_auth_probe;
+#[cfg(test)]
 pub(crate) use operation::run_submit;
+pub(super) use operation::run_submit_with_guard;
+pub(crate) use operation::run_submit_with_origin;
 
 pub(crate) fn record_completed_turn(session: &Session, thread: &str, turn: Option<&str>) {
     if let Some(turn) = turn {

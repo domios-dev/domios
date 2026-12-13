@@ -732,11 +732,7 @@ pub async fn delete_plan(
 ) -> PlanRouteResult {
     authorize_plan_mutation_http(&state.svc, &headers, &id).await?;
     crate::plan_routes::run_blocking(move || {
-        state
-            .svc
-            .plan_store
-            .delete(&id)
-            .map_err(|e| text_err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+        state.svc.delete_plan(&id).map_err(plan_err)?;
         emit_plan_changed(&state, &id);
         Ok(Json(serde_json::json!({ "ok": true })))
     })

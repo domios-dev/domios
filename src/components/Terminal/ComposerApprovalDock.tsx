@@ -6,6 +6,7 @@ import type { PendingPrompt, PromptElicitation, PromptElicitationField } from ".
 import { Button } from "../shared/Button";
 import { useApprovalAnswer } from "./useApprovalAnswer";
 import { approvalActions, permissionHeaderTitle } from "./composerModels";
+import { QuestionElicitationDock } from "./QuestionElicitationDock";
 
 function shortFileName(path: string): string {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -278,6 +279,9 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
   }
   if (prompt.elicitation?.mode === "url") {
     return <UrlElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />;
+  }
+  if (prompt.elicitation?.mode === "questions") {
+    return <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />;
   }
 
   const diffs = prompt.file_diffs?.length ? prompt.file_diffs : undefined;

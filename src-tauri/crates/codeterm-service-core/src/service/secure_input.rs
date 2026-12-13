@@ -8,19 +8,25 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use codeterm_plugin::agent_runtime::RuntimeLoginMethod;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroize;
 
-use crate::secrets::{SaveRequest, SecretError, SecretString as VaultSecretString};
-use crate::service::agent_runtime::login::{self, LoginBinding, LoginRequest, SecretString};
+use crate::service::agent_runtime::login::SecretString;
 use crate::service::ServiceContext;
 
+mod assisted_start;
+mod browser_action;
 mod plugin_input;
 mod protected_slots;
+mod provider_delivery;
+mod vault_delivery;
+pub use browser_action::{
+    redact_view_for_requester, scrub_urls_from_text, validate_official_provider_login_url,
+    SecureInputBrowserAction, SecureInputLoginMethodOption,
+};
 pub use plugin_input::{
     is_plugin_config_disabled, kind_to_plugin_input, resolve_local_plugin_input,
     SecureInputPluginMeta,
@@ -75,6 +81,8 @@ pub enum SecureInputConsumer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         provider_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         login_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
@@ -107,6 +115,7 @@ pub enum SecureInputConsumer {
 pub struct ConsumerParseOptions {
     pub overwrite: bool,
     pub provider_id: Option<String>,
+    pub account: Option<String>,
     pub login_id: Option<String>,
     pub session_id: Option<String>,
     pub nonce: Option<String>,
@@ -122,6 +131,7 @@ impl SecureInputConsumer {
             Self::ProviderLogin {
                 tab_id: tab.to_owned(),
                 provider_id: clean_optional(opts.provider_id),
+                account: clean_optional(opts.account),
                 login_id: clean_optional(opts.login_id),
                 session_id: clean_optional(opts.session_id),
                 nonce: clean_optional(opts.nonce),
@@ -165,6 +175,7 @@ impl SecureInputConsumer {
             Self::ProviderLogin {
                 tab_id,
                 provider_id,
+                account,
                 login_id,
                 session_id,
                 nonce,
@@ -174,6 +185,9 @@ impl SecureInputConsumer {
                 validate_identifier("tab id", tab_id, 128)?;
                 if let Some(provider) = provider_id.as_deref() {
                     validate_provider_id(provider)?;
+                }
+                if let Some(acc) = account.as_deref() {
+                    validate_identifier("account", acc, 128)?;
                 }
                 if let Some(id) = login_id.as_deref() {
                     validate_identifier("login id", id, 128)?;
@@ -354,9 +368,25 @@ pub struct SecureInputRequestView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_input: Option<SecureInputPluginMeta>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_action: Option<SecureInputBrowserAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requester_tab_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requester_peer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_owner_start: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
     pub created_at_ms: u64,
     pub expires_at_ms: u64,
+}
+
+impl SecureInputRequestView {
+    pub fn redacted_for_requester(&self) -> Self {
+        redact_view_for_requester(self)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -368,8 +398,13 @@ pub struct SecureInputCreateParams {
     pub kind: SecureInputKind,
     pub reason: String,
     pub requester_tab_id: Option<String>,
+    pub requester_peer_id: Option<String>,
     pub ttl_secs: Option<u64>,
     pub plugin_input: Option<SecureInputPluginMeta>,
+    pub browser_action: Option<SecureInputBrowserAction>,
+    pub target_profile: Option<String>,
+    pub awaiting_owner_start: bool,
+    pub owner_start_methods: Option<Vec<SecureInputLoginMethodOption>>,
 }
 
 #[derive(Deserialize)]
@@ -563,7 +598,22 @@ impl SecureInputRegistry {
             .consumer
             .validate()
             .map_err(SecureInputError::BadRequest)?;
-        if params.is_remote {
+        if params.awaiting_owner_start {
+            if !params.is_remote
+                || !matches!(
+                    params.consumer,
+                    SecureInputConsumer::ProviderLogin {
+                        provider_id: Some(_),
+                        ..
+                    }
+                )
+            {
+                return Err(SecureInputError::BadRequest(
+                    "Owner-authorized start is only valid for remote provider-login requests with a provider id"
+                        .into(),
+                ));
+            }
+        } else if params.is_remote {
             params
                 .consumer
                 .validate_remote_requirements()
@@ -589,7 +639,12 @@ impl SecureInputRegistry {
             reason_detail: None,
             refusal_code: None,
             plugin_input: params.plugin_input,
+            browser_action: params.browser_action,
             requester_tab_id: params.requester_tab_id.clone(),
+            requester_peer_id: params.requester_peer_id.clone(),
+            target_profile: params.target_profile,
+            awaiting_owner_start: params.awaiting_owner_start,
+            owner_start_methods: params.owner_start_methods,
             created_at_ms: now,
             expires_at_ms: now.saturating_add(ttl_secs.saturating_mul(1000)),
         };
@@ -607,12 +662,27 @@ impl SecureInputRegistry {
                     .into(),
             ));
         }
-        if let Some(tab_id) = params.requester_tab_id.as_deref() {
+        if let Some(peer_id) = params.requester_peer_id.as_deref() {
+            let peer_active = inner
+                .requests
+                .values()
+                .filter(|entry| {
+                    (entry.in_flight || entry.view.status.is_active())
+                        && entry.view.requester_peer_id.as_deref() == Some(peer_id)
+                })
+                .count();
+            if peer_active >= MAX_PENDING_PER_TAB {
+                return Err(SecureInputError::Conflict(
+                    "Too many active secure input requests for this peer".into(),
+                ));
+            }
+        } else if let Some(tab_id) = params.requester_tab_id.as_deref() {
             let tab_active = inner
                 .requests
                 .values()
                 .filter(|entry| {
                     (entry.in_flight || entry.view.status.is_active())
+                        && entry.view.requester_peer_id.is_none()
                         && entry.view.requester_tab_id.as_deref() == Some(tab_id)
                 })
                 .count();
@@ -670,6 +740,60 @@ impl SecureInputRegistry {
             .map(|entry| entry.view.clone())
     }
 
+    /// Updates or clears `browser_action` in place on an existing `Pending` request without
+    /// recreating it. Non-pending or in-flight requests always clear `browser_action` to `None`.
+    pub fn update_browser_action(
+        &self,
+        request_id: &str,
+        browser_action: Option<SecureInputBrowserAction>,
+        now: u64,
+    ) -> Option<(SecureInputRequestView, bool)> {
+        let mut inner = self.inner.lock();
+        expire_stale_locked(&mut inner, now);
+        let entry = inner.requests.get_mut(request_id)?;
+        let next = if entry.view.status == SecureInputStatus::Pending && !entry.in_flight {
+            browser_action
+        } else {
+            None
+        };
+        let changed = entry.view.browser_action != next;
+        entry.view.browser_action = next;
+        Some((entry.view.clone(), changed))
+    }
+
+    /// Lists active `Pending` `ProviderLogin` requests matching an optional remote peer
+    /// installation id or optional local tab id.
+    pub fn pending_provider_login_requests(
+        &self,
+        remote_peer_id: Option<&str>,
+        local_tab_id: Option<&str>,
+        now: u64,
+    ) -> Vec<SecureInputRequestView> {
+        let mut inner = self.inner.lock();
+        expire_stale_locked(&mut inner, now);
+        inner
+            .order
+            .iter()
+            .filter_map(|id| inner.requests.get(id))
+            .filter(|entry| {
+                if entry.in_flight || entry.view.status != SecureInputStatus::Pending {
+                    return false;
+                }
+                let SecureInputConsumer::ProviderLogin { tab_id, .. } = &entry.view.consumer else {
+                    return false;
+                };
+                if let Some(peer_id) = remote_peer_id {
+                    return entry.view.is_remote && entry.view.target_installation_id == peer_id;
+                }
+                if let Some(local_tab) = local_tab_id {
+                    return !entry.view.is_remote && tab_id == local_tab;
+                }
+                true
+            })
+            .map(|entry| entry.view.clone())
+            .collect()
+    }
+
     pub fn cancel(
         &self,
         request_id: &str,
@@ -678,14 +802,43 @@ impl SecureInputRegistry {
         detail: Option<&str>,
         now: u64,
     ) -> Result<SecureInputRequestView, SecureInputError> {
+        self.cancel_if(request_id, detail, now, |view| {
+            is_owner
+                || (view.requester_peer_id.is_none()
+                    && view.requester_tab_id.as_deref() == requester_tab)
+        })
+    }
+
+    pub fn cancel_for_peer(
+        &self,
+        request_id: &str,
+        requester_peer_id: &str,
+        requester_tab: Option<&str>,
+        detail: Option<&str>,
+        now: u64,
+    ) -> Result<SecureInputRequestView, SecureInputError> {
+        self.cancel_if(request_id, detail, now, |view| {
+            view.requester_peer_id.as_deref() == Some(requester_peer_id)
+                && (requester_tab.is_none() || view.requester_tab_id.as_deref() == requester_tab)
+        })
+    }
+
+    fn cancel_if(
+        &self,
+        request_id: &str,
+        detail: Option<&str>,
+        now: u64,
+        authorized: impl FnOnce(&SecureInputRequestView) -> bool,
+    ) -> Result<SecureInputRequestView, SecureInputError> {
         let mut inner = self.inner.lock();
         expire_stale_locked(&mut inner, now);
         let entry = inner.requests.get_mut(request_id).ok_or_else(|| {
             SecureInputError::NotFound(format!("Secure input request '{request_id}' not found"))
         })?;
-        if !is_owner && entry.view.requester_tab_id.as_deref() != requester_tab {
+        if !authorized(&entry.view) {
             return Err(SecureInputError::Forbidden(
-                "Only the owner or the requesting tab may cancel this secure input request".into(),
+                "Only the owner or the requesting caller may cancel this secure input request"
+                    .into(),
             ));
         }
         if entry.in_flight || entry.view.status == SecureInputStatus::Submitting {
@@ -700,6 +853,7 @@ impl SecureInputRegistry {
             )));
         }
         entry.view.status = SecureInputStatus::Refused;
+        entry.view.browser_action = None;
         entry.view.reason_detail = Some(
             detail
                 .map(str::trim)
@@ -735,6 +889,18 @@ impl SecureInputRegistry {
             return Err(SecureInputError::Conflict(
                 "Secure input request is already being submitted".into(),
             ));
+        }
+        if entry.view.awaiting_owner_start {
+            return Err(SecureInputError::Conflict(
+                "Owner must authorize and start sign-in on the target machine first".into(),
+            ));
+        }
+        if entry.view.is_remote {
+            entry
+                .view
+                .consumer
+                .validate_remote_requirements()
+                .map_err(SecureInputError::Conflict)?;
         }
         match entry.view.status {
             SecureInputStatus::Pending => {
@@ -781,6 +947,7 @@ impl SecureInputRegistry {
         let entry = inner.requests.get_mut(request_id)?;
         entry.in_flight = false;
         entry.view.status = status;
+        entry.view.browser_action = None;
         entry.view.reason_detail = detail
             .map(|s| sanitize_detail(&s))
             .filter(|s| !s.is_empty());
@@ -849,6 +1016,7 @@ fn expire_stale_locked(inner: &mut RegistryInner, now: u64) {
             && entry.view.expires_at_ms <= now
         {
             entry.view.status = SecureInputStatus::Expired;
+            entry.view.browser_action = None;
             entry.view.reason_detail = Some("Request expired before submission".into());
         }
     }
@@ -934,22 +1102,24 @@ pub async fn deliver_to_consumer(
 
     match payload.consumer {
         SecureInputConsumer::VaultSlot { name, overwrite } => {
-            deliver_vault_slot(svc, &name, overwrite, payload.value).await
+            vault_delivery::deliver_vault_slot(svc, &name, overwrite, payload.value).await
         }
         SecureInputConsumer::ProviderLogin {
             tab_id,
             provider_id,
+            account,
             login_id,
             session_id,
             nonce,
             epoch,
             method_id,
         } => {
-            deliver_provider_login(
+            provider_delivery::deliver_provider_login(
                 svc,
                 own_installation_id,
                 &tab_id,
                 provider_id,
+                account,
                 login_id,
                 session_id,
                 nonce,
@@ -963,7 +1133,16 @@ pub async fn deliver_to_consumer(
             provider_id,
             tab_id,
             method_id,
-        } => deliver_provider_key(svc, &provider_id, tab_id, method_id, payload.value).await,
+        } => {
+            provider_delivery::deliver_provider_key(
+                svc,
+                &provider_id,
+                tab_id,
+                method_id,
+                payload.value,
+            )
+            .await
+        }
         SecureInputConsumer::PluginInput { plugin_id, slot } => {
             plugin_input::deliver_plugin_input(
                 svc,
@@ -976,203 +1155,6 @@ pub async fn deliver_to_consumer(
             .await
         }
     }
-}
-
-async fn deliver_vault_slot(
-    svc: &ServiceContext,
-    name: &str,
-    overwrite: bool,
-    value: SecretString,
-) -> SecureInputDeliveryResult {
-    // Persist protection in host-owned state before saving so even an uncertain write
-    // can never be revealed, overwritten, or deleted by agents.
-    svc.secure_input().mark_protected_vault_slot(name);
-    if crate::startup::is_telegram_host_secret_slot(name) {
-        let data_dir = svc.data_dir().to_path_buf();
-        let outcome = tokio::task::spawn_blocking(move || {
-            crate::startup::save_telegram_host_token_at(&data_dir, value.as_str(), overwrite)
-        })
-        .await;
-        return match outcome {
-            Err(_) => SecureInputDeliveryResult::refused("Host secret save task failed"),
-            Ok(Ok(_)) => {
-                if svc.configuration().integrations.telegram_enabled {
-                    crate::startup::spawn_telegram_bridge(std::sync::Arc::new(svc.clone()));
-                }
-                SecureInputDeliveryResult::delivered()
-            }
-            Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
-                "Vault slot '{name}' already exists; request with --overwrite to replace it"
-            )),
-            Ok(Err(SecretError::BadRequest { message })) => {
-                SecureInputDeliveryResult::refused(message)
-            }
-            Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
-                "Host secret save failed ({})",
-                other.redacted().kind()
-            )),
-        };
-    }
-    let store = svc.secrets.read().await.clone();
-    let save_req = SaveRequest {
-        name: name.to_owned(),
-        value: VaultSecretString::from(value.as_str().to_owned()),
-        notes: None,
-        folder: None,
-        organization: None,
-        collection: None,
-        overwrite,
-    };
-    let save_outcome = tokio::time::timeout(
-        Duration::from_secs(VAULT_SAVE_TIMEOUT_SECS),
-        store.save(save_req),
-    )
-    .await;
-    match save_outcome {
-        Err(_) => SecureInputDeliveryResult::uncertain(
-            "Vault write timed out; outcome is uncertain — verify the slot before retrying",
-        ),
-        Ok(Ok(_)) => SecureInputDeliveryResult::delivered(),
-        Ok(Err(SecretError::WriteUncertain { .. })) => SecureInputDeliveryResult::uncertain(
-            "Vault write outcome was uncertain; verify the slot before retrying",
-        ),
-        Ok(Err(SecretError::AlreadyExists)) => SecureInputDeliveryResult::refused(format!(
-            "Vault slot '{name}' already exists; request with --overwrite to replace it"
-        )),
-        Ok(Err(SecretError::Locked)) => {
-            SecureInputDeliveryResult::refused("Target secret vault is locked")
-        }
-        Ok(Err(SecretError::LoggedOut)) => {
-            SecureInputDeliveryResult::refused("Target secret vault is logged out")
-        }
-        Ok(Err(other)) => SecureInputDeliveryResult::refused(format!(
-            "Vault save failed ({})",
-            other.redacted().kind()
-        )),
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn deliver_provider_login(
-    svc: &ServiceContext,
-    own_installation_id: &str,
-    tab_id: &str,
-    provider_id: Option<String>,
-    login_id: Option<String>,
-    session_id: Option<String>,
-    nonce: Option<String>,
-    epoch: Option<u64>,
-    method_id: Option<String>,
-    value: SecretString,
-) -> SecureInputDeliveryResult {
-    let secret_copy = value.clone().into_zeroizing();
-    let binding = match (nonce, epoch) {
-        (Some(nonce), Some(epoch)) => Some(LoginBinding {
-            installation_id: Some(own_installation_id.to_owned()),
-            tab_id: Some(tab_id.to_owned()),
-            provider_id: provider_id.clone(),
-            session_id,
-            nonce,
-            epoch,
-        }),
-        _ => None,
-    };
-    let request = LoginRequest {
-        binding,
-        login_id,
-        action: Some("code".to_owned()),
-        owner_confirmed: true,
-        provider_id,
-        account: None,
-        code: Some(value),
-        method_id,
-        method: None,
-        api_key: None,
-    };
-    match login::operate(svc, tab_id, request).await {
-        Ok(val) => {
-            let status = val
-                .get("codeSubmission")
-                .and_then(|c| c.get("status"))
-                .and_then(|s| s.as_str());
-            let detail = val
-                .get("codeSubmission")
-                .and_then(|c| c.get("reason"))
-                .and_then(|s| s.as_str())
-                .map(|r| scrub_secret(r, secret_copy.as_str()));
-            match status {
-                Some("uncertain") => {
-                    SecureInputDeliveryResult::uncertain(detail.unwrap_or_else(|| {
-                        "Code delivery to provider was uncertain; do not replay".into()
-                    }))
-                }
-                Some("failed") => SecureInputDeliveryResult::refused(
-                    detail.unwrap_or_else(|| "Provider refused sign-in code".into()),
-                ),
-                _ => SecureInputDeliveryResult::delivered(),
-            }
-        }
-        Err(reason) => {
-            let safe = scrub_secret(&reason, secret_copy.as_str());
-            let lower = safe.to_ascii_lowercase();
-            if lower.contains("uncertain") || lower.contains("unconfirmed") {
-                SecureInputDeliveryResult::uncertain(safe)
-            } else {
-                SecureInputDeliveryResult::refused(safe)
-            }
-        }
-    }
-}
-
-async fn deliver_provider_key(
-    svc: &ServiceContext,
-    provider_id: &str,
-    tab_id: Option<String>,
-    method_id: Option<String>,
-    value: SecretString,
-) -> SecureInputDeliveryResult {
-    let slot_name = format!("domios:provider:{provider_id}:api_key");
-    svc.secure_input().mark_protected_vault_slot(&slot_name);
-    if let Some(tab) = tab_id {
-        let secret_copy = value.clone().into_zeroizing();
-        let request = LoginRequest {
-            binding: None,
-            login_id: None,
-            action: if method_id.is_some() {
-                None
-            } else {
-                Some("start".to_owned())
-            },
-            owner_confirmed: true,
-            provider_id: Some(provider_id.to_owned()),
-            account: None,
-            code: None,
-            method_id: method_id.clone(),
-            method: if method_id.is_some() {
-                None
-            } else {
-                Some(RuntimeLoginMethod::ApiKey)
-            },
-            api_key: Some(value),
-        };
-        return match login::operate(svc, &tab, request).await {
-            Ok(_) => SecureInputDeliveryResult::delivered(),
-            Err(reason) => {
-                let safe = scrub_secret(&reason, secret_copy.as_str());
-                let lower = safe.to_ascii_lowercase();
-                if lower.contains("uncertain")
-                    || lower.contains("unconfirmed")
-                    || lower.contains("timed out")
-                    || lower.contains("was saved")
-                {
-                    SecureInputDeliveryResult::uncertain(safe)
-                } else {
-                    SecureInputDeliveryResult::refused(safe)
-                }
-            }
-        };
-    }
-    deliver_vault_slot(svc, &slot_name, true, value).await
 }
 
 impl ServiceContext {

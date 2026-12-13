@@ -2,7 +2,15 @@ import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import type { PendingPrompt } from "../../lib/types";
 
 export function approvalHotkey(prompt: PendingPrompt, code: string): string | undefined {
-  if (prompt.multi_select || prompt.sections?.length || prompt.elicitation?.mode === "form" || !/^Digit[1-9]$/.test(code)) return undefined;
+  if (
+    prompt.multi_select
+    || prompt.sections?.length
+    || prompt.elicitation?.mode === "form"
+    || prompt.elicitation?.mode === "questions"
+    || !/^Digit[1-9]$/.test(code)
+  ) {
+    return undefined;
+  }
   return prompt.options[Number(code.slice(5)) - 1]?.value;
 }
 

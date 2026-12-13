@@ -15,7 +15,12 @@ import type { SourceRecord } from "./SourceRecord";
  * `id` must be stable across polls so the UI merges an updated message in
  * place instead of duplicating it.
  */
-export type ChatMsg = { id: string, sourceRecord?: SourceRecord, runtimeSourceItemId?: string, inheritedFromSessionId?: string, type: string, content: string, segments?: Array<MessageSegment>,
+export type ChatMsg = { id: string, sourceRecord?: SourceRecord, runtimeSourceItemId?: string, inheritedFromSessionId?: string,
+/**
+ * Verified provider-owned message cursor for branching from this complete
+ * own-session assistant boundary; absent unless explicitly proven.
+ */
+forkCursor?: string, type: string, content: string, segments?: Array<MessageSegment>,
 /**
  * The envelope grammar that produced `segments`; a client built for
  * another grammar refuses them instead of re-parsing `content`.

@@ -10,6 +10,19 @@ pub(crate) mod transcript;
 
 const MAX_ATTEMPTS: u8 = 10;
 const DELAY_MS: u64 = 10_000;
+pub(crate) const AUTH_AUTHORITY_BLOCKED_STOP_REASON: &str = "auth_authority_blocked";
+
+pub(super) fn turn_reply_failure_message(reason: &RuntimeFailure) -> String {
+    if let RuntimeFailure::PrewriteRefused(code) = reason {
+        if code == AUTH_AUTHORITY_BLOCKED_STOP_REASON {
+            return "Message was not sent because account access is currently blocked.".into();
+        }
+        if let Some(detail) = code.strip_prefix(super::login::AUTH_REFUSED_BEFORE_WRITE) {
+            return detail.to_owned();
+        }
+    }
+    format!("Turn completion reply failed: {reason}")
+}
 
 #[derive(Default)]
 pub(super) struct RetryState {
@@ -18,6 +31,7 @@ pub(super) struct RetryState {
     cancelled: std::collections::HashSet<String>,
     error: Option<(String, RuntimeErrorSignal)>,
     unavailable_turn: Option<(String, RuntimeFailure)>,
+    authority_blocked_turn: Option<String>,
     output_continued: bool,
     stopped: bool,
     reason: Option<String>,
@@ -30,6 +44,7 @@ enum Decision {
     Schedule { attempt: u8, at: u64 },
     Stopped,
     ModelUnavailable(RuntimeFailure),
+    AuthorityBlocked,
     Reset,
 }
 
@@ -40,6 +55,7 @@ impl RetryState {
         self.stopped = false;
         self.error = None;
         self.unavailable_turn = None;
+        self.authority_blocked_turn = None;
         self.reason = None;
         self.last_failure = None;
     }
@@ -60,6 +76,15 @@ impl RetryState {
             self.error = None;
             self.last_failure = Some(turn.into());
             return Decision::ModelUnavailable(refusal);
+        }
+        if self
+            .authority_blocked_turn
+            .take_if(|previous| previous == turn)
+            .is_some()
+        {
+            self.error = None;
+            self.last_failure = Some(turn.into());
+            return Decision::AuthorityBlocked;
         }
         if self.stopped {
             return Decision::Ignore;
@@ -213,6 +238,22 @@ pub(super) async fn observe(
         }
         RuntimeEvent::ItemUpdated { thread_id, item }
             if context.thread_id.as_ref() == Some(thread_id)
+                && item.system_subtype.as_deref() == Some("turn_stop_reason")
+                && item
+                    .tool_input
+                    .as_ref()
+                    .and_then(|value| value.get("stopReason"))
+                    .and_then(|value| value.as_str())
+                    == Some(AUTH_AUTHORITY_BLOCKED_STOP_REASON) =>
+        {
+            if let Some(turn) = item.tool_flow_id.as_deref() {
+                if !session.completions.lock().contains(thread_id, turn) {
+                    session.capacity_retry.lock().authority_blocked_turn = Some(turn.into());
+                }
+            }
+        }
+        RuntimeEvent::ItemUpdated { thread_id, item }
+            if context.thread_id.as_ref() == Some(thread_id)
                 && matches!(
                     item.system_subtype.as_deref(),
                     Some("api_error" | "provider_retry")
@@ -268,6 +309,7 @@ pub(super) async fn observe(
                     Decision::ModelUnavailable(refusal) => Some(refusal.clone()),
                     _ => None,
                 };
+                let authority_blocked = decision == Decision::AuthorityBlocked;
                 let line = apply_decision(
                     &service,
                     &context.tab_id,
@@ -288,6 +330,8 @@ pub(super) async fn observe(
                         &context,
                         refusal.to_string(),
                     );
+                } else if authority_blocked {
+                    notice::authority_blocked(&service, &context.tab_id, &context.binding_nonce);
                 }
                 Ok::<_, String>(line)
             })
@@ -353,7 +397,7 @@ fn apply_decision(
 ) -> Result<Option<RecoveryLine>, String> {
     match decision {
         Decision::Ignore => Ok(None),
-        Decision::Reset | Decision::ModelUnavailable(_) => {
+        Decision::Reset | Decision::ModelUnavailable(_) | Decision::AuthorityBlocked => {
             remove_pending(svc, tab, retry)?;
             Ok(None)
         }

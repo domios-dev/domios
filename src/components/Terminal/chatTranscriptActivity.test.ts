@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ProviderDescriptor } from "../../lib/types";
 import { chatLiveOperationFullLabel, chatLiveOperationLabel, composerRunningTool, projectChatTranscriptActivity, projectVisibleChatTools } from "./chatTranscriptActivity";
+import { chatLiveTailAriaLabel, chatLiveTailLabel, chatLiveTailPresentation } from "./chatLiveTailLabel";
 import { conversationEntries } from "./chatPagingModel";
 
 const chatProvider = { transport: "chat_backend" } as Pick<ProviderDescriptor, "transport" | "agent_runtime">;
@@ -119,4 +120,186 @@ test("a running edit keeps its group slot while details arrive and when it compl
     }
   }
   assert.equal(projectChatTranscriptActivity(during, "working", runtimeProvider, undefined, false).label, "Editing second.ts");
+});
+
+test("live tail labels prefer structured command actions and projected read/search metadata", () => {
+  const pwsh = '"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe"';
+  const readCmd = `${pwsh} -Command 'Get-Content src/scene.py'`;
+  const projectedRead: NormalizedChatMessage = {
+    id: "read-action",
+    type: "tool_call",
+    content: "",
+    toolKind: "read",
+    toolTitle: "Read scene.py",
+    toolSummary: "src/scene.py",
+    toolDetail: "src/scene.py",
+    toolInput: {
+      command: readCmd,
+      commandActions: [{ type: "read", name: "scene.py", path: "src/scene.py", command: "Get-Content src/scene.py" }],
+    },
+    toolStatus: "running",
+  };
+  assert.deepEqual(chatLiveTailPresentation(projectedRead), { label: "Reading scene.py" });
+  assert.equal(chatLiveTailAriaLabel(chatLiveTailLabel(projectedRead)), "Still reading scene.py");
+
+  const multiRead: NormalizedChatMessage = {
+    ...projectedRead,
+    id: "multi-read",
+    toolInput: {
+      command: readCmd,
+      commandActions: [
+        { type: "read", name: "scene.py", path: "src/scene.py" },
+        { type: "read", name: "camera.py", path: "src/camera.py" },
+      ],
+    },
+  };
+  assert.equal(chatLiveTailLabel(multiRead), "Reading scene.py +1");
+
+  const projectedSearch: NormalizedChatMessage = {
+    id: "search-action",
+    type: "tool_call",
+    content: "",
+    toolKind: "search",
+    toolTitle: "Search camera_path",
+    toolSummary: "camera_path",
+    toolDetail: `${pwsh} -Command 'rg -n camera_path src'`,
+    toolInput: {
+      command: `${pwsh} -Command 'rg -n camera_path src'`,
+      commandActions: [{ type: "search", query: "camera_path", path: "src", command: "rg -n camera_path src" }],
+    },
+    toolStatus: "running",
+  };
+  assert.deepEqual(chatLiveTailPresentation(projectedSearch), { label: "Searching for camera_path in src" });
+  assert.equal(chatLiveTailAriaLabel(chatLiveTailLabel(projectedSearch)), "Still searching for camera_path in src");
+
+  const listAction: NormalizedChatMessage = {
+    id: "list-action",
+    type: "tool_call",
+    content: "",
+    toolKind: "search",
+    toolDetail: `${pwsh} -Command 'Get-ChildItem src/components'`,
+    toolInput: {
+      command: `${pwsh} -Command 'Get-ChildItem src/components'`,
+      commandActions: [{ type: "listFiles", path: "src/components" }],
+    },
+    toolStatus: "running",
+  };
+  assert.equal(chatLiveTailLabel(listAction), "Listing src/components");
+
+  const projectedWithoutActions: NormalizedChatMessage = {
+    id: "projected-only",
+    type: "tool_call",
+    content: "",
+    toolKind: "read",
+    toolTitle: "Read scene.py",
+    toolInput: { command: readCmd },
+    toolStatus: "running",
+  };
+  assert.equal(chatLiveTailLabel(projectedWithoutActions), "Reading scene.py");
+});
+
+test("live tail labels strip shell launchers and setup prefixes while falling back safely", () => {
+  const pwsh = '"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe"';
+  const cmdMessage = (command: string, extra: Partial<NormalizedChatMessage> = {}): NormalizedChatMessage => ({
+    id: "cmd",
+    type: "tool_call",
+    content: "",
+    toolKind: "command",
+    toolDetail: command,
+    toolInput: { command },
+    toolStatus: "running",
+    ...extra,
+  });
+
+  const wrappedScript = `${pwsh} -Command 'Set-Location C:/Developer/blender-agent-layer;$pad='"'C:/Users/User/.domios/pad'"'; python scripts/render_valley.py --samples 64'`;
+  assert.equal(chatLiveTailLabel(cmdMessage(wrappedScript)), "Running render_valley.py");
+
+  const wrappedDomios = `${pwsh} -Command 'Set-Location C:/Developer/blender-agent-layer;$pad='"'C:/Users/User/.domios/pad'"'; Set-Content -LiteralPath "$pad/report.md" -Value "ok"; domios agent report --status partial --from-pad report.md'`;
+  assert.equal(chatLiveTailLabel(cmdMessage(wrappedDomios)), "domios agent report +1");
+
+  const pipedSearch = "bash -lc 'cd /workspace && rg -n camera_path src | head -n 20'";
+  assert.equal(chatLiveTailLabel(cmdMessage(pipedSearch)), "Searching for camera_path in src");
+
+  assert.equal(chatLiveTailLabel(cmdMessage(`${pwsh} -Command "Set-Location 'C:\\repo'; npx tsc --noEmit"`)), "Checking types");
+  assert.equal(chatLiveTailLabel(cmdMessage("bash -lc 'cd /repo && pnpm vitest run src/components/Terminal/ChatWindowRow.live.test.tsx'")), "Running ChatWindowRow.live.test.tsx");
+  assert.equal(chatLiveTailLabel(cmdMessage('cmd /c "cd /d C:\\repo & git status --short"')), "git status");
+  assert.equal(chatLiveTailLabel(cmdMessage(`${pwsh} -Command 'Get-Content -Raw src/scene.py'`)), "Reading scene.py");
+  assert.equal(chatLiveTailLabel(cmdMessage("blender --background valley.blend --python scripts/render_preview.py")), "Running render_preview.py");
+
+  const compound = `${pwsh} -Command 'Set-Location C:/repo; if (Test-Path $pad) { python scripts/a.py }'`;
+  assert.equal(chatLiveTailLabel(cmdMessage(compound, { toolSummary: "if (Test-Path $pad) { python scripts/a.py }" })), "Running command");
+
+  const truncated = `${pwsh} -Command 'Set-Location C:/Developer/blender-agent-layer;$pad='"'C:/User`;
+  assert.equal(chatLiveTailLabel(cmdMessage(truncated)), "Running command");
+
+  const setupOnly = `${pwsh} -Command 'Set-Location C:/repo; $pad="C:/Users/User/pad"'`;
+  assert.equal(chatLiveTailLabel(cmdMessage(setupOnly)), "Running command");
+
+  const oversized = `${pwsh} -Command '${"x".repeat(20_000)}'`;
+  assert.equal(chatLiveTailLabel(cmdMessage(oversized)), "Running command");
+});
+
+test("live tail labels never expand variables, leak credentials or IDs, or alter non-command calls", () => {
+  const pwsh = '"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\pwsh.exe"';
+  const secretCommand = `${pwsh} -Command '$token="ghp_1234567890abcdef1234567890"; $env:OPENAI_API_KEY="sk-secret123456"; curl -H "Authorization: Bearer $token" https://user:secretpass@api.example.com/v1/jobs?api_key=xyz'`;
+  const secretLabel = chatLiveTailLabel({
+    id: "secret",
+    type: "tool_call",
+    content: "",
+    toolKind: "command",
+    toolDetail: secretCommand,
+    toolInput: { command: secretCommand },
+    toolStatus: "running",
+  });
+  assert.equal(secretLabel, "Running curl");
+  assert.equal(/ghp_|sk-|secret|token|bearer|WindowsApps|pwsh/i.test(secretLabel), false);
+
+  assert.equal(chatLiveTailLabel({
+    id: "var-read",
+    type: "tool_call",
+    content: "",
+    toolKind: "command",
+    toolInput: { command: 'Get-Content -LiteralPath "$pad/secret.txt"' },
+    toolStatus: "running",
+  }), "Reading files");
+
+  assert.equal(chatLiveTailLabel({
+    id: "id-strip",
+    type: "tool_call",
+    content: "",
+    toolKind: "command",
+    toolInput: { command: "domios plan task show task_395f6b" },
+    toolStatus: "running",
+  }), "domios plan task show");
+
+  assert.equal(chatLiveTailLabel({
+    id: "gh-id",
+    type: "tool_call",
+    content: "",
+    toolKind: "command",
+    toolInput: { command: "gh run view 39149606573 --repo rollacode/codeterm" },
+    toolStatus: "running",
+  }), "Running gh");
+
+  assert.deepEqual(chatLiveTailPresentation({
+    id: "dedupe-summary",
+    type: "tool_call",
+    content: "",
+    toolKind: "command",
+    toolDescription: "Render valley preview",
+    toolInput: { command: `${pwsh} -Command 'python scripts/render.py'`, toolSummary: "Render valley preview" },
+    toolStatus: "running",
+  }), { label: "Render valley preview" });
+
+  const nonCommand: NormalizedChatMessage = {
+    id: "timer",
+    type: "tool_call",
+    content: "",
+    toolKind: "generic",
+    toolTitle: "Run schedule",
+    toolInput: { DurationSeconds: 240, toolSummary: "Check ubunta after reboot" },
+    toolStatus: "running",
+  };
+  assert.deepEqual(chatLiveTailPresentation(nonCommand), { label: "Run schedule", summary: "Check ubunta after reboot" });
+  assert.equal(chatLiveTailAriaLabel("Run schedule"), "Still running Run schedule");
 });

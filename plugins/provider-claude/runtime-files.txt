@@ -2,3 +2,4 @@ icon.svg
 plugin.js
 plugin.json
 runtime-files.txt
+sdk-host/

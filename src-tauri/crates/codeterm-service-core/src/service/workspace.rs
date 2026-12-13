@@ -1,7 +1,11 @@
 //! Workspace & tab operations.
 
 use crate::service::MuxEmitCause;
+use codeterm_util::fs_links::{identity, FileIdentity};
 use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 
 use super::ServiceContext;
 use crate::multiplexer::state::WorkspaceInfo;
@@ -9,6 +13,123 @@ use crate::multiplexer::types::{ClosedTab, TabCloseReason};
 use crate::service::close_authority::MeshCloseGrant;
 use crate::service::session_persist::{self, SessionPersistUrgency};
 use crate::service::TeamMutationCaller;
+
+fn closed_chat_parent(path: &Path) -> io::Result<&Path> {
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    for ancestor in parent.ancestors() {
+        let metadata = fs::symlink_metadata(ancestor)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
+        if !metadata.file_type().is_dir() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(parent)
+}
+
+fn open_closed_chat_file(path: &Path) -> io::Result<File> {
+    let parent = closed_chat_parent(path)?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let file = codeterm_blueprint_types::code_source::open_file(parent, name)
+        .map_err(|_| io::ErrorKind::PermissionDenied)?;
+    #[cfg(unix)]
+    let links = {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata()?.nlink()
+    };
+    #[cfg(windows)]
+    let links = {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        };
+        let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        u64::from(information.nNumberOfLinks)
+    };
+    if links != 1 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(file)
+}
+
+pub(super) fn read_closed_chat_file(
+    path: &Path,
+    limit: u64,
+) -> io::Result<(FileIdentity, Vec<u8>)> {
+    let mut file = open_closed_chat_file(path)?;
+    let id = identity(&file)?;
+    let len = file.metadata()?.len();
+    if len > limit {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut bytes = Vec::new();
+    (&mut file).take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != len || file.metadata()?.len() != len {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok((id, bytes))
+}
+
+pub(super) struct ClosedChatCopy {
+    path: PathBuf,
+    identity: FileIdentity,
+    retained: bool,
+}
+
+impl ClosedChatCopy {
+    pub(super) fn publish(path: PathBuf, bytes: &[u8]) -> io::Result<Self> {
+        let parent = closed_chat_parent(&path)?;
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        let expected = identity(temporary.as_file())?;
+        temporary.write_all(bytes)?;
+        temporary.as_file().sync_all()?;
+        drop(
+            temporary
+                .persist_noclobber(&path)
+                .map_err(|error| error.error)?,
+        );
+        let output = Self {
+            path,
+            identity: expected,
+            retained: false,
+        };
+        let (actual, copied) = read_closed_chat_file(&output.path, bytes.len() as u64)?;
+        if actual != expected || copied != bytes {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(output)
+    }
+
+    pub(super) fn retain(mut self) {
+        self.retained = true;
+    }
+
+    pub(super) fn is_current(&self) -> bool {
+        open_closed_chat_file(&self.path)
+            .and_then(|file| identity(&file))
+            .is_ok_and(|id| id == self.identity)
+    }
+}
+
+impl Drop for ClosedChatCopy {
+    fn drop(&mut self) {
+        if !self.retained && self.is_current() {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
 
 pub(crate) fn create_workspace_with_count(
     mux: &mut crate::multiplexer::state::MultiplexerState,
@@ -802,7 +923,7 @@ impl ServiceContext {
     /// Reopen a recently-closed tab (browser-style). `index` picks the ring
     /// entry (newest = 0, default). Re-materializes the tab with its original
     /// backing in a fresh, activated tab; the restore path then resumes a PTY
-    /// agent or lazily reloads a chatBackend transcript.
+    /// agent or restores a chatBackend transcript for viewing.
     pub fn reopen_closed_tab(
         &self,
         workspace_id: &str,
@@ -866,8 +987,139 @@ impl ServiceContext {
         }
     }
 
+    pub(super) fn reopen_closed_host_chat(
+        &self,
+        plugin: &str,
+        tab_id: &str,
+        old_session: &str,
+        owner: &codeterm_types::live_transcript::ClosedTranscriptOwner,
+    ) -> Result<super::tab_transport_chat::ReopenedChat, String> {
+        use super::tab_chat::{
+            chatbackend_history as history,
+            context_window::{ContextDecision, ContextOutcome},
+        };
+        use super::tab_transport_chat::closed_chat_context_refusal as refusal;
+
+        let provider = self.chatbackend_provider(plugin).map_err(|_| refusal())?;
+        if provider.context_owner().is_plugin() || !provider.supports_send_turn() {
+            return Err(refusal());
+        }
+        let (reader, tab) = {
+            let mux = self.mux.read();
+            (
+                mux.closed_transcripts(),
+                mux.get_tab(tab_id).cloned().ok_or_else(refusal)?,
+            )
+        };
+        let closed = reader
+            .by_tab(&owner.tab_id)
+            .map_err(|_| refusal())?
+            .ok_or_else(refusal)?;
+        if closed.tab_id != owner.tab_id
+            || closed.closed_at < owner.closed_at_ms
+            || !closed.provenance_captured
+            || !closed.chat_backend
+            || closed.provider != plugin
+            || closed.session_id != old_session
+            || reader
+                .by_session(old_session)
+                .map_err(|_| refusal())?
+                .as_ref()
+                != Some(&closed)
+            || old_session.is_empty()
+            || tab.agent_type.as_deref() != Some(plugin)
+            || tab.agent_session_id.as_deref() != Some(old_session)
+            || tab.cwd.as_deref().unwrap_or_default() != closed.cwd
+            || closed.account_id.is_some()
+            || closed.account_namespace.is_some()
+            || tab
+                .restorable_launch
+                .account_id
+                .as_deref()
+                .is_some_and(|id| id != "default")
+            || tab.restorable_launch.account_namespace.is_some()
+            || tab.ownership.is_some()
+            || tab.remote_origin_peer_id.is_some()
+            || closed.parent_tab_id.is_some()
+            || closed.team_id.is_some()
+            || !closed.archives.is_empty()
+        {
+            return Err(refusal());
+        }
+        let source = history::session_path(plugin, old_session);
+        let decisions = history::context_sidecar_path(plugin, old_session);
+        let mirror = read_closed_chat_file(&source, history::TAIL_BYTES).map_err(|_| refusal())?;
+        let sidecar = read_closed_chat_file(&decisions, history::ARCHIVE_ROTATE_BYTES)
+            .map_err(|_| refusal())?;
+        let mut entries = io::BufRead::lines(sidecar.1.as_slice()).map(|line| {
+            serde_json::from_str::<ContextDecision>(&line.map_err(|_| refusal())?)
+                .map_err(|_| refusal())
+        });
+        if entries
+            .try_fold(None, |_, entry| entry.map(Some))?
+            .is_none_or(|last| last.outcome != ContextOutcome::Sent)
+            || !sidecar.1.ends_with(b"\n")
+        {
+            return Err(refusal());
+        }
+        let mut snapshot = tempfile::NamedTempFile::new().map_err(|_| refusal())?;
+        snapshot.write_all(&mirror.1).map_err(|_| refusal())?;
+        let mut config = history::read_meta(snapshot.path())
+            .filter(|config| config.is_object())
+            .ok_or_else(refusal)?;
+        super::remote_execution::restore_config(&mut config, None).map_err(|_| refusal())?;
+        let window = history::read_tail(snapshot.path()).map_err(|_| refusal())?;
+        if window.truncated()
+            || window.messages.is_empty()
+            || window.end_offset != mirror.1.len() as u64
+        {
+            return Err(refusal());
+        }
+        let invocation = super::provider_accounts::recorded_invocation(self, plugin, None, None)
+            .map_err(|_| refusal())?;
+        let session = codeterm_plugin::provider_account::with_context(invocation, || {
+            self.open_in_process_chatbackend_session(provider, plugin, tab_id, config.clone())
+        })?;
+        let copy = || -> io::Result<_> {
+            let transcript =
+                ClosedChatCopy::publish(history::session_path(plugin, &session), &mirror.1)?;
+            let context = ClosedChatCopy::publish(
+                history::context_sidecar_path(plugin, &session),
+                &sidecar.1,
+            )?;
+            let reader = self.mux.read().closed_transcripts();
+            if read_closed_chat_file(&source, history::TAIL_BYTES)? != mirror
+                || read_closed_chat_file(&decisions, history::ARCHIVE_ROTATE_BYTES)? != sidecar
+                || !reader
+                    .by_session(old_session)
+                    .is_ok_and(|record| record.as_ref() == Some(&closed))
+            {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            Ok([transcript, context])
+        };
+        match copy() {
+            Ok(files) => Ok((session, config, Some(files))),
+            Err(_) => {
+                let _ = self.chatbackend_close(plugin, &session);
+                Err(refusal())
+            }
+        }
+    }
+
     fn settle_reopened_transcript(&self, live_tab_id: &str) {
         let lineage = self.mux.read().reopened_transcript_owner(live_tab_id);
+        if lineage.as_ref().map_or(true, |owner| {
+            owner
+                .as_ref()
+                .is_some_and(|owner| owner.tab_id != live_tab_id)
+        }) && self.settle_closed_chat_context(live_tab_id)
+        {
+            let _ = session_persist::persist_session_after_mutation(
+                self,
+                SessionPersistUrgency::Debounced,
+            );
+        }
         match lineage.and_then(|closed| {
             if let Some(closed) = closed {
                 self.restore_transcript_owner(&closed, live_tab_id)?;

@@ -1059,7 +1059,7 @@ fn normal_and_force_close_release_orphan_binding_after_plan_or_task_deletion() {
                     }
                 }
                 if deleted_plan {
-                    svc.plan_store.delete("plan").unwrap();
+                    svc.plan_store.delete_unchecked_for_test("plan").unwrap();
                 } else {
                     svc.plan_store
                         .edit_plan_fixture("plan", 2, |plan| {
@@ -1100,7 +1100,11 @@ fn executor_close_releases_binding_when_plan_disappears_during_termination() {
     fixture
         .service
         .retire_respawn_executor_with(&draft, |_| {
-            fixture.service.plan_store.delete("plan").unwrap();
+            fixture
+                .service
+                .plan_store
+                .delete_unchecked_for_test("plan")
+                .unwrap();
             Ok(())
         })
         .unwrap();
@@ -1146,3 +1150,5 @@ fn absent_unacknowledged_source_with_another_tab_claim_is_refused() {
         .unwrap_err();
     assert!(error.contains("claimed by another tab"));
 }
+
+mod orphan_close;

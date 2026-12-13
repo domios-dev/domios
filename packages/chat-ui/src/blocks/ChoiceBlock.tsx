@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { Check, Loader2, MessageCircleQuestionMark } from "lucide-react";
+import { Box, Check, Clapperboard, CodeXml, Loader2, MessageCircle, MessageCircleQuestionMark } from "lucide-react";
 import { ChatBlockFrame, type ChatBlockStatus } from "./ChatBlockFrame";
 import { useChatBlockHost, useChatBlockMessageId, observeBlockInteraction } from "./ChatBlockHost";
 import { useLiveBinding } from "./liveBinding";
 import { choiceOutcome, type ChoiceOutcome } from "./choiceBlockModel";
 
+const FIRST_RUN_ICONS = [Box, CodeXml, Clapperboard, MessageCircle];
 
 const STATUS: Record<ChoiceOutcome["kind"], ChatBlockStatus> = {
   open: { label: "Waiting for you", tone: "warn" },
@@ -24,7 +25,7 @@ function summaryFor(outcome: ChoiceOutcome): string {
   }
 }
 
-export function ChoiceBlock({ options, source }: { options: string[]; source: string }) {
+export function ChoiceBlock({ options, source, variant }: { options: string[]; source: string; variant?: "first-run" }) {
   const blockHost = useChatBlockHost();
   const host = blockHost.choice;
   const messageId = useChatBlockMessageId();
@@ -52,6 +53,38 @@ export function ChoiceBlock({ options, source }: { options: string[]; source: st
   };
 
   const picked = outcome.kind === "chosen" || outcome.kind === "sending" ? outcome.label : null;
+  if (variant === "first-run" && (options.length === 2 || options.length === 4)) {
+    const tiles = options.length === 4;
+    return (
+      <section data-chat-block="choice" aria-label="Choose a reply" className="ct-first-run-choice">
+        <div role="group" aria-label="Answers" className={tiles ? "ct-first-run-choice-grid" : "ct-first-run-choice-actions"}>
+          {options.map((label, index) => {
+            const Icon = FIRST_RUN_ICONS[index];
+            const isPicked = label === picked;
+            return (
+              <button
+                key={label}
+                type="button"
+                data-choice-option={label}
+                aria-pressed={isPicked}
+                disabled={!open}
+                onClick={() => void choose(label)}
+                className={tiles ? "ct-first-run-choice-tile" : "ct-first-run-choice-action"}
+                data-picked={isPicked || undefined}
+              >
+                {tiles && <Icon size={20} aria-hidden="true" />}
+                {isPicked && <Check size={14} aria-hidden="true" className={tiles ? "ct-first-run-choice-check" : undefined} />}
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+        <p role="status" className="sr-only" data-testid="chat-block-status">{summaryFor(outcome)}</p>
+        {error && <p role="alert" className="m-0 mt-2 text-xs" style={{ color: "var(--ct-err)" }}>{error}</p>}
+        {outcome.kind === "unavailable" && <p role="note" className="ct-first-run-choice-unavailable">{summaryFor(outcome)}</p>}
+      </section>
+    );
+  }
   return (
     <ChatBlockFrame
       name="choice"

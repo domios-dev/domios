@@ -1,7 +1,7 @@
 {
   "license": "Apache-2.0",
   "name": "@codeterm/provider-claude",
-  "version": "1.14.55",
+  "version": "1.15.0",
   "private": true,
   "type": "module",
   "description": "CodeTerm provider plugin for Claude Code — JSONL parser, detection, fancy chat renderer.",
@@ -16,7 +16,11 @@
     "test": "bash ../../scripts/plugin-tests.sh provider-claude"
   },
   "dependencies": {
-    "@codeterm/chat-ui": "workspace:*"
+    "@anthropic-ai/claude-agent-sdk": "0.3.321",
+    "@anthropic-ai/sdk": "0.93.0",
+    "@codeterm/chat-ui": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@codeterm/plugin-sdk": "workspace:*"

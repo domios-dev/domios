@@ -213,6 +213,157 @@ var MAX_DIFF_LINES = 4096;
 var MAX_DIFF_CELLS = 4e4;
 var MAX_CONTENT_PARTS = 64;
 var MAX_LOCATIONS = 8;
+var MAX_ENVELOPE_DEPTH = 2;
+var hasOwn = (record2, key) => Object.prototype.hasOwnProperty.call(record2, key);
+var ABSENT_EXIT = { state: "absent" };
+var INVALID_EXIT = { state: "invalid" };
+function safeExitCode(value) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value)) return void 0;
+  return value === 0 ? 0 : value;
+}
+function mergeExitCandidates(left, right) {
+  if (left.state === "invalid" || right.state === "invalid") return INVALID_EXIT;
+  if (left.state === "absent") return right;
+  if (right.state === "absent") return left;
+  return left.value === right.value ? left : INVALID_EXIT;
+}
+function readDirectExitFields(record2) {
+  let candidate = ABSENT_EXIT;
+  for (const key of ["exitCode", "exit_code"]) {
+    if (!hasOwn(record2, key)) continue;
+    const raw = record2[key];
+    if (raw === void 0 || raw === null) continue;
+    const parsed = safeExitCode(raw);
+    if (parsed === void 0) return INVALID_EXIT;
+    candidate = mergeExitCandidates(candidate, { state: "valid", value: parsed });
+  }
+  return candidate;
+}
+function readExitCandidate(record2, includeMetadata = false) {
+  let candidate = readDirectExitFields(record2);
+  for (const key of ["exitStatus", "exit_status"]) {
+    if (!hasOwn(record2, key)) continue;
+    const raw = record2[key];
+    if (raw === void 0 || raw === null) continue;
+    if (typeof raw !== "object" || Array.isArray(raw)) return INVALID_EXIT;
+    candidate = mergeExitCandidates(candidate, readDirectExitFields(raw));
+  }
+  if (includeMetadata && hasOwn(record2, "metadata")) {
+    const meta = object(record2.metadata);
+    candidate = mergeExitCandidates(candidate, readExitCandidate(meta, false));
+  }
+  return candidate;
+}
+function joinOutputSegments(parts) {
+  if (!parts.length) return void 0;
+  let joined = parts[0];
+  for (let index = 1; index < parts.length; index++) {
+    joined += joined.endsWith("\n") ? parts[index] : `
+${parts[index]}`;
+  }
+  return joined;
+}
+function readErrorText(record2) {
+  if (hasOwn(record2, "error")) {
+    const raw = record2.error;
+    if (typeof raw === "string" && raw.length) return raw;
+    const nested = object(raw);
+    if (hasOwn(nested, "message") && typeof nested.message === "string" && nested.message.length) return nested.message;
+  }
+  for (const key of ["errorMessage", "error_message"]) {
+    if (hasOwn(record2, key) && typeof record2[key] === "string" && record2[key].length) return record2[key];
+  }
+  return void 0;
+}
+function hasOmissionIndicator(value) {
+  return /\b(?:omitted|truncated)\b/i.test(value);
+}
+function appendOmissionIndicator(parts, record2) {
+  const joined = parts.join("\n");
+  for (const key of ["omittedBytes", "omitted_bytes", "truncatedBytes", "truncated_bytes"]) {
+    if (!hasOwn(record2, key)) continue;
+    const count2 = record2[key];
+    if (typeof count2 === "number" && Number.isSafeInteger(count2) && count2 > 0) {
+      if (!hasOmissionIndicator(joined)) parts.push(`[${count2} bytes omitted]`);
+      return;
+    }
+  }
+  if (hasOwn(record2, "truncated") && record2.truncated === true && !hasOmissionIndicator(joined)) {
+    parts.push("[output truncated]");
+  }
+}
+function extractInlineContentBlocks(value, depth = 0) {
+  if (typeof value === "string") return value.length ? value : void 0;
+  if (!Array.isArray(value)) return void 0;
+  const parts = [];
+  for (const item of value.slice(0, MAX_CONTENT_PARTS)) {
+    const entry = object(item);
+    if (entry.type === "text" && typeof entry.text === "string" && entry.text.length) parts.push(entry.text);
+    else if (entry.type === "content") {
+      const inner = object(entry.content);
+      if (inner.type === "text" && typeof inner.text === "string" && inner.text.length) parts.push(inner.text);
+    } else if (entry.type === "terminal" && depth < MAX_ENVELOPE_DEPTH) {
+      const termText = extractTerminalPartOutput(entry, depth + 1);
+      if (termText) parts.push(termText);
+    }
+  }
+  return joinOutputSegments(parts);
+}
+function extractCommandOutput(record2, depth = 0) {
+  const parts = [];
+  const stdout = hasOwn(record2, "stdout") && typeof record2.stdout === "string" && record2.stdout.length ? record2.stdout : void 0;
+  const stderr = hasOwn(record2, "stderr") && typeof record2.stderr === "string" && record2.stderr.length ? record2.stderr : void 0;
+  if (stdout) parts.push(stdout);
+  if (stderr) parts.push(stderr);
+  if (!parts.length) {
+    for (const key of ["output", "aggregatedOutput", "aggregated_output", "formattedOutput", "formatted_output", "combinedOutput", "combined_output", "text"]) {
+      if (!hasOwn(record2, key)) continue;
+      const raw = record2[key];
+      if (typeof raw === "string" && raw.length) {
+        parts.push(raw);
+        break;
+      }
+      if (key === "output" && depth < MAX_ENVELOPE_DEPTH && raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+        const nested = extractCommandOutput(raw, depth + 1);
+        if (nested) {
+          parts.push(nested);
+          break;
+        }
+      }
+    }
+  }
+  if (!parts.length && depth < MAX_ENVELOPE_DEPTH && hasOwn(record2, "content")) {
+    const contentText = extractInlineContentBlocks(record2.content, depth + 1);
+    if (contentText) parts.push(contentText);
+  }
+  if (!parts.length && depth < MAX_ENVELOPE_DEPTH && hasOwn(record2, "result")) {
+    const rawResult = record2.result;
+    if (typeof rawResult === "string" && rawResult.length) parts.push(rawResult);
+    else if (rawResult !== null && typeof rawResult === "object" && !Array.isArray(rawResult)) {
+      const nested = extractCommandOutput(rawResult, depth + 1);
+      if (nested) parts.push(nested);
+    }
+  }
+  const errorText = readErrorText(record2);
+  if (errorText) {
+    const current = joinOutputSegments(parts) ?? "";
+    if (!current.includes(errorText)) parts.push(errorText);
+  } else if (!parts.length && hasOwn(record2, "message") && typeof record2.message === "string" && record2.message.length) {
+    parts.push(record2.message);
+  }
+  appendOmissionIndicator(parts, record2);
+  return joinOutputSegments(parts);
+}
+function extractTerminalPartOutput(part, depth = 0) {
+  if (hasOwn(part, "output") && typeof part.output === "string" && part.output.length) {
+    const parts = [part.output];
+    const errorText = readErrorText(part);
+    if (errorText && !part.output.includes(errorText)) parts.push(errorText);
+    appendOmissionIndicator(parts, part);
+    return joinOutputSegments(parts);
+  }
+  return extractCommandOutput(part, depth);
+}
 function fileUriToPath(uri) {
   if (!uri.startsWith("file://")) return void 0;
   let rest = uri.slice(7);
@@ -371,14 +522,14 @@ function reduceTool(update, previous, seq, imageNotices = [], admitImage = () =>
     row.toolStatus = status;
     row.toolError = status === "failed";
   }
-  const hasRawOutput = update.rawOutput !== void 0 && update.rawOutput !== null;
-  if (hasRawOutput && update.rawOutput !== "")
-    row.toolResult = typeof update.rawOutput === "string" ? update.rawOutput : canonicalJson(update.rawOutput);
   let locations;
   if (Array.isArray(update.locations)) {
     row.toolSummary = locationSummary(update.locations);
     locations = extractToolLocations(update.locations);
   }
+  let terminalExit = ABSENT_EXIT;
+  let contentResults;
+  let explicitEmpty = false;
   if (Array.isArray(update.content)) {
     const results = [];
     const diffs = [];
@@ -436,23 +587,54 @@ function reduceTool(update, previous, seq, imageNotices = [], admitImage = () =>
           row.toolBackgroundTaskId = terminalId;
           if (!row.toolKind) row.toolKind = "command";
         }
-        if (typeof part.output === "string" && part.output.length) results.push(part.output);
-        const exitStatus = object(part.exitStatus);
-        const exitCode = typeof exitStatus.exitCode === "number" && Number.isSafeInteger(exitStatus.exitCode) ? exitStatus.exitCode : typeof part.exitCode === "number" && Number.isSafeInteger(part.exitCode) ? part.exitCode : void 0;
-        if (exitCode !== void 0) row.toolExitCode = exitCode;
+        const termOut = extractTerminalPartOutput(part);
+        if (termOut) results.push(termOut);
+        terminalExit = mergeExitCandidates(terminalExit, readExitCandidate(part));
       } else if (part.type === "diff") {
         const mapped = diff(part);
         if (mapped?.omitted) omitted2 = true;
         else if (mapped) diffs.push(mapped.value);
       }
     }
-    const explicitEmpty = update.content.length === 0 && previous !== void 0;
-    if (results.length) row.toolResult = results.join("\n");
-    else if (!hasRawOutput && explicitEmpty) row.toolResult = "";
+    explicitEmpty = update.content.length === 0 && previous !== void 0;
+    if (results.length) contentResults = results;
     if (omitted2) row.toolDetail = [row.toolDetail, "ACP tool detail was omitted because the bounded diff or content limit was reached."].filter(Boolean).join("\n");
     if (images.length) row.attachments = images;
     if (diffs.length) row.fileDiffs = diffs;
     else if (explicitEmpty) row.fileDiffs = [];
+  }
+  const isCommand = row.toolKind === "command";
+  const hasRawOutput = update.rawOutput !== void 0 && update.rawOutput !== null;
+  let rawExit = ABSENT_EXIT;
+  if (isCommand) {
+    let commandOutput;
+    if (hasRawOutput && update.rawOutput !== "") {
+      if (typeof update.rawOutput === "string") {
+        commandOutput = update.rawOutput;
+      } else if (Array.isArray(update.rawOutput)) {
+        commandOutput = extractInlineContentBlocks(update.rawOutput);
+      } else if (typeof update.rawOutput === "object") {
+        const rawObj = update.rawOutput;
+        commandOutput = extractCommandOutput(rawObj);
+        rawExit = readExitCandidate(rawObj, true);
+      }
+    }
+    const contentText = contentResults?.filter(Boolean).join("\n");
+    if (contentText) row.toolResult = boundedOutput(contentText, TOOL_OUTPUT_BUDGET);
+    else if (commandOutput) row.toolResult = boundedOutput(commandOutput, TOOL_OUTPUT_BUDGET);
+    else if (!hasRawOutput && explicitEmpty) row.toolResult = "";
+  } else {
+    if (hasRawOutput && update.rawOutput !== "")
+      row.toolResult = typeof update.rawOutput === "string" ? update.rawOutput : canonicalJson(update.rawOutput);
+    if (contentResults?.length) row.toolResult = contentResults.join("\n");
+    else if (!hasRawOutput && explicitEmpty) row.toolResult = "";
+  }
+  const isFinalCommandStatus = row.toolStatus === "completed" || row.toolStatus === "failed";
+  if (!isCommand || !isFinalCommandStatus) {
+    delete row.toolExitCode;
+  } else {
+    const exitCandidate = mergeExitCandidates(terminalExit, rawExit);
+    if (exitCandidate.state === "valid") row.toolExitCode = exitCandidate.value;
   }
   if (locations !== void 0) {
     if (locations.length) row.toolLocations = locations;

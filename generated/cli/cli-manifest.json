@@ -22011,6 +22011,16 @@
               "aliases": []
             },
             {
+              "name": "resume-lost-command",
+              "positional": false,
+              "required": false,
+              "value_name": "RESUME_LOST_COMMAND",
+              "possible_values": [],
+              "default": null,
+              "help": "Opt in to re-issuing --cmd once to a fresh shell if a daemon restart kills it mid-run",
+              "aliases": []
+            },
+            {
               "name": "shell",
               "positional": false,
               "required": false,

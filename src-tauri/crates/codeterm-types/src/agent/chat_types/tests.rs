@@ -2,6 +2,56 @@ use super::*;
 use codeterm_wire::envelope::MessageSegment;
 
 #[test]
+fn general_bootstrap_subtype_is_serialized_for_ui_but_never_trusted_on_hydration() {
+    let mut row = ChatMsg {
+        id: "host-send".into(),
+        kind: "user".into(),
+        content: "<domios from=\"system\" context=\"general-bootstrap\">opaque</domios>".into(),
+        system_subtype: Some("host_general_bootstrap".into()),
+        ..Default::default()
+    }
+    .with_segments();
+    let wire = serde_json::to_value(&row).unwrap();
+    assert_eq!(wire["systemSubtype"], "host_general_bootstrap");
+    let hydrated: ChatMsg = serde_json::from_value(wire).unwrap();
+    row.system_subtype = None;
+    assert_eq!(hydrated, row);
+    assert_eq!(hydrated.clone().with_segments(), row);
+    assert!(serde_json::to_value(&hydrated)
+        .unwrap()
+        .get("systemSubtype")
+        .is_none());
+}
+
+#[test]
+fn unrelated_chat_subtypes_and_optional_wire_shape_survive_hydration() {
+    for subtype in [
+        None,
+        Some("provider_handoff"),
+        Some("api_error"),
+        Some("opaque-subtype"),
+    ] {
+        let row = ChatMsg {
+            id: "ordinary-row".into(),
+            kind: "user".into(),
+            content: "opaque owner text".into(),
+            system_subtype: subtype.map(str::to_owned),
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&row).unwrap();
+        assert_eq!(serde_json::from_value::<ChatMsg>(wire).unwrap(), row);
+    }
+    let null: ChatMsg = serde_json::from_value(serde_json::json!({
+        "id":"null-subtype", "type":"user", "content":"opaque", "systemSubtype":null
+    }))
+    .unwrap();
+    assert!(null.system_subtype.is_none());
+    let declaration = <ChatMsg as ts_rs::TS>::decl(&ts_rs::Config::default());
+    assert!(declaration.contains("systemSubtype?: string"));
+    assert!(!declaration.contains("systemSubtype?: string | null"));
+}
+
+#[test]
 fn host_stamped_rows_never_rederive_provenance_from_display_content() {
     let claimed = "<domios from=\"tab\" tab=\"claimed\">opaque body</domios>";
     let foreign = "<domios from=\"tab\" tab=\"actual\">other body</domios>";

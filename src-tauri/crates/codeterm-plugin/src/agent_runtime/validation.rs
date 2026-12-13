@@ -1,69 +1,14 @@
 use super::*;
-use serde::Serialize;
 use serde_json::Value;
 
 mod context;
 mod login;
+mod mcp;
 mod restricted_cli;
+mod size;
 
-pub fn validate_runtime_size(value: &impl Serialize, limit: usize) -> Result<(), RuntimeFailure> {
-    struct Counter {
-        used: usize,
-        limit: usize,
-    }
-    impl std::io::Write for Counter {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.used = self.used.saturating_add(bytes.len());
-            if self.used > self.limit {
-                return Err(std::io::Error::other("runtime size limit"));
-            }
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    serde_json::to_writer(Counter { used: 0, limit }, value).map_err(|_| {
-        RuntimeFailure::new(
-            RuntimeFailureCode::SizeLimit,
-            "runtime value exceeds size limit",
-        )
-    })
-}
-
-pub(crate) fn serialize_runtime_value(
-    value: &impl Serialize,
-    limit: usize,
-) -> Result<String, RuntimeFailure> {
-    struct Buffer {
-        bytes: Vec<u8>,
-        limit: usize,
-    }
-    impl std::io::Write for Buffer {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            if self.bytes.len().saturating_add(bytes.len()) > self.limit {
-                return Err(std::io::Error::other("runtime size limit"));
-            }
-            self.bytes.extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut buffer = Buffer {
-        bytes: Vec::new(),
-        limit,
-    };
-    serde_json::to_writer(&mut buffer, value).map_err(|_| {
-        RuntimeFailure::new(
-            RuntimeFailureCode::SizeLimit,
-            "runtime value exceeds size limit",
-        )
-    })?;
-    String::from_utf8(buffer.bytes)
-        .map_err(|error| RuntimeFailure::new(RuntimeFailureCode::InvalidSchema, error.to_string()))
-}
+pub(crate) use size::serialize_runtime_value;
+pub use size::validate_runtime_size;
 
 fn invalid(message: &str) -> RuntimeFailure {
     RuntimeFailure::new(RuntimeFailureCode::InvalidSchema, message)
@@ -634,6 +579,28 @@ fn validate_runtime_result(
             RuntimeResult::Goal { thread_id, .. },
         ) => action == "goal" && target == thread_id,
         (
+            RuntimeOperation::Control {
+                thread_id: Some(target),
+                action,
+                ..
+            },
+            RuntimeResult::McpServers {
+                thread_id,
+                available,
+                reason,
+                servers,
+                generation,
+            },
+        ) => mcp::validate_result(
+            action,
+            target,
+            thread_id,
+            *available,
+            reason.as_deref(),
+            servers,
+            *generation,
+        )?,
+        (
             RuntimeOperation::BackgroundProcesses {
                 thread_id: target,
                 action: RuntimeBackgroundProcessAction::List { cursor },
@@ -975,7 +942,8 @@ pub fn validate_runtime_reduction(
             | AgentRuntimeEvent::Question { thread_id, .. }
             | AgentRuntimeEvent::ContextCompacted { thread_id, .. }
             | AgentRuntimeEvent::ThreadReverted { thread_id }
-            | AgentRuntimeEvent::SessionTitle { thread_id, .. } => thread_id,
+            | AgentRuntimeEvent::SessionTitle { thread_id, .. }
+            | AgentRuntimeEvent::PromptSuggestion { thread_id, .. } => thread_id,
             AgentRuntimeEvent::SendEvidence {
                 item_id,
                 thread_id,

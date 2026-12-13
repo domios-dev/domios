@@ -86,6 +86,59 @@ function fakeChoiceHost() {
   const status = (element: HTMLElement) => element.querySelector('[data-testid="chat-block-status"]')?.textContent;
   const TEXT = 'Deploy to production now?\n<ds-choice options="[&quot;Ship it&quot;,&quot;Hold&quot;,&quot;Ask me later&quot;]" />';
 
+  test("first_run_actions_keep_bound_delivery_typed_reply_and_errors", async () => {
+    const text = '<ds-choice variant="first-run" options=\'["Plan","Explain"]\' />';
+    const { host, sent, finish, reply } = fakeChoiceHost();
+    await withRender(text, { choice: host }, "actions", async element => {
+      assert(!element.querySelector("header, details, code"), "intro actions expose card chrome");
+      await act(async () => { option(element, "Plan").click(); option(element, "Explain").click(); });
+      assert(sent.length === 1 && sent[0] === "Plan", "intro actions sent duplicate replies");
+      await act(async () => finish());
+      assert(option(element, "Plan").getAttribute("aria-pressed") === "true", "chosen action missing");
+      assert(option(element, "Explain").disabled, "other action remains open");
+    });
+    await withRender(text, { choice: host }, "typed-actions", async element => {
+      await act(async () => reply("typed-actions", "A direct task"));
+      assert(option(element, "Plan").disabled && option(element, "Explain").disabled, "typed reply did not close actions");
+    });
+    const failing = { ...host, choose: async () => { throw new Error("Unavailable target"); } };
+    await withRender(text, { choice: failing }, "failed-actions", async element => {
+      await act(async () => option(element, "Plan").click());
+      assert(element.querySelector('[role="alert"]')?.textContent?.includes("Unavailable target"), "action failure missing");
+      assert(!option(element, "Plan").disabled, "failed action cannot be retried");
+    });
+  });
+
+  test("first_run_tiles_keep_the_same_single_reply_authority", async () => {
+    const { host, sent, finish, reply } = fakeChoiceHost();
+    const text = '<ds-choice variant="first-run" options=\'["3D","Development","Media","Other"]\' />';
+    await withRender(text, { choice: host }, "intro", async element => {
+      assert(sent.length === 0, "render sent an answer");
+      assert(element.querySelector('[role="group"][aria-label="Answers"]'), "accessible answer group missing");
+      assert(!element.querySelector("details, code"), "first-run exposes technical disclosure");
+      await act(async () => { option(element, "3D").click(); option(element, "Other").click(); });
+      assert(sent.length === 1 && sent[0] === "3D", "tiles sent more than one reply");
+      await act(async () => finish());
+      assert(option(element, "3D").getAttribute("aria-pressed") === "true", "chosen tile unmarked");
+      assert(option(element, "Other").disabled, "other tile still open");
+    });
+    await withRender(text, { choice: host }, "typed", async element => {
+      await act(async () => reply("typed", "Plan my app"));
+      assert(["3D", "Development", "Media", "Other"].every(label => option(element, label).disabled), "typed reply did not close all tiles");
+      await act(async () => option(element, "3D").click());
+      assert(sent.length === 1, "typed reply allowed another send");
+    });
+    await withRender(text, { choice: host }, "intro", async element => {
+      assert(option(element, "3D").getAttribute("aria-pressed") === "true", "remount lost the answer");
+      assert(option(element, "Other").disabled, "remount reopened the card");
+    });
+    await withRender(text, { choice: host }, null, async element => {
+      assert(element.querySelector('[role="note"]')?.textContent, "unavailable explanation missing");
+      await act(async () => option(element, "3D").click());
+      assert(sent.length === 1 && option(element, "3D").disabled, "unbound card sent");
+    });
+  });
+
   test("renders_options_under_a_lead_sentence_without_sending", async () => {
     const { host, sent } = fakeChoiceHost();
     await withRender(TEXT, { choice: host }, "m1", async (element) => {

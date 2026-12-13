@@ -995,3 +995,151 @@ fn skill_mirror_dir_native_js_parity() {
     assert!(expected.is_some());
     assert_eq!(js.skill_mirror_dir(), expected);
 }
+
+#[test]
+fn agent_runtime_and_cli_login_capability_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let manifest_json =
+        std::fs::read_to_string(plugin_fixture_root().join("plugin.json")).expect("plugin.json");
+    let manifest = crate::js_runtime::PluginManifest::from_json_str(&manifest_json)
+        .expect("valid provider manifest");
+    let expected_runtime = manifest
+        .capabilities
+        .agent_runtime
+        .expect("manifest agentRuntime");
+    let expected_sdk = expected_runtime.sdk_runtime.expect("manifest sdkRuntime");
+    let native_runtime = native.agent_runtime().expect("native agent_runtime");
+    let js_runtime = js.agent_runtime().expect("js agent_runtime");
+    assert_eq!(native_runtime, js_runtime);
+    assert!(native_runtime.stored_history);
+    assert!(js_runtime.stored_history);
+    let sdk = native_runtime.sdk_runtime.expect("pinned sdk_runtime");
+    assert_eq!(sdk, expected_sdk);
+    assert!(sdk.sdk_package.starts_with("@anthropic-ai/"));
+    assert_eq!(sdk.sdk_version, "0.3.321");
+    assert_eq!(sdk.min_host_runtime_version, "18.14.0");
+    assert_eq!(sdk.bundle_script, "sdk-host/index.mjs");
+    assert!(sdk.native_local_owner_subscription);
+    assert!(sdk.native_prompt_suggestions);
+    assert!(sdk.live_mcp_controls);
+    let required_cli = sdk
+        .required_cli_binary
+        .as_deref()
+        .expect("required_cli_binary");
+    assert_eq!(required_cli, native.id());
+    assert_eq!(
+        native_runtime.infrastructure_processes,
+        expected_runtime.infrastructure_processes
+    );
+    assert_eq!(
+        native_runtime.infrastructure_processes,
+        vec![crate::agent_runtime::RuntimeInfrastructureProcess {
+            executable: required_cli.into(),
+            args_prefix: vec![
+                "--output-format".into(),
+                "stream-json".into(),
+                "--verbose".into(),
+                "--input-format".into(),
+                "stream-json".into(),
+            ],
+        }]
+    );
+    let control_methods = native_runtime
+        .request_methods
+        .get("control")
+        .expect("control request methods");
+    for method in [
+        "session/mcpStatus",
+        "session/mcpReconnect",
+        "session/mcpToggle",
+    ] {
+        assert!(control_methods.iter().any(|entry| entry == method));
+    }
+    assert!(native_runtime
+        .notification_methods
+        .iter()
+        .any(|method| method == "prompt/suggestion"));
+    assert_eq!(native.cli_login(), js.cli_login());
+    assert_eq!(
+        native.cli_login().and_then(|c| c.logout_args),
+        Some(vec!["auth".into(), "logout".into()])
+    );
+}
+
+#[test]
+fn runtime_stored_history_native_js_parity() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let jsonl = concat!(
+        "{\"type\":\"user\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"u-1\",\"timestamp\":\"2026-05-01T10:00:00Z\",\"message\":{\"role\":\"user\",\"content\":\"Run checks\"}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"a-1\",\"timestamp\":\"2026-05-01T10:00:01Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Inspecting\"},{\"type\":\"tool_use\",\"id\":\"tu-1\",\"name\":\"Read\",\"input\":{\"file_path\":\"src/lib.rs\"}},{\"type\":\"tool_use\",\"id\":\"tu-agent\",\"name\":\"Agent\",\"input\":{\"description\":\"Subcheck\",\"model\":\"haiku\"}},{\"type\":\"text\",\"text\":\"Done.\"}]}}\n",
+        "{\"type\":\"user\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"u-res\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"tu-1\",\"content\":\"ok\",\"is_error\":false}]}}\n",
+        "{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"sess-parity-1\",\"uuid\":\"cmp-1\"}\n",
+        "{\"type\":\"user\",\"isSidechain\":true,\"sessionId\":\"sess-parity-1\",\"uuid\":\"side-1\",\"message\":{\"role\":\"user\",\"content\":\"ignore\"}}\n"
+    );
+    let native_rows = native
+        .runtime_stored_history("sess-parity-1", jsonl)
+        .expect("native stored history");
+    let js_rows = js
+        .runtime_stored_history("sess-parity-1", jsonl)
+        .expect("js stored history");
+    assert_eq!(
+        serde_json::to_value(&native_rows).unwrap(),
+        serde_json::to_value(&js_rows).unwrap()
+    );
+    let ids: Vec<_> = native_rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "u-1",
+            "a-1:thinking:0",
+            "tu-1",
+            "tu-agent",
+            "a-1:text:3",
+            "cmp-1"
+        ]
+    );
+    assert!(native.runtime_stored_history("sess-other", jsonl).is_err());
+    assert!(js.runtime_stored_history("sess-other", jsonl).is_err());
+}
+
+#[test]
+fn runtime_stored_history_message_id_parity_matches_live_blocks() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let jsonl = concat!(
+        "{\"type\":\"user\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"u-1\",\"message\":{\"role\":\"user\",\"content\":\"Say Маяк47\"}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-1\",\"message\":{\"id\":\"msg-p1\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Маяк47\"}]}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-2a\",\"apiBlockIndex\":0,\"message\":{\"id\":\"msg-p2\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"Мысль\"}]}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-2b\",\"apiBlockIndex\":1,\"message\":{\"id\":\"msg-p2\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Йоу. На связи! 🚀\"}]}}\n",
+        "{\"type\":\"assistant\",\"sessionId\":\"sess-parity-2\",\"uuid\":\"a-3\",\"message\":{\"id\":\"msg-p3\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Маяк47\"}]}}\n"
+    );
+    let native_rows = native
+        .runtime_stored_history("sess-parity-2", jsonl)
+        .expect("native message-id stored history");
+    let js_rows = js
+        .runtime_stored_history("sess-parity-2", jsonl)
+        .expect("js message-id stored history");
+    assert_eq!(
+        serde_json::to_value(&native_rows).unwrap(),
+        serde_json::to_value(&js_rows).unwrap()
+    );
+    let ids: Vec<_> = native_rows.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "u-1",
+            "msg-p1:text:0",
+            "msg-p2:thinking:0",
+            "msg-p2:text:1",
+            "msg-p3:text:0"
+        ]
+    );
+}

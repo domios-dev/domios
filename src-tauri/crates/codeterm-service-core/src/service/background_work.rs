@@ -6,7 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
 mod actions;
-pub use actions::{ask_stop, read_output, BackgroundWorkTarget};
+pub use actions::{
+    ask_stop, ask_stop_with_origin, read_output, read_output_with_origin, BackgroundWorkTarget,
+};
 
 const TOOL_LABEL_LIMIT: usize = 256;
 

@@ -84,6 +84,7 @@ pub use launch_delivery::prepare_spawn_input as launch_delivery_prepare_spawn_in
 pub mod launch_diagnostics;
 pub(crate) mod launch_input_attach;
 pub(crate) mod launch_input_gate;
+pub mod launch_input_mark;
 pub mod launch_readiness;
 #[cfg(any(test, feature = "test-support"))]
 pub use orchestrator::launch_test_support;

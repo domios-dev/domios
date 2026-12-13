@@ -7,8 +7,8 @@
     {
       "id": "claude",
       "path": "provider-claude",
-      "version": "1.14.55",
-      "minCodeterm": "1.24.2"
+      "version": "1.15.0",
+      "minCodeterm": "1.24.5"
     },
     {
       "id": "codex",

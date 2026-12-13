@@ -108,11 +108,48 @@ pub(crate) fn is_tab_eligible(svc: &ServiceContext, tab_id: &str) -> bool {
     true
 }
 
+pub(crate) fn provider_supports_native_prompt_suggestions(session: &Session) -> bool {
+    session
+        .adapter
+        .lock()
+        .as_ref()
+        .and_then(|provider| provider.agent_runtime())
+        .and_then(|cap| cap.sdk_runtime)
+        .is_some_and(|sdk| sdk.native_prompt_suggestions)
+}
+
+fn tab_provider_supports_native_prompt_suggestions(svc: &ServiceContext, tab_id: &str) -> bool {
+    let provider_id = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab_id).and_then(|tab| tab.agent_type.clone())
+    };
+    let Some(provider_id) = provider_id else {
+        return false;
+    };
+    svc.agent_registry
+        .with_provider(&provider_id, |provider| {
+            provider
+                .agent_runtime()
+                .and_then(|cap| cap.sdk_runtime)
+                .is_some_and(|sdk| sdk.native_prompt_suggestions)
+        })
+        .unwrap_or(false)
+}
+
+pub(crate) fn is_native_sdk_turn_eligible(svc: &ServiceContext, tab_id: &str) -> bool {
+    let cfg = svc.configuration();
+    if !cfg.prompt_suggestions_enabled || !cfg.agent.native_prompt_suggestions {
+        return false;
+    }
+    is_tab_eligible(svc, tab_id)
+}
+
 fn is_error_message(msg: &ChatMsg) -> bool {
     if msg.kind == "error" || msg.tool_error == Some(true) {
         return true;
     }
-    if msg.kind == "system" && msg.system_subtype.as_deref() == Some("error") {
+    if msg.kind == "system" && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error"))
+    {
         return true;
     }
     let lower = msg.content.trim().to_lowercase();
@@ -130,7 +167,8 @@ pub(crate) struct RecentExchange {
 pub(crate) fn extract_recent_exchange(messages: &[ChatMsg]) -> Option<RecentExchange> {
     let last_substantive = messages.iter().rev().find(|msg| {
         matches!(msg.kind.as_str(), "user" | "assistant" | "error")
-            || (msg.kind == "system" && msg.system_subtype.as_deref() == Some("error"))
+            || (msg.kind == "system"
+                && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error")))
     })?;
     if last_substantive.kind != "assistant"
         || last_substantive.content.trim().is_empty()
@@ -207,6 +245,308 @@ fn commit_and_emit(
     }
 }
 
+pub(crate) fn on_runtime_turn_working(
+    svc: &ServiceContext,
+    tab_id: &str,
+    binding_nonce: &str,
+    epoch: u64,
+    turn_id: Option<&str>,
+) {
+    if svc
+        .prompt_suggestion_store()
+        .observe_native_working(tab_id, binding_nonce, epoch, turn_id)
+    {
+        emit_changed(svc, &PromptSuggestionPayload::empty(tab_id));
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn record_native_submit_diag(
+    svc: &ServiceContext,
+    tab_id: &str,
+    direct_local_owner: bool,
+    global_enabled: bool,
+    native_enabled: bool,
+    effective_request: bool,
+) {
+    svc.prompt_suggestion_store().record_diag_submit(
+        tab_id,
+        direct_local_owner,
+        global_enabled,
+        native_enabled,
+        effective_request,
+    );
+    log::debug!(
+        "[prompt-suggestion-diag] stage=submit_gate owner={direct_local_owner} global={global_enabled} native={native_enabled} req={effective_request}"
+    );
+}
+
+#[cfg(debug_assertions)]
+fn bounded_u16(params: &serde_json::Value, key: &str) -> u16 {
+    params
+        .get(key)
+        .and_then(serde_json::Value::as_u64)
+        .map(|n| n.min(u16::MAX as u64) as u16)
+        .unwrap_or(0)
+}
+
+#[cfg(debug_assertions)]
+fn parse_reuse_reject(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("none") => "none",
+        Some("disabled") => "disabled",
+        Some("deferred_fork") => "deferred_fork",
+        Some("no_query") => "no_query",
+        Some("dead") => "dead",
+        Some("closed") => "closed",
+        Some("busy") => "busy",
+        Some("channel_closed") => "channel_closed",
+        Some("aborted") => "aborted",
+        Some("session_ref") => "session_ref",
+        Some("session_id") => "session_id",
+        Some("cwd") => "cwd",
+        Some("model") => "model",
+        Some("effort") => "effort",
+        Some("mode") => "mode",
+        Some("system_prompt") => "system_prompt",
+        Some("tools") => "tools",
+        Some("prompt_suggestions") => "prompt_suggestions",
+        Some("executable") => "executable",
+        Some("auth") => "auth",
+        Some("scope") => "scope",
+        Some("env") => "env",
+        _ => "unknown",
+    }
+}
+
+#[cfg(debug_assertions)]
+fn parse_init_ack(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("ok") => "ok",
+        Some("pending") => "pending",
+        Some("error") => "error",
+        Some("unsupported") => "unsupported",
+        _ => "none",
+    }
+}
+
+#[cfg(debug_assertions)]
+fn parse_idle_kind(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("none") => "none",
+        Some("sys_state") => "sys_state",
+        Some("sys_other") => "sys_other",
+        Some("rate_limit") => "rate_limit",
+        Some("user") => "user",
+        Some("assistant") => "assistant",
+        Some("stream_event") => "stream_event",
+        Some("result") => "result",
+        Some("other") => "other",
+        _ => "none",
+    }
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn record_native_sdk_diagnostic(
+    svc: &ServiceContext,
+    tab_id: &str,
+    params: &serde_json::Value,
+) {
+    if params["stage"] != "sdk_query" {
+        return;
+    }
+    let option_passed = params
+        .get("optionPassed")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let resumed_history = params
+        .get("resumedHistory")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let query_reused = params
+        .get("queryReused")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let reuse_reject = parse_reuse_reject(
+        params
+            .get("reuseReject")
+            .and_then(serde_json::Value::as_str),
+    );
+    let init_ack = parse_init_ack(params.get("initAck").and_then(serde_json::Value::as_str));
+    let query_sends = bounded_u16(params, "querySends");
+    svc.prompt_suggestion_store().record_diag_sdk_query(
+        tab_id,
+        store::SdkQueryDiag {
+            option_passed,
+            resumed_history,
+            query_reused,
+            reuse_reject,
+            init_ack,
+            query_sends,
+        },
+    );
+    log::debug!(
+        "[prompt-suggestion-diag] stage=sdk_query sdk_opt={option_passed} resumed={resumed_history} reused={query_reused} reuse_reject={reuse_reject} init_ack={init_ack} q_sends={query_sends}"
+    );
+}
+
+pub(crate) fn settle_native_sdk_tail(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    epoch: u64,
+    params: &serde_json::Value,
+) {
+    if !provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
+    let (Some(thread_id), Some(turn_id)) = (params["threadId"].as_str(), params["turnId"].as_str())
+    else {
+        return;
+    };
+    if thread_id.is_empty() || turn_id.is_empty() {
+        return;
+    }
+    let outcome = match params["outcome"].as_str() {
+        Some("received") => "received",
+        Some("rejected_foreign") => "rejected_foreign",
+        Some("rejected_empty") => "rejected_empty",
+        Some("eof_without_frame") => "eof_without_frame",
+        Some("timeout") => "timeout",
+        Some("cancelled") => "cancelled",
+        Some("error") => "error",
+        Some("not_started_eof") => "not_started_eof",
+        Some("not_started_status") => "not_started_status",
+        Some("disabled_provider") => "disabled_provider",
+        _ => return,
+    };
+    let context = session.context.lock().clone();
+    if context.epoch != epoch || context.thread_id.as_deref() != Some(thread_id) {
+        return;
+    }
+    let claim = store::NativeTurnClaim {
+        binding_nonce: context.binding_nonce,
+        epoch,
+        turn_id: Some(turn_id.to_owned()),
+    };
+    #[cfg(debug_assertions)]
+    let update = store::SdkTailDiag {
+        outcome,
+        mismatch_count: bounded_u16(params, "mismatchCount"),
+        sdk_stage: match params["stageAtEnd"].as_str() {
+            Some("post_result_tail") => "post_result_tail",
+            Some("drain_ended") => "drain_ended",
+            _ => "none",
+        },
+        pre_result_suggestions: bounded_u16(params, "preResultSuggestions"),
+        idle_sys_state: bounded_u16(params, "idleSysState"),
+        idle_other: bounded_u16(params, "idleOther"),
+        last_idle_kind: parse_idle_kind(params["lastIdleKind"].as_str()),
+        init_ack: parse_init_ack(params["initAck"].as_str()),
+    };
+    svc.prompt_suggestion_store().settle_native_turn(
+        &context.tab_id,
+        &claim,
+        &format!("{thread_id}:{turn_id}"),
+        #[cfg(debug_assertions)]
+        update,
+    );
+    log::debug!("[prompt-suggestion-diag] stage=sdk_tail outcome={outcome}");
+}
+
+#[cfg(debug_assertions)]
+fn record_native_host_diag(svc: &ServiceContext, tab_id: &str, outcome: &'static str) {
+    svc.prompt_suggestion_store()
+        .record_diag_host_outcome(tab_id, outcome);
+    log::debug!("[prompt-suggestion-diag] stage=host_delivery outcome={outcome}");
+}
+
+pub(crate) fn prepare_native_turn_completed(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &Arc<Session>,
+    binding_nonce: &str,
+    epoch: u64,
+    thread_id: &str,
+    turn_id: &str,
+) {
+    if !provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
+    if !is_native_sdk_turn_eligible(svc, tab_id) {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "dropped_ineligible");
+        svc.clear_prompt_suggestion(tab_id);
+        return;
+    }
+    let has_error_tail = {
+        let messages = session.cache.lock().snapshot();
+        messages
+            .iter()
+            .rev()
+            .find(|msg| {
+                matches!(msg.kind.as_str(), "user" | "assistant" | "error")
+                    || (msg.kind == "system"
+                        && matches!(msg.system_subtype.as_deref(), Some("error" | "api_error")))
+            })
+            .is_some_and(is_error_message)
+    };
+    if has_error_tail {
+        #[cfg(debug_assertions)]
+        record_native_host_diag(svc, tab_id, "cleared_error_tail");
+        svc.clear_prompt_suggestion(tab_id);
+        return;
+    }
+    let turn_key = format!("{thread_id}:{turn_id}");
+    if svc.prompt_suggestion_store().begin_native_turn(
+        tab_id,
+        binding_nonce,
+        epoch,
+        turn_id,
+        turn_key,
+    ) {
+        emit_changed(svc, &PromptSuggestionPayload::empty(tab_id));
+    }
+}
+
+pub(crate) fn on_native_runtime_suggestion(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &Arc<Session>,
+    binding_nonce: &str,
+    epoch: u64,
+    thread_id: &str,
+    turn_id: &str,
+    raw_suggestion: &str,
+    live: bool,
+) {
+    if !provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
+    if !live
+        || !is_native_sdk_turn_eligible(svc, tab_id)
+        || session.context.lock().active_turn_id.is_some()
+        || !session.has_completed_turn(thread_id, turn_id)
+    {
+        return;
+    }
+    let Some(filtered) = filter::accept_suggestion(raw_suggestion) else {
+        return;
+    };
+    let turn_key = format!("{thread_id}:{turn_id}");
+    if svc.prompt_suggestion_store().commit_native_turn(
+        tab_id,
+        binding_nonce,
+        epoch,
+        &turn_key,
+        filtered.clone(),
+    ) {
+        emit_changed(
+            svc,
+            &PromptSuggestionPayload::active(tab_id, turn_key, filtered),
+        );
+    }
+}
+
 pub(crate) fn on_runtime_turn_completed(
     svc: &ServiceContext,
     tab_id: &str,
@@ -214,6 +554,9 @@ pub(crate) fn on_runtime_turn_completed(
     thread_id: &str,
     turn_id: &str,
 ) {
+    if provider_supports_native_prompt_suggestions(session) {
+        return;
+    }
     if !is_tab_eligible(svc, tab_id) {
         return;
     }
@@ -315,9 +658,69 @@ impl ServiceContext {
         emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
     }
 
+    pub fn dismiss_prompt_suggestion_for_turn(&self, tab_id: &str, turn_key: Option<&str>) {
+        match turn_key {
+            Some(expected) => {
+                if self
+                    .prompt_suggestion_store()
+                    .clear_if_turn(tab_id, expected)
+                {
+                    emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+                }
+            }
+            None => self.dismiss_prompt_suggestion(tab_id),
+        }
+    }
+
+    pub fn arm_native_prompt_suggestion_turn(&self, tab_id: &str, claim: store::NativeTurnClaim) {
+        if self
+            .prompt_suggestion_store()
+            .arm_native_turn(tab_id, claim)
+        {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn disarm_native_prompt_suggestion_claim(
+        &self,
+        tab_id: &str,
+        claim: &store::NativeTurnClaim,
+    ) {
+        self.prompt_suggestion_store()
+            .disarm_native_claim(tab_id, claim);
+    }
+
+    pub fn clear_displayed_prompt_suggestion(&self, tab_id: &str) {
+        if self.prompt_suggestion_store().clear_displayed(tab_id) {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn native_prompt_suggestion_diag_header(&self, tab_id: &str) -> Option<String> {
+        self.prompt_suggestion_store()
+            .get_diag(tab_id)
+            .map(|diag| diag.format_header_value())
+    }
+
     pub fn clear_prompt_suggestion(&self, tab_id: &str) {
         if self.prompt_suggestion_store().clear(tab_id) {
             emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn clear_all_prompt_suggestions(&self) {
+        for tab_id in self.prompt_suggestion_store().clear_all() {
+            emit_changed(self, &PromptSuggestionPayload::empty(tab_id));
+        }
+    }
+
+    pub fn clear_native_prompt_suggestions(&self) {
+        let tabs = self.prompt_suggestion_store().tab_ids();
+        for tab_id in tabs {
+            if tab_provider_supports_native_prompt_suggestions(self, &tab_id) {
+                self.clear_prompt_suggestion(&tab_id);
+            }
         }
     }
 

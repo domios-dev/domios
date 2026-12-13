@@ -96,9 +96,25 @@ function ProviderHarness({
   const ctx: SecureInputContextValue = {
     requests,
     dismissedIds: new Set(),
-    submit: vi.fn(async () => sampleRequest({ status: "delivered" })),
-    refuse: vi.fn(async () => {}),
-    dismiss: vi.fn(),
+    submit: vi.fn(
+      async (
+        _requestId: string,
+        _value: string,
+        _expectedInstallationId: string,
+      ): Promise<SecureInputRequestView> => sampleRequest({ status: "delivered" }),
+    ),
+    refuse: vi.fn(async (_requestId: string) => {}),
+    refreshBrowserAction: vi.fn(
+      async (_requestId: string): Promise<SecureInputRequestView | null> => null,
+    ),
+    authorizeProviderLoginStart: vi.fn(
+      async (
+        _requestId: string,
+        _expectedInstallationId: string,
+        _methodId: string,
+      ): Promise<SecureInputRequestView | null> => null,
+    ),
+    dismiss: vi.fn((_requestId: string) => {}),
     setTabDocked,
   };
   return (

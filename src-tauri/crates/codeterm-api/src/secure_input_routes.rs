@@ -19,9 +19,9 @@ use codeterm_service_core::{
     service::{
         agent_runtime::login::SecretString,
         secure_input::{
-            self, ConsumerParseOptions, SecureInputConsumer, SecureInputCreateParams,
-            SecureInputDeliveryPayload, SecureInputDeliveryResult, SecureInputError,
-            SecureInputKind, SecureInputRequestView,
+            self, ConsumerParseOptions, SecureInputBrowserAction, SecureInputConsumer,
+            SecureInputCreateParams, SecureInputDeliveryPayload, SecureInputDeliveryResult,
+            SecureInputError, SecureInputKind, SecureInputRequestView,
         },
     },
 };
@@ -32,6 +32,14 @@ use crate::{
     routes::AppState,
 };
 
+mod assisted_login;
+mod browser_refresh;
+
+pub(crate) fn router_for(state: &AppState) -> Router<AppState> {
+    let guard = browser_refresh::install_provider_login_change_hook(state);
+    router().layer(axum::Extension(guard))
+}
+
 pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -39,6 +47,14 @@ pub(crate) fn router() -> Router<AppState> {
             get(list_requests).post(create_request),
         )
         .route("/api/secure-input/requests/{id}", get(get_request))
+        .route(
+            "/api/secure-input/requests/{id}/browser-action/refresh",
+            post(browser_refresh::refresh_browser_action_route),
+        )
+        .route(
+            "/api/secure-input/requests/{id}/provider-login/start",
+            post(assisted_login::authorize_provider_login_start),
+        )
         .route(
             "/api/secure-input/requests/{id}/submit",
             post(submit_request),
@@ -48,6 +64,42 @@ pub(crate) fn router() -> Router<AppState> {
             post(cancel_request),
         )
         .route("/api/secure-input/deliver", post(deliver_secret))
+        .route(
+            "/api/secure-input/provider-login/browser-action",
+            post(fetch_pending_browser_action),
+        )
+        .route(
+            "/api/secure-input/provider-login/notify-changed",
+            post(browser_refresh::notify_provider_login_changed_route),
+        )
+        .route(
+            "/api/secure-input/provider-login/start",
+            post(assisted_login::start_owner_authorized_provider_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist",
+            post(assisted_login::create_peer_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/{id}",
+            get(assisted_login::get_peer_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/{id}/cancel",
+            post(assisted_login::cancel_peer_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/initiate",
+            post(assisted_login::initiate_assisted_login),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/status/{owner_peer}/{id}",
+            get(assisted_login::poll_assisted_login_status),
+        )
+        .route(
+            "/api/secure-input/provider-login/assist/cancel/{owner_peer}/{id}",
+            post(assisted_login::cancel_assisted_login),
+        )
 }
 
 #[derive(Deserialize)]
@@ -63,6 +115,8 @@ struct CreateRequestBody {
     #[serde(default)]
     provider_id: Option<String>,
     #[serde(default)]
+    account: Option<String>,
+    #[serde(default)]
     login_id: Option<String>,
     #[serde(default)]
     session_id: Option<String>,
@@ -76,6 +130,37 @@ struct CreateRequestBody {
     method_id: Option<String>,
     #[serde(default)]
     ttl_secs: Option<u64>,
+    #[serde(default)]
+    browser_url: Option<String>,
+    #[serde(default)]
+    account_label: Option<String>,
+    #[serde(default)]
+    billing_mode: Option<String>,
+    #[serde(default)]
+    cli_auth_state: Option<String>,
+    #[serde(default)]
+    sdk_auth_state: Option<String>,
+    #[serde(default)]
+    entitlement_state: Option<String>,
+    #[serde(default)]
+    next_action: Option<String>,
+    #[serde(default)]
+    recovery_action: Option<String>,
+    #[serde(default)]
+    callback_supported: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct BrowserActionScopeBody {
+    target_installation_id: String,
+    tab_id: String,
+    provider_id: String,
+    #[serde(default)]
+    account: Option<String>,
+    login_id: String,
+    nonce: String,
+    epoch: u64,
 }
 
 #[derive(Deserialize)]
@@ -93,13 +178,13 @@ struct CancelRequestBody {
     reason: Option<String>,
 }
 
-fn no_store_json<T: serde::Serialize>(value: T) -> (HeaderMap, Json<T>) {
+pub(super) fn no_store_json<T: serde::Serialize>(value: T) -> (HeaderMap, Json<T>) {
     let mut headers = HeaderMap::new();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     (headers, Json(value))
 }
 
-fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
+pub(super) fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
     let status = match err {
         SecureInputError::BadRequest(_) => StatusCode::BAD_REQUEST,
         SecureInputError::NotFound(_) => StatusCode::NOT_FOUND,
@@ -109,7 +194,10 @@ fn map_service_error(err: SecureInputError) -> (StatusCode, String) {
     (status, err.message().to_owned())
 }
 
-fn require_local_owner(state: &AppState, headers: &HeaderMap) -> Result<(), (StatusCode, String)> {
+pub(super) fn require_local_owner(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, String)> {
     match authenticated_request(state, headers)? {
         (CallerIdentity::Local, AuthenticatedOrigin::Owner) => Ok(()),
         _ => Err((
@@ -204,7 +292,7 @@ fn resolve_target_machine(
     })
 }
 
-fn validate_tab_requester(
+pub(super) fn validate_tab_requester(
     state: &AppState,
     tab_id: &str,
     is_remote: bool,
@@ -276,6 +364,291 @@ fn map_plugin_input_refusal(
     (status, body)
 }
 
+#[derive(Default)]
+pub(super) struct BrowserActionMeta {
+    pub(super) account_label: Option<String>,
+    pub(super) billing_mode: Option<String>,
+    pub(super) cli_auth_state: Option<String>,
+    pub(super) sdk_auth_state: Option<String>,
+    pub(super) entitlement_state: Option<String>,
+    pub(super) next_action: Option<String>,
+    pub(super) recovery_action: Option<String>,
+    pub(super) callback_supported: Option<bool>,
+}
+
+fn sanitize_optional_meta(value: Option<String>, max_chars: usize) -> Option<String> {
+    value
+        .map(|raw| secure_input::scrub_urls_from_text(&secure_input::sanitize_detail(&raw)))
+        .map(|clean| clean.chars().take(max_chars).collect::<String>())
+        .filter(|s| !s.is_empty())
+}
+
+pub(super) fn validate_verified_browser_action(
+    state: &AppState,
+    resolved_provider_id: Option<&str>,
+    raw_url: &str,
+    meta: BrowserActionMeta,
+) -> Result<SecureInputBrowserAction, (StatusCode, String)> {
+    let provider = resolved_provider_id
+        .and_then(|id| state.svc.agent_registry.provider_arc(id))
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Provider sign-in destination could not be verified".to_owned(),
+            )
+        })?;
+    let cli_login = provider.cli_login().ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "Provider does not declare an official HTTPS sign-in destination".to_owned(),
+        )
+    })?;
+    let (url, destination_host) =
+        secure_input::validate_official_provider_login_url(raw_url, &cli_login.url_pattern)
+            .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+
+    Ok(SecureInputBrowserAction {
+        url,
+        destination_host,
+        account_label: sanitize_optional_meta(meta.account_label, 128),
+        billing_mode: sanitize_optional_meta(meta.billing_mode, 32),
+        cli_auth_state: sanitize_optional_meta(meta.cli_auth_state, 32),
+        sdk_auth_state: sanitize_optional_meta(meta.sdk_auth_state, 32),
+        entitlement_state: sanitize_optional_meta(meta.entitlement_state, 32),
+        next_action: sanitize_optional_meta(meta.next_action, 160),
+        recovery_action: sanitize_optional_meta(meta.recovery_action, 200),
+        callback_supported: Some(meta.callback_supported.unwrap_or(cli_login.code_input)),
+    })
+}
+
+pub(super) async fn resolve_browser_action(
+    state: &AppState,
+    is_tab_requester: bool,
+    target_installation_id: &str,
+    is_remote: bool,
+    consumer: &SecureInputConsumer,
+    browser_url: Option<&str>,
+    meta: BrowserActionMeta,
+) -> Result<Option<SecureInputBrowserAction>, (StatusCode, String)> {
+    let SecureInputConsumer::ProviderLogin {
+        tab_id,
+        provider_id,
+        account,
+        login_id,
+        nonce,
+        epoch,
+        ..
+    } = consumer
+    else {
+        if browser_url.is_some() {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Browser sign-in action is only valid for provider-login requests".to_owned(),
+            ));
+        }
+        return Ok(None);
+    };
+
+    if is_tab_requester && browser_url.is_some() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Agents cannot supply redirect URLs; only verified host-captured provider sign-in URLs are allowed"
+                .to_owned(),
+        ));
+    }
+
+    if !is_tab_requester {
+        if let Some(raw_url) = browser_url {
+            let resolved_provider_id = provider_id.clone().or_else(|| {
+                state
+                    .svc
+                    .mux
+                    .read()
+                    .get_tab(tab_id)
+                    .and_then(|tab| tab.agent_type.clone())
+            });
+            return validate_verified_browser_action(
+                state,
+                resolved_provider_id.as_deref(),
+                raw_url,
+                meta,
+            )
+            .map(Some);
+        }
+    }
+
+    if !is_remote {
+        let Some(local) =
+            codeterm_service_core::service::agent_runtime::login::pending_cli_browser_action(
+                &state.svc,
+                tab_id,
+                provider_id.as_deref(),
+                account.as_deref(),
+                login_id.as_deref(),
+                nonce.as_deref(),
+                *epoch,
+            )
+        else {
+            return Ok(None);
+        };
+        return validate_verified_browser_action(
+            state,
+            Some(local.provider_id.as_str()),
+            &local.url,
+            BrowserActionMeta {
+                account_label: meta.account_label.or(local.account_label),
+                billing_mode: meta.billing_mode.or(local.billing_mode),
+                cli_auth_state: meta.cli_auth_state.or(local.cli_auth_state),
+                sdk_auth_state: meta.sdk_auth_state.or(local.sdk_auth_state),
+                entitlement_state: meta.entitlement_state.or(local.entitlement_state),
+                next_action: meta.next_action,
+                recovery_action: meta.recovery_action,
+                callback_supported: meta.callback_supported.or(local.callback_supported),
+            },
+        )
+        .map(Some);
+    }
+
+    // Remote target: retrieve verified browser action directly from the Full-access paired
+    // peer using the owner daemon's signed Owner origin and exact pending scope, then
+    // independently re-validate URL and metadata on the owner host.
+    let (Some(pid), Some(lid), Some(n), Some(ep)) = (
+        provider_id.as_deref(),
+        login_id.as_deref(),
+        nonce.as_deref(),
+        *epoch,
+    ) else {
+        return Ok(None);
+    };
+    let scope = serde_json::json!({
+        "targetInstallationId": target_installation_id,
+        "tabId": tab_id,
+        "providerId": pid,
+        "account": account,
+        "loginId": lid,
+        "nonce": n,
+        "epoch": ep,
+    });
+    let reply = match crate::mesh_routes::relay::fetch_owner_remote_browser_action(
+        state,
+        target_installation_id,
+        scope,
+    )
+    .await
+    {
+        Ok(resp) => resp,
+        Err((StatusCode::FORBIDDEN, reason)) => return Err((StatusCode::FORBIDDEN, reason)),
+        Err((status, reason)) => {
+            log::debug!(
+                "[secure_input] remote owner browser-action lookup skipped: status={status} reason={reason}"
+            );
+            return Ok(None);
+        }
+    };
+    if !reply.ok {
+        if reply.status == StatusCode::FORBIDDEN.as_u16() {
+            return Err((
+                StatusCode::FORBIDDEN,
+                reply
+                    .error
+                    .unwrap_or_else(|| "Remote peer denied owner browser-action lookup".to_owned()),
+            ));
+        }
+        return Ok(None);
+    }
+    let Some(data) = reply.data else {
+        return Ok(None);
+    };
+    let remote_action: codeterm_service_core::service::agent_runtime::login::PendingCliBrowserAction =
+        serde_json::from_value(data).map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Remote peer returned malformed sign-in browser action metadata".to_owned(),
+            )
+        })?;
+    if remote_action.provider_id != pid
+        || account
+            .as_deref()
+            .is_some_and(|expected| expected != remote_action.account)
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Remote peer returned sign-in metadata for a mismatched provider or account".to_owned(),
+        ));
+    }
+    validate_verified_browser_action(
+        state,
+        Some(pid),
+        &remote_action.url,
+        BrowserActionMeta {
+            account_label: remote_action.account_label.or(meta.account_label),
+            billing_mode: remote_action.billing_mode.or(meta.billing_mode),
+            cli_auth_state: remote_action.cli_auth_state.or(meta.cli_auth_state),
+            sdk_auth_state: remote_action.sdk_auth_state.or(meta.sdk_auth_state),
+            entitlement_state: remote_action.entitlement_state.or(meta.entitlement_state),
+            next_action: meta.next_action,
+            recovery_action: meta.recovery_action,
+            callback_supported: remote_action.callback_supported.or(meta.callback_supported),
+        },
+    )
+    .map(Some)
+}
+
+async fn fetch_pending_browser_action(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<BrowserActionScopeBody>,
+) -> Result<
+    (
+        HeaderMap,
+        Json<codeterm_service_core::service::agent_runtime::login::PendingCliBrowserAction>,
+    ),
+    (StatusCode, String),
+> {
+    require_delivery_authority(&state, &headers)?;
+    let own_id = state.mesh.lock().status().instance_id;
+    if body.target_installation_id != own_id {
+        return Err((
+            StatusCode::CONFLICT,
+            "Browser action request belongs to a different installation".to_owned(),
+        ));
+    }
+    let action = codeterm_service_core::service::agent_runtime::login::pending_cli_browser_action(
+        &state.svc,
+        &body.tab_id,
+        Some(body.provider_id.as_str()),
+        body.account.as_deref(),
+        Some(body.login_id.as_str()),
+        Some(body.nonce.as_str()),
+        Some(body.epoch),
+    )
+    .ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            "No matching pending provider sign-in for the exact binding".to_owned(),
+        )
+    })?;
+    let provider = state
+        .svc
+        .agent_registry
+        .provider_arc(&action.provider_id)
+        .ok_or_else(|| {
+            (
+                StatusCode::BAD_REQUEST,
+                "Provider sign-in destination could not be verified".to_owned(),
+            )
+        })?;
+    let cli_login = provider.cli_login().ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "Provider does not declare an official HTTPS sign-in destination".to_owned(),
+        )
+    })?;
+    secure_input::validate_official_provider_login_url(&action.url, &cli_login.url_pattern)
+        .map_err(|reason| (StatusCode::BAD_REQUEST, reason))?;
+    Ok(no_store_json(action))
+}
+
 async fn create_request(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -298,6 +671,7 @@ async fn create_request(
         ConsumerParseOptions {
             overwrite: body.overwrite,
             provider_id: body.provider_id,
+            account: body.account,
             login_id: body.login_id,
             session_id: body.session_id,
             nonce: body.nonce,
@@ -337,6 +711,27 @@ async fn create_request(
         None
     };
 
+    let browser_action = resolve_browser_action(
+        &state,
+        requester_tab_id.is_some(),
+        &target_machine.installation_id,
+        target_machine.is_remote,
+        &consumer,
+        body.browser_url.as_deref(),
+        BrowserActionMeta {
+            account_label: body.account_label,
+            billing_mode: body.billing_mode,
+            cli_auth_state: body.cli_auth_state,
+            sdk_auth_state: body.sdk_auth_state,
+            entitlement_state: body.entitlement_state,
+            next_action: body.next_action,
+            recovery_action: body.recovery_action,
+            callback_supported: body.callback_supported,
+        },
+    )
+    .await?;
+
+    let is_tab_requester = requester_tab_id.is_some();
     let view = state
         .svc
         .secure_input()
@@ -349,15 +744,25 @@ async fn create_request(
                 kind: body.kind,
                 reason: body.reason,
                 requester_tab_id,
+                requester_peer_id: None,
                 ttl_secs: body.ttl_secs,
                 plugin_input,
+                browser_action,
+                target_profile: None,
+                awaiting_owner_start: false,
+                owner_start_methods: None,
             },
             secure_input::now_ms(),
         )
         .map_err(map_service_error)?;
 
     secure_input::emit_requests_changed(&state.svc);
-    Ok(no_store_json(view))
+    let response_view = if is_tab_requester {
+        view.redacted_for_requester()
+    } else {
+        view
+    };
+    Ok(no_store_json(response_view))
 }
 
 async fn list_requests(
@@ -365,7 +770,9 @@ async fn list_requests(
     headers: HeaderMap,
 ) -> Result<(HeaderMap, Json<serde_json::Value>), (StatusCode, String)> {
     require_local_owner(&state, &headers)?;
-    let requests = state.svc.secure_input().list(secure_input::now_ms());
+    let now = secure_input::now_ms();
+    browser_refresh::reconcile_stale_browser_actions(&state, now);
+    let requests = state.svc.secure_input().list(now);
     Ok(no_store_json(serde_json::json!({ "requests": requests })))
 }
 
@@ -375,22 +782,23 @@ async fn get_request(
     Path(id): Path<String>,
 ) -> Result<(HeaderMap, Json<SecureInputRequestView>), (StatusCode, String)> {
     let caller = authenticated_request(&state, &headers)?;
-    let view = state
-        .svc
-        .secure_input()
-        .get(&id, secure_input::now_ms())
-        .ok_or_else(|| {
-            (
-                StatusCode::NOT_FOUND,
-                format!("Secure input request '{id}' not found"),
-            )
-        })?;
+    let now = secure_input::now_ms();
+    if matches!(caller, (CallerIdentity::Local, AuthenticatedOrigin::Owner)) {
+        browser_refresh::reconcile_stale_browser_actions(&state, now);
+    }
+    let view = state.svc.secure_input().get(&id, now).ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("Secure input request '{id}' not found"),
+        )
+    })?;
     match caller {
         (CallerIdentity::Local, AuthenticatedOrigin::Owner) => Ok(no_store_json(view)),
         (CallerIdentity::Tab(caller), _)
-            if view.requester_tab_id.as_deref() == Some(caller.tab_id.as_str()) =>
+            if view.requester_peer_id.is_none()
+                && view.requester_tab_id.as_deref() == Some(caller.tab_id.as_str()) =>
         {
-            Ok(no_store_json(view))
+            Ok(no_store_json(view.redacted_for_requester()))
         }
         _ => Err((
             StatusCode::FORBIDDEN,
@@ -429,7 +837,12 @@ async fn cancel_request(
         )
         .map_err(map_service_error)?;
     secure_input::emit_requests_changed(&state.svc);
-    Ok(no_store_json(view))
+    let response_view = if is_owner {
+        view
+    } else {
+        view.redacted_for_requester()
+    };
+    Ok(no_store_json(response_view))
 }
 
 async fn submit_request(

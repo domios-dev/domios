@@ -1,5 +1,89 @@
 use super::*;
-use crate::multiplexer::types::PendingDeliveryChannel;
+
+#[tokio::test]
+async fn resolved_api_and_sso_general_leave_bootstrap_for_existing_delivery() {
+    for mode in ["api", "sso"] {
+        let (fixture, tab, _peer, _cleanup) =
+            engine::sync_fixture::sdk_subscription_general_fixture(
+                engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+            );
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&tab)
+            .unwrap()
+            .protected = true;
+        let session = engine::for_tab(&tab).unwrap();
+        session.login.lock().auth_authority.as_mut().unwrap()["billingMode"] =
+            serde_json::json!(mode);
+        assert!(!retire_owner_only_general(&fixture.service, &session).await);
+    }
+}
+
+#[tokio::test]
+async fn owner_only_general_keeps_attempted_claimed_and_other_pending_input() {
+    let reminder = ServiceContext::general_startup_reminder();
+    for (payload, attempted, claimed) in [
+        (reminder.as_str(), true, false),
+        (reminder.as_str(), false, true),
+        ("opaque other input", false, false),
+    ] {
+        let (fixture, tab, _peer, _cleanup) =
+            engine::sync_fixture::sdk_subscription_general_fixture(
+                engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+            );
+        let service = &fixture.service;
+        service.mux.write().get_tab_mut(&tab).unwrap().protected = true;
+        fixture.install_seeded_storage_desk();
+        let session = engine::for_tab(&tab).unwrap();
+        let send_id = uuid::Uuid::new_v4().to_string();
+        service
+            .create_pending_delivery_with_send_id(
+                &tab,
+                PendingDeliveryChannel::InteractiveInput,
+                payload,
+                Some(&send_id),
+            )
+            .unwrap();
+        let retained = {
+            let mut mux = service.mux.write();
+            let record = mux
+                .get_tab_mut(&tab)
+                .unwrap()
+                .pending_delivery
+                .as_mut()
+                .unwrap();
+            if attempted {
+                record
+                    .begin_attempt(crate::service::launch_delivery::next_attempt())
+                    .unwrap();
+                record.mark_unconfirmed();
+            }
+            record.clone()
+        };
+        if claimed {
+            service
+                .chat_send_ledger
+                .start_runtime_claim(&tab, payload, &send_id)
+                .unwrap();
+        }
+        assert!(retire_owner_only_general(service, &session).await);
+        let mux = service.mux.read();
+        assert_eq!(
+            mux.get_tab(&tab).unwrap().pending_delivery.as_ref(),
+            Some(&retained)
+        );
+        assert_eq!(
+            service
+                .pending_delivery_payloads
+                .resolve(&retained)
+                .unwrap(),
+            payload
+        );
+    }
+}
+
 #[test]
 fn startup_uses_the_existing_claim_and_never_replays_an_attempt_after_resume() {
     let mut record = PendingDeliveryRecord::new(
