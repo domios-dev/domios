@@ -48,6 +48,7 @@ import { useComposerInsertions } from "./useComposerInsertions";
 import { ComposerCapsuleField } from "./ComposerCapsuleField";
 import { ComposerTextInput } from "./ComposerTextInput";
 import { useComposerMentionTokens } from "./useComposerMentionTokens";
+import { useComposerPaste } from "./useComposerPaste";
 import { ComposerMentionHighlight } from "./ComposerMentionHighlight";
 import { capsuleSpans, capsulesInDraft, hasCapsuleTokens } from "./composerCapsules";
 import { replaceTextareaRange, useComposerCapsules, type InlineAttachmentSink } from "./useComposerCapsules";
@@ -359,6 +360,8 @@ function ChatComposerImpl({
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
   const capsules = useComposerCapsules({ tabId, textareaRef, sinkRef: inlineAttachmentSink, onError: flagComposerError,
     keepTextInline: Boolean(tabProvider && !provider?.attachments?.filePaths), focusAttachments: !transcriptOwner });
+  const paste = useComposerPaste({ draft: input, registryRef: capsules.registryRef, pasteFiles: handlePasteEvent,
+    pasteText: [(event, text) => mentionTokens.handlePaste(event, capsules.fromPortable, text), capsules.handlePaste] });
   const addLiveFiles = useLatestCallback((event: Event) => {
     const detail = (event as CustomEvent<LiveTranscriptFiles>).detail;
     if (detail?.ownerId !== tabId || !textareaRef.current) return;
@@ -870,11 +873,12 @@ function ChatComposerImpl({
         {reply.reply && <ReplyQuote label={reply.reply.label} excerpt={reply.reply.excerpt} onRemove={() => { reply.clear(); refocusComposer(); }} />}
         {attachments.length > 0 && <ComposerBubbleRow attachments={attachments} onRemove={removeAttachment} />}
       </>}
-      cardFooter={draftSaveHint ? (
-        <span role="note" data-testid="draft-save-hint" className="text-[11px] text-[var(--ct-muted-fg)]">
+      cardFooter={(draftSaveHint || paste.notice) ? <>
+        {paste.notice && <span role="status" className="text-[11px] text-[var(--ct-muted-fg)]">{paste.notice}</span>}
+        {draftSaveHint && <span role="note" data-testid="draft-save-hint" className="text-[11px] text-[var(--ct-muted-fg)]">
           Draft kept in memory — local save unavailable
-        </span>
-      ) : undefined}
+        </span>}
+      </> : undefined}
     >
       {transcriptionFailure && <TranscriberSetupAction reason={transcriptionFailure} />}
       <SlashPicker
@@ -896,6 +900,7 @@ function ChatComposerImpl({
         textareaRef={textareaRef}
         marginPx={composerLayout.editorPx > COMPOSER_MIN_HEIGHT ? 8 : 0}
         onRemove={capsules.remove}
+        onReplacePath={capsules.replacePath}
         uploads={capsules.uploads.uploads}
         onRetry={(id) => { void capsules.uploads.retry(id); }}
       >
@@ -1062,16 +1067,7 @@ function ChatComposerImpl({
               void handlePasteEvent(e.nativeEvent);
               return;
             }
-            if (mentionTokens.handlePaste(e, capsules.fromPortable)) return;
-            if (capsules.handlePaste(e)) return;
-            const data = e.clipboardData;
-            const hasFiles = data.files?.length || Array.from(data.items ?? []).some((item) => item.kind === "file");
-            if (hasFiles) {
-              const text = data.getData("text/plain");
-              e.preventDefault();
-              if (text) replaceTextareaRange(e.currentTarget, e.currentTarget.selectionStart, e.currentTarget.selectionEnd, text);
-            }
-            void handlePasteEvent(e.nativeEvent);
+            paste.handlePaste(e);
           }}
           onCopy={(e) => { capsules.snapSelection(e.currentTarget); if (!mentionTokens.handleCopy(e, false, capsules.toPortable)) capsules.handleCopy(e, false); }}
           onCut={(e) => { if (liveLocked) { e.preventDefault(); return; } capsules.snapSelection(e.currentTarget); if (!mentionTokens.handleCopy(e, true, capsules.toPortable)) capsules.handleCopy(e, true); }}
