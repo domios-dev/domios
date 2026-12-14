@@ -92,6 +92,23 @@ export function meetsMinVersion(actualRaw, minRaw) {
   return true;
 }
 
+const LAUNCHER_TARGET = /"%(?:~dp0|dp0%)\\?([^"%]+\.(?:exe|m?js))"/gi;
+
+// npm installs Claude on Windows as a .cmd launcher, which Node cannot start without a shell: use what it runs.
+function launcherTarget(launcher, fsPort) {
+  const text = String(fsPort.readFileSync(launcher, "utf8")).slice(0, 8192);
+  for (const [, relative] of text.matchAll(LAUNCHER_TARGET)) {
+    const target = path.resolve(path.dirname(launcher), relative);
+    if (path.basename(target).toLowerCase() === "node.exe") continue;
+    try {
+      if (fsPort.statSync(target).isFile()) return target;
+    } catch {
+      // Try the launcher's next candidate.
+    }
+  }
+  return null;
+}
+
 export function validateExecutablePath(execPath, fsPort = fs, platform = process.platform) {
   if (typeof execPath !== "string" || !execPath.trim()) {
     return { ok: false, reason: "Claude executable path is missing" };
@@ -114,6 +131,12 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
         ok: false,
         reason: `Claude executable lacks execute permissions (${normalized}); run chmod +x or reinstall Claude Code`,
       };
+    }
+    if (platform === "win32" && /\.(?:cmd|bat)$/i.test(normalized)) {
+      const target = launcherTarget(normalized, fsPort);
+      return target
+        ? { ok: true, path: target }
+        : { ok: false, reason: `Domios can't start Claude Code from ${normalized}. Install Claude Code again, then retry.` };
     }
   } catch {
     return { ok: false, reason: "Claude executable path does not exist or is unreadable" };

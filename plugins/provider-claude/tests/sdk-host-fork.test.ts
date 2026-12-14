@@ -63,7 +63,7 @@ function makeSessionMessagesABC(sid = SOURCE_SID) {
 
 async function run() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-fork-host-"));
-  const fakeCli = path.join(tmpDir, process.platform === "win32" ? "claude.cmd" : "claude");
+  const fakeCli = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
   fs.writeFileSync(fakeCli, "echo ok\n");
   fs.chmodSync(fakeCli, 0o755);
 
