@@ -87,10 +87,7 @@ export function AudioBlock({ src, label, meta, bare = false, onOpen }: AudioBloc
         }}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
-        onLoadedMetadata={(event) => {
-          lease.loaded();
-          setDuration(event.currentTarget.duration || 0);
-        }}
+        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)}
         onDurationChange={(event) => setDuration(event.currentTarget.duration || 0)}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime || 0)}
         onError={() => { if (!lease.renew()) setPlaybackError("Audio playback failed."); }}

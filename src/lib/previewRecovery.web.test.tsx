@@ -196,6 +196,21 @@ it("leases a picture again by itself each time its address stops working", async
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
+it.each(["audio", "video"])("renews broken %s only once, even when its header loads", async (kind) => {
+  let leases = 0;
+  serve(path => Response.json(path.endsWith("/media/lease") ? { lease: `lease-${leases += 1}` } : {}));
+  await show(`<ds-${kind} src="C:/pad/broken.${kind === "audio" ? "mp3" : "mp4"}" />`);
+  for (let failure = 0; failure < 3; failure += 1) {
+    await act(async () => {
+      host.querySelector(kind)!.dispatchEvent(new Event("loadedmetadata"));
+      host.querySelector(kind)!.dispatchEvent(new Event("error"));
+    });
+    await act(settleDaemon);
+  }
+  expect(leases).toBe(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("playback failed");
+});
+
 it("shows Retry when a comparison image cannot be decoded", async () => {
   serve(() => Response.json({ lease: "broken" }));
   await show(pairs.split("\n\n")[0]);

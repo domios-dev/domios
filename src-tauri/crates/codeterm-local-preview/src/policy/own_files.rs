@@ -122,13 +122,12 @@ pub(super) fn is_grantable(
         })
 }
 
-/// A share mapped to a drive letter is an ordinary project root; a local volume is not, nor is the
-/// administrative share (`C$`) of a whole remote disk.
+/// A share mapped to a drive letter is an ordinary project root; a local volume is not, nor is a
+/// hidden share (`C$`, `ADMIN$`).
 fn is_volume_root(root: &Path) -> bool {
     let key = denial_key(root);
     let share = key.trim_end_matches('/').rsplit('/').next();
-    root.parent().is_none()
-        && (!is_network(root) || share.is_some_and(|name| name.len() == 2 && name.ends_with('$')))
+    root.parent().is_none() && (!is_network(root) || share.is_some_and(|name| name.ends_with('$')))
 }
 
 #[cfg(windows)]

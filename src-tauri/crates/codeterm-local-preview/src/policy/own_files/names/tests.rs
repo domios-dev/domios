@@ -5,12 +5,12 @@ fn ordinary_project_files_open_whatever_words_they_contain() {
     for path in [
         "design-tokens.png",
         "api-token.png",
-        "secrets/shot.png",
         "password-reset.png",
         "password-reset.mp4",
         "src/tokenizer.rs",
         "src/credential_stamp.rs",
         "public_key.ts",
+        "primary_key.rs",
         "auth.ts",
         "auth-flow.md",
         "docs/password-policy.md",
@@ -79,6 +79,14 @@ fn files_made_to_hold_secrets_need_a_reference() {
         "passwords.csv",
         "secrets/prod.yaml",
         "client_secrets/google.json",
+        ".env.sh",
+        ".env.ts",
+        ".env.png",
+        "id_rsa.ts",
+        "id_ed25519.png",
+        "secrets/prod.sh",
+        "secrets/shot.png",
+        "config/credentials/load.rs",
         ".ssh/config",
         ".aws/config",
     ] {
@@ -87,7 +95,8 @@ fn files_made_to_hold_secrets_need_a_reference() {
 }
 
 #[test]
-fn inside_a_secret_folder_data_needs_a_reference_and_pictures_do_not() {
+fn every_file_of_a_secret_folder_needs_a_reference() {
     assert!(is_sensitive("prod.yaml", true));
-    assert!(!is_sensitive("shot.png", true));
+    assert!(is_sensitive("shot.png", true));
+    assert!(is_sensitive("load.rs", true));
 }

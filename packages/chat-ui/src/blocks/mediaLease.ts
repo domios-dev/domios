@@ -149,7 +149,7 @@ export interface MediaLeaseControls {
   retry: () => void;
   /** The element could not load its address: leases a new one, or returns false if that was tried already. */
   renew: () => boolean;
-  /** The element loaded its address, so a later failure may renew again. */
+  /** The whole file loaded, so a later failure may renew again; a media header alone proves nothing. */
   loaded: () => void;
 }
 
@@ -159,7 +159,7 @@ export function useMediaLease(path: string | undefined, enabled = true): MediaLe
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<MediaLeaseState>(() => (path && enabled ? LOADING : IDLE));
   const generation = useRef(0);
-  const renewedPath = useRef<string | null>(null);
+  const renewed = useRef(new Set<string>());
 
   useEffect(() => {
     if (!path || !enabled) {
@@ -195,13 +195,13 @@ export function useMediaLease(path: string | undefined, enabled = true): MediaLe
   return {
     ...state,
     retry: () => {
-      renewedPath.current = null;
+      if (path) renewed.current.delete(path);
       if (path) leaseCache.delete(cacheKey(tabId, path));
       setAttempt((value) => value + 1);
     },
     renew: () => {
-      if (!path || renewedPath.current === path) return false;
-      renewedPath.current = path;
+      if (!path || renewed.current.has(path)) return false;
+      renewed.current.add(path);
       // Another card may have renewed the same file already.
       const key = cacheKey(tabId, path);
       if (leaseCache.get(key)?.url === state.url) leaseCache.delete(key);
@@ -209,6 +209,6 @@ export function useMediaLease(path: string | undefined, enabled = true): MediaLe
       setAttempt((value) => value + 1);
       return true;
     },
-    loaded: () => { renewedPath.current = null; },
+    loaded: () => { if (path) renewed.current.delete(path); },
   };
 }

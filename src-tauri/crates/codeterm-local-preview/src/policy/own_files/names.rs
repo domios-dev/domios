@@ -1,4 +1,5 @@
 use super::super::is_domios_instance_dir;
+use crate::html_preview::is_media_extension;
 
 /// Folders that are private because of where they are; a project may use the same names freely.
 pub(super) const PRIVATE_HOME_FOLDERS: &[&str] = &[
@@ -54,8 +55,8 @@ pub(super) fn is_secret_folder(name: &str) -> bool {
     )
 }
 
-/// Whether a file nobody named needs the chat to name it first. Its kind decides: pictures, media
-/// and source code never do, and words such as `token` count only in data and config files.
+/// Whether a file nobody named needs the chat to name it first. Secret stores and folders always
+/// do; words such as `token` in an ordinary name say nothing about a picture or source code.
 pub(super) fn is_sensitive(relative: &str, in_secret_folder: bool) -> bool {
     let relative = relative.to_ascii_lowercase();
     let (folders, name) = relative.rsplit_once('/').unwrap_or(("", &relative));
@@ -71,15 +72,20 @@ pub(super) fn is_sensitive(relative: &str, in_secret_folder: bool) -> bool {
         Some((stem, extension)) if !stem.is_empty() => (stem, extension),
         _ => (name, ""),
     };
-    if is_media(extension) || is_source_code(extension) {
+    let folder = folders.rsplit('/').next().unwrap_or_default();
+    if in_secret_folder
+        || folders.split('/').any(is_secret_folder)
+        || is_secret_store(name, extension, folder)
+    {
+        return true;
+    }
+    if is_media_extension(extension) || is_source_code(extension) {
         return false;
     }
-    let folder = folders.rsplit('/').next().unwrap_or_default();
-    is_secret_store(name, stem, extension, folder)
+    stem.ends_with("_key")
+        || name.contains("kubeconfig")
         || is_data(extension)
-            && (in_secret_folder
-                || folders.split('/').any(is_secret_folder)
-                || names_a_secret(name)
+            && (names_a_secret(name)
                 || stem
                     .split(['.', '-', '_'])
                     .any(|part| matches!(part, "auth" | "oauth" | "oauth2" | "authentication")))
@@ -98,12 +104,6 @@ fn without_backup_suffix(mut name: &str) -> &str {
         }
         name = shorter;
     }
-}
-
-fn is_media(extension: &str) -> bool {
-    const KINDS: &str = "png jpg jpeg gif webp avif bmp svg ico tif tiff heic heif psd \
-        mp3 wav ogg oga m4a weba flac aac opus mp4 m4v webm mov mkv avi glb gltf";
-    KINDS.split_whitespace().any(|kind| kind == extension)
 }
 
 fn is_source_code(extension: &str) -> bool {
@@ -137,7 +137,7 @@ fn names_a_secret(name: &str) -> bool {
 }
 
 /// Files made to hold keys or sign-ins, whatever the project calls them.
-fn is_secret_store(name: &str, stem: &str, extension: &str, folder: &str) -> bool {
+fn is_secret_store(name: &str, extension: &str, folder: &str) -> bool {
     const KINDS: &str = "env pem key ppk asc age gpg p8 p12 pfx jks keystore kdbx ovpn tfstate \
         tfvars secret secrets token credentials password";
     const NAMES: &str = ".netrc _netrc .npmrc .yarnrc .yarnrc.yml .pypirc .curlrc .wgetrc .pgpass \
@@ -147,8 +147,6 @@ fn is_secret_store(name: &str, stem: &str, extension: &str, folder: &str) -> boo
         || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "ssh_host_"]
             .iter()
             .any(|prefix| name.starts_with(prefix))
-        || stem.ends_with("_key")
-        || name.contains("kubeconfig")
         || name.starts_with('.') && name.ends_with("_history")
         || KINDS.split_whitespace().any(|kind| kind == extension)
         || NAMES.split_whitespace().any(|store| store == name)

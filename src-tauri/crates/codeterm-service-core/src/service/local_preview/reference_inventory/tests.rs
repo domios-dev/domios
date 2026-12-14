@@ -230,7 +230,8 @@ fn replacement_binding_change_and_shutdown_revoke_indexed_references() {
 fn inventory_still_denies_referenced_private_and_secret_paths() {
     let (fixture, tab, _) = fixture();
     let root = codeterm_local_preview::html_preview::preview_test_root(fixture.temp.path());
-    let secret = root.join("auth-token.png");
+    let secret = root.join("secrets/auth-token.png");
+    std::fs::create_dir(root.join("secrets")).unwrap();
     let private = root.join("private.png");
     for path in [&secret, &private] {
         std::fs::write(path, b"private").unwrap();

@@ -61,7 +61,9 @@ impl Layout {
 }
 
 fn read(policy: &PreviewPolicy, path: &Path) -> Result<(), String> {
-    read_local_preview_file_guarded(path.to_str().unwrap(), "document", |path, canonical| {
+    let picture = path.extension().is_some_and(|extension| extension == "png");
+    let kind = if picture { "image" } else { "document" };
+    read_local_preview_file_guarded(path.to_str().unwrap(), kind, |path, canonical| {
         policy.authorize(path, canonical)
     })
     .map(drop)
@@ -91,6 +93,8 @@ fn own_files_never_cover_secrets_private_roots_foreign_pads_or_escapes() {
     for path in [
         layout.own_pad.join("api-token.json"),
         layout.own_pad.join("secrets/prod.yaml"),
+        layout.own_pad.join("secrets/shot.png"),
+        layout.workspace.join(".env.ts"),
         layout.workspace.join(".env"),
         layout.workspace.join("credentials.json"),
         layout.configured.join("shot.png"),
@@ -320,14 +324,16 @@ fn links_inside_own_folders_stay_refused() {
 }
 
 #[test]
-fn a_shell_inside_a_secret_folder_opens_pictures_but_not_its_data() {
+fn a_shell_inside_a_secret_folder_needs_every_file_named() {
     let layout = Layout::new();
     let folder = layout.workspace.join("client_secrets");
     let picture = layout.write(folder.join("shot.png"));
     let data = layout.write(folder.join("prod.yaml"));
     let policy = layout.policy_in(&folder, &[]).with_own_files();
-    assert!(read(&policy, &picture).is_ok());
-    assert!(read(&policy, &data).is_err());
+    for path in [&picture, &data] {
+        assert!(read(&policy, path).is_err());
+        assert!(read(&layout.policy_in(&folder, &[path]), path).is_ok());
+    }
 }
 
 fn link(target: &Path, link: &Path) {

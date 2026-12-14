@@ -64,7 +64,10 @@ fn a_mapped_share_is_a_project_root_but_a_whole_disk_or_the_home_is_not() {
     let local = homes();
     assert!(grants(r"\\?\UNC\server\projects\", r"Z:\", &local));
     assert!(grants(r"\\?\UNC\server\projects\repo", r"Z:\repo", &local));
-    assert!(!grants(r"\\?\UNC\server\c$\", r"Z:\", &local));
+    for hidden in ["c$", "ADMIN$", "backup$"] {
+        let root = format!(r"\\?\UNC\server\{hidden}\");
+        assert!(!grants(&root, r"Z:\", &local), "{hidden}");
+    }
     assert!(!grants(r"\\?\D:\", r"D:\", &local));
 
     let network = [("h:/".to_owned(), "unc/server/ann".to_owned())];

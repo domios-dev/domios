@@ -149,3 +149,23 @@ fn rejects_oversized_source_text() {
             .contains("exceeds")
     );
 }
+
+#[test]
+fn text_named_like_media_is_never_shown_as_a_document() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = preview_test_root(temp.path());
+    for name in ["key.png", "KEY.PNG", "key.svg", "key.mp3", "key.gltf"] {
+        let path = root.join(name);
+        std::fs::write(&path, "opaque text").unwrap();
+        let error =
+            read_local_preview_file_guarded(path.to_str().unwrap(), "document", |_, _| Ok(()))
+                .unwrap_err();
+        assert_eq!(refusal_reason(&error), "unsupported_kind", "{name}");
+    }
+    let model = root.join("key.gltf").to_string_lossy().into_owned();
+    assert!(
+        check_local_preview_files_guarded(vec![model], |_, _| Ok(()))
+            .paths
+            .is_empty()
+    );
+}

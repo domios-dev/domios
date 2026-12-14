@@ -128,7 +128,6 @@ export function VideoBlock({
               mediaCoordinator.notifyPlay(id);
               onOpen?.();
             }}
-            onLoadedMetadata={videoLease.loaded}
             onError={() => { if (!videoLease.renew()) setPlaybackError("Video playback failed."); }}
           />
         )}
