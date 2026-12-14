@@ -22,14 +22,21 @@ pub struct ProviderSignals {
 
 impl ProviderSignals {
     pub fn access_lost(&self) -> bool {
-        self.api_error == Some(ApiErrorKind::Authentication)
+        matches!(
+            self.api_error,
+            Some(ApiErrorKind::Authentication | ApiErrorKind::Billing)
+        )
     }
 
     pub fn access_state(&self) -> Option<crate::pty::AgentLiveState> {
         self.access_lost().then(|| {
             crate::pty::TabVerdict {
                 state: crate::pty::TimelineState::Question,
-                subtype: Some(crate::pty::QuestionSubtype::Auth),
+                subtype: Some(if self.api_error == Some(ApiErrorKind::Billing) {
+                    crate::pty::QuestionSubtype::Error
+                } else {
+                    crate::pty::QuestionSubtype::Auth
+                }),
             }
             .into()
         })
@@ -42,7 +49,10 @@ impl ProviderSignals {
             }
         }
         if (incoming.api_error.is_some() && !self.access_lost())
-            || incoming.api_error == Some(ApiErrorKind::Authentication)
+            || matches!(
+                incoming.api_error,
+                Some(ApiErrorKind::Authentication | ApiErrorKind::Billing)
+            )
             || incoming.clears_api_error
         {
             self.api_error = incoming.api_error;

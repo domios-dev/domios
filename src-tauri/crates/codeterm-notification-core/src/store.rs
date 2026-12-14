@@ -513,8 +513,8 @@ impl NotificationStore {
     }
 
     /// The condition resolved, so a later recurrence is a fresh transition.
-    pub fn observe_condition_absent(&mut self, scope: &str, condition: &str) {
-        self.conditions.observe_absent(scope, condition);
+    pub fn observe_condition_absent(&mut self, scope: &str, condition: &str) -> bool {
+        self.conditions.observe_absent(scope, condition)
     }
 
     pub fn supersede_question(&mut self, scope: &str, event_key: &str) {

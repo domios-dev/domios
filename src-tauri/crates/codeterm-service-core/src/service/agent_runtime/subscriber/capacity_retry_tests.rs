@@ -887,3 +887,39 @@ async fn runtime_output_in_a_later_turn_clears_the_access_state_and_the_refusal_
         .unwrap();
     assert!(!lost());
 }
+
+#[tokio::test]
+async fn runtime_billing_row_sets_the_billing_reason_and_offers_one_retry() {
+    let scene = fixtures::scene();
+    let svc = &scene.fixture.service;
+    fail(
+        &scene,
+        "refused",
+        json!({"apiError":"billing","actionUrl":"https://provider.test/settings/billing"}),
+        1,
+    )
+    .await;
+    let tab = scene.session.context.lock().tab_id.clone();
+    assert_eq!(
+        svc.mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .provider_signals
+            .api_error,
+        Some(codeterm_provider_signals::ApiErrorKind::Billing)
+    );
+    assert!(svc.ext::<DelayedSendQueue>().list(None).is_empty());
+    assert_eq!(
+        scene
+            .session
+            .cache
+            .lock()
+            .snapshot()
+            .iter()
+            .filter(|item| item.system_subtype.as_deref()
+                == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE))
+            .count(),
+        1
+    );
+}

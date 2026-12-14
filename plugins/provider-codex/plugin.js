@@ -4421,6 +4421,7 @@ function classifyAccessError(error, record6) {
     const code = statusCode2(value);
     return code != null && match(code);
   });
+  if (named(["billing_error"])) return "billing";
   if (named(authExpiry)) return "auth_expiry";
   if (named(["authError"]) || prefixed("oauth_") || prefixed("authentication_") || status((code) => code === 401 || code === 403) || named(authentication)) return "authentication";
   if (named(usage2)) return "usage_limit";

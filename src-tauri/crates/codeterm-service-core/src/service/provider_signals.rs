@@ -1,9 +1,10 @@
 use super::ServiceContext;
 use crate::agent::tab_state::{Surface, TabState, TabStateAction, TabStateClassification};
 use crate::service::MuxEmitCause;
-use codeterm_provider_signals::{ApiErrorKind, PermissionMode};
+use codeterm_provider_signals::{ApiErrorKind, PermissionMode, SessionObservations};
 use codeterm_types::agent::provider_signals::ProviderSignals;
 
+mod billing;
 pub(crate) mod incident;
 mod update;
 use incident::{deliver_turn, incident, incident_transition, IncidentTransition};
@@ -55,8 +56,9 @@ fn classify_health(
     api_error: Option<ApiErrorKind>,
     fallback: Option<TabStateClassification>,
 ) -> Option<TabStateClassification> {
-    let access_lost = api_error == Some(ApiErrorKind::Authentication);
-    let state = if access_lost {
+    let sign_in_lost = api_error == Some(ApiErrorKind::Authentication);
+    let access_lost = sign_in_lost || api_error == Some(ApiErrorKind::Billing);
+    let state = if sign_in_lost {
         log::debug!("[provider-access] state=access_lost");
         Some(TabState::WaitingOnAuth)
     } else {
@@ -70,7 +72,7 @@ fn classify_health(
                 log::debug!("[provider-access] state=rate_limited");
                 Some(TabState::RateLimited)
             }
-            Some(ApiErrorKind::ServerOverloaded | ApiErrorKind::Other) => {
+            Some(ApiErrorKind::Billing | ApiErrorKind::ServerOverloaded | ApiErrorKind::Other) => {
                 log::debug!("[provider-access] state=unknown");
                 Some(TabState::Unknown)
             }
@@ -151,7 +153,12 @@ pub fn apply(
         }
     }
     if transition != IncidentTransition::Unchanged {
-        incident(svc, tab_id, session, nonce, transition);
+        let action_url = records.iter().rev().find_map(|record| {
+            let observation = record.provider_observations.as_ref()?;
+            observation.api_error?;
+            observation.action_url.as_deref()
+        });
+        incident(svc, tab_id, session, nonce, transition, action_url);
     }
     if changed {
         svc.emit_state_changed(MuxEmitCause::ProviderSignal);
@@ -160,7 +167,7 @@ pub fn apply(
         refresh_auth(svc, tab_id);
     }
     if let Some(error) = changed_error {
-        if error != ApiErrorKind::Authentication {
+        if !matches!(error, ApiErrorKind::Authentication | ApiErrorKind::Billing) {
             warn(svc, tab_id, format!("Provider API error: {error:?}"));
         }
         if error == ApiErrorKind::Authentication || error == ApiErrorKind::AuthExpiry {
@@ -199,15 +206,66 @@ fn observe_records(
 
 /// The bound session produced output in a turn after the refused one, before any transcript record of it.
 pub(crate) fn observe_progress(svc: &ServiceContext, tab: &str, session: &str, nonce: &str) {
-    let progress = crate::agent::chat_types::RichMessage {
-        provider_session_id: Some(session.into()),
-        provider_observations: Some(codeterm_provider_signals::SessionObservations {
-            clears_api_error: true,
-            ..Default::default()
-        }),
+    let progress = SessionObservations {
+        clears_api_error: true,
         ..Default::default()
     };
-    apply(svc, tab, session, nonce, &[progress]);
+    observe_one(svc, tab, session, nonce, progress);
+}
+
+/// The live status line of the tab's own terminal, read while its agent works.
+pub(crate) fn observe_status(
+    svc: &ServiceContext,
+    tab_id: &str,
+    pty_id: &str,
+    status: &crate::agent::offline_state_classifier::StatusLine,
+) {
+    if !status.received_output() {
+        return;
+    }
+    let binding = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .filter(|tab| {
+            tab.pty_id.as_deref() == Some(pty_id)
+                && tab.provider_signals.api_error.is_some()
+                && tab.provider_signals.input_since_error
+        })
+        .and_then(|tab| {
+            tab.agent_session_id
+                .clone()
+                .zip(tab.session_binding_nonce.clone())
+        });
+    if let Some((session, nonce)) = binding {
+        observe_progress(svc, tab_id, &session, &nonce);
+    }
+}
+
+/// The bound session reported why a turn was refused, outside its transcript.
+pub(crate) fn observe_refusal(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: &str,
+    refusal: SessionObservations,
+) {
+    observe_one(svc, tab, session, nonce, refusal);
+}
+
+fn observe_one(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &str,
+    nonce: &str,
+    observation: SessionObservations,
+) {
+    let record = crate::agent::chat_types::RichMessage {
+        provider_session_id: Some(session.into()),
+        provider_observations: Some(observation),
+        ..Default::default()
+    };
+    apply(svc, tab, session, nonce, &[record]);
 }
 
 pub fn apply_structured(

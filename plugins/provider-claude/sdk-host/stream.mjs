@@ -125,7 +125,7 @@ export function createTurnStreamState({
     latestContextTokens: null, emittedResultUsage: false,
     expectedUserUuid, sendId, userText, attachments, midTurn,
     sawUserAccepted: false, sawSubstantiveOutput: false, sawResult: false,
-    preResultSuggestionCount: 0, resultOutcome: null, resultError: null,
+    preResultSuggestionCount: 0, resultOutcome: null, resultError: null, errorKind: null,
   };
 }
 
@@ -396,6 +396,7 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
   }
 
   if (isSubagentMessage) return;
+  if (typeof msg.error === "string") streamState.errorKind = msg.error;
   const cursorInfo = resolveLiveAssistantForkCursor(msg, threadId, streamState);
 
   if (typeof inner.content === "string") {
@@ -1208,11 +1209,16 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
       const redacted = redactText(detail, secrets);
       streamState.resultOutcome = "failed";
       streamState.resultError = redacted;
-      if (!streamState.interrupted) emit(makeRpcNotification("error", { threadId, turnId, message: redacted }));
+      if (!streamState.interrupted) {
+        const { errorKind } = streamState;
+        emit(makeRpcNotification("error", { threadId, turnId, message: redacted, ...(errorKind ? { errorKind } : {}) }));
+      }
     } else {
       streamState.resultOutcome = "success";
       streamState.resultError = null;
     }
+    // A late message is answered in its own result, which must not inherit this one's failure.
+    streamState.errorKind = null;
     const totals = extractModelUsageTotals(msg.modelUsage, msg.usage, msg.total_cost_usd);
     if (totals && !streamState.emittedResultUsage) {
       // Totals are cumulative per process, so the result that ends the turn replaces a held one.
