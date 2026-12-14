@@ -456,6 +456,7 @@ fn finalize_sleep(
     let _ = session_persist::persist_session_after_mutation(svc, SessionPersistUrgency::Prompt);
     svc.emit_state_changed(MuxEmitCause::TabLifecycle);
     claim.finish(Ok(()));
+    super::agent_runtime::agent_left(svc, tab_id);
 
     Ok(TabSleepOutcome {
         tab_id: tab_id.to_string(),

@@ -439,7 +439,7 @@ function ChatComposerImpl({
     return restored;
   }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
-  const openQuestion = useComposerQuestion({ tabId, input, textareaRef, restore: restoreRefusedDraft, prepend: setInput, onWillSendMessage, addOptimistic, observeChatSendStatus, showComposerError });
+  const openQuestion = useComposerQuestion({ input, commands, textareaRef, restore: restoreRefusedDraft, prepend: setInput, remember: recall.remember, resend: (text) => void send([], text) });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
   const hasDraftContent = input.length > 0
@@ -613,20 +613,20 @@ function ChatComposerImpl({
     if (!sendPolicy.allowed) return;
     const draft = buildDraft(extraAttachments, canonical);
     if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
-    if (!draft) return;
+    if (!draft) { openQuestion.submit(); return; }
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
-    if (openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null)) {
-      setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; recall.remember(text); refocusComposer();
-      return; }
-    const target = { expectedRecipient: sendPolicy.recipient };
-    const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
-      recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
-    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
     const control = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
       text,
       hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
       hasReply: quoted !== null,
     });
+    const routed = openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null, control.kind !== "none");
+    if (routed === "taken") { setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; refocusComposer(); }
+    if (routed !== "message") return;
+    const target = { expectedRecipient: sendPolicy.recipient };
+    const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
+      recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
+    if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
     if (control.kind === "refused") { flagComposerError(control.reason); return; }
     if (control.kind !== "none") {
       const portable = capsules.toPortable(text);
@@ -660,7 +660,7 @@ function ChatComposerImpl({
     if (duplicate) return;
     lastSendRef.current = { text: dupKey, at: Date.now() };
     pendingDraftsRef.current.add(dupKey);
-    secureInput.notePlainChatSubmitted();
+    secureInput.notePlainChatSubmitted(); openQuestion.passedBy();
     onWillSendMessage(text);
     const voicePendingContent = recordedVoiceAttachments.map(path => formatAttachmentMarker(path, "voice", "voice")).join("\n");
     const replyPreview = quoted

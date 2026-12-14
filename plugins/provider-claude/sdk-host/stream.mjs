@@ -22,7 +22,7 @@ import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./cla
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
-import { followMode } from "./planMode.mjs";
+import { followMode, grantsFullAccess } from "./planMode.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -624,10 +624,12 @@ export function handleIdleMessage(ctx, session, threadId, msg, generation) {
 export function createSessionRecord(launchScope, {
   sessionId, cwd, model = null, effort = null, permissionMode = "default",
   allowDangerouslySkipPermissions = false, allowedTools = [], disallowedTools = [],
-  systemPrompt = "", persisted = false, identityPinned = false,
+  systemPrompt = "", persisted = false, identityPinned = false, modeBeforePlan = null,
 }) {
   return {
-    sessionId, cwd, model, effort, permissionMode, allowDangerouslySkipPermissions,
+    sessionId, cwd, model, effort, permissionMode, modeBeforePlan,
+    allowDangerouslySkipPermissions: allowDangerouslySkipPermissions
+      || grantsFullAccess({ permissionMode, modeBeforePlan }, permissionMode),
     allowedTools: Array.isArray(allowedTools) ? [...allowedTools] : [],
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
     systemPrompt, persisted, identityPinned,

@@ -351,6 +351,12 @@ function validateBinding(ctx: RuntimeContext, op: Operation): void {
   }
 }
 
+/** The mode an approved plan returns to, saved by the app while the tab plans. */
+function planReturn(settings: RuntimeSettings): { planReturnMode?: string } {
+  const mode = asText(asObject(settings).planReturnMode);
+  return mode ? { planReturnMode: mode } : {};
+}
+
 export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
   validateBinding(ctx, op);
   switch (op.kind) {
@@ -361,6 +367,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       });
     case "openThread":
       return rpcRequest("session/start", {
+        ...planReturn(op.settings),
         cwd: ctx.cwd,
         model: op.settings.model,
         effort: op.settings.effort,
@@ -369,6 +376,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       });
     case "resumeThread":
       return rpcRequest("session/resume", {
+        ...planReturn(op.settings),
         threadId: op.threadId,
         cwd: ctx.cwd,
         model: op.settings.model,

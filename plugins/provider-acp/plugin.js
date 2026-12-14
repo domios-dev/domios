@@ -2768,7 +2768,7 @@ function elicitationPrompt(data) {
   if (!decoded) return void 0;
   const question = message || "Input requested";
   const questions = fieldQuestions(question, decoded.fields);
-  const elicitation = questions ? { mode: "questions", message: question, questions } : { mode: "form", message: question, fields: decoded.fields, required: decoded.required };
+  const elicitation = questions ? { mode: "questions", message: question, questions, canSkip: true } : { mode: "form", message: question, fields: decoded.fields, required: decoded.required };
   return {
     prompt: {
       question,

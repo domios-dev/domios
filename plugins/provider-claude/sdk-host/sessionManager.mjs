@@ -41,6 +41,7 @@ import {
   liveAnswerHandlers,
   executeLiveMcpControl,
   normalizeRuntimeModeToSdk,
+  normalizeSdkModeToRuntime,
   probeQueryAccountAndCommands,
   validateRequestedModel,
 } from "./controls.mjs";
@@ -159,7 +160,9 @@ export class ClaudeSdkSessionManager {
   #emitSessionUpdated() {
     if (!this.session || this.closed) return;
     const { mode, ...settings } = shownSettings(this.session);
+    const planReturnMode = mode === "plan" && normalizeSdkModeToRuntime(this.session.modeBeforePlan);
     this.emit(makeRpcNotification("session/updated", {
+      ...(planReturnMode ? { planReturnMode } : {}),
       sessionId: this.session.sessionId, ...settings,
       ...(mode ? { mode } : {}), permissionMode: this.session.permissionMode,
       ...(this.cachedCommands.length > 0 ? { commands: this.cachedCommands } : {}),
@@ -374,7 +377,7 @@ export class ClaudeSdkSessionManager {
       model,
       effort: typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : null,
       permissionMode: sdkMode,
-      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+      modeBeforePlan: normalizeRuntimeModeToSdk(params.planReturnMode),
       allowedTools: params.allowedTools,
       disallowedTools: params.disallowedTools,
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",
@@ -427,7 +430,7 @@ export class ClaudeSdkSessionManager {
       model,
       effort: typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : null,
       permissionMode: sdkMode,
-      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+      modeBeforePlan: normalizeRuntimeModeToSdk(params.planReturnMode),
       allowedTools: params.allowedTools,
       disallowedTools: params.disallowedTools,
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",

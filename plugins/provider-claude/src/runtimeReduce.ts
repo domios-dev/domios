@@ -560,6 +560,7 @@ export function runtimeReduce(
         const model = asText(params.model);
         const effort = asText(params.effort);
         const mode = asText(params.mode);
+        const planReturnMode = asText(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
         if (model || effort || mode || commands) {
           events.push({
@@ -569,6 +570,7 @@ export function runtimeReduce(
               ...(model ? { model } : {}),
               ...(effort ? { effort } : {}),
               ...(mode ? { mode } : {}),
+              ...(planReturnMode ? { planReturnMode } : {}),
               ...(commands ? { commands } : {}),
             },
           });

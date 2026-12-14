@@ -1134,6 +1134,7 @@ impl ServiceContext {
     }
 
     fn raise_agent_exited(&self, tab_id: &str, title: &str, body: String, recovery_stopped: bool) {
+        super::agent_runtime::agent_left(self, tab_id);
         self.raise_tab_condition(
             tab_id,
             crate::notification::dedupe::TabCondition::AgentExited,

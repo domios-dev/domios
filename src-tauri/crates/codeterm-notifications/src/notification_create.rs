@@ -283,6 +283,7 @@ pub fn create_notification_with_delivery(
                         severity: parsed_severity,
                         provenance: provenance.clone(),
                         per_scope_limit: push.per_scope_limit,
+                        sticky,
                         ask,
                     });
                     // A duplicate reuses an open record: nothing new to toast or emit.

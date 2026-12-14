@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createCanUseToolHandler, matchesReusablePermissionMode } from "../sdk-host/controls.mjs";
 import { adoptMode, grantsFullAccess, setSessionMode } from "../sdk-host/planMode.mjs";
 import { handleSystemMessage } from "../sdk-host/stream.mjs";
+import { runtimePlan, runtimeReduce } from "../src/runtime";
 import { buildQuestionPromptEvent, buildRuntimeAnswerReply } from "../src/runtimePrompts";
+import { SID, cleanup, liveTurn, tmpDir } from "./fixtures/live-turn";
 
 const PLAN = "# Opaque plan\n\n1. First step";
 
@@ -42,6 +44,7 @@ const options = (frame: any): string[] => frame.params.questions[0].options.map(
   assert.equal(frame.method, "question/request");
   const [prompt] = buildQuestionPromptEvent("s", frame.id, frame.params, "t") as any[];
   assert.equal(prompt.elicitation.document.markdown, PLAN);
+  assert.equal(prompt.elicitation.canSkip, undefined, "a plan left open stops the agent, so there is nothing to skip to");
   assert.equal(prompt.elicitation.questions[0].options.length, 3);
   assert.equal(prompt.permission, undefined);
   run.controller.abort();
@@ -115,4 +118,39 @@ assert.equal(matchesReusablePermissionMode("plan", false, "default", "default", 
 assert.equal(matchesReusablePermissionMode("default", false, "plan", "default", false), false);
 // Full access survives planning without a new process.
 assert.equal(grantsFullAccess({ permissionMode: "bypassPermissions" }, "plan"), true);
+
+// A restart while planning: what the app saved brings back the same way out of the plan.
+{
+  const first = await liveTurn();
+  try {
+    const ctx: any = {
+      tabId: "tab", cwd: tmpDir, hostVersion: "1", epoch: 1, bindingNonce: "n", threadId: SID,
+      settings: {}, claimedSends: [], activeTurns: [], threadParents: [],
+    };
+    const saved = () => {
+      const { method, params } = first.events.filter((event: any) => event.method === "session/updated").at(-1);
+      const [event] = runtimeReduce(ctx, null, [{ kind: "notification", method, params }] as any).events as any[];
+      return event.settings;
+    };
+    await first.acceptUser();
+    first.ownResult();
+    await first.turn;
+    await first.mgr.handle("session/setSettings", { threadId: SID, mode: "full-access" });
+    await first.mgr.handle("session/setSettings", { threadId: SID, mode: "plan" });
+    assert.equal(saved().planReturnMode, "full-access");
+
+    const resume = runtimePlan({ ...ctx, threadId: undefined }, { kind: "resumeThread", threadId: SID, settings: saved(), instructions: "" } as any);
+    await first.mgr.handle("session/resume", (resume.action as any).call.params);
+    assert.equal(first.mgr.session.permissionMode, "plan");
+    assert.equal(first.mgr.session.modeBeforePlan, "bypassPermissions");
+    assert.equal(first.mgr.session.allowDangerouslySkipPermissions, true);
+    assert.equal(saved().planReturnMode, "full-access", "a second restart knows it too");
+
+    await first.mgr.handle("session/setSettings", { threadId: SID, mode: "approval-required" });
+    assert.equal(saved().planReturnMode, undefined);
+    await first.mgr.handle("session/close", {});
+  } finally {
+    cleanup();
+  }
+}
 console.log("plan mode: passed");
