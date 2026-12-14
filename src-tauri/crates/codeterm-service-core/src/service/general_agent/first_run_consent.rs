@@ -331,19 +331,37 @@ pub fn apply_first_run_consent(
                     .and_then(|v| v.parse().ok())
             })
             .unwrap_or(0);
-        // Chat needs no hooks, so a failed install shows in Settings instead of stopping the start.
-        if let Err(error) =
-            crate::service::provider_hooks::install_provider_integration_with_consent(
-                &svc.agent_registry,
-                config,
-                provider_id.to_owned(),
-                port,
-            )
-        {
-            log::warn!("[first-run] provider={provider_id} hooks not installed: {error}");
-        }
+        add_consented_hooks(svc, config, provider_id, port);
     }
     Ok(())
+}
+
+/// Chat needs no hooks, so a failed install is told to the person instead of stopping the start.
+fn add_consented_hooks(
+    svc: &crate::service::ServiceContext,
+    config: &crate::config::ConfigState,
+    provider_id: &str,
+    port: u16,
+) {
+    let Err(error) = crate::service::provider_hooks::install_provider_integration_with_consent(
+        &svc.agent_registry,
+        config,
+        provider_id.to_owned(),
+        port,
+    ) else {
+        return;
+    };
+    log::warn!("[first-run] provider={provider_id} hooks not installed: {error}");
+    let name = svc
+        .agent_registry
+        .with_provider(provider_id, |provider| provider.display_name().to_owned())
+        .unwrap_or_else(|| provider_id.to_owned());
+    svc.create_local_warning_notice(
+        format!("The hooks were not added to {name}"),
+        Some(format!(
+            "Chat works without them. To try again, open Settings, Agents, {name}, Harness integration."
+        )),
+    );
 }
 
 #[cfg(test)]

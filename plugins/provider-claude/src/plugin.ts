@@ -1,6 +1,6 @@
 import { claudeFirstRunPrompt, claudeOAuthScreen, claudeTextPromptResponse, isClaudeLoginScreen } from "./firstRun";
 import { parseUsageRecord } from "./usageRecord";
-import { readIntegrationSettings } from "./integrationSettings";
+import { readIntegrationSettings, replaceSettings, untilUnchanged } from "./integrationSettings";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
 import { defineProviderIo, type IoExports } from "@codeterm/plugin-sdk";
 import { ioValue, type HostIoSteps } from "@codeterm/plugin-sdk";
@@ -613,8 +613,8 @@ const plugin = {
       || "~/.claude/settings.json");
     if (!path) return { ok: false, error: "could not expand settingsPath" };
 
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
-    const existed = (yield* ioValue<boolean>({ op: "fileExists", path: path }));
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
+    const existed =(yield* ioValue<boolean>({ op: "fileExists", path: path }));
     const originalValue = existed ? (yield* host.io.fs.readFile(path)) : null;
     if (existed && typeof originalValue !== "string") {
       return { ok: false, error: "could not read existing settings JSON at " + path };
@@ -701,17 +701,18 @@ const plugin = {
       || !(yield* host.io.fs.writeFile(path + ".codeterm-backup-state", existed ? "present" : "absent"))) {
       return { ok: false, error: "could not write recoverable backup for " + path };
     }
-    const ok = (yield* host.io.fs.writeJson(path, json));
-    if (ok) {
+    const written = yield* replaceSettings(path, existed ? original : null, json);
+    if (written === "changed") return written;
+    if (written) {
       if (options.repair === true && preservedUnclassified > 0) {
         host.log("warn", "[claude-plugin] repair preserved " + preservedUnclassified + " foreign or unclassifiable hook entries at " + path);
       }
       host.log("info", "[claude-plugin] hooks installed at " + path);
       return { ok: true };
     }
-    return { ok: false, error: "writeJson failed for " + path };
+    return { ok: false, error: "could not write " + path };
 
-    });
+    }));
   },
 
   *uninstallIntegration(): HostIoSteps<unknown> {
@@ -722,7 +723,7 @@ const plugin = {
     const preflight = yield* readIntegrationSettings(path);
     if (!preflight.ok) return preflight;
     if (preflight.settings.hooks === undefined) return { ok: true };
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
     const current = yield* readIntegrationSettings(path);
     if (!current.ok) return current;
     const json = current.settings;
@@ -737,14 +738,15 @@ const plugin = {
       }));
     }
     if (!changed) return { ok: true };
-    const ok = (yield* host.io.fs.writeJson(path, json));
-    if (ok) {
+    const written = yield* replaceSettings(path, current.original, json);
+    if (written === "changed") return written;
+    if (written) {
       host.log("info", "[claude-plugin] hooks removed from " + path);
       return { ok: true };
     }
-    return { ok: false, error: "writeJson failed for " + path };
+    return { ok: false, error: "could not write " + path };
 
-    });
+    }));
   },
 
   *restoreIntegration(): HostIoSteps<unknown> {
@@ -762,7 +764,7 @@ const plugin = {
     if (wasAbsent) return !(yield* ioValue<boolean>({ op: "fileExists", path: path })) || (yield* host.io.fs.removeFile(path))
       ? { ok: true }
       : { ok: false, error: "restore failed for " + path };
-    return (yield* host.io.fs.writeFile(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
+    return (yield* host.io.fs.writeFileAtomic(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
 
     });
   },

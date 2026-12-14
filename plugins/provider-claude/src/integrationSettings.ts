@@ -1,8 +1,28 @@
-import type { HostIoSteps } from "@codeterm/plugin-sdk";
+import { ioValue, type HostIoSteps } from "@codeterm/plugin-sdk";
 import { INTEGRATION_HOOK_KEYS, type ClaudeSettings } from "./hookOwnership";
 
+const MAX_ATTEMPTS = 3;
+const CHANGED = "changed";
+
+/** Replaces the settings only while they still hold `original` (null: no file), so nobody's edit is lost. */
+export function* replaceSettings(path: string, original: string | null, settings: ClaudeSettings): HostIoSteps<boolean | typeof CHANGED> {
+  const exists = yield* ioValue<boolean>({ op: "fileExists", path });
+  if (exists !== (original !== null)) return CHANGED;
+  if (exists && (yield* host.io.fs.readFile(path)) !== original) return CHANGED;
+  return yield* host.io.fs.writeFileAtomic(path, JSON.stringify(settings, null, 2));
+}
+
+/** Starts over from the new content when someone else saved the settings in the meantime. */
+export function* untilUnchanged<T>(path: string, work: () => HostIoSteps<T | typeof CHANGED>): HostIoSteps<T | { ok: false; error: string }> {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const result = yield* work();
+    if (result !== CHANGED) return result;
+  }
+  return { ok: false, error: path + " kept changing while Domios was updating it" };
+}
+
 export function* readIntegrationSettings(path: string): HostIoSteps<
-  { ok: true; settings: ClaudeSettings } | { ok: false; error: string }
+  { ok: true; original: string; settings: ClaudeSettings } | { ok: false; error: string }
 > {
   const original = yield* host.io.fs.readFile(path);
   if (typeof original !== "string") return { ok: false, error: "could not safely read settings JSON at " + path };
@@ -26,5 +46,5 @@ export function* readIntegrationSettings(path: string): HostIoSteps<
       }
     }
   }
-  return { ok: true, settings };
+  return { ok: true, original, settings };
 }

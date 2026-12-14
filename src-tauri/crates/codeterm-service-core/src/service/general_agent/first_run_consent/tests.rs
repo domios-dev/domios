@@ -110,6 +110,16 @@ impl AgentProvider for OnboardingFixtureProvider {
 }
 
 #[test]
+fn hooks_that_could_not_be_added_are_told_to_the_person_once() {
+    let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let fixture = crate::service::test_fixture::ServiceFixture::new(mux);
+    let config: crate::config::ConfigState =
+        Arc::new(Mutex::new(crate::config::schema::AppConfig::default()));
+    add_consented_hooks(&fixture.service, &config, "missing-fixture", 1);
+    assert_eq!(fixture.service.notif.lock().list(false).len(), 1);
+}
+
+#[test]
 fn validate_decision_rejects_stale_binding_changed_steps_and_unaccepted_steps() {
     let binding = FirstRunConsentBinding {
         tab_id: "tab-1".into(),

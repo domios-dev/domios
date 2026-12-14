@@ -173,6 +173,45 @@ function parseUsageRecord(raw, now) {
   };
 }
 
+// packages/plugin-sdk/src/ioPrograms.ts
+function* ioValue(request) {
+  return yield request;
+}
+function defineProviderIo(source, io) {
+  const exports = { ...source };
+  for (const key of Object.keys(source)) {
+    const value = source[key];
+    if (typeof value !== "function") continue;
+    exports[key] = function(...args) {
+      const result = value.apply(source, args);
+      return result && typeof result.next === "function" ? io().run(result) : result;
+    };
+  }
+  return exports;
+}
+function* ioEncoded(steps) {
+  return JSON.stringify(yield* steps);
+}
+function* ioJson(request, nullable = false) {
+  const value = yield* ioValue(request);
+  return nullable && value == null ? null : JSON.stringify(value);
+}
+function* ioFileTransaction(fs, paths, work) {
+  const locks = [];
+  try {
+    for (const path of [...new Set(paths)].sort()) {
+      const parent = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
+      if (parent && !(yield* fs.makeDirs(parent))) return { ok: false, error: "integration directory is unavailable" };
+      const lock = yield* fs.lockFile(path);
+      if (!lock) return { ok: false, error: "integration files are busy" };
+      locks.push(lock);
+    }
+    return yield* work();
+  } finally {
+    for (const lock of locks.reverse()) yield* fs.unlockFile(lock);
+  }
+}
+
 // plugins/provider-claude/src/hookOwnership.ts
 var CODETERM_HOOK_MARKER = "codeterm-hook-v3";
 var CODETERM_HOOK_TIMEOUT_SECONDS = 5;
@@ -241,6 +280,21 @@ function entriesHaveBoundedTimeout(entries) {
 }
 
 // plugins/provider-claude/src/integrationSettings.ts
+var MAX_ATTEMPTS = 3;
+var CHANGED = "changed";
+function* replaceSettings(path, original, settings) {
+  const exists = yield* ioValue({ op: "fileExists", path });
+  if (exists !== (original !== null)) return CHANGED;
+  if (exists && (yield* host.io.fs.readFile(path)) !== original) return CHANGED;
+  return yield* host.io.fs.writeFileAtomic(path, JSON.stringify(settings, null, 2));
+}
+function* untilUnchanged(path, work) {
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const result = yield* work();
+    if (result !== CHANGED) return result;
+  }
+  return { ok: false, error: path + " kept changing while Domios was updating it" };
+}
 function* readIntegrationSettings(path) {
   const original = yield* host.io.fs.readFile(path);
   if (typeof original !== "string") return { ok: false, error: "could not safely read settings JSON at " + path };
@@ -264,46 +318,7 @@ function* readIntegrationSettings(path) {
       }
     }
   }
-  return { ok: true, settings };
-}
-
-// packages/plugin-sdk/src/ioPrograms.ts
-function* ioValue(request) {
-  return yield request;
-}
-function defineProviderIo(source, io) {
-  const exports = { ...source };
-  for (const key of Object.keys(source)) {
-    const value = source[key];
-    if (typeof value !== "function") continue;
-    exports[key] = function(...args) {
-      const result = value.apply(source, args);
-      return result && typeof result.next === "function" ? io().run(result) : result;
-    };
-  }
-  return exports;
-}
-function* ioEncoded(steps) {
-  return JSON.stringify(yield* steps);
-}
-function* ioJson(request, nullable = false) {
-  const value = yield* ioValue(request);
-  return nullable && value == null ? null : JSON.stringify(value);
-}
-function* ioFileTransaction(fs, paths, work) {
-  const locks = [];
-  try {
-    for (const path of [...new Set(paths)].sort()) {
-      const parent = path.slice(0, Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")));
-      if (parent && !(yield* fs.makeDirs(parent))) return { ok: false, error: "integration directory is unavailable" };
-      const lock = yield* fs.lockFile(path);
-      if (!lock) return { ok: false, error: "integration files are busy" };
-      locks.push(lock);
-    }
-    return yield* work();
-  } finally {
-    for (const lock of locks.reverse()) yield* fs.unlockFile(lock);
-  }
+  return { ok: true, original, settings };
 }
 
 // plugins/provider-shared/runPromptStep.ts
@@ -6303,7 +6318,7 @@ var plugin = {
     const m = manifest();
     const path = host.expandHome(m && m.integration && m.integration.settingsPath || "~/.claude/settings.json");
     if (!path) return { ok: false, error: "could not expand settingsPath" };
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
       const existed = yield* ioValue({ op: "fileExists", path });
       const originalValue = existed ? yield* host.io.fs.readFile(path) : null;
       if (existed && typeof originalValue !== "string") {
@@ -6379,16 +6394,17 @@ var plugin = {
       if (!(yield* host.io.fs.writeFile(path + ".codeterm-backup", original)) || !(yield* host.io.fs.writeFile(path + ".codeterm-backup-state", existed ? "present" : "absent"))) {
         return { ok: false, error: "could not write recoverable backup for " + path };
       }
-      const ok = yield* host.io.fs.writeJson(path, json);
-      if (ok) {
+      const written = yield* replaceSettings(path, existed ? original : null, json);
+      if (written === "changed") return written;
+      if (written) {
         if (options.repair === true && preservedUnclassified > 0) {
           host.log("warn", "[claude-plugin] repair preserved " + preservedUnclassified + " foreign or unclassifiable hook entries at " + path);
         }
         host.log("info", "[claude-plugin] hooks installed at " + path);
         return { ok: true };
       }
-      return { ok: false, error: "writeJson failed for " + path };
-    });
+      return { ok: false, error: "could not write " + path };
+    }));
   },
   *uninstallIntegration() {
     const m = manifest();
@@ -6397,7 +6413,7 @@ var plugin = {
     const preflight = yield* readIntegrationSettings(path);
     if (!preflight.ok) return preflight;
     if (preflight.settings.hooks === void 0) return { ok: true };
-    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], function* () {
+    return yield* ioFileTransaction(host.io.fs, [path + ".codeterm-integration.lock"], () => untilUnchanged(path, function* () {
       const current = yield* readIntegrationSettings(path);
       if (!current.ok) return current;
       const json = current.settings;
@@ -6412,13 +6428,14 @@ var plugin = {
         }));
       }
       if (!changed) return { ok: true };
-      const ok = yield* host.io.fs.writeJson(path, json);
-      if (ok) {
+      const written = yield* replaceSettings(path, current.original, json);
+      if (written === "changed") return written;
+      if (written) {
         host.log("info", "[claude-plugin] hooks removed from " + path);
         return { ok: true };
       }
-      return { ok: false, error: "writeJson failed for " + path };
-    });
+      return { ok: false, error: "could not write " + path };
+    }));
   },
   *restoreIntegration() {
     const m = manifest();
@@ -6432,7 +6449,7 @@ var plugin = {
       const state = yield* host.io.fs.readFile(path + ".codeterm-backup-state");
       const wasAbsent = state === "absent" || typeof state !== "string" && original === "";
       if (wasAbsent) return !(yield* ioValue({ op: "fileExists", path })) || (yield* host.io.fs.removeFile(path)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
-      return (yield* host.io.fs.writeFile(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
+      return (yield* host.io.fs.writeFileAtomic(path, original)) ? { ok: true } : { ok: false, error: "restore failed for " + path };
     });
   },
   // AS3/AS4 tab-state classification lives in ./classify; the facade delegates.

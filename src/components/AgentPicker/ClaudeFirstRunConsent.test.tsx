@@ -52,6 +52,7 @@ describe("ClaudeFirstRunConsent", () => {
 
       await act(async () => clickButton(host, "Ask me again"));
       await act(async () => clickButton(host, "Continue"));
+      expect(host.textContent).not.toContain("${");
       await act(async () => clickButton(host, "Add the hooks"));
 
       // Completes directly without showing an irrelevant bypass warning step.

@@ -38,7 +38,7 @@ function stepCopy(step: ClaudeOnboardingStep, providerName: string): StepCopy {
         title: `Let Domios follow ${providerName} in terminal tabs?`,
         body: [
           `Domios would add a few small hooks to your ${providerName} settings file. They tell Domios when a session starts, stops or waits for your permission, so a terminal tab shows the right status and can notify you.`,
-          "Your own settings and hooks stay as they are. Chat works either way. You can add or remove the hooks later in Settings, Agents, ${providerName}, Harness integration.",
+          `Your own settings and hooks stay as they are. Chat works either way. You can add or remove the hooks later in Settings, Agents, ${providerName}, Harness integration.`,
         ],
         options: [
           { id: "not_now", label: "Not now" },
