@@ -113,7 +113,16 @@ Claimed or uncertain records remain held and are never replayed.
   outstanding (`held_active_turn`), and the user drain writes it once, in
   order, when the turn settles. A written prompt the agent refused while busy
   stays `submit_unconfirmed` with an `agent_refused_while_busy` reason: no
-  Retry, no replay, late own-session evidence still delivers it.
+  Retry, no replay, late own-session evidence still delivers it. Only a refusal
+  code the plugin lists in `unwrittenRefusalCodes` proves the agent never got the
+  prompt: that send becomes `failed` with its reason and a manual Retry, and
+  nothing resends it.
+- A turn that ends without the agent's answer leaves its unproven send
+  `submit_unconfirmed` with an `agent_turn_unanswered` reason. The reason shows at
+  once and is stored in the durable receipt.
+- A turn the runtime started itself holds sends like any other turn. With
+  `interrupt.agentStartedTurns`, Stop interrupts it and the turn ends only on the
+  runtime's own report or the interrupt deadline.
 - Held input can still reach a busy structured agent, each path write-once and
   owned by `agent_runtime/inbound.rs`. An agent whose initialize declared
   `midTurnInput` takes it through a submit aimed at the running turn; the reply

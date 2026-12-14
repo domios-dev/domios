@@ -705,6 +705,16 @@ fn apply(
                     .is_some_and(|tab| tab.is_chat_backend());
             match state {
                 RuntimeTurnState::Working => {
+                    if super::super::turn_requests::opens_own_turn(
+                        session,
+                        &context,
+                        turn_id.as_deref(),
+                    ) {
+                        session
+                            .prompts_cancelled
+                            .store(false, std::sync::atomic::Ordering::Release);
+                        super::super::client_bridge::begin_turn(&context);
+                    }
                     if let Some(turn) = turn_id.as_deref() {
                         svc.runtime_turn_starts(
                             &context.tab_id,

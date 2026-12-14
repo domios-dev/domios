@@ -1,7 +1,9 @@
 //! Input that joins a running turn and stays open until its own proof.
 
 use super::*;
-use crate::service::chat_send_transaction::{RPC_KEPT_BY_AGENT, RPC_WITHDRAWN_UNREAD};
+use crate::service::chat_send_transaction::{
+    RPC_KEPT_BY_AGENT, RPC_TURN_UNANSWERED, RPC_WITHDRAWN_UNREAD,
+};
 use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptState;
 use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
 
@@ -211,8 +213,8 @@ fn a_dead_agent_leaves_each_joined_message_its_own_state() {
     let status = svc.chat_send_ledger.status(&unread.send_id).unwrap();
     assert_eq!(status.state, ChatSendState::Unknown);
     assert!(
-        status.error.is_none(),
-        "a dead process keeps nothing, so nothing claims it does"
+        status.error.unwrap().starts_with(RPC_TURN_UNANSWERED),
+        "a dead process keeps nothing, so the reason is only that it never answered"
     );
     assert!(queued(svc, &tab).is_empty());
 }

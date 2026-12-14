@@ -49,6 +49,12 @@ enum Decision {
 }
 
 impl RetryState {
+    /// The failed send carries its own reason and Retry, so this turn end adds no second one.
+    pub(super) fn settled_without_agent(&mut self, turn: &str) {
+        self.error = None;
+        self.last_failure = Some(turn.into());
+    }
+
     fn clear_cycle(&mut self) {
         self.attempts = 0;
         self.output_continued = false;

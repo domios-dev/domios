@@ -238,6 +238,38 @@ try {
     await t.mgr.close();
   }
 
+  // 10. Stop at any moment of one own turn leaves the next own turn and the next message whole.
+  for (const moment of ["early", "mid-stream", "last moment"]) {
+    const t = await settledTurn(["a", "b"]);
+    finishTask(t, "a");
+    openCliTurn(t);
+    if (moment !== "early") say(t, "ma", "partial");
+    await tick();
+    const [first] = cliTurns(t);
+    t.live.onInterrupt = async () => { cliResult(t, { subtype: "error_during_execution", is_error: true }); };
+    if (moment === "last moment") { cliResult(t); t.live.onInterrupt = async () => {}; }
+    await t.mgr.handle("turn/interrupt", {});
+    await tick();
+    assert.deepEqual(named(t, "turn/completed").filter((p) => p.turnId === first).length, 1, moment);
+    assert.equal(t.mgr.activeTurn, null, moment);
+    assert.equal(t.live.closed, false, moment);
+
+    finishTask(t, "b");
+    openCliTurn(t); say(t, "mb", "second"); cliResult(t);
+    await tick();
+    const second = cliTurns(t)[1];
+    assert.equal(named(t, "turn/completed").find((p) => p.turnId === second)?.status, "completed", moment);
+
+    const next = t.nextUser();
+    const turn2 = t.mgr.handle("turn/start", { prompt: "next", turnId: "t2", sendId: "s3", hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN });
+    const user = await next;
+    t.live.emit({ type: "user", isReplay: true, uuid: user.uuid, parent_tool_use_id: null, message: user.message });
+    t.live.emit({ type: "result", subtype: "success", is_error: false, user_message_uuid: user.uuid });
+    assert.equal((await turn2).status, "completed", moment);
+    assert.equal(named(t, "user/delivered").filter((p) => p.sendId === "s3").length, 1, moment);
+    await t.mgr.close();
+  }
+
   console.log("sdk-host-cli-turns.test.ts: all assertions passed");
 } finally {
   cleanup();

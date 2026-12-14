@@ -148,6 +148,26 @@ impl ChatSendLedger {
                 Self::mark_sent(&mut state, &receipt.send_id);
                 return;
             }
+            if let Some(reason) = receipt
+                .reason
+                .clone()
+                .filter(|_| current.state == ChatSendState::Unknown)
+            {
+                let failed = receipt.state == ReceiptState::Failed;
+                if let Some(status) = state.by_id.get_mut(&receipt.send_id) {
+                    status.error = Some(reason);
+                    if failed {
+                        status.state = ChatSendState::Failed;
+                    }
+                }
+                if failed {
+                    state.terminal_failures.insert(receipt.send_id.clone());
+                    state
+                        .latest_failure_by_tab
+                        .insert(receipt.tab_id.clone(), receipt.send_id.clone());
+                }
+                return;
+            }
             let active = state
                 .owned
                 .get(&receipt.send_id)
@@ -160,7 +180,7 @@ impl ChatSendLedger {
             {
                 if let Some(status) = state.by_id.get_mut(&receipt.send_id) {
                     status.state = ChatSendState::Unknown;
-                    status.error = None;
+                    status.error = receipt.reason.clone();
                     status.pending_reason = None;
                 }
                 state.written_deadlines.remove(&receipt.send_id);
@@ -188,9 +208,14 @@ impl ChatSendLedger {
             | ReceiptState::Cancelled
             | ReceiptState::Withdrawn => (
                 ChatSendState::Failed,
-                Some(receipt_failure_reason(receipt.state).into()),
+                Some(
+                    receipt
+                        .reason
+                        .clone()
+                        .unwrap_or_else(|| receipt_failure_reason(receipt.state).into()),
+                ),
             ),
-            ReceiptState::Uncertain => (ChatSendState::Unknown, None),
+            ReceiptState::Uncertain => (ChatSendState::Unknown, receipt.reason.clone()),
             ReceiptState::Delivered => (ChatSendState::Sent, None),
         };
         let status = ChatSendStatus {

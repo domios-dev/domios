@@ -361,10 +361,7 @@ async fn settle_at_turn_end(
             "[runtime-send] send_id={} joined input never confirmed: {reason}",
             pending.send_id
         );
-        emit(
-            svc,
-            svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id),
-        );
+        refusal::explain_uncertain(svc, &pending.send_id, &reason.to_string()).await;
     } else if pending.link.accepted_after().is_some()
         && !*pending.cancelled.borrow()
         && process.ended.borrow().is_none()

@@ -68,6 +68,13 @@ test("failure and refusal reasons remain accessible without a bubble label", asy
     assert.equal(status?.textContent, "");
     assert.equal(status?.getAttribute("title"), status?.getAttribute("aria-label"));
   }
+  await act(async () => root.render(<ChatDeliveryState state="uncertain" error="agent_turn_unanswered: opaque cause"
+    onRetry={() => {}} onRemove={() => {}} />));
+  const unanswered = host.querySelector('[role="status"]');
+  assert.match(unanswered?.getAttribute("aria-label") ?? "", /unconfirmed.*opaque cause/);
+  assert.ok(!unanswered?.getAttribute("aria-label")?.includes("agent_turn_unanswered"));
+  await act(async () => unanswered!.querySelector("button")!.click());
+  assert.ok(![...document.querySelectorAll('[role="dialog"] button')].some(button => button.textContent === "Retry"));
   // Waiting states are a dot with the reason in its accessible name/tooltip; no words in the transcript.
   for (const state of ["sending", "written", "queued"] as const) {
     await act(async () => root.render(<ChatDeliveryState inline state={state} />));

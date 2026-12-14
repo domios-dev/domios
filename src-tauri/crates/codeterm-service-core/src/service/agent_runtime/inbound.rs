@@ -817,10 +817,25 @@ pub(super) async fn confirm_digest_members(
     context: &RuntimeContext,
     head: &str,
 ) {
-    let delivered = svc
-        .chat_send_ledger
-        .status(head)
-        .is_some_and(|status| status.state == ChatSendState::Sent);
+    let head_status = svc.chat_send_ledger.status(head);
+    if let Some(reason) = head_status
+        .as_ref()
+        .filter(|status| status.state == ChatSendState::Failed)
+        .and_then(|status| status.error.clone())
+    {
+        // The members travelled inside the head, so what never reached the agent includes them.
+        let members = session.maps.lock().take_digest(head);
+        for member in members {
+            if let Some(status) = svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason) {
+                session.cache.lock().withdraw(&member);
+                emit_status(svc, status);
+                let owner = svc.clone();
+                let _ = tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await;
+            }
+        }
+        return;
+    }
+    let delivered = head_status.is_some_and(|status| status.state == ChatSendState::Sent);
     let Some(thread) = context.thread_id.as_deref().filter(|_| delivered) else {
         return;
     };

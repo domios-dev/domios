@@ -17,10 +17,12 @@ mod cold_start;
 mod handoff_wait;
 pub(super) mod joined;
 pub(super) mod late;
+mod own_turns;
 mod refusal;
 mod unread;
 
 pub(super) use handoff_wait::await_handoff_evidence;
+pub(super) use own_turns::{no_provider_turn, opens_own_turn};
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
@@ -557,7 +559,7 @@ async fn drive_turn(
             )
             .await;
         } else if left_open {
-            unread::settle_send(&svc, &pending);
+            unread::settle_send(&svc, &pending).await;
         }
     }
     joined::release(&svc, &session, &pending);
@@ -669,7 +671,18 @@ async fn await_reply(
     } = &step
     {
         if !pending.input_only {
-            refusal::apply(svc, session, pending, &reply, reason, *before_acceptance).await?;
+            if refusal::proven_unwritten(
+                &capability,
+                &reply,
+                reason.code,
+                *before_acceptance,
+                pending.observed.load(Ordering::Acquire),
+                pending.outcome.borrow().is_some(),
+            ) {
+                refusal::fail_unwritten(svc, session, pending, &reason.message).await?;
+            } else {
+                refusal::apply(svc, session, pending, &reply, reason, *before_acceptance).await?;
+            }
         }
         if let Some(blocked) = super::login::classify_prewrite_auth_refusal(
             svc,
@@ -871,23 +884,13 @@ async fn settle_failure(
     }
     validate(svc, session, &pending.context)?;
     if pending.input_only {
-        if let Some(status) = svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id) {
-            svc.ui.emit(
-                "chat-send-status",
-                serde_json::to_value(status).unwrap_or_default(),
-            );
-        }
+        refusal::explain_uncertain(svc, &pending.send_id, &message).await;
         return Ok(());
     }
     if pending.settled.swap(true, Ordering::AcqRel) {
         return Ok(());
     }
-    if let Some(status) = svc.chat_send_ledger.mark_rpc_uncertain(&pending.send_id) {
-        svc.ui.emit(
-            "chat-send-status",
-            serde_json::to_value(status).unwrap_or_default(),
-        );
-    }
+    refusal::explain_uncertain(svc, &pending.send_id, &message).await;
     let thread_id = pending
         .context
         .thread_id
@@ -1051,11 +1054,6 @@ pub(super) fn open_turns(session: &Session, context: &RuntimeContext) -> Vec<Str
         })
         .map(|pending| pending.turn.clone())
         .collect()
-}
-
-/// Response-completed providers have no turn to cancel once their request has settled.
-pub(super) fn no_provider_turn(session: &Session, epoch: u64) -> bool {
-    submit_owns_turn(session) && !completes_with_events(session) && !waiting(session, epoch)
 }
 
 pub(super) fn completes_with_events(session: &Session) -> bool {
