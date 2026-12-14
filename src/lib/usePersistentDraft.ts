@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { editFrontendDraft, frontendSignals } from "./frontendUpdate/appState";
 import { hasComposerDraft, readComposerDraft } from "./frontendUpdate/drafts";
 import { composerDraftPersistence, type DraftPersistence } from "./frontendUpdate/draftPersistence";
@@ -7,7 +7,18 @@ export interface DraftSaveStatus {
   saveUnavailable: boolean;
 }
 
+/** While `secret` holds, nothing typed for this tab is written to disk. */
+export function useSecretDraft(tabId: string, secret: boolean): void {
+  const persistence = useContext(DraftPersistenceContext);
+  useLayoutEffect(() => {
+    if (!secret) return;
+    const releases = [`tab-session-chat:${tabId}`, `tab-session-chat-capsules:${tabId}`].map((scope) => persistence.keepInMemory(scope));
+    return () => { for (const release of releases) release(); };
+  }, [persistence, secret, tabId]);
+}
+
 function readDraft(scope: string, persistence: DraftPersistence): string {
+  if (persistence.isUnsaved(scope)) return persistence.records.get(scope) ?? "";
   const drafts = frontendSignals.checkpointView().drafts;
   return hasComposerDraft(drafts, scope) ? readComposerDraft(drafts, scope) : persistence.records.get(scope) ?? "";
 }
@@ -77,7 +88,8 @@ export function usePersistentDraft(
   }, [scope, persistence]);
 
   const edit = useCallback((next: string) => {
-    editFrontendDraft(scope, next);
+    // The checkpoint of a frontend update reaches the disk as well.
+    editFrontendDraft(scope, persistence.staysInMemory(scope) ? "" : next);
     persistence.edit(scope, next);
     setState(previous => {
       const nextSaveUnavailable = previous.scope === scope ? previous.saveUnavailable : persistence.repeatedlyFailed(scope);

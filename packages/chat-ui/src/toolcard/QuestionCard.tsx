@@ -1,4 +1,4 @@
-import type { AskedQuestion, ToolEvent } from "@codeterm/chat-core";
+import { askedQuestionLine, type AskedQuestion, type ToolEvent } from "@codeterm/chat-core";
 import { ToolCardFrame } from "./ToolCardFrame";
 
 /** What was asked and what was chosen; the provider's own wording appears only when no answer came. */
@@ -11,7 +11,7 @@ export function QuestionCard({ event, questions, expanded, onToggle }: {
   const answered = questions.some((item) => item.answer);
   const only = questions.length === 1 ? questions[0] : undefined;
   const summary = only
-    ? only.answer ? `${only.question} ${only.answer}` : only.question
+    ? askedQuestionLine(only)
     : questions.map((item) => item.answer ?? item.question).join(" · ");
   const note = !answered && event.status !== "pending" ? event.result?.trim() : undefined;
   return <ToolCardFrame event={event} title="Question" summary={summary} expanded={expanded} expandable onToggle={onToggle}>

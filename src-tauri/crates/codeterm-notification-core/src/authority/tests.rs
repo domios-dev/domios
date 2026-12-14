@@ -77,6 +77,7 @@ fn asked_question(store: &mut NotificationStore, ask: Ask) -> String {
         severity: NotificationSeverity::Info,
         provenance,
         per_scope_limit: 8,
+        sticky: None,
         ask,
     });
     admitted.id().to_string()

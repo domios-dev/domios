@@ -3797,6 +3797,7 @@ function runtimeElicitation(method, params) {
   });
 }
 function questionReply(params, answer) {
+  if (answer.kind === "cancel") return json({ answers: {} });
   if (answer.kind !== "text") fail2("Questions need an answer");
   let parsed;
   try {

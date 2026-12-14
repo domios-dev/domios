@@ -44,6 +44,7 @@ const options = (frame: any): string[] => frame.params.questions[0].options.map(
   assert.equal(frame.method, "question/request");
   const [prompt] = buildQuestionPromptEvent("s", frame.id, frame.params, "t") as any[];
   assert.equal(prompt.elicitation.document.markdown, PLAN);
+  assert.equal(prompt.elicitation.canSkip, undefined, "a plan left open stops the agent, so there is nothing to skip to");
   assert.equal(prompt.elicitation.questions[0].options.length, 3);
   assert.equal(prompt.permission, undefined);
   run.controller.abort();
