@@ -26,6 +26,16 @@ const first = reduce(context("root"),early.state,turn("a"));
 assert.deepEqual(first.rows.map(row => row.content),["Codex could not read its settings, so it is using the default ones. Fix /home/me/config.toml, line 3 and restart this agent. Codex says: expected `=`"]);
 assert.equal(reduce(context("root"),first.state,["turn/completed",{threadId:"root",turn:{id:"a",status:"completed"}}],turn("b")).rows.length,0);
 
+const startup = (name: string, status: string, extra: Record<string,JsonValue> = {}): Note =>
+  ["mcpServer/startupStatus/updated",{threadId:"root",name,environmentId:null,status,error:null,failureReason:null,...extra}];
+const setup = reduce(context("root"),null,turn("a"),
+  ["windows/worldWritableWarning",{samplePaths:["C:\\shared"],extraCount:2,failedScan:false}],["windows/worldWritableWarning",{samplePaths:[],extraCount:0,failedScan:true}],
+  ["deprecationNotice",{summary:"`old` is deprecated.",details:"Use `new`."}],
+  startup("slow","starting"),startup("fine","ready"),startup("gone","cancelled"),startup("child","failed",{threadId:"other"}),
+  startup("broken","failed",{error:"spawn npx ENOENT"}),startup("broken","failed",{error:"spawn npx ENOENT"}),startup("login","failed",{failureReason:"reauthenticationRequired"}));
+assert.equal(setup.rows.length,4);
+for (const [index,words] of [/C:\\shared and others/,/`old` is deprecated\. Use `new`/,/broken did not start.*ENOENT/,/login needs you to sign in again/].entries()) assert.match(String(setup.rows[index].content),words);
+
 const run = (status: string, eventName: string): Note => ["hook/completed",{threadId:"root",turnId:"a",run:{id:"h",eventName,status,statusMessage:null,sourcePath:"/home/me/hooks.json",entries:[{kind:"error",text:"exit code 1"}]}}];
 assert.deepEqual(reduce(context("root"),null,run("failed","postToolUse")).rows.map(row => row.content),
   ["A hook failed after a tool ran. You can change it in /home/me/hooks.json. It says: exit code 1"]);

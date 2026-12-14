@@ -210,7 +210,10 @@
         "modelProvider/authRecoveryStarted",
         "modelProvider/authRecoveryCompleted",
         "skills/changed",
-        "mcpServer/oauthLogin/completed"
+        "mcpServer/oauthLogin/completed",
+        "windows/worldWritableWarning",
+        "deprecationNotice",
+        "mcpServer/startupStatus/updated"
       ],
       "login": {
         "methods": [

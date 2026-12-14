@@ -1758,7 +1758,6 @@ function plainValue(value, limit = 200) {
 
 // plugins/provider-codex/src/runtimeSkills.ts
 var MAX_SKILLS = 120;
-var TOKEN = /(^|[\s(])([$/])([A-Za-z0-9_][\w:.-]*)/g;
 function skillCommands(value) {
   const seen = /* @__PURE__ */ new Set();
   const commands = [];
@@ -1773,19 +1772,17 @@ function skillCommands(value) {
   return commands;
 }
 function skillInputs(ctx, message) {
-  const known = new Map((ctx.settings.commands ?? []).flatMap((command) => command.path ? [[command.name, command.path]] : []));
-  const found = /* @__PURE__ */ new Map();
-  if (known.size) for (const match of message.matchAll(TOKEN)) {
-    if (match[2] === "/" && match.index !== 0) continue;
-    const name = [match[3], match[3].replace(/[.:-]+$/, "")].find((candidate) => known.has(`$${candidate}`));
-    if (name) found.set(name, known.get(`$${name}`));
-  }
-  return [...found].map(([name, path]) => ({ type: "skill", name, path }));
+  const name = /^\s*[$/](\S+)/.exec(message)?.[1];
+  const path = name && ctx.settings.commands?.find((command) => command.name === `$${name}`)?.path;
+  return path ? [{ type: "skill", name, path }] : [];
+}
+function says(message, word) {
+  return message.split(/[\s,;()[\]"'`]+/).some((part2) => part2 === word || part2.replace(/[.:!?]+$/, "") === word);
 }
 function namedInputs(parts, message) {
   return parts.flatMap((part2) => {
     const name = text2(part2.name)?.trim();
-    if (!name || part2.type !== "skill" && part2.type !== "mention" || ["$", "/", "@"].some((sign) => message.includes(sign + name))) return [];
+    if (!name || part2.type !== "skill" && part2.type !== "mention" || ["$", "/", "@"].some((sign) => says(message, sign + name))) return [];
     return [(part2.type === "skill" ? "$" : "@") + name];
   });
 }
@@ -4749,6 +4746,24 @@ function configWarningWords(params) {
   const effect = settings ? "Codex could not read its settings, so it is using the default ones." : "Codex could not read a rules file, so your own rules are not applied.";
   return [effect, `Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`, details && `Codex says: ${details}`].filter(Boolean).join(" ");
 }
+function setupWarningWords(method, params) {
+  if (method === "configWarning") return configWarningWords(params);
+  if (method === "windows/worldWritableWarning") {
+    const folders = list(params.samplePaths).map((path) => oneLine(path, 200)).filter(Boolean).slice(0, 3);
+    const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
+    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
+  }
+  if (method === "deprecationNotice") {
+    const summary = oneLine(params.summary, 300), details = oneLine(params.details, 300);
+    return summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
+  }
+  const name = oneLine(params.name, 128);
+  if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return void 0;
+  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
+  const why = mcpReason(params.error);
+  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
+}
+var SETUP_WARNINGS = ["configWarning", "windows/worldWritableWarning", "deprecationNotice", "mcpServer/startupStatus/updated"];
 function configWarningRow(words, turnId, index, seq) {
   return warning(`${turnId}:config-warning:${index}`, seq, words);
 }
@@ -5302,10 +5317,12 @@ function runtimeReduce(ctx, raw, frames) {
       if (row3) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, row3, {}) });
       continue;
     }
-    if (frame.kind === "notification" && frame.method === "configWarning") {
-      const words = configWarningWords(params);
+    if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+      const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
+      const words = own ? setupWarningWords(frame.method, params) : void 0;
       const held = state.configWarnings ?? (state.configWarnings = { words: [], shown: 0 });
       if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx.threadId, state.activeTurnId, {}));
       continue;
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
@@ -5357,9 +5374,7 @@ function runtimeReduce(ctx, raw, frames) {
         const settings = codexReportedSettings({ ...params, ...object2(params.turn) }, ctx.settings);
         if (Object.keys(settings).length) events.push({ kind: "controlsConfirmed", threadId, settings });
         events.push({ kind: "turnState", threadId, turnId, state: "working", ...timing(params) });
-        const held = state.configWarnings;
-        for (; held && held.shown < held.words.length; held.shown++)
-          events.push({ kind: "chatItem", threadId, item: stamp(state, configWarningRow(held.words[held.shown], turnId, held.shown, state.seq + 1), { ...params, turnId }) });
+        events.push(...heldWarnings(state, threadId, turnId, params));
         break;
       }
       case "turn/completed": {
@@ -5556,6 +5571,12 @@ function runtimeReduce(ctx, raw, frames) {
   }
   compactState(state);
   return budgetReduction(state, events);
+}
+function heldWarnings(state, threadId, turnId, params) {
+  const held = state.configWarnings, events = [];
+  for (; held && held.shown < held.words.length; held.shown++)
+    events.push({ kind: "chatItem", threadId, item: stamp(state, configWarningRow(held.words[held.shown], turnId, held.shown, state.seq + 1), { ...params, turnId }) });
+  return events;
 }
 function newCompaction(state, turnId, form) {
   const seen = state.compactions ?? (state.compactions = { unpaired: 0, older: 0 });

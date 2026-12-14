@@ -14,7 +14,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
 import { MCP_SIGN_IN_COMPLETED, mcpSignInRow } from "./runtimeMcp";
-import { SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, configWarningWords, hookWarningRow, signInRow } from "./runtimeWarnings";
+import { SETUP_WARNINGS, SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, hookWarningRow, setupWarningWords, signInRow } from "./runtimeWarnings";
 import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
@@ -251,10 +251,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       if (row) events.push({kind:"chatItem",threadId:ctx.threadId!,item:stamp(state,row,{})});
       continue;
     }
-    if (frame.kind === "notification" && frame.method === "configWarning") {
-      const words = configWarningWords(params);
+    if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+      const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
+      const words = own ? setupWarningWords(frame.method,params) : undefined;
       const held = state.configWarnings ??= {words:[],shown:0};
       if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state,ctx.threadId,state.activeTurnId,{}));
       continue;
     }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
@@ -302,9 +304,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         const settings = codexReportedSettings({...params,...object(params.turn)},ctx.settings);
         if (Object.keys(settings).length) events.push({kind:"controlsConfirmed",threadId,settings});
         events.push({kind:"turnState",threadId,turnId,state:"working",...timing(params)});
-        const held = state.configWarnings;
-        for (; held && held.shown < held.words.length; held.shown++)
-          events.push({kind:"chatItem",threadId,item:stamp(state,configWarningRow(held.words[held.shown],turnId,held.shown,state.seq+1),{...params,turnId})});
+        events.push(...heldWarnings(state,threadId,turnId,params));
         break;
       }
       case "turn/completed": {
@@ -494,6 +494,13 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
   }
   compactState(state);
   return budgetReduction(state,events);
+}
+
+function heldWarnings(state: ReduceState, threadId: string, turnId: string, params: Record<string,unknown>): AgentEvent[] {
+  const held = state.configWarnings, events: AgentEvent[] = [];
+  for (; held && held.shown < held.words.length; held.shown++)
+    events.push({kind:"chatItem",threadId,item:stamp(state,configWarningRow(held.words[held.shown],turnId,held.shown,state.seq+1),{...params,turnId})});
+  return events;
 }
 
 /** Older Codex tells one compaction twice, in either order: as an item and as a notification without an id. */

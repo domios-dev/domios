@@ -46,7 +46,7 @@ export const notificationMethods = [
   "item/fileChange/outputDelta", "item/fileChange/patchUpdated", "item/mcpToolCall/progress", "serverRequest/resolved", "error",
   "item/autoApprovalReview/completed", "guardianWarning",
   "configWarning", "hook/completed", "modelProvider/authRecoveryStarted", "modelProvider/authRecoveryCompleted", "skills/changed",
-  "mcpServer/oauthLogin/completed",
+  "mcpServer/oauthLogin/completed", "windows/worldWritableWarning", "deprecationNotice", "mcpServer/startupStatus/updated",
 ] as const;
 
 export const serverRequestMethods = [

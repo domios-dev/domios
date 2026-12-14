@@ -1,6 +1,7 @@
 import type { ChatMsg } from "@codeterm/plugin-sdk";
 import { list, object, text } from "./runtimeProtocol";
 import { oneLine } from "./plainText";
+import { mcpReason } from "./runtimeMcp";
 
 type Row = ChatMsg & {id:string};
 
@@ -17,7 +18,7 @@ function warning(id: string, seq: number, content: string): Row {
 }
 
 /** Words for a settings or rules file Codex could not read; its routine notes about settings stay silent. */
-export function configWarningWords(params: Record<string,unknown>): string | undefined {
+function configWarningWords(params: Record<string,unknown>): string | undefined {
   const summary = oneLine(params.summary);
   const path = oneLine(params.path,400);
   const settings = /^invalid configuration/i.test(summary);
@@ -29,6 +30,27 @@ export function configWarningWords(params: Record<string,unknown>): string | und
   const effect = settings ? "Codex could not read its settings, so it is using the default ones." : "Codex could not read a rules file, so your own rules are not applied.";
   return [effect,`Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`,details && `Codex says: ${details}`].filter(Boolean).join(" ");
 }
+
+/** Words for a warning about the setup, which can come before there is a chat to show it in. */
+export function setupWarningWords(method: string, params: Record<string,unknown>): string | undefined {
+  if (method === "configWarning") return configWarningWords(params);
+  if (method === "windows/worldWritableWarning") {
+    const folders = list(params.samplePaths).map(path => oneLine(path,200)).filter(Boolean).slice(0,3);
+    const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
+    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : undefined;
+  }
+  if (method === "deprecationNotice") {
+    const summary = oneLine(params.summary,300), details = oneLine(params.details,300);
+    return summary ? [`Codex will stop supporting something you use: ${summary}`,details].filter(Boolean).join(" ") : undefined;
+  }
+  const name = oneLine(params.name,128);
+  if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return undefined;
+  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
+  const why = mcpReason(params.error);
+  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/,"")}` : ""}. You can check it under MCP servers in the tab menu.`;
+}
+
+export const SETUP_WARNINGS: readonly string[] = ["configWarning","windows/worldWritableWarning","deprecationNotice","mcpServer/startupStatus/updated"];
 
 export function configWarningRow(words: string, turnId: string, index: number, seq: number): Row {
   return warning(`${turnId}:config-warning:${index}`,seq,words);

@@ -34,8 +34,8 @@ const sent = (text: string) => {
 const deploy = {type:"skill",name:"deploy",path:"/skills/deploy/SKILL.md"};
 assert.deepEqual(sent("$deploy now"),[{type:"text",text:"$deploy now"},deploy]);
 assert.deepEqual(sent("/deploy now").slice(1),[deploy]);
-assert.deepEqual(sent("Use $deploy, then $team:notes. And $deploy again").slice(1),[deploy,{type:"skill",name:"team:notes",path:"/skills/team:notes/SKILL.md"}]);
-for (const ordinary of ["deploy now","see /deploy","cost$deploy","$deployment","$HOME"]) assert.equal(sent(ordinary).length,1,ordinary);
+assert.deepEqual(sent("$team:notes\nthen $deploy").slice(1),[{type:"skill",name:"team:notes",path:"/skills/team:notes/SKILL.md"}]);
+for (const ordinary of ["deploy now","see /deploy","cost$deploy","$deployment","$deploy/x","$deploy=1","$HOME","echo $deploy","`$deploy`","```sh\n$deploy\n```"]) assert.equal(sent(ordinary).length,1,ordinary);
 
 const echoed = (content: JsonValue) => {
   const step = plain(hooks.runtimeReduce(base,null,[{kind:"notification",method:"item/completed",params:{threadId:"root",turnId:"t",item:{type:"userMessage",id:"u",content}}}]));
@@ -44,6 +44,7 @@ const echoed = (content: JsonValue) => {
   return row.item.content;
 };
 assert.equal(echoed([{type:"text",text:"$deploy now"},deploy]),"$deploy now");
+assert.equal(echoed([{type:"text",text:"$deployment now"},deploy]),"$deploy\n$deployment now");
 assert.equal(echoed([{type:"text",text:"now"},deploy,{type:"mention",name:"notes.md",path:"/work/notes.md"}]),"$deploy @notes.md\nnow");
 
 assert.deepEqual(plain(hooks.runtimeReduce(base,null,[{kind:"notification",method:"skills/changed",params:{}}]).events),[{kind:"commandsChanged",threadId:"root"}]);
