@@ -64,6 +64,10 @@ assert.deepEqual(
   delta.messages.filter((row: any) => row.blocks.some((block: any) => block.kind === "text")).map((row: any) => [row.uuid, row.role, row.sourceSubtype ?? undefined]),
   expected.map(([id, role, subtype]) => [id, role, subtype]),
 );
+// Search keeps what a person wrote and leaves out the marker, also where it stands beside a tool result.
+const found = plugin.parseSessionMessages(records.map((record) => JSON.stringify(record)).join("\n")) as { text: string }[];
+assert.deepEqual(found.map((row) => row.text).filter((value) => value.includes("interrupted")), [STOPPED, STOPPED, `Why ${STOPPED}?`]);
+
 // A call the CLI marks as cut off reads as stopped, without its note to the model; a refused one stays an error.
 const call = (id: string) => ({ type: "assistant", sessionId: SID, uuid: `use-${id}`, message: { id: `m-${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command: "opaque" } }] } });
 const ended = (id: string, fields: object) => user(`end-${id}`, [{ type: "tool_result", tool_use_id: id, content: "opaque note", is_error: true }], fields);
