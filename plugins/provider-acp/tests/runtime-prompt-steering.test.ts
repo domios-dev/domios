@@ -11,7 +11,7 @@ const DECLARED=profiles.antigravity.midTurnPrompt;
 const submit=(sendId:string,activeTurnId?:string,text=`opaque ${sendId}`):Operation=>({kind:"submitTurn",threadId:SESSION,sendId,input:{text,attachments:[]},settings:{},...(activeTurnId ? {activeTurnId} : {})});
 
 function opened(tabId:string,version:JsonValue|undefined,declared:JsonValue|null=DECLARED!,meta?:JsonValue) {
-  const unbound={epoch:1,cwd:"/work/project",hostVersion:"1.24.7",bindingNonce:"nonce-fixture",tabId,
+  const unbound={epoch:1,cwd:"/work/project",hostVersion:"1.24.8",bindingNonce:"nonce-fixture",tabId,
     settings:{},providerSettings:declared === null ? {} : {midTurnPrompt:declared},claimedSends:[],activeTurns:[],threadParents:[]} as unknown as RuntimeContext;
   const initialize:Operation={kind:"initialize"};
   const step=runtimeResponse(unbound,initialize,runtimePlan(unbound,initialize).state,{kind:"success",value:{

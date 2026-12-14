@@ -50,7 +50,7 @@
       "id": "acp",
       "path": "provider-acp",
       "version": "0.1.19",
-      "minCodeterm": "1.24.7"
+      "minCodeterm": "1.24.8"
     }
   ],
   "retired": [
