@@ -284,7 +284,7 @@ There is no per-session config: each provider owns where its sessions live. The 
 
 ## Claude SDK Runtime Prerequisites
 
-Claude interactive sessions and isolated memory rerank execute through the `claude` system plugin's verified SDK host (`@anthropic-ai/claude-agent-sdk@0.3.321` bundled inside the installed Domios runtime). Domios never downloads runtimes on launch, never imports from a developer `node_modules` tree, and never falls back to a raw CLI/PTY console when the SDK runtime is unavailable.
+Claude interactive sessions and isolated memory rerank execute through the `claude` system plugin's verified SDK host (`@anthropic-ai/claude-agent-sdk@0.3.346` bundled inside the installed Domios runtime). Domios never downloads runtimes on launch, never imports from a developer `node_modules` tree, and never falls back to a raw CLI/PTY console when the SDK runtime is unavailable.
 
 ### Required host binaries (per target machine)
 
@@ -303,11 +303,11 @@ When opening or resuming a Claude session on a remote Mesh peer, runtime discove
 
 ### Integrity verification, upgrades, and recovery
 
-- Every launch and isolated rerank verifies system plugin bundle trust (`ProviderTrust`), vendor manifest schema/version (`0.3.321`), LF-normalized SHA-256 digest of the bundled SDK module, and absence of optional platform binary packages.
+- Every launch and isolated rerank verifies system plugin bundle trust (`ProviderTrust`), vendor manifest schema/version (`0.3.346`), LF-normalized SHA-256 digest of the bundled SDK module, and absence of optional platform binary packages.
 - Upgrades preserve existing session history and never downgrade a newer channel-installed `claude` plugin. Channel releases declare `minCodeterm` so older hosts cannot pull an incompatible SDK runtime bundle.
 - If a prerequisite is missing or a bundle is corrupted/tampered:
   - Missing or outdated Node.js: install or upgrade Node.js `>= 18.14.0`, then relaunch.
   - Missing `claude` CLI: install Claude Code for the target OS/architecture (`domios agent cli install claude`).
   - Missing or tampered SDK bundle: run `domios plugin update-system claude` or reinstall Domios.
 
-<!-- revision: 42 -->
+<!-- revision: 43 -->

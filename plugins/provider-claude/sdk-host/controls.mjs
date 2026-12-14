@@ -608,6 +608,7 @@ export function buildTurnQueryOptions({
     ...(promptSuggestionsEnabled ? { promptSuggestions: true } : {}),
     thinking: { type: "adaptive", display: "summarized" },
     settings: { showThinkingSummaries: true },
+    settingsDelivery: "argv",
     pathToClaudeCodeExecutable: executablePath,
     env: scopedEnv,
     abortController,
