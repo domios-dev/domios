@@ -14,6 +14,7 @@ import {
   reduceToolEvents,
   stabilizeTimelineItems,
   timestampMs,
+  SOURCE_END,
   transcriptBackfillCursor,
   transcriptCommittedEnd,
   transcriptHole,
@@ -428,7 +429,8 @@ export function useChatWindowView({
   const canBackfillOlder = canReadServer || leadingGap != null;
   const olderMessageLabel = backfillNotice === "limit" ? "Nothing to show in this part. Keep looking"
     : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
-  const olderProgressLabel = historyProgressLabel(transcriptOffsetKind(transcript) === "bytes" ? backfillCursor : null);
+  const olderProgressLabel = historyProgressLabel(
+    transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null);
   const newerLabel = newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
 
   // Keeps the memory of a long read around the rows on screen; the side the reader left goes back to disk.
