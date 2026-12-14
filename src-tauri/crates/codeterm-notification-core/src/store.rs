@@ -526,7 +526,16 @@ impl NotificationStore {
         let identity = NotificationIdentity::of(&provenance, &severity, &title, body.as_deref())
             .with_prompt_choices(prompt_choices);
         if let Some(id) = self.deliveries.existing(&identity) {
-            return DeliveryAdmission::Duplicate(id);
+            let escalates = level.is_some()
+                && self
+                    .notification(&id)
+                    .is_some_and(|existing| existing.level.is_none());
+            if !escalates {
+                return DeliveryAdmission::Duplicate(id);
+            }
+            if self.resolve_id(&id) {
+                self.superseded.push(id);
+            }
         }
         let id = self.add_ext(title, body, severity, provenance, ask, sticky, level);
         self.deliveries.bind(identity, id.clone());

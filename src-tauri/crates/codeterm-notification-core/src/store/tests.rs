@@ -769,6 +769,56 @@ mod notification_level_field {
         assert_eq!(superseded.id(), fresh.id(), "supersede reuses the record");
         assert_eq!(store.level(superseded.id()), Some(NotifyLevel::Failure));
     }
+
+    #[test]
+    fn add_deduped_escalates_quiet_notice_to_interrupting_level_once() {
+        let mut store = NotificationStore::new(10);
+        let provenance = NotificationProvenance {
+            tab_id: Some("tab_a".into()),
+            ..Default::default()
+        };
+        let quiet = store.add_deduped(
+            "Agent has a question".into(),
+            Some("Which?".into()),
+            NotificationSeverity::Warning,
+            provenance.clone(),
+            Ask::about(TabCondition::AgentQuestion, None),
+            Some(true),
+            None,
+        );
+        let DeliveryAdmission::Deliver(quiet_id) = quiet else {
+            panic!("first quiet notice must deliver");
+        };
+        assert_eq!(store.level(&quiet_id), None);
+
+        let escalated = store.add_deduped(
+            "Agent has a question".into(),
+            Some("Which?".into()),
+            NotificationSeverity::Warning,
+            provenance.clone(),
+            Ask::about(TabCondition::AgentQuestion, None),
+            Some(true),
+            Some(NotifyLevel::ActionNeeded),
+        );
+        let DeliveryAdmission::Deliver(escalated_id) = escalated else {
+            panic!("quiet notice must escalate to ActionNeeded");
+        };
+        assert_ne!(escalated_id, quiet_id);
+        assert!(store.notification(&quiet_id).unwrap().resolved);
+        assert_eq!(store.take_superseded(), vec![quiet_id]);
+        assert_eq!(store.level(&escalated_id), Some(NotifyLevel::ActionNeeded));
+
+        let repeated = store.add_deduped(
+            "Agent has a question".into(),
+            Some("Which?".into()),
+            NotificationSeverity::Warning,
+            provenance,
+            Ask::about(TabCondition::AgentQuestion, None),
+            Some(true),
+            Some(NotifyLevel::ActionNeeded),
+        );
+        assert_eq!(repeated, DeliveryAdmission::Duplicate(escalated_id));
+    }
 }
 
 mod notification_deep_link {
