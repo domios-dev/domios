@@ -12,6 +12,8 @@ const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
 const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
 const RESEND_WITH_CLI = "Resend with domios send.";
+/** The agent holds the written message unread, so a resend can reach it a second time. */
+const KEPT_BY_AGENT = "agent_kept_unread:";
 /** Runtime failure codes that reach the bubble, said the way a person reads them. */
 const FAILURE_COPY: Record<string, string> = {
   chat_backend_recipient_changed_before_write: "Not delivered: the agent restarted before this message reached it.",
@@ -23,7 +25,7 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   if (state === "delivered") return null;
   const trimmedError = error?.trim() ?? "";
   const refusalMarker = state === "failed" ? ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"].find(marker => trimmedError.includes(marker))
-    : state === "uncertain" ? "agent_refused_while_busy:" : null;
+    : state === "uncertain" ? ["agent_refused_while_busy:", KEPT_BY_AGENT].find(marker => trimmedError.includes(marker)) : null;
   const refusal = refusalMarker && trimmedError.includes(refusalMarker)
     ? trimmedError.slice(trimmedError.indexOf(refusalMarker) + refusalMarker.length).trim()
     : state === "failed" && (trimmedError === "expired_not_delivered" || trimmedError === "wake_deadline_exceeded")
@@ -35,7 +37,7 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
     ? [{ label: "Retry", run: state === "failed" ? onRetry : undefined },
-      { label: "Edit and resend", run: state === "uncertain" ? onEdit : undefined },
+      { label: refusalMarker === KEPT_BY_AGENT ? "Edit and resend (may arrive twice)" : "Edit and resend", run: state === "uncertain" ? onEdit : undefined },
       { label: "Remove", run: onRemove }].filter(action => action.run)
     : [];
   return <span role="status" aria-live="polite" aria-label={label}

@@ -41,6 +41,22 @@ test("bubble states stay dot-only and recovery appears only on activation", asyn
   await act(async () => root.unmount());
 });
 
+test("resending a message the agent still holds warns on the action itself", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const actions = async (error: string) => {
+    await act(async () => root.render(<ChatDeliveryState key={error} state="uncertain" error={error} onRetry={() => {}} onEdit={() => {}} onRemove={() => {}} />));
+    await act(async () => host.querySelector<HTMLButtonElement>('[role="status"] button')!.click());
+    return [...document.querySelectorAll('[role="dialog"] button')].map(button => button.textContent);
+  };
+  const plain = await actions("agent_refused_while_busy: opaque");
+  const kept = await actions("agent_kept_unread: opaque");
+  assert.equal(kept.length, plain.length);
+  assert.notEqual(kept[0], plain[0]);
+  assert.ok(!kept.includes("Retry"));
+  await act(async () => root.unmount());
+});
+
 test("failure and refusal reasons remain accessible without a bubble label", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
