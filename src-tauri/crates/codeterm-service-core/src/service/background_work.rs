@@ -209,7 +209,7 @@ pub fn running(svc: &ServiceContext, tab_id: &str) -> Vec<String> {
         .get_tab(tab_id)
         .filter(|tab| tab.agent_type.as_deref() == Some(&provider))
         .map(|tab| {
-            let mut items = if tracks_history {
+            let mut items = if tracks_history && !tab.is_chat_backend() {
                 tab.provider_signals.background.guarded_items()
             } else {
                 tab.provider_signals.background.items()

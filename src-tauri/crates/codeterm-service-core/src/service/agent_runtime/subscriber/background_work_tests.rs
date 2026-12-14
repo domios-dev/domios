@@ -477,3 +477,207 @@ async fn gone_process_clears_running_background_work_but_compaction_keeps_it() {
         sleep_err.message()
     );
 }
+
+#[tokio::test]
+async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idle_tab() {
+    let (s, tab, epoch) = runtime_tab_scene();
+    let svc = &s.fixture.service;
+
+    // Start a live SDK task, then invoke background_work_watch::ensure as external callers do:
+    // ChatBackend tabs must skip the JSONL watcher and never have live tasks wiped by mark_unavailable.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![bg_shell_item(
+            "live-sdk-task",
+            "running",
+            "bg_host1_1_20",
+            epoch,
+            "nonce",
+        )],
+        1_797_285_200_000,
+    )
+    .await
+    .unwrap();
+    crate::service::background_work_watch::ensure(svc, &tab);
+    assert!(background_work::has_active(svc, &tab));
+
+    // Complete the task, then simulate >8 MiB / malformed-line JSONL flags on an idle tab:
+    // incomplete/overflow metadata with no running task must never lock an idle tab as busy.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![bg_shell_item(
+            "live-sdk-task",
+            "completed",
+            "bg_host1_1_20",
+            epoch,
+            "nonce",
+        )],
+        1_797_285_205_000,
+    )
+    .await
+    .unwrap();
+    {
+        let mut mux = svc.mux.write();
+        let bg = &mut mux.get_tab_mut(&tab).unwrap().provider_signals.background;
+        bg.history_initialized = false;
+        bg.history_incomplete = true;
+        bg.overflow = true;
+    }
+
+    assert!(!background_work::has_active(svc, &tab));
+    assert_eq!(
+        clear::refusal(svc, &tab, Some(&s.session), Some("thread")),
+        None
+    );
+    assert!(!svc.provider_busy("runtime-subscriber-fixture"));
+    assert_eq!(svc.tab_close_confirmation_message(&tab), None);
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+
+    // Guard ON on an idle ChatBackend tab with history_initialized=false uses items() without failing closed.
+    {
+        let mut mux = svc.mux.write();
+        let bg = &mut mux.get_tab_mut(&tab).unwrap().provider_signals.background;
+        bg.history_incomplete = false;
+        bg.overflow = false;
+    }
+    svc.ext::<crate::config::ConfigState>()
+        .lock()
+        .agents
+        .entry("runtime-subscriber-fixture".into())
+        .or_default()
+        .extra
+        .insert("background_work_guard".into(), toml::Value::Boolean(true));
+    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(svc.sleep_tab_async(&tab).await.unwrap().frozen);
+}
+
+#[tokio::test]
+async fn codex_agent_activity_closed_and_not_found_clear_running_and_call_id_alias() {
+    let (s, tab, epoch) = runtime_tab_scene();
+    let svc = &s.fixture.service;
+
+    // Initial Codex collab agent activity keyed by agent_call_id before agent_id arrives.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![AgentRuntimeEvent::ChatItem {
+            thread_id: "thread".into(),
+            item: ChatMsg {
+                id: "agent:call-1".into(),
+                kind: "tool_call".into(),
+                tool_kind: Some("agent".into()),
+                tool_name: Some("agent_activity".into()),
+                tool_input: Some(json!({
+                    "agent_call_id": "call-1",
+                    "agent_state": "started",
+                    "agent_description": "Inspect diff",
+                    "agent_parent_thread_id": "thread",
+                    "agent_binding_nonce": "nonce",
+                    "agent_runtime_epoch": epoch,
+                })),
+                ..Default::default()
+            },
+        }],
+        1_797_285_300_000,
+    )
+    .await
+    .unwrap();
+    assert!(background_work::has_active(svc, &tab));
+    assert_eq!(
+        svc.sleep_tab_async(&tab).await.unwrap_err().reason_code(),
+        Some("tab_busy_background_work")
+    );
+
+    // Codex shutdown -> "closed" with agent_id + agent_call_id clears the running entry and its alias.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![AgentRuntimeEvent::ChatItem {
+            thread_id: "thread".into(),
+            item: ChatMsg {
+                id: "agent:call-1".into(),
+                kind: "tool_call".into(),
+                tool_kind: Some("agent".into()),
+                tool_name: Some("agent_activity".into()),
+                tool_input: Some(json!({
+                    "agent_id": "sub-1",
+                    "agent_call_id": "call-1",
+                    "agent_state": "closed",
+                    "agent_description": "Inspect diff",
+                    "agent_parent_thread_id": "thread",
+                    "agent_binding_nonce": "nonce",
+                    "agent_runtime_epoch": epoch,
+                })),
+                ..Default::default()
+            },
+        }],
+        1_797_285_305_000,
+    )
+    .await
+    .unwrap();
+    assert!(!background_work::has_active(svc, &tab));
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+
+    // Codex notFound clears a running agent as unknown so it never blocks forever.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![AgentRuntimeEvent::ChatItem {
+            thread_id: "thread".into(),
+            item: ChatMsg {
+                id: "agent:sub-2".into(),
+                kind: "tool_call".into(),
+                tool_kind: Some("agent".into()),
+                tool_name: Some("agent_activity".into()),
+                tool_input: Some(json!({
+                    "agent_id": "sub-2",
+                    "agent_state": "running",
+                    "agent_description": "Background worker",
+                    "agent_parent_thread_id": "thread",
+                    "agent_binding_nonce": "nonce",
+                    "agent_runtime_epoch": epoch,
+                })),
+                ..Default::default()
+            },
+        }],
+        1_797_285_310_000,
+    )
+    .await
+    .unwrap();
+    assert!(background_work::has_active(svc, &tab));
+
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![AgentRuntimeEvent::ChatItem {
+            thread_id: "thread".into(),
+            item: ChatMsg {
+                id: "agent:sub-2".into(),
+                kind: "tool_call".into(),
+                tool_kind: Some("agent".into()),
+                tool_name: Some("agent_activity".into()),
+                tool_input: Some(json!({
+                    "agent_id": "sub-2",
+                    "agent_state": "notFound",
+                    "agent_parent_thread_id": "thread",
+                    "agent_binding_nonce": "nonce",
+                    "agent_runtime_epoch": epoch,
+                })),
+                ..Default::default()
+            },
+        }],
+        1_797_285_315_000,
+    )
+    .await
+    .unwrap();
+    assert!(!background_work::has_active(svc, &tab));
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+}

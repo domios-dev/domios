@@ -27,32 +27,24 @@ pub(crate) fn ensure(svc: &ServiceContext, tab: &str) {
     let target = {
         let mux = svc.mux.read();
         mux.get_tab(tab).and_then(|tab| {
-            let is_chat_backend = matches!(
-                tab.backing,
-                crate::multiplexer::types::TabBacking::ChatBackend { .. }
-            );
+            if tab.is_chat_backend() {
+                return None;
+            }
             Some((
                 tab.agent_type.clone()?,
                 tab.cwd.clone()?,
                 tab.agent_session_id.clone()?,
                 tab.session_binding_nonce.clone()?,
-                is_chat_backend,
             ))
         })
     };
-    let Some((provider, cwd, session, nonce, is_chat_backend)) = target else {
+    let Some((provider, cwd, session, nonce)) = target else {
         cancel(svc, tab);
         return;
     };
     let supported = svc
         .agent_registry
-        .with_provider(&provider, |provider| {
-            if is_chat_backend {
-                provider.tracks_background_work()
-            } else {
-                provider.supports_chat_ui()
-            }
-        })
+        .with_provider(&provider, |provider| provider.supports_chat_ui())
         .unwrap_or(false);
     if !supported {
         log::debug!("[provider-access] no session capability tab={tab}");
@@ -109,11 +101,9 @@ pub(crate) fn ensure(svc: &ServiceContext, tab: &str) {
                     else {
                         return;
                     };
-                    if !is_chat_backend {
-                        super::agent_runtime::capacity_retry::transcript::register(
-                            &svc, &tab, &session, &nonce, &path,
-                        );
-                    }
+                    super::agent_runtime::capacity_retry::transcript::register(
+                        &svc, &tab, &session, &nonce, &path,
+                    );
                     entry._watcher = Some(watcher);
                 }
                 let _ = tx.try_send(());
@@ -158,28 +148,26 @@ pub(crate) fn ensure(svc: &ServiceContext, tab: &str) {
                                 &records,
                                 initialized && !incomplete,
                             );
-                            if !is_chat_backend {
-                                super::provider_signals::apply(
+                            super::provider_signals::apply(
+                                &svc, &tab, &session, &nonce, &records,
+                            );
+                            if !incomplete {
+                                super::agent_runtime::capacity_retry::transcript::observe(
                                     &svc, &tab, &session, &nonce, &records,
                                 );
-                                if !incomplete {
-                                    super::agent_runtime::capacity_retry::transcript::observe(
-                                        &svc, &tab, &session, &nonce, &records,
-                                    );
-                                }
-                                if let Some(context) = records
-                                    .iter()
-                                    .rev()
-                                    .find_map(|record| record.context_usage.as_ref())
-                                {
-                                    crate::service::context_feed::apply_snapshot(
-                                        &svc,
-                                        &tab,
-                                        &session,
-                                        Some(&nonce),
-                                        Some(context),
-                                    );
-                                }
+                            }
+                            if let Some(context) = records
+                                .iter()
+                                .rev()
+                                .find_map(|record| record.context_usage.as_ref())
+                            {
+                                crate::service::context_feed::apply_snapshot(
+                                    &svc,
+                                    &tab,
+                                    &session,
+                                    Some(&nonce),
+                                    Some(context),
+                                );
                             }
                             offset = end;
                             incomplete_history |= incomplete;

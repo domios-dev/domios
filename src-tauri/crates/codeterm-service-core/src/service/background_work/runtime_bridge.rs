@@ -19,7 +19,7 @@ enum LiveBackgroundStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimeBackgroundUpdate {
     id: String,
-    alias_id: Option<String>,
+    alias_ids: Vec<String>,
     status: LiveBackgroundStatus,
     kind: Option<BackgroundWorkKind>,
     label: Option<String>,
@@ -43,10 +43,10 @@ fn parse_status(raw: &str) -> Option<LiveBackgroundStatus> {
         "running" | "started" => Some(LiveBackgroundStatus::Running),
         "completed" | "finished" | "done" => Some(LiveBackgroundStatus::Completed),
         "failed" | "error" | "errored" => Some(LiveBackgroundStatus::Failed),
-        "stopped" | "killed" | "cancelled" | "canceled" | "interrupted" | "shutdown" => {
+        "stopped" | "killed" | "cancelled" | "canceled" | "interrupted" | "shutdown" | "closed" => {
             Some(LiveBackgroundStatus::Killed)
         }
-        "unknown" => Some(LiveBackgroundStatus::Unknown),
+        "unknown" | "notfound" | "not_found" => Some(LiveBackgroundStatus::Unknown),
         _ => None,
     }
 }
@@ -113,9 +113,11 @@ fn extract_runtime_update(
         {
             return None;
         }
-        let alias_id = str_field(input, "background_agent_id")
+        let alias_ids = str_field(input, "background_agent_id")
             .filter(|alias| valid_id(alias) && *alias != id)
-            .map(str::to_owned);
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
         let label = str_field(input, "background_label")
             .or_else(|| str_field(input, "background_description"))
             .or_else(|| str_field(input, "background_command"))
@@ -127,7 +129,7 @@ fn extract_runtime_update(
         let output_path = str_field(input, "background_output_path").map(str::to_owned);
         return Some(RuntimeBackgroundUpdate {
             id: id.to_owned(),
-            alias_id,
+            alias_ids,
             status,
             kind: parse_kind(str_field(input, "background_kind")),
             label,
@@ -164,9 +166,15 @@ fn extract_runtime_update(
             .or_else(|| str_field(input, "agent_call_id"))
             .filter(|id| valid_id(id))?;
         let status = parse_status(str_field(input, "agent_state")?)?;
-        let alias_id = str_field(input, "agent_id")
-            .filter(|alias| valid_id(alias) && *alias != id)
-            .map(str::to_owned);
+        let mut alias_ids = Vec::new();
+        for key in ["agent_id", "agent_call_id"] {
+            if let Some(alias) = str_field(input, key).filter(|alias| valid_id(alias) && *alias != id)
+            {
+                if !alias_ids.iter().any(|existing| existing == alias) {
+                    alias_ids.push(alias.to_owned());
+                }
+            }
+        }
         let label = str_field(input, "agent_description")
             .or_else(|| str_field(input, "agent_type"))
             .or_else(|| str_field(input, "agent_path"))
@@ -177,7 +185,7 @@ fn extract_runtime_update(
             .map(str::to_owned);
         return Some(RuntimeBackgroundUpdate {
             id: id.to_owned(),
-            alias_id,
+            alias_ids,
             status,
             kind: Some(BackgroundWorkKind::Subagent),
             label,
@@ -201,7 +209,7 @@ fn apply_update(
         LiveBackgroundStatus::Failed => BackgroundWorkState::Failed,
         LiveBackgroundStatus::Unknown => {
             roster.mark_unknown(&update.id, label);
-            if let Some(alias) = update.alias_id.as_deref() {
+            for alias in &update.alias_ids {
                 roster.mark_unknown(alias, label);
             }
             return;
@@ -219,22 +227,20 @@ fn apply_update(
         label,
     );
     if !matches!(state, BackgroundWorkState::Running) {
-        if let Some(alias) = update
-            .alias_id
-            .as_deref()
-            .filter(|alias| roster.running.contains_key(*alias))
-        {
-            roster.observe(
-                &BackgroundWorkObservation {
-                    id: alias.to_owned(),
-                    state,
-                    kind: update.kind,
-                    label: update.label.clone(),
-                    tool_use_id: update.run_identity.clone(),
-                    output_path: None,
-                },
-                label,
-            );
+        for alias in &update.alias_ids {
+            if roster.running.contains_key(alias) {
+                roster.observe(
+                    &BackgroundWorkObservation {
+                        id: alias.clone(),
+                        state,
+                        kind: update.kind,
+                        label: update.label.clone(),
+                        tool_use_id: update.run_identity.clone(),
+                        output_path: None,
+                    },
+                    label,
+                );
+            }
         }
     }
 }
@@ -410,7 +416,8 @@ pub fn active_items_for_tab(tab: &Tab) -> Vec<String> {
 }
 
 pub fn has_active_for_tab(tab: &Tab) -> bool {
-    !tab.provider_signals.background.is_empty() || has_active_runtime_background_processes(tab)
+    !tab.provider_signals.background.running.is_empty()
+        || has_active_runtime_background_processes(tab)
 }
 
 pub fn active_items(svc: &ServiceContext, tab_id: &str) -> Vec<String> {
