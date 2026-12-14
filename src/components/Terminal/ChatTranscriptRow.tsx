@@ -62,6 +62,7 @@ export interface ChatTranscriptRowContext {
   forkMode?: ForkCursorMode;
   expectedSessionId?: string | null;
   onContinueTurn?: () => void;
+  onSendText?: (text: string) => void;
   onRunCommand?: (command: string) => void;
 }
 
@@ -176,7 +177,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
   const revert = useCallback(() => { if (turnId) revertTo(turnId); }, [revertTo, turnId]);
   if(msg.systemSubtype==="account_transition")return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator}/><AccountContinuationNoticeCard message={msg}/></ChatWindowRow>;
   const denied = deniedAction(msg);
-  if (denied) return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><DeniedActionNotice message={msg} denied={denied} tabId={tabId} canApprove={context.promptAnswers && Boolean(context.onAnswerInteractive)} /></ChatWindowRow>;
+  if (denied) return <ChatWindowRow message={msg}><ChatDaySeparator label={daySeparator} /><DeniedActionNotice message={msg} denied={denied} tabId={tabId} canApprove={context.promptAnswers && Boolean(context.onAnswerInteractive)} onSendText={context.onSendText} /></ChatWindowRow>;
   if (msg.systemSubtype === "model_unavailable") {
     const refusal = msg.toolInput as { model?: unknown } | undefined;
     const model = typeof refusal?.model === "string" ? refusal.model : undefined;

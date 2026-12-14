@@ -130,7 +130,7 @@ async fn agents_cannot_change_a_mode_or_host_approvals_and_the_owner_can() {
     };
     let allow = serde_json::json!({"allowAll":true});
     let approve = serde_json::json!({"action":"approveDenied","threadId":"own-thread","bindingNonce":"own-nonce",
-        "epoch":1,"approval":{"threadId":"own-thread","event":{}}});
+        "epoch":1,"messageId":"row","approval":{"threadId":"own-thread","event":{}}});
     assert_eq!(
         status(agent.clone(), controls.clone(), approve.clone()).await,
         StatusCode::FORBIDDEN,
