@@ -308,12 +308,12 @@ pub(crate) async fn submit_loaded(
         });
     }
     if matches!(&classified, crate::service::messenger::AgentInput::Human(_))
-        && super::clear::is_command(session, &input.text)
+        && super::clear::is_command(&input.text)
     {
         return Err(before_write(
             tab,
             RuntimeFailure::Refused(
-                "Send /clear alone, from the chat itself, to start fresh.".into(),
+                "Use /clear alone, in the chat itself, to start fresh.".into(),
             ),
         ));
     }

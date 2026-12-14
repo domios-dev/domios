@@ -476,10 +476,11 @@ enum ClearAction {
 }
 
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ClearRequest {
     #[serde(rename = "action")]
     _action: ClearAction,
+    thread_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -509,12 +510,14 @@ async fn controls(
             .map(Json)
             .map_err(|reason| (StatusCode::CONFLICT, reason));
         }
-        ControlRequest::Clear(_) => {
+        ControlRequest::Clear(request) => {
             require_permission_authority(&state, &headers)?;
             let svc = state.svc.clone();
-            return tokio::task::spawn_blocking(move || svc.clear_conversation(&tab))
-                .await
-                .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            return tokio::task::spawn_blocking(move || {
+                svc.clear_conversation(&tab, request.thread_id.as_deref())
+            })
+            .await
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
                 .map(|()| Json(serde_json::json!({"ok": true})))
                 .map_err(|reason| (StatusCode::CONFLICT, reason));
         }

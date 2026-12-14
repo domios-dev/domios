@@ -443,8 +443,9 @@ function modelWithCapabilities(model) {
   };
 }
 function reasoningEffortLaunchArgsForModel(model, effort) {
-  const mapped = modelCapabilities(model)?.efforts[effort];
-  return mapped ? ["--effort", mapped] : model ? [] : effort ? ["--effort", effort] : [];
+  const profile = modelCapabilities(model);
+  const mapped = profile ? profile.efforts[effort] : effort;
+  return mapped ? ["--effort", mapped] : [];
 }
 function modelSettings(args) {
   const enabled = args.includes(MODEL_CAPABILITIES_FLAG);
@@ -1714,6 +1715,12 @@ function permissionChoices(params) {
   ];
   return deliberate ? [reject, ...allow] : [...allow, reject];
 }
+function needsInput(threadId, detail, turnId) {
+  return { kind: "turnState", threadId, ...turnId ? { turnId } : {}, state: "needs_input", detail };
+}
+function besideTurn(events) {
+  return events.flatMap((event) => event.kind === "prompt" ? [{ ...event, outlivesTurn: true }] : []);
+}
 function buildPermissionPromptEvent(threadId, requestId, params, turnId) {
   const toolName = asText2(params.toolName) ?? "tool";
   const summary = asText2(params.summary) ?? `Allow ${toolName}?`;
@@ -1738,13 +1745,7 @@ function buildPermissionPromptEvent(threadId, requestId, params, turnId) {
       permission,
       ...fileDiffs ? { fileDiffs } : {}
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...turnId ? { turnId } : {},
-      state: "needs_input",
-      detail: "awaitingApproval"
-    }
+    needsInput(threadId, "awaitingApproval", turnId)
   ];
 }
 function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
@@ -1772,13 +1773,7 @@ function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
       prompt,
       elicitation
     },
-    {
-      kind: "turnState",
-      threadId,
-      ...turnId ? { turnId } : {},
-      state: "needs_input",
-      detail: "awaitingInput"
-    }
+    needsInput(threadId, "awaitingInput", turnId)
   ];
 }
 function buildRuntimeAnswerReply(method, params, answer2) {
@@ -2583,10 +2578,10 @@ var TURN_ERROR_CAP = 8;
 var TURN_ERROR_TEXT = 300;
 function turnErrorId(state, turnId, message) {
   if (state.turnErrors?.turnId !== turnId) state.turnErrors = { turnId, shown: [] };
-  const { shown } = state.turnErrors;
-  if (shown.some((text2) => message.includes(text2))) return void 0;
-  if (shown.length < TURN_ERROR_CAP) shown.push(message.slice(0, TURN_ERROR_TEXT));
-  return shown.length === 1 ? `${turnId}:error` : `${turnId}:error:${shown.length}`;
+  const { shown: shown3 } = state.turnErrors;
+  if (shown3.some((text2) => message.includes(text2))) return void 0;
+  if (shown3.length < TURN_ERROR_CAP) shown3.push(message.slice(0, TURN_ERROR_TEXT));
+  return shown3.length === 1 ? `${turnId}:error` : `${turnId}:error:${shown3.length}`;
 }
 var ANSWER_FRAMES = /* @__PURE__ */ new Set(["item/started", "item/completed", "item/delta", "error", "turn/started", "turn/completed"]);
 var RETRY_REASONS = {
@@ -2795,6 +2790,11 @@ function normalizeIncomingItem(raw, state) {
   };
   return row;
 }
+var PROMPT_EVENTS = {
+  "permission/request": buildPermissionPromptEvent,
+  "question/request": buildQuestionPromptEvent,
+  "elicitation/request": buildElicitationPromptEvent
+};
 function runtimeReduce(ctx, raw, frames) {
   const state = initState(ctx, raw);
   const events = [];
@@ -2811,24 +2811,18 @@ function runtimeReduce(ctx, raw, frames) {
     const threadId = ctx.threadId;
     const turnId = asText4(params.turnId);
     if (frame.kind === "request") {
-      if (frame.method === "permission/request") {
-        events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
-      } else if (frame.method === "question/request") {
-        events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
-      } else if (frame.method === "elicitation/request") {
-        events.push(...buildElicitationPromptEvent(threadId, frame.requestId, params, turnId));
-      }
+      const build = PROMPT_EVENTS[frame.method];
+      const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
+      events.push(...params.outlivesTurn === true ? besideTurn(prompt) : prompt);
       continue;
     }
-    const newThreadId = frame.method === "session/replaced" ? asText4(params.newThreadId) : void 0;
-    const method = newThreadId ? "turn/completed" : frame.method;
-    if (state.retryRow && ANSWER_FRAMES.has(method)) {
+    if (state.retryRow && ANSWER_FRAMES.has(frame.method)) {
       const { id, turnId: retriedTurn } = state.retryRow;
       delete state.retryRow;
       const row = stampSettled(state, { id, seq: state.seq + 1, type: "system", content: "", systemSubtype: "provider_retry" }, retriedTurn);
       events.push({ kind: "chatItem", threadId, item: row });
     }
-    switch (method) {
+    switch (frame.method) {
       case "session/updated": {
         const model = asText4(params.model);
         const effort = asText4(params.effort);
@@ -3329,6 +3323,25 @@ function runtimeReduce(ctx, raw, frames) {
         }
         break;
       }
+      case "turn/compacting": {
+        if (!turnId || state.completedTurns.includes(turnId)) break;
+        events.push({ kind: "turnState", threadId, turnId, state: "working", ...params.compacting === true ? { detail: "compacting" } : {} });
+        break;
+      }
+      case "session/notice": {
+        const message = asText4(params.message)?.slice(0, 1365).replace(/[\uD800-\uDBFF]$/, "");
+        if (!message) break;
+        events.push({ kind: "notice", threadId, message });
+        const row = stampSettled(state, {
+          id: `notice:${asText4(params.key) ?? `${ctx.epoch}:${state.seq + 1}`}`,
+          seq: state.seq + 1,
+          type: "system",
+          systemSubtype: "runtime_warning",
+          content: message
+        }, turnId);
+        events.push({ kind: "chatItem", threadId, item: row });
+        break;
+      }
       case "api/retry": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         state.retryRow ?? (state.retryRow = { id: `${turnId}:retry:${state.seq + 1}`, turnId });
@@ -3347,7 +3360,6 @@ function runtimeReduce(ctx, raw, frames) {
       default:
         break;
     }
-    if (newThreadId && newThreadId !== threadId) events.push({ kind: "threadReplaced", threadId, newThreadId });
   }
   boundItems(state);
   return {
@@ -3913,12 +3925,14 @@ function runtimeResponse(ctx, op, rawState, reply) {
         return refused("Resumed Claude SDK session identity mismatch", "binding_mismatch");
       }
       const commands = normalizeCommands2(value.commands);
+      const models = Array.isArray(value.models) ? value.models : void 0;
       const effectiveSettings = {
         ...op.settings,
         ...asText5(value.model) ? { model: asText5(value.model) } : {},
         ...asText5(value.effort) ? { effort: asText5(value.effort) } : {},
         ...asText5(value.mode) ? { mode: asText5(value.mode) } : {},
-        ...commands ? { commands } : {}
+        ...commands ? { commands } : {},
+        ...models ? { models } : {}
       };
       return {
         kind: "complete",

@@ -17,27 +17,25 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
                 .unwrap(),
         );
     };
-    let refused = || {
-        let (before, requests) = (thread(), fixture.requests());
+    let refused = |named: Option<String>| {
+        let state = || {
+            let mux = fixture.service.mux.read();
+            let tab = mux.get_tab(&fixture.tab).unwrap();
+            let exact = tab.close_restore.as_ref().unwrap().exact_session;
+            (tab.session_binding_nonce.clone(), exact)
+        };
+        let (before, requests) = ((thread(), state()), fixture.requests());
         let reason = fixture
             .service
-            .clear_conversation(&fixture.tab)
+            .clear_conversation(&fixture.tab, named.as_deref())
             .unwrap_err();
-        assert_eq!(reason, agent_runtime::clear::WORKING);
-        assert_eq!((thread(), fixture.requests()), (before, requests));
+        assert_eq!(
+            ((thread(), state()), fixture.requests()),
+            (before, requests)
+        );
+        reason
     };
-
-    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
-    session.context.lock().active_turn_id = Some("turn".into());
-    refused();
-    session.context.lock().active_turn_id = None;
     with_tab(&|tab| {
-        let background = &mut tab.provider_signals.background;
-        background.running.insert("task".into(), "build".into());
-    });
-    refused();
-    with_tab(&|tab| {
-        tab.provider_signals.background.running.clear();
         // A chat reopened from the closed list.
         tab.close_restore = Some(crate::multiplexer::types::CloseRestoreTabState {
             exact_session: true,
@@ -45,11 +43,34 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
         });
     });
 
+    let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
+    session.context.lock().active_turn_id = Some("turn".into());
+    assert_eq!(refused(thread()), agent_runtime::clear::WORKING);
+    session.context.lock().active_turn_id = None;
+    with_tab(&|tab| {
+        let background = &mut tab.provider_signals.background;
+        background.running.insert("task".into(), "build".into());
+    });
+    assert_eq!(refused(thread()), agent_runtime::clear::WORKING);
+    with_tab(&|tab| tab.provider_signals.background.running.clear());
+
     for _ in 0..2 {
         let before = thread();
-        fixture.service.clear_conversation(&fixture.tab).unwrap();
+        fixture
+            .service
+            .clear_conversation(&fixture.tab, before.as_deref())
+            .unwrap();
         assert_ne!(thread(), before);
+        // A second window still shows the conversation that was just left.
+        with_tab(&|tab| tab.close_restore = Some(Default::default()));
+        refused(before);
     }
+    fixture
+        .service
+        .chat_send_ledger
+        .try_start(&fixture.tab, "opaque input", None)
+        .unwrap();
+    assert_ne!(refused(thread()), agent_runtime::clear::WORKING);
     let requests = fixture.requests();
     let opened = requests
         .iter()

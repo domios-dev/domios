@@ -36,15 +36,9 @@ function isRuntimeChat(tab: Tab, descriptor: ProviderDescriptor | null | undefin
   return tab.backing?.kind === "chat_backend" && Boolean(tab.agent_runtime_state || descriptor?.agent_runtime);
 }
 
-/** `/clear` may name the conversation it starts. An agent's own `/new` or `/reset` command stays its own. */
-function clearsConversation(tab: Tab, descriptor: ProviderDescriptor | null | undefined, text: string): boolean {
-  const name = /^\s*\/(clear|new|reset)(?:\s|$)/i.exec(text)?.[1].toLowerCase();
-  if (!name || !isRuntimeChat(tab, descriptor)) return false;
-  return name === "clear" || !tab.agent_runtime_state?.controls?.commands?.some((command) => command.name === name);
-}
-
-export function clearConversation(tabId: string): Promise<unknown> {
-  return invoke("agent_runtime_controls", { tabId, request: { action: "clear" } });
+/** Names the conversation to leave, so a second window cannot clear the one that follows it. */
+export function clearConversation(tabId: string, threadId: string | null): Promise<unknown> {
+  return invoke("agent_runtime_controls", { tabId, request: { action: "clear", threadId } });
 }
 
 export function compactTarget(tab: Tab, descriptor: ProviderDescriptor | null | undefined): CompactTarget | null {
@@ -94,7 +88,7 @@ export function runtimeSlashCommands(
   descriptor: ProviderDescriptor | null | undefined,
   base: SlashCommandSuggestion[],
 ): SlashCommandSuggestion[] {
-  if (tab && clearsConversation(tab, descriptor, "/clear") && !base.some((entry) => entry.name.toLowerCase() === "/clear")) {
+  if (tab && isRuntimeChat(tab, descriptor) && !base.some((entry) => entry.name.toLowerCase() === "/clear")) {
     base = [...base, { name: "/clear", description: "Start a fresh conversation" }];
   }
   if (!tab || tab.backing?.kind !== "chat_backend" || !compactTarget(tab, descriptor)) return base;
@@ -105,7 +99,7 @@ export function runtimeSlashCommands(
 
 export type ComposerCompactResolution =
   | { kind: "none" }
-  | { kind: "clear" }
+  | { kind: "clear"; threadId: string | null }
   | { kind: "compact"; target: CompactTarget }
   | { kind: "refused"; reason: string };
 
@@ -114,8 +108,11 @@ export function resolveComposerCompactCommand(
   descriptor: ProviderDescriptor | null | undefined,
   draft: { text: string; hasAttachments: boolean; hasReply: boolean },
 ): ComposerCompactResolution {
+  if (tab && isRuntimeChat(tab, descriptor) && /^\s*\/clear(?:\s|$)/i.test(draft.text)) {
+    const alone = !draft.hasAttachments && !draft.hasReply && draft.text.trim().length === "/clear".length;
+    return alone ? { kind: "clear", threadId: tab.agent_session_id ?? null } : { kind: "refused", reason: "Use /clear alone. Your text is still here." };
+  }
   if (draft.hasAttachments || draft.hasReply) return { kind: "none" };
-  if (tab && clearsConversation(tab, descriptor, draft.text)) return { kind: "clear" };
   const command = runtimeCompactCommand(tab, descriptor);
   if (!command || draft.text.trim().toLowerCase() !== command.toLowerCase()) return { kind: "none" };
   if (tab?.agent_state?.phase === "compacting") {

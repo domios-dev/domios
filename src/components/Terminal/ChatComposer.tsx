@@ -638,7 +638,7 @@ function ChatComposerImpl({
       reply.clearIfSent(quoted);
       setComposerInvalid(false);
       recall.remember(portable);
-      try { await (control.kind === "clear" ? clearConversation(tabId) : compactRuntime(tabId, control.target)); }
+      try { await (control.kind === "clear" ? clearConversation(tabId, control.threadId) : compactRuntime(tabId, control.target)); }
       catch (error) { flagComposerError(error instanceof Error ? error.message : String(error)); }
       finally { refocusComposer(); }
       return;
