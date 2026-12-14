@@ -217,6 +217,7 @@ fn advisory_policy_matrix_reaches_fresh_resume_and_cold_restore_launch_specs() {
             let restored = input
                 .prepared_command(svc, &tab_id)
                 .unwrap()
+                .unwrap()
                 .direct
                 .unwrap()
                 .args;

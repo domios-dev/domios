@@ -57,6 +57,9 @@ fn named_claude_without_hooks_binds_the_shell_child_on_input_attach() {
     let (entered, observed) = std::sync::mpsc::sync_channel(1);
     let (release, blocked) = std::sync::mpsc::sync_channel(1);
     let mut receipt = provider_accounts::test_support::work_receipt(svc);
+    assert!(svc
+        .set_ext(provider_accounts::provisioning::QueueLimit(Duration::ZERO))
+        .is_ok());
     let job = provider_accounts::provisioning::start(svc, move || {
         entered.send(()).unwrap();
         blocked
@@ -75,7 +78,7 @@ fn named_claude_without_hooks_binds_the_shell_child_on_input_attach() {
         settings
     );
     drop(job);
-    assert_eq!(provider_accounts::provisioning::retained_count(svc), 1);
+    assert_eq!(provider_accounts::provisioning::retained_count(svc), 0);
     release.send(()).unwrap();
     crate::async_runtime::block_on(provider_accounts::test_support::settled(&mut receipt)).unwrap();
     svc.prepare_launch_session_hook(&tab_id, "named-nonce", &invocation)

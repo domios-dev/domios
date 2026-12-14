@@ -45,9 +45,11 @@ pub(crate) struct State {
     #[cfg(any(test, feature = "test-support"))]
     work: tokio::sync::watch::Sender<usize>,
     root: std::path::PathBuf,
-    provisioning: parking_lot::Mutex<()>,
+    /// Shared by provisioning, exclusive for removing saved sign-ins.
+    provisioning: parking_lot::RwLock<()>,
     provisioning_job: parking_lot::Mutex<Option<Arc<provisioning::Owner>>>,
-    startup_waiters: parking_lot::Mutex<Vec<Arc<str>>>,
+    provisioning_waiters: parking_lot::Mutex<Vec<Arc<provisioning::Waiter>>>,
+    abandoned_provisioning: std::sync::atomic::AtomicUsize,
     observations:
         parking_lot::Mutex<std::collections::BTreeMap<(String, String), roster::Observation>>,
     operations: parking_lot::Mutex<
@@ -64,6 +66,29 @@ pub(crate) struct State {
     continuation_refusals: parking_lot::Mutex<std::collections::BTreeSet<String>>,
     billing_generations: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
 }
+
+impl State {
+    /// Recursive, so a removal stuck behind an abandoned job cannot block launches.
+    fn share_credentials(&self) -> Result<parking_lot::RwLockReadGuard<'_, ()>, String> {
+        self.provisioning
+            .try_read_recursive_for(CREDENTIAL_WAIT)
+            .ok_or_else(|| {
+                "account_provisioning_busy: a saved sign-in is still being removed; start the tab again"
+                    .into()
+            })
+    }
+
+    fn own_credentials(&self) -> Result<parking_lot::RwLockWriteGuard<'_, ()>, String> {
+        self.provisioning
+            .try_write_for(CREDENTIAL_WAIT)
+            .ok_or_else(|| {
+                "An account is still being prepared for a launch; credentials were retained, try again"
+                    .into()
+            })
+    }
+}
+
+const CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(crate) fn first_run_scope_generation(
     svc: &super::ServiceContext,
@@ -92,7 +117,8 @@ impl Default for State {
             root: crate::paths::data_dir_path(),
             provisioning: Default::default(),
             provisioning_job: Default::default(),
-            startup_waiters: Default::default(),
+            provisioning_waiters: Default::default(),
+            abandoned_provisioning: Default::default(),
             observations: Default::default(),
             operations: Default::default(),
             rechecks: Default::default(),
@@ -490,6 +516,7 @@ pub(crate) fn spawn_params(
 }
 
 /// Call from a blocking operation; provisioning never changes daemon environment or the usual home.
+#[track_caller]
 pub fn invocation(
     svc: &super::ServiceContext,
     provider: &str,
@@ -550,6 +577,7 @@ pub(crate) fn credential_namespace(
     Err("The selected harness account no longer exists".into())
 }
 
+#[track_caller]
 pub(crate) fn invocation_at(
     svc: &super::ServiceContext,
     provider: &str,
@@ -557,7 +585,7 @@ pub(crate) fn invocation_at(
     namespace: Option<&str>,
 ) -> Result<Option<Arc<InvocationContext>>, String> {
     if account.unwrap_or(IMPLICIT_ACCOUNT) == IMPLICIT_ACCOUNT {
-        provisioning::require_idle(svc)?;
+        provisioning::require_running()?;
         return invocation_at_typed(svc, provider, account, namespace)
             .map_err(|error| error.to_string());
     }
@@ -571,6 +599,7 @@ pub(crate) fn invocation_at(
     })
 }
 
+#[track_caller]
 pub(crate) fn login_invocation(
     svc: &super::ServiceContext,
     provider: &str,
@@ -614,9 +643,7 @@ fn invocation_at_typed(
         return Err("The selected harness account no longer exists".into());
     }
     let state = svc.ext_or_init::<State>(State::default);
-    let _provisioning = state.provisioning.try_lock().ok_or(
-        "account_provisioning_busy: credential provisioning is still owned by another operation",
-    )?;
+    let _provisioning = state.share_credentials()?;
     let usual = storage::usual_home(&capability)?;
     let invocation = storage::provision_namespace(
         &state.root,
@@ -629,6 +656,7 @@ fn invocation_at_typed(
     Ok(Some(invocation))
 }
 
+#[track_caller]
 pub(crate) fn prepare_named_session_hook(
     svc: &super::ServiceContext,
     invocation: &InvocationContext,
@@ -652,7 +680,7 @@ pub(crate) fn prepare_named_session_hook(
     let Some(harness) = svc.agent_registry.provider_arc(&provider) else {
         return Ok(None);
     };
-    provisioning::require_idle(svc)?;
+    provisioning::require_running()?;
     let available = harness.named_account_session_hook(std::path::Path::new(&home), false)?;
     if available != Some(false) || consent != Some(true) {
         return Ok(available);
@@ -665,8 +693,7 @@ pub(crate) fn prepare_named_session_hook(
             return Ok(Some(false));
         }
         let state = owner.ext_or_init::<State>(State::default);
-        let _provisioning = state.provisioning.try_lock()
-            .ok_or("account_provisioning_busy: credential provisioning is still owned by another operation")?;
+        let _provisioning = state.share_credentials()?;
         owner
             .agent_registry
             .with_provider(&provider, |provider| {
@@ -690,12 +717,13 @@ pub(super) fn uninstall_named_integrations(
         return Ok(());
     }
     let state = svc.ext_or_init::<State>(State::default);
-    let _provisioning = state.provisioning.lock();
+    let _provisioning = state.own_credentials()?;
     storage::visit_existing_homes(&state.root, provider_id, |home| {
         provider.uninstall_named_account_integration(home)
     })
 }
 
+#[track_caller]
 pub fn for_tab(
     svc: &super::ServiceContext,
     tab: &str,

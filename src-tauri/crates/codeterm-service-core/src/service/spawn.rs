@@ -553,7 +553,13 @@ impl ServiceContext {
             }
         }
         if let Some(binding) = task_binding_from_spawn(&agent) {
-            let _ = self.mux.write().set_task_binding_once(&tab_id, binding);
+            let mut mux = self.mux.write();
+            if binding.attempt_id.is_none() {
+                let _ = mux.set_task_binding_once(&tab_id, binding);
+            } else if let Some(tab) = mux.get_tab_mut(&tab_id) {
+                // The launch compares this binding, so an attempt is written before it starts.
+                tab.task_binding = Some(binding);
+            }
         }
         if cron_launch.is_none() {
             if let Err(error) = self.ensure_agent_pad(&tab_id) {
