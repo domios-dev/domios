@@ -4518,6 +4518,22 @@ function liveModels(models) {
   return offered;
 }
 
+// plugins/provider-codex/src/redact.ts
+var HIDDEN = "[hidden]";
+var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
+var KEY = "(?:token|secret|api[_-]?key|password|passwd|authorization|credential|cookie|session[_-]?key)";
+var RULES = [
+  [/\b(https?:\/\/)(?:[^\s/@]*@)?([^\s/?#"')]+)[^\s"')]*/gi, "$1$2"],
+  [/\b(bearer|basic)\s+(?!auth)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [new RegExp(`("?[\\w.-]*${KEY}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:token|secret|api-?key|password|passwd|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [/\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[a-z]-[A-Za-z0-9-]{10,}|AIza[\w-]{20,}|AKIA[0-9A-Z]{16}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})/g, HIDDEN],
+  [/(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Z]:)?[\\/]+(?:Users|home)[\\/]+(?:[^\\/:*?"'<>|\r\n]*[^\\/:*?"'<>|\s](?=[\\/])|[^\s\\/:"',;)]+)/gi, "~"]
+];
+function withoutSecrets(value) {
+  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), value);
+}
+
 // plugins/provider-codex/src/runtimeMcp.ts
 var MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
 var MAX_SERVERS = 64;
@@ -4545,8 +4561,10 @@ function mcpNextCall(threadId, state, value) {
   const serverName = text2(state.serverName), url = text2(value.authorizationUrl);
   return state.stage === "mcpSignIn" ? listCall(threadId, serverName && url ? { serverName, signInUrl: url } : {}) : void 0;
 }
+var SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?:[/?#]\S*)?$/i;
 function mcpReason(value) {
-  return oneLine(oneLine(value, 2e3).replace(/\b(https?:\/\/)(?:[^\s/@]*@)?([^\s/?#"')]+)[^\s"')]*/gi, "$1$2").replace(/\b(bearer|basic)\s+\S+/gi, "$1 [hidden]").replace(/\b([\w-]*(?:token|secret|password|api[-_]?key|authorization))(["']?\s*[=:]\s*)(?!bearer |basic )\S+/gi, "$1$2[hidden]"), 240);
+  const words = text2(value) ?? "";
+  return oneLine(withoutSecrets(words.length > 4e3 ? words.slice(0, 4e3).replace(/\S*$/, "") : words), 240);
 }
 function serverInfo(value) {
   const info = object2(value), name = text2(info.name), version = text2(info.version);
@@ -4583,7 +4601,7 @@ function mcpResult(ctx, threadId, state, value) {
     if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name, entry);
   }
   const url = text2(state.signInUrl), target = servers.get(text2(state.serverName) ?? "");
-  if (target && url && url.length <= 8192 && /^https?:\/\/[^\s]+$/i.test(url)) target.signInUrl = url;
+  if (target && url && url.length <= 8192 && SIGN_IN_PAGE.test(url)) target.signInUrl = url;
   return { kind: "mcpServers", threadId, available: true, servers: [...servers.values()], generation: Math.max(1, ctx.epoch) };
 }
 function mcpSignInRow(params, seq) {

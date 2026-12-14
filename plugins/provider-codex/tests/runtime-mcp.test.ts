@@ -62,8 +62,26 @@ assert.deepEqual(signIn.calls,["mcpServer/oauth/login","mcpServerStatus/list"]);
 assert.deepEqual(signIn.params[0],{name:"remote",threadId:"root"});
 assert.ok(signIn.result.kind === "mcpServers");
 assert.equal((signIn.result.servers[0] as Record<string,unknown>).signInUrl,"https://signin.example/authorize?state=1");
-const unsafe = run({action:"signIn",serverName:"remote"},[{authorizationUrl:"file:///etc/passwd"},signedOut]).result;
-assert.ok(unsafe.kind === "mcpServers" && !("signInUrl" in unsafe.servers[0]));
+const offered = (authorizationUrl: string) => {
+  const result = run({action:"signIn",serverName:"remote"},[{authorizationUrl},signedOut]).result;
+  return result.kind === "mcpServers" && "signInUrl" in result.servers[0];
+};
+for (const url of ["https://signin.example","http://localhost:3000/a?b=1","http://127.0.0.1/a","http://[::1]:80/a"]) assert.ok(offered(url),url);
+for (const url of ["file:///etc/passwd","http://signin.example/a","http://localhost.example/a","http://localhost@signin.example/a","http://127.0.0.1.example","https://good.example@evil.example/"]) assert.ok(!offered(url),url);
+
+const said = (toolsError: string) => {
+  const result = run({action:"status"},[{nextCursor:null,data:[entry("x",{runtimeStatus:"failed",toolsError})]}]).result;
+  return result.kind === "mcpServers" ? result.servers[0].error : undefined;
+};
+// Joined at run time so no scanner mistakes these samples for real keys.
+const tail = "a1B2c3D4e5F6g7H8i9J0k1L2";
+for (const key of [`sk-${tail}`,`ghp_${tail}`,`github_pat_${tail}`,`xoxb-${tail}`,`AIza${tail}`,`AKIA${"ABCDEFGH12345678"}`,`eyJ${tail}.${tail}.${tail}`])
+  assert.equal(said(`npx server ${key} exited`),"npx server [hidden] exited",key);
+assert.equal(said("server --api-key abc --token 'x y' --port 80 exited with code 1"),"server --api-key [hidden] --token [hidden] --port 80 exited with code 1");
+assert.equal(said("basic authentication is off"),"basic authentication is off");
+for (const [path,shown] of [["C:\\Users\\Jo Doe\\srv\\a.js","~\\srv\\a.js"],["C:/Users/jo/srv","~/srv"],["/Users/jo/srv","~/srv"],["/home/jo","~"],["/mnt/c/Users/jo/srv","~/srv"],["/opt/app/home/x","/opt/app/home/x"]])
+  assert.equal(said(`cannot open ${path} now`),`cannot open ${shown} now`);
+assert.doesNotMatch(String(said(`${" ".repeat(3990)}ghp_${tail}`)),/ghp_/);
 assert.throws(() => hooks.runtimePlan(ctx,control({action:"toggle",serverName:"remote",enabled:false})));
 
 const finished = (params: JsonValue) => plain(hooks.runtimeReduce(ctx,null,[{kind:"notification",method:"mcpServer/oauthLogin/completed",params}]).events)

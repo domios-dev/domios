@@ -1,6 +1,7 @@
 import type { ChatMsg, JsonValue, OperationResult, RuntimeContext } from "@codeterm/plugin-sdk";
 import { list, object, text } from "./runtimeProtocol";
 import { oneLine } from "./plainText";
+import { withoutSecrets } from "./redact";
 
 export const MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
 const MAX_SERVERS = 64;
@@ -34,12 +35,12 @@ export function mcpNextCall(threadId: string, state: Record<string,unknown>, val
   return state.stage === "mcpSignIn" ? listCall(threadId,serverName && url ? {serverName,signInUrl:url} : {}) : undefined;
 }
 
-/** The words of a failure without the parts of it that could hold a key: link paths, queries and credentials. */
+const SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?:[/?#]\S*)?$/i;
+
+/** The words of a failure; a long one loses its cut last word, which could be half of a key. */
 export function mcpReason(value: unknown): string {
-  return oneLine(oneLine(value,2000)
-    .replace(/\b(https?:\/\/)(?:[^\s/@]*@)?([^\s/?#"')]+)[^\s"')]*/gi,"$1$2")
-    .replace(/\b(bearer|basic)\s+\S+/gi,"$1 [hidden]")
-    .replace(/\b([\w-]*(?:token|secret|password|api[-_]?key|authorization))(["']?\s*[=:]\s*)(?!bearer |basic )\S+/gi,"$1$2[hidden]"),240);
+  const words = text(value) ?? "";
+  return oneLine(withoutSecrets(words.length > 4000 ? words.slice(0,4000).replace(/\S*$/,"") : words),240);
 }
 
 function serverInfo(value: unknown): {name:string;version?:string} | undefined {
@@ -73,7 +74,7 @@ export function mcpResult(ctx: RuntimeContext, threadId: string, state: Record<s
     if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name,entry);
   }
   const url = text(state.signInUrl), target = servers.get(text(state.serverName) ?? "");
-  if (target && url && url.length <= 8192 && /^https?:\/\/[^\s]+$/i.test(url)) target.signInUrl = url;
+  if (target && url && url.length <= 8192 && SIGN_IN_PAGE.test(url)) target.signInUrl = url;
   return {kind:"mcpServers",threadId,available:true,servers:[...servers.values()],generation:Math.max(1,ctx.epoch)};
 }
 

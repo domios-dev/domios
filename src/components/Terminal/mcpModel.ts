@@ -123,10 +123,12 @@ export function mcpUnavailableMessage(snapshot: McpServersSnapshot): string {
   return "MCP server controls are currently unavailable.";
 }
 
-/** The host of a sign-in page, or nothing when the server offered no web link. */
+/** The host of a sign-in page, or nothing unless it is https or on this computer. */
 export function mcpSignInHost(url: string | undefined): string | null {
   const link = url && URL.canParse(url) ? new URL(url) : null;
-  return link && (link.protocol === "https:" || link.protocol === "http:") ? link.host : null;
+  if (!link || link.username || link.password) return null;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(link.hostname);
+  return link.protocol === "https:" || (link.protocol === "http:" && local) ? link.host : null;
 }
 
 export function buildMcpMutationRequest(

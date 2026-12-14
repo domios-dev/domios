@@ -69,10 +69,31 @@ fn valid_error(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024 && !value.chars().any(char::is_control)
 }
 
-fn valid_sign_in_url(value: &str) -> bool {
-    value.len() <= 8192
-        && (value.starts_with("https://") || value.starts_with("http://"))
-        && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+/// A web page over https, or a plain http page on this computer only.
+pub(super) fn valid_sign_in_url(value: &str) -> bool {
+    if value.len() > 8192 || value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.contains(['@', '\\']) {
+        return false;
+    }
+    scheme.eq_ignore_ascii_case("https")
+        || scheme.eq_ignore_ascii_case("http")
+            && ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
+                authority
+                    .to_ascii_lowercase()
+                    .strip_prefix(host)
+                    .is_some_and(|port| {
+                        port.is_empty()
+                            || port.strip_prefix(':').is_some_and(|digits| {
+                                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                            })
+                    })
+            })
 }
 
 fn valid_static_reason(value: &str) -> bool {
