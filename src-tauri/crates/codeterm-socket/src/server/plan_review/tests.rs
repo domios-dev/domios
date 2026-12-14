@@ -555,3 +555,106 @@ fn plan_review_keeps_missing_remote_worker_attempt_open() {
     assert_eq!(task.execution_attempts[0].closed_at, None);
     assert_eq!(task.execution_attempts[0].closure_reason, None);
 }
+
+#[test]
+fn failed_worker_wake_changes_nothing_and_the_retry_wakes_the_same_session() {
+    use codeterm_service_core::service::lazy_restore::test_boundary::Boundary;
+    use codeterm_types::pty::BootStage;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (fixture, plan_id, task_id, _) = socket_bounce_fixture(true);
+    let before = fixture
+        .service
+        .plan_store
+        .inspect_task_for_test(&task_id)
+        .unwrap()
+        .task;
+    let worker = before.assigned_tab_id.clone().unwrap();
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&worker).unwrap();
+        tab.agent_session_id = Some("worker-session".into());
+        tab.pty_id = None;
+        tab.frozen = true;
+        tab.restored_from_snapshot = true;
+    }
+    let startable = std::sync::Arc::new(AtomicBool::new(false));
+    let (service, target, allowed) = (fixture.service.clone(), worker.clone(), startable.clone());
+    let _boundary = Boundary::install(
+        &worker,
+        std::sync::Arc::new(move || {
+            if !allowed.load(Ordering::Acquire) {
+                return Err("resume refused".into());
+            }
+            let mut mux = service.mux.write();
+            let tab = mux.get_tab_mut(&target).unwrap();
+            tab.pty_id = Some("woken-pty".into());
+            tab.session_binding_nonce = Some("woken-nonce".into());
+            tab.reported_session_binding_nonce = Some("woken-nonce".into());
+            tab.boot_stage = Some(BootStage::AgentReady);
+            Ok(())
+        }),
+    );
+
+    let error = dispatch_bounce(&fixture, &plan_id, &task_id).unwrap_err();
+    assert_eq!(error.data.unwrap()["type"], "bounce_worker_wake_failed");
+    let after = fixture
+        .service
+        .plan_store
+        .inspect_task_for_test(&task_id)
+        .unwrap()
+        .task;
+    assert_eq!(after, before);
+
+    startable.store(true, Ordering::Release);
+    let svc = std::sync::Arc::new(fixture.service.clone());
+    worker_wake::wake_sleeping_worker(&svc, &plan_id, &task_id).unwrap();
+    let mux = fixture.service.mux.read();
+    let tab = mux.get_tab(&worker).unwrap();
+    assert!(!tab.frozen);
+    assert!(worker_wake::wake_outcome(Some(tab), "worker-session")
+        .unwrap()
+        .is_ok());
+    assert!(worker_wake::wake_outcome(Some(tab), "other-session")
+        .unwrap()
+        .is_err());
+}
+
+#[test]
+fn a_failed_bounce_delivery_can_be_claimed_again_for_the_same_round() {
+    let (_dir, store, plan_id, task_id, attempt_id) = continuation_store();
+    let bounce = |now| {
+        store
+            .bounce_review_with_recorded_status(
+                &plan_id,
+                &task_id,
+                "repair",
+                true,
+                true,
+                AgentRef::from_tab("reviewer"),
+                now,
+            )
+            .unwrap()
+    };
+    assert!(bounce(5).1);
+    store
+        .claim_review_continuation_delivery(&plan_id, &task_id, &attempt_id, 1, 6)
+        .unwrap();
+    store
+        .finish_review_continuation(&plan_id, &task_id, &attempt_id, 1, false, 7)
+        .unwrap();
+
+    assert!(!bounce(8).1);
+    store
+        .claim_review_continuation_delivery(&plan_id, &task_id, &attempt_id, 1, 9)
+        .unwrap();
+    assert!(store
+        .finish_review_continuation(&plan_id, &task_id, &attempt_id, 1, true, 10)
+        .unwrap());
+    let task = store.inspect_task_for_test(&task_id).unwrap().task;
+    assert_eq!(
+        task.status,
+        codeterm_service_core::plan::TaskStatus::InProgress
+    );
+    assert_eq!(task.review_round, 1);
+}

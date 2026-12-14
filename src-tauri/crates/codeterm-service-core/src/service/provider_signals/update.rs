@@ -131,6 +131,11 @@ fn compute(
         refresh_needed,
         transition: match incident_transition(previous.access_lost(), signals.access_lost()) {
             IncidentTransition::Unchanged
+                if signals.access_lost() && previous.api_error != signals.api_error =>
+            {
+                IncidentTransition::Enter
+            }
+            IncidentTransition::Unchanged
                 if !signals.access_lost()
                     && records.iter().any(|record| {
                         record

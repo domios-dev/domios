@@ -1210,6 +1210,7 @@ function classifyAccessError(error, record3) {
     const code = statusCode(value);
     return code != null && match(code);
   });
+  if (named(["billing_error"])) return "billing";
   if (named(authExpiry)) return "auth_expiry";
   if (named(["authError"]) || prefixed("oauth_") || prefixed("authentication_") || status((code) => code === 401 || code === 403) || named(authentication)) return "authentication";
   if (named(usage)) return "usage_limit";
@@ -1334,6 +1335,13 @@ function parseAuthStatus(value) {
   }
   return result;
 }
+function billingRefusal(record3) {
+  const kind = classifyAccessError(record3.error, record3);
+  if (kind !== "billing" && kind !== "authentication") return null;
+  const content = object4(record3.message)?.content;
+  const page = (Array.isArray(content) ? content : []).map((part) => object4(part)).map((part) => part?.type === "text" && typeof part.text === "string" ? /https:\/\/[A-Za-z0-9.-]+\/settings\/billing/.exec(part.text)?.[0] : void 0).find((url) => url !== void 0);
+  return page ? { action_url: page } : kind === "billing" ? {} : null;
+}
 function parseSessionObservations(value) {
   const record3 = object4(value);
   if (!record3) return null;
@@ -1341,9 +1349,10 @@ function parseSessionObservations(value) {
   const permission_mode = typeof record3.permissionMode === "string" && modes.includes(record3.permissionMode) ? record3.permissionMode : null;
   const retry = retryError(record3);
   const isError = record3.isApiErrorMessage === true || retry.retry_error?.retryableKind === "output_limit";
-  const api_error = isError ? classifyAccessError(record3.error, record3) : null;
+  const billing = isError ? billingRefusal(record3) : null;
+  const api_error = billing ? "billing" : isError ? classifyAccessError(record3.error, record3) : null;
   const clears_api_error = record3.type === "assistant" && !isError && !!object4(record3.message);
-  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object4(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
+  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...billing, ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object4(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
 }
 
 // plugins/provider-claude/src/runtimeAuth.ts
@@ -2946,12 +2955,14 @@ function runtimeReduce(ctx, raw, frames) {
         delete state.lastSuccessfulTurnId;
         const message = asText4(params.message) ?? asText4(asObject4(params.error).message);
         if (message) {
+          const billing = billingRefusal({ error: params.errorKind, message: { content: [{ type: "text", text: message }] } });
           const row = stampSettled(state, {
             id: `${turnId ?? "runtime"}:error`,
             seq: state.seq + 1,
             type: "system",
             content: message,
-            systemSubtype: "api_error"
+            systemSubtype: "api_error",
+            ...billing ? { toolInput: { apiError: "billing", ...billing.action_url ? { actionUrl: billing.action_url } : {} } } : {}
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: row });
         }

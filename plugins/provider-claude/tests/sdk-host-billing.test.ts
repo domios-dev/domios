@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import type { RuntimeContext, RuntimeFrame } from "@codeterm/plugin-sdk";
+import { runtimeReduce } from "../src/runtime";
+import { SID, cleanup, liveTurn } from "./fixtures/live-turn";
+
+const refusal = JSON.parse(fs.readFileSync(new URL("./fixtures/access-lost/billing.json", import.meta.url), "utf8"));
+const text: string = refusal.message.content[0].text;
+
+async function failedTurn(kind: string, message: string, parent: string | null = null) {
+  const t = await liveTurn();
+  await t.acceptUser();
+  t.live.emit({ type: "assistant", error: kind, parent_tool_use_id: parent, message: { id: "m1", content: [{ type: "text", text: message }] } });
+  t.live.emit({ type: "result", subtype: "success", is_error: true, result: message });
+  await t.turn.catch(() => undefined);
+  const params = t.events.find((event) => event.method === "error")!.params as Record<string, unknown>;
+  const ctx = {
+    tabId: "tab", cwd: "/repo", hostVersion: "1.24.7", epoch: 1, bindingNonce: "nonce", threadId: SID,
+    settings: {}, activeTurns: [], claimedSends: [], threadParents: [],
+  } as RuntimeContext;
+  const { events } = runtimeReduce(ctx, null, [{ kind: "notification", method: "error", params }] as RuntimeFrame[]) as { events: any[] };
+  await t.mgr.close();
+  return { params, row: events.find((event) => event.kind === "chatItem").item };
+}
+
+try {
+  const pastDue = await failedTurn(refusal.error, text);
+  assert.equal(pastDue.params.errorKind, refusal.error);
+  assert.equal(pastDue.row.systemSubtype, "api_error");
+  assert.deepEqual(pastDue.row.toolInput, { apiError: "billing", actionUrl: "https://claude.ai/settings/billing" });
+
+  assert.deepEqual((await failedTurn("billing_error", "opaque")).row.toolInput, { apiError: "billing" });
+  assert.equal((await failedTurn(refusal.error, "Your organization has disabled access")).row.toolInput, undefined);
+  assert.equal((await failedTurn("billing_error", "opaque", "call-agent")).params.errorKind, undefined);
+  console.log("sdk host billing refusal: passed");
+} finally {
+  await cleanup();
+}

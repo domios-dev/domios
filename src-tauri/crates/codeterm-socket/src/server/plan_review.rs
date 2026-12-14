@@ -10,6 +10,7 @@ use codeterm_service_core::service::{ServiceContext, ServiceState};
 
 mod qa_authority;
 mod todo_reopen;
+mod worker_wake;
 
 use super::JsonRpcError;
 
@@ -401,6 +402,8 @@ pub(super) fn dispatch(
                     ));
                 }
             }
+            worker_wake::wake_sleeping_worker(svc, &plan_id, &task_id)?;
+            let now = epoch_ms();
             codeterm_service_core::service::restore_review_attempt_binding(
                 svc, &plan_id, &task_id, now,
             )

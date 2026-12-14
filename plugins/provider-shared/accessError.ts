@@ -2,7 +2,7 @@ function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
-export type AccessErrorClass = "authentication" | "auth_expiry" | "usage_limit" | "rate_limit" | "server_overloaded" | "other";
+export type AccessErrorClass = "authentication" | "billing" | "auth_expiry" | "usage_limit" | "rate_limit" | "server_overloaded" | "other";
 
 const authExpiry = ["token_expired", "refresh_token_expired", "auth_expired", "auth_expiry"];
 const authentication = [
@@ -36,6 +36,7 @@ export function classifyAccessError(error: unknown, record: Record<string, unkno
     const code = statusCode(value);
     return code != null && match(code);
   });
+  if (named(["billing_error"])) return "billing";
   if (named(authExpiry)) return "auth_expiry";
   if (named(["authError"]) || prefixed("oauth_") || prefixed("authentication_") || status(code => code === 401 || code === 403) || named(authentication)) return "authentication";
   if (named(usage)) return "usage_limit";

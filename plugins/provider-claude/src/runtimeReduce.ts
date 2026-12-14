@@ -10,6 +10,7 @@ import type {
   TokenUsage,
 } from "@codeterm/plugin-sdk";
 import { accountAuthEvent } from "./runtimeAuth";
+import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
 import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 import type { ClaudeEntry } from "./session";
@@ -984,12 +985,14 @@ export function runtimeReduce(
         delete state.lastSuccessfulTurnId;
         const message = asText(params.message) ?? asText(asObject(params.error).message);
         if (message) {
+          const billing = billingRefusal({error:params.errorKind, message:{content:[{type:"text", text:message}]}});
           const row = stampSettled(state, {
             id: `${turnId ?? "runtime"}:error`,
             seq: state.seq + 1,
             type: "system",
             content: message,
             systemSubtype: "api_error",
+            ...(billing ? {toolInput:{apiError:"billing", ...(billing.action_url ? {actionUrl:billing.action_url} : {})}} : {}),
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: row });
         }
