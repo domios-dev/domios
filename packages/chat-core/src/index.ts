@@ -155,6 +155,7 @@ export {
   projectTranscript,
   reduceTranscript,
   expandTranscriptGap,
+  SOURCE_END,
   transcriptBackfillCursor,
   transcriptCommittedEnd,
   transcriptOffsetKind,
