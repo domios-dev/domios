@@ -1,3 +1,4 @@
+import { withoutConnectors } from "./environment.mjs";
 import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
 import {
   MAX_PENDING_REQUESTS,
@@ -1086,7 +1087,7 @@ export async function probeQueryAccountAndCommands({
       cwd,
       persistSession: false,
       pathToClaudeCodeExecutable: executablePath,
-      env: scopedEnv,
+      env: withoutConnectors(scopedEnv),
       abortController: controller,
     },
   });

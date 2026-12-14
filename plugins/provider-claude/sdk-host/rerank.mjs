@@ -7,6 +7,7 @@ import {
   PINNED_SDK_PACKAGE,
   PINNED_SDK_VERSION,
   buildScopedSdkEnv,
+  withoutConnectors,
   classifyAccountProbe,
   evaluateAuthAndEntitlement,
   hasConflictingAmbientSecrets,
@@ -187,7 +188,7 @@ export async function runIsolatedRerank({
     selectedBillingMethod,
     preserveTabIdentity: false,
   };
-  const scopedEnv = buildScopedSdkEnv(env, scope);
+  const scopedEnv = withoutConnectors(buildScopedSdkEnv(env, scope));
   const isolatedCwd = os.tmpdir();
   const boundedTimeout = Math.max(
     MIN_TIMEOUT_MS,

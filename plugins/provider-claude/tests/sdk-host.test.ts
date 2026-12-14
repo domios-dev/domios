@@ -841,6 +841,8 @@ try {
       preserveTabIdentity: true,
     });
     assert.equal(interactiveEnv.CODETERM_API_URL, "http://127.0.0.1:7686");
+    assert.equal(interactiveEnv.ENABLE_CLAUDEAI_MCP_SERVERS, undefined, "the person's claude.ai connectors stay on");
+    assert.equal(buildScopedSdkEnv({ ...baseEnv, ENABLE_CLAUDEAI_MCP_SERVERS: "false" }, {}).ENABLE_CLAUDEAI_MCP_SERVERS, "false");
     assert.equal(interactiveEnv.CODETERM_API_TOKEN, "tok-tab-1");
     assert.equal(interactiveEnv.CODETERM_TAB_ID, "tab-worker-1");
     assert.equal(interactiveEnv.CODETERM_TEAM_ID, "team-1");

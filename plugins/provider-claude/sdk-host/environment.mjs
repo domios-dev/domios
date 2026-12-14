@@ -413,6 +413,11 @@ export function applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled
   return out;
 }
 
+/** A probe or helper query answers nothing with the person's claude.ai connectors, so it never starts them. */
+export function withoutConnectors(scopedEnv) {
+  return { ...scopedEnv, ENABLE_CLAUDEAI_MCP_SERVERS: "false" };
+}
+
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
   const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
@@ -451,7 +456,6 @@ export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   if (typeof scope.endpoint === "string" && scope.endpoint.trim()) {
     out.ANTHROPIC_BASE_URL = scope.endpoint.trim();
   }
-  out.ENABLE_CLAUDEAI_MCP_SERVERS = "false";
   out.CLAUDE_CODE_AUTO_CONNECT_IDE = "0";
   out.CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL = "1";
   return out;
