@@ -26,6 +26,10 @@ pub(super) use turn_lifecycle::{
 
 #[path = "subscriber/bookkeeping.rs"]
 mod bookkeeping;
+pub(super) use bookkeeping::Gap as BookkeepingGap;
+
+#[path = "subscriber/reduce.rs"]
+mod reduce;
 
 #[path = "subscriber/batch.rs"]
 mod batch;
@@ -100,10 +104,6 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             match step {
                 bookkeeping::Step::Continue => {}
                 bookkeeping::Step::Break => break,
-                bookkeeping::Step::Close(reason) => {
-                    process.client.close(reason);
-                    break;
-                }
             }
         }
         if session.context.lock().epoch == epoch {
@@ -414,6 +414,10 @@ mod tests;
 #[cfg(test)]
 #[path = "subscriber/batch_tests.rs"]
 mod batch_tests;
+
+#[cfg(test)]
+#[path = "subscriber/recovery_tests.rs"]
+mod recovery_tests;
 
 #[cfg(test)]
 #[path = "subscriber/fixtures.rs"]

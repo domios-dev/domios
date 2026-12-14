@@ -2,6 +2,8 @@ use super::HistoryBackfill;
 use codeterm_types::agent::chat_types::ChatMsg;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+mod missed;
+
 pub const REREADABLE_CACHE_ROWS: usize = 400;
 pub const REREADABLE_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
