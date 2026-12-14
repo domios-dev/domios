@@ -6,6 +6,7 @@
 //! trait impl, which delegates each method to the right child.
 
 mod background_work;
+mod cli_notices;
 mod context;
 mod detection;
 mod external_imports;

@@ -78,6 +78,38 @@ async function main() {
   await act(async () => root.unmount());
   host.remove();
 
+  const questionTab = {
+    ...tab, id: "question-tab", session_binding_nonce: "binding-q",
+    pending_prompt: { question: "Which color?", options: [], request_id: "r1" }, pending_prompt_kind: "structured",
+    agent_runtime_state: { state: "loaded", epoch: 1, active_turn_started_at_ms: 500, pendingPromptDetail: {
+      requestId: "r1", elicitation: { mode: "questions", message: "Pick", questions: [
+        { id: "q", header: "Color", question: "Which color?", multiSelect: false, options: [{ label: "Red" }, { label: "Blue" }] }] },
+    } },
+  } as unknown as Tab;
+  const questionState = { ...state, tabs: { [questionTab.id]: questionTab }, focused_tab_id: questionTab.id,
+    tabStatuses: { [questionTab.id]: "Waiting" } } as unknown as ExtendedState;
+  const questionHost = document.createElement("div");
+  document.body.appendChild(questionHost);
+  const questionRoot = createRoot(questionHost);
+  interrupts.length = 0;
+  await act(async () => questionRoot.render(
+    <MuxStateStoreContext.Provider value={createMuxStateStore(() => questionState)}>
+      <MultiplexerActionsContext.Provider value={actions}>
+        <TabSessionChat tabId={questionTab.id} chatBackend isVisible />
+      </MultiplexerActionsContext.Provider>
+    </MuxStateStoreContext.Provider>));
+  await act(async () => { await Promise.resolve(); });
+  const labels = [...questionHost.querySelectorAll('[aria-label="Approval dock"] button')].map((button) => button.textContent);
+  assert(labels.some((label) => label?.startsWith("Red")) && labels.some((label) => label?.startsWith("Blue")),
+    `an open question shows its choices, got ${JSON.stringify(labels)}`);
+  const questionStops = [...questionHost.querySelectorAll<HTMLButtonElement>('button[aria-label="Stop the agent"]')].filter((button) => !button.disabled);
+  assert(questionStops.length === 1, `an open question keeps one Stop, got ${questionStops.length}`);
+  await act(async () => { questionStops[0].click(); });
+  assert(JSON.stringify(interrupts) === JSON.stringify([{ tabId: questionTab.id }]), "Stop ends the waiting turn");
+  await act(async () => questionRoot.unmount());
+  questionHost.remove();
+  console.log("PASS an open question shows its choices and keeps Stop");
+
   for (const provider of ["acp", "opencode", "claude"]) {
     const remoteTabId = `mesh:install-b/${provider}-chat`;
     const remoteTab = {
