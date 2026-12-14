@@ -11,10 +11,10 @@ function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
-/** Clouds whose sign-in lives outside Claude, so the CLI reports no account of its own. */
+/** Clouds whose sign-in lives outside this agent, so the CLI reports no account of its own. */
 const EXTERNAL_PROVIDERS: Record<string, string> = {
   bedrock: "Amazon Bedrock", vertex: "Google Vertex AI", foundry: "Microsoft Foundry", gateway: "Gateway",
-  anthropicAws: "Claude on AWS", anthropicGoogleCloud: "Claude on Google Cloud", mantle: "Mantle",
+  anthropicAws: "Anthropic on AWS", anthropicGoogleCloud: "Anthropic on Google Cloud", mantle: "Mantle",
 };
 
 function externalProvider(record: Record<string, unknown> | null): string | undefined {

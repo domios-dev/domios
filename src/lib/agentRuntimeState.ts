@@ -69,8 +69,8 @@ const API_PROVIDER_NAMES: Record<string, string> = {
   bedrock: "Amazon Bedrock",
   vertex: "Google Vertex AI",
   foundry: "Microsoft Foundry",
-  anthropicAws: "Claude on AWS",
-  anthropicGoogleCloud: "Claude on Google Cloud",
+  anthropicAws: "Anthropic on AWS",
+  anthropicGoogleCloud: "Anthropic on Google Cloud",
   mantle: "Mantle",
   gateway: "Gateway",
 };

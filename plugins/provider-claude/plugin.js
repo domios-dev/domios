@@ -1328,8 +1328,8 @@ var EXTERNAL_PROVIDERS = {
   vertex: "Google Vertex AI",
   foundry: "Microsoft Foundry",
   gateway: "Gateway",
-  anthropicAws: "Claude on AWS",
-  anthropicGoogleCloud: "Claude on Google Cloud",
+  anthropicAws: "Anthropic on AWS",
+  anthropicGoogleCloud: "Anthropic on Google Cloud",
   mantle: "Mantle"
 };
 function externalProvider(record5) {

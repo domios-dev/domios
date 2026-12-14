@@ -61,8 +61,8 @@ pub(super) fn name(authority: &Value) -> String {
         Some("bedrock") => "Amazon Bedrock",
         Some("vertex") => "Google Vertex AI",
         Some("foundry") => "Microsoft Foundry",
-        Some("anthropicAws") => "Claude on AWS",
-        Some("anthropicGoogleCloud") => "Claude on Google Cloud",
+        Some("anthropicAws") => "Anthropic on AWS",
+        Some("anthropicGoogleCloud") => "Anthropic on Google Cloud",
         Some("mantle") => "Mantle",
         Some(_) => "a gateway",
         None => match text(authority, "billingMode") {
