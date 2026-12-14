@@ -164,32 +164,35 @@ pub fn attach_runtime_peer(
     let epoch = state.begin();
     assert!(state.load(epoch, &thread));
     let session = Arc::new(Session {
-        account: Mutex::new("default".into()),
+        account: TimedMutex::new("session.account", "default".into()),
         invocation: Mutex::new(None),
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
         provider,
         adapter: Mutex::new(Some(adapter)),
-        context: Mutex::new(RuntimeContext {
-            restricted_cli: None,
-            host_owned: Default::default(),
-            epoch,
-            tab_id: tab_id.into(),
-            binding_nonce: nonce,
-            thread_id: Some(thread),
-            cwd: crate::test_support::fixture_manifest_dir()
-                .to_string_lossy()
-                .into_owned()
-                .into(),
-            host_version: codeterm_build_info::version().into(),
-            provider_settings: json!({}),
-            ..Default::default()
-        }),
+        context: TimedMutex::new(
+            "session.context",
+            RuntimeContext {
+                restricted_cli: None,
+                host_owned: Default::default(),
+                epoch,
+                tab_id: tab_id.into(),
+                binding_nonce: nonce,
+                thread_id: Some(thread),
+                cwd: crate::test_support::fixture_manifest_dir()
+                    .to_string_lossy()
+                    .into_owned()
+                    .into(),
+                host_version: codeterm_build_info::version().into(),
+                provider_settings: json!({}),
+                ..Default::default()
+            },
+        ),
         completions: Mutex::new(Default::default()),
-        state: Mutex::new(state),
+        state: TimedMutex::new("session.state", state),
         cache: Mutex::new(Default::default()),
-        login: Mutex::new(Default::default()),
+        login: TimedMutex::new("session.login", Default::default()),
         auth: Mutex::new(RuntimeAuthState::SignedIn),
         credential_stamp: Mutex::new(None),
         thread_loaded: std::sync::atomic::AtomicBool::new(true),

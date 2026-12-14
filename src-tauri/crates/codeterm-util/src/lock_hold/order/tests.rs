@@ -54,6 +54,25 @@ fn inversion_is_reported_with_both_sites() {
 }
 
 #[test]
+fn session_locks_nest_under_mux_but_never_wait_for_it() {
+    let reports = on_thread("order-session", || {
+        let mux = TimedRwLock::new("mux", ());
+        let context = TimedMutex::new("session.context", ());
+        let state = TimedMutex::new("session.state", ());
+        {
+            let _mux = mux.write();
+            let _context = context.lock();
+            let _state = state.lock();
+        }
+        let _context = context.lock();
+        let _mux = mux.read();
+    });
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(reports[0].contains("mux acquired at"));
+    assert!(reports[0].contains("while holding session.context"));
+}
+
+#[test]
 fn recursive_shared_read_is_reported_without_blocking() {
     let reports = on_thread("order-recursive-read", || {
         let mux = TimedRwLock::new("mux", ());
