@@ -5,7 +5,7 @@ use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
 use serde_json::{json, Value};
 
 use super::cli_notices::{
-    interruption_in, is_task_notification, task_notification_label, Interruption,
+    interruption_in, is_cut_off, is_task_notification, task_notification_label, Interruption,
 };
 
 const HEAD_BYTES: u64 = 262_144;
@@ -380,11 +380,17 @@ pub(super) fn runtime_stored_history(
                                 }
                             };
                             let target = &mut rows[row_idx];
-                            target.tool_result =
-                                Some(extract_tool_result_text(block_obj.get("content")));
-                            target.tool_error = Some(is_err);
-                            target.tool_status =
-                                Some(if is_err { "error" } else { "completed" }.into());
+                            if is_cut_off(&raw, is_err) {
+                                target.tool_status = Some("interrupted".into());
+                                target.tool_interrupted = Some(true);
+                                target.tool_error = Some(false);
+                            } else {
+                                target.tool_result =
+                                    Some(extract_tool_result_text(block_obj.get("content")));
+                                target.tool_error = Some(is_err);
+                                target.tool_status =
+                                    Some(if is_err { "error" } else { "completed" }.into());
+                            }
                             target.tool_pairing = Some("paired".into());
                         }
                     }

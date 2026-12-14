@@ -1146,7 +1146,9 @@ function parseSessionMessages(text: SessionRecordInput): unknown[] {
       continue;
     }
     if (!text2 || !text2.trim()) continue;
-    if (msgType === "user" && (interruptionIn(v, content).standalone || isModelCommandEcho(text2) || parseModelCommandStdout(text2))) continue;
+    const interruption = msgType === "user" ? interruptionIn(v, content) : {};
+    if (interruption.standalone || interruption.trailing) continue;
+    if (msgType === "user" && (isModelCommandEcho(text2) || parseModelCommandStdout(text2))) continue;
     let ts: number | null = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);

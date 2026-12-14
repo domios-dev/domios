@@ -74,3 +74,15 @@ export function storedNotice(record, content, id, at) {
   if (standalone) return { row: interruptedRow(id, standalone, timestamp) };
   return trailing ? { skipIndex, after: interruptedRow(`${id}:interrupted`, trailing, timestamp) } : {};
 }
+
+/**
+ * How a recorded result settles its call. The CLI says by field, not text, that a Stop or the end of its
+ * process cut the call off; the text it writes then is an instruction to the model, not output.
+ */
+export function toolResultOutcome(record, block, resultText) {
+  const failed = block.is_error === true;
+  if (failed && (record?.toolDenialKind === "interrupted" || record?.toolCallEnded === "stopped_during_run")) {
+    return { toolStatus: "interrupted", toolInterrupted: true, toolError: false, toolPairing: "paired" };
+  }
+  return { toolStatus: failed ? "error" : "completed", toolResult: resultText, toolError: failed, toolPairing: "paired" };
+}

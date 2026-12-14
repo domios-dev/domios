@@ -89,9 +89,19 @@ function mergeSystemSend(
   return priorSegments ? { ...incoming, segments: prior.segments, segments_version: prior.segments_version } : incoming;
 }
 
+/** The host's verdict that a written message was not read; markers of the same names in the delivery ledger. */
+const UNREAD_VERDICTS = ["agent_kept_unread:", "agent_refused_while_busy:"];
+
+/** The host draws a row for every message it writes, so beside this verdict a matching row proves no delivery. */
+function hostSaysUnread(send: DeliverySend): boolean {
+  return send.status?.state === "submit_unconfirmed"
+    && UNREAD_VERDICTS.some((verdict) => send.status!.error?.startsWith(verdict));
+}
+
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status && !send.echo) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
+  if (hostSaysUnread(send)) return "uncertain";
   if (send.echo || send.status?.state === "delivered") return "delivered";
   if (!send.status && send.requestUncertain) return "uncertain";
   if (send.status?.state === "submit_unconfirmed") return "uncertain";

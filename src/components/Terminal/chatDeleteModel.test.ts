@@ -88,3 +88,31 @@ test("a refused message with an attachment shows once, whatever path the host wr
   const projected = projectTranscript(transcript, deliveryProjectionSends([refused]));
   assert.deepEqual(visibleDeliveryRows(projected.rows, [refused], projected.echoes).map((row) => row.id), ["bubble"]);
 });
+
+test("a message the agent kept unread keeps its warning beside the host's row until it is delivered", async () => {
+  const { createTranscriptState, reduceTranscript, projectTranscript } = await import("@codeterm/chat-core");
+  const { deliveryProjectionSends, deliverySendForRow, deliveryState } = await import("./chatDeliveryModel");
+  const { recordChatSendEchoes } = await import("./chatSendStore");
+  forgetChatSendsInMemory();
+  const tab = "kept-unread";
+  addChatSend(tab, { id: "bubble", correlationId: "first", content: "opaque", sentAtMs: 1700000000000 });
+  const observe = (state: ChatSendStatus["state"], sequence: number, error: string | null = null) => observeDeliveryStatus({
+    send_id: "host-1", tab_id: tab, correlationId: "first", state, error, ledger_id: "ledger", sequence, retained_from: 1 });
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" }, range: { start: 0, end: 100 },
+    rows: [{ id: "host-1", type: "user", content: "opaque", timestamp: "1700000000001" }],
+  }).state;
+  const shown = () => {
+    const projected = projectTranscript(transcript, deliveryProjectionSends(readChatSends(tab)));
+    recordChatSendEchoes(tab, projected.echoes);
+    const sends = readChatSends(tab);
+    return visibleDeliveryRows(projected.rows, sends, projected.echoes).map((row) => deliveryState(deliverySendForRow(sends, row)!));
+  };
+  observe("written", 1);
+  shown();
+  observe("submit_unconfirmed", 2, "agent_kept_unread: opaque");
+  assert.deepEqual(shown(), ["uncertain"]);
+  assert.deepEqual(shown(), ["uncertain"], "a recorded echo of the host's row changes nothing");
+  observe("delivered", 3);
+  assert.deepEqual(shown(), ["delivered"]);
+});
