@@ -182,9 +182,9 @@ fn deny_directory(windows: bool) -> std::io::Result<tempfile::TempDir> {
         std::fs::write(
             &path,
             if windows {
-                "@echo off\r\necho Domios CLI is unavailable in Blueprint commands 1>&2\r\nexit /b 126\r\n"
+                "@echo off\r\necho Domios CLI is unavailable in Blueprint commands and schedule checks 1>&2\r\nexit /b 126\r\n"
             } else {
-                "#!/bin/sh\necho 'Domios CLI is unavailable in Blueprint commands' >&2\nexit 126\n"
+                "#!/bin/sh\necho 'Domios CLI is unavailable in Blueprint commands and schedule checks' >&2\nexit 126\n"
             },
         )?;
         #[cfg(unix)]

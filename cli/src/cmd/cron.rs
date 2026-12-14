@@ -38,6 +38,28 @@ fn print_cron_ack(json: bool, state: &str, id: &str) {
     }
 }
 
+/// A scheduled run without a fire time never started an agent; say why.
+fn run_outcome(run: &serde_json::Value) -> String {
+    let text = |field: &str| run.get(field).and_then(|value| value.as_str());
+    let time = |field: &str| run.get(field).and_then(|value| value.as_u64());
+    let status = text("status").unwrap_or("?");
+    let scheduled = time("scheduled_occurrence_at").is_some();
+    if scheduled && time("fired_at").is_none() {
+        let label = match (status, text("cancel_reason")) {
+            ("Cancelled", Some("check_skipped")) => "Skipped",
+            ("Cancelled", _) => return "Missed".into(),
+            ("Failed", _) => "CheckError",
+            _ => return status.into(),
+        };
+        let summary = text("summary").unwrap_or_default().replace('\n', " ");
+        return format!("{label} ({summary})");
+    }
+    match time("late_by_ms") {
+        Some(delay) => format!("{status} late_by_ms={delay}"),
+        None => status.into(),
+    }
+}
+
 fn cron_completion_params(
     run_id: &str,
     status: Option<&str>,
@@ -137,6 +159,7 @@ pub fn handle_cron(client: &mut SocketClient, json: bool, action: CronAction) {
             name,
             schedule,
             task,
+            check,
             workspace,
             team,
             no_team,
@@ -172,6 +195,7 @@ pub fn handle_cron(client: &mut SocketClient, json: bool, action: CronAction) {
                 tz.as_deref(),
                 timeout_secs,
                 skill.as_deref(),
+                check.as_deref(),
             );
             match client.call("cron.create", Some(params)) {
                 Ok(val) => {
@@ -278,25 +302,17 @@ pub fn handle_cron(client: &mut SocketClient, json: bool, action: CronAction) {
                             println!("No runs yet.");
                         }
                         for r in arr {
-                            let time = |field: &str| r.get(field).and_then(|value| value.as_u64());
-                            let scheduled = time("scheduled_occurrence_at");
-                            let fired = time("fired_at");
-                            let status = r.get("status").and_then(|v| v.as_str()).unwrap_or("?");
-                            let outcome = match (status, scheduled, fired, time("late_by_ms")) {
-                                ("Cancelled", Some(_), None, _) => "Missed".to_string(),
-                                (_, _, _, Some(delay)) => format!("{status} late_by_ms={delay}"),
-                                _ => status.to_string(),
-                            };
-                            let timestamp = |value: Option<u64>| {
+                            let time = |field: &str| {
+                                let value = r.get(field).and_then(|value| value.as_u64());
                                 value.map_or_else(|| "-".into(), |value| value.to_string())
                             };
                             println!(
                                 "{} {} scheduled={} fired={} started={} tab={}",
                                 r.get("run_id").and_then(|v| v.as_str()).unwrap_or("?"),
-                                outcome,
-                                timestamp(scheduled),
-                                timestamp(fired),
-                                timestamp(time("started_at")),
+                                run_outcome(r),
+                                time("scheduled_occurrence_at"),
+                                time("fired_at"),
+                                time("started_at"),
                                 r.get("tab_id").and_then(|v| v.as_str()).unwrap_or("-"),
                             );
                         }

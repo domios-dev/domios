@@ -14,6 +14,8 @@ use codeterm_cron::occurrence::{FireDecision, Occurrence};
 use super::store::{commit, CronCommitError, CronJob, CronRunInfo, CronRunStatus};
 use crate::service::ServiceState;
 
+mod check;
+
 pub use codeterm_agent_model::cron::CronState;
 
 /// Notification channel to wake the scheduler when cron jobs are modified.
@@ -34,9 +36,10 @@ pub fn start(cron_state: CronState, cron_wake: CronWake, service: ServiceState) 
                 Some("error"),
             );
         }
+        let checks = check::CronChecks::new();
         loop {
             let observed = cron_wake.observe();
-            let wait = tick(&cron_state, &service);
+            let wait = tick(&cron_state, &cron_wake, &checks, &service);
             match wait {
                 TickWait::Until(wait_ms) => {
                     cron_wake.wait_after(observed, Duration::from_millis(wait_ms));
@@ -82,6 +85,7 @@ struct FireSpec {
     report_target_tab_id: Option<String>,
     timeout_seconds: Option<u64>,
     skill: Option<String>,
+    check_output: Option<String>,
 }
 
 fn fire_spec(job: &CronJob) -> FireSpec {
@@ -101,6 +105,7 @@ fn fire_spec(job: &CronJob) -> FireSpec {
         report_target_tab_id: job.report_target_tab_id.clone(),
         timeout_seconds: job.timeout_seconds,
         skill: job.skill.clone(),
+        check_output: None,
     }
 }
 
@@ -112,10 +117,15 @@ enum TickWait {
     Unavailable,
 }
 
-fn tick(cron_state: &CronState, service: &ServiceState) -> TickWait {
+fn tick(
+    cron_state: &CronState,
+    wake: &CronWake,
+    checks: &check::CronChecks,
+    service: &ServiceState,
+) -> TickWait {
     tick_with(
         cron_state,
-        |spec| fire_job(cron_state, service, spec),
+        |spec| check::fire_checked(cron_state, wake, checks, service, spec),
         || service.emit_cron_changed(),
     )
 }
@@ -310,6 +320,7 @@ fn fire_job_with_spawn(
     } else {
         crate::cron::task_text::build_cron_task_text(
             task,
+            spec.check_output.as_deref(),
             skill_block.as_deref(),
             report_target_tab_id,
             &run_id,
@@ -885,6 +896,7 @@ mod tests {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: None,
+                check: None,
             })
             .unwrap();
 
@@ -911,6 +923,7 @@ mod tests {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: None,
+                check: None,
             })
             .unwrap();
 
@@ -947,6 +960,7 @@ mod tests {
                 jitter_max_ms: Some(0),
                 tz: None,
                 timeout_seconds: None,
+                check: None,
             })
             .unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();

@@ -28,6 +28,19 @@ pub fn instance_cli_binary_path() -> Option<PathBuf> {
     })
 }
 
+/// Environment of an unattended command: no daemon credentials and no Domios CLI.
+pub fn command_environment() -> codeterm_sentinel::probe::environment::Environment {
+    codeterm_sentinel::probe::environment::Environment::for_command(
+        std::env::vars_os(),
+        instance_cli_binary_path().as_deref(),
+        if cfg!(target_os = "macos") {
+            &["/opt/homebrew/bin", "/usr/local/bin"]
+        } else {
+            &[]
+        },
+    )
+}
+
 pub(crate) fn lifecycle_cli_binary_path() -> Option<PathBuf> {
     std::env::var_os("CODETERM_CLI_PATH").map(PathBuf::from)
 }

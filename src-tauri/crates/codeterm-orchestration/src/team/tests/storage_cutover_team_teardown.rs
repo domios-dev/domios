@@ -212,6 +212,7 @@ fn cron_record(id: &str, workspace_id: &str, team_id: &str, protected: bool) -> 
         jitter_max_ms: None,
         tz: None,
         timeout_seconds: None,
+        check: None,
         consecutive_failures: 0,
         protected,
     }

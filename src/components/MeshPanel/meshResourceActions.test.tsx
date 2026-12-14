@@ -164,10 +164,12 @@ async function main() {
     last_run_status: "running",
   });
   const calls: string[] = [];
+  const sentChecks: (string | undefined)[] = [];
+  let savedCheck: string | undefined = "opaque check";
   const remoteAdapter = adapter({
     history: async () => { calls.push("history"); return []; },
-    get: async () => { calls.push("get"); return cronJob(); },
-    updateSchedule: async () => { calls.push("remote-update"); return { ok: true }; },
+    get: async () => { calls.push("get"); return { ...cronJob(), check: savedCheck }; },
+    updateSchedule: async (_service, _schedule, check) => { calls.push("remote-update"); sentChecks.push(check); savedCheck = check ?? savedCheck; return { ok: true }; },
     cancel: async () => { calls.push("cancel"); return { ok: true }; },
   });
   const { host: remoteHost, root: remoteRoot } = await render(<MeshServiceDrawer state={{ kind: "service", id: remoteSchedule.id, sourcePeerId: remoteSchedule.source_peer_id }} services={[remoteSchedule]} peers={[]} thisMachineName="Local machine" onClose={() => {}} onActionDone={() => {}} actionAdapter={remoteAdapter} />);
@@ -182,6 +184,20 @@ async function main() {
   const saveButton = Array.from(remoteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Save");
   await act(async () => saveButton?.click());
   assert(calls.includes("remote-update") && confirmation.includes("Remote machine"), "remote schedule edit uses target adapter and target confirmation");
+  expect(sentChecks.splice(0)).toEqual([undefined]);
+  const openEditor = async () => {
+    const edit = Array.from(remoteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Edit");
+    await act(async () => edit?.click());
+    return remoteHost.querySelector<HTMLInputElement>("input[id^='cron-check-']");
+  };
+  const checkInput = await openEditor();
+  expect(checkInput?.value).toBe("opaque check");
+  // React ignores a value set through the tracked instance property.
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  await act(async () => { setValue?.call(checkInput, " "); checkInput?.dispatchEvent(new window.Event("input", { bubbles: true })); });
+  await act(async () => Array.from(remoteHost.querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent === "Save")?.click());
+  expect(sentChecks).toEqual([""]);
+  expect((await openEditor())?.value).toBe("");
   await act(async () => cancelButton?.click());
   assert(calls.includes("cancel"), "cancel uses the injected target outcome adapter");
   assert(confirmation.includes("Backup") && confirmation.includes("Remote machine"), "remote cancel confirmation identifies schedule and target machine");
@@ -318,6 +334,6 @@ it("submits each resource action to its exact installation or to the local trans
   expect(requests.splice(0)).toHaveLength(2);
 
   await expect(actions.trigger({ ...cron, source_peer_id: undefined })).rejects.toThrow("installation ID");
-  await actions.updateSchedule({ ...cron, source_peer: undefined, source_peer_id: undefined }, "0 5 * * *");
-  expect(requests).toEqual([{ method: "PATCH", path: "/api/crons/job%20b", body: { schedule: "0 5 * * *" } }]);
+  await actions.updateSchedule({ ...cron, source_peer: undefined, source_peer_id: undefined }, "0 5 * * *", "");
+  expect(requests).toEqual([{ method: "PATCH", path: "/api/crons/job%20b", body: { schedule: "0 5 * * *", check: "" } }]);
 });

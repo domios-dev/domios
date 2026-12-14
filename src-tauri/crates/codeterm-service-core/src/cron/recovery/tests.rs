@@ -175,6 +175,7 @@ fn create_job(cron: &CronState, name: &str, workspace_id: &str) -> crate::cron::
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
+            check: None,
         })
     })
     .expect("create cron job")
@@ -260,6 +261,7 @@ fn restart_reconcile_keeps_curator_and_past_due_schedules_enabled_in_future() {
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: Some(900),
+            check: None,
         })
     })
     .expect("create curator job")
@@ -292,6 +294,7 @@ fn restart_reconcile_keeps_curator_and_past_due_schedules_enabled_in_future() {
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
+            check: None,
         })
     })
     .expect("create interrupted recurring job")
@@ -320,6 +323,7 @@ fn restart_reconcile_keeps_curator_and_past_due_schedules_enabled_in_future() {
             jitter_max_ms: Some(0),
             tz: None,
             timeout_seconds: None,
+            check: None,
         })
     })
     .expect("create idle past-due job")

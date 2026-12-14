@@ -13,10 +13,13 @@ export interface CronScheduleCardProps {
   running: boolean;
   editing: boolean;
   scheduleInput: string;
+  /** Null until the job is read, so an unknown check is never overwritten. */
+  checkInput: string | null;
   toggleOperation: InventoryOperation;
   can: (operation: InventoryOperation) => boolean;
   reason: (operation: InventoryOperation) => string | undefined;
   onScheduleInput: (value: string) => void;
+  onCheckInput: (value: string) => void;
   onEdit: () => void;
   onCancelEdit: () => void;
   onSave: () => void;
@@ -48,8 +51,13 @@ export function CronScheduleCard(props: CronScheduleCardProps) {
     </dl>
     {editing && <div className="flex flex-col gap-2">
       <label className={CRON_LABEL} htmlFor={`cron-schedule-${service.id}`}>Cron expression</label>
+      <input id={`cron-schedule-${service.id}`} value={scheduleInput} onChange={(event) => props.onScheduleInput(event.target.value)} className="ct-field min-w-0 font-mono" placeholder="*/30 * * * *" aria-label="Schedule expression" />
+      {props.checkInput !== null && <>
+        <label className={CRON_LABEL} htmlFor={`cron-check-${service.id}`}>Check command (optional)</label>
+        <input id={`cron-check-${service.id}`} value={props.checkInput} onChange={(event) => props.onCheckInput(event.target.value)} className="ct-field min-w-0 font-mono" spellCheck={false} aria-describedby={`cron-check-hint-${service.id}`} />
+        <p id={`cron-check-hint-${service.id}`} className="ct-job-note">A timed run starts the agent only when this command exits 0. Trigger now ignores it.</p>
+      </>}
       <div className="ct-job-actions">
-        <input id={`cron-schedule-${service.id}`} value={scheduleInput} onChange={(event) => props.onScheduleInput(event.target.value)} className="ct-field min-w-0 flex-1 font-mono" placeholder="*/30 * * * *" aria-label="Schedule expression" />
         <button type="button" onClick={props.onSave} disabled={busy || !can("update_schedule")} className={CRON_PRIMARY}>Save</button>
         <button type="button" onClick={props.onCancelEdit} className={CRON_PILL} aria-label="Cancel schedule edit">Cancel</button>
       </div>

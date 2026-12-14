@@ -107,6 +107,7 @@ fn cron_params(name: &str, workspace_id: &str, team_id: &str, enabled: bool) -> 
         jitter_max_ms: Some(0),
         tz: None,
         timeout_seconds: None,
+        check: None,
     }
 }
 

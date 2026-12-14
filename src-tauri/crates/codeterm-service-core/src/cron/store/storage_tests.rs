@@ -299,6 +299,7 @@ fn storage_cron_every_field_and_order_roundtrips() {
         jitter_max_ms: Some(0),
         tz: Some("Europe/Riga".into()),
         timeout_seconds: Some(900),
+        check: Some("opaque check".into()),
     });
     let bare = f.create(params("bare"));
     let third = f.create(params("third"));
@@ -335,6 +336,7 @@ fn storage_cron_every_field_and_order_roundtrips() {
     assert_eq!(stored.description.as_deref(), Some(""), "empty is not null");
     assert_eq!(stored.reasoning_effort.as_deref(), Some("high"));
     assert_eq!(stored.tz.as_deref(), Some("Europe/Riga"));
+    assert_eq!(stored.check.as_deref(), Some("opaque check"));
     assert_eq!(
         (
             stored.timeout_seconds,
@@ -655,6 +657,7 @@ fn record(id: &str) -> CronJobRecord {
         jitter_max_ms: None,
         tz: None,
         timeout_seconds: None,
+        check: None,
         consecutive_failures: 0,
         protected: false,
     }

@@ -80,6 +80,24 @@ fn cron_edit_target_patch_distinguishes_set_clear_and_unchanged() {
 }
 
 #[test]
+fn cron_edit_check_distinguishes_set_clear_and_unchanged() {
+    for (flags, expected) in [
+        (vec![], None),
+        (vec!["--check", "-x flag"], Some("-x flag")),
+        (vec!["--check", ""], Some("")),
+    ] {
+        let mut args = vec!["domios", "cron", "edit", "stable-job"];
+        args.extend(flags);
+        let cli = crate::args::cli::Cli::try_parse_from(args).unwrap();
+        let crate::Commands::Cron { action } = cli.command else {
+            panic!("expected cron");
+        };
+        let (_, body) = action.update_request().unwrap();
+        assert_eq!(body.get("check").and_then(|value| value.as_str()), expected);
+    }
+}
+
+#[test]
 fn cron_complete_accepts_only_success_and_failed_statuses() {
     let args = ["domios", "cron", "complete", "--run-id", "run"];
     for value in [None, Some("success"), Some("failed"), Some("running")] {

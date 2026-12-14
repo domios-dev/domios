@@ -825,6 +825,7 @@ impl ServiceContext {
             .map(crate::cron::skill_block::cron_skill_block);
         let task_text = crate::cron::task_text::build_cron_task_text(
             &task,
+            None,
             skill_block.as_deref(),
             report_target_tab_id.as_deref(),
             &run_id,

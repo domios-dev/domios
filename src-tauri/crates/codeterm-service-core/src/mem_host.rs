@@ -121,6 +121,7 @@ impl MemSchedulerPort for CronSchedulerPort<'_> {
             jitter_max_ms: params.jitter_max_ms,
             tz: params.tz,
             timeout_seconds: params.timeout_seconds,
+            check: None,
         })
     }
 

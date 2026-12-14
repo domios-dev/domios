@@ -99,6 +99,7 @@ async fn human_force_close_of_team_workspace_tears_down_team_via_close_team() {
             jitter_max_ms: None,
             tz: None,
             timeout_seconds: None,
+            check: None,
         })
         .unwrap();
     assert!(fixture.service.set_ext(cron.clone()).is_ok());

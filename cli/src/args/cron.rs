@@ -19,6 +19,10 @@ pub enum CronAction {
         /// Task prompt for the agent
         #[arg(long, allow_hyphen_values = true)]
         task: String,
+        /// Command run before each timed fire: exit 0 starts the agent, a normal
+        /// non-zero exit skips the run. Its output reaches the agent as data.
+        #[arg(long, value_name = "COMMAND", allow_hyphen_values = true)]
+        check: Option<String>,
         /// Workspace ID. Defaults to the calling tab's own workspace — pass this
         /// only to schedule the job somewhere other than where you are.
         #[arg(long)]
@@ -78,6 +82,10 @@ pub enum CronAction {
         schedule: Option<String>,
         #[arg(long, allow_hyphen_values = true)]
         task: Option<String>,
+        /// Command that must exit 0 before a timed fire starts the agent. Pass an
+        /// empty string to clear.
+        #[arg(long, value_name = "COMMAND", allow_hyphen_values = true)]
+        check: Option<String>,
         #[arg(long)]
         cwd: Option<String>,
         /// Mem skill slug to resolve and inject into the task brief at fire
@@ -192,6 +200,7 @@ pub fn cron_create_body(
     tz: Option<&str>,
     timeout_secs: Option<u64>,
     skill: Option<&str>,
+    check: Option<&str>,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "name": name,
@@ -211,6 +220,9 @@ pub fn cron_create_body(
     }
     if let Some(s) = skill {
         body["skill"] = serde_json::json!(s);
+    }
+    if let Some(check) = check {
+        body["check"] = serde_json::json!(check);
     }
     if let Some(d) = description {
         body["description"] = serde_json::json!(d);
@@ -249,6 +261,7 @@ impl CronAction {
             name,
             schedule,
             task,
+            check,
             cwd,
             skill,
             description,
@@ -269,6 +282,7 @@ impl CronAction {
             ("name", name),
             ("schedule", schedule),
             ("task", task),
+            ("check", check),
             ("cwd", cwd),
             ("skill", skill),
             ("description", description),

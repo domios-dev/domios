@@ -596,6 +596,7 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 name,
                 schedule,
                 task,
+                check,
                 workspace,
                 team,
                 no_team,
@@ -630,6 +631,7 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                     tz.as_deref(),
                     *timeout_secs,
                     skill.as_deref(),
+                    check.as_deref(),
                 );
                 ("POST".into(), "/api/crons".into(), Some(body.to_string()))
             }

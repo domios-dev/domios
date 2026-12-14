@@ -31,6 +31,8 @@ const defaultAdapter = createMeshResourceActionAdapter();
 export function CronDrawerSection({ service, machineName, onUpdate, actionAdapter = defaultAdapter, onAnnouncement }: Props) {
   const [editingSchedule, setEditingSchedule] = useState(false);
   const [scheduleInput, setScheduleInput] = useState(service.schedule ?? "");
+  const [checkInput, setCheckInput] = useState("");
+  const [savedEdits, setSavedEdits] = useState(0);
   const [runs, setRuns] = useState<CronRunInfo[]>([]);
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState<CronJob | null>(null);
@@ -44,6 +46,11 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
   useEffect(() => {
     setScheduleInput(service.schedule ?? "");
   }, [service.id, service.schedule]);
+
+  const savedCheck = job?.check ?? "";
+  useEffect(() => {
+    setCheckInput(savedCheck);
+  }, [service.id, savedCheck]);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,7 +75,7 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
     return () => {
       cancelled = true;
     };
-  }, [actionAdapter, service.id, service.capabilities, service.schedule]);
+  }, [actionAdapter, service.id, service.capabilities, service.schedule, savedEdits]);
 
   const confirmAction = (message: string): boolean =>
     typeof window === "undefined" || typeof window.confirm !== "function" || window.confirm(message);
@@ -128,13 +135,17 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
   const handleSaveSchedule = async () => {
     const schedule = scheduleInput.trim();
     if (!schedule) return;
+    const check = checkInput.trim();
+    const changedCheck = job && check !== savedCheck ? check : undefined;
     const succeeded = await runMutation(
       "update_schedule",
       "Update schedule",
-      () => actionAdapter.updateSchedule(service, schedule),
+      () => actionAdapter.updateSchedule(service, schedule, changedCheck),
       target.remote ? `Update schedule "${service.name}" on target machine "${target.name}"?` : undefined,
     );
-    if (succeeded) setEditingSchedule(false);
+    if (!succeeded) return;
+    setEditingSchedule(false);
+    setSavedEdits((count) => count + 1);
   };
 
   return (
@@ -147,12 +158,14 @@ export function CronDrawerSection({ service, machineName, onUpdate, actionAdapte
         running={running}
         editing={editingSchedule}
         scheduleInput={scheduleInput}
+        checkInput={job ? checkInput : null}
+        onCheckInput={setCheckInput}
         toggleOperation={toggleOperation}
         can={can}
         reason={reason}
         onScheduleInput={setScheduleInput}
         onEdit={() => setEditingSchedule(true)}
-        onCancelEdit={() => { setEditingSchedule(false); setScheduleInput(service.schedule ?? ""); }}
+        onCancelEdit={() => { setEditingSchedule(false); setScheduleInput(service.schedule ?? ""); setCheckInput(savedCheck); }}
         onSave={() => void handleSaveSchedule()}
         onTrigger={() => void handleTrigger()}
         onToggle={() => void handleToggle()}

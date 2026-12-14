@@ -145,6 +145,12 @@ pub(super) async fn dispatch_peer_relay(
             "An agent relay cannot use peer authority".into(),
         ));
     }
+    let authorization =
+        if crate::cron_routes::relayed_check_edit_allowed(state, access, &cmd.path, &cmd.body) {
+            authorization
+        } else {
+            PeerRelayAuthorization::Rejected
+        };
     match authorization {
         PeerRelayAuthorization::Rejected => Ok(Some((
             super::relay_failure(
