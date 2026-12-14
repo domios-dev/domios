@@ -6,8 +6,9 @@ use codeterm_plugin::agent_runtime::{RuntimeAuthState, RuntimeOperation, Runtime
 use std::sync::Arc;
 
 const LIST_METHOD: &str = "skills/list";
+const LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Reads the list behind the session gate; a provider without one is left alone.
+/// Reads the list in the background after the start gate settles; a provider without one is left alone.
 pub(super) fn refresh(svc: &ServiceContext, session: &Arc<engine::Session>) {
     let context = session.context.lock().clone();
     let operation = RuntimeOperation::Control {
@@ -76,7 +77,7 @@ async fn read(
     epoch: u64,
     operation: RuntimeOperation,
 ) -> Result<(), RuntimeFailure> {
-    let _permit = tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
+    let permit = tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
         .map_err(|_| RuntimeFailure::Superseded)?;
@@ -89,7 +90,15 @@ async fn read(
         .lock()
         .clone()
         .ok_or(RuntimeFailure::PipeEof)?;
-    match engine::run(svc, &session.provider, session, &process, operation).await? {
+    // Release the gate before the RPC so an unresponsive agent never blocks user sends or Stop.
+    drop(permit);
+    match tokio::time::timeout(
+        LIST_TIMEOUT,
+        engine::run(svc, &session.provider, session, &process, operation),
+    )
+    .await
+    .map_err(|_| RuntimeFailure::Deadline)??
+    {
         RuntimeResult::Done => Ok(()),
         _ => Err(RuntimeFailure::HookFailed(
             "Command list returned an invalid result".into(),

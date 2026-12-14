@@ -136,6 +136,7 @@ fn capture_launch(version: &str, bootstrap: Option<&str>) {
                 }
                 "thread/turns/list" => json!({"data":[],"nextCursor":null}),
                 "thread/goal/get" => json!({"goal":null}),
+                "skills/list" => json!({"data":[]}),
                 "turn/start" => {
                     json!({"turn":{"id":"fixture-turn","items":[],"status":"inProgress"}})
                 }

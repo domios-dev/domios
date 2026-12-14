@@ -1116,7 +1116,7 @@ fn stale_job_replacement_is_rejected_without_overwriting_newer_job() {
         json!({"entitlement": "blocked_unverified"}),
     )
     .unwrap_err();
-    assert!(err.contains("replaced"));
+    assert_eq!(err, "The sign-in changed during the check. Check again.");
     let jobs = JOBS.lock();
     let kept = jobs.get(&tab).unwrap();
     assert_eq!(kept.job_id, replacement_id);

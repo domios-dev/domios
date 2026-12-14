@@ -288,6 +288,7 @@ export function tabAsksEqual(a: Notification[], b: Notification[]): boolean {
       && ask.body === other.body
       && ask.severity === other.severity
       && ask.level === other.level
+      && ask.condition === other.condition
       && ask.actions === other.actions
       && ask.resolved === other.resolved
       && ask.answer_pending === other.answer_pending

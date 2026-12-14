@@ -802,7 +802,10 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
             .await;
         }
     );
-    assert!(stale_res.unwrap_err().contains("fresh account authority"));
+    assert_eq!(
+        stale_res.unwrap_err(),
+        "Couldn't check the account. Check again."
+    );
 
     // 4. Fresh auth event succeeds and preserves host-authoritative billing confirmation gating.
     emit_fresh.store(true, Ordering::SeqCst);
@@ -827,7 +830,9 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
     let (fresh_epoch, fresh_auth) = fresh_res.expect("fresh auth evidence succeeds");
     assert_eq!(fresh_epoch, epoch);
     assert_eq!(fresh_auth["billingMode"], "api");
-    assert_eq!(fresh_auth["billingConfirmationRequired"], true);
+    assert_eq!(fresh_auth["billingConfirmationRequired"], false);
+    assert_eq!(fresh_auth["entitlement"], "blocked_unverified");
+    assert!(fresh_auth["confirmedBillingMethod"].is_null());
     assert_eq!(fresh_auth["allowedForInference"], false);
 
     // 5. Closed peer causes live account/read control to fail rather than returning cached authority.

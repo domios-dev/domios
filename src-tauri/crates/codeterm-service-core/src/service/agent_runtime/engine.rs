@@ -1177,7 +1177,7 @@ use binding::bind;
 #[cfg(test)]
 use binding::commit_runtime_binding;
 pub use binding::validate_binding;
-pub(super) use binding::validate_restart_binding;
+pub(in crate::service) use binding::validate_restart_binding;
 pub use binding::{conversation_unavailable, session_load_refused};
 
 mod status;
