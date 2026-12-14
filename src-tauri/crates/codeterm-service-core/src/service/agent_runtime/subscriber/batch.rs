@@ -245,7 +245,7 @@ pub(super) async fn handle(
     let reduced = match result {
         Ok(Ok(reduced)) => reduced,
         Ok(Err(reason)) => {
-            log::debug!(
+            log::warn!(
                 "[agent-runtime] tab={} epoch={epoch} reducer failed: {reason}",
                 context.tab_id
             );
@@ -261,7 +261,7 @@ pub(super) async fn handle(
             .await;
         }
         Err(reason) => {
-            log::debug!(
+            log::warn!(
                 "[agent-runtime] tab={} epoch={epoch} reducer deadline: {reason}",
                 context.tab_id
             );

@@ -432,6 +432,8 @@ export class ClaudeSdkSessionManager {
     if (params.expectedConfigDir && this.launchScope.configDir && path.resolve(params.expectedConfigDir) !== path.resolve(this.launchScope.configDir)) {
       this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "Cross-profile session resume is forbidden");
     }
+    // The daemon re-reads a bound thread after a bookkeeping failure; that must not end its running turn.
+    if (this.#runsTurnFor(threadId)) return this.#resumedSessionView();
 
     if (typeof this.sdk.getSessionMessages !== "function") {
       this.#fail(
@@ -480,6 +482,8 @@ export class ClaudeSdkSessionManager {
     const sdkMode = normalizeRuntimeModeToSdk(rawMode);
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
+    // A turn may have started while the transcript was read.
+    if (this.#runsTurnFor(threadId)) return this.#resumedSessionView();
     this.#cancelSuggestionTail();
     this.sessionGeneration += 1;
     this.session = this.#createSessionRecord({
@@ -496,8 +500,16 @@ export class ClaudeSdkSessionManager {
       identityPinned: true,
     });
     this.#emitSessionUpdated();
+    return this.#resumedSessionView();
+  }
+
+  #runsTurnFor(threadId) {
+    return Boolean(this.activeTurn && this.session?.sessionId === threadId);
+  }
+
+  #resumedSessionView() {
     return {
-      threadId,
+      threadId: this.session.sessionId,
       model: this.session.model,
       effort: this.session.effort,
       mode: normalizeSdkModeToRuntime(this.session.permissionMode),
