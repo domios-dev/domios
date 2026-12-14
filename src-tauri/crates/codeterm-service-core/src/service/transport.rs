@@ -259,6 +259,11 @@ impl ServiceContext {
             &provider,
             Some(&workspace),
             params.account_id.as_deref(),
+            if ui {
+                super::provider_accounts::WhenSignedOut::OpenTab
+            } else {
+                super::provider_accounts::WhenSignedOut::Refuse
+            },
         )?;
         params.account_namespace = super::provider_accounts::credential_namespace(
             self,

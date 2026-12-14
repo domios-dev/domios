@@ -71,11 +71,11 @@ pub(super) fn template_result_error(message: String) -> JsonRpcError {
             })),
         };
     }
-    JsonRpcError {
+    super::model_errors::account_refusal(JsonRpcError {
         code: -32603,
         message,
         data: None,
-    }
+    })
 }
 
 fn call_error(error: TemplateCallError) -> JsonRpcError {

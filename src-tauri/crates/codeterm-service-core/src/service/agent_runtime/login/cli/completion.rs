@@ -171,7 +171,6 @@ pub(super) async fn finish(
                 .as_deref()
                 .or(current_confirmed.as_deref()),
             false,
-            false,
             local_owner_eligible,
         );
     }

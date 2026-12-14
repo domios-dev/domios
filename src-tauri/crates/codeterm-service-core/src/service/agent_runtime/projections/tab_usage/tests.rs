@@ -245,7 +245,8 @@ fn window(name: &str, used: f64, minutes: u64) -> RuntimeRateLimit {
     RuntimeRateLimit {
         window: name.into(),
         used_percent: used,
-        resets_at: Some(9000),
+        // Year 2100: these readings must not expire against the real clock.
+        resets_at: Some(4_102_444_800_000),
         window_minutes: Some(minutes),
     }
 }

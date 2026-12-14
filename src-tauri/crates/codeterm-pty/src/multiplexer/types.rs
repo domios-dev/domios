@@ -15,6 +15,7 @@ pub use lost_turn::LostTurn;
 mod managed_tab;
 mod model_identity;
 mod neighbor;
+mod pending_attempt;
 pub use neighbor::NeighborAuthority;
 mod restorable_launch;
 pub use managed_tab::ManagedTab;
@@ -461,12 +462,6 @@ impl PendingDeliveryRecord {
     pub fn mark_ingested(&mut self) {
         if self.state == PendingDeliveryState::Pending {
             self.state = PendingDeliveryState::Ingested;
-        }
-    }
-
-    pub fn mark_unconfirmed(&mut self) {
-        if !self.state.is_accepted() {
-            self.state = PendingDeliveryState::Unconfirmed;
         }
     }
 }

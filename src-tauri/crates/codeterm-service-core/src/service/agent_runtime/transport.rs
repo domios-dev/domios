@@ -26,6 +26,11 @@ pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
     )
 }
 
+pub(super) fn auth_refused_before_write(error: &DeliveryError) -> bool {
+    matches!(error, DeliveryError::TabBusyRefused { detail, .. }
+        if detail.starts_with(super::login::AUTH_REFUSED_BEFORE_WRITE))
+}
+
 pub(super) fn before_write(tab: &str, error: RuntimeFailure) -> DeliveryError {
     DeliveryError::TabBusyRefused {
         tab: tab.into(),
@@ -406,13 +411,13 @@ pub(crate) async fn submit_loaded(
                 .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
         }
     }
-    let direct_local_owner = classified.is_direct_local_owner();
+    let origin = classified.work_origin();
     let auth_guard = super::login::verify_send_auth_authority(
         svc,
         session,
         process,
         &context,
-        direct_local_owner,
+        origin.is_owner(),
     )
     .await
     .map_err(|reason| match reason {
@@ -444,15 +449,8 @@ pub(crate) async fn submit_loaded(
     let operation = submit_operation(&context, &thread, &pending.send_id, input);
     let starts = svc.runtime_turn_starts(tab, &context.binding_nonce, context.epoch);
     let before_start = starts.sequence();
-    let (result, handed_off) = engine::run_submit_with_guard(
-        svc,
-        session,
-        process,
-        operation,
-        direct_local_owner,
-        auth_guard,
-    )
-    .await;
+    let (result, handed_off) =
+        engine::run_submit_with_guard(svc, session, process, operation, origin, auth_guard).await;
     let result = match result {
         Err(reason) if !handed_off => Err(RuntimeFailure::PrewriteRefused(match reason {
             RuntimeFailure::PrewriteRefused(reason) => reason,

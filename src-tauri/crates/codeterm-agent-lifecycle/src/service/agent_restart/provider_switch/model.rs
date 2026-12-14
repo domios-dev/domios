@@ -1,4 +1,5 @@
 use super::*;
+use crate::service::provider_accounts::refusal::{AccountRefusal, RefusalReason};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetRoute {
@@ -70,7 +71,14 @@ pub(super) fn resolve_return(
         target,
         workspace.as_deref(),
         None,
-    )?;
+        crate::service::provider_accounts::WhenSignedOut::Refuse,
+    )
+    .map_err(|error| match AccountRefusal::from_error_message(&error) {
+        Some((refusal, text)) if refusal.reason == RefusalReason::SignedOut => {
+            format!("provider_switch_auth_required: {text}")
+        }
+        _ => error,
+    })?;
     let namespace = account
         .as_deref()
         .filter(|id| *id != "default")
@@ -332,6 +340,17 @@ pub(super) fn reset_for_target(
             serde_json::json!({"model": launch.model, "effort": launch.resolved_reasoning_effort}),
         );
     }
+}
+
+/// The host marks a thread it opened until its first turn starts; such a session has no history.
+pub(super) fn never_had_a_turn(source: &Tab, provider: &str, session_id: &str) -> bool {
+    source.agent_runtime_config.as_ref().is_some_and(|config| {
+        config["unusedThreadId"].as_str() == Some(session_id)
+            && config.get("usedThreadId").is_none()
+    }) && !source
+        .context_epoch_archives
+        .iter()
+        .any(|archive| archive.provider == provider && archive.session_id == session_id)
 }
 
 pub(super) fn has_resumable_visit_history(

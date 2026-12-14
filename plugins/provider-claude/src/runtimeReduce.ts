@@ -242,7 +242,7 @@ function parseRateLimits(raw: unknown): RuntimeRateLimit[] {
   if (!Array.isArray(raw)) return [];
   const out: RuntimeRateLimit[] = [];
   for (const item of raw) {
-    if (out.length >= 4) break;
+    if (out.length >= 8) break;
     const obj = asObject(item);
     const window = asText(obj.window);
     const usedPercent = typeof obj.usedPercent === "number" && Number.isFinite(obj.usedPercent)

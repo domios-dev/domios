@@ -223,6 +223,15 @@ impl ChatSendLedger {
             .any(|status| status.tab_id == tab_id)
     }
 
+    /// Failed sends are proven unwritten; everything else may have reached the conversation.
+    pub(crate) fn may_have_written_for_tab(&self, tab_id: &str) -> bool {
+        self.state
+            .lock()
+            .by_id
+            .values()
+            .any(|status| status.tab_id == tab_id && status.state != ChatSendState::Failed)
+    }
+
     pub fn status(&self, send_id: &str) -> Option<ChatSendStatus> {
         let state = self.state.lock();
         state
@@ -358,7 +367,29 @@ impl ChatSendLedger {
         send_id: &str,
     ) -> Result<ChatSendStatus, String> {
         uuid::Uuid::parse_str(send_id).map_err(|_| "Runtime claim ID invalid")?;
+        self.forget_failed_claim(tab_id, send_id);
         self.try_start_scoped_identity(tab_id, text, None, None, Default::default(), Some(send_id))
+    }
+
+    /// Failed means nothing was written, so a released launch brief keeps its one send ID.
+    fn forget_failed_claim(&self, tab_id: &str, send_id: &str) {
+        let mut state = self.state.lock();
+        if state
+            .by_id
+            .get(send_id)
+            .is_some_and(|status| status.tab_id == tab_id && status.state == ChatSendState::Failed)
+        {
+            state.by_id.remove(send_id);
+            state.order.retain(|id| id != send_id);
+            state.terminal_failures.remove(send_id);
+            state.payload_by_id.remove(send_id);
+            if state.latest_by_tab.get(tab_id).map(String::as_str) == Some(send_id) {
+                state.latest_by_tab.remove(tab_id);
+            }
+            if state.latest_failure_by_tab.get(tab_id).map(String::as_str) == Some(send_id) {
+                state.latest_failure_by_tab.remove(tab_id);
+            }
+        }
     }
 
     fn try_start_scoped_identity(

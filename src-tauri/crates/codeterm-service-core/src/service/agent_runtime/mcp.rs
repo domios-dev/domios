@@ -474,8 +474,14 @@ pub async fn operate(
     let expected_generation = authorize_request(&request, &binding).map_err(str::to_owned)?;
     let operation = build_operation(&binding, &request, expected_generation);
 
-    let (result, _) =
-        engine::run_submit_with_origin(svc, &session, &process, operation, true).await;
+    let (result, _) = engine::run_submit_with_origin(
+        svc,
+        &session,
+        &process,
+        operation,
+        crate::service::messenger::WorkOrigin::DirectOwner,
+    )
+    .await;
     let result = result.map_err(|error| safe_runtime_error(&error).to_owned())?;
 
     if !engine::for_tab(tab).is_some_and(|current| Arc::ptr_eq(&current, &session)) {

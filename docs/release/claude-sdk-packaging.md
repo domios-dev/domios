@@ -56,7 +56,7 @@ Then commit the generated artifacts in canonical before building DEV, running ve
 
 ## Metadata, Upgrade & Integrity Contract (P2)
 
-- **Metadata alignment**: `plugins/provider-claude/plugin.json`, `plugins/provider-claude/package.json`, and `plugins/channel.json` (`claude` entry) all declare `version: "1.15.0"` and `minCodeterm: "1.24.5"`.
+- **Metadata alignment**: `plugins/provider-claude/plugin.json`, `plugins/provider-claude/package.json`, and `plugins/channel.json` (`claude` entry) all declare the same `version` and `minCodeterm`.
 - **No downgrade**: `codeterm-plugin::bundled::sync_to` upgrades older embedded bundles (`1.14.55 -> 1.15.0`) while preserving any already-installed newer channel version (`> 1.15.0`). `codeterm-plugins::compat::check` prevents hosts `< 1.24.5` from installing `1.15.0` from `codeterm-core`.
 - **Tamper / mismatch refusal**: Modifying any file inside the installed system plugin triggers `ProviderTrust::Unverified` (via `bundle_hash`) and/or `verify_packaged_sdk_vendor` SHA-256 mismatch, blocking both interactive launch and isolated rerank with an actionable recovery hint (`domios plugin update-system claude` or reinstall).
 

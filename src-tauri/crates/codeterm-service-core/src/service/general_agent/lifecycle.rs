@@ -181,12 +181,6 @@ fn frame_startup_instructions(instructions: &str) -> String {
     .wrap(instructions)
 }
 
-impl crate::service::ServiceContext {
-    pub(crate) fn general_startup_reminder() -> String {
-        frame_startup_instructions(&instructions::render_bootstrap_instructions())
-    }
-}
-
 struct GeneralAgentLaunchInstructions {
     task: Option<String>,
     startup_message: Option<String>,

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DIRECT_LOCAL_OWNER_ORIGIN, LOCAL_OWNER_GENERAL_SCOPE, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
+import { DIRECT_LOCAL_OWNER_ORIGIN, OWNER_SUBSCRIPTION_SCOPE, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import {
   createBackgroundTaskLedger,
   executeLiveStopTask,
@@ -148,8 +148,7 @@ async function run() {
   const mgr = new ClaudeSdkSessionManager({
     env: {
       DOMIOS_CLAUDE_EXECUTABLE: fakeCli,
-      DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-      DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "approved_verified",
+      DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       CODETERM_API_TOKEN: "opaque-configured-secret-999",
       SECRET_TOKEN: "top-secret-xyz",
     },

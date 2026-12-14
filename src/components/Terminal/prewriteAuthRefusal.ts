@@ -1,5 +1,4 @@
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
-import { isGeneralAgent } from "../../lib/roleKind";
 import type { Tab } from "../../lib/types";
 
 const PREWRITE_AUTH_PREFIX = "runtime_auth_refused:";
@@ -19,8 +18,8 @@ export function accountRecheckBinding(tabId: string, tab: Tab | null | undefined
     || !binding.sessionId || binding.sessionId !== tab?.agent_session_id || binding.epoch !== state.epoch) return;
   return {
     key: JSON.stringify([tabId, providerId, binding.installationId, binding.account, binding.sessionId, binding.nonce, binding.epoch, tab?.agent_runtime_config?.launchProfile]),
-    eligible: isGeneralAgent(tab) && !tabId.startsWith("mesh:") && !tab?.remote_peer_id && !tab?.remote_tab_id
-      && !tab?.managed && !tab?.neighbor_authority,
+    eligible: !tabId.startsWith("mesh:") && !tab?.remote_peer_id && !tab?.remote_tab_id
+      && !tab?.neighbor_authority,
   };
 }
 

@@ -326,15 +326,10 @@ fn resolve_sdk_runtime(
             .env
             .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
     }
-    // Distribution approval remains separate and unverified; local-owner General
-    // scope is strictly host-owned and derived from live tab + capability state.
+    // The subscription scope is host-owned and derived from live tab and capability state.
     selected.env.insert(
         "DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE".into(),
         subscription_scope.into(),
-    );
-    selected.env.insert(
-        "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(),
-        "unverified".into(),
     );
     Ok(())
 }

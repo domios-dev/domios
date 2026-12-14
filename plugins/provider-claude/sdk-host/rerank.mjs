@@ -9,9 +9,13 @@ import {
   buildScopedSdkEnv,
   classifyAccountProbe,
   evaluateAuthAndEntitlement,
+  hasConflictingAmbientSecrets,
   meetsMinVersion,
   normalizeBillingMethod,
+  normalizeSubscriptionScope,
   validateExecutablePath,
+  validateScopedConfigDir,
+  validateSubscriptionEndpoint,
 } from "./environment.mjs";
 import { collectSecrets, redactText } from "./protocol.mjs";
 import { defaultSdkLoader } from "./sessionManager.mjs";
@@ -167,10 +171,11 @@ export async function runIsolatedRerank({
   const configDir = env.CLAUDE_CONFIG_DIR || null;
   const endpoint = env.ANTHROPIC_BASE_URL || null;
   const selectedBillingMethod = normalizeBillingMethod(env.DOMIOS_RUNTIME_BILLING_METHOD);
-  const subscriberApproval =
-    env.DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL === "approved_verified"
-      ? "approved_verified"
-      : "unverified";
+  const subscriptionScope = normalizeSubscriptionScope(env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
+  const configDirCheck = validateScopedConfigDir(configDir, accountId !== "default");
+  const endpointCheck = validateSubscriptionEndpoint(endpoint);
+  const ambientSecretConflict =
+    accountId === "default" && !selectedBillingMethod && hasConflictingAmbientSecrets(env);
 
   const scope = {
     installationId,
@@ -180,7 +185,6 @@ export async function runIsolatedRerank({
     isolatedAccount: accountId !== "default",
     allowInheritedApiKey: false,
     selectedBillingMethod,
-    subscriberApproval,
     preserveTabIdentity: false,
   };
   const scopedEnv = buildScopedSdkEnv(env, scope);
@@ -219,7 +223,10 @@ export async function runIsolatedRerank({
     billingMode,
     ambiguousBilling,
     selectedBillingMethod,
-    subscriberApproval,
+    subscriptionScope,
+    configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
+    endpointConflict: endpointCheck.ok ? null : endpointCheck.reason,
+    ambientSecretConflict,
     targetInstallationId: installationId,
     targetAccountId: accountId,
     accountLabel,

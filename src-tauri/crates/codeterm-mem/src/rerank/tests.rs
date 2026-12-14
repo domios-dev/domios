@@ -213,7 +213,7 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
     env.set("CODETERM_API_TOKEN", "leaked-token");
     env.set("FORCE_CODE_TERMINAL", "1");
     env.set("DOMIOS_RUNTIME_BILLING_METHOD", "api");
-    env.set("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL", "approved_verified");
+    env.set("DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE", "owner");
     env.set("DOMIOS_SDK_VENDOR_SHA256", "forged-sha");
     env.set("DOMIOS_PROVIDER_EXECUTABLE", "/ambient/foreign-cli");
     env.set("PROVIDER_CONFIG_DIR", "/ambient/foreign-home");
@@ -237,14 +237,14 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
             ("PROVIDER_OAUTH_TOKEN".into(), None),
             ("PROVIDER_RUNTIME_MARKER".into(), None),
             (
-                "DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL".into(),
-                Some("approved_verified".into()),
+                "DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE".into(),
+                Some("owner".into()),
             ),
         ]),
         account_id: None,
         installation_id: None,
         billing_method: None,
-        subscriber_approval: None,
+        subscription_scope: None,
         timeout_ms: 15_000,
     };
     let cmd_minimal = prepare_sdk_command(&minimal);
@@ -272,8 +272,8 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
         Some(&Some("/usr/bin/provider-cli".into()))
     );
     assert_eq!(
-        min_map.get("DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL"),
-        Some(&Some("unverified".into()))
+        min_map.get("DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE"),
+        Some(&None)
     );
     assert_eq!(
         cmd_minimal.get_current_dir(),
@@ -318,7 +318,7 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
         account_id: Some("work".into()),
         installation_id: Some("inst-1".into()),
         billing_method: Some("subscription".into()),
-        subscriber_approval: None,
+        subscription_scope: Some("owner".into()),
         timeout_ms: 15_000,
     };
     let cmd_scoped = prepare_sdk_command(&scoped);
@@ -338,6 +338,10 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
     assert_eq!(
         scoped_map.get("DOMIOS_RUNTIME_BILLING_METHOD"),
         Some(&Some("subscription".into()))
+    );
+    assert_eq!(
+        scoped_map.get("DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE"),
+        Some(&Some("owner".into()))
     );
     assert_eq!(
         scoped_map.get("DOMIOS_RUNTIME_ACCOUNT_ID"),

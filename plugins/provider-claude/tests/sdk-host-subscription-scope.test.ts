@@ -5,7 +5,8 @@ import path from "node:path";
 
 import {
   DIRECT_LOCAL_OWNER_ORIGIN,
-  LOCAL_OWNER_GENERAL_SCOPE,
+  OWNER_ORIGIN,
+  OWNER_SUBSCRIPTION_SCOPE,
   PINNED_SDK_VERSION,
   buildScopedSdkEnv,
   evaluateAuthAndEntitlement,
@@ -35,7 +36,7 @@ const subAccount = {
 };
 
 try {
-  // 1. Direct local owner General turn runs through official SDK with unverified distribution approval,
+  // 1. Owner turns run through the official SDK on the CLI's own subscription sign-in, which
   //    keeps HOME intact, and strips ambient API key + OAuth token env overrides.
   {
     const scopedEnv = buildScopedSdkEnv(
@@ -44,7 +45,7 @@ try {
         PATH: "/usr/bin",
         ANTHROPIC_API_KEY: "sk-ant-should-strip",
         CLAUDE_CODE_OAUTH_TOKEN: "oauth-should-strip",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       { selectedBillingMethod: "subscription", isolatedAccount: false },
     );
@@ -66,8 +67,7 @@ try {
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
         DOMIOS_RUNTIME_ACCOUNT_ID: "default",
         DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       emit: () => {},
       sdkLoader: async () => ({
@@ -112,7 +112,7 @@ try {
 
     await manager.startSession({ cwd: tmpDir });
 
-    // Reused General session MUST reject a turn without trusted direct_local_owner origin.
+    // A turn without a host-stamped owner origin (a Neighbor message) MUST be rejected.
     await assert.rejects(
       () => manager.startTurn({
         prompt: "forged non-owner prompt",
@@ -122,10 +122,10 @@ try {
           accountId: "default",
           launchProfile: null,
           selectedBillingMethod: "subscription",
-          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+          subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
         },
       }),
-      /direct local owner General scope/i,
+      /only runs work that comes from its owner/i,
     );
     assert.equal(turnQueries, 0);
 
@@ -140,7 +140,7 @@ try {
           accountId: "other-account",
           launchProfile: null,
           selectedBillingMethod: "subscription",
-          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+          subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
         },
       }),
       /Turn scope mismatch/i,
@@ -157,7 +157,7 @@ try {
         accountId: "default",
         launchProfile: null,
         selectedBillingMethod: "subscription",
-        subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+        subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
       },
     });
     assert.equal(turn.status, "completed");
@@ -165,6 +165,26 @@ try {
     assert.equal(capturedEnv?.HOME, tmpDir);
     assert.equal(capturedEnv?.ANTHROPIC_API_KEY, undefined);
     assert.equal(capturedEnv?.CLAUDE_CODE_OAUTH_TOKEN, undefined);
+
+    // Agent messages, briefs, schedules and paired machines carry the plain owner origin.
+    const routed = await manager.startTurn({
+      prompt: "routed brief",
+      sendId: "send-owner-2",
+      hostTurnOrigin: OWNER_ORIGIN,
+      expectedScope: {
+        installationId: "inst-local",
+        accountId: "default",
+        launchProfile: null,
+        selectedBillingMethod: "subscription",
+        subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
+      },
+    });
+    assert.equal(routed.status, "completed");
+    assert.equal(turnQueries, 2);
+
+    // Compaction is an owner control and needs the same host-stamped origin.
+    await assert.rejects(() => manager.compactSession({}), /only runs work that comes from its owner/i);
+    assert.equal(turnQueries, 2);
 
     await manager.close();
   }
@@ -180,8 +200,7 @@ try {
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
         DOMIOS_RUNTIME_ACCOUNT_ID: "default",
         DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       emit: () => {},
       sdkLoader: async () => ({
@@ -203,8 +222,7 @@ try {
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
         DOMIOS_RUNTIME_ACCOUNT_ID: "work",
         DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       emit: () => {},
       sdkLoader: async () => ({
@@ -218,9 +236,9 @@ try {
     await missingIsolatedDir.close();
   }
 
-  // 3. Seamless null persisted confirmation on direct local owner General reaches sdk.query()
+  // 3. Seamless null persisted confirmation on an owner tab reaches sdk.query()
   //    once without synthesizing confirmation, strips secrets via effectiveBillingMethod, and
-  //    rejects ambient secret conflicts, ambiguous signals, stale billing drift, non-General, and rerank.
+  //    rejects ambient secret conflicts, ambiguous signals, stale billing drift and tabs outside the owner scope.
   {
     const seamlessEnv = buildScopedSdkEnv(
       {
@@ -245,8 +263,7 @@ try {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
         DOMIOS_RUNTIME_ACCOUNT_ID: "default",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       emit: () => {},
       sdkLoader: async () => ({
@@ -299,7 +316,7 @@ try {
           accountId: "default",
           launchProfile: null,
           selectedBillingMethod: "api",
-          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+          subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
         },
       }),
       /Turn scope mismatch/i,
@@ -316,10 +333,10 @@ try {
           accountId: "default",
           launchProfile: null,
           selectedBillingMethod: null,
-          subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+          subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
         },
       }),
-      /direct local owner General scope/i,
+      /only runs work that comes from its owner/i,
     );
     assert.equal(seamlessTurnQueries, 0);
 
@@ -333,7 +350,7 @@ try {
         accountId: "default",
         launchProfile: null,
         selectedBillingMethod: null,
-        subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+        subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
       },
     });
     assert.equal(seamlessTurn.status, "completed");
@@ -350,8 +367,7 @@ try {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
         DOMIOS_RUNTIME_ACCOUNT_ID: "default",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       emit: () => {},
       sdkLoader: async () => ({
@@ -372,53 +388,59 @@ try {
       sdkAuth: { status: "authorized" },
       billingMode: "subscription",
       selectedBillingMethod: null,
-      subscriberApproval: "unverified",
-      subscriptionScope: LOCAL_OWNER_GENERAL_SCOPE,
+      subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
       ambiguousBilling: true,
     });
     assert.equal(ambiguous.entitlement, "blocked_unverified");
     assert.equal(ambiguous.allowedForInference, false);
 
-    // Non-General stays blocked whether confirmedBillingMethod is null or subscription.
+    // A tab outside the owner scope stays blocked whether confirmedBillingMethod is null or subscription.
     for (const selectedBillingMethod of [null, "subscription"]) {
-      const nonGeneral = evaluateAuthAndEntitlement({
+      const outsideScope = evaluateAuthAndEntitlement({
         cliAuth: { status: "authenticated" },
         sdkAuth: { status: "authorized" },
         billingMode: "subscription",
         selectedBillingMethod,
-        subscriberApproval: "unverified",
         subscriptionScope: "none",
       });
-      assert.equal(nonGeneral.entitlement, "blocked_unverified");
-      assert.equal(nonGeneral.allowedForInference, false);
+      assert.equal(outsideScope.entitlement, "blocked_unverified");
+      assert.equal(outsideScope.allowedForInference, false);
     }
 
-    let rerankQueries = 0;
-    const rerank = await runIsolatedRerank({
-      prompt: "Rank items",
-      model: "haiku",
-      timeoutMs: 5000,
-      nodeVersion: "v22.14.0",
-      env: {
-        HOME: tmpDir,
-        DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-      },
-      sdkLoader: async () => ({
-        version: PINNED_SDK_VERSION,
-        module: {
-          query: ({ prompt }: any) => {
-            rerankQueries += 1;
-            if (typeof prompt === "string") {
-              throw new Error("Rerank must never run subscription inference");
-            }
-            return makeProbeQuery(subAccount);
-          },
+    for (const { scope, ok } of [
+      { scope: OWNER_SUBSCRIPTION_SCOPE, ok: true },
+      { scope: "none", ok: false },
+    ]) {
+      let rerankTurns = 0;
+      const rerank = await runIsolatedRerank({
+        prompt: "Rank items",
+        model: "haiku",
+        timeoutMs: 5000,
+        nodeVersion: "v22.14.0",
+        env: {
+          HOME: tmpDir,
+          DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+          DOMIOS_RUNTIME_BILLING_METHOD: "subscription",
+          DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: scope,
         },
-      }),
-    });
-    assert.equal(rerank.ok, false);
-    assert.equal(rerankQueries, 1);
+        sdkLoader: async () => ({
+          version: PINNED_SDK_VERSION,
+          module: {
+            query: ({ prompt }: any) => {
+              if (typeof prompt !== "string") return makeProbeQuery(subAccount);
+              rerankTurns += 1;
+              const q: any = (async function* () {
+                yield { type: "result", subtype: "success", result: "[1]" };
+              })();
+              q.close = async () => {};
+              return q;
+            },
+          },
+        }),
+      });
+      assert.equal(rerank.ok, ok);
+      assert.equal(rerankTurns, ok ? 1 : 0);
+    }
   }
 
   // 4. Signed-out CLI probe (empty account object, loggedIn=false, or absence sentinels like
@@ -440,8 +462,7 @@ try {
           DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
           DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
           DOMIOS_RUNTIME_ACCOUNT_ID: "default",
-          DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-          DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+          DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
         },
         emit: () => {},
         sdkLoader: async () => ({
@@ -471,8 +492,7 @@ try {
           DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
           DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
           DOMIOS_RUNTIME_ACCOUNT_ID: "default",
-          DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-          DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+          DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
         },
         emit: () => {},
         sdkLoader: async () => ({
@@ -496,8 +516,7 @@ try {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
         DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
         DOMIOS_RUNTIME_ACCOUNT_ID: "default",
-        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: LOCAL_OWNER_GENERAL_SCOPE,
-        DOMIOS_RUNTIME_SUBSCRIBER_APPROVAL: "unverified",
+        DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
       emit: () => {},
       sdkLoader: async () => ({

@@ -289,10 +289,16 @@ pub fn provider_auth_preflight(
     else {
         return Ok(ProviderAuthPreflightOutcome::SkippedNoProbe);
     };
-    let account =
-        crate::service::provider_accounts::starting_account(svc, provider_id, workspace_id, None)
-            .ok()
-            .flatten();
+    // The probe below is the sign-in check, so a signed-out account only has to be named here.
+    let account = crate::service::provider_accounts::starting_account(
+        svc,
+        provider_id,
+        workspace_id,
+        None,
+        crate::service::provider_accounts::WhenSignedOut::OpenTab,
+    )
+    .ok()
+    .flatten();
     let invocation =
         crate::service::provider_accounts::invocation(svc, provider_id, account.as_deref())
             .ok()

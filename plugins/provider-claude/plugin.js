@@ -1341,13 +1341,13 @@ function extractAuthAuthority(value) {
   const cliAuth = normalizeCliAuth(src.cliAuth);
   const sdkAuth = normalizeSdkAuth(src.sdkAuth);
   let entitlement = normalizeEntitlement(src.entitlement);
-  if (billingMode === "subscription" && entitlement !== "verified" && entitlement !== "not_required") {
+  if (billingMode === "subscription" && entitlement !== "not_required") {
     entitlement = "blocked_unverified";
   }
   const skipLogin = cliAuth === "authenticated";
   const billingConfirmationRequired = src.billingConfirmationRequired === true || skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified";
-  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && (entitlement === "verified" || entitlement === "not_required" && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription")));
-  const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key." : sdkAuth === "missing" ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login." : cliAuth === "signed_out" ? "Sign in with Claude through the approved provider flow." : null : null);
+  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required" && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription"));
+  const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "Claude account access could not be verified; check the account and billing method, then recheck access." : sdkAuth === "missing" ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login." : cliAuth === "signed_out" ? "Sign in with Claude through the approved provider flow." : null : null);
   return {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
@@ -2257,7 +2257,7 @@ function parseRateLimits(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
   for (const item of raw) {
-    if (out.length >= 4) break;
+    if (out.length >= 8) break;
     const obj = asObject4(item);
     const window = asText4(obj.window);
     const usedPercent = typeof obj.usedPercent === "number" && Number.isFinite(obj.usedPercent) ? Math.max(0, Math.min(100, obj.usedPercent)) : void 0;
