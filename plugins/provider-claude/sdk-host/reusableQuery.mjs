@@ -2,7 +2,6 @@ import { hasLiveBackgroundTasks } from "./backgroundTasks.mjs";
 import {
   compareQueryFingerprints,
   matchesReusableModel,
-  matchesReusablePermissionMode,
 } from "./controls.mjs";
 import { extractMsgSessionId } from "./messages.mjs";
 import { classifyPromptSuggestionMessage, emitSuggestionDiagnostic } from "./promptSuggestions.mjs";
@@ -32,7 +31,7 @@ export function withTimeout(promise, ms, label) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      timer = setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms}ms`), { timedOut: true })), ms);
     }),
   ]).finally(() => clearTimeout(timer));
 }
@@ -84,6 +83,9 @@ function emptyPostResultStats() {
   };
 }
 
+const LEFT_CONVERSATION = "Claude left this conversation by itself, so its answer ends here. "
+  + "Send a message to go on here, or type /clear to start fresh.";
+
 export function createReusableQuerySession({
   queryHandle,
   channel,
@@ -97,6 +99,7 @@ export function createReusableQuerySession({
   handleGeneration = 0,
   onIdleTaskMessage = null,
   onCliTurn = null,
+  onStoppedInput = null,
   suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
   onDead = () => {},
@@ -111,7 +114,11 @@ export function createReusableQuerySession({
     );
   }
   let dead = false;
+  let distrusted = false;
+  let changingSettings = false;
   let sendCount = 0;
+  // Messages the person stopped that Claude may still start.
+  const stoppedInputs = new Set();
   let currentTurn = null;
   let streamEndOutcome = null;
   let hostCloseReason = null;
@@ -254,6 +261,14 @@ export function createReusableQuerySession({
   };
 
   const receive = (msg) => {
+    if (msg?.type === "conversation_reset") {
+      // Claude left the conversation the person sees; the next message resumes that one in a new process.
+      finishTurnStream(new Error(LEFT_CONVERSATION));
+      void closeInternal("error");
+      return;
+    }
+    const stopped = msg?.type === "user" && stoppedInputs.delete(msg.uuid);
+    if (stopped && !currentTurn && bufferedPostResultSuggestion === null) onCliTurn?.();
     if (!currentTurn) {
       const settling = bufferedPostResultSuggestion !== null;
       if (settling && msg?.type === "prompt_suggestion") {
@@ -271,6 +286,7 @@ export function createReusableQuerySession({
     }
     if (currentTurn) currentTurn.onMessage(msg);
     else handleIdleMessage(msg);
+    if (stopped) onStoppedInput?.();
   };
 
   const armIdleTimer = () => {
@@ -312,6 +328,7 @@ export function createReusableQuerySession({
     if (currentTurn !== null) return { ok: false, reason: "busy" };
     if (channel.isClosed()) return { ok: false, reason: "channel_closed" };
     if (queryController.signal.aborted) return { ok: false, reason: "aborted" };
+    if (distrusted) return { ok: false, reason: "distrusted" };
     return compareQueryFingerprints(fingerprint, nextFingerprint, observed);
   };
 
@@ -319,7 +336,16 @@ export function createReusableQuerySession({
     queryHandle,
     channel,
     activeToolHandler: null,
+    activeElicitationHandler: null,
+    agentToolHandler: null,
+    agentElicitationHandler: null,
     isDead: () => dead,
+    stopInputs: (uuids) => { for (const uuid of uuids) stoppedInputs.add(uuid); },
+    /** A change without an answer leaves unknown settings behind, so the next message gets a new process. */
+    distrust: () => { distrusted = true; },
+    isDistrusted: () => distrusted,
+    setChanging: (changing) => { changingSettings = changing; },
+    isChanging: () => changingSettings,
     getSendCount: () => sendCount,
     promptSuggestionsPassed: () => Boolean(optionPassed),
     getInitAck: () => initAck,
@@ -334,17 +360,18 @@ export function createReusableQuerySession({
         observed.permissionMode = permissionMode.trim();
       }
     },
-    matchesSettings: ({ model, effort, permissionMode, allowDangerouslySkipPermissions }) => (
-      (effort || "") === fingerprint.effort
-      && matchesReusableModel(fingerprint.model, observed.model, model)
-      && matchesReusablePermissionMode(
-        fingerprint.permissionMode,
-        fingerprint.allowDangerouslySkipPermissions,
-        observed.permissionMode,
-        permissionMode,
-        allowDangerouslySkipPermissions,
-      )
-    ),
+    runsModel: (model) => matchesReusableModel(fingerprint.model, observed.model, model),
+    liveSettings: () => ({
+      model: observed.model || fingerprint.model,
+      effort: fingerprint.effort,
+      permissionMode: observed.permissionMode || fingerprint.permissionMode,
+      allowDangerouslySkipPermissions: fingerprint.allowDangerouslySkipPermissions,
+    }),
+    adoptSettings: (settings) => {
+      Object.assign(fingerprint, settings);
+      if ("model" in settings) observed.model = null;
+      if ("permissionMode" in settings) observed.permissionMode = settings.permissionMode || null;
+    },
     updateSessionId: (nextSessionId) => {
       if (typeof nextSessionId === "string" && nextSessionId) {
         fingerprint.sessionId = nextSessionId;
@@ -356,7 +383,11 @@ export function createReusableQuerySession({
       lastSuggestionDiag = null;
       bufferedPostResultSuggestion = [];
       postResultStats = emptyPostResultStats();
-      if (sendsPrompt) sendCount = Math.min(65535, sendCount + 1);
+      if (sendsPrompt) {
+        sendCount = Math.min(65535, sendCount + 1);
+        // Claude may join an old message with this one, and stopping it would stop both.
+        stoppedInputs.clear();
+      }
       currentTurn = { onMessage, onEnded };
       return sendCount;
     },
@@ -367,6 +398,7 @@ export function createReusableQuerySession({
     finishTurn: ({ keepAlive, armSuggestion = null }) => {
       currentTurn = null;
       sessionObj.activeToolHandler = null;
+      sessionObj.activeElicitationHandler = null;
       const buffered = bufferedPostResultSuggestion || [];
       bufferedPostResultSuggestion = null;
       const stats = postResultStats;
@@ -410,6 +442,7 @@ export function createReusableQuerySession({
     },
     close: (reason = "cancelled") => {
       sessionObj.activeToolHandler = null;
+      sessionObj.activeElicitationHandler = null;
       if (!dead) hostCloseReason = reason;
       finishTurnStream(null);
       return closeInternal(reason);

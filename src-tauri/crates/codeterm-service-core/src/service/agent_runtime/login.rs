@@ -21,12 +21,13 @@ mod declared;
 mod relay;
 pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
-pub use cli::send_scope::preflight_chat_send_auth_authority;
 pub(crate) use cli::send_scope::OWNER_SUBSCRIPTION_SCOPE;
 pub(in crate::service::agent_runtime) use cli::send_scope::{
-    probe_reply_authority, subscription_scope_for_tab, verify_send_auth_authority,
-    verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
+    billing_choice::billing_choice_changed, identity as account, probe_reply_authority,
+    subscription_scope_for_tab, verify_send_auth_authority, verify_send_auth_authority_sync,
+    AUTH_REFUSED_BEFORE_WRITE,
 };
+pub use cli::send_scope::{preflight_chat_send_auth_authority, refuse_unconfirmed_paid_access};
 
 struct Completion(tokio::sync::watch::Sender<bool>);
 impl Completion {
@@ -185,11 +186,29 @@ pub(super) struct LoginState {
     pub auth_authority_seq: u64,
     #[serde(skip)]
     pub initial_auth_authority: Option<Value>,
+    /// The billing answer given in this tab, until the agent confirms it.
+    #[serde(skip)]
+    pub chosen_billing: Option<String>,
+    /// The agent's last account check, for tabs that start at the same moment.
+    #[serde(skip)]
+    pub shared_check: Option<Value>,
     #[serde(skip)]
     pub lost_subscription_scope: Option<Value>,
     #[serde(skip)]
     pub temporary_subscription_scope: Option<Value>,
 }
+
+/// The account this conversation used before its agent slept, forked or restarted.
+pub(super) fn account_before_restart(svc: &ServiceContext, tab: &str) -> Option<Value> {
+    let mux = svc.mux.read();
+    mux.get_tab(tab)?
+        .restorable_launch
+        .conversation_account
+        .clone()
+        .filter(account::usable)
+}
+
+pub(super) use cli::shareable_check;
 
 pub(super) fn parse_runtime_auth_authority(
     svc: &ServiceContext,
@@ -498,7 +517,17 @@ fn claim(session: &Arc<Session>, tab: &str) -> Result<(), String> {
 }
 /// Login failures reach the card and the log; a submitted key never does, and provider text stays bounded.
 fn safe_reason(reason: &str, secret: Option<&str>) -> String {
-    let mut reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut reason = reason
+        .split_whitespace()
+        .map(|word| {
+            if word.contains('@') {
+                "<account>"
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     if let Some(secret) = secret.map(str::trim).filter(|secret| !secret.is_empty()) {
         reason = reason.replace(secret, "<redacted>");
     }
@@ -571,7 +600,7 @@ pub fn requires_local_credential_recovery(
 ) -> bool {
     matches!(
         request.action.as_deref(),
-        Some("recheck_send_access" | "recover_send_login")
+        Some("recheck_send_access" | "recover_send_login" | "accept_account")
     ) || cli::has_credential_recovery(svc, tab)
 }
 
@@ -658,7 +687,10 @@ async fn operate_with_expected_scope(
     })
     .await
     .map_err(|error| error.to_string())??;
-    if request.action.as_deref() != Some("recover_send_login") {
+    if !matches!(
+        request.action.as_deref(),
+        Some("recover_send_login" | "accept_account")
+    ) {
         crate::service::provider_accounts::remember_login_method(svc, tab, &request);
     }
     codeterm_plugin::provider_account::scope(
@@ -682,6 +714,9 @@ async fn operate_unlogged(
     cli::cleanup(svc);
     if request.action.as_deref() == Some("recheck_send_access") {
         return cli::send_scope::recheck_send_access(svc, tab, request).await;
+    }
+    if request.action.as_deref() == Some("accept_account") {
+        return cli::send_scope::accept_account(svc, tab, request).await;
     }
     if cli::supported(svc, tab, request.provider_id.as_deref()) {
         return cli::operate_scoped(svc, tab, request, expected_scope).await;

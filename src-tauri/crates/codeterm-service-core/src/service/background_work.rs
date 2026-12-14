@@ -305,6 +305,8 @@ pub(crate) fn apply_observed(
         if committed {
             svc.emit_state_changed(MuxEmitCause::BackgroundWork);
             super::provider_update::background_work_changed(svc, tab_id);
+            // A limited peer's message may wait for this work to end.
+            svc.wake_user_owner_on_state_change(tab_id);
             return;
         }
     }

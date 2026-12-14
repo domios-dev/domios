@@ -1,6 +1,7 @@
 import { type HostIoSteps } from "@codeterm/plugin-sdk";
 import type { ModelInfo } from "@codeterm/plugin-sdk";
 import { effectiveReadPath } from "../../provider-shared/readHome";
+import { effortWords } from "./effortWords";
 
 declare const host: import("@codeterm/plugin-sdk").Host;
 
@@ -89,7 +90,7 @@ function reasoningEffortsFrom(levels: CodexReasoningLevel[] | undefined): ModelI
     seen.add(id);
     efforts.push({
       id,
-      displayName: id,
+      displayName: effortWords(id),
       description: typeof level.description === "string" && level.description.trim()
         ? level.description.trim()
         : undefined,
@@ -104,7 +105,7 @@ function priorityOf(m: CodexCachedModel): number {
 
 const NON_CHAT_TOKENS = ["embed", "embedding", "embeddings", "tts", "whisper", "moderation", "rerank", "dall", "dalle"];
 
-function isNonChatModel(id: string): boolean {
+export function isNonChatModel(id: string): boolean {
   const leaf = (id.split("/").pop() || id).toLowerCase();
   const toks = leaf.split(/[-_.]/);
   for (let i = 0; i < toks.length; i++) {

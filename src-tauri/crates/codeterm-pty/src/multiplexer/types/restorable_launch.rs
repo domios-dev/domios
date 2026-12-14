@@ -127,6 +127,10 @@ pub struct RestorableLaunchParameters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub session_store: Option<SessionStoreBinding>,
+    /// The provider account this conversation runs on, kept through sleep, fork and restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(skip)]
+    pub conversation_account: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +216,7 @@ impl RestorableLaunchParameters {
             && self.host_approval_choice.is_none()
             && self.selected_session_mode.is_none()
             && self.session_store.is_none()
+            && self.conversation_account.is_none()
     }
 }
 

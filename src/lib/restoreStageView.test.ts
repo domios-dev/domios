@@ -123,4 +123,6 @@ const laterRuntimeFailure = restoreStageView({
 });
 assert.equal(laterRuntimeFailure.phase, "failed");
 assert.equal(laterRuntimeFailure.detail, "current-runtime-error");
+assert.equal(restoreStageView({ ...freshLaunch, agent_runtime_state: { state: "loading", epoch: 0, startupNote: "opaque-progress" } }).hint, "opaque-progress");
+assert.equal(restoreStageView({ ...awake, boot_stage: "agent_ready", agent_runtime_state: { state: "degraded", epoch: 0, startupNote: "opaque-progress" } }).hint, null);
 console.log("restore stages: sleeping, requested, backend, session, connection, readiness, prompt and failure passed");

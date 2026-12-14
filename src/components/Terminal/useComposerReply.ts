@@ -58,5 +58,5 @@ export function useComposerReply(tabId: string, onError: (message: string) => vo
     return composerReplyStore.subscribe(drain);
   }, [set, tabId]);
 
-  return { reply, replyRef, clear, clearIfSent, draftSaveUnavailable: draftStatus.saveUnavailable };
+  return { reply, replyRef, set, clear, clearIfSent, draftSaveUnavailable: draftStatus.saveUnavailable };
 }

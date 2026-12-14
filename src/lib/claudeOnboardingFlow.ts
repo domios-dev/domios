@@ -1,7 +1,5 @@
 export type ClaudeOnboardingStep =
-  | "theme"
   | "security_acknowledgement"
-  | "directory_trust"
   | "environment_setup"
   | "bypass_warning";
 
@@ -20,9 +18,7 @@ export interface FirstRunConsentContext {
 
 export interface FirstRunConsentDecision {
   binding: OnboardingBinding;
-  theme?: "dark" | "light" | "system" | null;
   securityAcknowledged: boolean;
-  directoryTrusted: boolean;
   environmentChoice?: "configure" | "not_now" | null;
   bypassAcknowledged: boolean;
 }
@@ -38,9 +34,7 @@ export interface ClaudeOnboardingState {
   offerWhenAbsent: boolean;
   requiredSteps: readonly ClaudeOnboardingStep[];
   requiresBypassWarning: boolean;
-  theme: "dark" | "light" | "system" | null;
   securityAcknowledged: boolean;
-  directoryTrusted: boolean | null;
   environmentChoice: "configure" | "not_now" | null;
   bypassAcknowledged: boolean;
   declined: boolean;
@@ -55,9 +49,7 @@ export interface OnboardingStepResult {
 }
 
 const VALID_STEPS: ReadonlySet<string> = new Set([
-  "theme",
   "security_acknowledgement",
-  "directory_trust",
   "environment_setup",
   "bypass_warning",
 ]);
@@ -80,9 +72,7 @@ export function createClaudeOnboardingState(params: {
   const requiredSteps: ClaudeOnboardingStep[] = params.requiredSteps
     ? params.requiredSteps.filter((step): step is ClaudeOnboardingStep => VALID_STEPS.has(step))
     : [
-        "theme",
         "security_acknowledgement",
-        "directory_trust",
         "environment_setup",
         ...(params.requiresBypassWarning ? (["bypass_warning"] as const) : []),
       ];
@@ -92,9 +82,7 @@ export function createClaudeOnboardingState(params: {
     offerWhenAbsent: true,
     requiredSteps,
     requiresBypassWarning: requiredSteps.includes("bypass_warning"),
-    theme: null,
     securityAcknowledged: false,
-    directoryTrusted: null,
     environmentChoice: null,
     bypassAcknowledged: false,
     declined: false,
@@ -104,12 +92,8 @@ export function createClaudeOnboardingState(params: {
 
 function isStepSatisfied(state: ClaudeOnboardingState, step: ClaudeOnboardingStep): boolean {
   switch (step) {
-    case "theme":
-      return state.theme !== null;
     case "security_acknowledgement":
       return state.securityAcknowledged;
-    case "directory_trust":
-      return state.directoryTrusted === true;
     case "environment_setup":
       return state.environmentChoice !== null;
     case "bypass_warning":
@@ -139,9 +123,7 @@ export function toFirstRunConsentDecision(
 ): FirstRunConsentDecision {
   return {
     binding: { ...state.binding },
-    theme: state.theme,
     securityAcknowledged: state.securityAcknowledged,
-    directoryTrusted: state.directoryTrusted === true,
     environmentChoice: state.environmentChoice,
     bypassAcknowledged: state.bypassAcknowledged,
   };
@@ -189,17 +171,6 @@ export function applyOnboardingDecision(
   const next: ClaudeOnboardingState = { ...current, declined: false };
   let persistedConsent = false;
   switch (expectedStep) {
-    case "theme": {
-      if (
-        decision.selectedOptionId !== "dark"
-        && decision.selectedOptionId !== "light"
-        && decision.selectedOptionId !== "system"
-      ) {
-        return { ok: false, state: current, error: "Unsupported theme choice", persistedConsent: false };
-      }
-      next.theme = decision.selectedOptionId;
-      break;
-    }
     case "security_acknowledgement": {
       if (decision.selectedOptionId === "decline") {
         next.securityAcknowledged = false;
@@ -211,20 +182,6 @@ export function applyOnboardingDecision(
         return { ok: false, state: current, error: "Unknown security acknowledgement choice", persistedConsent: false };
       }
       next.securityAcknowledged = true;
-      break;
-    }
-    case "directory_trust": {
-      if (decision.selectedOptionId === "decline") {
-        next.directoryTrusted = false;
-        next.declined = true;
-        next.unsafeActionsDeferred = true;
-        return { ok: true, state: next, persistedConsent: false };
-      }
-      if (decision.selectedOptionId !== "trust") {
-        return { ok: false, state: current, error: "Unknown directory trust choice", persistedConsent: false };
-      }
-      next.directoryTrusted = true;
-      persistedConsent = true;
       break;
     }
     case "environment_setup": {

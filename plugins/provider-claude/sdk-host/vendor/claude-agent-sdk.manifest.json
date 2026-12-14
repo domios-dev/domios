@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "package": "@anthropic-ai/claude-agent-sdk",
-  "version": "0.3.321",
+  "version": "0.3.346",
   "entry": "claude-agent-sdk.mjs",
-  "sha256": "196293631e729b651dda05dade179ab47b0d16c7332ea55d8a423065126f75d6",
+  "sha256": "85a1b943e4a3f43bd6a19e0be12a8b8ab802d38c94efad41226933be5cf734b5",
   "minHostRuntimeVersion": "18.14.0",
   "peers": {
     "@anthropic-ai/sdk": "0.93.0",

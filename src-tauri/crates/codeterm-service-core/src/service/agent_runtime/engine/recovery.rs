@@ -169,6 +169,31 @@ pub(in crate::service::agent_runtime) fn idle(
             .runtime_write_unsettled(&context.tab_id, context.thread_id.as_deref())
 }
 
+/// Starts the agent of a tab whose turn the caller holds, without a check of another tab.
+#[cfg(any(test, feature = "test-support"))]
+pub async fn ensure_locked(
+    svc: &ServiceContext,
+    tab: &str,
+    provider: &str,
+    config: &Value,
+    session: &Arc<Session>,
+    fork: Option<&(String, String)>,
+    exact_resume: bool,
+) -> Result<(), RuntimeFailure> {
+    start_locked(
+        svc,
+        tab,
+        provider,
+        config,
+        session,
+        fork,
+        exact_resume,
+        &mut None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn ensure(
     svc: &ServiceContext,
     tab: &str,
@@ -177,6 +202,7 @@ pub(super) async fn ensure(
     fork: Option<&(String, String)>,
     mut cancelled: watch::Receiver<bool>,
     initial_failure: Option<RuntimeFailure>,
+    mut check: Option<super::account_check::Entry>,
 ) -> Result<(), RuntimeFailure> {
     if cancelled.has_changed().unwrap_or(true) {
         return Err(RuntimeFailure::Superseded);
@@ -275,7 +301,17 @@ pub(super) async fn ensure(
                 return Err(RuntimeFailure::Superseded);
             }
             let exact = retrying || requested.is_some();
-            ensure_locked(svc, tab, &session.provider, config, session, fork, exact).await
+            start_locked(
+                svc,
+                tab,
+                &session.provider,
+                config,
+                session,
+                fork,
+                exact,
+                &mut check,
+            )
+            .await
         };
         let bounded = tokio::time::timeout_at(deadline, attempt);
         let result = if retrying {
@@ -340,7 +376,17 @@ pub(in crate::service::agent_runtime) fn after_idle_exit(
                 .get_tab(tab)
                 .and_then(|target| target.agent_runtime_config.clone())
                 .unwrap_or(Value::Null);
-            let result = ensure(&svc, tab, &config, &session, None, cancelled, Some(reason)).await;
+            let result = ensure(
+                &svc,
+                tab,
+                &config,
+                &session,
+                None,
+                cancelled,
+                Some(reason),
+                None,
+            )
+            .await;
             if let Err(reason) = result {
                 if !matches!(reason, RuntimeFailure::Superseded) {
                     let epoch = session.context.lock().epoch;

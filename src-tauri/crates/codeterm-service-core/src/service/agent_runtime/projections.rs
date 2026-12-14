@@ -168,8 +168,18 @@ fn accumulate_runtime_turn_usage(
     total.expect("at least one turn usage entry was inserted")
 }
 
-pub fn controls(svc: &ServiceContext, session: &Session, settings: RuntimeSettings) {
+pub fn controls(svc: &ServiceContext, session: &Session, mut settings: RuntimeSettings) {
     let context = session.context.lock().clone();
+    if let Some(models) = settings.models.take() {
+        let provider = session.provider.clone();
+        let invocation = session.invocation.lock().clone();
+        let project = std::path::PathBuf::from(&context.cwd);
+        drop(crate::async_runtime::spawn_blocking(move || {
+            codeterm_provider_ops::capability_probe::publish_session_models(
+                &provider, &project, invocation, &models,
+            );
+        }));
+    }
     if settings.model.is_some() && settings.model != context.settings.model {
         session.state.lock().notice = None;
     }
@@ -215,15 +225,22 @@ fn merge_settings(previous: &RuntimeSettings, confirmed: RuntimeSettings) -> Run
             .config_options
             .or_else(|| previous.config_options.clone()),
         modes: confirmed.modes.or_else(|| previous.modes.clone()),
+        models: None,
         service_tier: confirmed
             .service_tier
             .or_else(|| previous.service_tier.clone()),
         service_tier_availability: confirmed
             .service_tier_availability
             .or_else(|| previous.service_tier_availability.clone()),
+        model_info: confirmed
+            .model_info
+            .or_else(|| previous.model_info.clone()),
         model: confirmed.model.or_else(|| previous.model.clone()),
         effort: confirmed.effort.or_else(|| previous.effort.clone()),
         mode: confirmed.mode.or_else(|| previous.mode.clone()),
+        plan_return_mode: confirmed
+            .plan_return_mode
+            .or_else(|| previous.plan_return_mode.clone()),
         ..previous.clone()
     };
     match session_mode {
@@ -501,7 +518,7 @@ pub async fn rate_limits(
     Ok(())
 }
 
-/// Marks a limit on one model; the rest of the window name is the model to show.
+/// Marks a limit on one model; the rest is the model to show, and after `#` which of its windows.
 const MODEL_WINDOW: &str = "model:";
 
 fn rate_sample(
@@ -517,7 +534,7 @@ fn rate_sample(
         .map(|window| {
             serde_json::json!({
                 "kind": "weekly_scoped",
-                "label": format!("Weekly · {}", &window.window[MODEL_WINDOW.len()..]),
+                "label": limits::scoped_label(&window.window[MODEL_WINDOW.len()..], window.window_minutes),
                 "percent": window.used_percent,
                 "resets_at": window.resets_at,
             })

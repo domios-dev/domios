@@ -1,5 +1,9 @@
 use super::EventsStreamQuery;
-use crate::{auth::CallerIdentity, events::SystemEvent, routes::AppState};
+use crate::{
+    auth::CallerIdentity,
+    events::{SeqEvent, SystemEvent},
+    routes::AppState,
+};
 use axum::http::StatusCode;
 use codeterm_service_core::{
     api_support::access_policy::{allows_full_dispatch, PeerOperation, PeerResource, PeerScope},
@@ -69,6 +73,39 @@ pub(super) fn validate_scope(
         ));
     }
     Ok(())
+}
+
+/// Whether another machine without full access listens.
+pub(super) fn limited(caller: Option<&CallerIdentity>) -> bool {
+    matches!(caller, Some(CallerIdentity::Peer { access_level, .. }) if !allows_full_dispatch(access_level))
+}
+
+/// The event as this listener may see it: a limited peer never learns whose account a tab uses.
+pub(super) fn shown(event: &SeqEvent, limited: bool) -> std::borrow::Cow<'_, SeqEvent> {
+    use std::borrow::Cow;
+    if !limited
+        || !matches!(&event.event, SystemEvent::Generic { event_type, .. } if event_type == "agent-runtime-state")
+    {
+        return Cow::Borrowed(event);
+    }
+    // Listeners receive the encoded bytes, not the event, so both must lose the account.
+    let mut frame =
+        serde_json::from_str(event.frame.bytes.as_str()).unwrap_or(serde_json::Value::Null);
+    if !crate::peer_redaction::redact_account(&mut frame) {
+        return Cow::Borrowed(event);
+    }
+    let bytes = frame.to_string();
+    let mut shown = event.clone();
+    if let SystemEvent::Generic { data, .. } = &mut shown.event {
+        crate::peer_redaction::redact_account(data);
+    }
+    shown.frame = std::sync::Arc::new(crate::events::EncodedFrame {
+        seq: event.frame.seq,
+        event_type: event.frame.event_type.clone(),
+        size: bytes.len(),
+        bytes: std::sync::Arc::new(bytes),
+    });
+    Cow::Owned(shown)
 }
 
 pub(super) fn visible(

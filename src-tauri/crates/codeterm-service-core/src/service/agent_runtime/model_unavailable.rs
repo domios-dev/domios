@@ -95,7 +95,6 @@ pub(super) async fn apply_remembered(
     let selected = session.context.lock().settings.model.clone();
     let model = match selected {
         Some(model) if models.contains(&model) => Some(model),
-        None if implicit => models.first().cloned(),
         _ => None,
     };
     let Some(model) = model else { return Ok(()) };

@@ -1,4 +1,4 @@
-use super::*;
+use super::{authority::confirm_billing_async, *};
 
 pub(in crate::service::agent_runtime::login) fn has_credential_recovery(
     svc: &ServiceContext,
@@ -104,6 +104,7 @@ pub(super) async fn finish(
                 choice,
                 observed_mode,
                 attempt_gen,
+                None,
             )
             .await
             {

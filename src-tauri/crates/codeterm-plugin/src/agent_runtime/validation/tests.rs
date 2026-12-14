@@ -248,31 +248,26 @@ fn append_events_preserve_item_and_thread_authority() {
 }
 
 #[test]
-fn a_replaced_thread_must_name_another_thread_and_end_its_batch() {
-    let context = RuntimeContext {
-        thread_id: Some("own".into()),
-        ..Default::default()
-    };
-    let valid = |raw: Vec<serde_json::Value>| {
-        let events = raw
-            .into_iter()
-            .map(|event| serde_json::from_value(event).unwrap())
-            .collect();
-        validate_runtime_reduction(
-            &context,
-            &RuntimeReduction {
-                state: json!(null),
-                events,
-            },
-        )
-        .is_ok()
-    };
-    let replaced =
-        |from: &str, to: &str| json!({"kind":"threadReplaced","threadId":from,"newThreadId":to});
-    let usage = json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2});
-    assert!(valid(vec![usage.clone(), replaced("own", "next")]));
-    assert!(!valid(vec![replaced("own", "next"), usage]));
-    assert!(!valid(vec![replaced("own", "own")]));
-    assert!(!valid(vec![replaced("own", "")]));
-    assert!(!valid(vec![replaced("foreign", "next")]));
+fn mcp_sign_in_links_are_https_or_local() {
+    for url in [
+        "https://signin.example/a?b=1",
+        "http://localhost:3000/a",
+        "http://127.0.0.1",
+        "http://[::1]:80/a",
+    ] {
+        assert!(super::mcp::valid_sign_in_url(url), "{url}");
+    }
+    for url in [
+        "file:///etc/passwd",
+        "http://signin.example/a",
+        "http://localhost.example/a",
+        "http://localhost@signin.example/a",
+        "http://localhost:x/a",
+        "http://localhost:/a",
+        "http://localhost:65536/a",
+        "https://",
+        "https://signin.example/a b",
+    ] {
+        assert!(!super::mcp::valid_sign_in_url(url), "{url}");
+    }
 }

@@ -710,6 +710,11 @@ fn validate_runtime_result(
         (RuntimeOperation::Control { action, .. }, RuntimeResult::ResetCreditConsumed { .. }) => {
             action == "redeemResetCredit"
         }
+        (RuntimeOperation::Control { action, .. }, RuntimeResult::Models { models }) => {
+            action == "serviceTiers"
+                && models.len() <= MAX_RUNTIME_BATCH
+                && models.iter().all(|model| identifier(&model.id))
+        }
         (
             RuntimeOperation::Control { action, .. },
             RuntimeResult::SessionsListed {
@@ -945,25 +950,10 @@ pub fn validate_runtime_reduction(
             | AgentRuntimeEvent::Question { thread_id, .. }
             | AgentRuntimeEvent::ContextCompacted { thread_id, .. }
             | AgentRuntimeEvent::ThreadReverted { thread_id }
+            | AgentRuntimeEvent::CommandsChanged { thread_id }
             | AgentRuntimeEvent::SessionTitle { thread_id, .. }
             | AgentRuntimeEvent::PromptCache { thread_id, .. }
             | AgentRuntimeEvent::PromptSuggestion { thread_id, .. } => thread_id,
-            AgentRuntimeEvent::ThreadReplaced {
-                thread_id,
-                new_thread_id,
-            } => {
-                if !identifier(new_thread_id) || new_thread_id == thread_id {
-                    return Err(mismatch("replacement names no new thread"));
-                }
-                if reduction
-                    .events
-                    .last()
-                    .is_none_or(|last| !std::ptr::eq(last, event))
-                {
-                    return Err(mismatch("events follow the replaced thread"));
-                }
-                thread_id
-            }
             AgentRuntimeEvent::SendEvidence {
                 item_id,
                 thread_id,

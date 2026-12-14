@@ -15,6 +15,7 @@ import {
   pickerSelection,
   statusLineSwitchGate,
   pickerHarnessName,
+  withRetiredModel,
 } from "./statusLinePickerModel";
 
 const live = { hasSession: true };
@@ -47,6 +48,15 @@ function provider(overrides: Partial<ProviderDescriptor> = {}): ProviderDescript
     ...overrides,
   } as ProviderDescriptor;
 }
+
+test("a retired model keeps its name and efforts in the session that runs it, and only there", () => {
+  const modelInfo = { id: "old", displayName: "Old One", reasoningEfforts: [{ id: "low", displayName: "Low" }] };
+  const controls = (model: string) => ({ model, modelInfo }) as Parameters<typeof withRetiredModel>[1];
+  const running = withRetiredModel(provider(), controls("old"))!;
+  assert.deepEqual(pickerModelGroups(running, "old")[0].rows.map((row) => row.label), ["Fast", "Deep", "Old One"]);
+  assert.deepEqual(effortChoices(running, "old").map((effort) => effort.id), ["low"]);
+  for (const other of [controls("fast"), undefined]) assert.equal(withRetiredModel(provider(), other)!.available_models.length, 2);
+});
 
 test("gate follows the declared switch capability, never the provider id", () => {
   for (const [mode, timing] of [["live", "live"], ["live_command", "live_command"], ["next_turn", "next_turn"], ["restart_resume", "restart_resume"]] as const) {

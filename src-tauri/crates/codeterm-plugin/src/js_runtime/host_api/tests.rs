@@ -506,6 +506,19 @@ fn host_atomic_write_and_exclusive_file_lock_round_trip() {
     let is_symlink: Option<bool> =
         crate::js_runtime::vm::call_json(&vm, "symlink", &[json!(path.clone())]).unwrap();
     assert_eq!(is_symlink, Some(false));
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("linked.toml");
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let ok: bool = crate::js_runtime::vm::call_json(
+            &vm,
+            "writeLocked",
+            &[json!(link), json!("through the link")],
+        )
+        .unwrap();
+        assert!(ok && link.is_symlink());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "through the link");
+    }
     let unlocked: bool =
         crate::js_runtime::vm::call_json(&vm, "unlock", &[json!(lock_id)]).unwrap();
     assert!(

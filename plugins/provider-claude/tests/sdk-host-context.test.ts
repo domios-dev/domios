@@ -27,7 +27,6 @@ assert.equal("used_tokens" in cost.usage, false);
 assert.deepEqual([cost.usage.usage.input_tokens, cost.usage.usage.output_tokens, cost.usage.totalCostUsd], [900, 60, 0.01], "totals and cost still arrive");
 
 assert.deepEqual(turn("hello", [reply(5000), result({ ...zero, input_tokens: 5000 })]).context, [5000, 5000]);
-assert.deepEqual(turn("/clear", [result(zero)]).context, [0], "a new conversation resets the meter");
 assert.deepEqual(turn("hello", [reply(90), result({ ...zero, input_tokens: 90 })]).context.at(-1), 90, "its first answer sets a lower value");
 
 assert.equal(turn("/compact", [compacted(1200), result(zero)]).context.at(-1), 1200, "a compaction lowers the meter");

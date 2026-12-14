@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
 import {
   buildMcpMutationRequest,
   evaluateMcpOutcome,
+  mcpWaitMessage,
   staticMcpUiError,
   type McpRequest,
   type McpServersSnapshot,
@@ -11,6 +12,8 @@ import {
 export type McpPendingState =
   | { kind: "load" }
   | { kind: "refresh" }
+  | { kind: "reload" }
+  | { kind: "signIn"; serverName: string }
   | { kind: "reconnect"; serverName: string }
   | { kind: "toggle"; serverName: string; enabled: boolean }
   | null;
@@ -24,6 +27,13 @@ export function useSessionMcp(tabId: string, open: boolean) {
   const seqRef = useRef(0);
   const currentTab = useRef(tabId);
   currentTab.current = tabId;
+
+  const failed = useCallback((kind: NonNullable<McpPendingState>["kind"], reason: unknown) => {
+    const wait = mcpWaitMessage(kind, reason);
+    if (!wait) setSnapshot(null);
+    setNotice(wait);
+    setError(wait ? null : staticMcpUiError(kind));
+  }, []);
 
   useEffect(() => {
     seqRef.current += 1;
@@ -50,11 +60,9 @@ export function useSessionMcp(tabId: string, open: boolean) {
         if (currentTab.current !== targetTab || seqRef.current !== seq) return;
         setSnapshot(value);
       })
-      .catch(() => {
+      .catch((reason) => {
         if (currentTab.current !== targetTab || seqRef.current !== seq) return;
-        setSnapshot(null);
-        setNotice(null);
-        setError(staticMcpUiError("load"));
+        failed("load", reason);
       })
       .finally(() => {
         if (seqRef.current !== seq) return;
@@ -64,7 +72,7 @@ export function useSessionMcp(tabId: string, open: boolean) {
     return () => {
       seqRef.current += 1;
     };
-  }, [open, tabId]);
+  }, [open, tabId, failed]);
 
   const runControl = async (
     nextPending: Exclude<McpPendingState, null | { kind: "load" }>,
@@ -87,7 +95,7 @@ export function useSessionMcp(tabId: string, open: boolean) {
       const outcome = evaluateMcpOutcome(
         nextPending.kind,
         value,
-        nextPending.kind === "refresh" ? undefined : nextPending.serverName,
+        "serverName" in nextPending ? nextPending.serverName : undefined,
         nextPending.kind === "toggle" ? nextPending.enabled : undefined,
       );
       if (!outcome) {
@@ -100,11 +108,9 @@ export function useSessionMcp(tabId: string, open: boolean) {
         setError(null);
         setNotice(outcome.text);
       }
-    } catch {
+    } catch (reason) {
       if (currentTab.current !== targetTab || seqRef.current !== seq) return;
-      setSnapshot(null);
-      setNotice(null);
-      setError(staticMcpUiError(nextPending.kind));
+      failed(nextPending.kind, reason);
     } finally {
       if (seqRef.current === seq) {
         inFlight.current = false;
@@ -117,27 +123,26 @@ export function useSessionMcp(tabId: string, open: boolean) {
     void runControl({ kind: "refresh" }, { action: "status" });
   };
 
-  const reconnect = (serverName: string) => {
-    const request = buildMcpMutationRequest(snapshot, "reconnect", serverName);
+  const change = (
+    nextPending: Exclude<McpPendingState, null | { kind: "load" } | { kind: "refresh" }>,
+    request: McpRequest | null,
+  ) => {
     if (!request) {
       setSnapshot(null);
       setNotice(null);
       setError("Session state changed. Refresh MCP servers before trying again.");
       return;
     }
-    void runControl({ kind: "reconnect", serverName }, request);
+    void runControl(nextPending, request);
   };
 
-  const toggle = (serverName: string, enabled: boolean) => {
-    const request = buildMcpMutationRequest(snapshot, "toggle", serverName, enabled);
-    if (!request) {
-      setSnapshot(null);
-      setNotice(null);
-      setError("Session state changed. Refresh MCP servers before trying again.");
-      return;
-    }
-    void runControl({ kind: "toggle", serverName, enabled }, request);
-  };
+  const reconnect = (serverName: string) =>
+    change({ kind: "reconnect", serverName }, buildMcpMutationRequest(snapshot, "reconnect", serverName));
+  const toggle = (serverName: string, enabled: boolean) =>
+    change({ kind: "toggle", serverName, enabled }, buildMcpMutationRequest(snapshot, "toggle", serverName, enabled));
+  const reload = () => change({ kind: "reload" }, buildMcpMutationRequest(snapshot, "reload"));
+  const signIn = (serverName: string) =>
+    change({ kind: "signIn", serverName }, buildMcpMutationRequest(snapshot, "signIn", serverName));
 
   return {
     snapshot,
@@ -148,5 +153,7 @@ export function useSessionMcp(tabId: string, open: boolean) {
     refresh,
     reconnect,
     toggle,
+    reload,
+    signIn,
   };
 }

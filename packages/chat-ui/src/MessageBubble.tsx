@@ -6,7 +6,7 @@ import type {
   NormalizedChatMessage as ChatMessage,
   TimelineItem,
 } from "@codeterm/chat-core";
-import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
+import { guideQuestionLabel, hasYoutubeMarkers, isTabMarkerPlaceholderLabel, materializeToolEvent, parseEmbedActionMessage, parseEmbedActionSegments, parseProviderErrorRemediation, readableSystemReminder, sentAnswerText, shortTabRef, systemOriginLabel, userMessageAttachments } from "@codeterm/chat-core";
 import {
   Send,            // generic chat (telegram / service)
   Settings,        // plugin_config (Configure card)
@@ -712,7 +712,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
     if (message.content && (message.tagName === COMMAND_OUTPUT_TAG || message.systemSubtype === "compact_boundary")) {
       return <CommandOutput text={message.content} fontScale={fontScale} sourceIdentity={sourceIdentity} />;
     }
-    const label = message.tagName || message.systemSubtype || "system";
+    const label = message.tagName || message.toolTitle || message.systemSubtype || "system";
     const isCaveat = message.tagName === "local-command-caveat";
     const isSkillContext = message.systemSubtype === "skill_context";
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;
@@ -926,9 +926,13 @@ export const MessageBubble = React.memo(function MessageBubble(props: MessageBub
   const dsScope = useContext(DsRenderContext);
   const rowKey = `${dsScope.authority}:${props.message.sourceSessionId ?? ""}:${props.message.sourceMessageId ?? props.message.id}:${props.message.contextEpoch ?? 0}`;
   const time = messageRowTime(props.message, props.item, props.origin);
+  const message = useMemo(() => {
+    const answer = props.message.type === "user" ? sentAnswerText(props.message.content) : undefined;
+    return answer ? { ...props.message, content: answer, segments: undefined } : props.message;
+  }, [props.message]);
   const content = (
     <ChatRowUiScopeProvider rowKey={rowKey}>
-      <MessageBubbleContent {...props} />
+      <MessageBubbleContent {...props} message={message} />
     </ChatRowUiScopeProvider>
   );
   if (!isRenderableMessage(props.message)) return null;

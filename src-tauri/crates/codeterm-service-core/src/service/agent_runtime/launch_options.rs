@@ -363,7 +363,24 @@ pub fn restore(svc: &ServiceContext, tab_id: &str) -> Result<RuntimeSettings, St
     restored.model = settings.model;
     restored.effort = settings.effort;
     restored.mode = structured_runtime_mode.or(settings.mode).or(restored.mode);
+    let confined = mux.get_tab(tab_id).is_none_or(|tab| {
+        tab.neighbor_authority.is_some() || tab.restorable_launch.execution_sandbox.is_some()
+    });
+    restored.plan_return_mode = restored_plan_return(
+        restored.mode.as_deref(),
+        settings.plan_return_mode,
+        confined,
+    );
     Ok(restored)
+}
+
+/// A restart while planning keeps the way back; a confined tab never gets full access from it.
+fn restored_plan_return(
+    mode: Option<&str>,
+    before: Option<String>,
+    confined: bool,
+) -> Option<String> {
+    before.filter(|before| mode == Some("plan") && !(confined && before == "full-access"))
 }
 
 /// Restored settings plus the provider settings of the config restore just rewrote, so a live

@@ -55,6 +55,8 @@ pub trait RuntimeRestartExt {
         retry_refused_start: bool,
         account: Option<&crate::service::agent_lifecycle::AccountRestartTarget>,
     ) -> Result<RestartOutcome, RestartAttemptError>;
+    /// `/clear`: the tab starts a fresh conversation and the old one stays in its history.
+    fn clear_conversation(&self, tab_id: &str, thread: Option<&str>) -> Result<(), String>;
 }
 
 impl RuntimeRestartExt for ServiceContext {
@@ -120,7 +122,14 @@ impl RuntimeRestartExt for ServiceContext {
         if let Some(refusal) = self.tab_write_lock(tab_id) {
             return Err(AgentRestartError::BadRequest(refusal.to_string()).into());
         }
-        self.require_background_work_safe(tab_id, force)?;
+        // `/clear` has its own check, made once under the session gate.
+        let clear = matches!(
+            selection,
+            Some(agent_runtime::restart::RestartSelection::Clear(_))
+        );
+        if !clear {
+            self.require_background_work_safe(tab_id, force)?;
+        }
         let tab = self
             .mux
             .read()
@@ -165,7 +174,7 @@ impl RuntimeRestartExt for ServiceContext {
             role_profile: tab.role_profile.clone(),
             handoff_history: None,
         };
-        if fresh {
+        if fresh && !clear {
             self.require_fresh_restart_allowed(&snap, force)?;
         }
         let failed_unbound = fresh && agent_runtime::start_failure::for_tab(&tab);
@@ -204,6 +213,9 @@ impl RuntimeRestartExt for ServiceContext {
             Some(agent_runtime::restart::RestartSelection::Model(_)) => {
                 super::RestartAdmission::ModelSwitch
             }
+            Some(agent_runtime::restart::RestartSelection::Clear(_)) => {
+                super::RestartAdmission::ExplicitOverride
+            }
             // A dead always-on agent is never held back by the restart cooldown.
             _ if replaces_lost_session || revivable => super::RestartAdmission::ExplicitOverride,
             _ => super::RestartAdmission::Standard,
@@ -212,7 +224,7 @@ impl RuntimeRestartExt for ServiceContext {
         if snap
             .session_id
             .as_deref()
-            .is_some_and(|thread| fresh && !thread.is_empty())
+            .is_some_and(|thread| fresh && !clear && !thread.is_empty())
         {
             // The replaced session's context is gone, so a held send ends here rather than following it.
             self.end_held_user_sends_for_fresh_restart(tab_id)
@@ -249,6 +261,9 @@ impl RuntimeRestartExt for ServiceContext {
         outcome.account_refusal_nonce = attempt.account_refusal_nonce;
         let target_refusal = attempt.target_refusal;
         let result = attempt.session;
+        if clear && result.is_err() {
+            claim.release_cooldown();
+        }
         if result.as_ref().is_ok_and(|session| {
             matches!(
                 session.state.lock().phase,
@@ -319,6 +334,26 @@ impl RuntimeRestartExt for ServiceContext {
                 reason: reason.to_string(),
             }),
         }
+    }
+
+    fn clear_conversation(&self, tab_id: &str, thread: Option<&str>) -> Result<(), String> {
+        let task_bound = self
+            .plan_store
+            .transition_worker_is_task_bound_projection(tab_id)
+            .map_err(|error| error.to_string())?;
+        if task_bound {
+            return Err("This chat works on a task and needs its history. Open a new chat.".into());
+        }
+        self.thaw_tab_for_restart(tab_id)?;
+        self.restart_runtime_agent_with_selection(
+            tab_id,
+            false,
+            true,
+            false,
+            Some(agent_runtime::restart::RestartSelection::Clear(thread)),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
     }
 }
 

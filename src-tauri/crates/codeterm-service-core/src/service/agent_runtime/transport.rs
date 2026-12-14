@@ -307,6 +307,16 @@ pub(crate) async fn submit_loaded(
             ),
         });
     }
+    if matches!(&classified, crate::service::messenger::AgentInput::Human(_))
+        && super::clear::is_command(&input.text)
+    {
+        return Err(before_write(
+            tab,
+            RuntimeFailure::Refused(
+                "Use /clear alone, in the chat itself, to start fresh.".into(),
+            ),
+        ));
+    }
     let _update_input =
         svc.admit_update_input(tab)
             .map_err(|detail| DeliveryError::TabBusyRefused {
@@ -417,7 +427,7 @@ pub(crate) async fn submit_loaded(
         session,
         process,
         &context,
-        origin.is_owner(),
+        origin.may_use_subscription(),
     )
     .await
     .map_err(|reason| match reason {

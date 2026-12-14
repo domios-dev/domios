@@ -662,6 +662,7 @@ pub(super) async fn handle(
                         },
                         prompt: Some(prompt.clone()),
                         permission: None,
+                        outlives_turn: false,
                     },
                 );
                 false

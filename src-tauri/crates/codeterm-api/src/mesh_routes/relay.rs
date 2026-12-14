@@ -356,9 +356,7 @@ pub async fn mesh_relay_to_peer(
     }
     let is_login_code = path_guard::preflight_outbound(&identity, &headers, &mut req)?;
     if let Some(early) = cloud_wake::preflight_cloud_wake(&state, &headers, &req).await? {
-        if is_login_code {
-            path_guard::zeroize_login_body(&mut req.body);
-        }
+        path_guard::zeroize_if_sensitive(&req.method, &req.path, &mut req.body);
         return Ok(Json(early));
     }
     let inbound_only = cloud_producer::has_cloud_outbox(&state);
@@ -373,7 +371,9 @@ pub async fn mesh_relay_to_peer(
         is_login_code,
         &mut req.body,
     )?;
-    if request_origin == crate::auth::AuthenticatedOrigin::Owner {
+    if request_origin == crate::auth::AuthenticatedOrigin::Owner
+        && !cloud_wake::is_window_presence(&req.path)
+    {
         state
             .svc
             .cloud_machines()
@@ -526,9 +526,7 @@ pub async fn mesh_relay_to_peer(
     // The sender hop's own transport failure classifies into the same
     // relay_failure() vocabulary the receiving hop uses (see relay_error_summary).
     let relay_result = transport.send_relay(&state, &cmd).await;
-    if is_login_code || path_guard::is_sensitive_relay(&cmd.method, &cmd.path, &cmd.body) {
-        path_guard::zeroize_login_body(&mut cmd.body);
-    }
+    path_guard::zeroize_if_sensitive(&cmd.method, &cmd.path, &mut cmd.body);
     let resp = match relay_result {
         Ok(resp) => resp,
         Err(failure) => return Ok(answered_by(failure)),
@@ -579,6 +577,7 @@ pub async fn mesh_relay(
     else {
         let outcome =
             perform_relay(&state, &caller, &cmd, headers.get(header::AUTHORIZATION)).await;
+        path_guard::zeroize_if_sensitive(&cmd.method, &cmd.path, &mut cmd.body);
         path_guard::zeroize_login_body(&mut cmd.body);
         return outcome.map(Json);
     };
@@ -996,6 +995,7 @@ async fn perform_relay_unredacted(
         return Ok((grant_refusal(), true));
     };
     let forward_target = origin::build_local_forward(state, cmd, &body, auth_header, &sender_name);
+    path_guard::zeroize_if_sensitive(&cmd.method, &cmd.path, &mut body);
     path_guard::zeroize_login_body(&mut body);
     let forward_target = forward_target?;
     if admitted_grant
@@ -1062,6 +1062,9 @@ async fn perform_relay_unredacted(
                 )
             });
     let svc = state.svc.clone();
+    let limited = admitted_grant.as_ref().is_some_and(|grant| {
+        !codeterm_service_core::api_support::access_policy::allows_full_dispatch(grant.access())
+    });
     let reply = tokio::task::spawn_blocking(move || {
         let mut data = if is_json {
             match serde_json::from_slice(&bytes) {
@@ -1072,6 +1075,9 @@ async fn perform_relay_unredacted(
             relay_response_data(&bytes)
         };
         crate::peer_redaction::redact_for_peer(&mut data);
+        if limited {
+            crate::peer_redaction::redact_account(&mut data);
+        }
         let emitted = send_activity.map(|(sender_id, sender_name, target_tab, preview)| {
             let writer = codeterm_service_core::service::activity::ActivityWriter::new(
                 svc.services_store.conn(),
