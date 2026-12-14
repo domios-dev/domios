@@ -175,6 +175,7 @@ export {
 export { attachToolResults, isRenderableChatMessage } from "./toolResults";
 export { countAddedLines, countRemovedLines, countAdded, countRemoved, type EditPair } from "./toolNormalize";
 export { parseCodexPatch, patchTextFromToolInput, type ParsedPatchFile } from "./toolPatches";
+export { aggregateCommandBatch } from "./commandBatches";
 export {
   agentActionStream,
   materializeToolEvent,

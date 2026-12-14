@@ -461,6 +461,10 @@ async fn apply_config_patch(
     let prev_mesh_enabled = state.config.lock().mesh.enabled;
     let prev_telegram_enabled = cfg.integrations.telegram_enabled;
     let neighbors_changed = cfg.neighbors.enabled != new_cfg.neighbors.enabled;
+    let prompt_suggestions_disabled =
+        cfg.prompt_suggestions_enabled && !new_cfg.prompt_suggestions_enabled;
+    let native_prompt_suggestions_disabled =
+        cfg.agent.native_prompt_suggestions && !new_cfg.agent.native_prompt_suggestions;
     let new_name = new_cfg.mesh.instance_name.clone();
     let new_mesh_enabled = new_cfg.mesh.enabled;
     let renamed = !new_name.is_empty() && new_name != prev_name;
@@ -530,6 +534,11 @@ async fn apply_config_patch(
     );
     if neighbors_changed {
         state.svc.neighbors_config_changed();
+    }
+    if prompt_suggestions_disabled {
+        state.svc.clear_all_prompt_suggestions();
+    } else if native_prompt_suggestions_disabled {
+        state.svc.clear_native_prompt_suggestions();
     }
 
     if !prev_telegram_enabled && new_cfg.integrations.telegram_enabled {

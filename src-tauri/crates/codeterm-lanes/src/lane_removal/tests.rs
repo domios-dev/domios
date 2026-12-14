@@ -390,6 +390,72 @@ fn lane_removal_refuses_unmerged_branch_before_deleting_worktree() {
 }
 
 #[test]
+fn only_git_exit_one_reports_a_lane_as_unmerged() {
+    assert_eq!(ancestry_answer(Some(0)), Some(true));
+    assert_eq!(ancestry_answer(Some(1)), Some(false));
+    for unanswered in [Some(128), Some(129), None] {
+        assert_eq!(ancestry_answer(unanswered), None, "{unanswered:?}");
+    }
+}
+
+#[test]
+fn lane_removal_never_calls_an_unreadable_lane_unmerged() {
+    let root = tempfile::tempdir().unwrap();
+    let project = fixture_project(root.path());
+    let lane = provision_lane_for_test(project.to_str().unwrap(), "unreadable").unwrap();
+    std::fs::remove_file(Path::new(&lane.cwd).join(".git")).unwrap();
+
+    let error = remove_lane(
+        &LaneRemovalRequest {
+            worktree_path: lane.cwd.clone(),
+            branch: Some(lane.branch.clone()),
+            canonical_cwd: Some(project.display().to_string()),
+            ownership: None,
+            force: false,
+        },
+        &[],
+    )
+    .unwrap_err();
+
+    assert!(!error.contains("not merged"), "{error}");
+    assert!(error.contains("cannot verify"), "{error}");
+    assert!(Path::new(&lane.cwd).is_dir());
+    assert!(branch_exists(&project, &lane.branch));
+}
+
+#[test]
+fn concurrent_lane_removals_both_report_the_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let project = fixture_project(root.path());
+    let lane = provision_lane_for_test(project.to_str().unwrap(), "concurrent").unwrap();
+    let request = LaneRemovalRequest {
+        worktree_path: lane.cwd.clone(),
+        branch: Some(lane.branch.clone()),
+        canonical_cwd: Some(project.display().to_string()),
+        ownership: None,
+        force: false,
+    };
+    let start = std::sync::Barrier::new(2);
+    let remove = || {
+        start.wait();
+        remove_lane(&request, &[]).expect("a merged lane never refuses its second remover")
+    };
+
+    let (first, second) = std::thread::scope(|scope| {
+        let other = scope.spawn(remove);
+        (remove(), other.join().unwrap())
+    });
+
+    assert_ne!(
+        first.worktree_already_removed,
+        second.worktree_already_removed
+    );
+    assert_ne!(first.branch_already_removed, second.branch_already_removed);
+    assert!(!Path::new(&lane.cwd).exists());
+    assert!(!branch_exists(&project, &lane.branch));
+}
+
+#[test]
 fn canonical_checkout_is_refused_as_a_lane() {
     let root = tempfile::tempdir().unwrap();
     let project = fixture_project(&root.path().canonicalize().unwrap());

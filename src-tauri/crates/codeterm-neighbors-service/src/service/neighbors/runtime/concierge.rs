@@ -507,7 +507,8 @@ impl NeighborsExt for ServiceContext {
                 None,
                 false,
             )
-            .await?;
+            .await
+            .map_err(codeterm_service_core::service::provider_accounts::refusal::readable)?;
         if let Err(error) = self.require_neighbor_concierge_receiver(friendship) {
             self.revoke_tab_credential(&spawned.tab_id);
             let _ = self.close_tab_async(&spawned.tab_id).await;

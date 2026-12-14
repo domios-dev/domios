@@ -2,6 +2,7 @@ use super::{
     engine::{self, Session},
     model::RuntimeFailure,
     process::Process,
+    transport,
 };
 use crate::{
     multiplexer::types::{PendingDeliveryRecord, PendingDeliveryState},
@@ -9,8 +10,20 @@ use crate::{
 };
 use std::sync::Arc;
 
-fn claimable(record: &PendingDeliveryRecord) -> bool {
+pub(super) fn claimable(record: &PendingDeliveryRecord) -> bool {
     record.state() == PendingDeliveryState::Pending && record.attempt_provenance().is_none()
+}
+
+pub(super) async fn finish_launch(
+    svc: &ServiceContext,
+    session: &Arc<Session>,
+    process: &Arc<Process>,
+    exact_resume: bool,
+) -> Result<(), RuntimeFailure> {
+    if exact_resume {
+        return Ok(());
+    }
+    submit(svc, session, process).await
 }
 
 pub(super) async fn submit(
@@ -103,10 +116,51 @@ pub(super) async fn submit(
             ),
         )
         .await;
+    if let Err(reason) = &result {
+        if transport::auth_refused_before_write(reason) {
+            if let Some(status) = svc
+                .chat_send_ledger
+                .finish(&send_id, Err(reason.ledger_message()))
+            {
+                svc.ui.emit(
+                    "chat-send-status",
+                    serde_json::to_value(status).unwrap_or_default(),
+                );
+            }
+            release_unwritten(svc, &binding.tab_id, &pending).await?;
+        }
+    }
     if let Some(failure) = super::model_unavailable::take_launch_failure() {
         return Err(failure);
     }
     readiness_after_submit(result)
+}
+
+/// An account refusal precedes every write, so the brief goes back to waiting for the next start.
+async fn release_unwritten(
+    svc: &ServiceContext,
+    tab_id: &str,
+    claimed: &PendingDeliveryRecord,
+) -> Result<(), RuntimeFailure> {
+    {
+        let mut mux = svc.mux.write();
+        let Some(pending) = mux
+            .get_tab_mut(tab_id)
+            .and_then(|tab| tab.pending_delivery.as_mut())
+            .filter(|pending| pending.record_id() == claimed.record_id())
+        else {
+            return Ok(());
+        };
+        pending.release_unwritten_attempt();
+    }
+    let owner = svc.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::service::session_persist::write_session_snapshot(&owner, &owner.mux)
+    })
+    .await
+    .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?
+    .map_err(RuntimeFailure::HookFailed)?;
+    Ok(())
 }
 
 fn readiness_after_submit(

@@ -154,7 +154,10 @@ export function encodeChatSendDismissalMarker(
   tabId: string, send: DeliverySend, revision = 0, order = 0,
 ): ChatSendDismissalMarker {
   const matchedRow = send.matchedRow ?? send.status?.matched_row;
-  const matchedRowKey = dismissalMatchedRowKey(matchedRow);
+  const hostSession = send.echoBoundary?.sourceSessionId;
+  // The host keys its written row by the ledger send id, so that row identifies the send before any evidence.
+  const matchedRowKey = dismissalMatchedRowKey(matchedRow)
+    ?? (send.status?.send_id && hostSession ? JSON.stringify([hostSession, send.status.send_id]) : undefined);
   return {
     format: "codeterm.chat-send-dismissal",
     version: 1,
@@ -165,7 +168,7 @@ export function encodeChatSendDismissalMarker(
     revision,
     order,
     ...(matchedRowKey ? { matchedRowKey } : {}),
-    ...(!matchedRow && send.echo !== undefined ? { echoKey: chatSendEchoKey(send.echo) } : {}),
+    ...(!matchedRow && !matchedRowKey && send.echo !== undefined ? { echoKey: chatSendEchoKey(send.echo) } : {}),
   };
 }
 

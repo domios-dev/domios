@@ -135,7 +135,10 @@ struct Write {
 impl Write {
     fn begin(&self, client: &Client) -> Result<(), RuntimeFailure> {
         if let Some(reason) = self.guard.as_ref().and_then(|guard| guard().err()) {
-            if matches!(reason, RuntimeFailure::WrittenAwaitingEvidence) {
+            if matches!(
+                reason,
+                RuntimeFailure::WrittenAwaitingEvidence | RuntimeFailure::PrewriteRefused(_)
+            ) {
                 return Err(reason);
             }
             return Err(RuntimeFailure::PrewriteRefused(reason.to_string()));

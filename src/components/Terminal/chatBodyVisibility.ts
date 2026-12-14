@@ -88,6 +88,7 @@ export function placeChatRails<M>(args: {
   reportTimes: Array<number | null>;
   reportPositions?: { sourceMessageIds: string[]; messageId: (message: M) => string; reportMessageIds: Array<string | null> };
   askTimes: Array<number | null>;
+  askPositions?: { sourceMessageIds: string[]; messageId: (message: M) => string; reportMessageIds: Array<string | null> };
 }): ChatRailPlacements {
   if (!args.visible) {
     return { reports: emptyPlacement(), asks: emptyPlacement() };
@@ -95,7 +96,7 @@ export function placeChatRails<M>(args: {
   const bounds = { hiddenBefore: args.hiddenBefore, hiddenAfter: args.hiddenAfter };
   return {
     reports: placeOutboundReports(args.messages, args.messageTimeMs, args.reportTimes, args.reportPositions, bounds),
-    asks: placeOutboundReports(args.messages, args.messageTimeMs, args.askTimes, undefined, bounds),
+    asks: placeOutboundReports(args.messages, args.messageTimeMs, args.askTimes, args.askPositions, bounds),
   };
 }
 

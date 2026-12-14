@@ -46,7 +46,7 @@ export function ownRuntimeUsage(snapshot: UsageLatestView | null, tabId?:string,
 }
 
 export function runtimeLimitsSnapshot(snapshot:UsageLatestView, reading:RuntimeUsageProjection): UsageSnapshot {
-  const windows = reading.billing_mode === "subscription" ? reading.rate_limits?.value ?? [] : [];
+  const windows = reading.billing_mode === "subscription" ? reading.rate_limits?.value.filter(window => !window.window.startsWith("model:")) ?? [] : [];
   const named = windows.some(window => window.window === "primary" || window.window === "secondary");
   const primary = named ? windows.find(window => window.window === "primary") : windows[0];
   const secondary = named ? windows.find(window => window.window === "secondary") : windows[1];

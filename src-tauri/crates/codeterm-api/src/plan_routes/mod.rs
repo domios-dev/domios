@@ -130,7 +130,8 @@ fn plan_err(e: PlanError) -> (StatusCode, Json<Value>) {
         PlanError::NotFound | PlanError::TaskNotFound => StatusCode::NOT_FOUND,
         PlanError::ReadbackMismatch { .. }
         | PlanError::RespawnAttemptNotCurrent { .. }
-        | PlanError::ReviewHoldRequired => StatusCode::CONFLICT,
+        | PlanError::ReviewHoldRequired
+        | PlanError::PlanHasLiveWorkers { .. } => StatusCode::CONFLICT,
         _ => StatusCode::BAD_REQUEST,
     };
     let body = serde_json::json!({

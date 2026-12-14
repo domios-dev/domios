@@ -4,6 +4,7 @@ use super::{
     process::Process,
     rpc, subscriber,
 };
+use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use std::sync::{
@@ -265,6 +266,13 @@ pub(super) async fn publish_written_inputs(
                 if item.timestamp.is_none() {
                     item.timestamp = host_prompt_timestamp(pending.started_at);
                 }
+                bootstrap_origin::written(
+                    &pending.context,
+                    &session.provider,
+                    &pending.send_id,
+                    &claim.input.text,
+                    &mut item,
+                );
                 super::model::omit_user_image_data(&mut item);
                 let item = session
                     .cache
@@ -452,7 +460,7 @@ pub(super) async fn run(
                     &pending,
                     reply_failure_detail(reason),
                     runtime_failure_metadata(reason),
-                    format!("Turn completion reply failed: {reason}"),
+                    super::capacity_retry::turn_reply_failure_message(reason),
                 )
                 .await;
             }
@@ -627,6 +635,17 @@ async fn await_reply(
         if !pending.input_only {
             refusal::apply(svc, session, pending, &reply, reason, *before_acceptance).await?;
         }
+        if let Some(blocked) = super::login::classify_prewrite_auth_refusal(
+            svc,
+            session,
+            &reply,
+            reason.code,
+            *before_acceptance,
+            pending.input_only,
+            pending.observed.load(Ordering::Acquire),
+        ) {
+            return Err(blocked);
+        }
         return Err(RuntimeFailure::Refused(reason.message.clone()));
     }
     let RuntimeStep::Complete {
@@ -645,6 +664,7 @@ async fn await_reply(
         .into_iter()
         .filter(|event| super::model::accepts_response_event(&pending.context, &current, event))
         .collect();
+    bootstrap_origin::observe(&current, &session.provider, &events).await;
     if let Some(claim) = current.claimed_sends.iter().find(|claim| {
         claim.send_id == pending.send_id
             && Some(&claim.thread_id) == pending.context.thread_id.as_ref()
@@ -654,6 +674,11 @@ async fn await_reply(
             if let AgentRuntimeEvent::ChatItem { thread_id, item } = event {
                 if thread_id == &claim.thread_id
                     && item.kind == "user"
+                    && !bootstrap_origin::defer_response_projection(
+                        &current,
+                        &session.provider,
+                        &pending.send_id,
+                    )
                     && item.content == claim.input.text
                     && item.attachments.as_deref().unwrap_or_default()
                         == claim.input.attachments.as_slice()
@@ -862,7 +887,9 @@ fn non_empty_reason(value: &str) -> Option<String> {
 }
 
 fn runtime_failure_metadata(reason: &RuntimeFailure) -> (&'static str, Option<String>) {
+    let blocked = super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON;
     match reason {
+        RuntimeFailure::PrewriteRefused(c) if c == blocked => (blocked, None),
         RuntimeFailure::Refused(msg) => ("provider_refused", non_empty_reason(msg)),
         RuntimeFailure::ReplyRefused { status } => (
             "provider_refused",
@@ -963,6 +990,7 @@ async fn settle_failure(
             item: codeterm_types::agent::chat_types::ChatMsg {
                 id: format!("{thread_id}:turn-request-failure:{}", pending.send_id),
                 kind: "status".into(),
+                tool_flow_id: turn_id.clone(),
                 system_subtype: Some("turn_stop_reason".into()),
                 tool_input: Some(serde_json::Value::Object(stop_input)),
                 timestamp: host_prompt_timestamp(completed_at),

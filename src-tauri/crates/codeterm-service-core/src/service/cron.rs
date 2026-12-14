@@ -743,7 +743,10 @@ impl ServiceContext {
     }
 
     pub fn cron_trigger(&self, cron: &CronState, id: &str) -> Result<CronRunInfo, String> {
-        self.cron_trigger_with_spawn(cron, id, |spec| self.spawn_tab(spec))
+        self.cron_trigger_with_spawn(cron, id, |spec| {
+            self.spawn_tab(spec)
+                .map_err(super::provider_accounts::refusal::readable)
+        })
     }
 
     pub(crate) fn cron_trigger_with_spawn(

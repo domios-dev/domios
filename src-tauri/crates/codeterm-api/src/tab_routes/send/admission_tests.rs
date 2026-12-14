@@ -5,6 +5,92 @@ use axum::{
 };
 
 #[tokio::test]
+async fn recovered_read_only_chat_refuses_fresh_http_input_before_admission() {
+    use axum::{body::Body, http::Request, routing::post, Router};
+    use codeterm_service_core::{
+        multiplexer::{state::MultiplexerState, types::TabBacking},
+        service::test_fixture::ServiceFixture,
+    };
+    use serde_json::json;
+    use tower::ServiceExt;
+
+    let (mut mux, _) = MultiplexerState::new();
+    let workspace = mux.list_workspaces()[0].id.clone();
+    let original = mux.create_tab(&workspace).unwrap();
+    let tab = mux.get_tab_mut(&original).unwrap();
+    tab.agent_type = Some("fixture-closed-plugin".into());
+    tab.agent_session_id = Some("prior-session".into());
+    tab.backing = TabBacking::ChatBackend {
+        plugin_id: "fixture-closed-plugin".into(),
+        session_id: "prior-session".into(),
+    };
+    mux.close_tab(&original).unwrap();
+    let fixture = ServiceFixture::new(mux);
+    let service = &fixture.service;
+    let recovered = service.reopen_closed_tab(&workspace, None).unwrap();
+    let state = crate::transport_tabs::fixture::app_state(&fixture);
+    let router = Router::new()
+        .route("/api/tabs/{id}/chat-send", post(chat_send_text))
+        .route("/api/tabs/{id}/send", post(send_text))
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            crate::auth::auth_middleware,
+        ));
+    for (endpoint, replay_only, status, code) in [
+        ("chat-send", false, StatusCode::CONFLICT, "tab_busy_refused"),
+        ("send", false, StatusCode::CONFLICT, "tab_busy_refused"),
+        (
+            "chat-send",
+            true,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "admission_unknown",
+        ),
+    ] {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/tabs/{recovered}/{endpoint}"))
+            .header("authorization", "Bearer preview-test-token")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({
+                    "text": "opaque-b-c789",
+                    "client_token": "new-opaque-46e6",
+                    "replay_only": replay_only,
+                })
+                .to_string(),
+            ))
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                43210,
+            ))));
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status);
+        let bytes = axum::body::to_bytes(response.into_body(), 8192)
+            .await
+            .unwrap();
+        let refusal: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(refusal["error"]["code"], code);
+        if !replay_only {
+            assert_eq!(refusal["error"]["bytes_written"], false);
+            let detail: serde_json::Value =
+                serde_json::from_str(refusal["error"]["detail"].as_str().unwrap()).unwrap();
+            assert_eq!(detail["code"], "chat_backend_closed_context_unavailable");
+        }
+    }
+    assert!(!service.chat_send_ledger.has_records_for_tab(&recovered));
+    assert!(service
+        .pending_delivery_payloads
+        .user_sends
+        .records(&recovered)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn agent_only_send_refuses_shell_and_delivers_to_a_bound_agent() {
     use codeterm_service_core::{
         multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture,
@@ -197,7 +283,7 @@ async fn reserved_runtime_envelope_tokens_are_refused_before_admission_and_write
         let chat = chat_send_text(
             AxumState(state.clone()),
             HeaderMap::new(),
-            None,
+            Default::default(),
             Path(tab.clone()),
             Json(body()),
         )
@@ -264,7 +350,7 @@ module.exports = {
     let chat_rejection = chat_send_text(
         AxumState(state.clone()),
         headers.clone(),
-        None,
+        Default::default(),
         Path(tab.clone()),
         Json(chat_body),
     )

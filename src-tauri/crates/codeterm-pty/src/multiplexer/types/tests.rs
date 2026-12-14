@@ -263,6 +263,7 @@ fn tab_with(id: &str, backing: TabBacking) -> Tab {
         boot_stage: None,
         boot_failure_reason: None,
         provisional_launch: None,
+        input_launch_nonce: None,
     }
 }
 

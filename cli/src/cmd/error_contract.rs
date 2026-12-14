@@ -32,9 +32,12 @@ pub enum ErrorCode {
     ExecutionSandboxUnsupported,
     Held,
     BrowserRuntimeMissing,
+    ProviderSignedOut,
+    ProviderAtLimit,
+    ProviderAccountRemoving,
 }
 
-pub const ALL_ERROR_CODES: [ErrorCode; 13] = [
+pub const ALL_ERROR_CODES: [ErrorCode; 16] = [
     ErrorCode::NotFound,
     ErrorCode::InvalidArgument,
     ErrorCode::Conflict,
@@ -48,6 +51,9 @@ pub const ALL_ERROR_CODES: [ErrorCode; 13] = [
     ErrorCode::ExecutionSandboxUnsupported,
     ErrorCode::Held,
     ErrorCode::BrowserRuntimeMissing,
+    ErrorCode::ProviderSignedOut,
+    ErrorCode::ProviderAtLimit,
+    ErrorCode::ProviderAccountRemoving,
 ];
 
 impl ErrorCode {
@@ -66,6 +72,9 @@ impl ErrorCode {
             Self::ExecutionSandboxUnsupported => "execution_sandbox_unsupported",
             Self::Held => "held",
             Self::BrowserRuntimeMissing => "browser_runtime_missing",
+            Self::ProviderSignedOut => "provider_signed_out",
+            Self::ProviderAtLimit => "provider_at_limit",
+            Self::ProviderAccountRemoving => "provider_account_removing",
         }
     }
 
@@ -100,6 +109,15 @@ impl ErrorCode {
                 "the send is queued and not written yet; inspect its status; do not replay it"
             }
             Self::BrowserRuntimeMissing => "ask the owner to install or select a browser, then recheck",
+            Self::ProviderSignedOut => {
+                "sign in to this harness on that machine, with its own CLI or in its tab, then retry"
+            }
+            Self::ProviderAtLimit => {
+                "wait for the limit to reset, use another account, or use a different harness"
+            }
+            Self::ProviderAccountRemoving => {
+                "use another account (--account), or wait until the removal finishes"
+            }
         }
     }
 }

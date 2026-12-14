@@ -10,7 +10,7 @@ import type { PluginSnapshotStoreState } from "../pluginSnapshotStore";
 import type { CronJob, MultiplexerState, Tab, TabStatus } from "../types";
 import { agentBlockInfo, agentRunState, resolveTabRef } from "./agentBlockState";
 import { createAgentBlockHost } from "./agentBlockHost";
-import { choiceRepliesByMessage, createChoiceBlockHost } from "./choiceBlockHost";
+import { choiceRepliesByMessage, createChoiceBlockHost, hasUnansweredFirstRunChoice } from "./choiceBlockHost";
 import { agentSpawned, blueprintCreated, checklistInfo, GETTING_STARTED, memorySaved, phoneConnected, pluginInstalled } from "./checklists";
 import { createChecklistBlockHost } from "./checklistBlockHost";
 import { createJobBlockHost } from "./jobBlockHost";
@@ -234,6 +234,22 @@ test("checklist_host_follows_sources_and_opens_links", async () => {
   assert(opened.join(",") === "memory", "a block action must not open a link");
   assert(host.binding.read("nope").kind === "missing", "unknown checklist");
   off();
+});
+
+test("first_run_waiting_uses_parsed_blocks_and_the_own_reply_boundary", () => {
+  const first = { id: "a1", type: "assistant", content: '<ds-choice variant="first-run" options=\'["A","B","C","D"]\' />' };
+  const second = { id: "a2", type: "assistant", content: '<ds-choice variant="first-run" options=\'["E","F"]\' />' };
+  const ownReply = { id: "u1", type: "user", content: "opaque direct task" };
+  const inbound = { id: "r1", type: "user", content: "opaque routed input", inboundKind: "report" };
+  const waiting = (messages: Parameters<typeof choiceRepliesByMessage>[0]) =>
+    hasUnansweredFirstRunChoice(messages, choiceRepliesByMessage(messages));
+  assert(waiting([first]) && waiting([first, inbound]), "only an own reply answers the introduction");
+  assert(!waiting([first, ownReply]), "typed work releases the first stage");
+  assert(waiting([first, ownReply, second]), "the second stage waits independently after restore");
+  assert(!waiting([first, ownReply, second, { ...ownReply, id: "u2" }]), "the second stage is answered");
+  assert(!waiting([{ ...first, content: '<ds-choice options=\'["A","B"]\' />' }]), "generic choices stay eligible");
+  assert(!waiting([{ ...first, content: `\`\`\`xml\n${first.content}\n\`\`\`` }]), "quoted blocks do not wait");
+  assert(!waiting([{ ...first, content: '<ds-choice variant="first-run" options=\'["A","B","C"]\' />' }]), "invalid blocks do not wait");
 });
 
 test("choice_replies_and_single_claim", async () => {

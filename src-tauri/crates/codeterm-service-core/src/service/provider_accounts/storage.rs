@@ -260,21 +260,27 @@ fn link_shared(target: &Path, link: &Path, directory: bool) -> Result<(), Provis
     })
 }
 
+fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_type().is_symlink()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
 fn retire_shared_directory_link(path: &Path, previous_target: &Path) -> Result<(), String> {
     let metadata = match std::fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.to_string()),
     };
-    #[cfg(windows)]
-    let is_link = {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(not(windows))]
-    let is_link = metadata.file_type().is_symlink();
-    if !is_link
+    if !is_link(&metadata)
         || !previous_target.is_dir()
         || !std::fs::canonicalize(previous_target)
             .is_ok_and(|target| std::fs::canonicalize(path).ok().as_ref() == Some(&target))
@@ -345,35 +351,129 @@ pub(super) fn visit_existing_homes(
     }
 }
 
-pub(super) fn discard(data_root: &Path, provider: &str, account: &str) -> Result<(), String> {
-    let home = home_path(data_root, provider, account)?;
-    match std::fs::symlink_metadata(&home) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.to_string()),
-        Ok(metadata) if metadata.file_type().is_symlink() => {
-            return Err("The account home was replaced; credentials were retained".into())
+struct DiscardTarget {
+    home: PathBuf,
+    expected_home: PathBuf,
+    exists: bool,
+}
+
+fn validate_owner_directory(path: &Path, expected: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.to_string()),
+        Ok(metadata) if is_link(&metadata) || !metadata.is_dir() => {
+            Err("The account home is outside its owner directory".into())
         }
-        Ok(_) => {}
+        Ok(_) => {
+            codeterm_util::private_file::open_directory_owner_only(path)
+                .map_err(|error| error.to_string())?;
+            let resolved = std::fs::canonicalize(path).map_err(|error| error.to_string())?;
+            if resolved != expected {
+                return Err("The account home is outside its owner directory".into());
+            }
+            Ok(true)
+        }
     }
+}
+
+fn validate_discard_target(
+    data_root: &Path,
+    provider: &str,
+    namespace: &str,
+) -> Result<DiscardTarget, String> {
+    let home = home_path(data_root, provider, namespace)?;
     let host_root = std::fs::canonicalize(data_root).map_err(|error| error.to_string())?;
-    let parent = home
-        .parent()
-        .ok_or("The account home has no owner directory")?;
-    let parent_path = std::fs::canonicalize(parent).map_err(|error| error.to_string())?;
-    if parent_path != host_root.join("provider-accounts").join(provider) {
-        return Err("The account home is outside its owner directory".into());
-    }
-    for path in [parent, home.as_path()] {
-        codeterm_util::private_file::open_directory_owner_only(path)
-            .map_err(|error| error.to_string())?;
-    }
-    let resolved = std::fs::canonicalize(&home).map_err(|error| error.to_string())?;
-    if resolved.parent() != Some(parent_path.as_path())
-        || resolved.file_name() != Some(std::ffi::OsStr::new(account))
+    let accounts_root = data_root.join("provider-accounts");
+    let expected_accounts = host_root.join("provider-accounts");
+    let provider_root = accounts_root.join(provider);
+    let expected_provider = expected_accounts.join(provider);
+    let expected_home = expected_provider.join(namespace);
+    if !validate_owner_directory(&accounts_root, &expected_accounts)?
+        || !validate_owner_directory(&provider_root, &expected_provider)?
     {
-        return Err("The account home changed; credentials were retained".into());
+        if codeterm_util::project_roots::canonical_target(&home).as_ref() != Some(&expected_home) {
+            return Err("The account home is outside its owner directory".into());
+        }
+        return Ok(DiscardTarget {
+            home,
+            expected_home,
+            exists: false,
+        });
     }
-    std::fs::remove_dir_all(home)
+    match std::fs::symlink_metadata(&home) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if codeterm_util::project_roots::canonical_target(&home).as_ref()
+                != Some(&expected_home)
+            {
+                return Err("The account home changed; credentials were retained".into());
+            }
+            Ok(DiscardTarget {
+                home,
+                expected_home,
+                exists: false,
+            })
+        }
+        Err(error) => Err(error.to_string()),
+        Ok(metadata) if is_link(&metadata) || !metadata.is_dir() => {
+            Err("The account home was replaced; credentials were retained".into())
+        }
+        Ok(_) => {
+            codeterm_util::private_file::open_directory_owner_only(&home)
+                .map_err(|error| error.to_string())?;
+            let resolved = std::fs::canonicalize(&home).map_err(|error| error.to_string())?;
+            if resolved != expected_home {
+                return Err("The account home changed; credentials were retained".into());
+            }
+            Ok(DiscardTarget {
+                home,
+                expected_home,
+                exists: true,
+            })
+        }
+    }
+}
+
+pub(super) fn discard_context(
+    data_root: &Path,
+    provider: &str,
+    account: &str,
+    namespace: &str,
+    capability: &AccountCapability,
+) -> Result<Arc<InvocationContext>, String> {
+    capability.validate()?;
+    validate_environment_authority(capability)?;
+    validate_isolation(capability)?;
+    let target = validate_discard_target(data_root, provider, namespace)?;
+    if target.exists {
+        for isolated in &capability.isolated_paths {
+            let path = relative(&target.home, isolated);
+            if !codeterm_util::project_roots::canonical_target(&path)
+                .is_some_and(|path| path.starts_with(&target.expected_home))
+            {
+                return Err("An isolated account path escapes its account home".into());
+            }
+        }
+    }
+    let environment = BTreeMap::from([(
+        capability.home_environment.clone(),
+        Some(target.home.to_string_lossy().into_owned()),
+    )]);
+    InvocationContext::from_capability(
+        provider.into(),
+        account.into(),
+        capability,
+        environment,
+        vec![target.home],
+        Vec::new(),
+    )
+}
+
+pub(super) fn discard(data_root: &Path, provider: &str, account: &str) -> Result<(), String> {
+    let target = validate_discard_target(data_root, provider, account)?;
+    if !target.exists {
+        return Ok(());
+    }
+    std::fs::remove_dir_all(target.home)
         .map_err(|error| format!("Account credentials could not be removed: {error}"))
 }
 

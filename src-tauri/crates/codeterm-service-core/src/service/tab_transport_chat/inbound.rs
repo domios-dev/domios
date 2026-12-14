@@ -170,6 +170,7 @@ impl ServiceContext {
         input: &crate::service::messenger::AgentInput,
         unsupported: bool,
     ) -> Result<(), String> {
+        self.require_closed_chat_input_ready(tab)?;
         let Some((_, _, bound)) = authority::bound_for_tab(self, tab) else {
             return Ok(());
         };

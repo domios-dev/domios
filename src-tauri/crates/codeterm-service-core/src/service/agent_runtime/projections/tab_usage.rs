@@ -156,6 +156,14 @@ fn runtime_limits_view(snapshot: &Value, reading: &Value) -> Value {
     } else {
         &[]
     };
+    let windows: Vec<&Value> = windows
+        .iter()
+        .filter(|window| {
+            !window["window"]
+                .as_str()
+                .is_some_and(|name| name.starts_with(super::MODEL_WINDOW))
+        })
+        .collect();
     let has_named = windows
         .iter()
         .any(|window| window["window"] == "primary" || window["window"] == "secondary");
@@ -164,7 +172,7 @@ fn runtime_limits_view(snapshot: &Value, reading: &Value) -> Value {
             .iter()
             .find(|window| window["window"] == name)
             .or_else(|| (!has_named).then(|| windows.get(position)).flatten())
-            .cloned()
+            .map(|window| (*window).clone())
             .unwrap_or(Value::Null)
     };
     let (primary, secondary) = (named("primary", 0), named("secondary", 1));

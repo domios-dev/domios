@@ -206,6 +206,59 @@ async fn authenticated_tab_header_owns_a_team_utility_shell() {
     assert_eq!(tab.role, None);
 }
 
+#[tokio::test]
+async fn resume_lost_command_api_rejects_missing_cmd_or_chat_backend() {
+    let (mux, caller) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    let state = app_state(&fixture);
+    let before = state.svc.mux.read().snapshot().tabs.len();
+
+    let missing_cmd = create_shell_tab(
+        AxumState(state.clone()),
+        local_headers(),
+        Json(
+            serde_json::from_value::<CreateShellTabBody>(serde_json::json!({
+                "creator_tab_id": caller,
+                "purpose": "build",
+                "resume_lost_command": true
+            }))
+            .unwrap(),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(missing_cmd.0, StatusCode::BAD_REQUEST);
+    assert!(missing_cmd.1.contains("requires cmd"));
+
+    let chat_backend = create_shell_tab(
+        AxumState(state.clone()),
+        local_headers(),
+        Json(
+            serde_json::from_value::<CreateShellTabBody>(serde_json::json!({
+                "purpose": "shell",
+                "cmd": "echo ok",
+                "chat_backend": "local",
+                "resume_lost_command": true
+            }))
+            .unwrap(),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(chat_backend.0, StatusCode::BAD_REQUEST);
+    assert!(chat_backend.1.contains("PTY shell backing"));
+    assert_eq!(state.svc.mux.read().snapshot().tabs.len(), before);
+
+    let parsed: CreateShellTabBody = serde_json::from_value(serde_json::json!({
+        "purpose": "build",
+        "cmd": "bash build.sh release-train",
+        "resume_lost_command": true
+    }))
+    .unwrap();
+    assert!(parsed.resume_lost_command);
+    assert_eq!(parsed.cmd.as_deref(), Some("bash build.sh release-train"));
+}
+
 fn local_headers() -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(

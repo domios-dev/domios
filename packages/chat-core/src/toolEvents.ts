@@ -171,21 +171,54 @@ function mergeText(existing: string | undefined, incoming: string | undefined): 
   return `${existing}\n${next}`;
 }
 
+function settledToolStatus(
+  call: ToolEvent,
+  result: ToolEvent,
+): NormalizedChatMessage["toolStatus"] {
+  const current = call.message.toolStatus;
+  const incoming = result.message.toolStatus;
+  // A settled call never regresses to running on a late progress or echo row.
+  if (current && current !== "running" && (incoming === "running" || result.status === "pending")) {
+    return current;
+  }
+  if (incoming && incoming !== "running") return incoming;
+  if (result.status !== "pending") {
+    if (current === "running") {
+      if (result.status === "interrupted") return "interrupted";
+      if (result.status === "error") return "failed";
+      if (result.status === "success") return "completed";
+    }
+    return current === "running" ? undefined : current;
+  }
+  return current ?? incoming;
+}
+
 function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
   const resultText = firstNonEmpty(result.result, result.summary);
   const fileDiffs = result.fileDiffs ?? call.fileDiffs;
   const locations = result.locations ?? call.locations;
   const richResult = result.richResult ?? call.richResult;
-  const message = {
+  const toolStatus = settledToolStatus(call, result);
+  const settledSuccess = result.status === "success"
+    && (result.error === false || (result.phase === "result" && call.message.toolInput?.status === "inProgress"));
+  const toolError = result.error === true
+    ? true
+    : settledSuccess && call.message.toolError !== true
+      ? false
+      : call.message.toolError;
+  const toolCompletedAtMs = result.message.toolCompletedAtMs ?? call.message.toolCompletedAtMs;
+  const message: NormalizedChatMessage = {
     ...call.message,
     toolResult: mergeText(call.message.toolResult, resultText),
-    toolError: result.error === true ? true : call.message.toolError,
+    toolError,
     toolCallSourceId: call.message.toolCallSourceId ?? result.message.toolCallSourceId,
     toolPairing: result.message.toolPairing ?? call.message.toolPairing,
     toolExitCode: result.message.toolExitCode ?? call.message.toolExitCode,
     toolDurationMs: result.message.toolDurationMs ?? call.message.toolDurationMs,
     toolInterrupted: result.message.toolInterrupted ?? call.message.toolInterrupted,
     toolBackgroundTaskId: result.message.toolBackgroundTaskId ?? call.message.toolBackgroundTaskId,
+    ...(toolStatus !== undefined ? { toolStatus } : {}),
+    ...(toolCompletedAtMs !== undefined ? { toolCompletedAtMs } : {}),
     ...(fileDiffs ? { fileDiffs } : {}),
     ...(locations ? { toolLocations: locations } : {}),
     ...(richResult ? { toolRichResult: richResult } : {}),

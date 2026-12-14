@@ -161,3 +161,33 @@ it("asks for a sign-in when the harness reports one is needed", () => {
   expect(runtimeSignInRequired(needs)).toBe(true);
   expect(runtimeSignInRequired({state:"loaded",epoch:1,authentication:{state:"unknown",methods:[]}})).toBe(false);
 });
+
+it.each([false, true])("suppresses competing recovery while access is blocked (restore exhausted: %s)", async (exhausted) => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const retry = vi.fn();
+  try {
+    await act(async () => root.render(<AgentRuntimeBanner tabId="owned" state={{
+      state: "degraded",
+      epoch: 2,
+      auth: "signedIn",
+      reason: "opaque blocked reason",
+      restoreState: exhausted
+        ? { kind: "budget_exhausted", attempts: 3, limit: 3, reason: "opaque transient error" }
+        : undefined,
+      authAuthority: {
+        billingMode: "subscription",
+        cliAuth: "authenticated",
+        sdkAuth: "authorized",
+        entitlement: "blocked_unverified",
+        skipLogin: true,
+        allowedForInference: false,
+      },
+    }} onRetry={retry} />));
+    expect(host.querySelector('[data-testid="runtime-chat-notice"]')).toBeNull();
+    expect(host.querySelectorAll("button").length).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

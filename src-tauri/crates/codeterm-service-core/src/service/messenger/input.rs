@@ -16,6 +16,41 @@ impl InputProvenance {
     }
 }
 
+/// Whose work a runtime request carries; only owner work may use the owner's subscription.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkOrigin {
+    DirectOwner,
+    Owner,
+    #[default]
+    Foreign,
+}
+
+impl WorkOrigin {
+    pub fn owner(direct: bool) -> Self {
+        if direct {
+            Self::DirectOwner
+        } else {
+            Self::Owner
+        }
+    }
+
+    pub fn is_direct_owner(self) -> bool {
+        self == Self::DirectOwner
+    }
+
+    pub fn is_owner(self) -> bool {
+        self != Self::Foreign
+    }
+
+    pub(crate) fn wire(self) -> Option<&'static str> {
+        match self {
+            Self::DirectOwner => Some("direct_local_owner"),
+            Self::Owner => Some("owner"),
+            Self::Foreign => None,
+        }
+    }
+}
+
 pub(super) fn escape_neighbor_text(body: &str) -> String {
     body.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -205,23 +240,43 @@ impl Messenger {
 }
 
 #[derive(Debug, Clone)]
-pub struct HumanInput(String);
+pub struct HumanInput {
+    text: String,
+    direct_local_owner: bool,
+}
 
 impl HumanInput {
     pub(crate) fn into_string(self) -> String {
-        self.0
+        self.text
     }
 
     pub(crate) fn text(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    pub fn is_direct_local_owner(&self) -> bool {
+        self.direct_local_owner
     }
 
     pub fn composer(text: impl Into<String>) -> Self {
-        Self(text.into())
+        Self {
+            text: text.into(),
+            direct_local_owner: false,
+        }
+    }
+
+    pub fn local_owner_composer(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            direct_local_owner: true,
+        }
     }
 
     pub fn keystrokes(text: impl Into<String>) -> Self {
-        Self(text.into())
+        Self {
+            text: text.into(),
+            direct_local_owner: false,
+        }
     }
 }
 
@@ -254,9 +309,17 @@ impl AgentInput {
     pub fn text(&self) -> std::borrow::Cow<'_, str> {
         match self {
             Self::Framed(frame) => frame.to_message().into(),
-            Self::Human(input) => input.0.as_str().into(),
+            Self::Human(input) => input.text.as_str().into(),
             Self::Launch(input) => input.0.as_str().into(),
             Self::Shell(input) => input.0.as_str().into(),
+        }
+    }
+
+    pub fn work_origin(&self) -> WorkOrigin {
+        match self {
+            Self::Framed(frame) if !frame.provenance.is_local() => WorkOrigin::Foreign,
+            Self::Human(input) => WorkOrigin::owner(input.direct_local_owner),
+            _ => WorkOrigin::Owner,
         }
     }
 }

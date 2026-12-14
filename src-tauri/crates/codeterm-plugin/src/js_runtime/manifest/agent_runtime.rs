@@ -218,6 +218,11 @@ impl AgentRuntimeCapability {
             return Err(RuntimeManifestError::InvalidMethods);
         }
         validate_command(&self.command)?;
+        if let Some(sdk_runtime) = &self.sdk_runtime {
+            if !valid_sdk_runtime(sdk_runtime) {
+                return Err(RuntimeManifestError::InvalidCommand);
+            }
+        }
         if !valid_infrastructure_processes(&self.infrastructure_processes) {
             return Err(RuntimeManifestError::InvalidCommand);
         }
@@ -412,6 +417,68 @@ impl AgentRuntimeCapability {
             .get(operation.kind())
             .is_some_and(|methods| methods.iter().any(|allowed| allowed == method))
     }
+
+    pub fn resolve_bundle_script(
+        &self,
+        bundle_dir: &std::path::Path,
+    ) -> Result<Option<PathBuf>, RuntimeManifestError> {
+        let Some(sdk) = &self.sdk_runtime else {
+            return Ok(None);
+        };
+        if !valid_sdk_runtime(sdk) {
+            return Err(RuntimeManifestError::InvalidCommand);
+        }
+        let canonical_root = bundle_dir
+            .canonicalize()
+            .map_err(|_| RuntimeManifestError::InvalidCommand)?;
+        let candidate = canonical_root.join(&sdk.bundle_script);
+        let canonical_script = candidate
+            .canonicalize()
+            .map_err(|_| RuntimeManifestError::BinaryUnavailable)?;
+        if !canonical_script.starts_with(&canonical_root) || !canonical_script.is_file() {
+            return Err(RuntimeManifestError::InvalidCommand);
+        }
+        Ok(Some(canonical_script))
+    }
+}
+
+fn valid_sdk_runtime(sdk: &crate::agent_runtime::RuntimeSdkHost) -> bool {
+    let valid_script = valid_store_subdir(&sdk.bundle_script)
+        && sdk.bundle_script.len() <= 256
+        && !sdk.bundle_script.contains("..");
+    let valid_package = !sdk.sdk_package.is_empty()
+        && sdk.sdk_package.len() <= 128
+        && sdk
+            .sdk_package
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'@' | b'/' | b'-' | b'_' | b'.'));
+    let valid_version = semver::Version::parse(&sdk.sdk_version).is_ok();
+    let valid_min_host = semver::Version::parse(&sdk.min_host_runtime_version).is_ok();
+    let upper_env = sdk.executable_env.to_ascii_uppercase();
+    let valid_env = !sdk.executable_env.is_empty()
+        && sdk.executable_env.len() <= 128
+        && sdk
+            .executable_env
+            .as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && sdk
+            .executable_env
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !upper_env.starts_with("CODETERM")
+        && !upper_env.ends_with("_API_KEY")
+        && !upper_env.ends_with("_TOKEN")
+        && !upper_env.ends_with("_SECRET")
+        && !upper_env.ends_with("_PASSWORD");
+    let valid_cli = sdk.required_cli_binary.as_deref().is_none_or(|bin| {
+        !bin.is_empty()
+            && bin.len() <= 128
+            && !bin
+                .chars()
+                .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\'))
+    });
+    valid_script && valid_package && valid_version && valid_min_host && valid_env && valid_cli
 }
 
 fn valid_store_environment(

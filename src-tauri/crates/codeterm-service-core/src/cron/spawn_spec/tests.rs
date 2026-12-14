@@ -38,6 +38,7 @@ fn expected_pty_spec() -> SpawnTabSpec {
         task_description_managed: false,
         icon: None,
         cmd: None,
+        resume_lost_command: false,
         visibility: TabVisibility::Hidden,
         audience: TabAudience::UserOwnedAutomation,
         timeout: None,

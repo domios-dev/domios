@@ -1,3 +1,35 @@
+pub(crate) fn validated_locale(value: Option<&str>) -> String {
+    let Some(value) = value.filter(|value| {
+        value.len() <= 85
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.@".contains(&byte))
+    }) else {
+        return "en".into();
+    };
+    let tag = value
+        .split(['.', '@'])
+        .next()
+        .unwrap_or_default()
+        .replace('_', "-");
+    let mut parts = tag.split('-');
+    let language = parts.next().unwrap_or_default();
+    if !(2..=8).contains(&language.len())
+        || !language.bytes().all(|byte| byte.is_ascii_alphabetic())
+        || language.eq_ignore_ascii_case("posix")
+        || !parts.all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+    {
+        return "en".into();
+    }
+    tag.to_ascii_lowercase()
+}
+
+pub(crate) fn system_locale() -> String {
+    validated_locale(locale().as_deref())
+}
+
 pub(super) fn current() -> codeterm_analytics::Context {
     let locale = locale();
     let (manufacturer, model) = super::hardware::device();

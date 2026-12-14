@@ -22,6 +22,7 @@ import {
 } from "./tabSessionActions";
 import { TELEGRAM_THREAD_LABELS, telegramThreadHint, type TelegramThreadMenuState } from "./telegramThreadActions";
 import type { DockMoveDirection, SurfaceWindowMode } from "../Apps/surfaceWindowModel";
+import { liveMcpVisible } from "./mcpModel";
 
 export type TabMenuSurface = "sidebar" | "header";
 
@@ -55,6 +56,7 @@ export const TAB_MENU_LABELS = {
   replaceOrchestratorHint: "Starts a new Team owner without resuming this session.",
   providerHint: "Change the model in place, or continue on another harness through a handoff.",
   plugins: "Plugins",
+  mcpServers: "MCP servers",
   liveTranscript: "Live Transcript",
   closeSession: "Close session",
   closeTab: "Close Tab",
@@ -90,6 +92,7 @@ export type TabMenuAction =
   | { type: "copySessionId"; sessionId: string }
   | { type: "setAutoConfirm"; enabled: boolean }
   | { type: "runPlugin"; entry: PluginTabMenuEntry }
+  | { type: "openMcpServers" }
   | { type: "openLiveTranscript" }
   | { type: "openTelegram" }
   | { type: "closeTelegram" }
@@ -118,6 +121,7 @@ export type TabMenuGlyph =
   | "stop"
   | "autoConfirm"
   | "plugins"
+  | "mcpServers"
   | "liveTranscript"
   | "telegram"
   | "telegramClose"
@@ -249,6 +253,7 @@ export interface TabMenuInput extends TabMenuContext {
   surface: TabMenuSurface;
   canRename: boolean;
   canClose: boolean;
+  canOpenMcpServers?: boolean;
   canOpenLiveTranscript?: boolean;
   pluginTabMenu: PluginTabMenuState;
   telegramThread: TelegramThreadMenuState | null;
@@ -666,6 +671,23 @@ export function buildTabMenu(input: TabMenuInput): TabMenuEntry[] {
   }
   const plugins = pluginsSubmenu(input);
   if (plugins) entries.push(plugins);
+  if (
+    input.canOpenMcpServers
+    && liveMcpVisible(input.descriptor?.agent_runtime, tab)
+    && !tab.remote_peer_id
+    && !tab.ownership
+    && !tab.neighbor_authority
+    && !tab.locked
+  ) {
+    entries.push({
+      kind: "item",
+      id: "mcp-servers",
+      testId: "tab-menu-mcp-servers",
+      label: TAB_MENU_LABELS.mcpServers,
+      icon: "mcpServers",
+      action: { type: "openMcpServers" },
+    });
+  }
   if (input.canOpenLiveTranscript && !tab.remote_peer_id && !tab.ownership && !tab.neighbor_authority && !tab.locked) {
     entries.push({ kind: "item", id: "live-transcript", testId: "tab-menu-live-transcript", label: TAB_MENU_LABELS.liveTranscript, icon: "liveTranscript", action: { type: "openLiveTranscript" } });
   }

@@ -32,7 +32,6 @@ pub(crate) struct DispatchBriefInput<'a> {
     sections: &'a [TaskSection],
     personality: Option<&'a str>,
     id: &'a str,
-    kind: &'a str,
 }
 
 impl<'a> From<(&'a WorkerTaskPreparationRead, &'a TaskDispatchPreflightRead)>
@@ -46,7 +45,6 @@ impl<'a> From<(&'a WorkerTaskPreparationRead, &'a TaskDispatchPreflightRead)>
             sections: &preparation.brief.sections,
             personality: preparation.personality.as_deref(),
             id: &task.id,
-            kind: &task.kind,
         }
     }
 }
@@ -59,7 +57,6 @@ impl<'a> From<(&'a Task, &'a [TaskSection])> for DispatchBriefInput<'a> {
             sections,
             personality: task.personality.as_deref(),
             id: &task.id,
-            kind: &task.kind,
         }
     }
 }
@@ -80,15 +77,17 @@ pub(crate) fn build_brief_with_manifest<'a>(
         manifest,
         authorized_gates,
     );
-    if input.kind == "unplanned" {
-        brief.push_str("\n## Worker report\nWhen ready for review, run exactly:\n");
-        brief.push_str(
-            &codeterm_service_core::service::plan::task_attempts::task_report_command(
-                plan_id, input.id,
-            ),
-        );
-        brief.push('\n');
-    }
+    brief.push_str(
+        "\n## Worker report\nWrite your final report in your pad as `report.md`, then when ready for review run:\n",
+    );
+    brief.push_str(
+        &codeterm_service_core::service::plan::task_attempts::task_report_command(
+            plan_id, input.id,
+        ),
+    );
+    brief.push_str(
+        "\nUse `--status in_review` when ready for review (never `--status done`; only the Plan owner accepts and closes tasks), or `--status partial` / `--status blocked` when unfinished.\n",
+    );
     brief
 }
 

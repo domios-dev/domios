@@ -40,6 +40,8 @@ test('resume picks the first unfinished stage from observed state alone', () => 
     assert.deepEqual([nextStage(state).id, nextStage(state).status], [id, status], `${id} from ${JSON.stringify(state).slice(0, 80)}`);
   }
   assert.equal(nextStage({ ...fleetDone, reportWritten: true }), null);
+  const keptLocal = fleetDone.fleet.map(peer => (peer.name === 'local' ? { ...peer, version: '1.24.2', held: true } : peer));
+  assert.equal(nextStage({ ...fleetDone, fleet: keptLocal }).id, 'report');
 });
 
 test('a release line missing the published master merges it first, even after a push, but never after the merge', () => {

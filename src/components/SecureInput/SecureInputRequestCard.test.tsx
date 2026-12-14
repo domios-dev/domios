@@ -6,6 +6,9 @@ import {
   type SecureInputRequestView,
 } from "./SecureInputRequestCard";
 
+const nativeBridgeMock = vi.hoisted(() => ({ openUrl: vi.fn() }));
+vi.mock("../../lib/nativeBridge", () => ({ nativeBridge: nativeBridgeMock }));
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function sampleRequest(
@@ -25,6 +28,23 @@ function sampleRequest(
     expiresAtMs: 301_000,
     ...overrides,
   };
+}
+
+function makeDeliveredSubmit(
+  request: SecureInputRequestView,
+  overrides: Partial<SecureInputRequestView> = {},
+) {
+  return vi.fn(
+    async (
+      _requestId: string,
+      _value: string,
+      _expectedInstallationId: string,
+    ): Promise<SecureInputRequestView> => ({
+      ...request,
+      status: "delivered",
+      ...overrides,
+    }),
+  );
 }
 
 function setInputValue(input: HTMLInputElement, value: string): void {
@@ -336,6 +356,299 @@ describe("SecureInputRequestCard", () => {
       expect(buttons[0].getAttribute("aria-label")).toBe("Dismiss");
       await act(async () => buttons[0].click());
       expect(onDismiss).toHaveBeenCalledWith("sir_ui_test_1");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("renders one owner-only browser action for verified HTTPS destinations without exposing raw OAuth URL in DOM text", async () => {
+    nativeBridgeMock.openUrl.mockReset();
+    nativeBridgeMock.openUrl.mockResolvedValue(undefined);
+    const officialUrl = "https://claude.ai/oauth/authorize?client_id=abc&state=hidden-oauth-state-99";
+    const req = sampleRequest({
+      isRemote: false,
+      targetMachineName: "local-dev",
+      consumer: {
+        type: "provider_login",
+        tab_id: "tab-claude-1",
+        provider_id: "claude",
+        account: "work",
+        login_id: "login-1",
+        nonce: "nonce-1",
+        epoch: 3,
+      },
+      targetLabel: "provider-login:tab-claude-1",
+      kind: "code",
+      reason: "Complete Claude sign-in for work account",
+      browserAction: {
+        url: officialUrl,
+        destinationHost: "claude.ai",
+        accountLabel: "owner@example.test",
+        billingMode: "subscription",
+        cliAuthState: "signed_out",
+        sdkAuthState: "missing",
+        entitlementState: "blocked_unverified",
+        nextAction: "Open official Claude sign-in page and paste the single-use code",
+        callbackSupported: true,
+      },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={req}
+            onSubmit={makeDeliveredSubmit(req, { browserAction: null })}
+            onRefuse={vi.fn(async () => {})}
+          />,
+        );
+      });
+
+      expect(host.textContent).toContain("Destination: claude.ai");
+      expect(host.textContent).toContain("Target: local-dev");
+      expect(host.textContent).toContain("Account: owner@example.test");
+      expect(host.textContent).toContain("Billing: subscription");
+      expect(host.textContent).toContain("CLI: signed_out");
+      expect(host.textContent).toContain("SDK: missing");
+      expect(host.textContent).toContain("Entitlement: blocked_unverified");
+      expect(host.textContent).not.toContain("hidden-oauth-state-99");
+      expect(host.innerHTML).not.toContain("hidden-oauth-state-99");
+
+      const openButtons = Array.from(host.querySelectorAll("button")).filter((b) =>
+        b.textContent?.includes("Open sign-in page"),
+      );
+      expect(openButtons).toHaveLength(1);
+      await act(async () => openButtons[0].click());
+      expect(nativeBridgeMock.openUrl).toHaveBeenCalledExactlyOnceWith(officialUrl);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("refuses spoofed browser action host and hides code form when callback is unsupported", async () => {
+    nativeBridgeMock.openUrl.mockReset();
+    const req = sampleRequest({
+      consumer: { type: "provider_login", tab_id: "tab-claude-2", provider_id: "claude" },
+      kind: "code",
+      reason: "Browser sign-in without code callback",
+      browserAction: {
+        url: "https://evil.example/oauth/authorize?state=spoof",
+        destinationHost: "claude.ai",
+        callbackSupported: false,
+      },
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={req}
+            onSubmit={makeDeliveredSubmit(req)}
+            onRefuse={vi.fn(async () => {})}
+          />,
+        );
+      });
+      const openButtons = Array.from(host.querySelectorAll("button")).filter((b) =>
+        b.textContent?.includes("Open sign-in page"),
+      );
+      expect(openButtons).toHaveLength(0);
+
+      // Valid host with callbackSupported=false shows browser action without guessing code input.
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={{
+              ...req,
+              browserAction: {
+                url: "https://claude.ai/oauth/authorize?state=ok",
+                destinationHost: "claude.ai",
+                callbackSupported: false,
+              },
+            }}
+            onSubmit={makeDeliveredSubmit(req)}
+            onRefuse={vi.fn(async () => {})}
+          />,
+        );
+      });
+      expect(host.querySelector('input[type="password"]')).toBeNull();
+      expect(
+        Array.from(host.querySelectorAll("button")).filter((b) =>
+          b.textContent?.includes("Open sign-in page"),
+        ),
+      ).toHaveLength(1);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("updates a pending remote ProviderLogin card in place when the sign-in link arrives late and clears it on cancel", async () => {
+    const baseReq = sampleRequest({
+      requestId: "sir_late_remote_1",
+      isRemote: true,
+      targetMachineName: "peer-work",
+      consumer: {
+        type: "provider_login",
+        tab_id: "tab-remote-7",
+        provider_id: "claude",
+        account: "default",
+        login_id: "login-late-1",
+        nonce: "nonce-late-1",
+        epoch: 2,
+      },
+      targetLabel: "provider-login:tab-remote-7",
+      kind: "code",
+      reason: "Sign in on peer-work",
+      browserAction: null,
+    });
+    const refreshedReq: SecureInputRequestView = {
+      ...baseReq,
+      browserAction: {
+        url: "https://claude.ai/oauth/authorize?state=late-verified",
+        destinationHost: "claude.ai",
+        accountLabel: "owner@example.test",
+        billingMode: "subscription",
+        callbackSupported: true,
+      },
+    };
+    const onRefresh = vi.fn(async () => refreshedReq);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={baseReq}
+            onSubmit={makeDeliveredSubmit(baseReq)}
+            onRefuse={vi.fn(async () => {})}
+            onRefreshBrowserAction={onRefresh}
+          />,
+        );
+      });
+      // Initially waiting: no stale or premature sign-in link button.
+      expect(host.textContent).toContain("Waiting for verified sign-in link from peer-work");
+      expect(host.textContent).not.toContain("Open sign-in page");
+
+      // Owner-triggered refresh updates the SAME request card in place once URL appears.
+      const checkBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Check sign-in link"),
+      )!;
+      await act(async () => {
+        checkBtn.click();
+      });
+      expect(onRefresh).toHaveBeenCalledWith("sir_late_remote_1");
+      expect(host.textContent).toContain("Open sign-in page");
+      expect(host.textContent).toContain("Destination: claude.ai");
+
+      // Target cancellation or cleared browserAction removes stale action immediately.
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={{ ...baseReq, browserAction: null }}
+            onSubmit={makeDeliveredSubmit(baseReq)}
+            onRefuse={vi.fn(async () => {})}
+            onRefreshBrowserAction={onRefresh}
+          />,
+        );
+      });
+      expect(host.textContent).not.toContain("Open sign-in page");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("requires explicit owner start authorization for unstarted remote assisted login without auto-starting", async () => {
+    const baseReq = sampleRequest({
+      requestId: "sir_o3a_unstarted_1",
+      targetInstallationId: "inst-peer-b",
+      targetMachineName: "peer-b",
+      isRemote: true,
+      requesterPeerId: "inst-peer-b",
+      requesterTabId: "helper-tab-b",
+      targetProfile: "corp",
+      awaitingOwnerStart: true,
+      ownerStartMethods: [
+        { id: "subscription", label: "Subscription", paidBilling: false },
+        { id: "console", label: "Console", paidBilling: true },
+        { id: "sso", label: "SSO", paidBilling: false },
+      ],
+      consumer: {
+        type: "provider_login",
+        tab_id: "claude-tab-b",
+        provider_id: "claude",
+        account: "default",
+      },
+      targetLabel: "provider-login:claude-tab-b",
+      kind: "code",
+      reason: "Authenticate Claude on peer-b",
+      browserAction: null,
+    });
+    const startedReq: SecureInputRequestView = {
+      ...baseReq,
+      awaitingOwnerStart: false,
+      ownerStartMethods: null,
+      consumer: {
+        type: "provider_login",
+        tab_id: "claude-tab-b",
+        provider_id: "claude",
+        account: "default",
+        login_id: "fresh-login-1",
+        nonce: "fresh-nonce-1",
+        epoch: 1,
+        method_id: "subscription",
+      },
+      browserAction: {
+        url: "https://claude.ai/oauth/authorize?state=owner-started",
+        destinationHost: "claude.ai",
+        callbackSupported: true,
+      },
+    };
+    const onAuthorizeStart = vi.fn(async () => startedReq);
+    const onRefuse = vi.fn(async () => {});
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <SecureInputRequestCard
+            request={baseReq}
+            onSubmit={makeDeliveredSubmit(baseReq)}
+            onRefuse={onRefuse}
+            onAuthorizeProviderLoginStart={onAuthorizeStart}
+          />,
+        );
+      });
+      // Must NOT auto-start or show a premature code input or open link; marks paid billing clearly.
+      expect(onAuthorizeStart).not.toHaveBeenCalled();
+      expect(host.querySelector('input[type="password"]')).toBeNull();
+      expect(host.textContent).not.toContain("Open sign-in page");
+      expect(host.textContent).toContain("Nothing has started on peer-b yet");
+      expect(host.textContent).toContain("Account: default");
+      expect(host.textContent).toContain("Profile: corp");
+      expect(host.textContent).toContain("Console (API billing)");
+
+      const startBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Authorize & start sign-in"),
+      )!;
+      await act(async () => {
+        startBtn.click();
+      });
+      expect(onAuthorizeStart).toHaveBeenCalledWith(
+        "sir_o3a_unstarted_1",
+        "inst-peer-b",
+        "subscription",
+      );
+      expect(host.textContent).toContain("Open sign-in page");
+      expect(host.querySelector('input[type="password"]')).not.toBeNull();
     } finally {
       await act(async () => root.unmount());
       host.remove();

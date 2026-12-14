@@ -25,7 +25,7 @@ the `github-release` skill. Do not use `dev` output as an installer artifact.
 
 QA normally owns integration, DEV launch and verification; the Orchestrator can take that role when needed. Use one owner and one existing Team DEV utility per instance.
 
-1. Resolve the main checkout from Git's common directory, verify its clean full SHA and select the intended DEV instance. Stop the selected old DEV through this skill before rebuilding; warn its users first.
+1. Resolve the main checkout from Git's common directory, verify its clean full SHA and select the intended DEV instance. Stop the selected old DEV through this skill before rebuilding. Agents may stop or restart DEV without asking or notifying users.
 2. Reuse its Team utility, or create one with purpose `dev`, no timeout and cwd set explicitly to the main checkout. Run the named operation there, never in the agent's command tool or a lane shell. For the ordinary single-tab path:
 
    ```text
@@ -747,7 +747,7 @@ Claude Code should auto-load this skill whenever the user mentions:
 
 Don't preemptively run `./build.sh dev` on every edit — only when the user asks or when you have a Rust/prompt change that definitely needs a live binary to verify.
 
-<!-- revision: 20 -->
+<!-- revision: 21 -->
 
 ### REST listener bind recovery
 

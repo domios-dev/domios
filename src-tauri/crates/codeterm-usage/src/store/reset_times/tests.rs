@@ -68,6 +68,23 @@ fn expired_newer_reset_does_not_resurrect_an_older_reset() {
 }
 
 #[test]
+fn a_passed_reset_restarts_only_the_reading_taken_before_it() {
+    let store = UsageStore::open_in_memory().unwrap();
+    store
+        .insert_runtime_snapshot(&sample(100, Some(900), Some(500), None))
+        .unwrap();
+    let row = projected(&store, None, 499);
+    assert_eq!((row.session_pct, row.weekly_pct), (Some(20.0), Some(40.0)));
+    let row = projected(&store, None, 500);
+    assert_eq!((row.session_pct, row.weekly_pct), (Some(20.0), Some(0.0)));
+    assert_eq!(row.weekly_resets_at, None);
+    store
+        .insert_runtime_snapshot(&sample(600, None, None, None))
+        .unwrap();
+    assert_eq!(projected(&store, None, 700).weekly_pct, Some(40.0));
+}
+
+#[test]
 fn resets_never_cross_provider_or_account_boundaries() {
     let store = UsageStore::open_in_memory().unwrap();
     store

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import type { Tab } from "../../lib/types";
 import { BusyState } from "../shared/BusyState";
 import { KebabGlyph } from "../shared/RowMenuButton";
@@ -12,9 +12,10 @@ interface TabActionsMenuProps {
   busy: boolean;
   onAction: (action: TabMenuAction) => void;
   onOpen?: () => void;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
 }
 
-export function TabActionsMenu({ tab, entries, busy, onAction, onOpen }: TabActionsMenuProps) {
+export function TabActionsMenu({ tab, entries, busy, onAction, onOpen, triggerRef }: TabActionsMenuProps) {
   const [open, setOpen] = useState(false);
   return (
     <TabMenu
@@ -29,6 +30,7 @@ export function TabActionsMenu({ tab, entries, busy, onAction, onOpen }: TabActi
       }}
       trigger={
         <button
+          ref={triggerRef}
           type="button"
           data-testid="tab-actions-trigger"
           aria-label="Tab actions"

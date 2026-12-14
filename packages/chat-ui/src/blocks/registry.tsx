@@ -28,7 +28,7 @@ export function renderDsCard(block: DsBlock, segmentId = "card"): React.ReactNod
     case "plugin": return <PluginBlock pluginId={block.id} source={source} />;
     case "connect": return <ConnectBlock bridgeId={block.bridge} source={source} />;
     case "setting": return <SettingBlock settingKey={block.key} source={source} />;
-    case "choice": return <ChoiceBlock options={block.options} source={source} />;
+    case "choice": return <ChoiceBlock options={block.options} source={source} variant={block.variant} />;
     case "agent": return <AgentBlock tabRef={block.tab} source={source} />;
     case "job": return <JobBlock jobRef={block.ref} source={source} />;
     case "checklist": return <ChecklistBlock checklistId={block.id} source={source} renderBlock={renderNestedBlock} />;

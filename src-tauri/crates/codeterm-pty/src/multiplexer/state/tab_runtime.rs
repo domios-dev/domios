@@ -126,6 +126,7 @@ impl MultiplexerState {
             boot_stage: None,
             boot_failure_reason: None,
             provisional_launch: None,
+            input_launch_nonce: None,
         };
         self.tabs.insert(tab_id.clone(), tab);
         tab_id

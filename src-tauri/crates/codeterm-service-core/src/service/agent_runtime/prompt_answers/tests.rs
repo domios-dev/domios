@@ -53,6 +53,7 @@ fn exact_request_identity_rejects_epoch_binding_and_typed_id_changes() {
         thread: context.thread_id.clone(),
         prompt,
         kind: PromptKind::Structured,
+        detail: None,
         claimed: false,
     };
     assert!(matching_entry(&entry, &context, &identity));
@@ -266,5 +267,94 @@ fn pending_requests_cancelled_before_interrupt_and_prompts_resolved() {
         }
         assert!(ids.contains(&serde_json::json!(11)));
         assert!(ids.contains(&serde_json::json!("opaque-id")));
+    });
+}
+
+#[test]
+fn permission_publishes_single_notification_and_structured_question_stays_independent() {
+    use codeterm_plugin::agent_runtime::PendingRuntimeRequest;
+    crate::async_runtime::block_on(async {
+        let source = r#"module.exports = {
+            runtimePlan(ctx, op) {
+                return {action:{kind:'reply',requestId:op.requestId,result:{kind:'success',value:{ok:true}}},state:null};
+            },
+            runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
+            runtimeReduce() { return {state:null,events:[]}; }
+        };"#;
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(source);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+
+        // 1. Permission prompt emits one action_needed notification; resolving clears it.
+        let perm_id = RpcId::String("perm-notif-1".into());
+        let perm_prompt = prompt();
+        session.prompts.lock().insert(
+            perm_id.clone(),
+            engine::OutstandingRequest {
+                request: PendingRuntimeRequest {
+                    request_id: perm_id.clone(),
+                    method: "permission/request".into(),
+                    params: serde_json::json!({"threadId":"own-thread"}),
+                },
+                prompt: Some(perm_prompt.clone()),
+                permission: None,
+            },
+        );
+        let before_count = svc.notif.lock().list(false).len();
+        publish_with_detail(
+            svc,
+            &session,
+            perm_id.clone(),
+            perm_prompt,
+            PromptKind::Permission,
+            Some(serde_json::json!([{"path":"a.ts"}])),
+            None,
+        );
+        assert_eq!(svc.notif.lock().list(false).len(), before_count + 1);
+        assert!(session.state.lock().pending_prompt_detail.is_some());
+
+        // 2. Concurrent structured AskUserQuestion does NOT emit a permission notification
+        //    and takes over pending_prompt_detail once head permission resolves.
+        let q_id = RpcId::String("q-elic-2".into());
+        let q_prompt: PendingPrompt = serde_json::from_value(serde_json::json!({
+            "question": "Pick one?",
+            "options": []
+        }))
+        .unwrap();
+        session.prompts.lock().insert(
+            q_id.clone(),
+            engine::OutstandingRequest {
+                request: PendingRuntimeRequest {
+                    request_id: q_id.clone(),
+                    method: "question/request".into(),
+                    params: serde_json::json!({"threadId":"own-thread"}),
+                },
+                prompt: Some(q_prompt.clone()),
+                permission: None,
+            },
+        );
+        publish_with_detail(
+            svc,
+            &session,
+            q_id.clone(),
+            q_prompt,
+            PromptKind::Structured,
+            None,
+            Some(serde_json::json!({"mode":"questions","message":"Pick one?","questions":[]})),
+        );
+        assert_eq!(svc.notif.lock().list(false).len(), before_count + 1);
+
+        resolve(svc, &session, &perm_id);
+        let detail = session.state.lock().pending_prompt_detail.clone();
+        assert_eq!(
+            detail
+                .as_ref()
+                .and_then(|d| d.get("elicitation"))
+                .and_then(|e| e.get("mode"))
+                .and_then(|m| m.as_str()),
+            Some("questions")
+        );
+        resolve(svc, &session, &q_id);
+        assert!(session.state.lock().pending_prompt_detail.is_none());
     });
 }

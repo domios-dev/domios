@@ -8,6 +8,7 @@ const TASK_ID = /^[A-Za-z0-9_-]{1,256}$/;
 function notificationEndState(status: string | undefined): "completed" | "killed" | "failed" | undefined {
   if (status === "completed" || status === "killed" || status === "failed") return status;
   if (status === "stopped") return "killed";
+  if (status === "error") return "failed";
   return undefined;
 }
 
@@ -15,6 +16,17 @@ function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
+}
+
+function validId(value: unknown): string | undefined {
+  return typeof value === "string" && TASK_ID.test(value) ? value : undefined;
+}
+
+function validShellOutputPath(path: unknown, session: unknown, id: string): string | undefined {
+  if (typeof path !== "string" || typeof session !== "string") return undefined;
+  const [root, key, owner, directory, filename] = path.split(/[\\/]/).slice(-5);
+  return /^claude(?:-[0-9]+)?$/.test(root ?? "") && key && owner === session
+    && directory === "tasks" && filename === `${id}.output` ? path : undefined;
 }
 
 function shellOutputPath(content: unknown, session: unknown, id: string): string | undefined {
@@ -26,11 +38,30 @@ function shellOutputPath(content: unknown, session: unknown, id: string): string
     if (!block.content.startsWith(prefix)) continue;
     const end = block.content.indexOf(". You will be notified", prefix.length);
     if (end < 0) continue;
-    const path = block.content.slice(prefix.length, end);
-    const [root, key, owner, directory, filename] = path.split(/[\\/]/).slice(-5);
-    return /^claude(?:-[0-9]+)?$/.test(root ?? "") && key && owner === session
-      && directory === "tasks" && filename === `${id}.output` ? path : undefined;
+    return validShellOutputPath(block.content.slice(prefix.length, end), session, id);
   }
+}
+
+function classifyTaskKind(taskType: unknown, hasAgentId: boolean): "shell" | "subagent" | undefined {
+  const normalized = typeof taskType === "string" ? taskType.trim().toLowerCase() : "";
+  if (normalized === "local_bash" || normalized === "bash" || normalized === "shell"
+    || normalized === "command" || normalized === "monitor") {
+    return "shell";
+  }
+  if (normalized === "local_agent" || normalized === "remote_agent"
+    || normalized === "in_process_teammate" || normalized === "subagent" || normalized === "agent") {
+    return "subagent";
+  }
+  return !normalized && hasAgentId ? "subagent" : undefined;
+}
+
+function systemTaskId(row: Record<string, unknown>, patch: Record<string, unknown> | null, kind: "shell" | "subagent" | undefined): string | undefined {
+  const direct = validId(row.task_id) ?? validId(patch?.task_id);
+  if (direct) return direct;
+  if (kind === "subagent") {
+    return validId(row.agent_id) ?? validId(row.subagent_id) ?? validId(patch?.agent_id);
+  }
+  return undefined;
 }
 
 function boundedLabel(value: unknown): string | undefined {
@@ -60,7 +91,7 @@ export function parseBackgroundToolCalls(value: unknown): BackgroundToolCall[] {
     const name = typeof block.name === "string" ? block.name.trim() : "";
     const lower = name.toLowerCase();
     const input = object(block.input);
-    if (lower === "bash" || lower === "shell" || lower === "exec") {
+    if (lower === "bash" || lower === "shell" || lower === "exec" || lower === "powershell" || lower === "pwsh") {
       const command = boundedLabel(input?.command);
       if (command) calls.push({ id: block.id, label: command, kind: "shell" });
     } else if ((name === "Agent" || name === "Task") && typeof input?.prompt === "string") {
@@ -77,6 +108,84 @@ export function parseBackgroundWork(value: unknown): BackgroundWorkObservation[]
   if (row.type === "summary" || row.isCompactSummary === true
     || (row.type === "system" && ["compact_boundary", "init", "resume"].includes(String(row.subtype)))) {
     return [{ id: "", state: "session_boundary" }];
+  }
+  if (row.type === "system") {
+    const subtype = typeof row.subtype === "string" ? row.subtype : "";
+    const session = row.sessionId ?? row.session_id;
+    if (subtype === "task_started") {
+      if (row.is_backgrounded === false) return [];
+      const kind = classifyTaskKind(row.task_type, Boolean(validId(row.agent_id) || validId(row.subagent_id)));
+      const id = systemTaskId(row, null, kind);
+      if (!id) return [];
+      const label = kind === "shell"
+        ? boundedLabel(row.command ?? row.description)
+        : boundedLabel(row.description ?? row.command);
+      const toolUseId = validId(row.tool_use_id);
+      const outputPath = kind === "shell" ? validShellOutputPath(row.output_file ?? row.output_path, session, id) : undefined;
+      return [{
+        id,
+        state: "running",
+        ...(kind && { kind }),
+        ...(label && { label }),
+        ...(toolUseId && { tool_use_id: toolUseId }),
+        ...(outputPath && { output_path: outputPath }),
+      }];
+    }
+    if (subtype === "task_updated") {
+      const patch = object(row.patch);
+      if (!patch) return [];
+      const kind = classifyTaskKind(
+        patch.task_type ?? row.task_type,
+        Boolean(validId(row.agent_id) || validId(row.subagent_id) || validId(patch.agent_id)),
+      );
+      const id = systemTaskId(row, patch, kind);
+      if (!id) return [];
+      const toolUseId = validId(row.tool_use_id ?? patch.tool_use_id);
+      const label = kind === "shell"
+        ? boundedLabel(patch.command ?? row.command ?? patch.description ?? row.description)
+        : boundedLabel(patch.description ?? row.description ?? patch.command ?? row.command);
+      const endState = notificationEndState(typeof patch.status === "string" ? patch.status : undefined);
+      if (endState) {
+        return [{
+          id,
+          state: endState,
+          ...(kind && { kind }),
+          ...(label && { label }),
+          ...(toolUseId && { tool_use_id: toolUseId }),
+        }];
+      }
+      if (patch.is_backgrounded === true) {
+        const outputPath = kind === "shell"
+          ? validShellOutputPath(patch.output_file ?? patch.output_path ?? row.output_file ?? row.output_path, session, id)
+          : undefined;
+        return [{
+          id,
+          state: "running",
+          ...(kind && { kind }),
+          ...(label && { label }),
+          ...(toolUseId && { tool_use_id: toolUseId }),
+          ...(outputPath && { output_path: outputPath }),
+        }];
+      }
+      return [];
+    }
+    if (subtype === "task_notification") {
+      const endState = notificationEndState(typeof row.status === "string" ? row.status : undefined);
+      if (!endState) return [];
+      const kind = classifyTaskKind(row.task_type, Boolean(validId(row.agent_id) || validId(row.subagent_id)));
+      const id = systemTaskId(row, null, kind);
+      if (!id) return [];
+      const toolUseId = validId(row.tool_use_id);
+      const label = boundedLabel(row.description ?? row.command);
+      return [{
+        id,
+        state: endState,
+        ...(kind && { kind }),
+        ...(label && { label }),
+        ...(toolUseId && { tool_use_id: toolUseId }),
+      }];
+    }
+    return [];
   }
   const result = object(row.toolUseResult);
   const content = object(row.message)?.content;

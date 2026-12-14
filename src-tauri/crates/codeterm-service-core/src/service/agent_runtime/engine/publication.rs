@@ -58,6 +58,9 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
                 serde_json::to_value(submission).unwrap_or(Value::Null),
             );
         }
+        if let Some(auth_authority) = session.login.lock().auth_authority.clone() {
+            snapshot.insert("authAuthority".into(), auth_authority);
+        }
         snapshot.insert(
             "auth".into(),
             serde_json::to_value(session.auth.lock().clone()).unwrap_or(Value::Null),
@@ -129,6 +132,19 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
                 snapshot.insert(
                     "loginTerminal".into(),
                     Value::Bool(login.terminal_command.is_some()),
+                );
+            }
+            if let Some(cli_login) = adapter.cli_login() {
+                snapshot
+                    .entry("loginProviderName".to_owned())
+                    .or_insert_with(|| Value::String(adapter.display_name().into()));
+                snapshot.insert(
+                    "loginChoices".into(),
+                    serde_json::json!(cli_login
+                        .methods
+                        .iter()
+                        .map(|method| serde_json::json!({"id": method.id, "label": method.label}))
+                        .collect::<Vec<_>>()),
                 );
             }
             if let Some(methods) = super::super::auth_env::selected_profile(svc, tab, session)

@@ -206,6 +206,9 @@ pub use state::{
 pub use store_db::{
     AttemptLanePathRead, CompareAttemptProjection, CompareTaskProjection, SectionRefRow,
 };
+pub use store_queries::{
+    decide_plan_delete, LivePlanTabProbe, PlanDeleteDecision, PlanDeleteWorkerCandidate,
+};
 pub use task_dispatch::{
     ambiguous_subject_cause, superseded_subject_cause, unresolved_subject_cause, DispatchRollback,
     DispatchStart, DispatchStartupOwner, DispatchUndo, LiveTabAttempt, LiveTaskAttemptRead,
@@ -213,9 +216,9 @@ pub use task_dispatch::{
     ACK_CAUSE_NO_LIVE_ATTEMPT, ACK_CAUSE_PLAN_NOT_ACTIVE, ACK_CAUSE_TASK_NOT_OPEN,
 };
 pub use types::{
-    IndexEntry, NewTask, OpenSubtask, PlanError, PlanIncident, ReconcileFixResult, SpecIndexEntry,
-    SplitParentReason, TaskLaneUpdate, RPC_DISPATCH_IN_FLIGHT, RPC_INTERNAL_ERROR, RPC_NOT_FOUND,
-    RPC_UNAUTHORIZED_GATE_CLAIM,
+    IndexEntry, LivePlanWorker, NewTask, OpenSubtask, PlanError, PlanIncident, ReconcileFixResult,
+    SpecIndexEntry, SplitParentReason, TaskLaneUpdate, RPC_DISPATCH_IN_FLIGHT, RPC_INTERNAL_ERROR,
+    RPC_NOT_FOUND, RPC_UNAUTHORIZED_GATE_CLAIM,
 };
 
 pub struct PlanStore {

@@ -47,7 +47,7 @@ export function scanText(path, text, allowances = []) {
       if (rule === 'captured-report' && !/\.(?:json|jsonl|ndjson|txt|cast)$/i.test(path)) continue;
       if (!candidate(rule, match[0])) continue;
       const digest = fingerprint(match[0]);
-      if (allowances.some(entry => entry.path === path && entry.rule === rule && entry.sha256 === digest && entry.reason?.trim())) continue;
+      if (allowances.some(entry => entry.fileSha256 === undefined && entry.path === path && entry.rule === rule && entry.sha256 === digest && entry.reason?.trim())) continue;
       findings.push({ path, line: text.slice(0, match.index).split('\n').length, rule, sha256: digest, offset: match.index });
     }
   }
@@ -55,6 +55,8 @@ export function scanText(path, text, allowances = []) {
 }
 
 function scanFile(absolute, path, expectedBytes, allowances) {
+  const pinned = allowances.filter(entry => entry.path === path && entry.fileSha256 !== undefined);
+  const hash = pinned.length ? createHash('sha256') : null;
   const descriptor = openSync(absolute, 'r');
   const decoder = new StringDecoder('utf8');
   const buffer = Buffer.alloc(64 * 1024);
@@ -63,6 +65,7 @@ function scanFile(absolute, path, expectedBytes, allowances) {
   try {
     while (true) {
       const size = readSync(descriptor, buffer);
+      hash?.update(buffer.subarray(0, size));
       bytes += size;
       if (bytes > expectedBytes) throw new Error('tracked file changed during scan');
       const text = carry + (size ? decoder.write(buffer.subarray(0, size)) : decoder.end());
@@ -74,7 +77,11 @@ function scanFile(absolute, path, expectedBytes, allowances) {
     }
     if (bytes !== expectedBytes) throw new Error('tracked file changed during scan');
   } finally { closeSync(descriptor); }
-  return findings;
+  if (!hash) return findings;
+  // A detector prefix alone cannot distinguish a redaction pattern from a real credential.
+  const fileSha256 = hash.digest('hex');
+  return findings.filter(finding => !pinned.some(entry => entry.fileSha256 === fileSha256
+    && entry.rule === finding.rule && entry.sha256 === finding.sha256 && entry.reason?.trim()));
 }
 
 export function scanRepository(root, allowances) {
@@ -98,6 +105,11 @@ function main() {
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
   const allowances = JSON.parse(readFileSync(resolve(root, 'scripts/public-privacy-allowlist.json'), 'utf8'));
   if (!Array.isArray(allowances) || allowances.some(entry => typeof entry.path !== 'string' || !/^[a-f\d]{64}$/.test(entry.sha256) || !rules.some(([rule]) => rule === entry.rule) || !entry.reason?.trim())) throw new Error('invalid privacy policy');
+  for (const entry of allowances) {
+    if (entry.fileSha256 !== undefined || entry.rule === 'firebase-web-key') {
+      if (typeof entry.fileSha256 !== 'string' || !/^[a-f\d]{64}$/.test(entry.fileSha256)) throw new Error('invalid privacy file pin');
+    }
+  }
   const result = scanRepository(root, allowances);
   for (const finding of result.findings) console.error(`${finding.path}:${finding.line}: ${finding.rule} [redacted]`);
   console.log(`public-privacy: ${result.files} tracked files, ${result.bytes} bytes, ${result.findings.length} findings`);

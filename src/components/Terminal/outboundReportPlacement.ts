@@ -1,4 +1,4 @@
-import { timestampMs } from "@codeterm/chat-core";
+import { timestampMs, type NormalizedChatMessage, type TimelineItem, type ToolEvent } from "@codeterm/chat-core";
 
 export interface OutboundReportPlacement {
   /** Report indices to render after a message index; key -1 renders before the first. */
@@ -112,6 +112,42 @@ export function placeOutboundReports<M>(
  *  which Date.parse drops. Delegate to the canonical chat-core parser. */
 export function messageTimeMs(timestamp: string | undefined | null): number | null {
   return timestampMs(timestamp);
+}
+
+function finiteTimeMs(value: number | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function rowTimeMs(row: Pick<NormalizedChatMessage, "timestamp" | "toolStartedAtMs" | "toolCompletedAtMs">): number | null {
+  let oldest = timestampMs(row.timestamp);
+  for (const candidate of [finiteTimeMs(row.toolStartedAtMs), finiteTimeMs(row.toolCompletedAtMs)]) {
+    if (candidate != null && (oldest == null || candidate < oldest)) oldest = candidate;
+  }
+  return oldest;
+}
+
+function toolEventTimeMs(event: ToolEvent): number | null {
+  let oldest = rowTimeMs(event.message);
+  const members = event.commandBatch ?? event.stream?.members ?? event.editRun ?? event.toolRun?.members;
+  if (members) {
+    for (const member of members) {
+      const candidate = toolEventTimeMs(member);
+      if (candidate != null && (oldest == null || candidate < oldest)) oldest = candidate;
+    }
+  }
+  return oldest;
+}
+
+/** Earliest authoritative timestamp on a rendered chat entry, including live tool lifecycle times. */
+export function chatEntryTimeMs(entry: {
+  msg: Pick<NormalizedChatMessage, "timestamp" | "toolStartedAtMs" | "toolCompletedAtMs">;
+  item?: TimelineItem;
+}): number | null {
+  const fromMsg = rowTimeMs(entry.msg);
+  const fromItem = entry.item?.kind === "tool" ? toolEventTimeMs(entry.item.event) : null;
+  if (fromMsg == null) return fromItem;
+  if (fromItem == null) return fromMsg;
+  return Math.min(fromMsg, fromItem);
 }
 
 /** Daemon report events stamp epoch-seconds while transcript stamps parse to

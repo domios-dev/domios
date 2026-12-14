@@ -3454,7 +3454,39 @@ function current(ctx, raw) {
   const old = object2(raw);
   if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return { protocol: "v2", epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, seen: [], evidenced: [], completed: [], pendingPrompts: [], parts: /* @__PURE__ */ Object.create(null), inputs: inputState() };
   const state = old;
-  return { ...state, inputs: inputState(state.inputs), seen: [...state.seen], evidenced: [...state.evidenced], completed: [...state.completed], pendingPrompts: [...state.pendingPrompts ?? []], parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part, part: { ...part.part } }])) };
+  return { ...state, ...state.retry ? { retry: { ...state.retry } } : {}, inputs: inputState(state.inputs), seen: [...state.seen], evidenced: [...state.evidenced], completed: [...state.completed], pendingPrompts: [...state.pendingPrompts ?? []], parts: Object.fromEntries(Object.entries(state.parts).map(([id, part]) => [id, { ...part, part: { ...part.part } }])) };
+}
+function retryStatusLineV2(data) {
+  const attempt = typeof data.attempt === "number" && Number.isSafeInteger(data.attempt) && data.attempt > 0 ? ` (attempt ${data.attempt})` : "";
+  return `Retrying${attempt}`;
+}
+function activeExecutionTurn(ctx, state) {
+  if (state.compacting || state.pendingPrompts.length > 0) return void 0;
+  if (state.compactionExecution && state.turn === state.compactionExecution) return void 0;
+  if (state.inputs.lifecycle !== void 0) {
+    if (!state.turn || state.completed.includes(state.turn)) return void 0;
+    const execution = state.inputs.executions.find((entry) => entry.turn === state.turn);
+    return execution && execution.end === void 0 ? state.turn : void 0;
+  }
+  const candidate = state.turn ?? ctx.activeTurnId;
+  return candidate && !state.completed.includes(candidate) ? candidate : void 0;
+}
+function resetRetry(state) {
+  delete state.retry;
+  delete state.retryFloor;
+}
+function noteProgress(ctx, state, activeTurn, durable, hasDurableField, requireDurable, events) {
+  if (!activeTurn) return;
+  if (hasDurableField && durable === void 0) return;
+  if (durable !== void 0) {
+    if (state.inputs.lifecycle !== void 0 && durable <= state.inputs.lifecycle) return;
+    state.retryFloor = Math.max(state.retryFloor ?? 0, durable);
+  }
+  if (!state.retry) return;
+  if (requireDurable && (state.inputs.lifecycle !== void 0 || state.retry.seq !== void 0) && durable === void 0) return;
+  if (state.retry.seq !== void 0 && durable !== void 0 && durable <= state.retry.seq) return;
+  delete state.retry;
+  events.push({ kind: "turnState", threadId: ctx.threadId, turnId: activeTurn, state: "working" });
 }
 function echoed(ctx, state, data, sequence, created, events) {
   const id = text(data.inboxID), item = object2(data.item), payload = object2(item.payload);
@@ -3510,6 +3542,7 @@ function v2Reduce(ctx, raw, frames) {
     const deferredExecution = state.compacting && ["session.execution.started", "session.execution.succeeded"].includes(type);
     if (durable !== void 0 && !deferredExecution) observeDurable(state.inputs, durable);
     if (type === "session.compaction.started") {
+      resetRetry(state);
       state.compacting = true;
       state.compactionId = text(data.inputID) ?? id.replace(/^evt_/, "msg_");
       if (state.turn?.startsWith(`${ctx.threadId}:execution:`)) state.compactionExecution = state.turn;
@@ -3517,6 +3550,7 @@ function v2Reduce(ctx, raw, frames) {
       continue;
     }
     if (type === "session.compaction.ended") {
+      resetRetry(state);
       state.compacting = false;
       const model = object2(data.model);
       if (text(model.providerID) && text(model.id)) state.model = `${model.providerID}/${model.id}`;
@@ -3534,6 +3568,7 @@ function v2Reduce(ctx, raw, frames) {
       continue;
     }
     if (type === "session.compaction.failed") {
+      resetRetry(state);
       state.compacting = false;
       const errorMessage = text(object2(data.error).message) ?? "Context compaction failed";
       const itemId = state.compactionId ?? text(data.inputID) ?? id;
@@ -3548,6 +3583,7 @@ function v2Reduce(ctx, raw, frames) {
     if (frame.kind === "request") {
       const prompt2 = v2Prompt(ctx, frame);
       if (prompt2) {
+        delete state.retry;
         state.pendingPrompts.push(String(frame.requestId));
         events.push(prompt2, { kind: "turnState", threadId: ctx.threadId, ...turn ? { turnId: turn } : {}, state: "needs_input", detail: frame.method === "permission.asked" ? "awaitingApproval" : "awaitingInput" });
       }
@@ -3569,6 +3605,7 @@ function v2Reduce(ctx, raw, frames) {
       if (durable !== void 0 && !executionStarted(state.inputs, durable, actual)) continue;
       if (previous && previous.turn !== actual && !state.completed.includes(previous.turn)) state.completed.push(previous.turn);
       if (durable !== void 0 || turn && !state.completed.includes(turn)) {
+        resetRetry(state);
         state.turn = actual;
         events.push({ kind: "turnState", threadId: ctx.threadId, turnId: actual, state: "working" });
       }
@@ -3581,6 +3618,7 @@ function v2Reduce(ctx, raw, frames) {
       if (durable !== void 0 && !executionEnded(state.inputs, durable)) continue;
       if (type === "session.execution.succeeded" && state.compactionExecution && state.turn === state.compactionExecution) {
         if (!state.completed.includes(state.turn)) state.completed.push(state.turn);
+        resetRetry(state);
         delete state.turn;
         delete state.compactionExecution;
         continue;
@@ -3588,6 +3626,7 @@ function v2Reduce(ctx, raw, frames) {
       delete state.compactionExecution;
       if (!turn || !state.completed.includes(turn)) {
         if (turn) state.completed.push(turn);
+        resetRetry(state);
         state.pendingPrompts = [];
         const detail = type === "session.execution.failed" || type === "session.error" ? "failed" : type === "session.execution.interrupted" ? "interrupted" : void 0;
         if (detail === "failed") {
@@ -3596,6 +3635,23 @@ function v2Reduce(ctx, raw, frames) {
         }
         events.push({ kind: "turnState", threadId: ctx.threadId, ...turn ? { turnId: turn } : {}, state: "idle", ...detail ? { detail } : {} });
         delete state.turn;
+      }
+      continue;
+    }
+    if (type === "session.retry.scheduled") {
+      if (text(data.sessionID) !== ctx.threadId) continue;
+      if (data.assistantMessageID !== void 0 && !text(data.assistantMessageID)) continue;
+      if (event.durable !== void 0 && durable === void 0) continue;
+      const activeTurn2 = activeExecutionTurn(ctx, state);
+      if (!activeTurn2) continue;
+      if (state.inputs.lifecycle !== void 0 && (durable === void 0 || durable <= state.inputs.lifecycle)) continue;
+      if (state.retryFloor !== void 0 && (durable === void 0 || durable <= state.retryFloor)) continue;
+      const statusLine = retryStatusLineV2(data);
+      const previousLine = state.retry?.statusLine;
+      state.retry = { statusLine, ...durable !== void 0 ? { seq: durable } : {} };
+      if (durable !== void 0) state.retryFloor = durable;
+      if (previousLine !== statusLine) {
+        events.push({ kind: "turnState", threadId: ctx.threadId, turnId: activeTurn2, state: "working", statusLine });
       }
       continue;
     }
@@ -3615,7 +3671,10 @@ function v2Reduce(ctx, raw, frames) {
     }
     const message = text(data.assistantMessageID);
     if (!message) continue;
+    const activeTurn = activeExecutionTurn(ctx, state);
+    const hasDurable = event.durable !== void 0;
     if (type === "session.step.started") {
+      noteProgress(ctx, state, activeTurn, durable, hasDurable, true, events);
       delete state.compactionExecution;
       const model = object2(data.model);
       if (text(model.providerID) && text(model.id)) {
@@ -3624,7 +3683,12 @@ function v2Reduce(ctx, raw, frames) {
       }
       continue;
     }
+    if (type === "session.step.first-token" || type === "session.step.streamed") {
+      noteProgress(ctx, state, activeTurn, durable, hasDurable, true, events);
+      continue;
+    }
     if (type === "session.step.ended") {
+      noteProgress(ctx, state, activeTurn, durable, hasDurable, true, events);
       const tokens = object2(data.tokens), cache = object2(tokens.cache);
       const counts = [tokens.input, tokens.output, tokens.reasoning, cache.read, cache.write];
       if (counts.every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) {
@@ -3640,6 +3704,7 @@ function v2Reduce(ctx, raw, frames) {
       if (known?.finished) continue;
       if (type.endsWith(".delta")) {
         if (turn && known?.turn === turn && !state.completed.includes(turn) && typeof data.delta === "string") {
+          if (known.turn === activeTurn) noteProgress(ctx, state, activeTurn, durable, hasDurable, false, events);
           events.push({ kind: "chatItemAppend", threadId: ctx.threadId, itemId: rowId, content: data.delta, offset: known.bytes });
           known.bytes += utf8Length(data.delta);
         }
@@ -3648,6 +3713,7 @@ function v2Reduce(ctx, raw, frames) {
         const timestamp2 = known?.timestamp ?? (typeof event.created === "number" ? event.created : void 0);
         const row = v2Content(message, { type: kind, text: content }, Number(data.ordinal), seq, timestamp2);
         if (row) {
+          noteProgress(ctx, state, activeTurn, durable, hasDurable, true, events);
           emit(row);
           state.parts[rowId] = { seq, bytes: utf8Length(content), ...turn ? { turn } : {}, ...timestamp2 !== void 0 ? { timestamp: timestamp2 } : {}, finished, part: {} };
         }
@@ -3667,6 +3733,8 @@ function v2Reduce(ctx, raw, frames) {
           streamedInputs.delete(rowId);
           continue;
         }
+        if (type === "session.tool.input.ended") noteProgress(ctx, state, activeTurn, durable, hasDurable, true, events);
+        else if (known.turn === activeTurn) noteProgress(ctx, state, activeTurn, durable, hasDurable, false, events);
         known.raw = raw2;
         streamedInputs.set(rowId, message);
         continue;
@@ -3701,12 +3769,18 @@ function v2Reduce(ctx, raw, frames) {
       const timestamp2 = known?.timestamp ?? (typeof event.created === "number" ? event.created : void 0);
       const row = toolRow(message, part, seq, finished, timestamp2);
       if (row) {
+        if (type === "session.tool.progress") {
+          if (known?.turn === activeTurn) noteProgress(ctx, state, activeTurn, durable, hasDurable, false, events);
+        } else {
+          noteProgress(ctx, state, activeTurn, durable, hasDurable, true, events);
+        }
         if (!name) {
           delete row.toolName;
           delete row.toolInput;
         }
         emit(row);
-        state.parts[rowId] = { seq, bytes: 0, ...timestamp2 !== void 0 ? { timestamp: timestamp2 } : {}, finished, part: finished ? {} : storedPart(part), ...!finished && shell ? { shell } : {} };
+        const partTurn = known?.turn ?? turn;
+        state.parts[rowId] = { seq, bytes: 0, ...partTurn ? { turn: partTurn } : {}, ...timestamp2 !== void 0 ? { timestamp: timestamp2 } : {}, finished, part: finished ? {} : storedPart(part), ...!finished && shell ? { shell } : {} };
       }
     }
   }

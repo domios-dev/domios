@@ -370,7 +370,7 @@ pub fn inspect_provider_readiness(
                     .resolution,
                 codeterm_plugin::js_runtime::BinResolution::Found(_)
             )
-        }) || runtime.is_some();
+        }) || (provider.cli_binary().is_none() && runtime.is_some());
 
         let mut supported_methods = Vec::new();
         let mut code_input = false;

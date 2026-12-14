@@ -114,8 +114,9 @@ describe("structured command batches", () => {
   it("reveals parallel command items through one collapsed command group", async () => {
     const view = await render(<Timeline messages={batch} />);
     expect(view.querySelectorAll('[data-testid="chat-command-group"]')).toHaveLength(1);
-    expect(view.querySelector('[data-testid="chat-command-group-title"]')?.textContent).toBe("(Get-Culture).Name");
-    expect(view.textContent).toContain("3 commands");
+    const group = view.querySelector('[data-testid="chat-command-group"]');
+    expect(group?.getAttribute("aria-label")).toBe("3 commands");
+    expect(view.querySelector('[data-testid="chat-command-tree-line"]')?.textContent).toContain("(Get-Culture).Name");
     const toggle = view.querySelector<HTMLButtonElement>('[data-testid="chat-command-group-toggle"]');
     expect(toggle?.getAttribute("aria-expanded")).toBe("false");
     expect(view.textContent).toContain("Get-Date");

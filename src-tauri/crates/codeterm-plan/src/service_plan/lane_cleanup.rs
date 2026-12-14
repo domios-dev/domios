@@ -154,6 +154,7 @@ where
         );
     }
 
+    let _claim = worktree_path.map(codeterm_util::worktree_cleanup::claim_removal);
     let worktree_exists = worktree_path.is_some_and(|path| Path::new(path).exists());
     let branch_is_present = branch.is_some_and(|name| branch_exists(project_path, name));
     if worktree_exists || branch_is_present {

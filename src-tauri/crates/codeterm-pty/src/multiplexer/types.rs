@@ -6,12 +6,16 @@ mod activity;
 mod boot_stage;
 mod runtime_state;
 mod shell;
-pub use shell::{CloseRestoreTabState, ShellActivity, ShellCommandState, ShellPurpose};
+pub use shell::{
+    CloseRestoreTabState, LostCommandResume, LostCommandResumeStatus, ShellActivity,
+    ShellCommandState, ShellPurpose,
+};
 mod lost_turn;
 pub use lost_turn::LostTurn;
 mod managed_tab;
 mod model_identity;
 mod neighbor;
+mod pending_attempt;
 pub use neighbor::NeighborAuthority;
 mod restorable_launch;
 pub use managed_tab::ManagedTab;
@@ -458,12 +462,6 @@ impl PendingDeliveryRecord {
     pub fn mark_ingested(&mut self) {
         if self.state == PendingDeliveryState::Pending {
             self.state = PendingDeliveryState::Ingested;
-        }
-    }
-
-    pub fn mark_unconfirmed(&mut self) {
-        if !self.state.is_accepted() {
-            self.state = PendingDeliveryState::Unconfirmed;
         }
     }
 }
@@ -930,6 +928,11 @@ pub struct Tab {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     #[ts(optional)]
     pub provisional_launch: Option<codeterm_types::pty::ProvisionalLaunch>,
+    /// Binding nonce of the launch whose agent PTY admitted input. Runtime-only:
+    /// a launch whose nonce is recorded here may have accepted a user turn.
+    #[serde(skip, default)]
+    #[ts(skip)]
+    pub input_launch_nonce: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

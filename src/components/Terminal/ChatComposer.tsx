@@ -26,20 +26,8 @@ import { usePersistentDraft } from "../../lib/usePersistentDraft";
 import { useChatDeliveryComposer } from "./chatDeliveryComposer";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { classifyComposerDevice, composerEnterIntent, isComposerEnterKey } from "./composerKeyboard";
-import {
-  createDelayedMessage,
-  deleteDelayedMessage,
-  listDelayedMessages,
-  listSystemHeartbeats,
-  sendDelayedMessageNow,
-  updateDelayedMessage,
-  type DelayedMessage,
-  type RecurrenceRule,
-} from "./delayedSend";
-import {
-  filterSlashCommands,
-  type SlashCommandSuggestion,
-} from "../../lib/slashCommands";
+import { createDelayedMessage, deleteDelayedMessage, listDelayedMessages, listSystemHeartbeats, sendDelayedMessageNow, updateDelayedMessage, type DelayedMessage, type RecurrenceRule } from "./delayedSend";
+import { filterSlashCommands, type SlashCommandSuggestion } from "../../lib/slashCommands";
 import type { PendingPrompt } from "../../lib/types";
 import type { QueuedSendItem } from "./composerQueueModel";
 import { SlotContent } from "../shared/SlotContent";
@@ -50,12 +38,7 @@ import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { compactRuntime, resolveComposerCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
-import {
-  beginComposition,
-  createCompositionGate,
-  endComposition,
-  isImeKeyEvent,
-} from "./composerComposition";
+import { beginComposition, createCompositionGate, endComposition, isImeKeyEvent } from "./composerComposition";
 import { holdChatSendAdmission, sendTrackedChatMessage, type ChatSendStatus } from "./chatSendStatus";
 import { failChatSendRequest, readChatSends, setChatSendDraft } from "./chatSendStore";
 import { prepareChatDelivery } from "./chatDeliveryPreparation";
@@ -91,11 +74,11 @@ import type { ComposerMention, MentionQuery } from "../../lib/composerMentions";
 import { LIVE_TRANSCRIPT_FILES, useLiveTranscriptHost, type LiveTranscriptFiles } from "./useLiveTranscriptPanel";
 import "./liveTranscriptComposer.css";
 import { tabActivity } from "../../lib/tabActivity";
-import { useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
+import { isPromptSuggestionEnabledForProvider, useCoarsePointer, usePromptSuggestion } from "./usePromptSuggestion";
 import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
 import { useTabSecureInput } from "../SecureInput/SecureInputContext";
 import { useComposerAutoFocus } from "./useComposerAutoFocus";
-
+import { useComposerPrewriteRefusal } from "./useComposerPrewriteRefusal";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
 declare global {
@@ -206,8 +189,10 @@ function ChatComposerImpl({
   updateOptimistic,
   observeChatSendStatus,
   showComposerError,
+  accountRecheckKey,
   promptDock,
   idlePlaceholder,
+  awaitingFirstRunChoice = false,
   replacement,
   inlineAttachmentSink,
   pluginError,
@@ -235,10 +220,12 @@ function ChatComposerImpl({
   addOptimistic: (content: string) => string;
   updateOptimistic: (id: string, content: string) => void;
   observeChatSendStatus: (status: ChatSendStatus) => void;
-  showComposerError: (message: string) => void;
+  showComposerError: (message: string, access?: import("./prewriteAuthRefusal").AccountAccessIssue) => void;
+  accountRecheckKey?: string;
   promptDock?: ReactNode;
   /** What the empty input says instead of "Message", e.g. while the agent waits for a sign-in. */
   idlePlaceholder?: string;
+  awaitingFirstRunChoice?: boolean;
   replacement?: ReactNode;
   /** Where pasted and dropped files land as capsules at the caret. */
   inlineAttachmentSink?: MutableRefObject<InlineAttachmentSink | null>;
@@ -250,8 +237,10 @@ function ChatComposerImpl({
   queueEditable?: boolean;
 }) {
   recordComposerRender(tabId);
+  const provider = useAgentDescriptor(tabProvider);
+  const nativePromptSuggestions = provider?.agent_runtime?.sdkRuntime?.nativePromptSuggestions === true;
   const transcript = useLiveTranscriptHost();
-  const { config } = useConfig(Boolean(transcript));
+  const { config } = useConfig(Boolean(transcript) || nativePromptSuggestions);
   const liveTranscriptDefaultMicTap = Boolean((config as { live_transcript?: { default_mic_tap?: boolean } } | null)?.live_transcript?.default_mic_tap);
   const transcriptOwner = transcript?.ownerId === tabId;
   const liveLocked = transcriptOwner && transcript?.locked === true;
@@ -361,17 +350,11 @@ function ChatComposerImpl({
   const [delayedModal, setDelayedModal] = useState<DelayedModalTarget | null>(null);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [transcriptionFailure, setTranscriptionFailure] = useState<string | null>(null);
-  // Screen-reader-visible mirror of showComposerError: the field's current
-  // content was rejected, until the user edits it again.
   const [composerInvalid, setComposerInvalid] = useState(false);
-  const flagComposerError = useLatestCallback(
-    (message: string) => {
-      setComposerInvalid(true);
-      showComposerError(message);
-    },
-    [showComposerError],
-  );
-  const provider = useAgentDescriptor(tabProvider);
+  const flagComposerError = useLatestCallback((message: string, access?: import("./prewriteAuthRefusal").AccountAccessIssue) => {
+    setComposerInvalid(!access || access.kind !== "temporary");
+    showComposerError(message, access);
+  }, [showComposerError]);
   const muxStore = useMuxStateStore();
   const keepReplyInline = Boolean(tabProvider && provider?.attachments && !provider.attachments.filePaths && provider.attachments.inlineText);
   const capsules = useComposerCapsules({ tabId, textareaRef, sinkRef: inlineAttachmentSink, onError: flagComposerError,
@@ -440,11 +423,18 @@ function ChatComposerImpl({
     if (!textareaRef.current) return;
     focus();
     requestAnimationFrame(() => {
-      if (document.activeElement !== textareaRef.current) {
-        focus();
-      }
+      if (document.activeElement !== textareaRef.current) focus();
     });
   }, []);
+  const restoreRefusedDraft = useLatestCallback((portable: string) => {
+    const restored = capsules.fromPortable(portable);
+    setInput(restored);
+    if (textareaRef.current && textareaRef.current.value.length === 0) textareaRef.current.value = restored === input ? displayInput : restored;
+    lastSendRef.current = { text: "", at: 0 };
+    refocusComposer();
+    return restored;
+  }, []);
+  const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
 
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
@@ -459,6 +449,7 @@ function ChatComposerImpl({
     hasAttachments: attachments.length > 0,
     hasCapsules: hasCapsuleTokens(input) || capsules.uploads.uploads.length > 0,
     hasReply: reply.reply !== null,
+    awaitingFirstRunChoice,
     agentBusy,
     hasPendingPrompt: Boolean(pendingPrompt || promptDock || secureInput.composerPlaceholder),
     hasPluginError: Boolean(pluginError || composerInvalid),
@@ -467,7 +458,7 @@ function ChatComposerImpl({
     composing: composing || compositionGate.active,
     voiceActive: dictation.phase !== "idle" || voiceComposerHidden || liveLocked,
     isActive,
-  }, Boolean(tabProvider));
+  }, isPromptSuggestionEnabledForProvider(tabProvider, provider, config), `${tabProvider ?? ""}:${dictationIdentity}`, nativePromptSuggestions);
   const prevDraftContentRef = useRef({ tabId, hasDraftContent });
   useEffect(() => {
     const prev = prevDraftContentRef.current;
@@ -615,8 +606,9 @@ function ChatComposerImpl({
   }
 
   async function send(extraAttachments: string[] = [], canonical?: string) {
-    if (!sendPolicy.allowed || sendUnavailableReason) return;
+    if (!sendPolicy.allowed) return;
     const draft = buildDraft(extraAttachments, canonical);
+    if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
     if (!draft) return;
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
     const target = { expectedRecipient: sendPolicy.recipient };
@@ -674,6 +666,7 @@ function ChatComposerImpl({
         ? remoteOptimisticContent(text, registry, allAttachments, quoted, keepReplyInline)
         : portable || allAttachments.join(" ") || replyPreview;
     const optimisticId = addOptimistic(initialOptimistic);
+    prewriteRefusal.trackSend(optimisticId, portable);
     const releaseAdmission = holdChatSendAdmission(tabId, optimisticId);
     const deliveryDraft = { text, attachments: allAttachments, recordedVoiceAttachments,
       ...(recordedVoiceAttachments.length ? { voiceTranscribing: true } : {}),
@@ -712,12 +705,13 @@ function ChatComposerImpl({
     }
     try {
       const status = await sendTrackedChatMessage(tabId, optimisticId, composed, target);
+      if (status.send_id) prewriteRefusal.bindSendId(optimisticId, status.send_id);
       observeChatSendStatus(status);
       recall.remember(portable);
     } catch (e) {
-      console.warn("[chat-send] optimistic delivery failed", {
-        tabId, messageId: optimisticId, error: e instanceof Error ? e.message : String(e),
-      });
+      if (!prewriteRefusal.handleRequestError(optimisticId, e)) {
+        console.warn("[chat-send] optimistic delivery failed", { tabId, messageId: optimisticId, error: e instanceof Error ? e.message : String(e) });
+      }
     } finally {
       releaseAdmission();
       pendingDraftsRef.current.delete(dupKey);
@@ -805,7 +799,11 @@ function ChatComposerImpl({
     if (isActiveRef.current) void send([], dictationDraft.current());
   }, []);
   function sendFromComposer() {
-    if (!sendPolicy.allowed || sendUnavailableReason) return;
+    if (!sendPolicy.allowed) return;
+    if (sendUnavailableReason) {
+      if (hasDraftContent) flagComposerError(sendUnavailableReason);
+      return;
+    }
     if (dictation.active()) dictation.finishThen(sendFinalized);
     else void send([], dictationDraft.current());
   }
@@ -1186,9 +1184,11 @@ export const ChatComposer = memo(ChatComposerImpl, (a, b) =>
   && a.updateOptimistic === b.updateOptimistic
   && a.observeChatSendStatus === b.observeChatSendStatus
   && a.showComposerError === b.showComposerError
+  && a.accountRecheckKey === b.accountRecheckKey
   && a.replacement === b.replacement
   && a.promptDock === b.promptDock
   && a.idlePlaceholder === b.idlePlaceholder
+  && a.awaitingFirstRunChoice === b.awaitingFirstRunChoice
   && a.inlineAttachmentSink === b.inlineAttachmentSink
   && a.pluginError === b.pluginError
   && a.sessionIntent === b.sessionIntent

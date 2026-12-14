@@ -1,6 +1,3 @@
-import { ioEncoded, type HostIoSteps } from "@codeterm/plugin-sdk";
-import { readClaudeOAuthToken } from "./credentials";
-
 export function usageNormalize(raw: string): string {
   let out = "";
   for (let i = 0; i < raw.length; i++) {
@@ -14,31 +11,15 @@ export function usageNormalize(raw: string): string {
 
 interface UsageBlock { pct: number | null; resetsMs: number | null }
 
-type UsageHost = Parameters<typeof readClaudeOAuthToken>[0];
-
 const CLAUDE_USAGE_KIND = "codeterm_usage_v1";
 
-export function* fetchClaudeUsage(host: UsageHost): HostIoSteps<string> {
-  const accessToken = yield* readClaudeOAuthToken(host);
-  if (!accessToken) throw new Error("usage credentials unavailable");
-  const response = safeJson((yield* ioEncoded(host.io.fetch({
-    url: "https://api.anthropic.com/api/oauth/usage",
-    method: "GET",
-    timeoutMs: 6000,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "anthropic-beta": "oauth-2025-04-20",
-      "User-Agent": "codeterm-usage/1.7.8",
-    },
-  }))));
-  const fetchError = stringAt(response, "error");
-  if (fetchError) throw new Error(`usage request failed: ${fetchError}`);
-  const status = numberAt(response, "status");
-  if (status !== 200) throw new Error(`usage request failed: HTTP ${status ?? "unknown"}`);
-  const body = safeJson(stringAt(response, "body"));
+// Authorized Claude usage and rate-limit data come from structured SDK runtime events
+// (`usage/updated`, `context/updated`, `rateLimits/updated`) or structured transcript/TUI outputs,
+// never from scraping local OAuth tokens against private endpoints.
+export function serializeNormalizedClaudeUsage(body: Record<string, unknown> | null): string | null {
   const normalized = normalizeClaudeUsage(body);
-  if (!normalized) throw new Error("usage response missing quota windows");
-  return JSON.stringify({kind: CLAUDE_USAGE_KIND, ...normalized});
+  if (!normalized) return null;
+  return JSON.stringify({ kind: CLAUDE_USAGE_KIND, ...normalized });
 }
 
 export function normalizeClaudeUsage(body: Record<string, unknown> | null) {

@@ -232,6 +232,7 @@ impl UserSendStore {
         }
         if current.owner_epoch != self.epoch {
             current.reservation = 0;
+            current.direct_local_owner = false;
         }
         current.owner_epoch = self.epoch.clone();
         current.authority = authority;

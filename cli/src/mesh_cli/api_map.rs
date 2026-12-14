@@ -331,6 +331,7 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 team,
                 no_team,
                 cmd,
+                resume_lost_command,
                 eager,
                 chat_backend,
                 config,
@@ -358,6 +359,9 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 }
                 if let Some(c) = cmd {
                     body["cmd"] = serde_json::Value::String(c.clone());
+                }
+                if *resume_lost_command {
+                    body["resume_lost_command"] = serde_json::Value::Bool(true);
                 }
                 if *eager {
                     body["eager"] = serde_json::Value::Bool(true);

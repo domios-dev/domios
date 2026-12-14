@@ -4,8 +4,10 @@ use axum::{
     http::{HeaderMap, StatusCode},
     Json,
 };
-use codeterm_service_core::service::MuxEmitCause;
+use codeterm_service_core::service::tab_chat::chatbackend_history::{self, CaptureFailure};
+use codeterm_service_core::service::{MuxEmitCause, ServiceContext};
 use codeterm_service_core::session::store::{SessionSnapshot, SplitNodeSnapshot};
+use codeterm_types::agent::chat_types::ChatMsg;
 use serde_json::{json, Value};
 
 mod import_stream;
@@ -183,11 +185,153 @@ fn history_shape(messages: &[codeterm_types::agent::chat_types::ChatMsg]) -> His
     }
 }
 
+struct CapturedHistory {
+    messages: Vec<ChatMsg>,
+    host_session: Option<String>,
+}
+
+impl From<Vec<ChatMsg>> for CapturedHistory {
+    fn from(messages: Vec<ChatMsg>) -> Self {
+        Self {
+            messages,
+            host_session: None,
+        }
+    }
+}
+
+enum HistoryFailure {
+    Other(String),
+    Host(CaptureFailure),
+}
+
+impl From<CaptureFailure> for HistoryFailure {
+    fn from(error: CaptureFailure) -> Self {
+        Self::Host(error)
+    }
+}
+
+impl From<String> for HistoryFailure {
+    fn from(error: String) -> Self {
+        Self::Other(error)
+    }
+}
+
+impl From<&str> for HistoryFailure {
+    fn from(error: &str) -> Self {
+        error.to_owned().into()
+    }
+}
+
+impl HistoryFailure {
+    fn reason_and_code(self) -> (Option<String>, Option<&'static str>) {
+        let code = match self {
+            Self::Other(error) => return (Some(sanitize::filler(&error)), None),
+            Self::Host(CaptureFailure::InvalidBinding) => "invalid_binding",
+            Self::Host(CaptureFailure::Missing) => "missing",
+            Self::Host(CaptureFailure::Unreadable) => "unreadable",
+            Self::Host(CaptureFailure::Incomplete) => "incomplete",
+        };
+        (None, Some(code))
+    }
+}
+
+fn chatbackend_binding(node: &SplitNodeSnapshot) -> Result<Option<(&str, &str)>, HistoryFailure> {
+    let SplitNodeSnapshot::Leaf {
+        chatbackend_plugin_id,
+        chatbackend_session_id,
+        surface,
+        audience,
+        ..
+    } = node
+    else {
+        return Err(CaptureFailure::InvalidBinding.into());
+    };
+    match (
+        chatbackend_plugin_id.as_deref(),
+        chatbackend_session_id.as_deref(),
+    ) {
+        (None, None) => Ok(None),
+        (Some(plugin), Some(session))
+            if surface.is_none()
+                && *audience
+                    != codeterm_service_core::multiplexer::types::TabAudience::TranscriptRouter
+                && !plugin.is_empty()
+                && !session.is_empty()
+                && node.agent_session() == Some((plugin, session)) =>
+        {
+            Ok(Some((plugin, session)))
+        }
+        _ => Err(CaptureFailure::InvalidBinding.into()),
+    }
+}
+
+fn capture_leaf(
+    svc: &ServiceContext,
+    node: &SplitNodeSnapshot,
+    shared_bindings: &std::collections::HashMap<(String, String), usize>,
+) -> Result<CapturedHistory, HistoryFailure> {
+    use codeterm_service_core::service::{agent_runtime, tab_chat};
+    let SplitNodeSnapshot::Leaf {
+        cwd,
+        agent_identity,
+        ..
+    } = node
+    else {
+        return Err(CaptureFailure::InvalidBinding.into());
+    };
+    if let Some((plugin, session)) = chatbackend_binding(node)? {
+        if shared_bindings.get(&(plugin.to_ascii_lowercase(), session.to_ascii_lowercase()))
+            != Some(&1)
+        {
+            return Err(CaptureFailure::InvalidBinding.into());
+        }
+        let native_runtime = agent_runtime::engine::requested(svc, plugin)
+            && agent_identity
+                .as_ref()
+                .is_none_or(|identity| identity.restorable_launch.execution_mode.is_none());
+        if !native_runtime {
+            let messages = chatbackend_history::capture_bound(svc, plugin, session)?;
+            if messages.iter().any(|message| {
+                !matches!(
+                    message.kind.as_str(),
+                    "user"
+                        | "assistant"
+                        | "tool_call"
+                        | "tool_result"
+                        | "thinking"
+                        | "status"
+                        | "system"
+                        | "local_command"
+                        | "image"
+                        | "shell_command"
+                        | "context_request"
+                        | "watcher_verdict"
+                        | "tool_flow"
+                        | "custom"
+                )
+            }) {
+                return Err(CaptureFailure::Unreadable.into());
+            }
+            return Ok(CapturedHistory {
+                messages,
+                host_session: Some(session.to_owned()),
+            });
+        }
+    }
+    let (provider, session) = node.agent_session().ok_or("Session identity unavailable")?;
+    let (messages, _) = tab_chat::session_chat_snapshot(
+        svc,
+        provider,
+        cwd.as_deref().unwrap_or_default(),
+        session,
+        0,
+    )?;
+    Ok(messages.into())
+}
+
 fn capture_snapshot(
     snapshot: &SessionSnapshot,
-    mut capture: impl FnMut(
-        &SplitNodeSnapshot,
-    ) -> Result<Vec<codeterm_types::agent::chat_types::ChatMsg>, String>,
+    mut capture: impl FnMut(&SplitNodeSnapshot) -> Result<CapturedHistory, HistoryFailure>,
 ) -> Result<(Value, Value, Vec<Value>), String> {
     validate_failed_launch_snapshot(snapshot)?;
     let mut measurements = Vec::new();
@@ -203,6 +347,7 @@ fn capture_snapshot(
             tab_id,
             agent_type,
             chatbackend_plugin_id,
+            chatbackend_session_id,
             surface,
             ..
         } = node
@@ -227,12 +372,24 @@ fn capture_snapshot(
         };
         let provider = chatbackend_plugin_id.as_deref().or(agent_type.as_deref());
         let failed_launch = failed_launch_evidence(node);
+        let mut host_session = None;
+        let mut failure_code = None;
         let (messages, status, reason) = if failed_launch.is_some() {
             (Vec::new(), "failed_launch", None)
-        } else if node.agent_session().is_some() || chatbackend_plugin_id.is_some() {
+        } else if node.agent_session().is_some()
+            || chatbackend_plugin_id.is_some()
+            || chatbackend_session_id.is_some()
+        {
             match capture(node) {
-                Ok(messages) => (messages, "captured", None),
-                Err(error) => (Vec::new(), "unavailable", Some(sanitize::filler(&error))),
+                Ok(history) => {
+                    host_session = history.host_session;
+                    (history.messages, "captured", None)
+                }
+                Err(error) => {
+                    let (reason, code) = error.reason_and_code();
+                    failure_code = code;
+                    (Vec::new(), "unavailable", reason)
+                }
             }
         } else if agent_type.is_some() {
             (
@@ -252,6 +409,13 @@ fn capture_snapshot(
             "normalized_turn_groups":shape.groups,"image_items":shape.image_items,"image_bytes":shape.image_bytes}));
         let mut transcript =
             json!({"status":status,"backing_kind":backing,"provider":provider,"reason":reason});
+        if let Some(session) = host_session {
+            transcript["source"] = json!("host_chatbackend_log");
+            transcript["session_id"] = json!(session);
+        }
+        if let Some(code) = failure_code {
+            transcript["failure_code"] = json!(code);
+        }
         if let Some(evidence) = failed_launch {
             transcript["failed_launch"] =
                 serde_json::to_value(evidence).map_err(|error| error.to_string())?;
@@ -262,7 +426,7 @@ fn capture_snapshot(
         );
     }
     let safe_snapshot = sanitize::sanitize_desk(snapshot)?;
-    let safe_histories = sanitize::sanitize_plans(&json!(histories))?;
+    let safe_histories = sanitize::sanitize_histories(&json!(histories))?;
     Ok((safe_snapshot, safe_histories, measurements))
 }
 
@@ -288,26 +452,40 @@ pub async fn export(
         } else {
             svc.export_session_backup(&name)?
         };
-        let (safe_snapshot, safe_histories, measurements) = capture_snapshot(&snapshot, |node| {
-            let SplitNodeSnapshot::Leaf { cwd, .. } = node else {
-                return Err("Transcript requires a leaf".into());
-            };
-            let (provider, session) = node.agent_session().ok_or("Session identity unavailable")?;
-            codeterm_service_core::service::tab_chat::session_chat_snapshot(
-                &svc,
-                provider,
-                cwd.as_deref().unwrap_or_default(),
-                session,
-                0,
-            )
-            .map(|(messages, _)| messages)
-        })?;
+        let mut nodes = Vec::new();
+        for workspace in &snapshot.workspaces {
+            for tab in &workspace.tabs {
+                leaves(&tab.split_tree, &mut nodes);
+            }
+        }
+        let mut shared_bindings = std::collections::HashMap::new();
+        let mut captured_tab_ids = std::collections::HashSet::new();
+        for node in nodes {
+            if let SplitNodeSnapshot::Leaf { tab_id, .. } = node {
+                captured_tab_ids.insert(tab_id.as_str());
+            }
+            if let SplitNodeSnapshot::Leaf {
+                chatbackend_plugin_id: Some(plugin),
+                chatbackend_session_id: Some(session),
+                ..
+            } = node
+            {
+                *shared_bindings
+                    .entry((plugin.to_ascii_lowercase(), session.to_ascii_lowercase()))
+                    .or_insert(0) += 1;
+            }
+        }
+        let (safe_snapshot, safe_histories, measurements) =
+            capture_snapshot(&snapshot, |node| capture_leaf(&svc, node, &shared_bindings))?;
         let plans = exported_plans(&svc.plan_store)?;
         serde_json::from_value::<Vec<codeterm_types::plan::Plan>>(plans.clone())
             .map_err(|error| format!("Sanitized plan schema refused: {error}"))?;
         let live = svc.mux.read().snapshot();
         let mut live_tab_metadata = Vec::new();
         for tab in live.tabs.values() {
+            if name != "latest" && !captured_tab_ids.contains(tab.id.as_str()) {
+                continue;
+            }
             let mut metadata =
                 json!({"tab_id":tab.id,"hidden":tab.hidden,"show_in_tabbar":tab.show_in_tabbar});
             if tab.hidden {

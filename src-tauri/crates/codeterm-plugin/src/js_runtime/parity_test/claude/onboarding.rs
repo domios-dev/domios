@@ -123,3 +123,22 @@ fn claude_onboarding_safe_choice_reordered_native_js_parity() {
         b"j"
     );
 }
+
+#[test]
+fn onboarding_unknown_and_missing_safe_choice_fail_closed_in_native_and_js() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    for screen in [
+        "Unknown consent prompt?\n❯ 1. Yes, continue\n 2. Cancel\nEnter to select · Esc to cancel\n",
+        "Auto configure your environment?\n❯ 1. Yes\n 2. Always\nEnter to select · Esc to cancel\n",
+    ] {
+        assert_eq!(native.launch_onboarding_safe_choice(screen), None);
+        assert_eq!(js.launch_onboarding_safe_choice(screen), None);
+        assert_eq!(native.launch_onboarding_response(screen), None);
+        assert_eq!(js.launch_onboarding_response(screen), None);
+    }
+    assert!(native.general_agent_offer_when_absent());
+    assert!(js.general_agent_offer_when_absent());
+}

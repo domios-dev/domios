@@ -105,30 +105,20 @@ console.log("\n--- discoverModels: genuine discovery only ---\n");
     exec: () => JSON.stringify({ code: 0, stdout: "2.1.323 (Claude Code)" }),
     envGet: (name: string) => name === "CLAUDE_CONFIG_DIR" ? "/subscription" : null,
     fs: {
-      readFile: (file: string) => {
+      readFile: () => {
         credentialReads++;
-        eq(file, "/subscription/.credentials.json", "OAuth discovery respects the inherited account home");
-        return JSON.stringify({ claudeAiOauth: { accessToken: "fixture-oauth" } });
+        throw new Error("discoverModels must not scrape local OAuth credentials");
       },
     },
-    fetch: (raw: string) => {
-      const request = JSON.parse(raw);
+    fetch: () => {
       requests++;
-      eq(request.url, "https://api.anthropic.com/v1/models?limit=1000", "OAuth discovery requests the live catalogue");
-      eq(request.headers.Authorization === "Bearer fixture-oauth", true, "OAuth discovery uses Bearer authentication");
-      eq(request.headers["anthropic-beta"], "oauth-2025-04-20", "OAuth discovery includes the subscription beta");
-      eq(request.headers["x-api-key"], undefined, "OAuth discovery sends no API key");
-      return JSON.stringify({ status: 200, body: JSON.stringify({ data: [
-        { id: "claude-fable-5-2", display_name: "Claude Fable 5.2" },
-        { id: "claude-fable-5-1", display_name: "Claude Fable 5.1" },
-      ] }) });
+      throw new Error("discoverModels must not call /v1/models without an explicit API key");
     },
   }));
   const models = p.discoverModels() as ModelInfo[];
-  eq(models.find(model => model.id === "fable")?.displayName, "Claude Fable 5.2", "subscription catalogue selects the newest family version regardless of order");
-  eq(models.find(model => model.id === "fable[1m]")?.displayName, "Claude Fable 5.2 (1M context)", "subscription long-context alias follows the live version");
-  eq(credentialReads, 1, "subscription discovery reads the credential once");
-  eq(requests, 1, "subscription discovery performs one catalogue request");
+  eq(models.find(model => model.id === "fable")?.displayName, "Fable 5.2", "without API key discovery retains manifest aliases");
+  eq(credentialReads, 0, "subscription mode does not scrape local credentials files");
+  eq(requests, 0, "subscription mode does not perform unauthorized OAuth catalogue requests");
 }
 
 for (const keyName of ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"]) {
@@ -144,38 +134,18 @@ for (const keyName of ["ANTHROPIC_API_KEY", "CLAUDE_API_KEY"]) {
     },
   }));
   eq((p.discoverModels() as ModelInfo[]).find(model => model.id === "fable")?.displayName, "Claude Fable 5.2", `${keyName} maps the catalogue onto aliases`);
-  eq(credentialReads, 0, `${keyName} takes precedence over subscription credentials`);
+  eq(credentialReads, 0, `${keyName} does not read subscription credentials`);
 }
 
-{
-  let keychainReads = 0;
+for (const [label, fetchImpl] of [
+  ["API key HTTP 401", () => JSON.stringify({ status: 401, body: "unauthorized" })],
+  ["API key fetch failure", () => { throw new Error("offline"); }],
+  ["API key malformed response", () => JSON.stringify({ status: 200, body: "invalid" })],
+] as Array<[string, () => string]>) {
   const p = loadClaudeWithHost(baseHost({
-    platform: () => "macos",
-    providerVersionJson: () => JSON.stringify({ status: "detected", version: "2.1.323" }),
-    fs: { readFile: () => JSON.stringify({ claudeAiOauth: { accessToken: "stale-file-fixture" } }) },
-    exec: (raw: string) => {
-      const request = JSON.parse(raw);
-      eq(request.bin, "security", "subscription discovery uses the existing macOS keychain source");
-      keychainReads++;
-      return JSON.stringify({ code: 0, stdout: JSON.stringify({ claudeAiOauth: { accessToken: "keychain-fixture" } }) });
-    },
-    fetch: (raw: string) => {
-      eq(JSON.parse(raw).headers.Authorization === "Bearer keychain-fixture", true, "macOS keychain credentials take precedence over the default file");
-      return JSON.stringify({ status: 200, body: JSON.stringify({ data: [{ id: "claude-fable-5-2", display_name: "Claude Fable 5.2" }] }) });
-    },
+    envGet: (name: string) => name === "ANTHROPIC_API_KEY" ? "fixture-key" : null,
+    fetch: fetchImpl,
   }));
-  eq((p.discoverModels() as ModelInfo[]).find(model => model.id === "fable")?.displayName, "Claude Fable 5.2", "macOS subscription discovery maps the live catalogue");
-  eq(keychainReads, 1, "macOS discovery reads the shared keychain credential once");
-}
-
-for (const [label, credentials, fetchImpl] of [
-  ["credential read failure", () => { throw new Error("unreadable"); }, () => { throw new Error("no credentials"); }],
-  ["missing OAuth", () => "{}", () => { throw new Error("no credentials"); }],
-  ["expired OAuth", () => JSON.stringify({ claudeAiOauth: { accessToken: "fixture-oauth" } }), () => JSON.stringify({ status: 401, body: "unauthorized" })],
-  ["OAuth fetch failure", () => JSON.stringify({ claudeAiOauth: { accessToken: "fixture-oauth" } }), () => { throw new Error("offline"); }],
-  ["OAuth malformed response", () => JSON.stringify({ claudeAiOauth: { accessToken: "fixture-oauth" } }), () => JSON.stringify({ status: 200, body: "invalid" })],
-] as Array<[string, () => string, () => string]>) {
-  const p = loadClaudeWithHost(baseHost({ fs: { readFile: credentials }, fetch: fetchImpl }));
   const fable = (p.discoverModels() as ModelInfo[]).find(model => model.id === "fable");
   eq(fable?.displayName, "Fable 5.2", `${label} retains the current offline label`);
   eq(fable?.availability, "unknown", `${label} preserves unknown CLI availability`);

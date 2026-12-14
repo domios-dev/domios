@@ -163,7 +163,10 @@ impl AgentProvider for StoredRuntimeProvider {
         false
     }
     fn session_file_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
-        Some(Path::new(cwd).join(format!("{session}.stored.jsonl")))
+        let base = codeterm_plugin::provider_account::current_store_environment()
+            .and_then(|env| env.get("FIXTURE_CONFIG_DIR").cloned().flatten())
+            .filter(|dir| !dir.is_empty());
+        Some(Path::new(base.as_deref().unwrap_or(cwd)).join(format!("{session}.stored.jsonl")))
     }
     fn session_jsonl_path(&self, cwd: &str, session: &str) -> Option<PathBuf> {
         self.session_file_path(cwd, session)
@@ -179,6 +182,7 @@ impl AgentProvider for StoredRuntimeProvider {
     }
     fn agent_runtime(&self) -> Option<AgentRuntimeCapability> {
         Some(AgentRuntimeCapability {
+            sdk_runtime: None,
             http_sse: None,
             local_image_paths: false,
             host_mcp: None,
@@ -220,7 +224,7 @@ impl AgentProvider for StoredRuntimeProvider {
         session_id: &str,
         records: &str,
     ) -> Result<Vec<crate::agent::chat_types::ChatMsg>, String> {
-        if session_id != "runtime-session" {
+        if !matches!(session_id, "runtime-session" | "child-session") {
             return Err(format!("unexpected stored session {session_id}"));
         }
         records
@@ -557,3 +561,459 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
     assert_eq!(rows[3].system_subtype.as_deref(), Some("provider_handoff"));
     assert_eq!(rows[4].content, "after runtime session");
 }
+
+#[test]
+fn fork_cursor_wire_contract_and_session_capability_have_non_claiming_defaults() {
+    use codeterm_plugin::agent_runtime::RuntimeSessionCapabilities;
+
+    let default_msg = ChatMsg::default();
+    assert_eq!(default_msg.fork_cursor, None);
+    let default_json = serde_json::to_value(&default_msg).unwrap();
+    assert!(default_json.get("forkCursor").is_none());
+
+    let with_cursor = ChatMsg {
+        id: "msg_b:text:0".into(),
+        kind: "assistant".into(),
+        content: "Answer B".into(),
+        fork_cursor: Some("22222222-2222-4222-8222-222222222222".into()),
+        ..Default::default()
+    };
+    let wire = serde_json::to_value(&with_cursor).unwrap();
+    assert_eq!(
+        wire.get("forkCursor").and_then(serde_json::Value::as_str),
+        Some("22222222-2222-4222-8222-222222222222")
+    );
+    let roundtrip: ChatMsg = serde_json::from_value(wire).unwrap();
+    assert_eq!(roundtrip.fork_cursor, with_cursor.fork_cursor);
+
+    let empty_caps = RuntimeSessionCapabilities::default();
+    assert!(empty_caps.is_empty());
+    assert!(!empty_caps.assistant_cursor_fork);
+    assert_eq!(
+        serde_json::to_value(&empty_caps).unwrap(),
+        serde_json::json!({})
+    );
+
+    let cursor_only: RuntimeSessionCapabilities =
+        serde_json::from_value(serde_json::json!({"assistantCursorFork": true})).unwrap();
+    assert!(!cursor_only.is_empty());
+    assert!(cursor_only.assistant_cursor_fork);
+    assert!(!cursor_only.fork);
+    assert_eq!(
+        serde_json::to_value(&cursor_only).unwrap(),
+        serde_json::json!({"assistantCursorFork": true})
+    );
+}
+
+#[test]
+fn slice_inherited_prefix_requires_verified_complete_own_assistant_cursor_with_no_display_id_fallback(
+) {
+    const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
+    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
+    const UUID_C: &str = "33333333-3333-4333-8333-333333333333";
+    const UUID_MISSING: &str = "99999999-9999-4999-8999-999999999999";
+
+    let row = |id: &str, kind: &str, content: &str, cursor: Option<&str>| ChatMsg {
+        id: id.into(),
+        kind: kind.into(),
+        content: content.into(),
+        tool_flow_id: Some("normal-turn-flow".into()),
+        fork_cursor: cursor.map(str::to_owned),
+        ..Default::default()
+    };
+    let rows = vec![
+        row("u-a", "user", "Prompt A", None),
+        row("msg_a:text:0", "assistant", "Reply A", Some(UUID_A)),
+        row("u-b", "user", "Prompt B", None),
+        row("msg_b:text:0", "assistant", "Reply B", Some(UUID_B)),
+        row("u-c", "user", "Prompt C", None),
+        row("msg_c:text:0", "assistant", "Reply C", Some(UUID_C)),
+    ];
+
+    // Valid inclusive prefix cut at B retains A/B and drops C while keeping tool_flow_id intact.
+    let prefix = slice_inherited_prefix_by_cursor(rows.clone(), UUID_B).unwrap();
+    assert_eq!(
+        prefix
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>(),
+        ["Prompt A", "Reply A", "Prompt B", "Reply B"]
+    );
+    assert!(prefix
+        .iter()
+        .all(|m| m.tool_flow_id.as_deref() == Some("normal-turn-flow")));
+
+    // Invalid opaque cursors ("latest", empty, whitespace, control, >256 bytes) fail closed.
+    let oversized = "x".repeat(257);
+    for bad in [
+        "",
+        "latest",
+        "bad cursor",
+        "bad\ncursor",
+        oversized.as_str(),
+    ] {
+        assert!(slice_inherited_prefix_by_cursor(rows.clone(), bad)
+            .unwrap_err()
+            .starts_with("invalid_cursor:"));
+    }
+    // Missing cursor (and tool_flow_id / synthetic turn ids) fail closed.
+    for absent in [UUID_MISSING, "normal-turn-flow", "msg_b:text:0", "turn:1"] {
+        assert!(slice_inherited_prefix_by_cursor(rows.clone(), absent)
+            .unwrap_err()
+            .starts_with("cursor_missing:"));
+    }
+    // Display id or tool_flow_id equal to cursor must NEVER authorize a cut when fork_cursor is absent.
+    let display_and_flow_only = vec![ChatMsg {
+        id: UUID_B.into(),
+        kind: "assistant".into(),
+        content: "Reply B".into(),
+        tool_flow_id: Some(UUID_B.into()),
+        fork_cursor: None,
+        ..Default::default()
+    }];
+    assert!(
+        slice_inherited_prefix_by_cursor(display_and_flow_only, UUID_B)
+            .unwrap_err()
+            .starts_with("cursor_missing:")
+    );
+    // Non-assistant, empty, system-subtype, and inherited rows cannot serve as assistant cursors.
+    for ineligible in [
+        row("u-b", "user", "Prompt B", Some(UUID_B)),
+        row("msg_b:text:0", "assistant", "", Some(UUID_B)),
+        ChatMsg {
+            system_subtype: Some("api_error".into()),
+            ..row("msg_b:text:0", "assistant", "err", Some(UUID_B))
+        },
+        ChatMsg {
+            inherited_from_session_id: Some("parent".into()),
+            ..row("msg_b:text:0", "assistant", "Reply B", Some(UUID_B))
+        },
+    ] {
+        assert!(slice_inherited_prefix_by_cursor(vec![ineligible], UUID_B)
+            .unwrap_err()
+            .starts_with("cursor_not_assistant:"));
+    }
+    // Duplicate/ambiguous cursor across assistant or mixed thinking+assistant rows fails closed.
+    assert!(slice_inherited_prefix_by_cursor(
+        vec![
+            row("msg_1:thinking:0", "thinking", "Thought", Some(UUID_B)),
+            row("msg_1:text:1", "assistant", "Answer", Some(UUID_B)),
+        ],
+        UUID_B,
+    )
+    .unwrap_err()
+    .starts_with("cursor_ambiguous:"));
+}
+
+#[test]
+fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload() {
+    use crate::multiplexer::types::{SessionStoreBinding, SessionStoreEntry, SessionStoreRootRole};
+    use crate::service::spawn::{RuntimeForkLaunch, SpawnTabSpec};
+    use crate::service::spawn_chatbackend::runtime_launch::{
+        with_runtime_fork_scope, RuntimeForkScope,
+    };
+    use crate::service::SpawnAgentParams;
+
+    const UUID_A: &str = "11111111-1111-4111-8111-111111111111";
+    const UUID_B: &str = "22222222-2222-4222-8222-222222222222";
+    const UUID_C: &str = "33333333-3333-4333-8333-333333333333";
+    const UUID_MISSING: &str = "99999999-9999-4999-8999-999999999999";
+
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().to_string_lossy().into_owned();
+    let store_a_dir = root.path().join("store-a");
+    let store_b_dir = root.path().join("store-b");
+    std::fs::create_dir_all(&store_a_dir).unwrap();
+    std::fs::create_dir_all(&store_b_dir).unwrap();
+
+    let write_chat_rows = |path: &Path, rows: &[ChatMsg]| {
+        let serialized: String = rows
+            .iter()
+            .map(|row| format!("{}\n", serde_json::to_string(row).unwrap()))
+            .collect();
+        std::fs::write(path, serialized).unwrap();
+    };
+    write_chat_rows(
+        &store_a_dir.join("runtime-session.stored.jsonl"),
+        &[
+            ChatMsg {
+                id: "u-a".into(),
+                kind: "user".into(),
+                content: "Prompt A".into(),
+                seq: 1,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "a-a".into(),
+                kind: "assistant".into(),
+                content: "Reply A".into(),
+                seq: 2,
+                fork_cursor: Some(UUID_A.into()),
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "u-b".into(),
+                kind: "user".into(),
+                content: "Prompt B".into(),
+                seq: 3,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "a-b".into(),
+                kind: "assistant".into(),
+                content: "Reply B".into(),
+                seq: 4,
+                fork_cursor: Some(UUID_B.into()),
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "u-c".into(),
+                kind: "user".into(),
+                content: "Prompt C".into(),
+                seq: 5,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "a-c".into(),
+                kind: "assistant".into(),
+                content: "Reply C".into(),
+                seq: 6,
+                fork_cursor: Some(UUID_C.into()),
+                ..Default::default()
+            },
+        ],
+    );
+    write_chat_rows(
+        &store_b_dir.join("runtime-session.stored.jsonl"),
+        &[
+            ChatMsg {
+                id: "fb-u".into(),
+                kind: "user".into(),
+                content: "Foreign B Prompt".into(),
+                seq: 1,
+                ..Default::default()
+            },
+            ChatMsg {
+                id: "fb-a".into(),
+                kind: "assistant".into(),
+                content: "Foreign B Reply".into(),
+                seq: 2,
+                fork_cursor: Some(UUID_B.into()),
+                ..Default::default()
+            },
+        ],
+    );
+
+    let store_a = SessionStoreBinding {
+        provider: "runtime-stored-fixture".into(),
+        profile: Some("work".into()),
+        entries: vec![SessionStoreEntry {
+            variable: "FIXTURE_CONFIG_DIR".into(),
+            role: SessionStoreRootRole::Config,
+            value: Some(store_a_dir.to_string_lossy().into_owned()),
+            resolved_path: Some(store_a_dir.to_string_lossy().into_owned()),
+            existed_at_bind: true,
+            required: true,
+            is_file: false,
+        }],
+    };
+    let (mux, _seed_tab) = MultiplexerState::new();
+    let ws_id = mux.list_workspaces()[0].id.clone();
+    let fixture = ServiceFixture::new(mux);
+    let _storage = fixture.install_seeded_storage_desk();
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider));
+
+    let stage_fork = |turn_id: &str, assistant_cursor: bool, child_id: &str| -> String {
+        let params = SpawnAgentParams {
+            agent: Some("runtime-stored-fixture".into()),
+            account_id: Some("acct-a".into()),
+            account_namespace: Some("ns-a".into()),
+            launch_profile: Some("work".into()),
+            cwd: Some(cwd.clone()),
+            workspace_id: Some(ws_id.clone()),
+            skip_permissions: Some(false),
+            user_created: true,
+            ..Default::default()
+        };
+        let mut spec = SpawnTabSpec::from_agent_params(params);
+        spec.chatbackend_launch.as_mut().unwrap().runtime_fork = Some(RuntimeForkLaunch {
+            source_thread_id: "runtime-session".into(),
+            turn_id: turn_id.into(),
+        });
+        spec.route_agent_to_chatbackend().unwrap();
+        let fork_scope = RuntimeForkScope {
+            source_thread_id: "runtime-session".into(),
+            turn_id: turn_id.into(),
+            assistant_cursor,
+            source_account_id: "acct-a".into(),
+            source_account_namespace: Some("ns-a".into()),
+            source_launch_profile: Some("work".into()),
+            source_session_store: Some(store_a.clone()),
+            source_installation_id: None,
+        };
+        let (handle, _launch) = with_runtime_fork_scope(Some(fork_scope), || {
+            fixture.service.stage_chatbackend_spawn(spec, false)
+        })
+        .unwrap();
+        // A restored child has a bound backend session and no live runtime.
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&handle.tab_id).unwrap();
+        let TabBacking::ChatBackend { session_id, .. } = &mut tab.backing else {
+            panic!("fork did not stage a chat backend");
+        };
+        *session_id = child_id.into();
+        tab.agent_session_id = Some(child_id.into());
+        tab.frozen = true;
+        handle.tab_id
+    };
+
+    // 1. Ordinary whole-session fork staged via production path reads all A/B/C from store_a (never store_b).
+    let whole_tab_id = stage_fork("latest", false, "whole-child");
+    {
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&whole_tab_id).unwrap();
+        assert_eq!(
+            tab.fork_source_session_id.as_deref(),
+            Some("runtime-session")
+        );
+        assert_eq!(tab.restorable_launch.account_id.as_deref(), Some("acct-a"));
+        assert_eq!(tab.restorable_launch.session_store.as_ref(), Some(&store_a));
+        assert!(tab_fork_cursor(tab).is_none());
+    }
+    let (whole_rows, whole_total) =
+        super::super::tab_chat_snapshot(&fixture.service, &whole_tab_id, 0).unwrap();
+    assert_eq!(whole_total, 6);
+    assert!(whole_rows
+        .iter()
+        .all(|r| r.inherited_from_session_id.as_deref() == Some("runtime-session")));
+
+    // 2. Assistant-cursor fork at B staged via production path writes durable source, store, account, profile, and forkCursor.
+    let child_tab_id = stage_fork(UUID_B, true, "child-session");
+    {
+        let mux = fixture.service.mux.read();
+        let tab = mux.get_tab(&child_tab_id).unwrap();
+        assert_eq!(
+            tab.fork_source_session_id.as_deref(),
+            Some("runtime-session")
+        );
+        assert_eq!(tab.restorable_launch.account_id.as_deref(), Some("acct-a"));
+        assert_eq!(
+            tab.restorable_launch.account_namespace.as_deref(),
+            Some("ns-a")
+        );
+        assert_eq!(tab.restorable_launch.session_store.as_ref(), Some(&store_a));
+        assert_eq!(tab_fork_cursor(tab).as_deref(), Some(UUID_B));
+        assert_eq!(
+            crate::service::agent_runtime::launch_profile::of_tab(tab).as_deref(),
+            Some("work")
+        );
+    }
+    // Before D (and across reload), child sees ONLY A/B from store_a — never C, never foreign store_b.
+    let (prefix, prefix_total) =
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0).unwrap();
+    assert_eq!(prefix_total, 4);
+    assert_eq!(
+        prefix
+            .iter()
+            .map(|r| r.content.as_str())
+            .collect::<Vec<_>>(),
+        ["Prompt A", "Reply A", "Prompt B", "Reply B"]
+    );
+    // Legacy PTY/JSONL snapshot fallback never leaks full parent history for a cursor fork.
+    let legacy = snapshot(
+        &fixture.service,
+        &child_tab_id,
+        "runtime-stored-fixture",
+        &cwd,
+        "child-session",
+        &store_a_dir.join("child-session.stored.jsonl"),
+    );
+    assert!(legacy.messages.is_empty());
+
+    // 3. Missing or drifted store/profile/cursor fails closed without foreign read or full-parent exposure.
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&child_tab_id)
+        .unwrap()
+        .restorable_launch
+        .session_store = None;
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("store_unavailable:")
+    );
+
+    let mut wrong_provider_store = store_a.clone();
+    wrong_provider_store.provider = "foreign-provider".into();
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&child_tab_id)
+        .unwrap()
+        .restorable_launch
+        .session_store = Some(wrong_provider_store);
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("store_mismatch:")
+    );
+
+    let mut wrong_profile_store = store_a.clone();
+    wrong_profile_store.profile = Some("personal".into());
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&child_tab_id)
+        .unwrap()
+        .restorable_launch
+        .session_store = Some(wrong_profile_store);
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("store_mismatch:")
+    );
+
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&child_tab_id).unwrap();
+        tab.restorable_launch.session_store = Some(store_a.clone());
+        tab.agent_runtime_config = Some(serde_json::json!({
+            "launchProfile": "work",
+            "forkCursor": UUID_MISSING
+        }));
+    }
+    assert!(
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0)
+            .unwrap_err()
+            .starts_with("cursor_missing:")
+    );
+
+    // 4. Once child's own transcript exists in store_a, inherited source is no longer consulted.
+    {
+        let mut mux = fixture.service.mux.write();
+        let tab = mux.get_tab_mut(&child_tab_id).unwrap();
+        tab.agent_runtime_config = Some(serde_json::json!({
+            "launchProfile": "work",
+            "forkCursor": UUID_B
+        }));
+    }
+    write_stored_runtime_rows(
+        &store_a_dir.join("child-session.stored.jsonl"),
+        &[("u-d", "Child own")],
+    );
+    let (own_rows, own_total) =
+        super::super::tab_chat_snapshot(&fixture.service, &child_tab_id, 0).unwrap();
+    assert_eq!(own_total, 1);
+    assert_eq!(own_rows.len(), 1);
+    assert_eq!(own_rows[0].content, "Child own");
+    assert!(own_rows[0].inherited_from_session_id.is_none());
+}
+
+mod cursor_guards;

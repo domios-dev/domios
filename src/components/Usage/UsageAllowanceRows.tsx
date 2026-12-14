@@ -7,7 +7,7 @@ import {classify} from "../../types/usage";
 import {extraUsageLabel} from "./extraUsageModel";
 
 export function UsageScopedLimits({details, now}: {details?: UsageDetails | null; now: number}) {
-  return <>{usageLimits(details).filter(limit => limit.kind === "weekly_scoped").map((limit, index) => (
+  return <>{usageLimits(details).filter(limit => limit.kind === "weekly_scoped" && (limit.resets_at === null || limit.resets_at > now)).map((limit, index) => (
     <UsageGauge key={index} label={`${limit.label}${limit.is_active ? " · active" : ""}`} variant="weekly" pct={limit.percent} resetsAt={limit.resets_at} state={limit.critical ? "danger" : classify(limit.percent)} now={now} />
   ))}</>;
 }

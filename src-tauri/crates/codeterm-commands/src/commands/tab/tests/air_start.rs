@@ -29,7 +29,8 @@ fn captured_provider(path: &Path) -> (JsProvider, String) {
     let root =
         super::workspace_plugins_root().join(descriptor["pluginDirectory"].as_str().unwrap());
     let manifest_json = std::fs::read_to_string(root.join("plugin.json")).unwrap();
-    let manifest: PluginManifest = serde_json::from_str(&manifest_json).unwrap();
+    let mut manifest: PluginManifest = serde_json::from_str(&manifest_json).unwrap();
+    manifest.capabilities.agent_runtime = None;
     let provider_id = manifest.id.clone();
     let mut source = std::fs::read_to_string(root.join("plugin.js")).unwrap();
     source.push_str(&format!(

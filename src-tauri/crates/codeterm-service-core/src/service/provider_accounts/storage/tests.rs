@@ -353,3 +353,104 @@ fn shared_history_redirected_into_named_or_usual_credentials_is_not_provisioned(
         "opaque-b"
     );
 }
+
+#[cfg(any(unix, windows))]
+#[test]
+fn discard_context_validates_ownership_without_provisioning_shared_paths() {
+    let data = tempfile::tempdir().unwrap();
+    let usual = tempfile::tempdir().unwrap();
+    let mut capability = capability();
+    capability.shared_paths = vec![SharedStoragePath {
+        path: "projects".into(),
+        kind: StoragePathKind::Directory,
+        root_environment: None,
+        configuration: None,
+    }];
+
+    let absent_ctx = discard_context(
+        data.path(),
+        "fixture",
+        "draft-absent",
+        "draft-absent",
+        &capability,
+    )
+    .unwrap();
+    let absent_home = home_path(data.path(), "fixture", "draft-absent").unwrap();
+    assert!(!absent_home.exists());
+    let provisioned = provision(
+        data.path(),
+        "fixture",
+        "draft-absent",
+        &capability,
+        usual.path(),
+    )
+    .unwrap();
+    assert_eq!(
+        absent_ctx.credential_secret_scope(),
+        provisioned.credential_secret_scope()
+    );
+    drop(absent_ctx);
+    drop(provisioned);
+    discard(data.path(), "fixture", "draft-absent").unwrap();
+
+    provision(
+        data.path(),
+        "fixture",
+        "existing-account",
+        &capability,
+        usual.path(),
+    )
+    .unwrap();
+    let existing_home = home_path(data.path(), "fixture", "existing-account").unwrap();
+    std::fs::write(existing_home.join("auth.json"), "opaque-existing").unwrap();
+    std::fs::write(usual.path().join("auth.json"), "opaque-usual").unwrap();
+
+    std::fs::remove_dir(usual.path().join("projects")).unwrap();
+    link_shared(&existing_home, &usual.path().join("projects"), true).unwrap();
+    assert!(provision(
+        data.path(),
+        "fixture",
+        "failed-draft",
+        &capability,
+        usual.path(),
+    )
+    .is_err());
+    let failed_home = home_path(data.path(), "fixture", "failed-draft").unwrap();
+    assert!(failed_home.exists());
+    let failed_ctx = discard_context(
+        data.path(),
+        "fixture",
+        "failed-draft",
+        "failed-draft",
+        &capability,
+    )
+    .unwrap();
+    assert!(failed_ctx.credential_secret_scope().is_some());
+    drop(failed_ctx);
+    discard(data.path(), "fixture", "failed-draft").unwrap();
+    assert!(!failed_home.exists());
+    assert_eq!(
+        std::fs::read_to_string(existing_home.join("auth.json")).unwrap(),
+        "opaque-existing"
+    );
+    assert_eq!(
+        std::fs::read_to_string(usual.path().join("auth.json")).unwrap(),
+        "opaque-usual"
+    );
+
+    let tampered_home = home_path(data.path(), "fixture", "tampered-draft").unwrap();
+    codeterm_util::fs_links::directory_link(&existing_home, &tampered_home).unwrap();
+    assert!(discard_context(
+        data.path(),
+        "fixture",
+        "tampered-draft",
+        "tampered-draft",
+        &capability,
+    )
+    .is_err());
+    assert!(discard(data.path(), "fixture", "tampered-draft").is_err());
+    assert_eq!(
+        std::fs::read_to_string(existing_home.join("auth.json")).unwrap(),
+        "opaque-existing"
+    );
+}

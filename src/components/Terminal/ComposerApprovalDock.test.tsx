@@ -155,3 +155,68 @@ test("url elicitation displays host safely and opens via host open_url", async (
     host.remove();
   }
 });
+
+test("questions elicitation supports multi-select, custom text, validation, cancel, and ignores digit hotkeys", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const calls: string[] = [];
+  const prompt: PendingPrompt = {
+    question: "Features: Select features",
+    options: [],
+    elicitation: {
+      mode: "questions",
+      message: "Features: Select features",
+      questions: [
+        {
+          id: "q-1",
+          header: "Features",
+          question: "Which features?",
+          options: [{ label: "Alpha", description: "First" }, { label: "Beta" }],
+          multiSelect: true,
+        },
+        {
+          id: "q-2",
+          header: "Codeword",
+          question: "Provide a codeword",
+          options: [{ label: "Default" }],
+          multiSelect: false,
+        },
+      ],
+    },
+  };
+  try {
+    await act(async () => root.render(<ComposerApprovalDock prompt={prompt} tabId="q-tab" active onRespond={async (v) => { calls.push(v); }} />));
+    const inputs = [...host.querySelectorAll<HTMLInputElement>('input[type="text"]')];
+    assert.equal(inputs.length, 2);
+    await act(async () => inputs[0].dispatchEvent(new KeyboardEvent("keydown", { code: "Digit1", bubbles: true })));
+    assert.deepEqual(calls, []);
+    const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => submitBtn.click());
+    assert.ok(host.querySelector('[role="alert"]')?.textContent?.includes("Features requires at least one answer"));
+    assert.deepEqual(calls, []);
+
+    const alphaBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Alpha"))!;
+    const betaBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Beta"))!;
+    await act(async () => { alphaBtn.click(); betaBtn.click(); });
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(inputs[0], "Extra custom");
+      inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+      setter?.call(inputs[1], "ZEBRA-99");
+      inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => submitBtn.click());
+    await act(async () => submitBtn.click());
+    assert.deepEqual(calls, [JSON.stringify({
+      action: "answer",
+      answers: {
+        "q-1": ["Alpha", "Beta", "Extra custom"],
+        "q-2": "ZEBRA-99",
+      },
+    })]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

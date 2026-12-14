@@ -22,7 +22,7 @@ src-tauri/prompts/
   codeterm_cli.md                Shared CLI reference — role-neutral, single source of truth
   bridge_mem.md                  Mem protocol installed into each provider's rules dir
   codeterm_rule.md               Bridge rule appended to AGENTS.md, teaches CLI to spawned agents
-  bootstrap_instructions.md      First-run bootstrap.md template
+  bootstrap_instructions.md      Localized first-run message template
   worker_suffix.md               Appended to Worker task bodies
   orchestrator_suffix.md         Appended to Orchestrator task bodies
   cron_complete_suffix.md        Appended to every cron task
@@ -52,7 +52,7 @@ The layout is an excerpt; the complete prompt inventory is the table in [invento
 
 ### GA prompt rendering
 
-`src-tauri/src/service/general_agent/instructions.rs::render_agent_md` substitutes placeholders into `general_agent.md`:
+`src-tauri/crates/codeterm-service-core/src/service/general_agent/instructions.rs::render_role_contract_with_mem_at` substitutes placeholders into `general_agent.md`:
 
 | Placeholder | Source |
 |-------------|--------|
@@ -74,7 +74,7 @@ The rendered output is written to three files in `general/`:
 - `CLAUDE.md` — a thin re-export: `@./AGENT.md`
 - `AGENTS.md` — `agent_content + codeterm_rule + bridge_mem` (catch-all for tools that look here)
 
-`bootstrap.md` is created **only on first run**; if it already exists, regen leaves it alone.
+For eligible first launches, the host renders `bootstrap_instructions.md` in memory with the validated OS locale in `{bootstrap_locale}`. The launch path leaves any existing `bootstrap.md` untouched.
 
 The system-prompt channel and generated General instruction files share a runtime capability-hints fragment. Its pure builder receives the granted plugin catalog snapshot used by `domios capabilities`, plus the clock, durable `general/state/first-seen` marker and `general_agent.capability_hints` setting. It emits at most 16 capability lines of 240 bytes within a 4096-byte fragment, only before seven days have elapsed and while the setting is on. Prompt tests pass this fragment as an opaque value.
 
@@ -120,7 +120,7 @@ When you're about to add or move a piece of prompt content, ask:
 
 ## Adding a new placeholder
 
-1. Add the substitution in `instructions.rs::render_agent_md` — `.replace("{my_var}", value)`.
+1. Add the substitution in `instructions.rs::render_role_contract_with_mem_at` — `.replace("{my_var}", value)`.
 2. Reference it in `general_agent.md` where you want the value injected.
 3. Add a unit test in `instructions.rs::tests` that asserts the placeholder doesn't survive into the rendered output (`assert!(!rendered.contains("{my_var}"))`).
 4. Document the new placeholder in the table above.

@@ -10,10 +10,10 @@ struct Counter {
     idle: parking_lot::Condvar,
 }
 
-pub(super) struct DetectionGuard(Arc<Counter>);
+pub(crate) struct DetectionGuard(Arc<Counter>);
 
 impl LaunchDetections {
-    pub(super) fn enter(&self) -> DetectionGuard {
+    pub(crate) fn enter(&self) -> DetectionGuard {
         *self.0.live.lock() += 1;
         DetectionGuard(self.0.clone())
     }

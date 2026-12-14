@@ -11,6 +11,8 @@ export function requestBelongsToTab(
   tabId: string,
 ): boolean {
   if (!tabId) return false;
+  // Peer-initiated remote requests carry the remote peer's tab IDs and must stay in the owner host.
+  if (request.isRemote && request.requesterPeerId) return false;
   if (request.requesterTabId === tabId) return true;
   if (request.consumer.type === "provider_login") {
     return request.consumer.tab_id === tabId;
@@ -99,5 +101,30 @@ export function secureInputComposerPlaceholder(
 export function shouldShowPlainChatCodeHint(
   pending: SecureInputRequestView | null,
 ): boolean {
-  return pending !== null && pending.status === "pending" && pending.kind === "code";
+  return (
+    pending !== null &&
+    pending.status === "pending" &&
+    pending.kind === "code" &&
+    pending.awaitingOwnerStart !== true
+  );
+}
+
+export function isVerifiedOfficialHttpsUrl(
+  rawUrl: string | null | undefined,
+  expectedHost?: string | null,
+): boolean {
+  if (!rawUrl || rawUrl.length > 4096) return false;
+  if (/[\s\x00-\x1f\x7f]/.test(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:") return false;
+    if (parsed.username || parsed.password) return false;
+    if (!parsed.hostname) return false;
+    if (expectedHost && parsed.hostname.toLowerCase() !== expectedHost.toLowerCase()) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }

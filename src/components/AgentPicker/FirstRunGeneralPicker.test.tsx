@@ -30,7 +30,13 @@ import { FirstRunControls } from "./FirstRunControls";
 import { invalidateAgentProviders, useAgentProviders } from "../../hooks/useAgentProviders";
 import type { ProviderCliStatus } from "../../lib/providerCli";
 
-const events = new Map<string, (event: { payload: unknown }) => void>();
+type Listener = (event: { payload: unknown }) => void;
+const events = new Map<string, Set<Listener>>();
+function emit(name: string, event: { payload: unknown }) {
+  const listeners = events.get(name);
+  if (!listeners?.size) throw new Error(`No listener for ${name}`);
+  for (const listener of [...listeners]) listener(event);
+}
 
 it("offers named cards while independent installation checks run and keeps the selected ready card usable", async () => {
   invalidateAgentProviders();
@@ -95,8 +101,13 @@ it("models installation, startup, readiness and failure recovery", () => {
 beforeEach(() => {
   localJson.mockReset().mockResolvedValue({ consent: "on", queued: 0, has_device_id: true, has_user_id: false });
   vi.mocked(listen).mockImplementation(async (name, handler) => {
-    events.set(name, handler as (event: { payload: unknown }) => void);
-    return () => { events.delete(name); };
+    const listeners = events.get(name) ?? new Set<Listener>();
+    listeners.add(handler as Listener);
+    events.set(name, listeners);
+    return () => {
+      listeners.delete(handler as Listener);
+      if (!listeners.size && events.get(name) === listeners) events.delete(name);
+    };
   });
 });
 
@@ -114,7 +125,7 @@ for (const stage of ["agent_ready", "spawn_failed"] as const) {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "get_config") return config;
       if (command === "complete_general_agent_first_run") {
-        events.get("config-changed")!({ payload: { ...config, general_agent: { ...config.general_agent, first_run_complete: true } } });
+        emit("config-changed", { payload: { ...config, general_agent: { ...config.general_agent, first_run_complete: true } } });
       }
       return command === "mux_get_state" ? snapshot() : undefined;
     });
@@ -134,15 +145,15 @@ for (const stage of ["agent_ready", "spawn_failed"] as const) {
       await act(async () => confirm.click());
       expect(confirm.disabled).toBe(true);
       expect(mesh.disabled).toBe(false);
-      await act(async () => events.get("tab-boot-stage")!({ payload: { tab_id: "unrelated", stage } satisfies TabBootStageEvent }));
+      await act(async () => emit("tab-boot-stage", { payload: { tab_id: "unrelated", stage } satisfies TabBootStageEvent }));
       expect(confirm.disabled).toBe(true);
       for (const pending of ["launch_binding_unconfirmed", "launch_deadline_elapsed"] as const) {
-        await act(async () => events.get("tab-boot-stage")!({ payload: { tab_id: "general", stage: pending, reason: "opaque pending binding" } satisfies TabBootStageEvent }));
+        await act(async () => emit("tab-boot-stage", { payload: { tab_id: "general", stage: pending, reason: "opaque pending binding" } satisfies TabBootStageEvent }));
         expect(confirm.disabled).toBe(true);
         expect(host.textContent).not.toContain("opaque pending binding");
         expect(events.has("tab-boot-stage")).toBe(true);
       }
-      await act(async () => events.get("tab-boot-stage")!({ payload: { tab_id: "general", stage, reason: "opaque launch error" } satisfies TabBootStageEvent }));
+      await act(async () => emit("tab-boot-stage", { payload: { tab_id: "general", stage, reason: "opaque launch error" } satisfies TabBootStageEvent }));
       expect(confirm.disabled).toBe(false);
       expect(mesh.disabled).toBe(false);
       expect(host.textContent?.includes("opaque launch error")).toBe(stage === "spawn_failed");
@@ -183,7 +194,7 @@ it("observes readiness from the accepted snapshot when the ready event has alrea
   ready.tabs.general.boot_stage = "agent_ready";
   vi.mocked(invoke).mockImplementation(async (command) => {
     if (command === "complete_general_agent_first_run") {
-      events.get("tab-boot-stage")!({ payload: { tab_id: "general", stage: "agent_launching" } satisfies TabBootStageEvent });
+      emit("tab-boot-stage", { payload: { tab_id: "general", stage: "agent_launching" } satisfies TabBootStageEvent });
     }
     return command === "mux_get_state" ? ready : undefined;
   });
@@ -388,9 +399,9 @@ for (const success of [true, false]) {
       expect(host.querySelector('[role="status"]')?.textContent).toContain("Installing");
       expect(navigation.show).not.toHaveBeenCalled();
       const completion = { provider: "fixture", operation: "install", tab_id: "other-install", success: true, summary: "unrelated" };
-      await act(async () => events.get("provider-cli-completed")!({ payload: completion }));
+      await act(async () => emit("provider-cli-completed", { payload: completion }));
       expect(invoke).not.toHaveBeenCalledWith("complete_general_agent_first_run", expect.anything());
-      await act(async () => events.get("provider-cli-completed")!({ payload: { ...completion, tab_id: "own-install", success, summary: "opaque installer failure" } }));
+      await act(async () => emit("provider-cli-completed", { payload: { ...completion, tab_id: "own-install", success, summary: "opaque installer failure" } }));
       if (success) {
         expect(invoke).toHaveBeenCalledWith("complete_general_agent_first_run", { providerId: "fixture" });
         expect(navigation.show).toHaveBeenCalledExactlyOnceWith({ workspaceId: "welcome", tabId: "general" });
@@ -631,7 +642,7 @@ it("shows actionable official install route and retry when first-run install fai
     await act(async () => root.render(<FirstRunGeneralPicker providers={[missing]} />));
     const confirm = () => host.querySelector<HTMLButtonElement>("[data-testid=agent-picker-confirm]")!;
     await act(async () => confirm().click());
-    await act(async () => events.get("provider-cli-completed")!({
+    await act(async () => emit("provider-cli-completed", {
       payload: {
         provider: "fixture",
         operation: "install",

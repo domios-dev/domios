@@ -5,6 +5,12 @@ import subprocess
 
 
 def at_revision(root: Path, revision: str, path: str) -> str:
+    # The pinned baseline predates the separate discovery rule.
+    if path == 'src-tauri/prompts/plugin_discovery_rule.md' and not subprocess.run(
+        ['git', 'ls-tree', '--name-only', revision, '--', path],
+        cwd=root, check=True, capture_output=True,
+    ).stdout.strip():
+        return ''
     return subprocess.run(
         ['git', 'show', f'{revision}:{path}'],
         cwd=root, check=True, capture_output=True, text=True, encoding='utf-8',

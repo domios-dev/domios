@@ -75,6 +75,27 @@ impl PlanStore {
             .is_some_and(|owner| owner.attempt_id == attempt_id && owner.tab_id == tab_id)
     }
 
+    pub(in crate::service_plan) fn dispatch_reservations_for_plan(
+        &self,
+        plan_id: &str,
+    ) -> Vec<(String, String, String)> {
+        let mut active: Vec<(String, String, String)> = self
+            .dispatch_reservations
+            .lock()
+            .iter()
+            .filter(|((plan, _), _)| plan == plan_id)
+            .map(|((_, task_id), owner)| {
+                (
+                    task_id.clone(),
+                    owner.attempt_id.clone(),
+                    owner.tab_id.clone(),
+                )
+            })
+            .collect();
+        active.sort();
+        active
+    }
+
     pub fn reserve_task_dispatch_startup(
         &self,
         plan_id: &str,

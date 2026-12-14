@@ -160,6 +160,9 @@ pub enum TabAction {
         /// ready, so the command runs reliably even on a freshly-created tab.
         #[arg(long, allow_hyphen_values = true)]
         cmd: Option<String>,
+        /// Opt in to re-issuing --cmd once to a fresh shell if a daemon restart kills it mid-run.
+        #[arg(long, requires = "cmd", conflicts_with_all = ["chat_backend", "list_shells"])]
+        resume_lost_command: bool,
         /// Spawn the shell PTY immediately on the daemon for headless/API use.
         #[arg(long)]
         eager: bool,

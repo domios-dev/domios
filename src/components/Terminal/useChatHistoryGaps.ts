@@ -69,7 +69,9 @@ export function useChatHistoryGaps(windowKey: string,
   currentKey.current = windowKey;
   const label = useCallback((message: NormalizedChatMessage) => {
     const page = pages.get(message.id);
-    return earlierMessageLabel(page ? page.entries.length - page.revealed : 0, page ? page.next != null : true);
+    if (page && (page.revealed < page.entries.length || page.next)) {
+      return earlierMessageLabel(page.entries.length - page.revealed, page.next != null);
+    }
   }, [pages]);
   const project = useCallback((entries: EnrichedChatEntry[]) => entries.flatMap(entry => {
     const page = pages.get(entry.msg.id);

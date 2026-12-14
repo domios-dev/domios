@@ -135,6 +135,7 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
             team,
             no_team,
             cmd,
+            resume_lost_command,
             eager,
             chat_backend,
             config,
@@ -215,6 +216,9 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
             }
             if let Some(command) = cmd {
                 body["cmd"] = serde_json::Value::String(command);
+            }
+            if resume_lost_command {
+                body["resume_lost_command"] = serde_json::Value::Bool(true);
             }
             let create_result = api
                 .post(format!("{}/api/tabs", base))

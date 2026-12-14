@@ -1,10 +1,75 @@
 use super::*;
-use crate::multiplexer::types::PendingDeliveryChannel;
+
+#[tokio::test]
+async fn account_refusal_keeps_the_brief_and_a_later_start_sends_it_once() {
+    use serde_json::{json, Value};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    const BRIEF: &str = "opaque launch brief";
+    let (fixture, tab, peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
+        engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+    );
+    let service = &fixture.service;
+    fixture.install_seeded_storage_desk();
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    let send_id = uuid::Uuid::new_v4().to_string();
+    service
+        .create_pending_delivery_with_send_id(
+            &tab,
+            crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
+            BRIEF,
+            Some(&send_id),
+        )
+        .unwrap();
+    let pending = || {
+        service
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .pending_delivery
+            .clone()
+            .unwrap()
+    };
+
+    let allowed = session.login.lock().auth_authority.clone().unwrap();
+    let mut blocked = allowed.clone();
+    blocked["allowedForInference"] = json!(false);
+    session.login.lock().auth_authority = Some(blocked);
+    assert!(matches!(
+        submit(service, &session, &process).await,
+        Err(RuntimeFailure::Refused(reason)) if reason.contains("runtime_auth_refused:")
+    ));
+    assert!(claimable(&pending()));
+
+    session.login.lock().auth_authority = Some(allowed);
+    let mut peer = BufReader::new(peer);
+    let (sent, request) = tokio::join!(submit(service, &session, &process), async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":{"turnId":"brief-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
+            .unwrap();
+        request
+    });
+    sent.unwrap();
+    assert_eq!(request["method"], "fixture/submit");
+    assert_eq!(request["params"]["sendId"], send_id);
+    assert_eq!(request["params"]["input"]["text"], BRIEF);
+    assert_eq!(request["params"]["hostTurnOrigin"], "owner");
+    assert!(!claimable(&pending()));
+}
+
 #[test]
 fn startup_uses_the_existing_claim_and_never_replays_an_attempt_after_resume() {
     let mut record = PendingDeliveryRecord::new(
         "opaque-digest".into(),
-        PendingDeliveryChannel::InteractiveInput,
+        crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
     )
     .with_send_id("own-send".into());
     assert!(claimable(&record));

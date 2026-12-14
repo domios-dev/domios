@@ -12,6 +12,7 @@ pub(super) fn stopped(svc: &ServiceContext, tab_id: &str, nonce: &str, reason: &
         "automatic-recovery-stopped",
         "Automatic recovery stopped",
         Some(format!("domios send --tab {tab_id} \"continue\"")),
+        true,
     );
 }
 
@@ -29,9 +30,28 @@ pub(in crate::service::agent_runtime) fn model_unavailable(
         "model_unavailable",
         "Agent model unavailable",
         None,
+        true,
     );
 }
 
+pub(in crate::service::agent_runtime) fn authority_blocked(
+    svc: &ServiceContext,
+    tab_id: &str,
+    nonce: &str,
+) {
+    publish(
+        svc,
+        tab_id,
+        nonce,
+        "Account access is currently blocked pending verified billing or entitlement authority",
+        "auth-authority-blocked",
+        "Account access blocked",
+        None,
+        false,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
 fn publish(
     svc: &ServiceContext,
     tab_id: &str,
@@ -40,6 +60,7 @@ fn publish(
     event: &'static str,
     title: &str,
     recovery: Option<String>,
+    notify_unparented: bool,
 ) {
     let context = {
         let mux = svc.mux.read();
@@ -93,7 +114,7 @@ fn publish(
                 log::warn!("[capacity-retry] parent notice failed: {error:?}");
             }
         });
-    } else if parent.is_none() {
+    } else if parent.is_none() && notify_unparented {
         svc.create_notification_actions_reported(
             title.into(),
             Some(body),

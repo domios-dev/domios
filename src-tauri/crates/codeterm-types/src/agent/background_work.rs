@@ -53,7 +53,11 @@ pub struct BackgroundRoster {
     #[serde(default)]
     pub ended: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ended_states: BTreeMap<String, BackgroundWorkState>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kinds: BTreeMap<String, BackgroundWorkKind>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_use_ids: BTreeMap<String, String>,
     pub overflow: bool,
     #[serde(default)]
     pub history_incomplete: bool,
@@ -64,6 +68,9 @@ pub struct BackgroundRoster {
     #[serde(skip)]
     #[ts(skip)]
     output_paths: BTreeMap<String, String>,
+    #[serde(skip)]
+    #[ts(skip)]
+    run_identities: BTreeMap<String, String>,
 }
 impl BackgroundRoster {
     fn resolve_label(observation: &BackgroundWorkObservation, fallback: &str) -> String {
@@ -87,6 +94,9 @@ impl BackgroundRoster {
         {
             self.kinds.remove(id);
             self.output_paths.remove(id);
+            self.ended_states.remove(id);
+            self.tool_use_ids.remove(id);
+            self.run_identities.remove(id);
         }
     }
 
@@ -120,12 +130,29 @@ impl BackgroundRoster {
             return;
         }
         let resolved_label = Self::resolve_label(observation, label);
+        let fresh_tool_use_id = observation
+            .tool_use_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && id.len() <= 256);
         match observation.state {
             BackgroundWorkState::Running => {
-                if self.completed.contains(&observation.id)
-                    || self.ended.contains_key(&observation.id)
-                {
+                let is_terminal = self.completed.contains(&observation.id)
+                    || self.ended.contains_key(&observation.id);
+                let fresh_reuse = is_terminal
+                    && fresh_tool_use_id.is_some_and(|next_tool| {
+                        self.run_identities
+                            .get(&observation.id)
+                            .is_some_and(|prev_tool| prev_tool != next_tool)
+                    });
+                if is_terminal && !fresh_reuse {
                     return;
+                }
+                if fresh_reuse {
+                    self.completed.remove(&observation.id);
+                    self.ended.remove(&observation.id);
+                    self.ended_states.remove(&observation.id);
+                    self.output_paths.remove(&observation.id);
                 }
                 if self.running.len() >= LIMIT && !self.running.contains_key(&observation.id) {
                     self.overflow = true;
@@ -138,6 +165,12 @@ impl BackgroundRoster {
                     .or_insert(previous_label);
                 if !resolved_label.is_empty() {
                     *value = resolved_label;
+                }
+                if let Some(tool_id) = fresh_tool_use_id {
+                    self.tool_use_ids
+                        .insert(observation.id.clone(), tool_id.to_owned());
+                    self.run_identities
+                        .insert(observation.id.clone(), tool_id.to_owned());
                 }
             }
             BackgroundWorkState::Unknown => {
@@ -153,9 +186,17 @@ impl BackgroundRoster {
                     if !resolved_label.is_empty() {
                         *entry = resolved_label;
                     }
+                    if let Some(tool_id) = fresh_tool_use_id {
+                        self.tool_use_ids
+                            .entry(observation.id.clone())
+                            .or_insert_with(|| tool_id.to_owned());
+                        self.run_identities
+                            .entry(observation.id.clone())
+                            .or_insert_with(|| tool_id.to_owned());
+                    }
                 }
             }
-            _ => {
+            terminal => {
                 let label = self
                     .running
                     .remove(&observation.id)
@@ -164,10 +205,20 @@ impl BackgroundRoster {
                     .unwrap_or(resolved_label);
                 if self.ended.len() >= LIMIT && !self.ended.contains_key(&observation.id) {
                     if let Some((removed, _)) = self.ended.pop_first() {
+                        self.ended_states.remove(&removed);
                         self.prune_details(&removed);
                     }
                 }
                 self.ended.insert(observation.id.clone(), label);
+                self.ended_states.insert(observation.id.clone(), terminal);
+                if let Some(tool_id) = fresh_tool_use_id {
+                    self.tool_use_ids
+                        .entry(observation.id.clone())
+                        .or_insert_with(|| tool_id.to_owned());
+                    self.run_identities
+                        .entry(observation.id.clone())
+                        .or_insert_with(|| tool_id.to_owned());
+                }
                 if self.completed.len() >= LIMIT {
                     self.completed.pop_first();
                 }

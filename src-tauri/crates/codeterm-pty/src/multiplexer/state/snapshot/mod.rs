@@ -895,6 +895,7 @@ fn install_leaf(
                 .filter(|_| failed_launch)
                 .and_then(|identity| identity.boot_failure_reason.clone()),
             provisional_launch: None,
+            input_launch_nonce: None,
         },
     );
     if failed_launch {

@@ -31,6 +31,9 @@ for (const [kind, glyph] of [["command", Terminal], ["edit", FileEdit], ["read",
 }
 assert.equal(toolEventVisual(event("rg pattern src")).glyph, Search);
 assert.equal(toolEventVisual(event("cat source.ts")).glyph, FileSearch);
+for (const [kind, glyph] of [["execute", Terminal], ["other", Wrench], ["unknown-tool", Wrench], ["constructor", Wrench]] as const) {
+  assert.equal(toolEventVisual(event("echo hello", kind as ToolEvent["kind"])).glyph, glyph);
+}
 assert.equal(toolOutcomeVisual.success.glyph, Check);
 assert.equal(toolOutcomeVisual.error.glyph, CircleX);
 assert.equal(toolOutcomeVisual.interrupted.glyph, TriangleAlert);

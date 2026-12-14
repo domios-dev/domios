@@ -404,3 +404,40 @@ fn dispatch_context_carries_exact_manifest_separately_from_whole_brief() {
         Some(manifest.as_slice())
     );
 }
+
+#[test]
+fn dispatched_terminal_worker_brief_explicitly_shows_in_review_not_done() {
+    let t = task(json!({
+        "id": "task_model",
+        "name": "Build scene prop",
+        "type": "implement",
+        "status": "pending",
+        "executor_role": "modeler_3d",
+        "body": "Author the prop mesh."
+    }));
+    let brief = build_brief_with_manifest((&t, &[][..]), "pl_animo", &[], &[]);
+    assert!(brief.contains("## Worker report"), "{brief}");
+    assert!(
+        brief.contains(
+            "domios agent report --plan pl_animo --task task_model --status in_review --from-pad report.md"
+        ),
+        "{brief}"
+    );
+    assert!(brief.contains("never `--status done`"), "{brief}");
+    assert!(brief.contains("Plan owner"), "{brief}");
+
+    let remote = crate::server::plan_task_dispatch::remote::brief::remote_worker_brief(
+        brief,
+        "pl_animo",
+        "task_model",
+        "attempt_1",
+        "origin_peer",
+        "orch_tab",
+        "",
+    );
+    assert!(!remote.contains("domios agent report"), "{remote}");
+    assert!(
+        remote.contains("domios plan task remote-report pl_animo task_model attempt_1"),
+        "{remote}"
+    );
+}

@@ -282,4 +282,32 @@ librarian_enabled = true
 
 There is no per-session config: each provider owns where its sessions live. The `domios sessions` commands and `/api/sessions/*` find and resume them; `domios docs API-STATE` has the contract.
 
-<!-- revision: 41 -->
+## Claude SDK Runtime Prerequisites
+
+Claude interactive sessions and isolated memory rerank execute through the `claude` system plugin's verified SDK host (`@anthropic-ai/claude-agent-sdk@0.3.321` bundled inside the installed Domios runtime). Domios never downloads runtimes on launch, never imports from a developer `node_modules` tree, and never falls back to a raw CLI/PTY console when the SDK runtime is unavailable.
+
+### Required host binaries (per target machine)
+
+| Target | Host runtime | Provider CLI | Bundled SDK runtime |
+|--------|--------------|--------------|---------------------|
+| Desktop (Windows x64/arm64, macOS arm64/x64, Linux x64/arm64) | Node.js `>= 18.14.0` (LTS 22+ recommended) | Native `claude` CLI matching target OS/architecture | Embedded in `domios-server` and verified by SHA-256 |
+| Standalone headless server (all 6 OS/arch archives) | Node.js `>= 18.14.0` on the server host | Native `claude` CLI on the server host | Embedded in `domios-server` and verified by SHA-256 |
+| Cloud Docker server | Included (`node:22-trixie-slim`) | Included (`@anthropic-ai/claude-code`) | Embedded in `domios-server` and verified by SHA-256 |
+| Remote Mesh peer | Node.js `>= 18.14.0` on the remote peer | Native `claude` CLI on the remote peer | Verified locally on the remote peer |
+
+Shell wrappers (`sh`, `bash`, `cmd.exe`, `powershell.exe`, `pwsh.exe`), wrong-architecture binaries, and non-executable files on Unix are rejected before launch. On Windows, GUI/service discovery checks `PATH` plus standard `%ProgramFiles%\nodejs`, `%ProgramFiles(x86)%\nodejs`, and `%LOCALAPPDATA%\Programs\nodejs` directories, and spawns background host processes without creating a visible console window.
+
+### Remote Mesh targets and owner browser sign-in
+
+When opening or resuming a Claude session on a remote Mesh peer, runtime discovery, integrity verification, and credentials are resolved on that remote target — never copied from the local machine. If the remote target requires sign-in, Domios hands the sign-in link to the owner's browser while keeping the resulting token and billing confirmation bound to the remote target installation.
+
+### Integrity verification, upgrades, and recovery
+
+- Every launch and isolated rerank verifies system plugin bundle trust (`ProviderTrust`), vendor manifest schema/version (`0.3.321`), LF-normalized SHA-256 digest of the bundled SDK module, and absence of optional platform binary packages.
+- Upgrades preserve existing session history and never downgrade a newer channel-installed `claude` plugin. Channel releases declare `minCodeterm` so older hosts cannot pull an incompatible SDK runtime bundle.
+- If a prerequisite is missing or a bundle is corrupted/tampered:
+  - Missing or outdated Node.js: install or upgrade Node.js `>= 18.14.0`, then relaunch.
+  - Missing `claude` CLI: install Claude Code for the target OS/architecture (`domios agent cli install claude`).
+  - Missing or tampered SDK bundle: run `domios plugin update-system claude` or reinstall Domios.
+
+<!-- revision: 42 -->

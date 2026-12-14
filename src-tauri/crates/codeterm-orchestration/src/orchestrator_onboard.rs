@@ -375,6 +375,7 @@ mod tests {
             boot_stage: None,
             boot_failure_reason: None,
             provisional_launch: None,
+            input_launch_nonce: None,
             agent_runtime_state: None,
             agent_runtime_config: None,
             agent_runtime_questions: None,

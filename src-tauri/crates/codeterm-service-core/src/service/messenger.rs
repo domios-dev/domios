@@ -10,7 +10,7 @@ pub use neighbor::{NeighborMessage, NEIGHBOR_NAMED_FILE_GUIDANCE};
 pub mod switch_handoff;
 mod turn_resume;
 pub use input::{
-    AgentInput, FramedDelivery, HumanInput, HumanKeys, InputProvenance, LaunchBootstrap,
+    AgentInput, FramedDelivery, HumanInput, HumanKeys, InputProvenance, LaunchBootstrap, WorkOrigin,
 };
 
 use serde::{Deserialize, Serialize};
@@ -640,7 +640,7 @@ impl Messenger {
             svc.wake_frozen_tab(to_tab)?;
             svc.chatbackend_reopen_if_restored(to_tab)?;
         }
-        let backing = {
+        let target = {
             let mux = svc.mux.read();
             let resolved = mux
                 .resolve_tab_id(to_tab)
@@ -648,15 +648,9 @@ impl Messenger {
             let tab = mux
                 .get_tab(&resolved)
                 .ok_or_else(|| "agent_unavailable: planner Tab missing".to_string())?;
-            if tab.agent_session_id.as_deref() != Some(expected_session_id)
-                || tab.session_binding_nonce.as_deref() != Some(expected_binding_nonce)
-                || tab.reported_session_binding_nonce.as_deref() != Some(expected_binding_nonce)
-            {
-                return Err("agent_unavailable: planner session is stale".into());
-            }
-            tab.backing.clone()
+            planner_delivery_target(tab, expected_session_id, expected_binding_nonce)?
         };
-        if matches!(backing, crate::multiplexer::types::TabBacking::Pty) {
+        if target != PlannerDeliveryTarget::ChatBackend {
             let observer = envelope.delivery_observer.clone();
             let idempotency_key = envelope.id.clone().or(Some(message_id.clone()));
             let messenger = Self::from(envelope);
@@ -666,7 +660,14 @@ impl Messenger {
                 svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;
             let frame = frame.with_body(body);
             let text = frame.to_message();
-            let pty_id = svc.resolve_pty_id(to_tab)?;
+            let (pty_id, binding_nonce) = match target {
+                PlannerDeliveryTarget::SleepingPty => (None, None),
+                PlannerDeliveryTarget::LivePty => (
+                    Some(svc.resolve_pty_id(to_tab)?),
+                    Some(expected_binding_nonce.to_string()),
+                ),
+                PlannerDeliveryTarget::ChatBackend => unreachable!(),
+            };
             let payload = AgentDeliveryPayload {
                 trace_id: crate::flow_trace::diagnostic_flow(crate::flow_trace::envelope_flow(
                     svc,
@@ -677,9 +678,9 @@ impl Messenger {
                 transport: frame,
                 observer,
                 idempotency_key,
-                expected_pty_id: Some(pty_id),
+                expected_pty_id: pty_id,
                 expected_session_id: Some(expected_session_id.to_string()),
-                expected_binding_nonce: Some(expected_binding_nonce.to_string()),
+                expected_binding_nonce: binding_nonce,
             };
             return svc.deliver_agent_payload(to_tab, payload, &text);
         }
@@ -765,6 +766,13 @@ impl Messenger {
             let token = envelope.id.clone().unwrap_or(message_id);
             let observer = envelope.delivery_observer.clone();
             let hint = svc.unit_hint_for(to_tab, &envelope);
+            // A Neighbor tab can reach an owner tab through routes that stamp no friendship.
+            let from_neighbor_tab = {
+                let mux = svc.mux.read();
+                mux.resolve_tab_id(&envelope.from_tab)
+                    .and_then(|id| mux.get_tab(&id))
+                    .is_some_and(|tab| tab.neighbor_authority.is_some())
+            };
             let frame = Self::from(envelope).framed_delivery(body);
             let frame = match hint {
                 Some(hint) => frame.with_host_hint(&hint),
@@ -773,7 +781,10 @@ impl Messenger {
             let wrapped = frame.to_message();
             let (body, _) =
                 svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;
-            let input = frame.with_body(body);
+            let mut input = frame.with_body(body);
+            if from_neighbor_tab {
+                input = input.with_provenance(InputProvenance::Neighbor);
+            }
             return super::agent_runtime::transport::send_envelope(
                 svc, to_tab, &input, &token, observer,
             );
@@ -1078,6 +1089,36 @@ fn dispatch_delivery<T, E>(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum PlannerDeliveryTarget {
+    SleepingPty,
+    LivePty,
+    ChatBackend,
+}
+
+fn planner_delivery_target(
+    tab: &crate::multiplexer::types::Tab,
+    expected_session_id: &str,
+    expected_binding_nonce: &str,
+) -> Result<PlannerDeliveryTarget, String> {
+    if tab.agent_session_id.as_deref() != Some(expected_session_id)
+        || tab.session_binding_nonce.as_deref() != Some(expected_binding_nonce)
+        || tab.reported_session_binding_nonce.as_deref() != Some(expected_binding_nonce)
+    {
+        return Err("agent_unavailable: planner session is stale".into());
+    }
+    match &tab.backing {
+        crate::multiplexer::types::TabBacking::Pty if tab.frozen => {
+            Ok(PlannerDeliveryTarget::SleepingPty)
+        }
+        crate::multiplexer::types::TabBacking::Pty => Ok(PlannerDeliveryTarget::LivePty),
+        crate::multiplexer::types::TabBacking::ChatBackend { .. } => {
+            Ok(PlannerDeliveryTarget::ChatBackend)
+        }
+        _ => Err("agent_unavailable: planner has no chat delivery target".into()),
+    }
+}
+
 fn planner_chatbackend_binding_matches(
     observed_session_id: Option<&str>,
     observed_binding_nonce: Option<&str>,
@@ -1129,3 +1170,6 @@ pub fn delivery_message(
 
 #[cfg(test)]
 pub mod tests;
+
+#[cfg(test)]
+mod continuation_tests;

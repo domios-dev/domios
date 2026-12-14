@@ -489,6 +489,23 @@ pub fn well_known_bin_dirs() -> Vec<std::path::PathBuf> {
             dirs.push(dir);
         }
     }
+    #[cfg(windows)]
+    {
+        for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(root) = std::env::var_os(key).filter(|v| !v.is_empty()) {
+                let candidate = PathBuf::from(root).join("nodejs");
+                if !dirs.contains(&candidate) {
+                    dirs.push(candidate);
+                }
+            }
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(local).join("Programs").join("nodejs");
+            if !dirs.contains(&candidate) {
+                dirs.push(candidate);
+            }
+        }
+    }
     dirs
 }
 

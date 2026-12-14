@@ -394,9 +394,9 @@
 /* Narrow panes (and phones): the plan/task header gives its row to the transcript, and the card stacks again,
    text on top and +, model, clock, mic below, so nothing is squeezed into one line. */
 @container ct-chat (max-width: 30rem) {
-  .ct-chat-bottom-bar .ct-ctx-slot { display: none; }
+  .ct-chat-bottom-bar .ct-ctx-slot:not(:has(.ct-ctx[data-narrow-active])) { display: none; }
   /* With the header gone there is nothing for the bubble to hold, so only the card shows. */
-  .ct-chat-bottom-bar { background-color: transparent; box-shadow: none; }
+  .ct-chat-bottom-bar:not(:has(.ct-ctx-slot .ct-ctx[data-narrow-active])) { background-color: transparent; box-shadow: none; }
   .ct-chat-bottom-bar .ct-composer-card { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .ct-chat-bottom-bar .ct-composer-card > .ct-composer-toolbar,
   .ct-chat-bottom-bar .ct-composer-toolbar__start { display: flex; }

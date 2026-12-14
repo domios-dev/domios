@@ -306,3 +306,27 @@ fn migration_errors_classify_as_migration_failed_not_internal() {
     let locked = envelope_of(&CliError::new("sqlite: database is locked"));
     assert_eq!(locked["error"]["code"], "unavailable");
 }
+
+#[test]
+fn account_refusals_keep_their_code_and_next_step_from_socket_and_rest() {
+    let mut hints = std::collections::BTreeSet::new();
+    for code in [
+        "provider_signed_out",
+        "provider_at_limit",
+        "provider_account_removing",
+    ] {
+        let data = json!({"code": code, "message": "opaque", "provider": "opaque"});
+        let socket = CliError {
+            message: "opaque".into(),
+            code: Some(-32602),
+            data: Some(data.clone()),
+        };
+        let rest = CliError::http(422, &json!({"ok": false, "error": data}).to_string());
+        for error in [socket, rest] {
+            let envelope = envelope_of(&error);
+            assert_eq!(envelope["error"]["code"], code);
+            hints.insert(envelope["error"]["hint"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_eq!(hints.len(), 3);
+}

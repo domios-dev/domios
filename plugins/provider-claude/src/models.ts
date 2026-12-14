@@ -2,7 +2,6 @@ import { ioJson, ioEncoded, type HostIoSteps } from "@codeterm/plugin-sdk";
 import type { ModelInfo } from "@codeterm/plugin-sdk";
 import { manifest } from "./shared";
 import { modelWithCapabilities } from "./modelCapabilities";
-import { readClaudeOAuthToken } from "./credentials";
 
 interface AnthropicModelsResponse { data?: AnthropicModel[] }
 interface AnthropicModel { id?: string; display_name?: string; displayName?: string }
@@ -52,19 +51,15 @@ export function manifestModels(): ModelInfo[] {
 }
 
 function* fetchLiveModels(key: string | null): HostIoSteps<AnthropicModel[] | null> {
+  if (!key) return null;
   let raw: string;
   try {
-    const token = key ? null : yield* readClaudeOAuthToken(host);
-    if (!key && !token) return null;
     raw = (yield* ioEncoded(host.io.fetch({
       url: "https://api.anthropic.com/v1/models?limit=1000",
       method: "GET",
       timeoutMs: 3000,
       headers: {
-        ...(key ? { "x-api-key": key } : {
-          Authorization: `Bearer ${token}`,
-          "anthropic-beta": "oauth-2025-04-20",
-        }),
+        "x-api-key": key,
         "anthropic-version": "2023-06-01",
       },
     })));

@@ -248,6 +248,13 @@ pub(super) fn launch_agent_in_background_inner(
         model.as_deref(),
         reasoning_effort.as_deref(),
     );
+    let launch_carries_turn = crate::service::launch_input_mark::launch_carries_turn(
+        &registry,
+        &agent_cmd,
+        has_startup_task_turn || fallback_spec.is_some() || startup_turn_text.is_some(),
+        task.as_deref(),
+        resume_session_id.is_some(),
+    );
     let public_send_key = public_send::arm(&svc, &tab_id, &agent_cmd, startup_turn_text);
     let public_send_guard = public_send::guard(&svc, &tab_id, public_send_key);
     let (account, reserved_nonce) =
@@ -280,7 +287,12 @@ pub(super) fn launch_agent_in_background_inner(
     let mut launch = LaunchGeneration::begin(&tab_id, "pending".into());
     let startup_invocation =
         startup.then(|| account.resolve_bounded(&svc, &tab_id, invocation.clone()));
+    let setup_guard = svc
+        .extensions
+        .get_or_init(crate::service::launch_session_detection::in_flight::LaunchDetections::default)
+        .enter();
     std::thread::spawn(move || {
+        let mut setup_guard = Some(setup_guard);
         let _startup = startup.then(|| {
             crate::service::provider_accounts::provisioning::StartupScope::enter(&svc, &tab_id)
         });
@@ -418,6 +430,7 @@ pub(super) fn launch_agent_in_background_inner(
                     }
                 },
             };
+            drop(setup_guard.take());
             let BackendPty {
                 id: candidate_pty_id,
                 reader: reader_readiness,
@@ -604,6 +617,13 @@ pub(super) fn launch_agent_in_background_inner(
                 readiness_registration = Some(generation::ReadinessRegistration::new(
                     launch.attempt().expect("launch binding nonce"),
                 ));
+                if let Some(nonce) = launch
+                    .binding_nonce
+                    .as_deref()
+                    .filter(|_| launch_carries_turn)
+                {
+                    crate::service::launch_input_mark::mark_launch_input(&svc.mux, &tab_id, nonce);
+                }
             }
             drop(pty_claim);
             crate::startup::boot_timing::mark(&tab_id, Some(&pty_id), "launch_identity_done");

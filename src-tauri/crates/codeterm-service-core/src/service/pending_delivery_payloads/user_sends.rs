@@ -98,6 +98,8 @@ pub struct UserSendRecord {
         skip_serializing_if = "crate::service::messenger::InputProvenance::is_local"
     )]
     pub(crate) input_provenance: crate::service::messenger::InputProvenance,
+    #[serde(skip)]
+    pub(crate) direct_local_owner: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     composer_pipeline: Option<bool>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -458,6 +460,7 @@ impl UserSendStore {
             typed_follow_up,
             capture_required: runtime.capture_required,
             input_provenance: runtime.provenance,
+            direct_local_owner: runtime.direct_local_owner,
             composer_pipeline: reservation.composer_pipeline,
             composer_preview,
             edit: None,
@@ -638,6 +641,10 @@ impl UserSendStore {
 
     pub(crate) fn claim_is_active(&self, record: &UserSendRecord) -> bool {
         record.state == UserSendState::Claimed && record.owner_epoch == self.epoch
+    }
+
+    pub(crate) fn is_current_epoch(&self, record: &UserSendRecord) -> bool {
+        record.owner_epoch == self.epoch
     }
 
     pub(crate) fn eligible(&self, record: &UserSendRecord) -> bool {

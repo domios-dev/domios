@@ -519,6 +519,9 @@ pub fn write_pty_string_core(
     }
     parse_pty_input(svc, &svc.mux, &pty_id, &bytes);
     mark_user_activity(svc, &svc.mux, &pty_id);
+    if codeterm_service_core::service::launch_input_mark::carries_keyboard_input(&bytes) {
+        codeterm_service_core::service::launch_input_mark::mark_pty_input(&svc.mux, &pty_id);
+    }
     codeterm_service_core::pty::capture::CaptureRegistry::global().tap_input(
         &pty_id,
         "write_pty_string_core",

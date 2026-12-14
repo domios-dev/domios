@@ -196,7 +196,18 @@ pub fn complete_first_run_core(
     config: &crate::config::ConfigState,
     provider_id: &str,
 ) -> Result<(), String> {
+    complete_first_run_with_consent(svc, config, provider_id, None, None)
+}
+
+pub fn complete_first_run_with_consent(
+    svc: &crate::ServiceState,
+    config: &crate::config::ConfigState,
+    provider_id: &str,
+    api_port: Option<u16>,
+    consent: Option<&super::first_run_consent::FirstRunConsentDecision>,
+) -> Result<(), String> {
     super::validate_general_agent_provider(&svc.agent_registry, provider_id, None)?;
+    super::first_run_consent::apply_first_run_consent(svc, config, provider_id, api_port, consent)?;
     let (default_chat_view, general_name, mem, mux, pty, screen_state) = {
         let mut snapshot = config.lock().clone();
         snapshot.general_agent.agent_provider = provider_id.to_string();
@@ -250,9 +261,6 @@ pub fn complete_first_run_core(
     let config = config.clone();
     let svc = svc.clone();
     std::thread::spawn(move || {
-        if let Err(error) = super::instructions::ensure_bootstrap_instructions() {
-            log::error!("[general-agent] Failed to write bootstrap instructions: {error}");
-        }
         let capability_hints = config.lock().general_agent.capability_hints;
         generate_instructions(capability_hints, &provider_owned, Some(&mem));
         start_general_agent(&svc, &mux, &pty, &screen_state, &config);

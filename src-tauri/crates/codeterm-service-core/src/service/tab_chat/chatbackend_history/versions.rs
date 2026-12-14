@@ -345,3 +345,126 @@ pub(super) fn fold(
         .collect::<io::Result<Vec<_>>>()
         .map(|rows| rows.into_iter().unzip())
 }
+
+const CAPTURE_RECORD_BYTES: u64 = 8 * 1024 * 1024;
+const CAPTURE_MAX_RECORDS: usize = 131_072;
+const CAPTURE_ACTIVE_ROWS: usize = 8_192;
+const CAPTURE_REWRITE_BYTES: u64 = 1024 * 1024 * 1024;
+
+pub(super) fn fold_complete(
+    mut reader: impl BufRead,
+    expected_bytes: u64,
+) -> Result<Vec<ChatMsg>, super::CaptureFailure> {
+    use super::{CaptureFailure, CAPTURE_LOG_BYTES, MAX_META_BYTES};
+    use serde_json::Value;
+    struct ActiveRecord {
+        start: u64,
+        latest: u64,
+        json: String,
+    }
+    let invalid = |_| CaptureFailure::Unreadable;
+    let mut active = HashMap::<String, ActiveRecord>::new();
+    let mut offset = 0;
+    let mut record_count = 0;
+    let mut retained_bytes = 0;
+    let mut rewrite_bytes = 0_u64;
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        let count = (&mut reader)
+            .take(CAPTURE_RECORD_BYTES + 1)
+            .read_until(b'\n', &mut raw)
+            .map_err(super::capture_io)?;
+        if count == 0 {
+            break;
+        }
+        let start = offset;
+        offset += count as u64;
+        record_count += 1;
+        if offset > expected_bytes
+            || record_count > CAPTURE_MAX_RECORDS
+            || count as u64 > CAPTURE_RECORD_BYTES
+            || raw.last() != Some(&b'\n')
+        {
+            return Err(CaptureFailure::Incomplete);
+        }
+        let line = std::str::from_utf8(&raw)
+            .map_err(|_| CaptureFailure::Unreadable)?
+            .trim();
+        if line.starts_with(META_PREFIX) {
+            if count as u64 > MAX_META_BYTES {
+                return Err(CaptureFailure::Incomplete);
+            }
+            let value: Value = serde_json::from_str(line).map_err(invalid)?;
+            if start != 0 || !value["_meta"].is_object() {
+                return Err(CaptureFailure::Unreadable);
+            }
+        } else if line.starts_with(REMOVED_PREFIX) {
+            let id = removed_id(line).ok_or(CaptureFailure::Unreadable)?;
+            let removed = active.remove(&id).ok_or(CaptureFailure::Unreadable)?;
+            retained_bytes -= removed.json.len() as u64;
+        } else if line.starts_with(VERSION_PREFIX) {
+            let version = serde_json::from_str::<Envelope>(line)
+                .map_err(invalid)?
+                ._version;
+            let previous = active
+                .get_mut(&version.id)
+                .filter(|record| record.latest == version.base)
+                .ok_or(CaptureFailure::Unreadable)?;
+            rewrite_bytes = rewrite_bytes.saturating_add(
+                (previous.json.len() as u64 + count as u64)
+                    .saturating_mul(version.edits.len() as u64 + 1),
+            );
+            if rewrite_bytes > CAPTURE_REWRITE_BYTES {
+                return Err(CaptureFailure::Incomplete);
+            }
+            let mut value: Value = serde_json::from_str(&previous.json).map_err(invalid)?;
+            for edit in version.edits {
+                apply(&mut value, edit).map_err(|_| CaptureFailure::Unreadable)?;
+            }
+            let message = <ChatMsg as serde::Deserialize>::deserialize(&value).map_err(invalid)?;
+            if message.id != version.id {
+                return Err(CaptureFailure::Unreadable);
+            }
+            let updated = serde_json::to_string(&value).map_err(invalid)?;
+            if updated.len() as u64 > CAPTURE_RECORD_BYTES {
+                return Err(CaptureFailure::Incomplete);
+            }
+            retained_bytes = retained_bytes - previous.json.len() as u64 + updated.len() as u64;
+            previous.latest = start;
+            previous.json = updated;
+        } else {
+            let message: ChatMsg = serde_json::from_str(line).map_err(invalid)?;
+            if message.id.is_empty() {
+                return Err(CaptureFailure::Unreadable);
+            }
+            let prior = active.remove(&message.id);
+            let first = prior.as_ref().map_or(start, |record| record.start);
+            retained_bytes =
+                retained_bytes - prior.map_or(0, |row| row.json.len() as u64) + line.len() as u64;
+            active.insert(
+                message.id,
+                ActiveRecord {
+                    start: first,
+                    latest: start,
+                    json: line.to_owned(),
+                },
+            );
+        }
+        if active.len() > CAPTURE_ACTIVE_ROWS || retained_bytes > CAPTURE_LOG_BYTES {
+            return Err(CaptureFailure::Incomplete);
+        }
+    }
+    if offset == 0 || offset != expected_bytes {
+        return Err(CaptureFailure::Incomplete);
+    }
+    let mut rows: Vec<_> = active.into_values().collect();
+    rows.sort_unstable_by_key(|row| row.start);
+    rows.into_iter()
+        .map(|row| {
+            serde_json::from_str::<ChatMsg>(&row.json)
+                .map(ChatMsg::with_segments)
+                .map_err(invalid)
+        })
+        .collect()
+}

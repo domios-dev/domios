@@ -123,6 +123,10 @@ pub enum PlanError {
     PlanActivationRequiresUnarchive {
         plan_id: String,
     },
+    PlanHasLiveWorkers {
+        plan_id: String,
+        workers: Vec<LivePlanWorker>,
+    },
     PlanSkillAlreadyExists {
         slug: String,
     },
@@ -156,6 +160,17 @@ pub struct PlanIncident {
     pub kind: String,
     pub text: String,
     pub from: crate::plan::AgentRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LivePlanWorker {
+    pub tab_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mesh_peer: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -463,6 +478,29 @@ impl fmt::Display for PlanError {
             PlanError::AttemptBindingRestoreRefused { kind, reason } => {
                 write!(f, "same-attempt binding restoration refused ({kind:?}): {reason}")
             }
+            PlanError::PlanHasLiveWorkers { plan_id, workers } => {
+                let summary = workers
+                    .iter()
+                    .map(|worker| {
+                        let mut details = vec![format!("tab {}", worker.tab_id)];
+                        if let Some(task_id) = worker.task_id.as_deref() {
+                            details.push(format!("task {task_id}"));
+                        }
+                        if let Some(attempt_id) = worker.attempt_id.as_deref() {
+                            details.push(format!("attempt {attempt_id}"));
+                        }
+                        if let Some(peer) = worker.mesh_peer.as_deref() {
+                            details.push(format!("peer {peer}"));
+                        }
+                        details.join(" ")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(
+                    f,
+                    "plan {plan_id} cannot be deleted while live Workers remain ({summary}); close or settle them before deleting the plan"
+                )
+            }
             PlanError::Validation(message) => write!(f, "{message}"),
             PlanError::Quarantined { plan_id, reason } => {
                 write!(f, "plan {plan_id} is quarantined: {reason}")
@@ -483,7 +521,8 @@ impl PlanError {
             | PlanError::GateNotFound
             | PlanError::GroupNotFound
             | PlanError::DependencyTaskNotFound { .. } => RPC_NOT_FOUND,
-            PlanError::AttemptBindingRestoreRefused { .. } => -32003,
+            PlanError::AttemptBindingRestoreRefused { .. }
+            | PlanError::PlanHasLiveWorkers { .. } => -32003,
             PlanError::UnauthorizedGateClaim { .. } => RPC_UNAUTHORIZED_GATE_CLAIM,
             PlanError::DispatchInFlight { .. } => RPC_DISPATCH_IN_FLIGHT,
             PlanError::RespawnAttemptNotCurrent { .. } => RPC_DISPATCH_IN_FLIGHT,
@@ -686,6 +725,11 @@ impl PlanError {
             PlanError::PlanActivationRequiresUnarchive { plan_id } => serde_json::json!({
                 "type": "plan_activation_requires_unarchive",
                 "plan_id": plan_id
+            }),
+            PlanError::PlanHasLiveWorkers { plan_id, workers } => serde_json::json!({
+                "type": "plan_has_live_workers",
+                "plan_id": plan_id,
+                "workers": workers
             }),
             PlanError::PlanSkillAlreadyExists { slug } => serde_json::json!({
                 "type": "plan_skill_already_exists",

@@ -433,6 +433,7 @@ pub trait ChatBackendProvider: Send + Sync {
         }
         ProviderDescriptor {
             accounts: None,
+            first_run_onboarding: None,
             general_agent_offer_when_absent: self.general_agent_offer_when_absent(),
             attachments: self.attachment_capabilities(),
             remote_task: self.remote_task_capability(),

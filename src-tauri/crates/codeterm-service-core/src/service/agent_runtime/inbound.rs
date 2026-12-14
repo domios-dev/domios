@@ -593,7 +593,10 @@ pub(super) fn begin_digest(
     context: &RuntimeContext,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
-    if !turn_requests::submit_owns_turn(session) || !foldable(head, head_text) {
+    if head.direct_local_owner
+        || !turn_requests::submit_owns_turn(session)
+        || !foldable(head, head_text)
+    {
         return None;
     }
     let store = &svc.pending_delivery_payloads.user_sends;

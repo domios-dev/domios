@@ -128,6 +128,145 @@ leaf's retained agent session ID. Verification checks both session fields and th
 chat backend provider, requires a loaded app-server without a PTY, and compares
 the replayed history with the captured shape.
 
+Other ordinary chat backends need a complete, bounded host transcript with
+`transcript.source = host_chatbackend_log` and an exact `transcript.session_id`.
+An empty captured shape means the bound log proves zero rows. Missing,
+unreadable, invalidly bound and incomplete logs leave the original leaf in the
+export with `transcript.status = unavailable` and a typed `failure_code`.
+Incomplete, unreadable and invalidly bound logs refuse replay even if the
+captured runtime was degraded. A missing log can use the existing passive
+oracle when the capture also records a degraded, refused or unavailable runtime.
+The failed-launch rules still apply. The capture
+uses the captured plugin and session binding without asking the plugin to open
+a session or supply a page. It streams the complete host log and checks each
+record, including metadata, version bases and tombstones. Capture accepts at
+most 64 MiB per log, 8 MiB per record or reconstructed row, 1 MiB of session
+metadata, 131,072 log records, and 8,192 active rows. Version rewrites have a
+1 GiB cumulative work budget that charges the previous record and delta for
+each edit. These limits apply to capture.
+The ordinary chat window still uses its existing byte and row limits.
+
+Preparation maps each eligible leaf to one bench-only, generated JavaScript
+chat backend. `replay_plugin_chat` records the original plugin and session and
+the fixture's plugin, dormant session and first activated session for every
+mapped tab. The bundle contains shape descriptors and generates deterministic
+filler. The staged leaf uses fixture launch state with historical provider
+references and pending delivery removed. The capture retains the original
+sanitized leaf. The fixture manifest grants no network or subprocess access, and the script
+exposes only the fixture lifecycle and read operations. It refuses prompts,
+unknown tabs and sessions, and a second open of the same session. Use a fresh
+named DEV without provider credentials or original plugins and enforce an OS
+loopback-only network policy for the bench process tree. Stage checks and
+installs the exact generated bundle before import. Verify compares the
+installed source bytes again and requires each fixture leaf's first activation,
+current nonce and no PTY. The live poll supplies only a recent slice of at
+most 16 rows under its 256 KiB estimate. Verify checks that slice and calls
+the current session's existing backend history endpoint for older pages.
+Each page has up to 100 rows and a 512 KiB target, with room for one larger
+unsplit row and a 20 MiB hard HTTP reply limit. The verifier checks the exact
+rows and their order on every page, the session-scoped continuation marker
+and the terminal page. Tool and image measurements are included. A large
+individual row can require the history endpoint even for the first read.
+Verify records whether startup or verification first activated the fixture
+and counts snapshot rows and backend pages.
+
+### Installed 1.24.4 source handoff
+
+Only the capture owner obtains the source and runs this procedure. The old
+installed exporter lacks the host-log read. Keep its original sanitized export
+and recorded rejection. Use its desk inventory as the independent lineage
+witness for a recapture.
+
+1. In a private offline VM or dedicated machine account with loopback-only
+   networking, obtain an owner-authorized consistent checkpoint of the exact
+   old source desk and the host logs for the affected plugin leaves. Use one
+   storage snapshot or a proven quiescent copy. The prior sanitized export
+   supplies the Plans, visibility and all other transcripts.
+   Record the installed source build/version and checkpoint identifier and
+   privately checksum the desk and exact host logs for every affected leaf.
+   Retain the immutable checkpoint. Bring only the exact desk snapshot,
+   affected host logs and applicable host reservation records into the
+   disposable capture instance.
+2. Launch corrected canonical DEV in a fresh disposable named instance with
+   its own local token and an empty desk. Disable General, keep the capture UI
+   detached, and deny provider execution and external network at the OS
+   boundary. Verify the full build SHA, named instance and loopback endpoint.
+   Inspect the settled capture desk to confirm that none of the original
+   sessions is loaded.
+3. Use a numeric backup name and place the exact checkpoint desk bytes at
+   `<capture-data>/sessions/backups/<timestamp>.json` **after startup**. The
+   session loader falls back to backups when `last.json` is missing. Put
+   the copied host logs under
+   `<capture-data>/chatbackend-sessions/<plugin>/<session>.jsonl`.
+   Preserve any host transcript ownership reservations under
+   `<capture-data>/transcripts/<owner>/concierge_epochs/session-*.json`
+   from the same checkpoint so capture can enforce attached-chat privacy.
+   Run `domios sessions backups export <timestamp> --sanitize --out <outside-data>/plugin-evidence.json`
+   with the corrected CLI and explicitly pinned local capture credentials.
+   Leave the copied desk unselected throughout capture and shutdown.
+4. Prove the checkpoint belongs to the installed 1.24.4 desk and that each
+   affected log belongs to the exact original plugin and session. Verify the
+   sanitized source descriptors and ordered shape measurements. Establish from
+   the checkpoint that the host log covers the complete captured session. If the source needs an
+   earlier provider-owned page, record incomplete evidence and stop.
+   Share only the sanitized exports, their checksums, and a content-free
+   lineage and verification receipt. A matching sanitized desk corroborates
+   the owner receipt. Sanitization cannot authenticate the original private
+   bytes, installed build or log completeness on its own.
+5. Before attempting full replay, exercise the same path with synthetic legacy
+   desk and host-log data. Verify the captured shape and measurements against
+   known rows, then remove the exact log or mismatch the persisted backing
+   session in the synthetic source. Require `prepare` to refuse that ordinary
+   unavailable leaf. Run `prepare`, `stage`, and `verify` on a separate
+   fixture DEV. If the real checkpoint cannot supply all original leaves,
+   exact sessions and complete logs, keep real upgrade qualification blocked.
+   Synthetic and worst-case replay evidence has its own scope.
+
+After Elgar verifies lineage, prepare a separate fixture from the two
+unchanged sanitizer exports. Standard preparation of the rejected old export
+continues to fail.
+
+```bash
+node evals/upgrade-restore/prepare.mjs OLD_CAPTURE ROOT --plugin-evidence CORRECTED_CAPTURE
+bash evals/upgrade-restore/run.sh stage ROOT/desk.json BUILD_SHA ROOT
+# Restart the same isolated DEV before verify.
+bash evals/upgrade-restore/run.sh verify ROOT/desk.json BUILD_SHA ROOT
+```
+
+Companion preparation requires the complete sanitized desk snapshots to match
+apart from their capture timestamps. It replaces only legacy ordinary plugin
+rows whose prior transcript was unavailable and whose corrected host-log
+evidence proves the exact plugin and agent session. The prepared fixture
+retains old visibility and Plan evidence, records both artifact hashes and
+timestamps, and lists the leaves for which it used the companion. Missing
+or mismatched evidence refuses preparation.
+
+For the synthetic source, start with the following minimal named backup desk
+and save it as `sessions/backups/101.json` in the capture instance after launch.
+
+```json
+{"version":"1.24.4","timestamp":101,"active_workspace_id":"fixture-workspace","workspaces":[{"id":"fixture-workspace","name":"Fixture","active_tab_id":"fixture-chat","tabs":[{"id":"fixture-chat","title":"Fixture","split_tree":{"type":"Leaf","tab_id":"fixture-chat","agent_type":"example-chat","agent_session_id":"synthetic-session","chatbackend_plugin_id":"example-chat","chatbackend_session_id":"synthetic-session"}}]}]}
+```
+
+In the same instance, create
+`chatbackend-sessions/example-chat/synthetic-session.jsonl` with these lines
+and a final newline.
+
+```jsonl
+{"_meta":{}}
+{"id":"synthetic-user","type":"user","content":"one","seq":1}
+{"id":"synthetic-assistant","type":"assistant","content":"five!","seq":2}
+```
+
+Export `101`. Compare the ordered `user` and `assistant` rows, content sizes
+3 and 5, one group, zero images and one normalized page. For the negative
+case, make a second synthetic backup `102.json` with
+`chatbackend_session_id` set to `foreign-session` while the agent session
+stays `synthetic-session`. Export `102` and require the leaf to remain with
+`unavailable / invalid_binding` and no shape. Run the existing `prepare`
+command with that artifact and require a nonzero exit. These two backups are
+synthetic and disposable.
+
 The export sanitizer masks strings it does not allowlist, including serde tags
 inside private subtrees. Import deserializes `snapshot` with no export-side round
 trip; the exporter already round-trips `plans` through `Vec<Plan>`. `prepare`

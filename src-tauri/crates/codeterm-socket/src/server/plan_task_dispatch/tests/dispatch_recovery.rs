@@ -171,3 +171,108 @@ fn dispatch_runs_vanished_lane_placement_before_launch_failure() {
     );
     assert!(task.execution_attempts[1].closed_at.is_some());
 }
+
+#[test]
+fn nonrepository_dispatch_placement_refusal_omits_switch_and_leaves_no_attempt() {
+    let (mut mux, _) = MultiplexerState::new();
+    let workspace_id = mux.list_workspaces()[0].id.clone();
+    let owner_tab = mux.create_tab(&workspace_id).unwrap();
+    mux.set_orchestrator_role(&owner_tab).unwrap();
+    let team_id = mux
+        .resolve_or_mint_team_for_parent(&owner_tab)
+        .unwrap()
+        .team_id;
+    {
+        let tab = mux.get_tab_mut(&owner_tab).unwrap();
+        tab.agent_session_id = Some("owner-session".into());
+        tab.session_binding_nonce = Some("owner-nonce".into());
+        tab.reported_session_binding_nonce = Some("owner-nonce".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let project = fixture.temp.path().join("nonrepo-project");
+    std::fs::create_dir_all(&project).unwrap();
+
+    let mut plan = fixture
+        .service
+        .plan_store
+        .create_plan_for_team(
+            "nonrepo placement refusal".into(),
+            project.display().to_string(),
+            OrchestratorRef {
+                tab_id: Some(owner_tab.clone()),
+                session_id: Some("owner-session".into()),
+                title: None,
+            },
+            team_id,
+            vec![],
+            1,
+        )
+        .unwrap();
+    plan.mode = PlanMode::Approved;
+    plan.planning_state = PlanningState::Approved;
+    fixture.service.plan_store.save(&mut plan, 2).unwrap();
+    let task_id = fixture
+        .service
+        .plan_store
+        .add_task(
+            &plan.id,
+            NewTask {
+                name: "model asset".into(),
+                kind: "implement".into(),
+                execution_intent: TaskExecutionIntent::NonRepository,
+                ..Default::default()
+            },
+            3,
+        )
+        .unwrap();
+
+    let provider_id = "nonrepo-refusal-provider";
+    fixture.service.agent_registry.register_provider(Box::new(
+        codeterm_service_core::agent::test_provider::MockProvider::with_empty_launch_command_when_task_present(
+            provider_id,
+        )
+        .with_launch_binary(codeterm_service_core::agent::test_provider::test_shell_binary()),
+    ));
+    fixture
+        .service
+        .require_agent_provider_ready(provider_id)
+        .expect("mock provider available");
+    let service = Arc::new(fixture.service.clone());
+    let tabs_before = service.mux.read().all_tabs().count();
+
+    for invalid_placement in ["lane", "canonical_writer"] {
+        let params = Some(json!({
+            "plan_id": plan.id.clone(),
+            "task_id": task_id.clone(),
+            "caller_tab_id": owner_tab.clone(),
+            "parent_tab_id": owner_tab.clone(),
+            "session_id": "owner-session",
+            "session_binding_nonce": "owner-nonce",
+            "execution_intent": "mutating",
+            "placement": invalid_placement,
+            "agent": provider_id,
+        }));
+        let error = dispatch(&params, &service, 4).expect_err("invalid nonrepo placement refuses");
+        assert_eq!(error.code, -32602, "{invalid_placement}");
+        let failure = &error.data.as_ref().unwrap()["launch_failure"];
+        assert_eq!(failure["attempt"], "not_created", "{invalid_placement}");
+        let recovery = failure["recovery"].as_str().unwrap();
+        assert!(
+            recovery.contains(&format!("domios plan task dispatch {} {task_id}", plan.id)),
+            "{invalid_placement}: {recovery}"
+        );
+        assert!(
+            !recovery.contains("--placement") && !recovery.contains("--canonical-writer"),
+            "recovery must never repeat refused switch: {recovery}"
+        );
+        let task = fixture
+            .service
+            .plan_store
+            .inspect_task_for_test(&task_id)
+            .unwrap()
+            .task;
+        assert!(task.execution_attempts.is_empty(), "{invalid_placement}");
+        assert!(task.assigned_tab_id.is_none(), "{invalid_placement}");
+        assert_eq!(service.mux.read().all_tabs().count(), tabs_before);
+    }
+}

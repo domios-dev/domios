@@ -704,6 +704,9 @@ impl ProviderSwitchExt for ServiceContext {
         let (Some(provider), Some(session_id)) = (provider, session_id) else {
             return Ok(());
         };
+        if model::never_had_a_turn(source, &provider, &session_id) {
+            return Ok(());
+        }
         let resumable_history = model::has_resumable_visit_history(self, &provider, transport);
         if !source.launch_session_authenticated()
             || !resumable_history

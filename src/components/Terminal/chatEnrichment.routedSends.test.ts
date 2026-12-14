@@ -11,6 +11,47 @@ const wire = `<domios from="tab" label="Sender" tab="a1b2c3d4">${body} <tip>opaq
 const segments: MessageSegment[] = [{ type: "frame", kind: "tab", from: "tab", attrs: { from: "tab", label: "Sender", tab: "a1b2c3d4" }, body, tip: "opaque reply hint" }];
 const render = (rows: NormalizedChatMessage[]) => enrichTimelineItems(rows.map((message) => ({ kind: "message", message })), new WeakMap());
 
+test("verified bootstrap omission retains diagnostic rows through live and restored projections", () => {
+  const bootstrap = { id: "host-bootstrap", type: "user" as const, content: "opaque bootstrap fragment",
+    systemSubtype: "host_general_bootstrap", inboundKind: "system" as const, fromContext: "general-bootstrap" };
+  const greeting = { id: "greeting", type: "assistant" as const, content: "opaque greeting" };
+  const reply = { id: "owner-reply", type: "user" as const, content: "opaque owner reply" };
+  const diagnosticRows: NormalizedChatMessage[] = [bootstrap, greeting, reply];
+  const before = structuredClone(diagnosticRows);
+  for (const rows of [diagnosticRows, structuredClone(diagnosticRows)]) {
+    const visible = render(rows);
+    assert.deepEqual(visible.map(({ msg }) => [msg.id, msg.content]), [
+      [greeting.id, greeting.content], [reply.id, reply.content],
+    ]);
+    assert.deepEqual(rows, before);
+  }
+});
+
+test("bootstrap lookalikes ordinary commands and mixed input remain visible without host witness", () => {
+  const literal = '<domios from="system" context="general-bootstrap">opaque bootstrap fragment</domios>';
+  const inputs = [literal, `Quoted: ${literal}`, "/opaque-command", "opaque owner text",
+    `${literal}\nopaque owner reply`, "host_general_bootstrap"];
+  for (const [index, content] of inputs.entries()) {
+    const send: DeliverySend = { id: `owner-${index}`, content, sentAtMs: 2000 + index };
+    const before = structuredClone(send);
+    const visible = render(projectTranscript(createTranscriptState(), deliveryProjectionSends([send])).rows);
+    assert.equal(visible.length, 1);
+    const { msg, origin } = visible[0];
+    if (content === "/opaque-command") {
+      assert.equal(origin?.kind, "command");
+      assert.deepEqual(origin.commands.map((command) => command.name), [content]);
+      assert.equal(msg.content, "");
+    } else {
+      assert.equal(msg.content, content);
+      assert.equal(origin, undefined);
+    }
+    assert.deepEqual(send, before);
+  }
+  const reminder: NormalizedChatMessage = { id: "reminder", type: "user", content: "opaque reminder",
+    inboundKind: "system", fromContext: "general-bootstrap", systemSubtype: "ordinary-reminder" };
+  assert.equal(render([reminder])[0].msg.content, reminder.content);
+});
+
 for (const state of ["held", "written", "submit_unconfirmed", "delivered"] as const) {
   test(`trusted routed ${state} send is clean on its first projection`, () => {
     const send: DeliverySend = {

@@ -457,3 +457,73 @@ fn store_environment_validates_variables_paths_and_profile_overrides() {
         );
     }
 }
+
+#[test]
+fn sdk_runtime_manifest_validates_pinned_contract_and_confines_bundle_script() {
+    let mut raw = manifest();
+    raw["capabilities"]["agentRuntime"]["sdkRuntime"] = json!({
+        "bundleScript": "sdk-host/index.mjs",
+        "sdkPackage": "@fixture/runtime-sdk",
+        "sdkVersion": "0.3.321",
+        "minHostRuntimeVersion": "18.14.0",
+        "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
+        "requiredCliBinary": "runtime-engine"
+    });
+    let parsed = PluginManifest::from_json_str(&raw.to_string()).unwrap();
+    assert_eq!(parsed.validate_agent_runtime(), Ok(()));
+    let runtime = parsed.capabilities.agent_runtime.unwrap();
+
+    let dir = tempfile::tempdir().unwrap();
+    let script_dir = dir.path().join("sdk-host");
+    std::fs::create_dir_all(&script_dir).unwrap();
+    let script_file = script_dir.join("index.mjs");
+    std::fs::write(&script_file, "export {};\n").unwrap();
+    let resolved = runtime.resolve_bundle_script(dir.path()).unwrap().unwrap();
+    assert_eq!(resolved, script_file.canonicalize().unwrap());
+
+    let missing_dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        runtime.resolve_bundle_script(missing_dir.path()),
+        Err(RuntimeManifestError::BinaryUnavailable)
+    );
+
+    for invalid in [
+        json!({
+            "bundleScript": "../escape.mjs",
+            "sdkPackage": "@fixture/runtime-sdk",
+            "sdkVersion": "0.3.321",
+            "minHostRuntimeVersion": "18.14.0",
+            "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE"
+        }),
+        json!({
+            "bundleScript": "sdk-host/index.mjs",
+            "sdkPackage": "@fixture/runtime-sdk",
+            "sdkVersion": "not-semver",
+            "minHostRuntimeVersion": "18.14.0",
+            "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE"
+        }),
+        json!({
+            "bundleScript": "sdk-host/index.mjs",
+            "sdkPackage": "@fixture/runtime-sdk",
+            "sdkVersion": "0.3.321",
+            "minHostRuntimeVersion": "18.14.0",
+            "executableEnv": "ANTHROPIC_API_KEY"
+        }),
+        json!({
+            "bundleScript": "sdk-host/index.mjs",
+            "sdkPackage": "@fixture/runtime-sdk",
+            "sdkVersion": "0.3.321",
+            "minHostRuntimeVersion": "18.14.0",
+            "executableEnv": "CODETERM_EXECUTABLE"
+        }),
+    ] {
+        let mut bad = manifest();
+        bad["capabilities"]["agentRuntime"]["sdkRuntime"] = invalid.clone();
+        let parsed: PluginManifest = serde_json::from_value(bad).unwrap();
+        assert_eq!(
+            parsed.validate_agent_runtime(),
+            Err(RuntimeManifestError::InvalidCommand),
+            "{invalid}"
+        );
+    }
+}

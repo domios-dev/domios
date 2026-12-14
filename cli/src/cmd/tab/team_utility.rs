@@ -1,4 +1,7 @@
-use crate::cmd::print::{handle_result, print_human};
+use std::io::Write;
+
+use crate::cmd::hints::write_command_submission_unconfirmed_hints;
+use crate::cmd::print::{exit_if_cli_refusal, handle_result, print_human};
 use crate::{build_local_api, read_api_config};
 
 pub(super) fn handle_create_result(
@@ -14,21 +17,45 @@ pub(super) fn handle_create_result(
         }
     }
     if json || team_id.is_none() || result.is_err() {
+        let receipt = result.as_ref().ok().cloned();
         handle_result(json, result);
+        if let Some(value) = receipt {
+            write_command_submission_unconfirmed_hints(&value, &mut std::io::stderr());
+        }
         return;
     }
 
     let value = result.unwrap();
+    exit_if_cli_refusal(false, &value);
     print_human(&value);
-    let team_id = team_id.unwrap();
-    match fetch_live_tabs() {
+    write_team_create_tail(
+        &value,
+        team_id.unwrap(),
+        fetch_live_tabs,
+        &mut std::io::stdout(),
+        &mut std::io::stderr(),
+    );
+}
+
+fn write_team_create_tail(
+    value: &serde_json::Value,
+    team_id: &str,
+    fetch_tabs: impl FnOnce() -> Result<Vec<serde_json::Value>, String>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) {
+    write_command_submission_unconfirmed_hints(value, err);
+    match fetch_tabs() {
         Ok(tabs) => {
             if let Some(summary) = render_team_utility_shells(&tabs, team_id) {
-                println!("\n{summary}");
+                let _ = writeln!(out, "\n{summary}");
             }
         }
         Err(error) => {
-            eprintln!("warning: tab created, but Team utility shells could not be listed: {error}")
+            let _ = writeln!(
+                err,
+                "warning: tab created, but Team utility shells could not be listed: {error}"
+            );
         }
     }
 }
@@ -89,34 +116,4 @@ fn string_field<'a>(value: &'a serde_json::Value, field: &str) -> &'a str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn summary_lists_only_live_utility_shells_from_the_target_team() {
-        let tabs = vec![
-            json!({"id":"shell-b","title":"tests","team_id":"team-a"}),
-            json!({"id":"manager","title":"Ada","team_id":"team-a","role":"Manager"}),
-            json!({"id":"shell-a","title":"dev","team_id":"team-a"}),
-            json!({"id":"plugin","title":"LM Studio","team_id":"team-a","chat_backend_plugin_id":"lmstudio"}),
-            json!({"id":"foreign","title":"other","team_id":"team-b"}),
-        ];
-
-        let output = render_team_utility_shells(&tabs, "team-a").unwrap();
-
-        assert_eq!(
-            output,
-            "Team utility shells (2):\n  shell-a dev\n  shell-b tests\nClean up extras with `domios tab close --tab <ID>`."
-        );
-    }
-
-    #[test]
-    fn single_team_shell_does_not_claim_that_cleanup_is_needed() {
-        let tabs = vec![json!({"id":"shell","title":"terminal","team_id":"team"})];
-
-        let output = render_team_utility_shells(&tabs, "team").unwrap();
-
-        assert_eq!(output, "Team utility shells (1):\n  shell terminal");
-    }
-}
+mod tests;

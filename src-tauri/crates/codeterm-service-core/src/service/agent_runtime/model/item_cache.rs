@@ -178,6 +178,7 @@ impl ItemCache {
                 continue;
             }
             item.runtime_source_item_id = None;
+            crate::service::tab_chat::fork_history::sanitize_row_fork_cursor(&mut item);
             if self.positions.contains_key(&item.id) {
                 self.reconcile(item);
                 landed += 1;
@@ -243,6 +244,7 @@ impl ItemCache {
         self.reconcile(item)
     }
     pub fn reconcile(&mut self, mut item: ChatMsg) -> ChatMsg {
+        crate::service::tab_chat::fork_history::sanitize_row_fork_cursor(&mut item);
         item = item.with_segments();
         if self.archive_tracking {
             self.archive_dirty.insert(item.id.clone());

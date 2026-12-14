@@ -12,6 +12,7 @@ pub(crate) fn describe<P: AgentProvider + ?Sized>(provider: &P) -> ProviderDescr
     }
     ProviderDescriptor {
         accounts: provider.account_capability(),
+        first_run_onboarding: provider.first_run_onboarding(),
         neighbor_concierge: super::neighbor_concierge::describe(provider, platform),
         general_agent_offer_when_absent: provider.general_agent_offer_when_absent(),
         attachments: provider.attachment_capabilities(),

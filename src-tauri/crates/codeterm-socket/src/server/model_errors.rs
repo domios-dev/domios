@@ -3,7 +3,8 @@ use codeterm_types::launch_failure::{LaunchLedger, LAUNCH_FAILURE_KEY};
 
 /// Attaches the launch failure contract the ledger recorded to a refusal. A contract already
 /// attached by an inner entry point is the more precise one and stays.
-pub(super) fn launch_refusal(mut error: JsonRpcError, ledger: &LaunchLedger) -> JsonRpcError {
+pub(super) fn launch_refusal(error: JsonRpcError, ledger: &LaunchLedger) -> JsonRpcError {
+    let mut error = account_refusal(error);
     let attached = error
         .data
         .as_ref()
@@ -14,6 +15,28 @@ pub(super) fn launch_refusal(mut error: JsonRpcError, ledger: &LaunchLedger) -> 
             .attach(&mut error.data);
     }
     error
+}
+
+/// Replaces an account refusal carried in the message with its typed data and readable text.
+pub(super) fn account_refusal(mut error: JsonRpcError) -> JsonRpcError {
+    let Some((refusal, text)) =
+        codeterm_service_core::service::provider_accounts::refusal::AccountRefusal::from_error_message(&error.message)
+    else {
+        return error;
+    };
+    let mut data = refusal.data(&text);
+    if let (Some(fields), Some(serde_json::Value::Object(known))) =
+        (data.as_object_mut(), error.data.take())
+    {
+        for (key, value) in known {
+            fields.entry(key).or_insert(value);
+        }
+    }
+    JsonRpcError {
+        code: -32602,
+        message: text,
+        data: Some(data),
+    }
 }
 
 pub(super) fn invalid_model_rpc_error(

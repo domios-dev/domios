@@ -44,7 +44,14 @@ pub(super) fn handle_shell_restart(
     let result = restart_with_command(&base, &tab_id, &body, cmd.as_deref(), |url, body| {
         post_json(&api, url, body)
     });
+    let receipt = result.as_ref().ok().cloned();
     handle_result(json, result);
+    if let Some(value) = receipt {
+        crate::cmd::hints::write_command_submission_unconfirmed_hints(
+            &value,
+            &mut std::io::stderr(),
+        );
+    }
 }
 
 fn restart_with_command(
@@ -81,7 +88,7 @@ fn restart_with_command(
     }
     if command.is_some()
         && response["command_delivered"] != true
-        && response["command_submission"]["status"] != "submit_unconfirmed"
+        && !crate::cmd::hints::is_command_submission_unconfirmed(&response)
     {
         let uncertain = unconfirmed_submission(
             tab_id,

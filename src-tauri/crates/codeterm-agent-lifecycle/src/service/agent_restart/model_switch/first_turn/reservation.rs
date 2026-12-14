@@ -30,16 +30,25 @@ impl ModelSwitchLaunch {
         let refused = || {
             AgentRestartError::BadRequest("first-turn launch changed before model switch".into())
         };
-        if !self.is_sessionless()
-            || svc
+        if !self.is_sessionless() {
+            return Err(refused());
+        }
+        let empty = match self.retired_empty_session.as_deref() {
+            Some(session) => Some((
+                session,
+                super::empty_session::OffTabEvidence::gather(svc, snap, session),
+            )),
+            None if svc
                 .agent_registry
                 .with_provider(&snap.provider, |provider| {
                     provider.session_starts_on_first_user_turn()
                 })
-                != Some(true)
-        {
-            return Err(refused());
-        }
+                == Some(true) =>
+            {
+                None
+            }
+            None => return Err(refused()),
+        };
         let attempt = self.sessionless_attempt.as_ref().ok_or_else(refused)?;
         let reservation = LaunchAttempt {
             tab_id: attempt.tab_id.clone(),
@@ -49,8 +58,23 @@ impl ModelSwitchLaunch {
         {
             let mut mux = svc.mux.write();
             let tab = mux.get_tab_mut(&snap.tab_id).ok_or_else(refused)?;
-            if !eligible(tab, snap, attempt) {
+            let admitted = match &empty {
+                Some((session, evidence)) => {
+                    snap.session_id.is_none()
+                        && attempt_owns_tab(tab, attempt)
+                        && evidence.admits(tab, snap, session).is_ok()
+                }
+                None => eligible(tab, snap, attempt),
+            };
+            if !admitted {
                 return Err(refused());
+            }
+            if empty.is_some() {
+                // Permits issued to the old launch fail before their write; no new one issues.
+                let gate = svc.pty.lock().guarded_input_gate(&attempt.pty_id);
+                if let Some(gate) = gate {
+                    gate.invalidate();
+                }
             }
             // The send-id claim uses this same lock; retiring its nonce fences every old input path.
             tab.session_binding_nonce = Some(reservation.binding_nonce.clone());
@@ -76,8 +100,22 @@ impl ModelSwitchLaunch {
             fail_reservation(svc, &reservation, &reason);
             return Err(SessionlessTeardownError::Teardown(reason));
         }
+        // Only a reaped process gives up its empty session; a failed teardown keeps it.
+        if let Some(session) = self.retired_empty_session.as_deref() {
+            let mut mux = svc.mux.write();
+            if let Some(tab) = mux
+                .get_tab_mut(&snap.tab_id)
+                .filter(|tab| tab.agent_session_id.as_deref() == Some(session))
+            {
+                super::empty_session::retire_empty_session(tab);
+            }
+        }
         commit();
         Ok(())
+    }
+
+    pub(in crate::service::agent_restart) fn retires_empty_session(&self) -> bool {
+        self.retired_empty_session.is_some()
     }
 }
 

@@ -1,7 +1,7 @@
-//! AGENT.md / CLAUDE.md / AGENTS.md / bootstrap.md generation.
+//! AGENT.md / CLAUDE.md / AGENTS.md generation.
 //!
 //! Templates live in `crate::prompts`; this module substitutes runtime values
-//! (version, hostname, identity/soul, live mem snapshot) and writes the four
+//! (version, hostname, identity/soul, live mem snapshot) and writes the three
 //! files under [`super::general_dir`].
 
 use super::{general_dir, secrets_dir};
@@ -134,7 +134,7 @@ fn render_role_contract_with_mem_at(
     } else if let Some(nickname) = mem.and_then(owner_nickname_from_mem) {
         nickname
     } else {
-        "No identity configured yet. Ask the user who they are during bootstrap.".to_string()
+        "No identity configured yet.".to_string()
     };
 
     let soul_section = if soul.trim().is_empty() {
@@ -424,16 +424,14 @@ pub(crate) fn render_wake_up_section(
 }
 
 pub(super) fn render_bootstrap_instructions() -> String {
-    crate::prompts::BOOTSTRAP_INSTRUCTIONS_TEMPLATE
-        .replace("{general_dir}", &general_dir().to_string_lossy())
+    render_bootstrap_template(
+        crate::prompts::BOOTSTRAP_INSTRUCTIONS_TEMPLATE,
+        &crate::service::analytics::system_locale(),
+    )
 }
 
-pub(super) fn ensure_bootstrap_instructions() -> Result<(), String> {
-    let path = general_dir().join("bootstrap.md");
-    if path.exists() {
-        return Ok(());
-    }
-    std::fs::write(path, render_bootstrap_instructions()).map_err(|error| error.to_string())
+fn render_bootstrap_template(template: &str, locale: &str) -> String {
+    template.replace("{bootstrap_locale}", locale)
 }
 
 pub fn generate_instructions(

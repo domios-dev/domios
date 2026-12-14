@@ -67,6 +67,8 @@ pub struct ModelSwitchLaunch {
     launch: RestorableLaunchParameters,
     task: Option<String>,
     sessionless_attempt: Option<crate::service::launch_readiness::LaunchAttempt>,
+    /// A bound session without history that this fresh launch replaces.
+    retired_empty_session: Option<String>,
 }
 
 impl ModelSwitchLaunch {
@@ -189,6 +191,7 @@ impl ModelSwitchLaunch {
             } else {
                 None
             },
+            retired_empty_session: None,
         })
     }
 
@@ -480,11 +483,14 @@ impl ModelSwitchExt for ServiceContext {
         if let Some(request) = staged {
             request.require_mechanism(declared_mode)?;
         }
-        let first_turn = self.sessionless_model_switch_ready(&snap);
-        let session_id = if first_turn {
-            String::new()
+        let (first_turn, session_id) = if self.sessionless_model_switch_ready(&snap) {
+            (true, String::new())
         } else {
-            self.verified_resumable_session(&snap)?
+            match self.verified_resumable_session(&snap) {
+                Ok(session_id) => (false, session_id),
+                Err(_) if self.bound_empty_model_switch_ready(&snap) => (true, String::new()),
+                Err(error) => return Err(error),
+            }
         };
         let effort = requested_effort.map(str::to_owned).or_else(|| {
             let saved = self

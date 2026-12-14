@@ -165,4 +165,93 @@ impl AccountCapability {
             std::slice::from_ref(&flag.key),
         ))
     }
+
+    pub fn resolved_default_home(&self) -> Option<std::path::PathBuf> {
+        if let Ok(env_root) = std::env::var(&self.home_environment) {
+            let trimmed = env_root.trim();
+            if !trimmed.is_empty() {
+                return Some(std::path::PathBuf::from(trimmed));
+            }
+        }
+        if let Some(rest) = self.default_home.strip_prefix("~/") {
+            return dirs::home_dir().map(|home| home.join(rest));
+        }
+        if self.default_home == "~" {
+            return dirs::home_dir();
+        }
+        Some(std::path::PathBuf::from(&self.default_home))
+    }
+
+    pub fn onboarding_record_candidates(&self) -> Vec<std::path::PathBuf> {
+        let Some(flag) = self.onboarding_flag.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Ok(env_root) = std::env::var(&self.home_environment) {
+            let trimmed = env_root.trim();
+            if !trimmed.is_empty() {
+                out.push(std::path::PathBuf::from(trimmed).join(&flag.file));
+                return out;
+            }
+        }
+        if let Some(default_home) = self.resolved_default_home() {
+            out.push(default_home.join(&flag.file));
+        }
+        if flag.file.starts_with('.') {
+            if let Some(home) = dirs::home_dir() {
+                let candidate = home.join(&flag.file);
+                if !out.contains(&candidate) {
+                    out.push(candidate);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn is_default_onboarding_completed(&self) -> bool {
+        let Some(flag) = self.onboarding_flag.as_ref() else {
+            return false;
+        };
+        self.onboarding_record_candidates().into_iter().any(|path| {
+            std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+                .and_then(|doc| doc.get(&flag.key).and_then(serde_json::Value::as_bool))
+                == Some(true)
+        })
+    }
+
+    pub fn record_default_onboarding(&self, theme: Option<&str>) -> Result<(), String> {
+        let Some(flag) = self.onboarding_flag.as_ref() else {
+            return Ok(());
+        };
+        let candidates = self.onboarding_record_candidates();
+        let path = candidates
+            .iter()
+            .find(|p| p.exists())
+            .or_else(|| candidates.first())
+            .cloned()
+            .ok_or_else(|| "Provider onboarding configuration path is unavailable".to_owned())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|err| format!("Failed to create provider config directory: {err}"))?;
+        }
+        let mut doc = match std::fs::read_to_string(&path) {
+            Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
+                .unwrap_or_else(|_| serde_json::json!({})),
+            Err(_) => serde_json::json!({}),
+        };
+        let Some(map) = doc.as_object_mut() else {
+            return Err("Provider onboarding configuration file is not a JSON object".into());
+        };
+        map.insert(flag.key.clone(), serde_json::Value::Bool(true));
+        if let Some(theme) = theme.map(str::trim).filter(|t| !t.is_empty()) {
+            map.insert("theme".into(), serde_json::Value::String(theme.to_owned()));
+        }
+        let body = serde_json::to_string_pretty(&doc)
+            .map_err(|err| format!("Failed to serialize onboarding config: {err}"))?;
+        std::fs::write(&path, body)
+            .map_err(|err| format!("Failed to persist provider onboarding config: {err}"))?;
+        Ok(())
+    }
 }

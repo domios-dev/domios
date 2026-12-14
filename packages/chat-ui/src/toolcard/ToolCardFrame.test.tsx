@@ -1,9 +1,10 @@
-import React, { act } from "react";
+import React, { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { ToolEvent, ToolEventKind } from "@codeterm/chat-core";
 import { CommandCard } from "./CommandCard";
 import { ChatBlockHostProvider } from "../blocks/ChatBlockHost";
+import { CompactToolRowsProvider } from "../useCompactToolRow";
 import { ToolCardFrame } from "./ToolCardFrame";
 import { toolKindVisual } from "./toolKindVisual";
 import { DEFAULT_THEME, themeToCSS } from "../../../../src/lib/themeCss";
@@ -85,3 +86,173 @@ await act(async () => technicalToggle.click());
 if (!communicationHost.querySelector('[data-testid="message-raw-content"]')?.textContent?.includes("opaque diagnostics")) throw new Error("menu must reveal technical details");
 await act(async () => technicalToggle.click());
 if (communicationHost.querySelector('[data-testid="message-raw-content"]')) throw new Error("menu must hide technical details");
+
+const uncertainInterrupted = await render(
+  <ToolCardFrame
+    event={event({
+      kind: "command",
+      title: "ACP cancellation",
+      summary: "User cancelled command",
+      result: "cancelled by user",
+      status: "interrupted",
+      interrupted: true,
+      backgroundTaskId: "term-int",
+      message: { id: "int-1", type: "tool_call", content: "", toolStatus: "interrupted", toolInterrupted: true, toolBackgroundTaskId: "term-int" },
+    })}
+    expanded={false}
+    onToggle={() => {}}
+  >
+    <span />
+  </ToolCardFrame>,
+);
+if (uncertainInterrupted.host.querySelector('[data-testid="toolcard-interrupted"]')?.textContent !== "interrupted") {
+  throw new Error("uncertain interruption must stay interrupted and never infer cancellation from prose");
+}
+if (uncertainInterrupted.host.querySelector('[data-testid="toolcard-stopped"]')) {
+  throw new Error("uncertain interruption must not render intentional stop badge");
+}
+if (uncertainInterrupted.host.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "interrupted") {
+  throw new Error("uncertain interruption must keep interrupted accessible status");
+}
+if (uncertainInterrupted.host.querySelector('[data-testid="toolcard-background"]')) {
+  throw new Error("interrupted command must drop stale background label");
+}
+
+const explicitCancelled = await render(
+  <ToolCardFrame
+    event={event({
+      kind: "command",
+      title: "ACP cancellation",
+      status: "success",
+      backgroundTaskId: "term-cancel",
+      message: {
+        id: "cancel-1",
+        type: "tool_call",
+        content: "",
+        toolStatus: "cancelled" as unknown as ToolEvent["message"]["toolStatus"],
+        toolInterrupted: true,
+        toolBackgroundTaskId: "term-cancel",
+      },
+    })}
+    expanded={false}
+    onToggle={() => {}}
+  >
+    <span />
+  </ToolCardFrame>,
+);
+const cancelledCard = explicitCancelled.host.querySelector('[data-testid="chat-tool-call"]');
+if (cancelledCard?.getAttribute("data-tool-status") !== "interrupted" || cancelledCard.hasAttribute("data-live")) {
+  throw new Error("explicit cancellation must settle statically without inventing success or live state");
+}
+if (explicitCancelled.host.querySelector('[data-testid="toolcard-stopped"]')?.textContent !== "cancelled") {
+  throw new Error("explicit cancellation must show cancelled badge");
+}
+if (explicitCancelled.host.querySelector('[data-testid="toolcard-interrupted"]')) {
+  throw new Error("explicit cancellation must not duplicate interrupted badge");
+}
+if (explicitCancelled.host.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "cancelled") {
+  throw new Error("explicit cancellation must expose cancelled accessible status");
+}
+if (explicitCancelled.host.querySelector('[data-testid="toolcard-background"]')) {
+  throw new Error("explicit cancellation must drop stale background label");
+}
+
+const explicitStopped = await render(
+  <ToolCardFrame
+    event={event({
+      kind: "command",
+      status: "pending",
+      message: {
+        id: "stop-1",
+        type: "tool_call",
+        content: "",
+        toolStatus: "stopped" as unknown as ToolEvent["message"]["toolStatus"],
+      },
+    })}
+    expanded={false}
+    onToggle={() => {}}
+  >
+    <span />
+  </ToolCardFrame>,
+);
+if (explicitStopped.host.querySelector('[data-testid="toolcard-stopped"]')?.textContent !== "stopped") {
+  throw new Error("explicit stopped status must render stopped badge");
+}
+if (explicitStopped.host.querySelector('[data-testid="toolcard-status"]')?.getAttribute("aria-label") !== "stopped") {
+  throw new Error("explicit stopped status must expose stopped accessible status");
+}
+
+const groupedFailure = await render(
+  <ToolCardFrame
+    event={event({
+      kind: "command",
+      status: "error",
+      exitCode: 2,
+      backgroundTaskId: "term-err",
+      message: { id: "err-1", type: "tool_call", content: "", toolStatus: "failed", toolExitCode: 2, toolBackgroundTaskId: "term-err" },
+    })}
+    expanded={false}
+    onToggle={() => {}}
+  >
+    <span />
+  </ToolCardFrame>,
+);
+if (groupedFailure.host.querySelector('[data-testid="toolcard-exit-code"]')?.textContent !== "failed · exit 2") {
+  throw new Error("failed command with exit code must group status and exit code once");
+}
+if (groupedFailure.host.querySelector('[role="timer"]')) {
+  throw new Error("grouped failure must not render a duplicate failed progress chip");
+}
+if (groupedFailure.host.querySelector('[data-testid="toolcard-background"]')) {
+  throw new Error("failed command must not keep stale background chip");
+}
+if (groupedFailure.host.querySelectorAll('[data-testid="toolcard-outcome-facts"] > span').length !== 1) {
+  throw new Error("grouped failure row should render one combined outcome fact");
+}
+
+function NarrowSurface({ children }: { children: React.ReactNode }) {
+  const surface = useRef<HTMLDivElement>(null);
+  return <CompactToolRowsProvider surfaceRef={surface}><div ref={surface}>{children}</div></CompactToolRowsProvider>;
+}
+
+const originalBounds = HTMLElement.prototype.getBoundingClientRect;
+HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+  return { ...originalBounds.call(this), width: 390 };
+};
+let compactRoot: ReturnType<typeof createRoot> | null = null;
+try {
+  const compactFailure = await render(
+    <NarrowSurface>
+      <ToolCardFrame
+        event={event({
+          kind: "command",
+          status: "error",
+          exitCode: 91,
+          backgroundTaskId: "term-narrow",
+          message: { id: "err-narrow", type: "tool_call", content: "", toolStatus: "failed", toolExitCode: 91, toolBackgroundTaskId: "term-narrow" },
+        })}
+        expanded={false}
+        onToggle={() => {}}
+      >
+        <span />
+      </ToolCardFrame>
+    </NarrowSurface>,
+  );
+  compactRoot = compactFailure.root;
+  const compactExit = compactFailure.host.querySelector('[data-testid="toolcard-exit-code"]');
+  if (compactExit?.textContent !== "exit 91") {
+    throw new Error(`compact 390px failure must show only exit 91, got: ${compactExit?.textContent}`);
+  }
+  if (compactExit.getAttribute("aria-label") !== "Failed, exit code 91") {
+    throw new Error("compact 390px failure must retain accessible failed text");
+  }
+  if (!compactFailure.host.querySelector('[data-testid="toolcard-status"][aria-label="error"] svg')) {
+    throw new Error("compact 390px failure must retain error status icon");
+  }
+  if (compactFailure.host.querySelector('[data-testid="toolcard-background"]')) {
+    throw new Error("compact 390px failure must not show stale background label");
+  }
+} finally {
+  if (compactRoot) await act(async () => compactRoot?.unmount());
+  HTMLElement.prototype.getBoundingClientRect = originalBounds;
+}

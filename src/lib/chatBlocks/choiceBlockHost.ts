@@ -1,4 +1,5 @@
 import type { ChoiceBlockHost, ChoiceBlockState } from "@codeterm/chat-ui";
+import { parseDsBlocks } from "@codeterm/chat-core";
 import type { ValueFeed } from "./valueFeed";
 
 interface TranscriptMessage {
@@ -6,6 +7,20 @@ interface TranscriptMessage {
   type: string;
   content: string;
   inboundKind?: string;
+}
+
+export function hasUnansweredFirstRunChoice(
+  messages: readonly TranscriptMessage[],
+  replies: ReadonlyMap<string, string>,
+): boolean {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message.type === "user" && !message.inboundKind) break;
+    if (message.type !== "assistant" || replies.has(message.id)) continue;
+    if (parseDsBlocks(message.content).some((segment) => segment.type === "block"
+      && segment.block.kind === "choice" && segment.block.variant === "first-run")) return true;
+  }
+  return false;
 }
 
 /** Maps each assistant message to the user's next own reply in the transcript; inbound reports and tool rows are not replies. */

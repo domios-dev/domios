@@ -388,16 +388,19 @@ fn general_agent_bootstrap_only_before_first_run_completes() {
         .is_some_and(|source| source.starts_with("bundled:")));
 
     let dir = tempfile::tempdir().expect("temporary directory");
-    let bootstrap_path = dir.path().join("bootstrap.md");
-    std::fs::write(&bootstrap_path, "BOOTSTRAP_SENTINEL").expect("bootstrap file");
-
-    let startup = super::compose_startup_message(&mem, &bootstrap_path).expect("first run");
-    assert!(startup.contains("BOOTSTRAP_SENTINEL"));
+    let startup = super::compose_startup_message(&mem, dir.path()).expect("first run");
+    assert_eq!(
+        startup,
+        crate::service::messenger::Messenger::from(
+            crate::service::messenger::MessageEnvelope::codeterm_reminder("general-bootstrap"),
+        )
+        .wrap(&super::instructions::render_bootstrap_instructions())
+    );
+    assert!(!dir.path().join("bootstrap.md").exists());
 
     std::fs::write(dir.path().join("identity.md"), "IDENTITY_COMPLETE_SENTINEL")
         .expect("completed identity file");
-    assert!(bootstrap_path.exists());
-    assert!(super::compose_startup_message(&mem, &bootstrap_path).is_none());
+    assert!(super::compose_startup_message(&mem, dir.path()).is_none());
 }
 
 #[test]
@@ -406,9 +409,7 @@ fn general_agent_bootstrap_skips_when_owner_identity_in_mem_or_bootstrap_already
     let mem = crate::mem::MemManager::open_in_memory().expect("mem store");
     mem.seed_bundled_if_needed().expect("seed bundled mem");
     let dir = tempfile::tempdir().expect("temporary directory");
-    let bootstrap_path = dir.path().join("bootstrap.md");
-    std::fs::write(&bootstrap_path, "BOOTSTRAP_SENTINEL").expect("bootstrap file");
-    assert!(super::compose_startup_message(&mem, &bootstrap_path).is_some());
+    assert!(super::compose_startup_message(&mem, dir.path()).is_some());
 
     mem.save_replace(crate::mem::store::NewMemItem {
         kind: crate::mem::store::MemKind::Preference,
@@ -425,7 +426,7 @@ fn general_agent_bootstrap_skips_when_owner_identity_in_mem_or_bootstrap_already
     })
     .expect("save owner identity");
     assert!(
-        super::compose_startup_message(&mem, &bootstrap_path).is_none(),
+        super::compose_startup_message(&mem, dir.path()).is_none(),
         "saved owner identity in memory must suppress bootstrap even without identity.md"
     );
 
@@ -435,14 +436,75 @@ fn general_agent_bootstrap_skips_when_owner_identity_in_mem_or_bootstrap_already
         .seed_bundled_if_needed()
         .expect("seed bundled mem");
     let dir2 = tempfile::tempdir().expect("temporary directory 2");
-    let bootstrap2 = dir2.path().join("bootstrap.md");
-    std::fs::write(&bootstrap2, "BOOTSTRAP_SENTINEL").expect("bootstrap file");
-    assert!(super::compose_startup_message(&fresh_mem, &bootstrap2).is_some());
+    assert!(super::compose_startup_message(&fresh_mem, dir2.path()).is_some());
     super::state::mark_bootstrap_dispatched_in(dir2.path());
     assert!(
-        super::compose_startup_message(&fresh_mem, &bootstrap2).is_none(),
+        super::compose_startup_message(&fresh_mem, dir2.path()).is_none(),
         "once bootstrap has been dispatched, later launches must not re-run onboarding"
     );
+}
+
+#[test]
+fn bootstrap_composition_preserves_unowned_and_replaced_artifacts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("bootstrap.md");
+    for bytes in [
+        b"fragment-f81\n\xff\0unowned".as_slice(),
+        b"fragment-a62\nmodified $() `opaque`".as_slice(),
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        assert_bootstrap_artifact_untouched(dir.path(), bytes);
+    }
+}
+
+#[test]
+fn bootstrap_composition_preserves_hard_linked_artifact() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("opaque-owner-data");
+    let bytes = b"fragment-d83\n\xff\0linked";
+    std::fs::write(&target, bytes).unwrap();
+    std::fs::hard_link(&target, dir.path().join("bootstrap.md")).unwrap();
+    assert_bootstrap_artifact_untouched(dir.path(), bytes);
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+}
+
+#[cfg(unix)]
+#[test]
+fn bootstrap_composition_preserves_symbolic_linked_artifact() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("opaque-owner-data");
+    let path = dir.path().join("bootstrap.md");
+    let bytes = b"fragment-e49\n\xff\0symlink";
+    std::fs::write(&target, bytes).unwrap();
+    std::os::unix::fs::symlink(&target, &path).unwrap();
+    assert_bootstrap_artifact_untouched(dir.path(), bytes);
+    assert_eq!(std::fs::read_link(path).unwrap(), target);
+    assert_eq!(std::fs::read(target).unwrap(), bytes);
+}
+
+fn assert_bootstrap_artifact_untouched(dir: &std::path::Path, bytes: &[u8]) {
+    let mem = crate::mem::MemManager::open_in_memory().unwrap();
+    let body = "fragment-b72\nλ $() `opaque`\nfragment-c38";
+    let expected = crate::service::messenger::Messenger::from(
+        crate::service::messenger::MessageEnvelope::codeterm_reminder("general-bootstrap"),
+    )
+    .wrap(body);
+    let path = dir.join("bootstrap.md");
+    for _ in 0..2 {
+        assert_eq!(
+            super::compose_startup_message_with(&mem, dir, || body.into()),
+            Some(expected.clone())
+        );
+        assert!(!super::state::bootstrap_dispatched_in(dir));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+    super::state::mark_bootstrap_dispatched_in(dir);
+    assert!(super::compose_startup_message_with(&mem, dir, || {
+        panic!("dispatched bootstrap must not render")
+    })
+    .is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    super::state::clear_bootstrap_dispatched_in(dir);
 }
 
 #[test]
@@ -513,14 +575,6 @@ fn general_agent_launch_uses_system_prompt_channel_when_available() {
         .is_some_and(|message| message.contains("BOOTSTRAP_SENTINEL")));
     assert_eq!(fallback.starter_prompt, StarterPrompt::NoStarter);
     assert_eq!(fallback.prompt_delivery, "confirmed_fallback");
-}
-
-#[test]
-fn provider_without_bootstrap_receives_no_interactive_startup_turn() {
-    let dir = tempfile::tempdir().expect("temporary directory");
-    let bootstrap_path = dir.path().join("bootstrap.md");
-    let mem = crate::mem::MemManager::open_in_memory().expect("mem store");
-    assert!(super::compose_startup_message(&mem, &bootstrap_path).is_none());
 }
 
 #[test]

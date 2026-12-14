@@ -17,6 +17,12 @@ Optional `launch_profile` selects an ACP launch profile declared by the provider
 
 `domios agent spawn --account <id>` selects a configured harness account. Without it, the workspace choice or first available account applies. Credentials stay inside that account context.
 
+A tab the owner opens on a signed-out harness still opens, on the starting account, and shows its own sign-in. Launches nobody watches (task Workers, schedules, automation, spawns from an agent tab) are refused instead. Before refusing or asking for sign-in, Domios reads the credentials again, so a sign-in made outside Domios counts at once for spawn and `agent switch-provider`. A harness signed in on the machine already has its default account; Settings is only needed for additional accounts. Account refusals return HTTP 422 (socket `-32602`) with `provider`, `provider_name`, `account_id` and `hint`:
+
+- `provider_signed_out`: sign in to that harness, then start the tab again.
+- `provider_at_limit`: every usable account reached its limit; `resets_at_ms` is the earliest known reset.
+- `provider_account_removing`: the account is being removed; choose another.
+
 `domios agent spawn`, `domios plan task dispatch`, and `domios plan task respawn` accept `--speed <TIER>` from the provider's declared service tiers. `domios plan task update --speed <TIER>` stores the task default; dispatch and respawn inherit it unless overridden. `default` explicitly selects the provider default.
 
 The selected model's advertised reasoning levels constrain `reasoning_effort`; the provider's flat list applies when the model has none (`domios agent models <provider>` shows the sets). Provider listings may include `default_reasoning_effort` on the provider descriptor (fallback) and on each `available_models` entry (that model's live default). `domios agent models <provider>` marks the model-specific default beside its reasoning levels, falling back to the provider value only when the model has none.
@@ -145,4 +151,4 @@ text reason. Installed package files remain on disk. Deletion and CLI mutation
 share the same reservation. Terminal setup state is cleared on successful removal.
 These routes create no agent tab.
 
-<!-- revision: 19 -->
+<!-- revision: 20 -->

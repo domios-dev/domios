@@ -26,6 +26,16 @@ fn fresh_restart_guard(
     Ok(())
 }
 
+/// The directory the tab's session history lives under.
+pub(in crate::service::agent_restart) fn session_cwd(tab: &Tab) -> Option<&str> {
+    tab.close_restore
+        .as_ref()
+        .filter(|restore| restore.exact_session)
+        .and_then(|restore| restore.session_cwd.as_deref())
+        .or(tab.cwd.as_deref())
+        .or(tab.provisioned_cwd.as_deref())
+}
+
 fn clear_fresh_session_binding(tab: &mut Tab) {
     tab.agent_session_id = None;
     tab.agent_session_name = None;
@@ -69,14 +79,7 @@ impl FreshRestartExt for ServiceContext {
         provider: &str,
         session_id: Option<&str>,
     ) -> Option<bool> {
-        let cwd = tab
-            .close_restore
-            .as_ref()
-            .filter(|restore| restore.exact_session)
-            .and_then(|restore| restore.session_cwd.as_deref())
-            .or(tab.cwd.as_deref())
-            .or(tab.provisioned_cwd.as_deref());
-        session_id.zip(cwd).and_then(|(session, cwd)| {
+        session_id.zip(session_cwd(tab)).and_then(|(session, cwd)| {
             self.agent_registry
                 .with_provider(provider, |p| p.session_exists(cwd, session) == Some(true))
         })

@@ -37,6 +37,8 @@ export interface ChatSend {
   content: string;
   sentAtMs: number;
   correlationId?: string;
+  /** The host ledger's id for this send, which also keys the user row the host writes for it. */
+  hostSendId?: string;
   echo?: SendEcho;
   matchedRow?: MatchedRow;
   delivered?: boolean;
@@ -187,6 +189,14 @@ export function reconcileSends(
   for (const send of sends) {
     if (send.echoEligible === false) {
       pending.push(send);
+      continue;
+    }
+    // Identity, not text: the host may rewrite an attachment's path or label in the row it records.
+    const hostRow = send.hostSendId == null ? undefined
+      : users.find((candidate) => !recorded.has(candidate) && rows[candidate].id === send.hostSendId);
+    if (hostRow != null) {
+      recorded.add(hostRow);
+      claim(send, hostRow);
       continue;
     }
     if (send.neverWritten) {

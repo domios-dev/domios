@@ -1,3 +1,5 @@
+import { accountRefusalDetail } from "./accountRefusal";
+
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
 }
@@ -12,6 +14,8 @@ function errorBody(error: unknown): unknown {
 }
 
 export function spawnErrorMessage(error: unknown): string {
+  const refusal = accountRefusalDetail(error);
+  if (refusal) return refusal;
   const parsed = errorBody(error);
   const envelope = record(parsed);
   const detail = record(envelope?.error);

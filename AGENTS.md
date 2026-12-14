@@ -34,7 +34,7 @@
 
 1. Workers write code in lanes and never compile Rust (no `cargo`, `test-one`, `nextest`, `lane-check`, DEV builds); they may run focused TS/JS tests and `tsc`, commit, and report Rust selectors.
 2. The QA/build owner merges the finished wave in the canonical checkout (never a worktree), removes merged lanes and closes their Workers, then builds DEV once.
-3. DEV first: restart DEV with a warning to its users and test every feature live with screenshots. QA reports all findings in one batch; fixes go out grouped by area, one Worker per area.
+3. Agents may stop or restart DEV at any time without asking or notifying users. Test each feature live on DEV with screenshots. QA reports findings in one batch, with one Worker per area for fixes.
 4. Tests only after DEV works: run the tests of what changed, once per wave; long suites run on CI (sharded) and once on the release SHA. No extra local test batches.
 
 ## Build, run, test
@@ -168,4 +168,4 @@ Read `essences/begin_here.md` before editing docs. Keep one authoritative home:
 
 Do not hardcode changing totals of files, tests, cases or runners in documentation; use discovery tools. Keep decisions/evidence in plan strides and owner rules in memory.
 
-<!-- revision: 50 -->
+<!-- revision: 51 -->

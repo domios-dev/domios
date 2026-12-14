@@ -1,12 +1,22 @@
 //! Account availability and switch claims; runtime lifecycle owns process and turn delivery.
 
 pub(crate) mod admission;
+pub(crate) mod attendance;
+mod billing;
 mod closing;
 pub mod policy;
 mod removal;
+#[cfg(test)]
+pub(crate) use billing::normalize_billing_method;
+pub(crate) use billing::{
+    advance_scope_generation, clear_confirmed_billing_method, confirm_billing_selection,
+    confirmed_billing_method, current_scope_generation, selected_billing_method,
+    BillingConfirmationRequest,
+};
 pub(crate) use closing::{closed as tab_closed, prepare as prepare_tab_close};
 mod credentials;
 mod receipt;
+pub mod refusal;
 pub mod roster;
 mod scheduler;
 mod sign_in;
@@ -15,6 +25,7 @@ pub(crate) use storage::ProvisionError;
 pub(crate) mod provisioning;
 pub mod switching;
 mod work;
+pub use attendance::WhenSignedOut;
 pub use scheduler::{
     account_turn_boundary, can_try_now, select, transition, PtyInputRevision, SelectRequest,
     Transition,
@@ -42,12 +53,33 @@ pub(crate) struct State {
     operations: parking_lot::Mutex<
         std::collections::BTreeMap<(String, String), std::sync::Weak<parking_lot::Mutex<()>>>,
     >,
+    rechecks: parking_lot::Mutex<
+        std::collections::BTreeMap<(String, String), Arc<std::sync::OnceLock<()>>>,
+    >,
     sign_ins: parking_lot::Mutex<std::collections::BTreeMap<String, sign_in::Entry>>,
     feedback: parking_lot::Mutex<std::collections::BTreeMap<String, roster::Feedback>>,
     admissions: parking_lot::Mutex<admission::Admissions>,
     closing: parking_lot::Mutex<closing::PendingCloses>,
     scheduler: parking_lot::Mutex<scheduler::Scheduler>,
     continuation_refusals: parking_lot::Mutex<std::collections::BTreeSet<String>>,
+    billing_generations: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
+}
+
+pub(crate) fn first_run_scope_generation(
+    svc: &super::ServiceContext,
+    installation: Option<&str>,
+    provider: &str,
+    account: &str,
+    profile: Option<&str>,
+) -> u64 {
+    if svc.try_ext::<State>().is_none() {
+        return 0;
+    }
+    current_scope_generation(svc, installation, provider, account, profile)
+}
+
+pub(crate) fn first_run_probe_permit() -> Option<tokio::sync::OwnedSemaphorePermit> {
+    roster::PROBES.clone().try_acquire_owned().ok()
 }
 
 impl Default for State {
@@ -63,12 +95,14 @@ impl Default for State {
             startup_waiters: Default::default(),
             observations: Default::default(),
             operations: Default::default(),
+            rechecks: Default::default(),
             sign_ins: Default::default(),
             feedback: Default::default(),
             admissions: Default::default(),
             closing: Default::default(),
             scheduler: Default::default(),
             continuation_refusals: Default::default(),
+            billing_generations: Default::default(),
         }
     }
 }
@@ -379,6 +413,7 @@ pub fn starting_account(
     provider: &str,
     workspace: Option<&str>,
     requested: Option<&str>,
+    when_signed_out: WhenSignedOut,
 ) -> Result<Option<String>, String> {
     if capability(svc, provider).is_none() {
         return if requested.is_none_or(|account| account == IMPLICIT_ACCOUNT) {
@@ -389,7 +424,15 @@ pub fn starting_account(
     }
     let policy = policy(svc, provider);
     let starting = policy.starting_account(workspace, requested)?;
-    roster::starting_account(svc, provider, &policy, starting, requested.is_some()).map(Some)
+    roster::starting_account(
+        svc,
+        provider,
+        &policy,
+        starting,
+        requested.is_some(),
+        when_signed_out,
+    )
+    .map(Some)
 }
 
 pub(crate) fn spawn_params(
@@ -426,6 +469,7 @@ pub(crate) fn spawn_params(
         &provider,
         Some(&workspace),
         params.account_id.as_deref(),
+        attendance::for_params(svc, &params),
     )?;
     let namespace = credential_namespace(
         svc,

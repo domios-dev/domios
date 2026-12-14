@@ -4,6 +4,84 @@ use crate::agent::provider::SystemPromptDelivery;
 use crate::agent::run_watcher::runtime_runs::CronRunAuthority;
 use crate::service::MuxEmitCause;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RuntimeForkScope {
+    pub(crate) source_thread_id: String,
+    pub(crate) turn_id: String,
+    pub(crate) assistant_cursor: bool,
+    pub(crate) source_account_id: String,
+    pub(crate) source_account_namespace: Option<String>,
+    pub(crate) source_launch_profile: Option<String>,
+    pub(crate) source_session_store: Option<crate::multiplexer::types::SessionStoreBinding>,
+    pub(crate) source_installation_id: Option<String>,
+}
+
+thread_local! {
+    static ACTIVE_RUNTIME_FORK_SCOPE: std::cell::RefCell<Option<RuntimeForkScope>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(crate) fn with_runtime_fork_scope<R>(
+    scope: Option<RuntimeForkScope>,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<RuntimeForkScope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            ACTIVE_RUNTIME_FORK_SCOPE.with(|slot| {
+                *slot.borrow_mut() = self.0.take();
+            });
+        }
+    }
+    let prev =
+        ACTIVE_RUNTIME_FORK_SCOPE.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), scope));
+    let _restore = Restore(prev);
+    f()
+}
+
+pub(crate) fn current_runtime_fork_scope() -> Option<RuntimeForkScope> {
+    ACTIVE_RUNTIME_FORK_SCOPE.with(|slot| slot.borrow().clone())
+}
+
+pub(super) fn apply_runtime_fork_config(
+    config: &mut serde_json::Value,
+    fork: Option<&crate::service::spawn::RuntimeForkLaunch>,
+) -> Result<(), String> {
+    let Some(fork) = fork else {
+        return Ok(());
+    };
+    let cursor_mode = current_runtime_fork_scope().is_some_and(|scope| {
+        scope.assistant_cursor
+            && scope.source_thread_id == fork.source_thread_id
+            && scope.turn_id == fork.turn_id
+    });
+    if cursor_mode {
+        config
+            .as_object_mut()
+            .ok_or("Runtime fork config must be an object")?
+            .insert("forkCursor".into(), serde_json::json!(fork.turn_id));
+    }
+    Ok(())
+}
+
+pub(super) fn apply_runtime_fork_tab_state(
+    tab: &mut crate::multiplexer::types::Tab,
+    fork: Option<&crate::service::spawn::RuntimeForkLaunch>,
+    config: &serde_json::Value,
+) {
+    let Some(fork) = fork else {
+        return;
+    };
+    let fork_scope = current_runtime_fork_scope().filter(|scope| {
+        scope.source_thread_id == fork.source_thread_id && scope.turn_id == fork.turn_id
+    });
+    tab.fork_source_session_id = Some(fork.source_thread_id.clone());
+    if let Some(store) = fork_scope.and_then(|scope| scope.source_session_store) {
+        tab.restorable_launch.session_store = Some(store);
+    }
+    tab.agent_runtime_config = Some(config.clone());
+}
+
 /// What the first runtime turn carries: a system-prompt-capable provider already
 /// holds the brief in its instructions, so it only receives the assigned-task starter.
 #[derive(Debug, PartialEq, Eq)]

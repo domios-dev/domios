@@ -1,5 +1,50 @@
 use super::*;
 
+/// Host-verified provenance for `/api/tabs/{id}/chat-send`, derived strictly from
+/// middleware-populated request extensions rather than caller-controlled headers or body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DirectLocalOwner(pub bool);
+
+impl axum::extract::FromRequestParts<AppState> for DirectLocalOwner {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let local_identity = matches!(
+            parts.extensions.get::<crate::auth::CallerIdentity>(),
+            Some(crate::auth::CallerIdentity::Local)
+        );
+        let owner_origin = matches!(
+            parts.extensions.get::<crate::auth::AuthenticatedOrigin>(),
+            Some(crate::auth::AuthenticatedOrigin::Owner)
+        );
+        let remote_fenced = parts
+            .extensions
+            .get::<crate::auth::remote::RemoteFence>()
+            .is_some();
+        let tailnet = parts
+            .extensions
+            .get::<codeterm_neighbors_service::service::account_mesh::tailnet::TailnetListener>()
+            .is_some();
+        let loopback = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|peer| peer.0.ip().is_loopback());
+        let remote_peer_header = parts.headers.contains_key("x-codeterm-peer-id")
+            || parts.headers.contains_key("x-codeterm-relayed-by");
+        Ok(Self(
+            local_identity
+                && owner_origin
+                && !remote_fenced
+                && !tailnet
+                && loopback
+                && !remote_peer_header,
+        ))
+    }
+}
+
 pub(super) fn bind_source(
     state: &AppState,
     headers: &HeaderMap,

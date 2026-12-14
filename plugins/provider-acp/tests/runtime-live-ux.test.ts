@@ -336,3 +336,189 @@ test("capability-gated session/fork, session/list, and session/close honor agent
   });
   assert.equal(closeStep.kind, "complete");
 });
+
+test("reduceTool guards final-only command exit codes and rejects interim, malformed, ambiguous, and non-command codes", () => {
+  const running = reduceTool({
+    toolCallId: "cmd-cancel",
+    title: "Run build",
+    kind: "execute",
+    status: "in_progress",
+    content: [{ type: "terminal", terminalId: "term-cancel", output: "compiling...\n", exitStatus: { exitCode: 0 } }],
+    rawOutput: { stdout: "compiling...\n", exitCode: 0 },
+  }, undefined, 1)!;
+  assert.equal(running.toolStatus, "running");
+  assert.equal(running.toolExitCode, undefined);
+  assert.equal(running.toolBackgroundTaskId, "term-cancel");
+
+  const cancelled = reduceTool({ toolCallId: "cmd-cancel", status: "cancelled" }, running, 2)!;
+  assert.equal(cancelled.toolStatus, "interrupted");
+  assert.equal(cancelled.toolExitCode, undefined);
+
+  const interimThenDone = reduceTool({ toolCallId: "cmd-cancel", status: "completed" }, running, 2)!;
+  assert.equal(interimThenDone.toolStatus, "completed");
+  assert.equal(interimThenDone.toolExitCode, undefined);
+
+  const completed = reduceTool({
+    toolCallId: "cmd-ok",
+    title: "Run check",
+    kind: "execute",
+    status: "completed",
+    content: [{ type: "terminal", terminalId: "term-ok", output: "ok\n", exitStatus: { exitCode: 0 } }],
+  }, undefined, 3)!;
+  assert.equal(completed.toolExitCode, 0);
+  const sparseAfterOk = reduceTool({ toolCallId: "cmd-ok", title: "Run check (done)", rawOutput: null }, completed, 4)!;
+  assert.equal(sparseAfterOk.toolExitCode, 0);
+  assert.equal(sparseAfterOk.toolStatus, "completed");
+  assert.equal(sparseAfterOk.toolBackgroundTaskId, "term-ok");
+
+  const failed = reduceTool({
+    toolCallId: "cmd-fail",
+    title: "Run lint",
+    kind: "execute",
+    status: "failed",
+    rawOutput: { stderr: "lint failed\n", exit_code: 2 },
+  }, undefined, 5)!;
+  assert.equal(failed.toolStatus, "failed");
+  assert.equal(failed.toolError, true);
+  assert.equal(failed.toolExitCode, 2);
+  const sparseAfterFail = reduceTool({ toolCallId: "cmd-fail", rawOutput: "" }, failed, 6)!;
+  assert.equal(sparseAfterFail.toolExitCode, 2);
+
+  const negExit = reduceTool({
+    toolCallId: "cmd-neg",
+    kind: "execute",
+    status: "failed",
+    rawOutput: { error: "terminated", exitCode: -1 },
+  }, undefined, 7)!;
+  assert.equal(negExit.toolExitCode, -1);
+
+  const invalidCases: Record<string, JsonValue>[] = [
+    { toolCallId: "bad-str", kind: "execute", status: "completed", rawOutput: { exitCode: "0" } },
+    { toolCallId: "bad-float", kind: "execute", status: "failed", rawOutput: { exit_code: 1.5 } },
+    { toolCallId: "bad-unsafe", kind: "execute", status: "failed", rawOutput: { exitCode: 9007199254740992 } },
+    { toolCallId: "bad-bool", kind: "execute", status: "completed", rawOutput: { exitCode: true } },
+    { toolCallId: "bad-status-shape", kind: "execute", status: "completed", content: [{ type: "terminal", terminalId: "t-bad", exitStatus: "ok" }] },
+    { toolCallId: "bad-signal-only", kind: "execute", status: "failed", content: [{ type: "terminal", terminalId: "t-sig", exitStatus: { exitCode: null, signal: "SIGKILL" } }] },
+    { toolCallId: "bad-conflict", kind: "execute", status: "completed", rawOutput: { exitCode: 0, exit_code: 1 } },
+    { toolCallId: "bad-cross-conflict", kind: "execute", status: "completed", content: [{ type: "terminal", terminalId: "t-c", exitStatus: { exitCode: 0 } }], rawOutput: { exitCode: 2 } },
+    { toolCallId: "bad-code-field", kind: "execute", status: "completed", rawOutput: { stdout: "Exit code: 0\nok", code: 0, statusCode: 200, error: { code: -32603, message: "err" } } },
+    { toolCallId: "bad-prose", kind: "execute", status: "completed", rawOutput: "Exit code: 0\nall done" },
+    { toolCallId: "bad-no-status", kind: "execute", rawOutput: { exitCode: 0 } },
+    { toolCallId: "bad-noncommand-read", kind: "read", status: "completed", rawOutput: { exitCode: 0, path: "a.ts" } },
+    { toolCallId: "bad-noncommand-edit", kind: "edit", status: "completed", content: [{ type: "terminal", terminalId: "t-edit", exitStatus: { exitCode: 0 } }] },
+  ];
+  for (const frame of invalidCases) {
+    const row = reduceTool(frame, undefined, 8)!;
+    assert.equal(row.toolExitCode, undefined, String(frame.toolCallId));
+  }
+  const nonCommandEdit = reduceTool({
+    toolCallId: "noncmd-term",
+    kind: "edit",
+    status: "completed",
+    content: [{ type: "terminal", terminalId: "t-edit-id", exitStatus: { exitCode: 0 } }],
+  }, undefined, 9)!;
+  assert.equal(nonCommandEdit.toolKind, "edit");
+  assert.equal(nonCommandEdit.toolBackgroundTaskId, "t-edit-id");
+  assert.equal(nonCommandEdit.toolExitCode, undefined);
+});
+
+test("reduceTool prefers explicit terminal output and bounded readable stdout/stderr over opaque command envelopes", () => {
+  const preferTerminal = reduceTool({
+    toolCallId: "cmd-term-pref",
+    title: "Run tests",
+    kind: "execute",
+    status: "completed",
+    content: [{ type: "terminal", terminalId: "term-pref", output: "terminal stdout 🌍\n", exitStatus: { exitCode: 0 } }],
+    rawOutput: {
+      stdout: "envelope stdout",
+      stderr: "envelope stderr",
+      env: { API_SECRET: "secret-val" },
+      args: ["--token=abc"],
+      metadata: { host: "local", exit_code: 0 },
+    },
+  }, undefined, 1)!;
+  assert.equal(preferTerminal.toolResult, "terminal stdout 🌍\n");
+  assert.equal(preferTerminal.toolBackgroundTaskId, "term-pref");
+  assert.equal(preferTerminal.toolExitCode, 0);
+  assert.equal(preferTerminal.toolSummary, undefined);
+  assert.ok(!preferTerminal.toolResult?.includes("API_SECRET"));
+  assert.ok(!preferTerminal.toolResult?.includes("--token=abc"));
+
+  const structuredEnvelope = reduceTool({
+    toolCallId: "cmd-env",
+    title: "Run script",
+    status: "failed",
+    content: [{ type: "terminal", terminalId: "term-env" }],
+    rawOutput: {
+      stdout: "step 1 ok\n",
+      stderr: "stderr: failure 日本語\n",
+      error: "Process exited abnormally",
+      env: { PRIVATE_KEY: "do-not-leak" },
+      args: ["--secret-arg"],
+      metadata: { pid: 4242, exit_code: 127 },
+    },
+  }, undefined, 2)!;
+  assert.equal(structuredEnvelope.toolKind, "command");
+  assert.equal(structuredEnvelope.toolBackgroundTaskId, "term-env");
+  assert.equal(structuredEnvelope.toolExitCode, 127);
+  assert.equal(structuredEnvelope.toolSummary, undefined);
+  assert.equal(structuredEnvelope.toolResult, "step 1 ok\nstderr: failure 日本語\nProcess exited abnormally");
+  assert.ok(!structuredEnvelope.toolResult?.includes("PRIVATE_KEY"));
+  assert.ok(!structuredEnvelope.toolResult?.includes("--secret-arg"));
+  assert.ok(!structuredEnvelope.toolResult?.includes("4242"));
+
+  const sparseMetadataOnly = reduceTool({
+    toolCallId: "cmd-env",
+    status: "failed",
+    rawOutput: { stdout: "", stderr: "", env: { PRIVATE_KEY: "do-not-leak" }, exitCode: 127 },
+  }, structuredEnvelope, 3)!;
+  assert.equal(sparseMetadataOnly.toolResult, structuredEnvelope.toolResult);
+  assert.equal(sparseMetadataOnly.toolExitCode, 127);
+
+  const silentCommand = reduceTool({
+    toolCallId: "cmd-silent",
+    kind: "execute",
+    status: "completed",
+    rawOutput: { stdout: "", stderr: "", env: { SECRET: "x" }, args: ["-p"], exitCode: 0 },
+  }, undefined, 4)!;
+  assert.equal(silentCommand.toolResult, undefined);
+  assert.equal(silentCommand.toolExitCode, 0);
+
+  const hugeFailure = reduceTool({
+    toolCallId: "cmd-huge",
+    kind: "execute",
+    status: "failed",
+    rawOutput: {
+      stdout: `start/${"🌍".repeat(6000)}/mid`,
+      stderr: "ERROR: final failure 日本語\n",
+      exitCode: 1,
+      env: { SECRET: "hidden" },
+    },
+  }, undefined, 5)!;
+  assert.ok(hugeFailure.toolResult);
+  assert.equal(hugeFailure.toolResult.isWellFormed(), true);
+  assert.ok(Buffer.byteLength(JSON.stringify(hugeFailure.toolResult)) <= 16 * 1024);
+  assert.ok(hugeFailure.toolResult.startsWith("start/"));
+  assert.match(hugeFailure.toolResult, /\[\d+ bytes omitted\]/);
+  assert.ok(hugeFailure.toolResult.includes("ERROR: final failure 日本語"));
+  assert.ok(!hugeFailure.toolResult.includes("SECRET"));
+  assert.equal(hugeFailure.toolExitCode, 1);
+
+  const truncatedTerm = reduceTool({
+    toolCallId: "cmd-trunc",
+    kind: "execute",
+    status: "completed",
+    content: [{ type: "terminal", terminalId: "term-trunc", output: "partial output\n", truncated: true, exitStatus: { exitCode: 0 } }],
+  }, undefined, 6)!;
+  assert.equal(truncatedTerm.toolResult, "partial output\n[output truncated]");
+  assert.equal(truncatedTerm.toolExitCode, 0);
+
+  const nonCommandStructured = reduceTool({
+    toolCallId: "read-struct",
+    kind: "read",
+    status: "completed",
+    rawOutput: { z: 1, a: "file-data", exitCode: 0 },
+  }, undefined, 7)!;
+  assert.equal(nonCommandStructured.toolResult, '{"a":"file-data","exitCode":0,"z":1}');
+  assert.equal(nonCommandStructured.toolExitCode, undefined);
+});

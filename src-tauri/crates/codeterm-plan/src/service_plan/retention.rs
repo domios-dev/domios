@@ -62,13 +62,21 @@ impl PlanStore {
         pruned
     }
 
-    /// Rechecks staleness inside the writer turn, so a plan touched after the candidate scan survives.
+    /// Rechecks staleness and live-Worker/dispatch guards inside the writer turn,
+    /// so a plan touched after the candidate scan or holding active work survives.
     pub(super) fn delete_if_untouched_since(
         &self,
         id: &str,
         cutoff: u64,
     ) -> std::io::Result<Option<super::store_db::hot_write::DeletedPlanRows>> {
         let writer_turn = self.mutation_writer.enter();
+        match self.check_plan_delete_in_writer(&writer_turn, id, || {
+            super::LivePlanTabProbe::AssumeOpenAttemptsLive
+        }) {
+            Ok(false) | Err(super::PlanError::PlanHasLiveWorkers { .. }) => return Ok(None),
+            Ok(true) => {}
+            Err(error) => return Err(std::io::Error::other(error.to_string())),
+        }
         self.delete_in_writer(&writer_turn, id, Some(cutoff))
     }
 }

@@ -36,7 +36,8 @@
 @media print, (prefers-contrast: more), (forced-colors: active) {
   .ct-chat-wallpaper, .ct-chat-wallpaper-stack { display: none; }
 }
-.ct-chat-surface .ct-chat-message-row {
+.ct-chat-surface .ct-chat-message-row,
+.ct-chat-surface .ct-chat-live-tail {
   max-width: var(--ct-chat-readable-width);
   margin-inline: auto;
 }

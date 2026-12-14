@@ -5,7 +5,20 @@ import { activeBootFailureReason, type TabFailure } from "../../lib/tabFailure";
 import { AgentRuntimeBanner } from "./AgentRuntimeBanner";
 import { TabFailureNotice } from "./TabFailureNotice";
 import { RemoteChatNotice } from "./TranscriptNotice";
+import { RecoveryNotice } from "./recovery/RecoveryNotice";
 import type { useRemoteChatNotice } from "./useRemoteChatNotice";
+
+export function isClosedChatReadOnly(tab: Partial<Tab> | null | undefined): boolean {
+  const reason = activeBootFailureReason(tab);
+  if (!reason || tab?.backing?.kind !== "chat_backend") return false;
+  try {
+    const failure: unknown = JSON.parse(reason.replace(/^tab_busy_refused:\s*/, ""));
+    return typeof failure === "object" && failure !== null && "code" in failure
+      && failure.code === "chat_backend_closed_context_unavailable";
+  } catch {
+    return false;
+  }
+}
 
 export const ChatTranscriptNotices = memo(function ChatTranscriptNotices({ tab, workspaceId, remote, retrySend, retryAttachment, attaching, runtime,
   launchedFailure, starting, showRuntime }: {
@@ -29,6 +42,8 @@ export const ChatTranscriptNotices = memo(function ChatTranscriptNotices({ tab, 
     }}
     onOpenMesh={() => window.dispatchEvent(new CustomEvent("codeterm:open-panel", { detail: { panel: "mesh" } }))}
   />;
+  if (isClosedChatReadOnly(tab)) return <RecoveryNotice cause="runtime" severity="red" rank={6}
+    title="Recovered chat is read-only" detail="Domios could not verify the conversation can resume. Open a new chat to send messages." />;
   const restore = effectiveRestoreState(runtime.state);
   if (restore?.kind === "recovering") return null;
   if (restore) return showRuntime ? <AgentRuntimeBanner tabId={tab?.id} state={runtime.state} onRetry={runtime.retry} startupOwned={starting} /> : null;

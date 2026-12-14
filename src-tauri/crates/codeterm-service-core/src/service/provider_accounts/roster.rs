@@ -1,9 +1,17 @@
-use super::{capability, policy, State};
+use super::{
+    attendance::WhenSignedOut,
+    capability, policy,
+    refusal::{self, AccountRefusal, RefusalReason},
+    State,
+};
 use crate::service::ServiceContext;
 use codeterm_plugin::provider_account::storage::{AccountContinuation, AccountIdentity};
 use codeterm_types::config::provider_accounts::{ProviderAccountsConfig, IMPLICIT_ACCOUNT};
 use serde::Serialize;
-use std::sync::{Arc, LazyLock};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, LazyLock},
+};
 
 pub(super) static PROBES: LazyLock<Arc<tokio::sync::Semaphore>> =
     LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(2)));
@@ -29,6 +37,8 @@ pub(super) struct Observation {
     identity: Option<AccountIdentity>,
     pub(super) authenticated: Option<bool>,
     pending: bool,
+    /// When the credentials last answered that this account is signed out.
+    signed_out_at: Option<std::time::Instant>,
 }
 
 #[derive(Serialize)]
@@ -114,12 +124,51 @@ pub fn snapshot(svc: &ServiceContext, provider: &str) -> Result<Snapshot, String
             .ext_or_init::<State>(State::default)
             .observations
             .lock()
-            .contains_key(&(provider.into(), account.clone()));
-        if !known {
+            .get(&(provider.into(), account.clone()))
+            .is_some_and(|entry| !matches!(entry.status, AccountStatus::SignedOut));
+        // The card reloads when a check ends, so a fresh signed-out answer is not checked again.
+        if !known && !signed_out_is_fresh(svc, provider, account) {
             check(svc, provider, account)?;
         }
     }
     project(svc, provider, &policy)
+}
+
+/// Why each account in the policy cannot start a tab now; an absent account is eligible.
+fn blocked_accounts(
+    svc: &ServiceContext,
+    provider: &str,
+    policy: &ProviderAccountsConfig,
+) -> BTreeMap<String, RefusalReason> {
+    let state = svc.ext_or_init::<State>(State::default);
+    let availability = super::scheduler::availability(svc, provider, &policy.order);
+    let observations = state.observations.lock();
+    policy
+        .order
+        .iter()
+        .filter_map(|id| {
+            let signed_out = observations
+                .get(&(provider.into(), id.clone()))
+                .is_some_and(|entry| {
+                    matches!(entry.status, AccountStatus::SignedOut)
+                        || entry.pending && entry.authenticated == Some(false)
+                });
+            let reason = if !super::admission::available(svc, provider, id) {
+                RefusalReason::Removing
+            } else if signed_out {
+                RefusalReason::SignedOut
+            } else if let Some(super::switching::Authentication::Exhausted { resets_at }) =
+                availability.get(id)
+            {
+                RefusalReason::AtLimit {
+                    resets_at_ms: *resets_at,
+                }
+            } else {
+                return None;
+            };
+            Some((id.clone(), reason))
+        })
+        .collect()
 }
 
 pub(super) fn starting_account(
@@ -128,37 +177,170 @@ pub(super) fn starting_account(
     policy: &ProviderAccountsConfig,
     starting: &str,
     explicit: bool,
+    when_signed_out: WhenSignedOut,
 ) -> Result<String, String> {
-    let state = svc.ext_or_init::<State>(State::default);
-    let availability = super::scheduler::availability(svc, provider, &policy.order);
-    let observations = state.observations.lock();
-    policy
-        .first_eligible(starting, |id| {
-            if explicit && id != starting {
-                return false;
+    let choice = choose(
+        policy,
+        starting,
+        explicit,
+        when_signed_out,
+        || blocked_accounts(svc, provider, policy),
+        |account| recheck_signed_out(svc, provider, account),
+    )?;
+    choice.map_err(|(account_id, reason)| {
+        if when_signed_out == WhenSignedOut::RefuseWithoutWaiting
+            && reason == RefusalReason::SignedOut
+            && !signed_out_is_fresh(svc, provider, &account_id)
+        {
+            if let Err(error) = check(svc, provider, &account_id) {
+                log::debug!("[provider-accounts] sign-in check was not started: {error}");
             }
-            if !super::admission::available(svc, provider, id) {
-                return false;
+        }
+        AccountRefusal {
+            reason,
+            provider: provider.into(),
+            provider_name: svc
+                .agent_registry
+                .with_provider(provider, |provider| provider.display_name().to_owned())
+                .unwrap_or_else(|| provider.into()),
+            account_id,
+        }
+        .error_message()
+    })
+}
+
+/// The account a tab starts on, or the account and reason to refuse with. A remembered signed-out
+/// state never decides alone: `recheck` reads the credentials first, the starting account's first.
+fn choose(
+    policy: &ProviderAccountsConfig,
+    starting: &str,
+    explicit: bool,
+    when_signed_out: WhenSignedOut,
+    blocked_now: impl Fn() -> BTreeMap<String, RefusalReason>,
+    recheck: impl Fn(&str),
+) -> Result<Result<String, (String, RefusalReason)>, String> {
+    let considered = |id: &str| !explicit || id == starting;
+    let pick = |blocked: &BTreeMap<String, RefusalReason>| {
+        policy
+            .first_eligible(starting, |id| considered(id) && !blocked.contains_key(id))
+            .map(|found| found.map(str::to_owned))
+    };
+    let mut blocked = blocked_now();
+    if let Some(account) = pick(&blocked)? {
+        return Ok(Ok(account));
+    }
+    let (before, from) = policy.order.split_at(
+        policy
+            .order
+            .iter()
+            .position(|id| id == starting)
+            .unwrap_or_default(),
+    );
+    let candidates = from.iter().chain(before).filter(|id| considered(id));
+    if when_signed_out != WhenSignedOut::RefuseWithoutWaiting {
+        for id in candidates.clone() {
+            if blocked.get(id) != Some(&RefusalReason::SignedOut) {
+                continue;
             }
-            if matches!(
-                availability.get(id),
-                Some(super::switching::Authentication::Exhausted { .. })
-            ) {
-                return false;
+            recheck(id);
+            blocked = blocked_now();
+            if let Some(account) = pick(&blocked)? {
+                return Ok(Ok(account));
             }
-            observations
-                .get(&(provider.into(), id.into()))
-                .is_none_or(|entry| !matches!(entry.status, AccountStatus::SignedOut))
-        })?
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            if explicit {
-                "The selected harness account is unavailable"
-            } else {
-                "Sign in to a harness account before starting a tab"
+            if when_signed_out == WhenSignedOut::OpenTab
+                && id == starting
+                && blocked.get(starting) == Some(&RefusalReason::SignedOut)
+            {
+                return Ok(Ok(starting.to_owned()));
             }
-            .into()
+        }
+    }
+    let (account, reason) =
+        refusal::decide(candidates.filter_map(|id| Some((id.as_str(), blocked.get(id)?.clone()))))
+            .ok_or("The selected harness account is unavailable")?;
+    Ok(Err((account.to_owned(), reason)))
+}
+
+/// How long a signed-out answer read from the credentials stands for the launches sharing it.
+const SIGNED_OUT_FRESH: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn signed_out_is_fresh(svc: &ServiceContext, provider: &str, account: &str) -> bool {
+    svc.ext_or_init::<State>(State::default)
+        .observations
+        .lock()
+        .get(&(provider.into(), account.into()))
+        .and_then(|entry| entry.signed_out_at)
+        .is_some_and(|at| at.elapsed() < SIGNED_OUT_FRESH)
+}
+
+/// Replaces a remembered signed-out state with one read from the credentials now. Concurrent
+/// launches wait for the same read.
+fn recheck_signed_out(svc: &ServiceContext, provider: &str, account: &str) {
+    if signed_out_is_fresh(svc, provider, account) {
+        return;
+    }
+    let key = (provider.to_owned(), account.to_owned());
+    let rechecks = &svc.ext_or_init::<State>(State::default).rechecks;
+    let shared = rechecks.lock().entry(key.clone()).or_default().clone();
+    shared.get_or_init(|| read_signed_out_again(svc, provider, account));
+    let mut rechecks = rechecks.lock();
+    if rechecks
+        .get(&key)
+        .is_some_and(|current| Arc::ptr_eq(current, &shared))
+    {
+        rechecks.remove(&key);
+    }
+}
+
+fn read_signed_out_again(svc: &ServiceContext, provider: &str, account: &str) {
+    let status = match svc.agent_registry.provider_arc(provider) {
+        // The probe drives its own runtime, so it cannot run on a thread that already drives one.
+        Some(adapter) => std::thread::scope(|scope| {
+            scope
+                .spawn(|| read_status(svc, provider, account, &adapter))
+                .join()
         })
+        .unwrap_or_else(|_| Err("The sign-in check could not finish".into())),
+        None => Err("Harness is unavailable".into()),
+    };
+    match status {
+        Ok((Some(auth), identity)) if auth.logged_in => {
+            if let Some(identity) = identity.clone() {
+                if let Err(error) = remember_identity(svc, provider, account, identity) {
+                    log::debug!("[provider-accounts] could not remember account identity: {error}");
+                }
+            }
+            record_authenticated(svc, provider, account, identity);
+        }
+        answer => {
+            let mut observations = svc.ext_or_init::<State>(State::default).observations.lock();
+            if let Some(entry) = observations.get_mut(&(provider.into(), account.into())) {
+                entry.generation = uuid::Uuid::new_v4().to_string();
+                entry.pending = false;
+                match answer {
+                    Ok((Some(_), _)) => {
+                        entry.status = AccountStatus::SignedOut;
+                        entry.authenticated = Some(false);
+                        entry.signed_out_at = Some(std::time::Instant::now());
+                    }
+                    // Without an answer the launch proceeds; the harness itself knows its sign-in.
+                    Ok((None, _)) => {
+                        entry.status = AccountStatus::Unknown;
+                        entry.authenticated = None;
+                    }
+                    Err(error) => {
+                        entry.status = AccountStatus::ProbeFailed;
+                        entry.authenticated = None;
+                        entry.failure = Some(error);
+                    }
+                }
+            }
+        }
+    }
+    svc.ui.emit(
+        "provider-accounts-changed",
+        serde_json::json!({"providerId":provider}),
+    );
 }
 
 fn project(
@@ -168,7 +350,7 @@ fn project(
 ) -> Result<Snapshot, String> {
     let login = super::sign_in::project(svc, provider);
     let (adding, reauth, sign_in_id) = (login.adding, login.reauth, login.id);
-    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    let mut counts = BTreeMap::<String, usize>::new();
     let workspace_overrides = {
         let mux = svc.mux.read();
         for tab in mux.all_tabs().filter(|tab| {
@@ -321,6 +503,7 @@ pub(super) fn record_authenticated(
                 identity,
                 authenticated: Some(true),
                 pending: false,
+                signed_out_at: None,
             },
         );
 }
@@ -368,6 +551,7 @@ pub fn check(svc: &ServiceContext, provider: &str, account: &str) -> Result<(), 
                 identity,
                 authenticated,
                 pending: true,
+                signed_out_at: None,
             },
         );
     }
@@ -426,6 +610,8 @@ pub fn check(svc: &ServiceContext, provider: &str, account: &str) -> Result<(), 
                     entry.plan = auth.subscription_type;
                 }
                 entry.failure = None;
+                entry.signed_out_at =
+                    (entry.authenticated == Some(false)).then(std::time::Instant::now);
             }
             Err(error) => {
                 entry.status = AccountStatus::ProbeFailed;
@@ -543,3 +729,6 @@ fn remember_identity(
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

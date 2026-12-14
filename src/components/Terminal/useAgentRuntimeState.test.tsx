@@ -21,3 +21,27 @@ it("routes loaded-history Retry to the checkpoint endpoint and accepts the resul
     expect(view!.state).toMatchObject({state:"loaded",history:"complete",historyPages:12});
   } finally {await act(async()=>root.unmount());}
 });
+
+it("preserves authAuthority across restored snapshot hydration and live updates",async()=>{
+  bridge.listen.mockResolvedValue(()=>{});
+  const host=document.createElement("div"),root=createRoot(host);
+  const authority={
+    targetInstallationId:"inst-1",
+    targetAccount:"default",
+    accountLabel:"owner@example.test",
+    billingMode:"subscription" as const,
+    cliAuth:"authenticated" as const,
+    sdkAuth:"authorized" as const,
+    entitlement:"blocked_unverified" as const,
+    skipLogin:true,
+    allowedForInference:false,
+  };
+  let view:ReturnType<typeof useAgentRuntimeState>|undefined;
+  function Harness({snapshot}:{snapshot:AgentRuntimeState}){view=useAgentRuntimeState("restored-tab","nonce-1",snapshot);return null;}
+  try {
+    await act(async()=>root.render(<Harness snapshot={{state:"loaded",epoch:2,auth:"signedIn",authAuthority:authority}}/>));
+    expect(view!.state?.authAuthority).toEqual(authority);
+    await act(async()=>root.render(<Harness snapshot={{state:"loaded",epoch:2,auth:"signedIn",history:"complete"}}/>));
+    expect(view!.state?.authAuthority).toEqual(authority);
+  } finally {await act(async()=>root.unmount());}
+});

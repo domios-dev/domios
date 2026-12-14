@@ -352,6 +352,24 @@ impl AgentProvider for NativeRuntime {
                         )?,
                     },
                     RuntimeOperation::Control {
+                        thread_id: Some(thread_id),
+                        action,
+                        ..
+                    } if action == "mcp" => RuntimeResult::McpServers {
+                        thread_id: thread_id.clone(),
+                        available: value["available"].as_bool().unwrap_or(false),
+                        reason: value["reason"].as_str().map(str::to_owned),
+                        servers: serde_json::from_value(value["servers"].clone()).map_err(
+                            |error| {
+                                RuntimeFailure::new(
+                                    RuntimeFailureCode::InvalidSchema,
+                                    error.to_string(),
+                                )
+                            },
+                        )?,
+                        generation: value["generation"].as_u64().unwrap_or(0),
+                    },
+                    RuntimeOperation::Control {
                         thread_id: Some(source_thread_id),
                         action,
                         value: request,

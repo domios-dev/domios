@@ -239,5 +239,53 @@ async fn run_inner(
     outcome
 }
 
+pub(super) async fn run_logout(
+    provider: Arc<dyn AgentProvider>,
+    args: Vec<String>,
+) -> Result<(), String> {
+    let binary = provider
+        .cli_binary()
+        .ok_or("Provider has no sign-out binary")?;
+    let codeterm_plugin::js_runtime::BinResolution::Found(binary) =
+        provider.probe_cli_binary(binary).resolution
+    else {
+        return Err("Sign-out executable is unavailable".into());
+    };
+    let mut command =
+        tokio::process::Command::from(codeterm_plugin::provider_command::command(&binary)?);
+    #[cfg(windows)]
+    crate::process_util::no_window_tokio_suspended(&mut command);
+    command
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    let _lease = crate::service::agent_runtime::lease::Lease::configure(&mut command)
+        .map_err(|error| error.to_string())?;
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let _job = crate::service::windows_job::Job::attach(&child)?;
+    let status = match tokio::time::timeout(Duration::from_secs(15), child.wait()).await {
+        Ok(Ok(status)) => status,
+        Ok(Err(error)) => {
+            let _ = child.kill().await;
+            return Err(format!("Provider sign-out failed: {error}"));
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err("Provider sign-out timed out".into());
+        }
+    };
+    if !status.success() {
+        return Err(format!(
+            "Provider sign-out exited with code {:?}",
+            status.code()
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

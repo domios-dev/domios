@@ -222,6 +222,7 @@ fn interrupt_pressed(
     tab: &str,
     press: Option<StopPress>,
 ) -> Result<InterruptOutcome, String> {
+    svc.clear_prompt_suggestion(tab);
     super::super::capacity_retry::cancel(svc, tab)?;
     if engine::for_tab(tab).is_some_and(|session| {
         session.recovery.cancel_for_stop()

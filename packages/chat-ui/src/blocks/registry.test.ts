@@ -4,6 +4,15 @@ import { parseChatBlock, parseChatBlocks, CHAT_BLOCKS } from "./registry";
 import { parsePluginId } from "./pluginBlockModel";
 import { parseDsBlocks } from "@codeterm/chat-core";
 
+test("first-run presentation stays explicit through registry serialization", () => {
+  const card = parseChatBlock('<ds-choice variant="first-run" options=\'["3D","Code","Media","Other"]\' />');
+  assert.ok(card);
+  assert.equal(card.name, "choice");
+  assert.ok(card.source.includes('variant="first-run"'));
+  assert.ok(parseChatBlock('<ds-choice variant="first-run" options=\'["Plan","Explain"]\' />'));
+  assert.equal(parseChatBlock('<ds-choice variant="first-run" options=\'["A","B","C"]\' />'), null);
+});
+
 test("appearance accepts only a stored proposal and machine", () => {
   const id = "123456789012345678901234567890ab";
   const tag = `<ds-appearance id="${id}" machine="BLACKSTAR" />`;

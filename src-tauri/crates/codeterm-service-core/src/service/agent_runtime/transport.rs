@@ -17,7 +17,18 @@ const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
 
 /// The provider failed the turn before any frame reached the runtime, so holding the send would only repeat it.
 pub(crate) fn rejected_before_write(error: &DeliveryError) -> bool {
-    matches!(error, DeliveryError::TabBusyRefused { detail, .. } if detail.starts_with(REJECTED_BEFORE_WRITE))
+    matches!(
+        error,
+        DeliveryError::TabBusyRefused { detail, .. }
+            if detail.starts_with(REJECTED_BEFORE_WRITE)
+                || detail.starts_with(super::login::AUTH_REFUSED_BEFORE_WRITE)
+                || detail == super::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON
+    )
+}
+
+pub(super) fn auth_refused_before_write(error: &DeliveryError) -> bool {
+    matches!(error, DeliveryError::TabBusyRefused { detail, .. }
+        if detail.starts_with(super::login::AUTH_REFUSED_BEFORE_WRITE))
 }
 
 pub(super) fn before_write(tab: &str, error: RuntimeFailure) -> DeliveryError {
@@ -400,6 +411,22 @@ pub(crate) async fn submit_loaded(
                 .map_err(|reason| before_write(tab, RuntimeFailure::Refused(reason)))?;
         }
     }
+    let origin = classified.work_origin();
+    let auth_guard = super::login::verify_send_auth_authority(
+        svc,
+        session,
+        process,
+        &context,
+        origin.is_owner(),
+    )
+    .await
+    .map_err(|reason| match reason {
+        RuntimeFailure::PrewriteRefused(detail) => DeliveryError::TabBusyRefused {
+            tab: tab.into(),
+            detail,
+        },
+        other => before_write(tab, other),
+    })?;
     if !svc.chat_send_ledger.bind_rpc_send(
         &pending.send_id,
         SendLiveBinding {
@@ -422,7 +449,8 @@ pub(crate) async fn submit_loaded(
     let operation = submit_operation(&context, &thread, &pending.send_id, input);
     let starts = svc.runtime_turn_starts(tab, &context.binding_nonce, context.epoch);
     let before_start = starts.sequence();
-    let (result, handed_off) = engine::run_submit(svc, session, process, operation).await;
+    let (result, handed_off) =
+        engine::run_submit_with_guard(svc, session, process, operation, origin, auth_guard).await;
     let result = match result {
         Err(reason) if !handed_off => Err(RuntimeFailure::PrewriteRefused(match reason {
             RuntimeFailure::PrewriteRefused(reason) => reason,

@@ -44,6 +44,7 @@ pub(super) fn prepare(
         &provider,
         Some(&workspace),
         agent.account_id.as_deref(),
+        crate::service::provider_accounts::attendance::for_spec(svc, spec),
     )?;
     let namespace = crate::service::provider_accounts::credential_namespace(
         svc,

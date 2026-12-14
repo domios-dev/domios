@@ -238,6 +238,7 @@ module.exports = {
                 installation_id: None,
                 tab_id: Some(tab_id.clone()),
                 provider_id: Some(PROVIDER.into()),
+                account: None,
                 session_id: None,
                 nonce: "foreign-binding-nonce".into(),
                 epoch: 1,
