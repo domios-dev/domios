@@ -1,7 +1,10 @@
 use cache::{ProbeCache, Start};
-use codeterm_plugin::{model_catalog, provider::ModelInfo};
+use codeterm_plugin::{
+    model_catalog,
+    provider::{ModelInfo, ReasoningEffortInfo},
+};
 use codeterm_types::agent::capability_probe::{
-    InitializeCapabilities, ProbeFailure, ProbeSnapshot,
+    InitializeCapabilities, ProbeFailure, ProbeModel, ProbeSnapshot,
 };
 use parking_lot::Mutex;
 use std::{
@@ -157,9 +160,24 @@ fn publish(request: &Request, snapshot: &ProbeSnapshot) {
     }
 }
 fn merge_models(provider: &str, project: &std::path::Path, data: &InitializeCapabilities) {
-    let Some(live) = &data.models else {
-        return;
-    };
+    if let Some(live) = &data.models {
+        merge_live(provider, project, live);
+    }
+}
+
+/// A running session's own list does not need the opt-in probe process.
+pub fn publish_session_models(
+    provider: &str,
+    project: &Path,
+    invocation: Option<Arc<codeterm_plugin::provider_account::InvocationContext>>,
+    live: &[ProbeModel],
+) {
+    codeterm_plugin::provider_account::with_context(invocation, || {
+        merge_live(provider, project, live)
+    });
+}
+
+fn merge_live(provider: &str, project: &Path, live: &[ProbeModel]) {
     let defaults = model_catalog::registered_snapshot(provider);
     let models = merge_model_entries(defaults.models, live)
         .into_iter()
@@ -167,9 +185,19 @@ fn merge_models(provider: &str, project: &std::path::Path, data: &InitializeCapa
         .collect();
     model_catalog::put_capability_overlay(provider, &project.to_string_lossy(), models);
 }
+fn efforts(levels: &[String]) -> Vec<ReasoningEffortInfo> {
+    levels
+        .iter()
+        .map(|level| ReasoningEffortInfo {
+            id: level.clone(),
+            display_name: level.clone(),
+            description: None,
+        })
+        .collect()
+}
 pub(super) fn merge_model_entries(
     mut models: Vec<ModelInfo>,
-    live: &[codeterm_types::agent::capability_probe::ProbeModel],
+    live: &[ProbeModel],
 ) -> Vec<ModelInfo> {
     for item in live {
         if item.id.is_empty() || item.id.len() > 256 {
@@ -184,6 +212,12 @@ pub(super) fn merge_model_entries(
             if item.description.is_some() {
                 model.description = item.description.clone();
             }
+            if let Some(levels) = &item.effort_levels {
+                model.reasoning_efforts = Some(efforts(levels));
+                model
+                    .default_reasoning_effort
+                    .take_if(|id| !levels.contains(id));
+            }
         } else {
             models.push(ModelInfo {
                 id: item.id.clone(),
@@ -191,7 +225,7 @@ pub(super) fn merge_model_entries(
                 description: item.description.clone(),
                 available: Some(true),
                 availability: Some(codeterm_plugin::provider::ModelAvailability::Available),
-                reasoning_efforts: Some(Vec::new()),
+                reasoning_efforts: Some(efforts(item.effort_levels.as_deref().unwrap_or_default())),
                 ..Default::default()
             });
         }

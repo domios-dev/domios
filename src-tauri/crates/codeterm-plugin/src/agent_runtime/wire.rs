@@ -88,6 +88,10 @@ pub struct RuntimeSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub modes: Option<Vec<RuntimeMode>>,
+    /// The models the CLI offers this account; they go to the catalogue, not to the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub models: Option<Vec<codeterm_types::agent::capability_probe::ProbeModel>>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

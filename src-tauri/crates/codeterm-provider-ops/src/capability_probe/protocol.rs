@@ -58,6 +58,10 @@ pub(super) fn decode(value: &Value) -> Option<Result<InitializeCapabilities, Pro
         commands: commands(&data["commands"]),
         agents: commands(&data["agents"]),
         models: data["models"].as_array().map(|items| {
+            // A CLI that reports effort leaves it out for a model that has none.
+            let tells_effort = items
+                .iter()
+                .any(|item| item["supportedEffortLevels"].is_array());
             items
                 .iter()
                 .filter_map(|item| {
@@ -65,6 +69,14 @@ pub(super) fn decode(value: &Value) -> Option<Result<InitializeCapabilities, Pro
                         id: text(item, "value").or_else(|| text(item, "id"))?,
                         display_name: text(item, "displayName"),
                         description: text(item, "description"),
+                        effort_levels: tells_effort.then(|| {
+                            item["supportedEffortLevels"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|level| level.as_str().map(str::to_string))
+                                .collect()
+                        }),
                     })
                 })
                 .collect()

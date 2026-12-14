@@ -58,6 +58,7 @@ import {
   syncBackgroundHandleGeneration,
 } from "./backgroundTasks.mjs";
 import { createConversationReset, isResetCommand } from "./conversationReset.mjs";
+import { readLiveModels } from "./liveModels.mjs";
 import {
   createSessionRecord,
   createTurnStreamState,
@@ -135,6 +136,7 @@ export class ClaudeSdkSessionManager {
     this.launchScope = null;
     this.authState = null;
     this.cachedCommands = [];
+    this.liveModels = null;
     this.session = null;
     this.activeTurn = null;
     this.pendingControls = new Map();
@@ -337,6 +339,7 @@ export class ClaudeSdkSessionManager {
       emptyPromptStream,
       hasCachedCommands: () => this.cachedCommands.length > 0,
       setCommands: (cmds) => { this.cachedCommands = cmds; },
+      setModels: (raw) => { this.liveModels = readLiveModels(raw) ?? this.liveModels; },
     });
   }
 
@@ -419,14 +422,7 @@ export class ClaudeSdkSessionManager {
       persisted: false,
     });
     this.#emitSessionUpdated();
-    return {
-      threadId: sessionId,
-      model: this.session.model,
-      effort: this.session.effort,
-      mode: normalizeSdkModeToRuntime(this.session.permissionMode),
-      commands: this.cachedCommands,
-      account: this.authState,
-    };
+    return this.#sessionView();
   }
 
   async resumeSession(params = {}) {
@@ -445,7 +441,7 @@ export class ClaudeSdkSessionManager {
       this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "Cross-profile session resume is forbidden");
     }
     // The daemon re-reads a bound thread after a bookkeeping failure; that must not end its running turn.
-    if (this.#runsTurnFor(threadId)) return this.#resumedSessionView();
+    if (this.#runsTurnFor(threadId)) return this.#sessionView();
 
     let recorded;
     try {
@@ -488,7 +484,7 @@ export class ClaudeSdkSessionManager {
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
     // A turn may have started while the transcript was read.
-    if (this.#runsTurnFor(threadId)) return this.#resumedSessionView();
+    if (this.#runsTurnFor(threadId)) return this.#sessionView();
     this.#cancelSuggestionTail();
     this.sessionGeneration += 1;
     this.session = this.#createSessionRecord({
@@ -505,20 +501,21 @@ export class ClaudeSdkSessionManager {
       identityPinned: true,
     });
     this.#emitSessionUpdated();
-    return this.#resumedSessionView();
+    return this.#sessionView();
   }
 
   #runsTurnFor(threadId) {
     return Boolean(this.activeTurn && this.session?.sessionId === threadId);
   }
 
-  #resumedSessionView() {
+  #sessionView() {
     return {
       threadId: this.session.sessionId,
       model: this.session.model,
       effort: this.session.effort,
       mode: normalizeSdkModeToRuntime(this.session.permissionMode),
       commands: this.cachedCommands,
+      models: this.liveModels,
       account: this.authState,
     };
   }

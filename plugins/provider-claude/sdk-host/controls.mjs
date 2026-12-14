@@ -28,16 +28,6 @@ const SDK_TO_RUNTIME_MODE = Object.freeze({
   "bypassPermissions": "full-access",
 });
 
-const KNOWN_MODEL_PREFIXES = [
-  "opus",
-  "sonnet",
-  "haiku",
-  "fable",
-  "best",
-  "opusplan",
-  "claude-",
-];
-
 export function normalizeRuntimeModeToSdk(mode) {
   if (typeof mode !== "string" || !mode.trim()) return "default";
   return RUNTIME_TO_SDK_MODE[mode.trim()] ?? null;
@@ -51,15 +41,9 @@ export function normalizeSdkModeToRuntime(mode) {
 export function validateRequestedModel(model) {
   if (typeof model !== "string") return { ok: false, reason: "Model id must be a string" };
   const trimmed = model.trim();
-  if (!trimmed || trimmed.length > 128 || /[\s\r\n\0]/.test(trimmed)) {
+  // Which models exist is Claude's to say: gateways and Bedrock use names of their own.
+  if (!trimmed || trimmed.length > 256 || trimmed.startsWith("-") || /[\s\0]/.test(trimmed)) {
     return { ok: false, reason: "Model id is invalid" };
-  }
-  const lower = trimmed.toLowerCase();
-  const known = KNOWN_MODEL_PREFIXES.some((prefix) =>
-    prefix.endsWith("-") ? lower.startsWith(prefix) : lower === prefix || lower === `${prefix}[1m]`,
-  );
-  if (!known) {
-    return { ok: false, reason: `Unsupported Claude model '${trimmed}'` };
   }
   return { ok: true, model: trimmed };
 }
@@ -938,6 +922,7 @@ export async function probeQueryAccountAndCommands({
   emptyPromptStream,
   hasCachedCommands,
   setCommands,
+  setModels,
 }) {
   if (activeQuery) {
     const info = typeof activeQuery.accountInfo === "function"
@@ -950,6 +935,13 @@ export async function probeQueryAccountAndCommands({
         if (normalized.length > 0) setCommands(normalized);
       } catch {
         // Keep previously cached commands.
+      }
+    }
+    if (typeof activeQuery.supportedModels === "function") {
+      try {
+        setModels(await withTimeout(activeQuery.supportedModels(), timeoutMs, "Query.supportedModels"));
+      } catch {
+        // Keep the models known so far.
       }
     }
     return info;
@@ -971,6 +963,7 @@ export async function probeQueryAccountAndCommands({
       const init = await withTimeout(probeQuery.initializationResult(), timeoutMs, "Query.initializationResult");
       const normalized = normalizeCommandsList(init?.commands);
       if (normalized.length > 0) setCommands(normalized);
+      setModels(init?.models);
     }
     if (typeof probeQuery?.supportedCommands === "function" && !hasCachedCommands()) {
       try {

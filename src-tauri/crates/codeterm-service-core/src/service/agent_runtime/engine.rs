@@ -1006,8 +1006,9 @@ pub async fn ensure_locked(
         &thread_id,
         context.thread_id.is_none() && fork.is_none(),
     )?;
-    let settings = session.context.lock().settings.clone();
+    let mut settings = session.context.lock().settings.clone();
     super::projections::controls(svc, session, settings.clone());
+    settings.models = None;
     super::selections::persist_loaded(svc, session, &requested_settings, &settings)?;
     super::full_access::finish_load(svc, session, load_notice);
     publish_controls(svc, tab, session);

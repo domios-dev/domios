@@ -46,14 +46,14 @@ pub(super) fn hydrate(mut model: ModelInfo) -> ModelInfo {
     model
 }
 pub(super) fn effort_args(model: Option<&str>, effort: &str) -> Vec<String> {
-    match model {
-        Some(model) => profile(model)
-            .and_then(|p| p.efforts.get(effort))
-            .map(|mapped| vec!["--effort".into(), mapped.clone()])
-            .unwrap_or_default(),
-        None if !effort.is_empty() => vec!["--effort".into(), effort.into()],
-        None => Vec::new(),
-    }
+    // A model only Claude knows takes the level Claude itself listed for it.
+    let mapped = match model.and_then(profile) {
+        Some(profile) => profile.efforts.get(effort).map(String::as_str),
+        None => Some(effort).filter(|effort| !effort.is_empty()),
+    };
+    mapped
+        .map(|effort| vec!["--effort".into(), effort.into()])
+        .unwrap_or_default()
 }
 pub(super) fn compact_env(args: &[String]) -> Option<String> {
     if !args.iter().any(|arg| arg == FLAG) {
