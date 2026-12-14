@@ -92,7 +92,6 @@ check("legacy upstream failures reach the provider-error alert and settle the ex
     const idle:RuntimeFrame={kind:"notification",method:"http/event",params:{type:"session.idle",properties:{sessionID:ctx.threadId!}}};
     const failure=runtimeReduce(ctx,null,[foreign,error,idle,error]);
     assert.deepEqual(failure.events,[
-      {kind:"notice",threadId:ctx.threadId,message:upstream},
       {kind:"chatItem",threadId:ctx.threadId,item:{id:`${turnId}:error`,seq:1,type:"system",systemSubtype:"api_error",toolFlowId:turnId,content:upstream}},
       {kind:"turnState",threadId:ctx.threadId,turnId,state:"idle",detail:"failed"},
     ]);
@@ -120,12 +119,17 @@ check("legacy assistant message errors show the provider text and settle the tur
   ctx.streamWindow!.frameSequences=[101,102,103,104];
   const reduced=runtimeReduce(ctx,null,[updated,session,idle,updated]);
   assert.deepEqual(reduced.events,[
-    {kind:"notice",threadId:ctx.threadId,message:"opaque provider failure"},
     {kind:"chatItem",threadId:ctx.threadId,item:{id:`${turnId}:error`,seq:1,type:"system",systemSubtype:"api_error",toolFlowId:turnId,content:"opaque provider failure"}},
     {kind:"turnState",threadId:ctx.threadId,turnId,state:"idle",detail:"failed"},
   ]);
   ctx.streamWindow!.frameSequences=[105];
   assert.deepEqual(runtimeReduce(ctx,reduced.state,[updated]).events,[],"a replayed message error stays settled");
+  ctx.activeTurnId=undefined;ctx.claimedSends=[];ctx.streamWindow!.turnRequests=[];ctx.streamWindow!.frameSequences=[106,107];
+  const outside=(text:string):RuntimeFrame=>({...session,params:{type:"session.error",properties:{sessionID:ctx.threadId!,error:{name:"UnknownError",data:{message:text}}}}});
+  const rows=runtimeReduce(ctx,reduced.state,[outside("first"),outside("second")]).events.flatMap(event=>event.kind === "chatItem" ? [event.item] : []);
+  assert.deepEqual(rows.map(row=>[row.id,row.systemSubtype,row.content]),[
+    [`${turnId}:error-outside-turn`,"runtime_warning","first"],[`${turnId}:error-outside-turn`,"runtime_warning","second"],
+  ],"errors outside a turn share one chat row");
 });
 check("legacy interruption settles without a provider-error alert",()=>{
   const {ctx,message:turnId}=prepared("legacy-interrupted");

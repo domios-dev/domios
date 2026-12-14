@@ -1,4 +1,23 @@
+use super::super::super::engine::test_support::runtime_fixture_with;
 use super::*;
+
+#[tokio::test]
+async fn a_refusal_to_join_is_final_unless_the_request_spans_its_turn() {
+    for (spans_turn, expected) in [(false, true), (true, false)] {
+        let (_fixture, tab, _peer, _cleanup) = if spans_turn {
+            runtime_fixture_turn_scoped(SOURCE)
+        } else {
+            runtime_fixture_with(SOURCE)
+        };
+        let session = engine::for_tab(&tab).unwrap();
+        let mut joining = operation(&session.context.lock());
+        assert!(!refusal_is_final(&session, &joining));
+        if let RuntimeOperation::SubmitTurn { active_turn_id, .. } = &mut joining {
+            *active_turn_id = Some("turn".into());
+        }
+        assert_eq!(refusal_is_final(&session, &joining), expected);
+    }
+}
 
 #[tokio::test]
 async fn busy_rpc_refusal_of_a_written_prompt_stays_uncertain_until_its_late_echo_delivers_it() {

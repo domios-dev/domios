@@ -644,7 +644,7 @@ export function runtimeResponse(ctx:RuntimeContext, op:Operation, raw:JsonValue,
       if (object(raw).mcpTransport === "http") {
         return {kind:"continue",plan:sessionRequest(ctx,state.capabilities,method as string,sessionId,true)};
       }
-      state.mcpUnavailable=`Domios tools are unavailable for this agent: ${Array.from(reply.error.message).slice(0,1000).join("")}`;
+      state.mcpUnavailable="The Domios tools did not start for this agent. It can still answer you. Restart the agent to try them again.";
       const plan=request(method as string,{...(sessionId ? {sessionId} : {}),cwd:ctx.cwd,mcpServers:[]});
       plan.state={method,mcpOffered:false};
       return {kind:"continue",plan};

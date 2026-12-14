@@ -76,6 +76,22 @@ test("retrying a message the agent never got sends it once and keeps one bubble"
   assert.deepEqual(visibleDeliveryRows([row, fresh], readChatSends(tab)), [fresh]);
 });
 
+test("two windows retrying one failed message ask with one token, and a later failure gets a new one", () => {
+  const tab = "retry-two-windows";
+  const failed = (sendId: string, correlationId: string, sequence: number) => observeDeliveryStatus({ send_id: sendId, tab_id: tab,
+    correlationId, state: "failed", error: "launch_degraded_before_write", ledger_id: "ledger", sequence, retained_from: 1 });
+  const retryInWindow = () => {
+    forgetChatSendsInMemory();
+    addChatSend(tab, { id: "bubble", correlationId: "first", content: "opaque", sentAtMs: 1 });
+    failed("host-1", "first", 1);
+    return beginChatSendRetry(tab, "bubble")!.correlationId!;
+  };
+  const first = retryInWindow();
+  assert.equal(retryInWindow(), first);
+  failed("host-2", first, 2);
+  assert.notEqual(beginChatSendRetry(tab, "bubble")!.correlationId, first);
+});
+
 test("a refused message with an attachment shows once, whatever path the host wrote in its row", async () => {
   const { createTranscriptState, reduceTranscript, projectTranscript } = await import("@codeterm/chat-core");
   const { deliveryProjectionSends } = await import("./chatDeliveryModel");

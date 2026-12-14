@@ -78,7 +78,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const lastBaseRef = useRef(0);
   const shiftAnchorRef = useRef<ChatShiftAnchor | null>(null);
   const applyingHeightsRef = useRef(false);
-  const preserveTopRef = useRef(false);
   const velocityRef = useRef<ChatScrollVelocityState | null>(null);
   const flushingRef = useRef(false);
   if (keyRef.current !== sessionKey) {
@@ -88,7 +87,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     renderedTranslationRef.current = 0;
     lastBaseRef.current = 0;
     shiftAnchorRef.current = null;
-    preserveTopRef.current = false;
     velocityRef.current = null;
     heights.current.clear();
     transcriptRef.current = undefined;
@@ -304,19 +302,14 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     const captured = !skipShiftAnchor || driftClamped ? captureShiftAnchor() : null;
     if (!current.active) return;
     if (captureAnchor) {
-      if (preserveTopRef.current && el.scrollTop <= 0) {
-        anchorRef.current = null;
-      } else {
-        preserveTopRef.current = false;
-        const measured = captured ?? measureRows(el);
-        const wrapper = chatShiftAnchorAt(measured.rows, measured.heights, el.scrollTop);
-        const wrapperPos = wrapper ? measured.rows.indexOf(wrapper) : -1;
-        const wrapperHeight = wrapperPos >= 0 ? measured.heights[wrapperPos] : 0;
-        const visible = wrapper != null && wrapper.top < el.scrollTop + el.clientHeight && wrapper.top + wrapperHeight > el.scrollTop;
-        const index = visible ? current.transcript.byId.get(wrapper.id) : undefined;
-        const identity = index == null ? undefined : current.transcript.identities[index];
-        anchorRef.current = identity && wrapper ? { ...identity, offset: wrapper.top - el.scrollTop } : null;
-      }
+      const measured = captured ?? measureRows(el);
+      const wrapper = chatShiftAnchorAt(measured.rows, measured.heights, el.scrollTop);
+      const wrapperPos = wrapper ? measured.rows.indexOf(wrapper) : -1;
+      const wrapperHeight = wrapperPos >= 0 ? measured.heights[wrapperPos] : 0;
+      const visible = wrapper != null && wrapper.top < el.scrollTop + el.clientHeight && wrapper.top + wrapperHeight > el.scrollTop;
+      const index = visible ? current.transcript.byId.get(wrapper.id) : undefined;
+      const identity = index == null ? undefined : current.transcript.identities[index];
+      anchorRef.current = identity && wrapper ? { ...identity, offset: wrapper.top - el.scrollTop } : null;
     }
     viewport.current = { top, height: el.clientHeight };
     const anchorIndex = anchorRef.current == null ? -1 : indexedChatAnchor(current.transcript, anchorRef.current);
@@ -344,24 +337,10 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     }
   }, [scrollRef, followTailRef, clampTopSpacerDrift, captureShiftAnchor, commitRevision, writeMountedRangeKeys]);
 
-  const anchorTop = useCallback(() => {
-    preserveTopRef.current = true;
-    anchorRef.current = null;
-    targetRef.current = null;
-    viewport.current = { top: 0, height: viewport.current.height };
-    driftRef.current = 0;
-    renderedSpacerRef.current = 0;
-    renderedTranslationRef.current = 0;
-    lastBaseRef.current = 0;
-    velocityRef.current = null;
-    shiftAnchorRef.current = null;
-  }, []);
-
   const jumpToTop = useCallback(() => {
     const el = scrollRef.current;
     const spacer = topSpacerRef.current;
     followTailRef.current = false;
-    preserveTopRef.current = false;
     anchorRef.current = null;
     targetRef.current = null;
     driftRef.current = 0;
@@ -383,7 +362,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
   const jumpToTail = useCallback(() => {
     const el = scrollRef.current;
     followTailRef.current = true;
-    preserveTopRef.current = false;
     anchorRef.current = null;
     targetRef.current = null;
     driftRef.current = 0;
@@ -518,6 +496,6 @@ export function useMountedChatWindow({ rows, scrollRef, active, followTailRef, s
     mountingAbove: range.top < lastBaseRef.current,
   });
 
-  return { range, topSpacer, topSpacerRef, rowsRef, foldDrift, prepareMessage, anchorTop,
+  return { range, topSpacer, topSpacerRef, rowsRef, foldDrift, prepareMessage,
     jumpToTop, jumpToTail, syncViewport: readViewport, revision, identities: transcript.identities };
 }

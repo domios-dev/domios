@@ -105,15 +105,14 @@ assert.equal(tools.rows[0].toolResult,"Edited");
 assert.equal(tools.rows[0].toolStatus,"completed");
 assert.equal((tools.rows[0].fileDiffs as {path:string}[])[0].path,"a.txt");
 assert.equal(scenarios.get("plan-updates")!.rows.length,1);
-assert.equal(scenarios.get("commands-modes-config-usage")!.rows.length,0);
+assert.deepEqual(scenarios.get("commands-modes-config-usage")!.rows.map(row=>[row.systemSubtype,row.content]),[["runtime_warning","Transient notice"]],"the agent's own notice reaches the chat");
 const replayed=scenarios.get("load-replay-no-duplicates")!;
 assert.equal(replayed.rows.length,3,"same-epoch reattach must keep exactly three transcript rows");
 assert.deepEqual(replayed.rows,messages.rows,"reattach retains live row ids, order, content and sequence");
 assert.equal(replayed.state.replay,0);
 const unknown=scenarios.get("unknown-update-kind")!;
 assert.equal(unknown.rows.filter(row=>row.systemSubtype === "runtime_warning").length,0);
-assert.equal(unknown.events.filter(event=>event.kind === "notice").length,1);
-assert.equal((unknown.state.warnings as Record<string,number>).future_update,3);
+assert.equal(unknown.events.filter(event=>event.kind === "notice").length,0);
 assert.equal(unknown.rows.at(-1)!.content,"Continues");
 const cancelled=scenarios.get("cancel-mid-tool")!;
 assert.equal(cancelled.rows.length,1);
@@ -204,8 +203,8 @@ const withoutTurn=reduceStream({...context,activeTurnId:undefined},null,[frame("
 assert.ok(withoutTurn.events.some(event=>event.kind === "sendEvidence" && event.turnId === "session-fixture:turn:1"));
 assert.ok(withoutTurn.events.some(event=>event.kind === "turnState" && event.turnId === "session-fixture:turn:1"));
 const bounded=reduceStream(context,null,Array.from({length:100},(_,index)=>({kind:"notification" as const,method:"session/update",params:{sessionId:"session-fixture",update:{sessionUpdate:`future-${index}-${"x".repeat(1000)}`}}})),cursor);
-assert.equal(bounded.events.length,32);
-assert.ok(bounded.events.every(event=>event.kind === "notice" && event.message.length < 200));
+assert.equal(bounded.events.length,0,"updates Domios does not know are skipped without a word to the person");
+assert.ok(JSON.stringify(bounded.state).length < 4096,"unknown update kinds leave nothing in the state");
 for (const name of names) console.log(`✓ ACP stream ${name}`);
 console.log(`ACP stream: ${names.length} scenarios; exact replay row counts, pure reduction and bounded warnings passed`);
 
@@ -326,7 +325,7 @@ const updateFrame=(update:JsonValue):RuntimeFrame=>({kind:"notification",method:
   assert.equal(chatItems.length,1,"refused oversized toolCallIds emit no chat rows while subsequent valid calls proceed");
   assert.equal(chatItems[0].item.id,"valid-after-bad");
   assert.ok(refused.events.every(item=>item.kind !== "chatItem" && item.kind !== "chatItemPatch" || Buffer.byteLength(JSON.stringify(item.item))<=32768));
-  assert.equal(refused.events.filter(item=>item.kind === "notice").length,1,"refused toolCallIds emit one bounded deduplicated notice");
+  assert.equal(refused.events.filter(item=>item.kind === "notice").length,0,"refused toolCallIds say nothing to the person");
   assert.ok(Buffer.byteLength(JSON.stringify(refused.state))<4096,"refused oversized toolCallIds do not bloat reducer state");
   const maxId="k".repeat(4096);
   const maxIdRow=reduceStream(context,null,[updateFrame({sessionUpdate:"tool_call",toolCallId:maxId,title:"Max ID",kind:"edit",status:"completed",rawOutput:"y".repeat(40000)})],cursor);
@@ -667,7 +666,7 @@ for (const [name,values] of [
   assert.ok(Buffer.byteLength(JSON.stringify(reduction.state))<65536);
   const rows=new Map<string,ChatMsg>();
   for (const event of reduction.events) foldRow(rows,event);
-  if (name === "event-count") assert.ok(reduction.events.some(event=>event.kind === "notice" && event.message.includes("runtime reduction event limit")));
+  if (name === "event-count") assert.ok([...rows.values()].some(row=>row.id.endsWith(":omitted") && row.systemSubtype === "runtime_warning"),"the person reads that text is missing");
   else assert.ok([...rows.values()][0].content.includes("[ACP row truncated: runtime reduction byte limit]"));
   assert.equal([...rows.values()][0].content.isWellFormed(),true);
   const next=runtimeReduce(own,reduction.state,[frame("agent_message_chunk","healthy","budget")]);

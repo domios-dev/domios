@@ -11,7 +11,7 @@ use crate::service::{
         process::Process,
         process_boundary::{
             format_os_process_id, parse_os_process_id, wait_for_any_exit, ExitWaitCancel,
-            HostMcpFilter, SelectedBackgroundProcess,
+            HostMcpFilter, OsBackgroundSnapshot, SelectedBackgroundProcess,
         },
     },
     ServiceContext,
@@ -32,6 +32,14 @@ fn host_mcp_filter(context: &RuntimeContext) -> Option<HostMcpFilter> {
         command: mcp.command.clone(),
         args: mcp.args.clone(),
     })
+}
+
+/// An agent that reports its own background work is the only source for it; the process tree cannot
+/// tell a command from a tool server or a hook.
+pub(super) fn looks_at_processes(svc: &ServiceContext, provider: &str) -> bool {
+    !svc.agent_registry
+        .with_provider(provider, |provider| provider.tracks_background_work())
+        .unwrap_or(false)
 }
 
 #[derive(Default)]
@@ -281,9 +289,13 @@ async fn refresh_locked(
     RuntimeFailure,
 > {
     validate_current_session(svc, &context.tab_id, authority, session)?;
-    let observed = process
-        .observe_background(host_mcp_filter(context), context.cwd.clone())
-        .await?;
+    let observed = if looks_at_processes(svc, &session.provider) {
+        process
+            .observe_background(host_mcp_filter(context), context.cwd.clone())
+            .await?
+    } else {
+        OsBackgroundSnapshot::default()
+    };
     validate_current_session(svc, &context.tab_id, authority, session)?;
     let current = session.context.lock().clone();
     let active_turn = current.active_turn_id.is_some();

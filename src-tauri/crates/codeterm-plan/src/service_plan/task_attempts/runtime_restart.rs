@@ -7,8 +7,6 @@ pub enum RuntimeRestartMode {
     ModelSwitch,
     AuthorizedFresh,
     ProviderSwitch,
-    /// The live agent went on in a new conversation by its own command, without a new launch.
-    ThreadReplaced,
 }
 
 #[derive(Debug, Clone)]
@@ -39,8 +37,7 @@ fn permits_rebind(request: &RuntimeRestartBinding, attempt: &TaskExecutionAttemp
     .iter()
     .all(|value| !value.is_empty())
         && request.owner_epoch > 0
-        && (request.old_nonce == request.new_nonce)
-            == (request.mode == RuntimeRestartMode::ThreadReplaced)
+        && request.old_nonce != request.new_nonce
         && attempt.id == request.attempt_id
         && attempt.executor_tab_id == request.executor_tab_id
         && attempt.provider.as_deref() == Some(request.provider.as_str())
@@ -58,9 +55,7 @@ fn permits_rebind(request: &RuntimeRestartBinding, attempt: &TaskExecutionAttemp
         && (request.old_thread == request.new_thread
             || (matches!(
                 request.mode,
-                RuntimeRestartMode::AuthorizedFresh
-                    | RuntimeRestartMode::ProviderSwitch
-                    | RuntimeRestartMode::ThreadReplaced
+                RuntimeRestartMode::AuthorizedFresh | RuntimeRestartMode::ProviderSwitch
             ) && attempt.closed_at.is_none()))
         && (request.mode != RuntimeRestartMode::AuthorizedFresh
             || request.old_thread != request.new_thread)

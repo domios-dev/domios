@@ -23,11 +23,12 @@ export function useLocalImage(path: string | undefined): LocalImage {
   useEffect(() => {
     if (!path) return;
     let current = true;
-    loadLocalArtifact(path, "image", tabId).then(
+    const controller = new AbortController();
+    loadLocalArtifact(path, "image", tabId, undefined, controller.signal).then(
       (file) => { if (current) setState(file.data.startsWith("data:image/") ? { path, src: file.data } : { path, failed: true }); },
       () => { if (current) setState({ path, failed: true }); },
     );
-    return () => { current = false; };
+    return () => { current = false; controller.abort(); };
   }, [path, tabId, attempt]);
   const own = path !== undefined && state?.path === path ? state : null;
   return {

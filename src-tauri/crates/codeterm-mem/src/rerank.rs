@@ -69,6 +69,8 @@ pub struct SdkRerankTarget {
     pub account_id: Option<String>,
     pub installation_id: Option<String>,
     pub billing_method: Option<String>,
+    /// Which account and key the billing method was confirmed for.
+    pub billing_binding: Option<String>,
     pub subscription_scope: Option<String>,
     pub timeout_ms: u64,
 }
@@ -410,6 +412,8 @@ const INHERITED_AUTHORITY_ENVS: &[&str] = &[
     "DOMIOS_RUNTIME_INSTALLATION_ID",
     "DOMIOS_RUNTIME_LAUNCH_PROFILE",
     "DOMIOS_RUNTIME_BILLING_METHOD",
+    "DOMIOS_RUNTIME_BILLING_BINDING",
+    "DOMIOS_RUNTIME_ACCOUNT_CHECK",
     "DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE",
     "FORCE_CODE_TERMINAL",
 ];
@@ -505,6 +509,9 @@ fn prepare_sdk_command(target: &SdkRerankTarget) -> Command {
     }
     if let Some(billing_method) = billing {
         cmd.env("DOMIOS_RUNTIME_BILLING_METHOD", billing_method);
+        if let Some(binding) = target.billing_binding.as_deref() {
+            cmd.env("DOMIOS_RUNTIME_BILLING_BINDING", binding);
+        }
     }
     if let Some(scope) = target.subscription_scope.as_deref() {
         cmd.env("DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE", scope);

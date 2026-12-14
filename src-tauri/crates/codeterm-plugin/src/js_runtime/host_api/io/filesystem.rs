@@ -124,9 +124,15 @@ pub(super) fn execute(
                 return Ok(json!(false));
             }
             effect(operation)?;
+            // A rename would turn a linked file, as dotfile setups have, into a separate copy.
+            let path = Path::new(&path);
+            let target = path
+                .is_symlink()
+                .then(|| std::fs::canonicalize(path).ok())
+                .flatten();
+            let target = target.as_deref().unwrap_or(path);
             Ok(json!(codeterm_util::atomic_write::write_atomic(
-                Path::new(&path),
-                contents
+                target, contents
             )
             .is_ok()))
         }

@@ -21,6 +21,7 @@ pub enum RuntimeMode {
     #[default]
     AutoAcceptEdits,
     Auto,
+    Plan,
     FullAccess,
 }
 
@@ -336,6 +337,13 @@ pub struct RuntimeSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pub restore_state: Option<RuntimeRestoreState>,
+    /// The agent is loading a chat big enough to take minutes.
+    #[serde(
+        default,
+        rename = "openingLarge",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub opening_large: bool,
     pub state: String,
     pub epoch: u64,
     #[serde(
@@ -505,6 +513,7 @@ impl RuntimeState {
             } else {
                 self.restore_state.clone()
             },
+            opening_large: false,
             binary_version: self.binary_version.clone(),
             agent_name: self.agent_name.clone(),
             icon_svg: self.icon_svg.clone(),
@@ -799,12 +808,15 @@ pub fn settings_from_config(
     codeterm_plugin::agent_runtime::RuntimeSettings {
         service_tier: serde_json::from_value(config["serviceTier"].clone()).ok(),
         service_tier_availability: None,
+        model_info: None,
         commands: None,
         config_options: None,
         modes: None,
+        models: None,
         model: config["model"].as_str().map(str::to_string),
         effort: config["effort"].as_str().map(str::to_string),
         mode: config["mode"].as_str().map(str::to_string),
+        plan_return_mode: config["planReturnMode"].as_str().map(str::to_string),
         additional_directories: config["additionalDirectories"]
             .as_array()
             .map(|paths| {
@@ -950,7 +962,7 @@ pub fn reply_may_report_turn(
 ) -> bool {
     use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeOperation, RuntimeTurnState};
     !matches!(operation, RuntimeOperation::Control { action, .. }
-        if !matches!(action.as_str(), "restoreContext" | "compact"))
+        if !matches!(action.as_str(), "restoreContext" | "compact" | "review"))
         || !matches!(
             event,
             AgentRuntimeEvent::TurnState {

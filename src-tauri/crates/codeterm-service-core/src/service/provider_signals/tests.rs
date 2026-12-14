@@ -134,6 +134,7 @@ fn provider_access_recovery_resolves_a_preexisting_condition() {
             ..Default::default()
         },
         per_scope_limit: 100,
+        sticky: None,
         ask: Ask::about(
             crate::notification::dedupe::TabCondition::ProviderAccessLost,
             None,
@@ -278,6 +279,7 @@ fn provider_turn_recovery_resolves_a_preexisting_condition() {
             ..Default::default()
         },
         per_scope_limit: 100,
+        sticky: None,
         ask: Ask::about(
             crate::notification::dedupe::TabCondition::ProviderTurnError,
             None,

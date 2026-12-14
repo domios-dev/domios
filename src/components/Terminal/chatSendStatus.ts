@@ -10,10 +10,11 @@ import {
 } from "../../lib/remoteChatState";
 import { remoteChatPeer, setRemoteChatFailure } from "../../lib/remoteChatStatus";
 import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, ensureChatSendTabHydrated,
-  failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus, removeChatSend,
+  failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
-import { isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { authoredCause } from "../../lib/describeError";
+import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
 import { onResync } from "../../lib/resync";
@@ -234,7 +235,7 @@ export async function sendTrackedChatMessage(
     if (isRemoteMessageAttachmentRefusal(parsedFailure)) {
       failChatSendRequest(tabId, messageId, remoteMessageAttachmentError(parsedFailure));
     } else if (isProvenPrewriteAuthRefusal(error)) {
-      removeChatSend(tabId, messageId);
+      failChatSendRequest(tabId, messageId, authoredCause(formatPrewriteAuthRefusal(error)));
     } else if (isProvenAdmissionRefusal(error)) {
       failChatSendRequest(tabId, messageId, error);
     } else if (peer) {

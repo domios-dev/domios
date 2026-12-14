@@ -75,7 +75,7 @@ import { useChatSendDismissals } from "./useChatSendDismissals";
 import { cancelChatStartPaintTiming, paintChatStartTiming } from "./chatStartTiming";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
 import { releaseTranscriptReading, setTranscriptAnchor, trimTranscriptReading } from "./transcriptStore";
-import { CHAT_HISTORY_PAGE_BYTES, CHAT_HISTORY_STEP_BYTES, CHAT_HISTORY_STEP_PAGES, searchOlderChatHistory, type OlderChatPage } from "./chatHistorySearch";
+import { CHAT_HISTORY_PAGE_BYTES, NEWER_STEP_PAGES, readOlderChatStep, type OlderChatPage } from "./chatHistorySearch";
 import { useVisibleChatTools } from "./useVisibleChatTools";
 
 /** Viewport projection over the committed transcript and the tab's sends: window anchor
@@ -130,14 +130,16 @@ export function useChatWindowView({
   const setWindowSize = (size: number) => setReadingSize({ key: windowKey, size });
   const initialFillRef = useRef(false);
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
-  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "limit" | "stalled_cursor" | null>(null);
+  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null>(null);
   const [pendingNewer, setPendingNewer] = useHeldState<AbortSignal | null>(null);
+  const [newerInterrupted, setNewerInterrupted] = useHeldState(false);
 
   useLayoutEffect(() => {
     setBackfillLoading(false);
     setBackfillNotice(null);
     setPendingReveal(null);
     setPendingNewer(null);
+    setNewerInterrupted(false);
     initialFillRef.current = false;
     if (!historyReady) return;
     const lifetime = new AbortController();
@@ -428,10 +430,12 @@ export function useChatWindowView({
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
   const olderMessageLabel = backfillNotice === "limit" ? "Nothing to show in this part. Keep looking"
+    : backfillNotice === "interrupted" ? "Earlier messages did not load. Try again, or go to the newest message and scroll up from there"
     : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
   const olderProgressLabel = historyProgressLabel(
     transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null);
-  const newerLabel = newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
+  const newerLabel = hole && newerInterrupted ? "The next messages did not load. Go to the newest"
+    : newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
 
   // Keeps the memory of a long read around the rows on screen; the side the reader left goes back to disk.
   const trimAround = (anchor: string | null, size: number, side: "newer" | "older") => {
@@ -457,20 +461,33 @@ export function useChatWindowView({
     trimAround(next.anchor, next.size, "newer");
   }, [allTimelineItems, unloadedNewerCount, loadedAnchorKey, startAnchorKey, windowRange.start, windowSize, updateWindowAnchor]);
 
-  const loadOlder = useLatestCallback(async (initial = false) => {
-    if (backfillInFlightRef.current) return;
-    const needsRead = hiddenMessageCount < CHAT_PAGE_SIZE && !hasUnprojectedOlder && canBackfillOlder;
+  /** Rows between the top of the window and the first row on screen; a reader this far down no longer waits for older ones. */
+  const readerAway = useLatestCallback(() => {
+    if (followTailRef.current) return true;
+    const mounted = mountedRangeKeysRef?.current;
+    if (mounted?.key !== windowKey || mounted.startKey == null) return false;
+    const at = allTimelineItems.findIndex(item => timelineSourceIds([item]).has(mounted.startKey!));
+    return at - windowRange.start > CHAT_PAGE_SIZE;
+  }, [allTimelineItems, followTailRef, mountedRangeKeysRef, windowKey, windowRange.start]);
+
+  /** One step older, or false when there is nothing to start. A `fill` only completes the page behind a reader
+   *  who still follows the newest message. */
+  const loadOlder = useLatestCallback((fill = false): Promise<void> | false => {
     const signal = pagingLifetimeRef.current?.signal;
-    if (needsRead && !signal) return;
-    if (!initial) followTailRef.current = false;
+    const loaded = allTimelineItems.length + bounded.unprojectedOlderCount;
+    if (!signal || backfillInFlightRef.current || (fill && loaded >= CHAT_PAGE_SIZE)) return false;
+    if (!fill) followTailRef.current = false;
+    if (hiddenMessageCount < CHAT_PAGE_SIZE && !hasUnprojectedOlder && canBackfillOlder) return readOlder(signal, fill, loaded);
+    if (fill) return false;
+    setPendingReveal(signal);
+    return Promise.resolve();
+  }, [allTimelineItems, bounded.unprojectedOlderCount, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount]);
+
+  const readOlder = async (signal: AbortSignal, fill: boolean, loaded: number) => {
     setBackfillNotice(null);
-    if (!needsRead || !signal) {
-      if (!initial) revealOlder();
-      return;
-    }
     const first = allTimelineItems[windowRange.start];
     const firstKey = first ? timelineItemKey(first) : null;
-    if (!initial) {
+    if (!fill) {
       setWindowSize(windowRange.end - windowRange.start);
       if (loadedAnchorKey == null && firstKey != null) {
         committedStartRef.current = chatWindowAnchorIdentity(allTimelineItems, firstKey);
@@ -480,26 +497,40 @@ export function useChatWindowView({
     setBackfillLoading(true);
     try {
       if (!canReadServer && leadingGap) {
-        await gaps.load(leadingGap, signal);
-        if (!signal.aborted && !initial) setPendingReveal(signal);
+        const count = await gaps.load(leadingGap, signal);
+        if (signal.aborted) return;
+        if (count === 0) setBackfillNotice("limit");
+        else if (!fill) setPendingReveal(signal);
         return;
       }
-      // Progress is counted in rows gained, never by finding a row again: an older page may fold or rename any of them.
-      const loadedBefore = conversationEntries(committedRows, undefined, cwd).length;
-      let older = hiddenMessageCount;
-      const result = await searchOlderChatHistory(backfillCursor!, async (before, maxBytes) => {
-        const page = signal.aborted ? null : await loadOlderPage(before, maxBytes, signal);
-        return signal.aborted ? null : page;
-      }, CHAT_HISTORY_STEP_BYTES, page => {
-        const loaded = page.messages ? conversationEntries(page.messages, undefined, cwd).length : loadedBefore + page.rows;
-        older = hiddenMessageCount + loaded - loadedBefore;
-        return (initial ? loaded : older) >= CHAT_PAGE_SIZE;
+      let gained = 0;
+      let shown = false;
+      let top = visibleMessages[0];
+      const end = await readOlderChatStep({
+        before: backfillCursor!,
+        wanted: CHAT_PAGE_SIZE - (fill ? loaded : hiddenMessageCount),
+        loadPage: async before => {
+          const page = signal.aborted ? null : await loadOlderPage(before, CHAT_HISTORY_PAGE_BYTES, signal);
+          return signal.aborted ? null : page;
+        },
+        // Counted with the message below it, so a run of commands over many pages is one row, as it is shown.
+        onPage: page => {
+          const below = top ? [top] : [];
+          gained += page.messages ? Math.max(0, conversationEntries([...page.messages, ...below], undefined, cwd).length - below.length) : page.rows;
+          // Rows that only joined the group at the top are no new row, but they are there to see.
+          shown ||= gained > 0 || conversationEntries(page.messages ?? [], undefined, cwd).length > 0;
+          top = page.messages?.[0] ?? top;
+          if (!fill && (shown || hiddenMessageCount > 0)) setPendingReveal(signal);
+          return gained;
+        },
+        readerAway: fill ? undefined : readerAway,
       });
       if (signal.aborted) return;
-      if (!initial && older > 0 && (result.kind === "reveal" || result.kind === "stop")) setPendingReveal(signal);
-      if (result.kind === "error") setBackfillNotice(result.reason);
-      else if (result.kind === "stop" && result.reason === "exhausted") setBackfillNotice("exhausted");
-      else if (!initial && result.kind === "stop" && older <= 0) setBackfillNotice("limit");
+      if (end === "stalled") setBackfillNotice("stalled_cursor");
+      else if (end === "dropped") setBackfillNotice("interrupted");
+      else if (end === "beginning") setBackfillNotice("exhausted");
+      else if (end === "lost") setBackfillNotice("lost");
+      else if (end !== "enough") setBackfillNotice(shown ? "resting" : "limit");
     } catch {
       if (!signal.aborted) setBackfillNotice("stalled_cursor");
     } finally {
@@ -508,14 +539,19 @@ export function useChatWindowView({
         setBackfillLoading(false);
       }
     }
-  }, [allTimelineItems, backfillCursor, canBackfillOlder, committedRows, followTailRef, hasUnprojectedOlder, hiddenMessageCount,
-    canReadServer, cwd, gaps.load, leadingGap, loadOlderPage, revealOlder, updateWindowAnchor, windowRange]);
+  };
 
-  useLayoutEffect(() => {
-    if (!pendingReveal || pendingReveal.aborted) return;
+  /** Puts the rows a step has read above the reader, unless they have moved on. */
+  const revealReadRows = useLatestCallback(() => {
     setPendingReveal(null);
-    revealOlder();
-  }, [allTimelineItems, pendingReveal, revealOlder]);
+    if (readerAway()) setBackfillNotice("resting");
+    else revealOlder();
+  }, [windowKey]);
+
+  /** The reader's own scrolling upward lets a step that ended at its limit go on. */
+  const resumeOlder = useLatestCallback(() => {
+    if (backfillNotice === "limit" || backfillNotice === "resting") setBackfillNotice(null);
+  }, [backfillNotice]);
 
   useEffect(() => {
     if (!historyReady || initialFillRef.current || transcript.authority == null || backfillInFlightRef.current) return;
@@ -535,15 +571,17 @@ export function useChatWindowView({
     setBackfillLoading(true);
     try {
       let rows = 0;
-      for (const end of hole.pageEnds.slice(0, CHAT_HISTORY_STEP_PAGES)) {
+      for (const end of hole.pageEnds.slice(0, NEWER_STEP_PAGES)) {
         const page = await loadOlderPage(end, CHAT_HISTORY_PAGE_BYTES, signal);
-        if (signal.aborted || !page) return;
+        if (signal.aborted) return;
+        setNewerInterrupted(!page);
+        if (!page) return;
         rows += page.rows;
         if (rows >= CHAT_PAGE_SIZE) break;
       }
       setPendingNewer(signal);
     } catch {
-      if (!signal.aborted) setBackfillNotice("stalled_cursor");
+      if (!signal.aborted) setNewerInterrupted(true);
     } finally {
       if (backfillInFlightRef.current === signal) {
         backfillInFlightRef.current = null;
@@ -583,8 +621,11 @@ export function useChatWindowView({
     committedStartRef.current = null;
     setWindowSize(CHAT_PAGE_SIZE);
     updateWindowAnchor(null);
-    releaseTranscriptReading(windowKey);
-  }, [followTailRef, updateWindowAnchor, windowKey]);
+    setNewerInterrupted(false);
+    // Pages whose place is no longer known would keep the next read from starting above the newest rows.
+    releaseTranscriptReading(windowKey, backfillNotice === "interrupted");
+    if (backfillNotice === "interrupted") setBackfillNotice(null);
+  }, [backfillNotice, followTailRef, updateWindowAnchor, windowKey]);
 
   const prepareMessage = useLatestCallback((messageId: string) => {
     const anchor = chatMessageAnchor(allTimelineItems, messageId);
@@ -661,8 +702,13 @@ export function useChatWindowView({
     compactionFailure: compaction.failure ? `Compaction history could not be saved: ${compaction.failure}` : undefined,
     allMessages,
     documentAttachmentNames,
-    backfillLoading,
+    // A step lasts until its rows are shown, so the next one is decided from where they are.
+    backfillLoading: backfillLoading || pendingReveal != null,
     backfillNotice,
+    olderResting: backfillNotice === "limit" || backfillNotice === "resting" || backfillNotice === "interrupted",
+    olderRowsRead: pendingReveal,
+    revealReadRows,
+    resumeOlder,
     canBackfillOlder,
     committedRows,
     enrichedMessages,
@@ -684,6 +730,14 @@ export function useChatWindowView({
     prepareMessage,
     updateOptimistic,
   };
+}
+
+/** Shows the rows a step has read, at once or when the scroll gesture that is moving the view ends. */
+export function useOlderRowsReveal({ olderRowsRead, revealReadRows }:
+  Pick<ReturnType<typeof useChatWindowView>, "olderRowsRead" | "revealReadRows">, userScrolling: boolean) {
+  useLayoutEffect(() => {
+    if (olderRowsRead && !userScrolling) revealReadRows();
+  }, [olderRowsRead, revealReadRows, userScrolling]);
 }
 
 const EMPTY_DISMISSALS: readonly ChatSendDismissalMarker[] = [];

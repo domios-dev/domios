@@ -33,7 +33,7 @@ Source audit: the local reference's `apps/server/src/orchestration-v2/Adapters/C
 | thread/tokenUsage/updated | Tokens and context usage | No runtime normalization | usage counters including cache write/read | Observed 0.160.0 cacheWriteInputTokens mapped |
 | account/rateLimits/updated | Account allowance | No runtime mapping | Separate rateLimits event; sparse merge, main allowance isolation | A8; no guessed tokens or durations |
 | thread/settings/updated | Confirm model/effort/mode | Yes | controlsConfirmed from native settings | Host confirms selection using fresh owned event |
-| model/rerouted | Provider selected a different model | Not mapped | controlsConfirmed + system notice | Native from/to/reason retained in toolInput |
+| model/rerouted | Provider selected a different model | Not mapped | controlsConfirmed + system notice | The notice names both models and the reason in words |
 | item/commandExecution/requestApproval | Command decision | Yes | prompt + exact server reply; native decisions retained | Captured decline round trip; structured amendment decisions preserved |
 | item/fileChange/requestApproval | Edit decision | Yes | prompt + exact server reply | No guessed approval authority |
 | item/permissions/requestApproval | Turn/session permissions | Yes | scope-bound prompt + exact reply | Never grants automatically |

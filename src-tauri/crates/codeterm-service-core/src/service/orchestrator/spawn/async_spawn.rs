@@ -228,7 +228,10 @@ impl ServiceContext {
             if let Some(ref warning) = cli_warning {
                 log::warn!("[spawn] {}", warning);
             }
-            let mut model_resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+            let personal_chat =
+                crate::service::provider_accounts::attendance::opens_personal_chat(self, &params);
+            let mut model_resolution = crate::service::spawn::resolve_launch_model_with_notice(
+                personal_chat,
                 &self.configuration(),
                 &self.agent_registry,
                 &agent_cmd,

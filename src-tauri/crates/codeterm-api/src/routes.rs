@@ -132,7 +132,7 @@ pub(super) fn create_router_with_preview_admission(
             "/api/automation/blueprints/project",
             get(super::blueprint_viewer_routes::project),
         )
-        .route("/api/health", get(health_routes::health))
+        .route("/api/health", get(health_routes::liveness))
         .route("/api/identify", get(health_routes::identify))
         .route(
             "/api/automation/blueprints/export",
@@ -389,6 +389,7 @@ pub(super) fn create_router_with_preview_admission(
         .merge(plugin_package_routes::router())
         .merge(canvas_board_routes::router())
         .merge(super::client_selection_routes::router())
+        .merge(super::window_presence_routes::router())
         .route(
             "/api/tabs/{id}/agent/runtime/retry",
             post(web_routes::agent_runtime_retry),

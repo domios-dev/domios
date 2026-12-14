@@ -1,17 +1,12 @@
+import { DELIBERATE_ANSWER_SUFFIX } from "../../../packages/plugin-sdk/src/promptAnswers";
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import type { PendingPrompt } from "../../lib/types";
 
-export function approvalHotkey(prompt: PendingPrompt, code: string): string | undefined {
-  if (
-    prompt.multi_select
-    || prompt.sections?.length
-    || prompt.elicitation?.mode === "form"
-    || prompt.elicitation?.mode === "questions"
-    || !/^Digit[1-9]$/.test(code)
-  ) {
-    return undefined;
-  }
-  return prompt.options[Number(code.slice(5)) - 1]?.value;
+/** The answer behind the button that shows this number; `all` when the rarer answers are unfolded too. An answer that must be deliberate has no number. */
+export function approvalHotkey(prompt: PendingPrompt, digit: number, all: boolean): string | undefined {
+  if (prompt.multi_select || prompt.sections?.length || prompt.elicitation) return undefined;
+  const value = approvalActions(prompt).find((option) => option.hotkey === digit && (all || !option.rare))?.value;
+  return value?.endsWith(DELIBERATE_ANSWER_SUFFIX) ? undefined : value;
 }
 
 export function rememberPrompt(history: readonly string[], text: string): string[] {
@@ -28,6 +23,7 @@ export type ApprovalTone = "primary" | "ghost" | "danger";
 export function approvalActions(prompt: PendingPrompt) {
   const known: Record<string, { label: string; rank: number; tone: ApprovalTone }> = {
     allow_once: { label: "Allow once", rank: 0, tone: "primary" },
+    allow: { label: "Allow", rank: 0, tone: "primary" },
     accept: { label: "Allow once", rank: 0, tone: "primary" },
     once: { label: "Allow once", rank: 0, tone: "primary" },
     allow_always: { label: "Always allow", rank: 1, tone: "ghost" },
@@ -37,6 +33,9 @@ export function approvalActions(prompt: PendingPrompt) {
     reject: { label: "Reject", rank: 2, tone: "danger" },
     decline: { label: "Decline", rank: 2, tone: "danger" },
     reject_always: { label: "Always reject", rank: 3, tone: "danger" },
+    turn: { label: "Allow for this turn", rank: 0, tone: "primary" },
+    session: { label: "Allow for this session", rank: 1, tone: "ghost" },
+    deny: { label: "Deny", rank: 2, tone: "danger" },
     cancel: { label: "Cancel", rank: 3, tone: "ghost" },
   };
   return prompt.options.map((option, index) => {
@@ -45,12 +44,12 @@ export function approvalActions(prompt: PendingPrompt) {
     const inferredTone: ApprovalTone = match?.tone
       ?? (/reject|deny|decline|block/.test(lowerLabel) ? "danger" : index === 0 ? "primary" : "ghost");
     const inferredRank = match?.rank
-      ?? (/allow once|approve|yes/.test(lowerLabel) ? 0 : /always allow|session/.test(lowerLabel) ? 1 : /reject|deny|decline/.test(lowerLabel) ? 2 : index + 3);
+      ?? (/^(allow|accept)$|allow once|approve|yes/.test(lowerLabel) ? 0 : /always allow|session/.test(lowerLabel) ? 1 : /reject|deny|decline/.test(lowerLabel) ? 2 : index + 3);
     const label = match && option.label.trim().toLowerCase() === option.value.toLowerCase()
       ? match.label
       : option.label.trim() || match?.label || option.value;
-    return { ...option, label, rank: inferredRank, tone: inferredTone, hotkey: index + 1 };
-  }).sort((a, b) => a.rank - b.rank);
+    return { ...option, label, rank: inferredRank, rare: inferredRank > 2, tone: inferredTone };
+  }).sort((a, b) => a.rank - b.rank).map((option, index) => ({ ...option, hotkey: index + 1 }));
 }
 
 export function mergeRuntimePromptDetail(
@@ -66,7 +65,36 @@ export function mergeRuntimePromptDetail(
   };
 }
 
+/** What a declared tool kind does, and the words by which a title already says so. */
+const KIND_ACTIONS: Record<string, { action: string; said: RegExp }> = {
+  read: { action: "Read a file", said: /\b(read|view|open|list)/i },
+  edit: { action: "Change a file", said: /\b(edit|write|create|change|update|replace|modify|add)/i },
+  delete: { action: "Delete a file", said: /\b(delete|remove)/i },
+  move: { action: "Move a file", said: /\b(move|rename)/i },
+  execute: { action: "Run a command", said: /\b(run|execute)\b/i },
+};
+
+/** A tool call reads as what it does and the full path; undefined when the question declares no single known kind. */
+function toolCallText(question: string): { title: string; detail: string } | undefined {
+  const lines = question.split(/\r?\n/).filter((line) => !/^Writes\s+.+\(\+\d+\/-\d+\s+lines\)$/.test(line));
+  const declared = lines.filter((line) => line.startsWith("Kind: "));
+  const kind = declared.length === 1 ? KIND_ACTIONS[declared[0].slice(6).trim()] : undefined;
+  const title = lines[0]?.trim();
+  if (!kind || !title || lines[0] === declared[0]) return undefined;
+  const rest = lines.slice(1).filter((line) => line !== declared[0] && line !== "Allow this tool call?");
+  const fileName = title.split(/[\\/]/).pop() ?? title;
+  const namesPathOnly = /^file\s/i.test(title) && rest.some((line) => line.startsWith("Path: ") && line.endsWith(fileName));
+  const says = !namesPathOnly && kind.said.test(title);
+  const detail = rest.map((line) => line.replace(/^Path: /, ""));
+  return {
+    title: says ? title : kind.action,
+    detail: (says || namesPathOnly ? detail : [title, ...detail]).join("\n").trim(),
+  };
+}
+
 export function permissionHeaderTitle(prompt: PendingPrompt): string {
+  const call = toolCallText(prompt.question);
+  if (call) return call.title;
   const lines = prompt.question
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -76,6 +104,16 @@ export function permissionHeaderTitle(prompt: PendingPrompt): string {
     return prompt.file_diffs?.length ? "Apply file edit" : "Permission requested";
   }
   return first;
+}
+
+/** The question under its title; next to a diff only the reason and notes remain, since the diff shows the rest. */
+export function permissionDetail(prompt: PendingPrompt): string {
+  const lines = prompt.question.split(/\r?\n/);
+  if (prompt.file_diffs?.length) return lines.filter((line) => /^(Reason|Note): /.test(line)).join("\n");
+  const call = toolCallText(prompt.question);
+  if (call) return call.detail;
+  const rest = lines[0]?.trim() === permissionHeaderTitle(prompt) ? lines.slice(1) : lines;
+  return rest.join("\n").trim();
 }
 
 export interface RecallPosition { index: number; draft: string }

@@ -222,8 +222,8 @@ tabs. A changed session, account, model, effort or mode cancels it.
 
 | Method | Path | Operation |
 |--------|------|-----------|
-| POST | `/api/tabs/{id}/agent/runtime/controls` | Select an advertised configuration value or mode on the exact bound runtime session. Changing a mode, as `mode: true` or through a `category: "mode"` option, is owner only: agent callers get 403. |
-| POST | `/api/tabs/{id}/agent/runtime/host-approvals` | Owner only: set this tab's answer to agent permission requests with `{"allowAll":true}` or `{"allowAll":false}`. Applies live and persists. Refused with 409 on a confined tab, or where the agent's own approve-all mode is the switch; refused with 403 for agent callers. |
+| POST | `/api/tabs/{id}/agent/runtime/controls` | Select an advertised configuration value or mode on the exact bound runtime session. Changing a mode, as `mode: true` or through a `category: "mode"` option, is owner only: agent callers get 403. `{"action":"clear","threadId":"session-id"}` leaves that conversation for a fresh one in the same tab and is owner only; it answers 409 while a turn or background work runs, a question is open or a message is unconfirmed, when the tab shows another conversation, and in a tab that works on a task. |
+| POST | `/api/tabs/{id}/agent/runtime/host-approvals` | Owner only: set this tab's answer to agent permission requests with `{"allowAll":true}` or `{"allowAll":false}`. Applies live and persists. Refused with 409 on a confined tab, or where the runtime mode or the agent's own approve-all mode is the switch; refused with 403 for agent callers. |
 
 Requires authenticated API access and the target runtime's current authority
 tuple. Request fields are camelCase; unknown fields are rejected:
@@ -293,4 +293,4 @@ Provider background-work actions require the owner or an authenticated peer. The
 
 An existing CLI sign-in alone still returns false when provider probe policy is disabled, as it is by default. This read never enables that policy. A missing General working directory, an unavailable owner-only store, or model-provider configuration requiring credential injection also returns false.
 
-<!-- revision: 90 -->
+<!-- revision: 93 -->

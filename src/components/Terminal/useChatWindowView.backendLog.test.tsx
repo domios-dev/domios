@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { clearTranscriptWindows, useTranscriptWindow } from "./transcriptStore";
-import { useChatWindowView } from "./useChatWindowView";
+import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "backend-log", sessionBindingNonce: "nonce" };
@@ -60,6 +60,7 @@ async function mountTab(leading: NormalizedChatMessage, live: NormalizedChatMess
       },
       loadOlderPage: async () => { throw new Error("gap paging never reads host byte ranges"); },
     });
+    useOlderRowsReveal(view, false);
     return <>
       <button disabled={!view.canBackfillOlder && view.hiddenMessageCount === 0} onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
       <ol>{view.enrichedMessages.map(entry => <li role="listitem" key={entry.msg.id}>{entry.msg.id}</li>)}</ol>

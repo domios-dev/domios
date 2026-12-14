@@ -40,6 +40,8 @@ pub struct MessageEnvelope {
     pub from_plugin: Option<String>,
     pub from_app: Option<AppEnvelope>,
     pub from_neighbor: Option<String>,
+    /// Sent by a paired machine without full access.
+    pub from_limited_peer: bool,
     pub neighbor_friend: Option<String>,
     pub neighbor_message: Option<NeighborMessage>,
     pub plugin_icon_svg: Option<String>,
@@ -136,6 +138,16 @@ impl MessageEnvelope {
             from_label: Self::CODETERM.to_string(),
             context: context.filter(|value| !value.trim().is_empty()),
             ..Default::default()
+        }
+    }
+
+    fn provenance(&self) -> InputProvenance {
+        if self.from_neighbor.is_some() {
+            InputProvenance::Neighbor
+        } else if self.from_limited_peer {
+            InputProvenance::LimitedPeer
+        } else {
+            InputProvenance::Local
         }
     }
 
@@ -824,13 +836,9 @@ impl Messenger {
             svc.chatbackend_send(
                 plugin_id,
                 session_id,
-                &AgentInput::Framed(Self::restore_framed_delivery(&marked)?.with_provenance(
-                    if envelope.from_neighbor.is_some() {
-                        InputProvenance::Neighbor
-                    } else {
-                        InputProvenance::Local
-                    },
-                )),
+                &AgentInput::Framed(
+                    Self::restore_framed_delivery(&marked)?.with_provenance(envelope.provenance()),
+                ),
             )
         }) {
             if inserted

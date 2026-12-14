@@ -11,12 +11,26 @@ function object(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+/** Clouds whose sign-in lives outside this agent, so the CLI reports no account of its own. */
+const EXTERNAL_PROVIDERS: Record<string, string> = {
+  bedrock: "Amazon Bedrock", vertex: "Google Vertex AI", foundry: "Microsoft Foundry", gateway: "Gateway",
+  anthropicAws: "Anthropic on AWS", anthropicGoogleCloud: "Anthropic on Google Cloud", mantle: "Mantle",
+};
+
+function externalProvider(record: Record<string, unknown> | null): string | undefined {
+  return typeof record?.apiProvider === "string" ? EXTERNAL_PROVIDERS[record.apiProvider] : undefined;
+}
+
 export function accountIdentity(value: unknown): AccountIdentity | null {
   const record = object(value);
-  const email = record?.email;
-  if (record?.loggedIn !== true || typeof email !== "string" || !email.includes("@") || email.length > 320 || !/^[\u0021-\u007e]+$/u.test(email)) return null;
-  return {subject:email,label:email};
+  if (record?.loggedIn !== true) return null;
+  const email = record.email;
+  if (typeof email === "string" && email.includes("@") && email.length <= 320 && /^[\u0021-\u007e]+$/u.test(email)) return {subject:email,label:email};
+  const external = externalProvider(record);
+  return external ? {subject:String(record.apiProvider),label:external} : null;
 }
+
+const AUTH_METHODS: Record<string, string> = {api_key_helper:"api_key", oauth_token:"oauth"};
 
 export function parseAuthStatus(value: unknown): ProviderAuthStatus | null {
   const record = object(value);
@@ -27,6 +41,9 @@ export function parseAuthStatus(value: unknown): ProviderAuthStatus | null {
     if (field !== undefined && field !== null && (typeof field !== "string" || field.length > 4096)) return null;
     result[key] = field ?? null;
   }
+  // Access through a cloud or gateway is paid for outside the subscription.
+  if (record.loggedIn && externalProvider(record)) result.authMethod = "api";
+  else if (typeof result.authMethod === "string") result.authMethod = AUTH_METHODS[result.authMethod] ?? result.authMethod;
   return result as unknown as ProviderAuthStatus;
 }
 

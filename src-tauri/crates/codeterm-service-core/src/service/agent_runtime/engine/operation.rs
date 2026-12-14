@@ -6,83 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod authority;
 pub(in crate::service::agent_runtime) use authority::run_auth_probe;
 use authority::OperationAuthority;
-
 #[cfg(any(debug_assertions, test))]
-fn policy_label(value: Option<&Value>) -> &'static str {
-    match value {
-        None => "missing",
-        Some(Value::Null) => "null",
-        Some(Value::String(label)) => match label.as_str() {
-            "read-only" => "read-only",
-            "read-only-with-writable-roots" => "read-only-with-writable-roots",
-            "workspace-write" => "workspace-write",
-            "danger-full-access" => "danger-full-access",
-            "full-access" => "full-access",
-            "approval-required" => "approval-required",
-            "auto-accept-edits" => "auto-accept-edits",
-            "auto" => "auto",
-            "never" => "never",
-            "on-request" => "on-request",
-            "untrusted" => "untrusted",
-            "trusted" => "trusted",
-            "user" => "user",
-            "auto_review" => "auto_review",
-            "readOnly" => "readOnly",
-            "workspaceWrite" => "workspaceWrite",
-            "dangerFullAccess" => "dangerFullAccess",
-            "externalSandbox" => "externalSandbox",
-            ":workspace" => ":workspace",
-            ":read-only" => ":read-only",
-            _ => "other",
-        },
-        Some(_) => "other",
-    }
-}
-
+mod policy;
 #[cfg(any(debug_assertions, test))]
-fn policy_fields(value: &Value) -> Value {
-    let sandbox = value.get("sandbox");
-    let sandbox = sandbox
-        .filter(|sandbox| !sandbox.is_object())
-        .or_else(|| sandbox.and_then(|sandbox| sandbox.get("type")));
-    serde_json::json!({
-        "mode":policy_label(value.get("mode")),
-        "approval":policy_label(value.get("approvalPolicy")),
-        "reviewer":policy_label(value.get("approvalsReviewer")),
-        "sandbox":policy_label(sandbox),
-        "sandboxPolicy":policy_label(value.get("sandboxPolicy").and_then(|policy| policy.get("type"))),
-        "profile":policy_label(value.get("activePermissionProfile").and_then(|profile| profile.get("id"))),
-        "permissions":policy_label(value.get("permissions")),
-        "configSandbox":policy_label(value.get("config").and_then(|config| config.get("sandbox_mode"))),
-        "projectTrust":policy_label(value.get("config").and_then(|config| config.get("projects"))
-            .and_then(|projects| value.get("cwd").and_then(Value::as_str).and_then(|cwd| projects.get(cwd)))
-            .and_then(|project| project.get("trust_level"))),
-    })
-}
-
-#[cfg(any(debug_assertions, test))]
-pub(super) fn policy_projection(value: &Value) -> Value {
-    let nested = value.get("threadSettings");
-    let selected_nested = match nested {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(value)) => *value,
-        Some(Value::Number(value)) => value.as_f64().is_some_and(|value| value != 0.0),
-        Some(Value::String(value)) => !value.is_empty(),
-        Some(_) => true,
-    };
-    let selected = if selected_nested {
-        &value["threadSettings"]
-    } else {
-        value
-    };
-    serde_json::json!({
-        "threadSettingsSelected":selected_nested,
-        "top":policy_fields(value),
-        "topThread":policy_fields(&value["thread"]),
-        "selected":policy_fields(selected),
-        "selectedThread":policy_fields(&selected["thread"]),
-    })
-}
+pub(super) use policy::policy_projection;
 
 pub(in crate::service::agent_runtime) async fn plan(
     session: &Session,
@@ -194,11 +121,12 @@ async fn run_tracked(
     handed_off: &AtomicBool,
     authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
+    let limit = session.recovery.opening_limit();
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout(
-            std::time::Duration::from_secs(60),
+            limit,
             run_inner(svc, session, process, &mut guard.0, handed_off, authority),
         )
         .await
@@ -400,7 +328,11 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(svc, session, origin.is_owner())?;
+            super::super::login::verify_send_auth_authority_sync(
+                svc,
+                session,
+                origin.may_use_subscription(),
+            )?;
         }
         if matches!(operation, RuntimeOperation::Answer { .. })
             && !matches!(&next.action, RuntimeAction::Reply { .. })
@@ -427,6 +359,7 @@ async fn run_inner(
                     obj.remove("expectedConfigDir");
                     obj.remove("promptSuggestions");
                     obj.remove("hostSuggestionDiagnostics");
+                    obj.remove("hostUnattended");
                     if let RuntimeOperation::ForkThread {
                         source_thread_id,
                         turn_id,
@@ -459,7 +392,7 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            origin.is_owner(),
+                            origin.may_use_subscription(),
                         )?;
                         obj.insert("hostControlOrigin".into(), Value::from(origin.wire()));
                         if let Some(scope) = expected_scope {
@@ -473,7 +406,7 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            origin.is_owner(),
+                            origin.may_use_subscription(),
                         )?;
                         if let Some(origin) = origin.wire() {
                             obj.insert("hostControlOrigin".into(), origin.into());
@@ -485,10 +418,16 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            origin.is_owner(),
+                            origin.may_use_subscription(),
                         )?;
                         if let Some(origin) = origin.wire() {
                             obj.insert("hostTurnOrigin".into(), origin.into());
+                        }
+                        if crate::service::tab_conditions::nobody_to_ask(
+                            &svc.mux.read(),
+                            &context.tab_id,
+                        ) {
+                            obj.insert("hostUnattended".into(), Value::Bool(true));
                         }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
@@ -635,7 +574,7 @@ async fn run_inner(
                             super::super::login::verify_send_auth_authority_sync(
                                 &owner,
                                 &runtime,
-                                origin.is_owner(),
+                                origin.may_use_subscription(),
                             )
                             .map(|_| ())?;
                         }
@@ -643,7 +582,7 @@ async fn run_inner(
                             super::super::login::verify_send_auth_authority_sync(
                                 &owner,
                                 &runtime,
-                                origin.is_owner(),
+                                origin.may_use_subscription(),
                             )
                             .map(|_| ())?;
                             if cli_context.binding_nonce != *nonce
@@ -671,7 +610,7 @@ async fn run_inner(
                                 super::super::login::verify_send_auth_authority_sync(
                                     &owner,
                                     &runtime,
-                                    origin.is_owner(),
+                                    origin.may_use_subscription(),
                                 )?;
                             }
                         }
@@ -760,7 +699,14 @@ async fn run_inner(
                     }
                     return outcome;
                 }
-                let reply = process.client.request_guarded(call, Some(guard)).await;
+                let limit = match &*operation {
+                    RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
+                    _ => session.recovery.reply_limit(rpc::REPLY_LIMIT),
+                };
+                let reply = process
+                    .client
+                    .request_within(call, Some(guard), limit)
+                    .await;
                 if let (Err(err), Some(claim)) = (&reply, &armed_native_suggestion_claim) {
                     if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
                         svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);
@@ -886,7 +832,11 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(svc, session, origin.is_owner())?;
+            super::super::login::verify_send_auth_authority_sync(
+                svc,
+                session,
+                origin.may_use_subscription(),
+            )?;
         }
         match step {
             RuntimeStep::Continue {
@@ -950,7 +900,7 @@ async fn run_inner(
                                 let candidate_id = candidate.id.clone();
                                 unavailable::replace_model(settings, candidate);
                                 fallback_settings = Some(settings.clone());
-                                unavailable::publish(svc, session, &context, "model_rerouted",
+                                unavailable::publish(svc, session, &context, "runtime_warning",
                                     format!("Model {model} is unavailable for this account. Trying {candidate_id}."), &candidate_id);
                                 next = plan(session, &context, operation).await?;
                                 continue;
@@ -980,7 +930,7 @@ async fn run_inner(
                 }
                 // Declined input never entered the turn, so it stays held for the next prompt.
                 if before_acceptance
-                    && super::super::turn_requests::submit_joins_turn(session, operation)
+                    && super::super::turn_requests::refusal_is_final(session, operation)
                 {
                     if reason.code == RuntimeFailureCode::AuthenticationRequired {
                         super::super::declared_controls::require_authentication(svc, session);

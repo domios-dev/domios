@@ -121,6 +121,7 @@ fn unmapped_requests_get_correlated_error_decision() {
         permission: None,
         file_diffs: None,
         elicitation: None,
+        outlives_turn: None,
     };
     assert!(unmapped_request_error(&context, &id, &[own]).is_none());
     let foreign = AgentRuntimeEvent::Prompt {
@@ -130,6 +131,7 @@ fn unmapped_requests_get_correlated_error_decision() {
         permission: None,
         file_diffs: None,
         elicitation: None,
+        outlives_turn: None,
     };
     assert!(unmapped_request_error(&context, &id, &[foreign]).is_some());
     let unrelated = AgentRuntimeEvent::Prompt {
@@ -139,6 +141,7 @@ fn unmapped_requests_get_correlated_error_decision() {
         permission: None,
         file_diffs: None,
         elicitation: None,
+        outlives_turn: None,
     };
     assert!(unmapped_request_error(&context, &id, &[unrelated]).is_some());
 }
@@ -182,6 +185,7 @@ async fn mock_runtime_unmapped_requests_reply_and_capacity_stays_bounded() {
                     },
                     prompt: None,
                     permission: None,
+                    outlives_turn: false,
                 },
             );
         }

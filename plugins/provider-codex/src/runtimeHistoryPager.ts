@@ -5,6 +5,7 @@ import { HISTORY_CHUNK_BYTES, serializedBytes } from "./runtimeHistoryBounds";
 import { projectHistoryItem } from "./runtimeStoredHistory";
 import { reconcileHistoryQuestions } from "./runtimeQuestions";
 import { object, text } from "./runtimeProtocol";
+import { saidStart } from "./runtimeReview";
 
 type Read = Extract<Operation,{kind:"readHistory"}>;
 interface Position {
@@ -17,6 +18,8 @@ interface Position {
   offset?: number;
   historyItemLimit?: number;
   ended?: EndedTurn;
+  /** How the message after the next older item starts. */
+  next?: string;
   confirm?: boolean;
 }
 interface EndedTurn { id:string; detail?:RuntimeTurnDetail }
@@ -106,7 +109,7 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.data.length) failure("History item offset is invalid");
   for (let index=offset; index<value.data.length; index++) {
     const record = object(value.data[index]), item = record.item ?? record;
-    const rows = projectHistoryItem(item,0,state.turn!.id,record.startedAtMs ?? record.completedAtMs,op.threadId);
+    const rows = projectHistoryItem(item,0,state.turn!.id,record.startedAtMs ?? record.completedAtMs,op.threadId,state.next);
     const nextQuestions = reconcileHistoryQuestions(op.threadId,item,questions);
     const active = state.turn!.status === "inProgress" && state.turn!.startedAt != null && record.completedAtMs == null
       && !["completed","failed","interrupted","declined"].includes(String(object(item).status));
@@ -114,6 +117,7 @@ export function pagedHistoryResponse(op:Read, raw:Record<string,unknown>, reply:
     const used = serializedBytes({rows,opened,questions:nextQuestions});
     if (bytes+used>HISTORY_CHUNK_BYTES && index>offset) return finish(op,items,openItems,questions,{...state,offset:index},state.ended);
     bytes += used;
+    state.next = saidStart(object(item)) ?? "";
     items.unshift(...rows);openItems.unshift(...opened);questions=nextQuestions;
   }
   const position:Position = next ? {...state,cursor:next,offset:0}

@@ -28,7 +28,9 @@ import { AccountRuntimeLoginActions } from "./AccountRuntimeLoginActions";
 import { AccountTransitionActions } from "./AccountTransitionActions";
 import { effectiveRestoreState, runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, runtimeResponseDeadlinePending, runtimeSessionUnavailable, runtimeStatusPresentation } from "../../lib/agentRuntimeState";
 import { useAgentRuntimeState } from "./useAgentRuntimeState";
-import { liveRuntimePrompt, manualPendingPrompt, promptMessagePart, promptResponseArgs } from "../../lib/promptAnswers";
+import { liveRuntimePrompt, manualPendingPrompt, isPromptClosed, promptAnswerError, promptMessagePart } from "../../lib/promptAnswers";
+import type { RespondPrompt } from "./QuestionElicitationDock";
+import { usePromptResponder, type AskedPrompt } from "./usePromptResponder";
 import { ThreadRevertConfirmation } from "./ThreadRevertConfirmation";
 import { forkableTurnEnds, validateMessageForkRequest } from "./messageForkModel";
 import { AskRow, OutboundReportRow, type ChatTranscriptRowContext } from "./ChatTranscriptRow";
@@ -65,7 +67,7 @@ import { useTabProvider, useShellSessionModel } from "../../lib/useTabProvider";
 import { getAgentDescriptor } from "../../lib/agentDescriptorCache";
 import { resolveModelDisplayName } from "../../lib/agentModelName";
 import { formatModelBadge } from "../../lib/formatModelBadge";
-import { declaredModelLabel, runtimeStatusLineIdentity, statusLineModelName } from "./statusLinePickerModel";
+import { declaredModelLabel, runtimeStatusLineIdentity, statusLineModelName, withRetiredModel } from "./statusLinePickerModel";
 import { usePlanIndexOptional } from "../Canvas/PlansProvider";
 import { usePlanTargetNavigation } from "../Canvas/teamViewNavigation";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
@@ -84,6 +86,8 @@ import { useTabActivity } from "../../lib/useTabActivity";
 import { ComposerBackgroundWorkProvider } from "./ComposerBackgroundWorkContext";
 import { useAttachments } from "./useAttachments";
 import { useChatSession, isCodeTermFrontendTestMode, paintTailSignature } from "./useChatSession";
+import { useOlderRowsReveal } from "./useChatWindowView";
+import { topRowVersion } from "./chatPagingModel";
 import { useChatWorkspace } from "./useChatWorkspace";
 import { chatProjectionMonitor, chatResponsivenessTrace, scheduleAfterPaint } from "./chatProjectionDiagnostics";
 import { ChatModelBubble } from "../Extensions/ChatModelBubble";
@@ -200,6 +204,7 @@ function TabSessionChatBody({
   const chatRootRef = useRef<HTMLDivElement>(null);
   const floatingBottomInset = useChatLayoutInsets(chatRootRef, isVisible);
   const chatFollowTailRef = useRef(true);
+  const chatUserScrollingRef = useRef(false);
   const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
   const { selectTabByTab, upsertToast, dismissToast, answerNotification, createTab } = useMultiplexer();
   const openPlanTarget = usePlanTargetNavigation();
@@ -234,7 +239,7 @@ function TabSessionChatBody({
   );
   const shellSessionModel = useShellSessionModel(tab);
   const tabModel = tab?.agent_session_model ?? shellSessionModel;
-  const workingModelBadge = formatModelBadge(declaredModelLabel(getAgentDescriptor(tabProvider), tab ? statusLineModelName(tab, shellSessionModel) : tabModel ?? "Unknown model"));
+  const workingModelBadge = formatModelBadge(declaredModelLabel(withRetiredModel(getAgentDescriptor(tabProvider), tab?.agent_runtime_state?.controls), tab ? statusLineModelName(tab, shellSessionModel) : tabModel ?? "Unknown model"));
   const agentSessionId = chatSessionId(tab);
   const runtime = useAgentRuntimeState(tabId, tab?.session_binding_nonce ?? null, tab?.agent_runtime_state, tab?.agent_runtime_questions, liveRuntimePrompt(tab)?.request_id);
   const currentPtyId = tab?.pty_id ?? null;
@@ -284,7 +289,7 @@ function TabSessionChatBody({
     newerMessageLabel,
     canBackfillOlder,
     backfillLoading,
-    backfillNotice,
+    backfillNotice, olderResting, olderRowsRead, revealReadRows, resumeOlder,
     loadOlder,
     loadHistoryGap,
     historyGapLabel, historyGapScope,
@@ -322,7 +327,7 @@ function TabSessionChatBody({
   useEffect(() => {
     if (staleRecheck) composerErrorNotice.dismiss();
     else if (attachmentState === "attached" && !recovering && !error) composerErrorNotice.recover();
-  }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId, staleRecheck]);
+  }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId, staleRecheck, runtime.state?.auth]);
   const retryChatDelivery = useLatestCallback(async (id: string) => {
     if (recoveryBlocksSend()) return;
     const send = beginChatSendRetry(tabId, id);
@@ -386,7 +391,7 @@ function TabSessionChatBody({
   const signInState = !showRemoteState && !accessRecovery && runtimeSignInRequired(runtime.state) ? runtime.state : null;
   const authBlockedState = !showRemoteState && !accessRecovery && !signInState && runtimeAuthBlockedAfterSignIn(runtime.state) ? runtime.state : null;
   const authBlockedSummary = runtimeAuthBlockedSummary(authBlockedState);
-  const accountRecheckKey = !readOnly && !remoteChat.peerId && recheckBinding?.eligible && runtime.state?.state === "loaded" && runtime.state.authAuthority?.billingMode === "subscription" ? recheckBinding.key : undefined;
+  const accountRecheckKey = !readOnly && !remoteChat.peerId && recheckBinding?.eligible && runtime.state?.state === "loaded" ? recheckBinding.key : undefined;
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -428,7 +433,6 @@ function TabSessionChatBody({
     [agentActivity.kind, descriptor, effectiveChatBackend, renderedEnrichedMessages, tab?.backing, transcriptActivityAvailable],
   );
   const sharedScrollRef = useRef<HTMLDivElement | null>(null);
-  const chatUserScrollingRef = useRef(false);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
     active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
@@ -440,7 +444,7 @@ function TabSessionChatBody({
     gestureOwned,
     scrollToBottom,
     followSend: rawFollowSentMessage,
-    prepareForHistoryPrepend,
+    detach: detachScroll,
     handleScroll,
     handleContentLayout,
     revealMessage,
@@ -459,7 +463,7 @@ function TabSessionChatBody({
     loading,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
-    prependVersion: enrichedMessages[0]?.msg.id ?? null,
+    prependVersion: useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]),
     followTailRef: chatFollowTailRef,
     onModeChange: (mode) => setHistoryReading(mode === "detached"),
     newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
@@ -472,14 +476,10 @@ function TabSessionChatBody({
     prepareMessage: (id) => mountedWindow.prepareMessage(id) || prepareMessage(id),
   });
 
-  const handleLoadOlder = useLatestCallback((source: "sentinel" | "manual" = "sentinel") => {
-    if (source === "manual") {
-      mountedWindow.anchorTop();
-      prepareForHistoryPrepend("top");
-    } else {
-      prepareForHistoryPrepend("anchor");
-    }
-    void loadOlder();
+  useOlderRowsReveal({ olderRowsRead, revealReadRows }, gestureOwned);
+  const handleLoadOlder = useLatestCallback((source: "sentinel" | "manual") => {
+    if (source === "manual") detachScroll();
+    return loadOlder(chatFollowTailRef.current) !== false;
   }, [tabId]);
 
   const followSentMessage = useLatestCallback(() => {
@@ -522,26 +522,23 @@ function TabSessionChatBody({
     if (!pendingPrompt) setAnsweredPromptQuestion(null);
   }, [pendingPrompt]);
 
-  const promptResponseInFlight = useRef(false);
-  const handleRespondPrompt = useLatestCallback(
-    async (value: string) => {
-      if (closedChatReadOnly || promptResponseInFlight.current) return;
-      promptResponseInFlight.current = true;
-      if (pendingPrompt && !structuredPrompts) setAnsweredPromptQuestion(pendingPrompt.question);
-      try {
-        await invoke("mux_respond_prompt", promptResponseArgs(tabId, value, pendingPrompt, tab?.pending_prompt_kind ?? "structured"));
-        if (!runtimePrompt) promptLifecycle.resolve(promptLifecycle.key);
-        composerErrorNotice.recover();
-      } catch (error) {
-        setAnsweredPromptQuestion(null);
-        showComposerError(error instanceof Error ? error.message : String(error));
-        throw error;
-      } finally {
-        promptResponseInFlight.current = false;
-      }
+  const respondPrompt = usePromptResponder<AskedPrompt & { screenKey?: string | null }>({
+    tabId,
+    readOnly: closedChatReadOnly,
+    onSending: ({ prompt }) => { if (prompt && !structuredPrompts) setAnsweredPromptQuestion(prompt.question); },
+    onAnswered: ({ screenKey }) => {
+      if (screenKey !== undefined) promptLifecycle.resolve(screenKey);
+      composerErrorNotice.recover();
     },
-    [tabId],
-  );
+    onFailed: (error, typed) => {
+      setAnsweredPromptQuestion(null);
+      if (!typed || !isPromptClosed(error)) showComposerError(promptAnswerError(error));
+    },
+  });
+  // Each card keeps the request it shows, so a click can never answer the one that replaced it.
+  const promptKind = tab?.pending_prompt_kind ?? "structured";
+  const answerDocked = useMemo<RespondPrompt>(() => (value, options) => respondPrompt({ prompt: dockPrompt, kind: promptKind }, value, options),
+    [respondPrompt, dockPrompt, promptKind]);
   // input path the composer uses; jump surfaces the live terminal output.
   const handleRerunShellCommand = useLatestCallback((command: string) => {
     if (!currentPtyId) {
@@ -895,21 +892,16 @@ function TabSessionChatBody({
     revertTo,
     forkMode: usesAssistantCursorFork ? "assistant-cursor" : "turn",
     expectedSessionId: agentSessionId,
-    onContinueTurn: readOnly || authBlockedState ? undefined : continueTurn,
+    onContinueTurn: readOnly || authBlockedState ? undefined : continueTurn, onSendText: readOnly || authBlockedState ? undefined : resendRecovery,
     onRunCommand: readOnly || remoteChat.peerId || !workspaceId ? undefined : runCommand,
   }), [tabId, promptAnswers, uiFontScale, answeredInteractiveIds, messageSelection.rowHandlers, handleContentLayout, resolveTabName,
     resolvePeerName, onOpenPlan, resolvePlanRef, handleAnswerInteractive, handleRerunShellCommand, handleStopReminder, openJobs,
     onOpenTerminalFallback, handleJumpToShellCommand, resolveFocusTab, jumpToQuoted, answerNotification, deleteSend, retryChatDelivery,
-    forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, continueTurn, readOnly, authBlockedState, remoteChat.peerId, workspaceId, runCommand]);
+    forkFrom, revertTo, usesAssistantCursorFork, agentSessionId, continueTurn, resendRecovery, readOnly, authBlockedState, remoteChat.peerId, workspaceId, runCommand]);
 
   const handleScrollToLatestClick = useLatestCallback(() => {
     showLatest();
     scrollToBottom();
-  }, [tabId]);
-
-  const handleLoadHistoryGap = useLatestCallback(async (...request: Parameters<typeof loadHistoryGap>) => {
-    prepareForHistoryPrepend();
-    await loadHistoryGap(...request);
   }, [tabId]);
 
   const childTranscriptAuthority = useMemo(
@@ -974,7 +966,7 @@ function TabSessionChatBody({
     composerProviderName, identityLabel, showChatComposer, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
 
   const questionOpen = effectiveChatBackend && composerActivity.kind === "waiting-on-user";
-  const toolbarOnStop = canInterrupt && (questionOpen || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
+  const toolbarOnStop = canInterrupt && (questionOpen || runtime.state?.openingLarge || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
   const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
   const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;
   const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? (accessRecovery && composerError?.access?.kind === "signIn" ? "Sign in to send messages." : null);
@@ -1000,12 +992,12 @@ function TabSessionChatBody({
             {showChatComposer && <ComposerToolbarProvider tab={tab} status={composerStatus} label={toolbarLabel} onStop={toolbarOnStop} stopPinned={questionOpen} queued={queuedSendCount}>
               <ChatComposer idlePlaceholder={ptyComposerPlaceholder ?? (signInState ? "Sign in to start" : undefined)} tabId={tabId} tabProvider={tabProvider}
                 isActive={isActive} pendingPrompt={pendingPrompt} awaitingFirstRunChoice={awaitingFirstRunChoice}
-                promptDock={dockPrompt && !readOnly ? <ComposerApprovalDock key={dockPrompt.request_id} prompt={dockPrompt} tabId={tabId} active={isActive} onRespond={handleRespondPrompt} /> : undefined}
+                promptDock={dockPrompt && !readOnly ? <ComposerApprovalDock key={dockPrompt.request_id} prompt={dockPrompt} tabId={tabId} active={isActive} onRespond={answerDocked} /> : undefined}
                 attachments={attachments} addAttachments={addAttachments} removeAttachment={removeAttachment} clearAttachments={clearAttachments}
                 handlePasteEvent={pasteIntoComposer} inlineAttachmentSink={inlineSinkRef} pluginError={composerPluginError} sessionIntent={sessionIntent}
                 contextSlot={contextSlot} queueItems={sendFeedback.items} queueEditable={queueEditable} onWillSendMessage={willSendMessage}
                 addOptimistic={addOptimistic} updateOptimistic={updateOptimistic} observeChatSendStatus={observeChatSendStatus}
-                showComposerError={showComposerError} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} />
+                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} />
             </ComposerToolbarProvider>}
           </>
         )}
@@ -1013,9 +1005,9 @@ function TabSessionChatBody({
   ), [tabId, tab, tabLock, setupView, tabProvider, turnInProgress, isWatcherTab, watcherSpec, showChatComposer, closedChatReadOnly, composerStatus,
     remoteChatReconnecting, remoteChat.state, watcherModelBubble, sendFeedback.items, queueEditable, deliveryPlansSink, agentActivity,
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, questionOpen, queuedSendCount,
-    ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, handleRespondPrompt, attachments, addAttachments,
+    ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, answerDocked, attachments, addAttachments,
     removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,
-    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, accountRecheckKey, composerUnavailableReason]);
+    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason]);
   return (
     <ChatHighlightBudgetProvider>
     <ChildTranscriptScope tabId={tabId} authority={childTranscriptAuthority}>
@@ -1023,7 +1015,7 @@ function TabSessionChatBody({
     <ChatBlockHostProvider value={chatBlockHost}>
     <ChatBlockActivityProvider active={isActive}>
     <PluginNameProvider resolve={resolvePluginName}>
-    <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? handleLoadHistoryGap : undefined}>
+    <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? loadHistoryGap : undefined}>
     <div
       ref={chatRootRef}
       className="ct-chat-shell w-full h-full flex flex-col relative"
@@ -1085,8 +1077,8 @@ function TabSessionChatBody({
           railsVisible={railsVisible}
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
-          paused={gestureOwned}
-          stalled={backfillNotice === "stalled_cursor"} resting={backfillNotice === "limit"}
+          stalled={backfillNotice === "stalled_cursor"} resting={olderResting} userScrollingRef={chatUserScrollingRef} onReadUp={resumeOlder}
+          beginning={backfillNotice === "exhausted"} olderLost={backfillNotice === "lost"}
           olderMessageLabel={olderMessageLabel} progressLabel={olderProgressLabel}
           sessionKey={`${tabId}:${agentSessionId ?? ""}`}
           onLoadOlder={handleLoadOlder}
@@ -1113,7 +1105,7 @@ function TabSessionChatBody({
           asks={asks}
           deliverySends={deliverySends}
           claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
-          agentActivityKind={agentActivity.kind}
+          agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
           agentActive={agentActivity.active}
           selected={messageSelection.selected}
           selecting={messageSelection.active}
@@ -1138,7 +1130,7 @@ function TabSessionChatBody({
           handlers={messageSelection.rowHandlers}
         >
           <ChatColumn data-message-part={promptPart.id}>
-            <PendingPromptCard key={promptPart.id} pendingPrompt={promptPart.prompt} onRespond={(value) => { void handleRespondPrompt(value).catch(() => {}); }} />
+            <PendingPromptCard key={promptPart.id} pendingPrompt={promptPart.prompt} onRespond={(value) => { void respondPrompt({ prompt: promptPart.prompt, kind: promptKind, ...(runtimePrompt ? {} : { screenKey: promptLifecycle.key }) }, value).catch(() => {}); }} />
           </ChatColumn>
         </ChatMessageRow>}
         {isActive && reportPlacement.trailing.map(renderOutboundReport)}

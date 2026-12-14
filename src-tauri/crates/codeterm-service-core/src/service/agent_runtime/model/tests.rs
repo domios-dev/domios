@@ -979,10 +979,12 @@ fn a_settings_reply_can_end_a_turn_but_never_open_one() {
             &turn(RuntimeTurnState::Idle)
         ));
     }
-    assert!(reply_may_report_turn(
-        &control("compact"),
-        &turn(RuntimeTurnState::Working)
-    ));
+    for action in ["compact", "review"] {
+        assert!(reply_may_report_turn(
+            &control(action),
+            &turn(RuntimeTurnState::Working)
+        ));
+    }
     assert!(reply_may_report_turn(
         &RuntimeOperation::Interrupt {
             thread_id: "own".into(),

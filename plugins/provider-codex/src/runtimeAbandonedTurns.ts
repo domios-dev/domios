@@ -36,7 +36,7 @@ export function abandonOpenTurn(state: TurnLifecycleState, threadId: string, nex
     state.items[row.id] = abandoned;
     events.push({kind:"chatItem",threadId,item:abandoned});
   }
-  const row: RuntimeItem = {id:`${previous}:abandoned`,seq:++state.seq,type:"system",content:"Turn interrupted by a new turn",systemSubtype:"turn_abandoned",toolFlowId:previous};
+  const row: RuntimeItem = {id:`${previous}:abandoned`,seq:++state.seq,type:"system",content:"Turn interrupted by a new turn",systemSubtype:"turn_interrupted",toolInput:{reason:"a new turn started"},toolFlowId:previous};
   state.items[row.id] = row;
   events.push({kind:"chatItem",threadId,item:row},{kind:"turnState",threadId,turnId:previous,state:"idle",...{detail:"interrupted" as const}});
   return events;

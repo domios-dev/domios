@@ -155,11 +155,6 @@ pub(super) async fn handle(
                     failed = Some(bookkeeping::Reason::Publish);
                 }
             }
-            Outcome::Split => {
-                let middle = range.start + group.len() / 2;
-                work.push(middle..range.end);
-                work.push(range.start..middle);
-            }
             Outcome::Rejected { .. } if group.len() > 1 && !spent => {
                 isolate_until.get_or_insert_with(|| Instant::now() + ISOLATION_BUDGET);
                 let middle = range.start + group.len() / 2;
@@ -284,6 +279,7 @@ fn hold_request(
             },
             prompt: None,
             permission: None,
+            outlives_turn: false,
         },
     );
     true
@@ -364,7 +360,10 @@ async fn recover_interactive(
         context.tab_id
     );
     if session.context.lock().epoch == epoch && engine::validate_binding(svc, session).is_ok() {
-        super::super::declared_controls::notice(svc, session,
-            "The provider is waiting for input that could not be displayed. Stop the turn to continue.".into());
+        bookkeeping::tell_in_turn(
+            svc,
+            session,
+            "The agent asked something that Domios could not show, so it may keep waiting. Stop it, then tell it how to go on.",
+        );
     }
 }

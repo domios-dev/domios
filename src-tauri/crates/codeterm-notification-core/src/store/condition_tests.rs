@@ -19,6 +19,7 @@ fn condition_request(tab_id: &str, condition: TabCondition, body: &str) -> PushR
         severity: NotificationSeverity::Warning,
         provenance,
         per_scope_limit: 100,
+        sticky: None,
         ask: Ask::about(condition, None),
     }
 }
@@ -99,6 +100,7 @@ fn a_condition_record_never_coalesces_with_another_notice() {
         severity: NotificationSeverity::Info,
         provenance,
         per_scope_limit: 100,
+        sticky: None,
         ask: Ask::default(),
     });
     let exit = store.add_push(condition_request("tab-a", TabCondition::AgentExited, "b"));

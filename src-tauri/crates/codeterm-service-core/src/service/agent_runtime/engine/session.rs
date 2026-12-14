@@ -4,6 +4,7 @@ pub struct OutstandingRequest {
     pub request: PendingRuntimeRequest,
     pub prompt: Option<codeterm_types::pty::PendingPrompt>,
     pub permission: Option<codeterm_plugin::agent_runtime::RuntimePermission>,
+    pub outlives_turn: bool,
 }
 
 pub struct Session {
@@ -13,22 +14,22 @@ pub struct Session {
     pub(in crate::service::agent_runtime) update_generation: std::sync::atomic::AtomicU64,
     pub(in crate::service::agent_runtime) update_recovery_available: std::sync::atomic::AtomicBool,
     pub provider: String,
-    pub(in crate::service::agent_runtime) account: Mutex<String>,
+    pub(in crate::service::agent_runtime) account: TimedMutex<String>,
     pub(in crate::service::agent_runtime) invocation:
         Mutex<Option<Arc<codeterm_plugin::provider_account::InvocationContext>>>,
     pub adapter: Mutex<Option<Arc<dyn crate::agent::provider::AgentProvider>>>,
-    pub context: Mutex<RuntimeContext>,
+    pub context: TimedMutex<RuntimeContext>,
     pub(in crate::service::agent_runtime) controls_confirmation: Mutex<Option<RuntimeSettings>>,
     pub control_changes: tokio::sync::watch::Sender<()>,
     pub(in crate::service::agent_runtime) reverted_thread: Mutex<Option<String>>,
     pub(in crate::service::agent_runtime) completions:
         Mutex<super::super::completions::Completions>,
-    pub state: Mutex<RuntimeState>,
+    pub state: TimedMutex<RuntimeState>,
     pub cache: Mutex<ItemCache>,
     pub auth: Mutex<RuntimeAuthState>,
     pub(in crate::service::agent_runtime) credential_stamp:
         Mutex<Option<super::credential_stamp::CredentialStamp>>,
-    pub(in crate::service::agent_runtime) login: Mutex<super::super::login::LoginState>,
+    pub(in crate::service::agent_runtime) login: TimedMutex<super::super::login::LoginState>,
     pub thread_loaded: std::sync::atomic::AtomicBool,
     pub hook_state: Mutex<Value>,
     pub(in crate::service::agent_runtime) stream_progress: tokio::sync::watch::Sender<u64>,
@@ -47,6 +48,7 @@ pub struct Session {
         Mutex<super::super::subscriber::CompactionState>,
     pub(in crate::service::agent_runtime) abort_note: Mutex<Option<String>>,
     pub(in crate::service::agent_runtime) history_retry: Mutex<Option<backfill::FailedReplay>>,
+    pub(in crate::service::agent_runtime) older_history: backfill::older::OlderHistory,
     pub(in crate::service::agent_runtime) pending_store_binding:
         Mutex<Option<crate::multiplexer::types::SessionStoreBinding>>,
 }

@@ -82,6 +82,14 @@ pub(crate) fn capture_tab_launch_parameters(
             .and_then(|launch| launch.session_store.as_ref())
             .filter(|store| store.provider == capture.provider_id)
             .cloned(),
+        conversation_account: tab
+            .as_deref()
+            .filter(|tab| {
+                tab.agent_type
+                    .as_deref()
+                    .is_none_or(|id| id == capture.provider_id)
+            })
+            .and_then(|tab| tab.restorable_launch.conversation_account.clone()),
         captured: true,
         requested_model: capture.requested_model,
         model: capture.model,

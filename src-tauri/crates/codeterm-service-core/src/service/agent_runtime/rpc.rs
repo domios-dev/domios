@@ -22,6 +22,8 @@ pub(super) mod http;
 use admission::{admit, Admission, AdmissionInput};
 use frame::{read_frame, Inbound, Origin, INBOUND_FRAME_LIMIT};
 
+pub(super) const REPLY_LIMIT: Duration = Duration::from_secs(30);
+
 pub type Reply = Result<Value, RpcFailure>;
 type Pending = oneshot::Sender<Result<TurnReply, RuntimeFailure>>;
 type PendingResponse = oneshot::Receiver<Result<TurnReply, RuntimeFailure>>;
@@ -458,13 +460,7 @@ impl Client {
         call: &RpcCall,
         guard: Option<PrewriteGuard>,
     ) -> Result<Reply, RuntimeFailure> {
-        let (pending, received) = self.start_request(call, guard).await?;
-        let result = tokio::time::timeout(Duration::from_secs(30), received)
-            .await
-            .map_err(|_| RuntimeFailure::Deadline)?
-            .map_err(|_| RuntimeFailure::PipeEof)?;
-        drop(pending);
-        readable(result?.result)
+        self.request_within(call, guard, REPLY_LIMIT).await
     }
 
     pub(crate) async fn request_with_timeout(
@@ -472,7 +468,16 @@ impl Client {
         call: &RpcCall,
         timeout: Duration,
     ) -> Result<Reply, RuntimeFailure> {
-        let (pending, received) = self.start_request(call, None).await?;
+        self.request_within(call, None, timeout).await
+    }
+
+    pub(super) async fn request_within(
+        &self,
+        call: &RpcCall,
+        guard: Option<PrewriteGuard>,
+        timeout: Duration,
+    ) -> Result<Reply, RuntimeFailure> {
+        let (pending, received) = self.start_request(call, guard).await?;
         let result = tokio::time::timeout(timeout, received)
             .await
             .map_err(|_| RuntimeFailure::Deadline)?

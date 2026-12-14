@@ -56,6 +56,40 @@ mod display_name {
     }
 }
 
+#[tokio::test]
+async fn health_reports_a_workspace_lock_that_stays_unreadable() {
+    use super::mux_watch::{MuxWatch, STALLED_AFTER};
+    use axum::{extract::State, http::StatusCode};
+    use codeterm_service_core::{
+        multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture,
+    };
+    use futures_util::FutureExt;
+    use std::time::{Duration, Instant};
+
+    let fixture = ServiceFixture::new(MultiplexerState::empty());
+    let state = crate::test_support::app_state(&fixture);
+    let watch = MuxWatch::of(&state.svc);
+    let held = state.svc.mux.write();
+    let (status, body) = super::liveness(State(state.clone()))
+        .now_or_never()
+        .expect("health must answer while the workspace lock is held");
+    assert_eq!((status, &body["status"]), (StatusCode::OK, &"ok".into()));
+    assert!(watch.is_waiting());
+    let later = Instant::now() + STALLED_AFTER;
+    assert!(watch.stalled(&state.svc, later) >= Some(STALLED_AFTER));
+    assert_eq!(
+        watch.stalled(&state.svc, later - STALLED_AFTER - Duration::from_secs(1)),
+        None
+    );
+
+    drop(held);
+    watch.join_observer();
+    assert!(!watch.is_waiting());
+    assert_eq!(watch.stalled(&state.svc, later), None);
+    let (status, _) = super::liveness(State(state)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
 #[test]
 fn native_diagnostics_port_is_never_published_for_production() {
     let port = super::NativeDiagnosticsPort(std::sync::Arc::new(|| Some(9398)));

@@ -522,9 +522,15 @@
         "title": "Fixture"
       },
       {
-        "kind": "notice",
+        "kind": "chatItem",
         "threadId": "session-fixture",
-        "message": "Transient notice"
+        "item": {
+          "id": "session-fixture:turn:1:notice:1",
+          "seq": 1,
+          "type": "system",
+          "systemSubtype": "runtime_warning",
+          "content": "Transient notice"
+        }
       },
       {
         "kind": "controlsConfirmed",

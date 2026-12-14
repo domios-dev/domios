@@ -1,7 +1,6 @@
 use super::super::engine::{self, Session};
 use super::super::events::{self, RuntimeEvent};
 use super::super::model::{RuntimeFailure, RuntimePhase};
-use super::super::thread_replace;
 use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
@@ -25,17 +24,7 @@ pub(in crate::service::agent_runtime) async fn publish_live_events(
     events: Vec<AgentRuntimeEvent>,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
-    let (events, next) = thread_replace::split(events);
-    let Some(next) = next else {
-        return publish_with_origin(svc, session, epoch, events, at, true).await;
-    };
-    let hold = thread_replace::Hold::new(session);
-    let published = publish_with_origin(svc, session, epoch, events, at, true).await;
-    let replaced = thread_replace::commit(svc, session, epoch, &next).await;
-    drop(hold);
-    let tab = session.context.lock().tab_id.clone();
-    svc.wake_user_owner_on_state_change(&tab);
-    replaced.and(published)
+    publish_with_origin(svc, session, epoch, events, at, true).await
 }
 
 /// Input the agent gave back unread: it failed for good, so only the person sends it again.
@@ -512,16 +501,30 @@ fn apply(
             let authority_changed = {
                 let mut login = session.login.lock();
                 let changed = login.auth_authority != authority;
-                if authority.is_some() {
-                    if login.auth_authority_seq == 0 && login.initial_auth_authority.is_none() {
-                        login.initial_auth_authority = authority.clone();
-                    }
+                if let Some(authority) = authority.as_ref() {
+                    super::super::login::account::observe(&mut login, authority);
                     login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
+                }
+                if authority.is_some() {
+                    if let Some(check) = super::super::login::shareable_check(detail.as_deref()) {
+                        login.shared_check = Some(check);
+                    }
                 }
                 login.auth_authority = authority;
                 changed
             };
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
+            let loaded = session
+                .thread_loaded
+                .load(std::sync::atomic::Ordering::Acquire);
+            if super::super::provider_commands::models_may_differ(
+                &previous,
+                &state,
+                authority_changed,
+                loaded,
+            ) {
+                super::super::provider_commands::refresh_models(svc, session);
+            }
             if matches!(state, RuntimeAuthState::SignedIn)
                 && matches!(previous, RuntimeAuthState::SignedOut)
             {
@@ -830,6 +833,7 @@ fn apply(
             permission,
             file_diffs,
             elicitation,
+            outlives_turn,
             resolved: false,
             ..
         } if owned(&thread_id) => {
@@ -838,6 +842,7 @@ fn apply(
                 if let Some(pending) = prompts.get_mut(&request_id) {
                     pending.prompt = Some(prompt.clone());
                     pending.permission = permission.clone();
+                    pending.outlives_turn = outlives_turn;
                     true
                 } else {
                     false
@@ -930,6 +935,9 @@ fn apply(
         RuntimeEvent::ThreadReverted { thread_id } if owned(&thread_id) => {
             svc.clear_prompt_suggestion(&context.tab_id);
             super::super::idle_compaction::reset(session);
+        }
+        RuntimeEvent::CommandsChanged { thread_id } if owned(&thread_id) => {
+            super::super::provider_commands::refresh(svc, session);
         }
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
             apply_session_description(svc, &context.tab_id, &title);

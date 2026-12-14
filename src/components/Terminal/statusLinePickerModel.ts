@@ -2,6 +2,7 @@ import { tabMetaParts } from "../../lib/tabMetaLabel";
 import { pickerControlOf } from "../../lib/runtimeDeclaredControls";
 import type { AgentRuntimeState } from "../../lib/agentRuntimeState";
 import type { RuntimeServiceTierSelection as ServiceTierSelection } from "../../../packages/plugin-sdk/src/agentRuntime";
+import type { ModelInfo as PluginModelInfo, RuntimeSettings } from "@codeterm/plugin-sdk";
 import { modelSwitchModeSupported } from "../../lib/modelSwitch";
 import { agentModelForBadge } from "../../lib/agentLabel";
 import { findCatalogueModel } from "../../lib/agentModelName";
@@ -188,6 +189,24 @@ export function currentModelId(
   return model?.id ?? candidate;
 }
 
+/** Adds the session's own model when the provider still knows it but offers it to nobody else. */
+export function withRetiredModel(
+  descriptor: ProviderDescriptor | undefined,
+  controls: RuntimeSettings | undefined,
+): ProviderDescriptor | undefined {
+  // Not in the generated type until the bindings are regenerated.
+  const info = (controls as { modelInfo?: PluginModelInfo } | undefined)?.modelInfo;
+  if (!descriptor || !info || info.id !== controls?.model || descriptor.available_models.some((model) => model.id === info.id)) return descriptor;
+  return { ...descriptor, available_models: [...descriptor.available_models, {
+    id: info.id,
+    display_name: info.displayName,
+    // Marking the only primary model would hide all others.
+    primary: pickerHasPrimaryModels(descriptor) || undefined,
+    reasoning_efforts: info.reasoningEfforts?.map((effort) => ({ id: effort.id, display_name: effort.displayName, description: effort.description })),
+    default_reasoning_effort: info.defaultReasoningEffort,
+  }] };
+}
+
 // The model a live session runs stays selectable even when the catalogue has not caught up.
 function withSessionModel(models: ModelInfo[], sessionModel: string | undefined): ModelInfo[] {
   const id = sessionModel?.trim();
@@ -224,7 +243,7 @@ export function pickerModelGroups(
     id: model.id,
     label: model.display_name || model.id,
     badge: model.badge ?? undefined,
-    current: matchesModel(model, currentModel),
+    current: model.id ? matchesModel(model, currentModel) : !currentModel?.trim(),
     unavailable: isUnavailable(model),
   });
   const declared = groupOptionsByLabel(models);

@@ -39,6 +39,45 @@ impl ServiceContext {
         Ok(())
     }
 
+    /// The one record a runtime request leaves in the bell and on the channels.
+    pub(crate) fn notify_runtime_prompt(
+        &self,
+        tab_id: &str,
+        title: String,
+        body: String,
+        actions: Vec<codeterm_notification_core::contract::NotificationAction>,
+        level: Option<crate::notification::push::NotifyLevel>,
+        event_key: String,
+    ) -> String {
+        let (id, _) = self.create_notification_actions_reported(
+            title,
+            Some(body),
+            Some("warning"),
+            Ask::about(TabCondition::AgentQuestion, Some(actions)),
+            Some(true),
+            NotificationOrigin::local_tab(tab_id.into()),
+            PushIntent {
+                level,
+                event_key: Some(event_key),
+            },
+            None,
+        );
+        id
+    }
+
+    pub(crate) fn close_runtime_prompt_notice(&self, id: &str) {
+        let closed = self.notif.lock().resolve_id(id);
+        if closed {
+            self.announce_resolved(&[id.to_owned()]);
+        }
+    }
+
+    /// Rewrites the messages of questions that a restart ended, now that a channel can.
+    pub(crate) fn close_ended_questions(&self) {
+        let ended = self.notif.lock().take_ended_questions();
+        self.announce_resolved(&ended);
+    }
+
     pub fn reconcile_notification_questions(&self) {
         let Ok(now) = self.curator_now() else { return };
         let ids = match crate::service::curator_runtime::curator_bootstrap_ids(&self.plan_store) {

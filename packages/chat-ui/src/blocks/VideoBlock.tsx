@@ -128,7 +128,7 @@ export function VideoBlock({
               mediaCoordinator.notifyPlay(id);
               onOpen?.();
             }}
-            onError={() => setPlaybackError("Video playback failed.")}
+            onError={() => { if (!videoLease.renew()) setPlaybackError("Video playback failed."); }}
           />
         )}
       </div>

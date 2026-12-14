@@ -31,6 +31,36 @@ fn two_tabs() -> (MultiplexerState, String, String) {
     (mux, owner, child)
 }
 
+/// An agent that asks nobody for permission, so it may approve for its Workers.
+fn give_full_access(mux: &mut MultiplexerState, tab_id: &str) {
+    let tab = mux.get_tab_mut(tab_id).unwrap();
+    tab.agent_type = Some("fixture-provider".into());
+    tab.restorable_launch.permission_bypass_requested = true;
+}
+
+#[test]
+fn a_screen_prompt_its_orchestrator_may_not_approve_goes_to_the_person() {
+    let (mut mux, owner, child) = two_tabs();
+    {
+        let tab = mux.get_tab_mut(&child).unwrap();
+        tab.audience = TabAudience::Automation;
+        tab.parent_tab_id = Some(owner.clone());
+    }
+    mux.get_tab_mut(&owner).unwrap().agent_type = Some("fixture-provider".into());
+    let fixture = ServiceFixture::new(mux);
+    let asked = prompt("Allow once");
+    set_pending_prompt(&fixture, &child, asked.clone());
+    for _ in 0..2 {
+        assert_eq!(
+            fixture
+                .service
+                .route_pending_prompt(&child, &asked, PromptKind::Provider),
+            None
+        );
+    }
+    assert_eq!(open_records_for(&fixture, &child).len(), 1);
+}
+
 fn records_for(fixture: &ServiceFixture, tab_id: &str) -> Vec<(String, bool, bool)> {
     fixture
         .service
@@ -210,6 +240,140 @@ fn only_a_visible_user_audience_tab_is_owned_by_the_user() {
 }
 
 #[test]
+fn only_a_chat_the_owner_talks_to_is_an_owner_chat() {
+    use crate::multiplexer::types::Tab;
+    use codeterm_types::pty::AgentRole;
+    let accepted = |change: fn(&mut Tab)| {
+        let (mut mux, _, child) = two_tabs();
+        let tab = mux.get_tab_mut(&child).unwrap();
+        change(tab);
+        super::is_owner_chat(tab)
+    };
+    assert!(accepted(|_| {}));
+    assert!(accepted(|tab| tab.role = Some(AgentRole::Manager)));
+    assert!(!accepted(|tab| tab.role = Some(AgentRole::Worker)));
+    assert!(!accepted(|tab| tab.worker_id = Some("worker".into())));
+    assert!(!accepted(|tab| tab.roleless_tracked = true));
+    assert!(!accepted(|tab| tab.hidden = true));
+    assert!(!accepted(|tab| tab.audience = TabAudience::Automation));
+    assert!(!accepted(
+        |tab| tab.audience = TabAudience::UserOwnedAutomation
+    ));
+}
+
+#[test]
+fn only_a_hidden_run_without_an_owner_has_nobody_to_ask() {
+    let (mut mux, owner, child) = two_tabs();
+    assert!(!super::nobody_to_ask(&mux, &child));
+
+    mux.get_tab_mut(&child).unwrap().audience = TabAudience::Automation;
+    assert!(!super::nobody_to_ask(&mux, &child), "a visible tab waits");
+
+    mux.get_tab_mut(&child).unwrap().hidden = true;
+    assert!(super::nobody_to_ask(&mux, &child));
+
+    mux.get_tab_mut(&child).unwrap().parent_tab_id = Some(owner);
+    assert!(!super::nobody_to_ask(&mux, &child), "its owner can answer");
+
+    let tab = mux.get_tab_mut(&child).unwrap();
+    tab.parent_tab_id = None;
+    tab.spawned_by_tab_id = Some("closed-orchestrator".into());
+    assert!(!super::nobody_to_ask(&mux, &child), "the person still can");
+
+    let tab = mux.get_tab_mut(&child).unwrap();
+    tab.spawned_by_tab_id = None;
+    tab.report_target_mesh_peer = Some("other-machine".into());
+    tab.report_target_tab_id = Some("their-orchestrator".into());
+    assert!(!super::nobody_to_ask(&mux, &child), "the person still can");
+}
+
+/// A Worker whose screen prompt its Orchestrator may answer.
+fn led_worker() -> (MultiplexerState, String, String) {
+    let (mut mux, owner, child) = two_tabs();
+    let tab = mux.get_tab_mut(&child).unwrap();
+    tab.audience = TabAudience::Automation;
+    tab.parent_tab_id = Some(owner.clone());
+    give_full_access(&mut mux, &owner);
+    (mux, owner, child)
+}
+
+#[test]
+fn a_screen_prompt_of_an_orchestrator_out_of_reach_goes_to_the_person_once() {
+    type Change = fn(&mut MultiplexerState, &str, &str);
+    let out_of_reach: [(&str, Change); 4] = [
+        ("asleep", |mux, owner, _| {
+            mux.get_tab_mut(owner).unwrap().frozen = true;
+        }),
+        ("stopped", |mux, owner, _| {
+            mux.get_tab_mut(owner).unwrap().agent_type = None;
+        }),
+        ("gone", |mux, _, child| {
+            let tab = mux.get_tab_mut(child).unwrap();
+            tab.parent_tab_id = None;
+            tab.spawned_by_tab_id = Some("closed-orchestrator".into());
+        }),
+        ("remote", |mux, _, child| {
+            let tab = mux.get_tab_mut(child).unwrap();
+            tab.report_target_mesh_peer = Some("other-machine".into());
+            tab.report_target_tab_id = Some("their-orchestrator".into());
+            tab.parent_tab_id = None;
+        }),
+    ];
+    for (why, change) in out_of_reach {
+        let (mut mux, owner, child) = led_worker();
+        change(&mut mux, &owner, &child);
+        let fixture = ServiceFixture::new(mux);
+        let asked = prompt("Allow once");
+        set_pending_prompt(&fixture, &child, asked.clone());
+        for _ in 0..2 {
+            assert_eq!(
+                fixture
+                    .service
+                    .route_pending_prompt(&child, &asked, PromptKind::Provider),
+                None,
+                "{why}"
+            );
+        }
+        assert_eq!(open_records_for(&fixture, &child).len(), 1, "{why}");
+    }
+}
+
+#[test]
+fn a_screen_prompt_the_orchestrator_leaves_unanswered_goes_to_the_person_once() {
+    let ask = |fixture: &ServiceFixture, owner: &str, child: &str, asked: &PendingPrompt| {
+        set_pending_prompt(fixture, child, asked.clone());
+        super::screen_prompts::remember(child, owner, asked, PromptKind::Provider)
+    };
+
+    let (mux, owner, child) = led_worker();
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let asked = prompt("Allow once");
+    let earlier = ask(&fixture, &owner, &child, &asked);
+    let number = ask(&fixture, &owner, &child, &asked);
+    svc.screen_prompt_unanswered(&child, earlier);
+    svc.screen_prompts_left_by("another-agent");
+    assert!(open_records_for(&fixture, &child).is_empty());
+    svc.screen_prompt_unanswered(&child, number);
+    svc.screen_prompt_unanswered(&child, number);
+    svc.screen_prompts_left_by(&owner);
+    assert_eq!(open_records_for(&fixture, &child).len(), 1);
+
+    let (mux, owner, child) = led_worker();
+    let fixture = ServiceFixture::new(mux);
+    ask(&fixture, &owner, &child, &asked);
+    fixture.service.screen_prompts_left_by(&owner);
+    assert_eq!(open_records_for(&fixture, &child).len(), 1);
+
+    let (mux, owner, child) = led_worker();
+    let fixture = ServiceFixture::new(mux);
+    let number = ask(&fixture, &owner, &child, &asked);
+    fixture.service.clear_pending_prompt(&child);
+    fixture.service.screen_prompt_unanswered(&child, number);
+    assert!(records_for(&fixture, &child).is_empty(), "it was answered");
+}
+
+#[test]
 fn non_user_facing_tab_routes_prompt_to_parent() {
     let (mut mux, owner, child) = two_tabs();
     {
@@ -217,6 +381,7 @@ fn non_user_facing_tab_routes_prompt_to_parent() {
         tab.audience = TabAudience::Automation;
         tab.parent_tab_id = Some(owner.clone());
     }
+    give_full_access(&mut mux, &owner);
     let fixture = ServiceFixture::new(mux);
     let asked = prompt("opaque-a");
     set_pending_prompt(&fixture, &child, asked.clone());
@@ -257,6 +422,7 @@ fn user_audience_prompt_stays_out_of_bell_and_routes_parsed_options_once() {
         tab.audience = TabAudience::User;
         tab.parent_tab_id = Some(owner.clone());
     }
+    give_full_access(&mut mux, &owner);
     let fixture = ServiceFixture::new(mux);
     let mut asked = prompt("Trust once");
     asked.question = "opaque trust question".into();
@@ -325,7 +491,7 @@ fn hidden_tab_without_report_target_stays_off_the_user_surfaces() {
 }
 
 #[test]
-fn user_owned_cron_prompt_stays_out_of_bell_and_tracks_waiting_state() {
+fn a_scheduled_run_tells_its_owner_once_and_tracks_waiting_state() {
     let (mut mux, _, child) = two_tabs();
     {
         let tab = mux.get_tab_mut(&child).unwrap();
@@ -405,7 +571,7 @@ fn user_owned_cron_prompt_stays_out_of_bell_and_tracks_waiting_state() {
             .route_pending_prompt(&child, &asked, PromptKind::Provider),
         None
     );
-    assert!(records_for(&fixture, &child).is_empty());
+    assert_eq!(open_records_for(&fixture, &child).len(), 1);
     assert_eq!(
         cron.lock().get_history(&job_id)[0].status,
         crate::cron::store::CronRunStatus::AwaitingOwnerPrompt

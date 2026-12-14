@@ -36,21 +36,21 @@ const FAILURE_TEXT: Record<DsCanvasItem["kind"], string> = {
   compare: "This comparison is not available.",
 };
 
-async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: string | undefined, canvas: string | undefined): Promise<FileContent> {
+async function readItemFile(kind: DsCanvasItem["kind"], src: string, tabId: string | undefined, canvas: string | undefined, signal: AbortSignal): Promise<FileContent> {
   if (kind === "image") {
-    const file = await loadLocalArtifact(src, "image", tabId, canvas);
+    const file = await loadLocalArtifact(src, "image", tabId, canvas, signal);
     if (!file.data.startsWith("data:image/")) throw new Error("The file is not an image.");
     return { kind: "image", src: file.data };
   }
   if (kind === "page" && !isMarkdownPath(src)) {
-    const sanitized = sanitizeLocalHtml(await loadHtmlFile(src, tabId, canvas));
+    const sanitized = sanitizeLocalHtml(await loadHtmlFile(src, tabId, canvas, signal));
     return {
       kind: "html",
       html: sanitized.html,
       attrs: { htmlClass: sanitized.htmlClass, bodyClass: sanitized.bodyClass, bodyStyle: sanitized.bodyStyle },
     };
   }
-  const file = await loadLocalArtifact(src, "document", tabId, canvas);
+  const file = await loadLocalArtifact(src, "document", tabId, canvas, signal);
   return { kind: "text", text: file.data, markdown: file.media_type === "text/markdown" };
 }
 
@@ -65,12 +65,13 @@ function useItemFile(item: DsCanvasItem): FileState | null {
   useEffect(() => {
     if (src === null) return;
     let current = true;
+    const controller = new AbortController();
     let reading = false;
     const read = () => {
       if (!current || reading) return;
       reading = true;
       setState({ key, value: { status: "loading" } });
-      void readItemFile(kind, src, tabId, canvas).then(
+      void readItemFile(kind, src, tabId, canvas, controller.signal).then(
         (content) => { if (current) setState({ key, value: { status: "ready", content } }); },
         (error: unknown) => {
           if (!current) return;
@@ -79,7 +80,7 @@ function useItemFile(item: DsCanvasItem): FileState | null {
       ).finally(() => { reading = false; });
     };
     read();
-    return () => { current = false; };
+    return () => { current = false; controller.abort(); };
   }, [key, kind, src, tabId, canvas]);
   if (src === null) return null;
   return state?.key === key ? state.value : { status: "loading" };

@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
 import { SOURCE_END, transcriptBackfillCursor, transcriptRows, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
-import { useChatWindowView } from "./useChatWindowView";
+import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const KEY = "long:session";
@@ -54,6 +54,7 @@ it("reads back to the first message after a long live session dropped its stored
     const { anchorKey, transcript } = useTranscriptWindow(KEY);
     view = useChatWindowView({ tabId: "long", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage,
       transcriptOrder: "source" });
+    useOlderRowsReveal(view, false);
     return null;
   }
   root = createRoot(document.createElement("div"));

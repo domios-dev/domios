@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
-import { SOURCE_END, transcriptBackfillCursor, transcriptRows, transcriptOffsetKind } from "@codeterm/chat-core";
+import { SOURCE_END, transcriptBackfillCursor, transcriptOffsetKind } from "@codeterm/chat-core";
 import type {
   NormalizedChatMessage as ChatMessage,
   TranscriptBatch,
@@ -487,13 +487,14 @@ export function useChatSession({
         cursor: res.start_offset,
         consumedBytes: offsetKind === "items" ? 0 : Math.min(beforeOffset, res.end_offset) - res.start_offset,
         rows: page.length,
-        messages: transcriptRows(readTranscriptWindow(windowKeyRef.current).transcript, transcriptOrder),
+        messages: page,
+        olderLost: res.older_lost,
       } : null;
     } catch (e) {
       if (isCurrentOlderRead(generationAtRequest, signal)) onErrorRef.current?.(e instanceof Error ? e.message : String(e));
       return null;
     }
-  }, [commitBatch, isCurrentOlderRead, tabId, transcriptOrder]);
+  }, [commitBatch, isCurrentOlderRead, tabId]);
 
   const loadHistoryPage = useCallback(async (message: ChatMessage, signal: AbortSignal) => {
     const marker = message.timelineMarker;
@@ -995,6 +996,10 @@ export function useChatSession({
     canBackfillOlder: view.canBackfillOlder || historyLoading,
     backfillLoading: view.backfillLoading || historyLoading,
     backfillNotice: view.backfillNotice,
+    olderResting: view.olderResting,
+    olderRowsRead: view.olderRowsRead,
+    revealReadRows: view.revealReadRows,
+    resumeOlder: view.resumeOlder,
     loadOlder: view.loadOlder,
     loadHistoryGap: view.loadHistoryGap,
     showLatest: view.showLatest,

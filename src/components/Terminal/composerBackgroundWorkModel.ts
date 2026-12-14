@@ -4,7 +4,6 @@ import type { BackgroundProcessEntry } from "../../lib/backgroundProcesses";
 import { groupBackgroundProcesses, isObservedProcess, type BackgroundProcessMember } from "../../lib/backgroundProcessGroups";
 import type { ChildTranscriptAuthority } from "../../lib/childTranscript";
 import type { ProviderBackgroundRoster } from "../../lib/providerSignals";
-import { activityLabel } from "../../../packages/plugin-sdk/src/activityLabel";
 
 export interface ComposerBackgroundWorkItem {
   id: string;
@@ -91,6 +90,8 @@ const SHELL_INTERPRETERS = new Set(["sh", "bash", "zsh", "dash"]);
 const POWERSHELL_INTERPRETERS = new Set(["pwsh", "powershell"]);
 const SCRIPT_INTERPRETERS = new Set(["node", "npx", "bun", "bunx", "deno", "python", "python3", "py", "ruby", "perl", "tsx", "ts-node"]);
 const CODE_FLAGS = new Set(["-e", "--eval", "-c", "-p", "--print"]);
+const SHELL_SYNTAX_WORDS = new Set(["if", "then", "else", "fi", "for", "while", "until", "do", "done", "case", "esac", "function", "test", "export", "set", "eval", "true", "false"]);
+const PLAIN_WORD = /^[\p{L}\p{N}_.@:+=-]+$/u;
 const VALUE_FLAGS = new Set(["-o", "-p", "--package", "-executionpolicy", "-windowstyle", "--import", "-r", "--require", "-m"]);
 
 function truncateLabel(value: string, max = 24): string {
@@ -180,7 +181,7 @@ export function backgroundCommandName(command: string): string {
   while (index < rawTokens.length && (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rawTokens[index]) || rawTokens[index] === "env" || rawTokens[index] === "nohup")) {
     index++;
   }
-  if (index >= rawTokens.length) return activityLabel({ toolKind: "command", toolInput: { command } });
+  if (index >= rawTokens.length) return BACKGROUND_PROCESS_NAME;
 
   const head = executableLeaf(rawTokens[index]).toLowerCase();
   const isInterpreter = SHELL_INTERPRETERS.has(head) || POWERSHELL_INTERPRETERS.has(head) || SCRIPT_INTERPRETERS.has(head);
@@ -202,14 +203,12 @@ export function backgroundCommandName(command: string): string {
   }
 
   const target = executableLeaf(rawTokens[index]);
-  if (!target) return activityLabel({ toolKind: "command", toolInput: { command } });
+  if (!PLAIN_WORD.test(target) || SHELL_SYNTAX_WORDS.has(target.toLowerCase())) return BACKGROUND_PROCESS_NAME;
   const next = rawTokens[index + 1];
   const includeArg = Boolean(
     next
     && !next.startsWith("-")
-    && !isRedirectionToken(next)
-    && !/[\r\n]/.test(next)
-    && !/[\\/]/.test(next),
+    && PLAIN_WORD.test(next),
   );
   const label = includeArg ? `${target} ${next}` : target;
   return truncateLabel(label, 24);

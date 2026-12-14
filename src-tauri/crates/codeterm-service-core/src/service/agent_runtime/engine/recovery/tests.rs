@@ -100,6 +100,126 @@ fn cancellation_retires_only_the_observed_generation() {
 }
 
 #[test]
+fn a_large_chat_opens_with_its_own_limit_and_stop_reaches_it() {
+    let control = Control::default();
+    let usual = Duration::from_secs(30);
+    assert_eq!(control.opening_limit(), ATTEMPT_TIMEOUT);
+    assert_eq!(control.reply_limit(usual), usual);
+    assert!(!control.cancel_for_stop());
+
+    let pending = control.observe();
+    {
+        let _active = Active(&control);
+        control.starting.store(true, Ordering::Release);
+        assert!(control.cancel_for_stop(), "Stop reaches a small chat too");
+        assert!(*pending.borrow());
+        assert!(!control.active(), "a first start is not a recovery");
+        control.may_be_large.store(true, Ordering::Release);
+        assert_eq!(control.opening_limit(), LARGE_CHAT_TIMEOUT);
+        assert_eq!(control.reply_limit(usual), LARGE_CHAT_TIMEOUT);
+    }
+    assert_eq!(control.opening_limit(), ATTEMPT_TIMEOUT);
+    assert!(!control.cancel_for_stop());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_waited_before_the_chat_was_sized_waits_as_long_as_the_opening() {
+    let control = Control::default();
+    let never = control.within_opening(std::future::pending::<()>());
+    assert_eq!(never.await, Err(RuntimeFailure::Deadline));
+
+    let since = Instant::now();
+    let sized = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        control.may_be_large.store(true, Ordering::Release);
+    };
+    let opened = tokio::time::sleep(Duration::from_secs(200));
+    let (waited, ()) = tokio::join!(control.within_opening(opened), sized);
+    assert_eq!(waited, Ok(()));
+    assert_eq!(since.elapsed().as_secs(), 200);
+}
+
+/// Starts the chat with an agent that never answers the resume, and gives up as `give_up` says.
+fn give_up_first_start(
+    give_up: impl Fn(ServiceContext, String, Arc<Session>),
+) -> (Arc<Session>, RuntimeFailure) {
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let svc = &fixture.service;
+    let session = for_tab(&tab).unwrap();
+    unload(&session);
+    let (entered, resume_request) = tokio::sync::oneshot::channel();
+    let entered = Mutex::new(Some(entered));
+    assert!(svc
+        .set_ext(TestProcessFactory(Box::new(move || {
+            let entered = entered.lock().take();
+            assert!(entered.is_some(), "nobody asked for another attempt");
+            Ok(serve_resume(false, entered))
+        })))
+        .is_ok());
+    let (result, ended) = crate::async_runtime::block_on(async {
+        let start = super::super::ensure(svc, &tab);
+        let stop = async {
+            tokio::time::timeout(Duration::from_secs(10), resume_request)
+                .await
+                .unwrap()
+                .unwrap();
+            let ended = session.process.lock().as_ref().unwrap().ended.clone();
+            give_up(svc.clone(), tab.clone(), session.clone());
+            ended
+        };
+        tokio::join!(start, stop)
+    });
+    assert!(ended.borrow().is_some(), "the agent process has ended");
+    assert!(session.process.lock().is_none());
+    assert!(matches!(
+        session.state.lock().phase,
+        RuntimePhase::Degraded { .. }
+    ));
+    (session, result.err().expect("the start was given up"))
+}
+
+#[test]
+fn stop_ends_the_agent_of_a_first_start() {
+    let (_, failure) = give_up_first_start(|_, tab, _| {
+        assert!(super::super::cancel_recovery_for_stop(&tab));
+    });
+    assert!(matches!(
+        failure,
+        RuntimeFailure::ProcessExited {
+            requested: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_large_chat_past_its_limit_ends_its_agent_and_is_not_started_again() {
+    let (session, failure) = give_up_first_start(|svc, tab, session| {
+        announce_large(&svc, &tab, &session);
+        let state = svc.mux.read().get_tab(&tab).unwrap().clone();
+        assert_eq!(state.agent_runtime_state.unwrap()["openingLarge"], true);
+        let process = session.process.lock().clone().unwrap();
+        process.client.close(RuntimeFailure::Deadline);
+    });
+    assert_eq!(failure, RuntimeFailure::Deadline);
+    assert_eq!(session.recovery.exhausted_counts(), Some((1, 1)));
+}
+
+#[test]
+fn an_agent_that_already_runs_says_that_a_large_chat_is_opening() {
+    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
+    let session = for_tab(&tab).unwrap();
+    let published = || {
+        let target = fixture.service.mux.read().get_tab(&tab).unwrap().clone();
+        target.agent_runtime_state.unwrap()
+    };
+    session.state.lock().phase = RuntimePhase::Unloaded { reason: None };
+    announce_large(&fixture.service, &tab, &session);
+    assert_eq!(published()["state"], "loading");
+    assert_eq!(published()["openingLarge"], true);
+}
+
+#[test]
 fn exact_session_recovers_and_resets_budget_after_ready() {
     let source = RUNTIME_FIXTURE_SOURCE.replace(
         "if (op.kind === 'resumeThread') return",

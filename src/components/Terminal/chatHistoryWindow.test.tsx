@@ -16,7 +16,6 @@ import {
   CHAT_WINDOW_SIZE,
   chatWindowProjection,
   chatWindowRange,
-  slideChatWindowOlder,
   timelineItemKey,
 } from "./chatWindow";
 import {
@@ -31,6 +30,11 @@ import { useChatScroll } from "./useChatScroll";
 
 function assert(condition: unknown, label: string): asserts condition {
   if (!condition) throw new Error(label);
+}
+
+function slideChatWindowOlder(items: readonly TimelineItem[], anchorKey: string | null): string | null {
+  const { start, end } = chatWindowRange(items, anchorKey);
+  return start <= 0 ? anchorKey : timelineItemKey(items[Math.max(1, end - Math.min(160, start)) - 1]);
 }
 
 class ResizeObserverStub {
@@ -180,7 +184,6 @@ function HistoryHarness({ cacheKey }: { cacheKey: string }) {
   }, [cacheKey]);
 
   const loadOlder = useCallback(() => {
-    scrollAuthority.prepareForHistoryPrepend();
     if (range.start > 0) {
       setWindowAnchorKey(slideChatWindowOlder(timeline, windowAnchorKey));
       return;

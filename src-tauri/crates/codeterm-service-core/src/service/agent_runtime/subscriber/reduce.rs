@@ -17,8 +17,6 @@ pub(super) enum Outcome {
         reason: Reason,
         forged_native_prompt: bool,
     },
-    /// The thread changes inside this group, so the frames around it need their own reduction.
-    Split,
     Superseded,
 }
 
@@ -132,11 +130,6 @@ impl Host<'_> {
             || validate_host_runtime_events(&context, &stamped).is_err()
         {
             return Outcome::rejected(Reason::Limit);
-        }
-        let replaces_thread =
-            |event: &AgentRuntimeEvent| matches!(event, AgentRuntimeEvent::ThreadReplaced { .. });
-        if frames.len() > 1 && reduced.events.iter().any(replaces_thread) {
-            return Outcome::Split;
         }
         let unsurfaced = self
             .refuse_unmapped(&context, frames, &reduced.events)
@@ -255,10 +248,10 @@ impl Host<'_> {
             "[agent-runtime] epoch={} a provider request was not answered: {reason}",
             self.epoch
         );
-        super::super::declared_controls::notice(
+        super::bookkeeping::tell_in_turn(
             self.svc,
             self.session,
-            "A request from the provider could not be answered. Stop the turn if it does not continue.".into(),
+            "Domios could not answer a request from the agent. If the agent does not go on, stop it and send your message again.",
         );
     }
 }

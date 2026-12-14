@@ -12,6 +12,20 @@ pub(super) fn probe() -> AuthStatusProbe {
     }
 }
 
+/// Clouds whose sign-in lives outside this agent, so the CLI reports no account of its own.
+fn external_provider(record: &Value) -> Option<&'static str> {
+    Some(match record["apiProvider"].as_str()? {
+        "bedrock" => "Amazon Bedrock",
+        "vertex" => "Google Vertex AI",
+        "foundry" => "Microsoft Foundry",
+        "gateway" => "Gateway",
+        "anthropicAws" => "Anthropic on AWS",
+        "anthropicGoogleCloud" => "Anthropic on Google Cloud",
+        "mantle" => "Mantle",
+        _ => return None,
+    })
+}
+
 pub(super) fn auth(record: &Value) -> Option<AuthStatus> {
     let field = |key: &str| -> Option<Option<String>> {
         match record.get(key) {
@@ -22,9 +36,18 @@ pub(super) fn auth(record: &Value) -> Option<AuthStatus> {
             _ => None,
         }
     };
+    let logged_in = record.get("loggedIn")?.as_bool()?;
+    let reported = field("authMethod")?;
+    let auth_method = match reported.as_deref() {
+        // Access through a cloud or gateway is paid for outside the subscription.
+        _ if logged_in && external_provider(record).is_some() => Some("api".to_owned()),
+        Some("api_key_helper") => Some("api_key".to_owned()),
+        Some("oauth_token") => Some("oauth".to_owned()),
+        _ => reported,
+    };
     Some(AuthStatus {
-        logged_in: record.get("loggedIn")?.as_bool()?,
-        auth_method: field("authMethod")?,
+        logged_in,
+        auth_method,
         subscription_type: field("subscriptionType")?,
         config_directory: field("configDirectory")?,
     })
@@ -36,16 +59,18 @@ pub(super) fn identity(
     if record["loggedIn"] != true {
         return None;
     }
-    let email = record["email"].as_str()?;
-    if !email.contains('@') || !email.bytes().all(|byte| (33..=126).contains(&byte)) {
-        return None;
-    }
-    let identity = crate::provider_account::storage::AccountIdentity {
-        subject: email.into(),
-        label: email.into(),
+    let identity = |subject: &str, label: &str| {
+        let identity = crate::provider_account::storage::AccountIdentity {
+            subject: subject.into(),
+            label: label.into(),
+        };
+        identity.validate().ok().map(|_| identity)
     };
-    identity.validate().ok()?;
-    Some(identity)
+    record["email"]
+        .as_str()
+        .filter(|email| email.contains('@') && email.bytes().all(|byte| (33..=126).contains(&byte)))
+        .and_then(|email| identity(email, email))
+        .or_else(|| identity(record["apiProvider"].as_str()?, external_provider(record)?))
 }
 
 /// A past-due subscription carries the same codes as a disabled organization; only the billing page tells them apart.

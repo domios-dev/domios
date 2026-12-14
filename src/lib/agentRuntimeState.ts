@@ -46,9 +46,14 @@ export interface RuntimeAuthAuthority {
   targetInstallationId?: string | null;
   targetAccount?: string | null;
   accountLabel?: string | null;
+  organization?: string | null;
   billingMode?: "subscription" | "api" | "sso" | "unknown";
+  /** Cloud or gateway used instead of the provider's own service. */
+  apiProvider?: string | null;
   confirmedBillingMethod?: "subscription" | "api" | "sso" | null;
   billingConfirmationRequired?: boolean;
+  /** How the sign-in is paid for while a key beside it waits for an answer. */
+  signInBillingMode?: "subscription" | "api" | "sso" | null;
   cliAuth: "authenticated" | "signed_out" | "unknown";
   sdkAuth: "authorized" | "missing" | "unknown";
   entitlement: "verified" | "blocked_unverified" | "api_key_authorized" | "not_required" | "unknown";
@@ -57,16 +62,46 @@ export interface RuntimeAuthAuthority {
   recoveryAction?: string | null;
 }
 
+/** `id` names the account signed in now, so a click can only accept the one that was shown. */
+export interface RuntimeAccountChange { from: string; to: string; id: string }
+
+const API_PROVIDER_NAMES: Record<string, string> = {
+  bedrock: "Amazon Bedrock",
+  vertex: "Google Vertex AI",
+  foundry: "Microsoft Foundry",
+  anthropicAws: "Anthropic on AWS",
+  anthropicGoogleCloud: "Anthropic on Google Cloud",
+  mantle: "Mantle",
+  gateway: "Gateway",
+};
+
+/** How this account is paid for, in the words the person knows. */
+export function runtimeAccountMode(authority: RuntimeAuthAuthority | null | undefined): string | null {
+  if (authority?.apiProvider) return API_PROVIDER_NAMES[authority.apiProvider] ?? "Gateway";
+  if (authority?.billingMode === "subscription") return "Subscription";
+  if (authority?.billingMode === "api") return "API key";
+  if (authority?.billingMode === "sso") return "Organization sign-in";
+  return null;
+}
+
+/** The sign-in on this computer now belongs to another account than this conversation used. */
+export function runtimeAccountChange(state: AgentRuntimeState | null | undefined): RuntimeAccountChange | null {
+  return state?.accountInUse?.change ?? null;
+}
+
 export function runtimeAuthBlockedAfterSignIn(state: AgentRuntimeState | null | undefined): boolean {
+  if (runtimeAccountChange(state)) return true;
   const authority = state?.authAuthority;
-  if (!authority?.skipLogin) return false;
-  if (authority.allowedForInference === true) return false;
-  if (authority.allowedForInference === false) return true;
-  return Boolean(
-    authority.billingConfirmationRequired
-    || authority.sdkAuth === "missing"
-    || authority.entitlement === "blocked_unverified",
-  );
+  if (!authority?.skipLogin || authority.allowedForInference === true) return false;
+  // Without an explicit block the host checks the account again on the next message.
+  return Boolean(authority.billingConfirmationRequired || authority.entitlement === "blocked_unverified");
+}
+
+/** What this computer uses now, when the person chose another way to pay. */
+export function runtimeBillingChanged(authority: RuntimeAuthAuthority): "subscription" | "api" | "sso" | null {
+  const now = authority.apiProvider ? "api" : authority.billingMode;
+  const chosen = authority.confirmedBillingMethod;
+  return chosen && now && now !== "unknown" && now !== chosen ? now : null;
 }
 
 export interface RuntimeAuthBlockedSummary {
@@ -79,32 +114,37 @@ export function runtimeAuthBlockedSummary(
   state: AgentRuntimeState | null | undefined,
 ): RuntimeAuthBlockedSummary | null {
   if (!runtimeAuthBlockedAfterSignIn(state)) return null;
+  const change = runtimeAccountChange(state);
+  if (change) {
+    return {
+      title: `This tab used ${change.from}`,
+      detail: `You're now signed in with ${change.to}. Continue with it, or sign in with the first account again in your terminal.`,
+      composerReason: "Choose which account to continue with.",
+    };
+  }
   const authority = state!.authAuthority!;
   if (authority.billingConfirmationRequired) {
+    const signIn = (authority.signInBillingMode ?? "subscription") === "subscription" ? "subscription" : "sign-in";
     return {
-      title: "Confirm how this account is billed",
-      detail: "You are already signed in. Confirm the billing mode for this account to continue without signing in again.",
-      composerReason: "Confirm account billing to send messages.",
+      title: `Use your ${signIn} or your API key?`,
+      detail: "Both are set up on this computer. An API key is paid for separately. Domios remembers your choice.",
+      composerReason: `Choose your ${signIn} or your API key to send messages.`,
     };
   }
-  if (authority.billingMode === "subscription" && authority.entitlement === "blocked_unverified") {
+  const changedTo = runtimeBillingChanged(authority);
+  if (changedTo) {
+    const chosen = runtimeAccountMode({ ...authority, apiProvider: null, billingMode: authority.confirmedBillingMethod! });
+    const now = runtimeAccountMode(authority);
     return {
-      title: "Subscription access is unavailable here",
-      detail: "You are already signed in, but this subscription account could not be used in this tab. Check the account and billing method in Account settings, then recheck access.",
-      composerReason: "Subscription access is unavailable here. Update account access and recheck.",
-    };
-  }
-  if (authority.sdkAuth === "missing") {
-    return {
-      title: "SDK access could not be verified",
-      detail: "You are already signed in, but SDK runtime access is not ready for this account. Update account setup in Account settings, then recheck access.",
-      composerReason: "SDK access is not ready for this account. Update setup and recheck.",
+      title: `You chose ${chosen}, but this computer now uses ${now}`,
+      detail: `${changedTo === "subscription" ? "" : `${now} is paid for separately. `}Continue with ${now}, or set up ${chosen} again in your terminal.`,
+      composerReason: "Choose how to pay before sending messages.",
     };
   }
   return {
-    title: "Account access needs attention",
-    detail: "You are already signed in, but this account's billing authority does not allow sending here. Update account setup in Account settings, then recheck access.",
-    composerReason: "Account access is blocked. Update account setup and recheck.",
+    title: "This account can't be used in this tab",
+    detail: "You're signed in, but this account isn't available here. Choose another one in Account settings.",
+    composerReason: "Choose another account to send messages.",
   };
 }
 
@@ -113,6 +153,8 @@ export interface AgentRuntimeState {
   autoRestart?: { attempt: number; limit: number };
   /** Single authoritative restore state per tab; cleared when state === "loaded". */
   restoreState?: RuntimeRestoreState | null;
+  /** The agent is loading a chat big enough to take minutes. */
+  openingLarge?: boolean;
   /** Mirrors restoreState.mismatches[0] when restoreState.kind === "store_mismatch". */
   storeMismatch?: RuntimeStoreRootMismatch | null;
   agentName?: string;
@@ -121,6 +163,8 @@ export interface AgentRuntimeState {
   backgroundProcesses?: import("./backgroundProcesses").BackgroundProcessSnapshot;
   controls?: import("@codeterm/plugin-sdk").RuntimeSettings;
   authentication?: import("@codeterm/plugin-sdk").RuntimeAuthentication;
+  /** What a runtime that has not started yet is waiting for, such as a download. */
+  startupNote?: string | null;
   notice?: string | null;
   accessFailure?: string | null;
   requiredSecrets?: string[];
@@ -137,6 +181,8 @@ export interface AgentRuntimeState {
   };
   auth?: "signedIn"|"signedOut"|"unknown";
   authAuthority?: RuntimeAuthAuthority | null;
+  /** Set when the account signed in now is not the one this conversation uses. */
+  accountInUse?: { change?: RuntimeAccountChange | null } | null;
   loginCodeInput?: boolean;
   codeSubmission?: {
     status: "submitted" | "accepted" | "completed" | "uncertain" | "failed";
@@ -314,8 +360,8 @@ export function runtimeStatusPresentation(state: AgentRuntimeState | null, start
     label: "Sign-in required", reason: "Sign in to continue.", details: null, canRetry: true };
   if (runtimeResponseDeadlinePending(state)) {
     if (startupOwned) return null;
-    return { severity: "transient" as const, label: "Agent runtime is taking longer than usual",
-      reason: "The current runtime response is still pending.",
+    return { severity: "transient" as const, label: "The agent is taking longer than usual",
+      reason: "It is still working.",
       details: state?.reason?.trim() || state?.historyError?.trim() || null, canRetry: false };
   }
   if (state?.state === "loaded" && state.history === "failed") {

@@ -5,6 +5,7 @@ import { json, runtimeItems } from "./runtimeMessages";
 import { object, text } from "./runtimeProtocol";
 import { durationMilliseconds } from "./activity";
 import { commandText } from "./execWrapper";
+import { findingsRow, saidStart } from "./runtimeReview";
 
 export function storedHistoryAvailable(sessionId: string, head: string | null): boolean {
   if (!sessionId || !head) return false;
@@ -17,11 +18,12 @@ export function storedHistoryAvailable(sessionId: string, head: string | null): 
   }
 }
 
-export function projectHistoryItem(raw: unknown, seq: number, turn: string | undefined, timestamp: unknown, parent?: string): ChatMsg[] {
+export function projectHistoryItem(raw: unknown, seq: number, turn: string | undefined, timestamp: unknown, parent?: string, next?: string): ChatMsg[] {
   const source = object(raw);
+  const found = findingsRow(source,seq,next);
   const rows:ChatMsg[] = source.historyTruncated === true
     ? [{id:String(source.id),seq,type:"system",content:"[content truncated: history item exceeds display budget]"}]
-    : boundHistoryRows(runtimeItems(historyItem(raw), seq));
+    : boundHistoryRows([...runtimeItems(historyItem(raw), seq),...(found ? [found] : [])]);
   for (const row of rows) {
     const spawn = source.type === "collabAgentToolCall" && source.tool === "spawnAgent" && source.senderThreadId === parent;
     const started = source.type === "subAgentActivity" && source.kind === "started"
@@ -99,6 +101,7 @@ function unreadableNotice(sessionId: string, turn: string): ChatMsg {
 
 function projectStoredRecords(sessionId: string, records: Iterable<unknown>, fromStart: boolean): ChatMsg[] {
   const rows = new Map<string, ChatMsg>();
+  let review: Record<string, unknown> | undefined;
   let turn: string | undefined, started: {turn: string; rows: number} | undefined, unreadable = false, first = fromStart;
   const add = (projected: ChatMsg[]) => {
     for (const row of projected) {
@@ -123,7 +126,12 @@ function projectStoredRecords(sessionId: string, records: Iterable<unknown>, fro
     } else if (record.type === "event_msg" && payload.type === "item_completed" && payload.thread_id === sessionId) {
       const itemTurn = text(payload.turn_id);
       if (!itemTurn || !text(object(payload.item).id)) throw new Error("Stored runtime item identity missing");
-      add(projectHistoryItem(recordedItem(payload.item), rows.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId));
+      const item = recordedItem(payload.item), said = saidStart(item);
+      const projected = projectHistoryItem(item, rows.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+      const found = review && said && `${review.id}:findings`;
+      if (found && rows.get(found)?.toolFlowId === itemTurn && !findingsRow(review!,0,said)) rows.delete(found);
+      review = item;
+      add(projected);
     } else if (legacy) {
       const at = Date.parse(String(record.timestamp)), output = legacyOutputRow(record), item = legacyItem(record);
       if (output) add(boundHistoryRows([output]).map(row => ({...row,...(turn ? {toolFlowId:turn} : {})})));

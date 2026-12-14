@@ -400,17 +400,14 @@ check("rate limits merge sparse updates without token counts",()=> {
 check("async question retains native values and formats ordinary input",()=> {
   const frame:RuntimeFrame={kind:"notification",method:"item/completed",params:{threadId:ctx.threadId!,turnId:"turn-a",item:{type:"agentMessage",id:"async",delivery:"async",text:"Choose",questions:[{id:"q",title:"Pick",options:[{id:"native-value",label:"Display label"},"Exact string"]}]}}};
   const result=hooks.runtimeReduce(ctx,null,[frame,frame]);
-  assert.deepEqual(plain(result.events),[{kind:"question",threadId:ctx.threadId!,itemId:"async",questions:[{id:"q",text:"Pick",options:[{value:"native-value",label:"Display label"},{value:"Exact string",label:"Exact string"}]}],response:"message"}]);
+  const said=plain(result.events[0]);
+  assert.equal(said.kind === "chatItem" && said.item.content,"Choose");
+  assert.deepEqual(plain(result.events.slice(1)),[{kind:"question",threadId:ctx.threadId!,itemId:"async",questions:[{id:"q",text:"Pick",options:[{value:"native-value",label:"Display label"},{value:"Exact string",label:"Exact string"}]}],response:"message"}]);
   const operation:Operation={kind:"answerQuestion",threadId:ctx.threadId!,itemId:"async",answers:[{questionId:"q",values:["native-value"]}]};
   const plan=hooks.runtimePlan(ctx,operation);
   assert.equal(plan.action.kind,"questionAnswer");
   if(plan.action.kind === "questionAnswer") assert.deepEqual(JSON.parse(plan.action.input.text),{itemId:"async",answers:[{questionId:"q",values:["native-value"]}]});
-  const restored=hooks.runtimeReduce({...ctx,epoch:2},result.state,[frame]);assert.equal(restored.events[0].kind,"question");
-});
-check("blocking question sends native id instead of display label",()=> {
-  const context={...ctx,pendingRequest:{requestId:"q",method:"item/tool/requestUserInput",params:{questions:[{id:"q1",question:"Choose",options:[{value:"native",label:"Display"}]}]}}};
-  const plan=hooks.runtimePlan(context,{kind:"answer",requestId:"q",answer:{kind:"choice",values:["native"]}});
-  assert.deepEqual(plain(plan.action),{kind:"reply",requestId:"q",result:{kind:"success",value:{answers:{q1:{answers:["native"]}}}}});
+  const restored=hooks.runtimeReduce({...ctx,epoch:2},result.state,[frame]);assert.deepEqual(plain(restored.events.map(event=>event.kind)),["chatItem","question"]);
 });
 check("provider timestamps become epoch ms and receipt time stays host owned",()=> {
   const events=hooks.runtimeReduce(ctx,null,[{kind:"notification",method:"turn/started",params:{threadId:ctx.threadId!,turn:{id:"goal-a",startedAt:100}}},
@@ -523,7 +520,7 @@ check("reinitialize response auth is part of the full replay event stream",()=> 
   assert.throws(()=>replay(fixture));
 });
 console.log(`runtime full event hooks: ${count} checks passed`);
-check("display JSON is identical for recursively reordered frame keys",()=> {
+check("displayed values are identical for recursively reordered frame keys",()=> {
   const frame:RuntimeFrame={kind:"notification",method:"item/completed",params:{threadId:ctx.threadId!,turnId:"turn-a",item:{id:"ordered",type:"mcpToolCall",server:"fixture",tool:"lookup",status:"completed",
     arguments:{z:{b:2,a:1},a:[{z:4,a:3}],"2":"two","10":"ten"},result:{content:[{type:"text",text:"Found"}],metadata:{z:2,a:1},isError:false}}}};
   function reorder(value:JsonValue):JsonValue {
@@ -535,9 +532,9 @@ check("display JSON is identical for recursively reordered frame keys",()=> {
   const first=hooks.runtimeReduce(ctx,null,[frame]).events[0];const second=hooks.runtimeReduce(ctx,null,[reversed]).events[0];
   assert.ok(first.kind === "chatItem" && second.kind === "chatItem");
   assert.deepEqual(plain(first),plain(second));
-  assert.equal(first.item.toolSummary,'{\n  "10": "ten",\n  "2": "two",\n  "a": [\n    {\n      "a": 3,\n      "z": 4\n    }\n  ],\n  "z": {\n    "a": 1,\n    "b": 2\n  }\n}');
+  assert.equal(first.item.toolSummary,"10: ten, 2: two, a: a: 3, z: 4, z: a: 1, b: 2");
   assert.equal(first.item.toolArgs,first.item.toolSummary);
-  assert.equal(first.item.toolResult,'{\n  "content": [\n    {\n      "text": "Found",\n      "type": "text"\n    }\n  ],\n  "isError": false,\n  "metadata": {\n    "a": 1,\n    "z": 2\n  }\n}');
+  assert.equal(first.item.toolResult,"Found");
   const prompt:RuntimeFrame={kind:"request",requestId:"permissions",method:"item/permissions/requestApproval",params:{threadId:ctx.threadId!,permissions:{z:{b:2,a:1},a:3}}};
   assert.deepEqual(plain(hooks.runtimeReduce(ctx,null,[prompt]).events),plain(hooks.runtimeReduce(ctx,null,[{...prompt,params:reorder(prompt.params)}]).events));
 });
@@ -688,7 +685,9 @@ check("default model and effective effort survive thread start and resume verifi
   const resumed=hooks.runtimeResponse(context,resume,hooks.runtimePlan(context,resume).state,{kind:"success",value:effective});
   if(resumed.kind !== "continue")throw new Error("Expected identity verification");
   const verified=plain(hooks.runtimeResponse(context,resume,resumed.plan.state,{kind:"success",value:{thread:{id:ctx.threadId!,model:"stale-snapshot-model"}}}));
-  assert.deepEqual(verified,complete);
+  if(verified.kind !== "complete" || complete.kind !== "complete")throw new Error("Expected loaded settings");
+  assert.deepEqual(verified.result,complete.result);
+  assert.deepEqual(verified.events?.map(event=>event.kind),["notice"],"the person asked for Full access and got less");
   const omitted=hooks.runtimeResponse(context,resume,hooks.runtimePlan(context,resume).state,{kind:"success",value:{thread:{id:ctx.threadId!},model:null,reasoningEffort:null}});
   if(omitted.kind !== "continue")throw new Error("Expected verification");
   const fallback=plain(hooks.runtimeResponse(context,resume,omitted.plan.state,{kind:"success",value:{thread:{id:ctx.threadId!}}}));
@@ -833,8 +832,9 @@ check("verified descendant approvals surface on the root without adopting the ch
     assert.equal(prompt.threadId,ctx.threadId);assert.equal(prompt.requestId,37);
     assert.deepEqual(plain(prompt.permission ?? null),method.endsWith("/requestApproval") ? {action:"other",options:[]} : null);
     assert.deepEqual(plain(result.events[1]),{kind:"turnState",threadId:ctx.threadId!,state:"needs_input",detail:method.endsWith("/requestApproval") ? "awaitingApproval" : "awaitingInput",turnId:"root-turn"});
-    const value=method === "item/permissions/requestApproval" ? "deny" : method === "item/tool/requestUserInput" ? "Yes" : "decline";
-    const answer=plain(hooks.runtimePlan({...context,pendingRequest:{requestId:37,method,params}},{kind:"answer",requestId:37,answer:{kind:"choice",values:[value]}}));
+    const given=method === "item/tool/requestUserInput" ? {kind:"text" as const,text:JSON.stringify({action:"answer",answers:{q:"Yes"}})}
+      : {kind:"choice" as const,values:[method === "item/permissions/requestApproval" ? "deny" : "decline"]};
+    const answer=plain(hooks.runtimePlan({...context,pendingRequest:{requestId:37,method,params}},{kind:"answer",requestId:37,answer:given}));
     assert.equal(answer.action.kind,"reply");
     if(answer.action.kind !== "reply")throw new Error("Expected exact reply");
     assert.equal(answer.action.requestId,37);
@@ -1094,12 +1094,12 @@ check("stalled call remains running until the exact superseding turn event",()=>
   const finished=hooks.runtimeReduce(fixture.context,prefix.state,frames.slice(4));
   const stalled=finished.events.find(event=>event.kind === "chatItem" && event.item.id === "call-stalled");
   assert.equal(stalled?.kind === "chatItem" && stalled.item.toolStatus,"abandoned");
-  assert.equal(finished.events.filter(event=>event.kind === "chatItem" && event.item.systemSubtype === "turn_abandoned").length,1);
+  assert.equal(finished.events.filter(event=>event.kind === "chatItem" && event.item.id.endsWith(":abandoned")).length,1);
   assert.equal(hooks.runtimeReduce(fixture.context,finished.state,[frames[4]]).events.some(event=>event.kind === "chatItem"),false);
   const late:RuntimeFrame={kind:"notification",method:"item/completed",params:{threadId:fixture.context.threadId!,turnId:"turn-stalled",item:{id:"call-stalled",type:"commandExecution",status:"completed"}}};
   assert.deepEqual(plain(hooks.runtimeReduce(fixture.context,finished.state,[late]).events),[]);
   const reset=hooks.runtimeReduce({...fixture.context,epoch:fixture.context.epoch+1},finished.state,[frames[4]]);
-  assert.equal(reset.events.some(event=>event.kind === "chatItem" && event.item.systemSubtype === "turn_abandoned"),false);
+  assert.equal(reset.events.some(event=>event.kind === "chatItem" && event.item.id.endsWith(":abandoned")),false);
 });
 console.log(`runtime lifecycle regressions: ${count} checks passed`);
 

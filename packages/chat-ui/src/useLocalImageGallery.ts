@@ -28,7 +28,7 @@ export function useLocalImageGallery(directive: LocalArtifactDirective, fullscre
   // Every new path set, scope or reload starts a generation; a retry that finishes in an older one is dropped.
   const scope = useRef(0);
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     scope.current += 1;
     const paths = JSON.parse(key) as string[];
     // A gallery that grows while a message streams keeps the images it already shows; only Reload reads them again.
@@ -43,12 +43,12 @@ export function useLocalImageGallery(directive: LocalArtifactDirective, fullscre
     let delivered = slots.some(slot => !slot.pending);
     setImages(slots);
     if (!delivered) loaded.current?.(null);
-    void loadGallerySlots(missing.map(index => paths[index]), path => loadLocalArtifact(previewPath ?? path, "image", tabId), (position, result) => {
+    void loadGallerySlots(missing.map(index => paths[index]), path => loadLocalArtifact(previewPath ?? path, "image", tabId, undefined, controller.signal), (position, result) => {
       const index = missing[position];
       setImages(previous => previous.map((slot, at) => at === index ? settled(slot, result) : slot));
       if (!delivered && "file" in result) { delivered = true; loaded.current?.(result.file); }
-    }, () => cancelled);
-    return () => { cancelled = true; };
+    }, () => controller.signal.aborted);
+    return () => { controller.abort(); };
   }, [key, tabId, generation, name, previewPath]);
   useEffect(() => { if (fullscreenRequest) setOpen(0); }, [fullscreenRequest]);
   // Retrying one unavailable tile reads only that file, so its neighbours never blink.

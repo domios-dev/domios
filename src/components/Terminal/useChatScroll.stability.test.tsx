@@ -584,7 +584,6 @@ describe("intentional viewport movement", () => {
     const anchor = domRows()[10].dataset.sourceMessageId!;
     const position = readerPosition(anchor);
 
-    await act(async () => hook!.prepareForHistoryPrepend());
     const end = transcriptBackfillCursor(transcript)!;
     const start = end - 8 * ROW_BYTES;
     commit({

@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { useChatSession } from "./useChatSession";
+import { useOlderRowsReveal } from "./useChatWindowView";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import type { ChatMsgEvent } from "./chatSessionAuthority";
 
@@ -42,9 +43,10 @@ async function main() {
   }) as Parameters<typeof __setInvokeForTest>[0]);
   const host = document.createElement("main");
   document.body.append(host);
-  let loadOlder: (() => Promise<unknown>) | undefined;
+  let loadOlder: (() => unknown) | undefined;
   function Harness() {
     const chat = useChatSession({ tabId: "rpc", agentSessionId: "thread", sessionBindingNonce: "nonce" });
+    useOlderRowsReveal(chat, false);
     loadOlder = chat.loadOlder;
     return createElement("output", null, chat.allMessages.map(({ id, content }) =>
       createElement("p", { key: id, "data-row-id": id }, content)));
