@@ -46,6 +46,37 @@ test("pages far above the reader are dropped and the cursor returns to the first
   assert.deepEqual(ids(again), ids(full));
 });
 
+test("a chat paged by row numbers puts far pages back on disk too, and never hides rows after renumbering", () => {
+  const item = (from: number, to: number, shift = 0) => ({
+    authority, range: { unit: "items" as const, start: from, end: to },
+    rows: Array.from({ length: to - from }, (_, index): NormalizedChatMessage => ({
+      id: `i-${from + index + shift}`, type: "assistant", content: "row",
+    })),
+  });
+  const commit = (state: TranscriptState, kind: "snapshot" | "backfill", batch: ReturnType<typeof item>) =>
+    reduceTranscript(state, { kind, ...batch });
+  let full = commit(createTranscriptState(), "snapshot", item(80, 100)).state;
+  while (transcriptBackfillCursor(full)! > 0) {
+    const end = transcriptBackfillCursor(full)!;
+    full = commit(full, "backfill", item(end - 10, end)).state;
+  }
+  const trimmed = trimReadingHistory(full, new Set(["i-0"]), "newer", 20);
+  assert.deepEqual(transcriptHole(trimmed)?.pageEnds, [40, 50, 60, 70, 80]);
+  assert.equal(transcriptRowCount(trimmed), 50);
+
+  const grown = commit(trimmed, "snapshot", item(85, 105)).state;
+  assert.equal(transcriptHole(grown)?.pageEnds.length, 5, "new rows at the tail leave the hole as it is");
+  let refilled = grown;
+  for (const end of transcriptHole(grown)!.pageEnds) refilled = commit(refilled, "backfill", item(end - 10, end)).state;
+  assert.equal(transcriptHole(refilled), null);
+  assert.deepEqual(ids(refilled), item(0, 105).rows.map((row) => row.id));
+
+  assert.equal(commit(trimmed, "backfill", item(30, 40, 3)).outcome, "rejected_range");
+  const renumbered = commit(trimmed, "snapshot", item(60, 90, 500)).state;
+  assert.equal(transcriptHole(renumbered), null);
+  assert.equal(transcriptBackfillCursor(renumbered), 60);
+});
+
 test("returning to the tail forgets the far pages and paging starts right above it", () => {
   const released = releaseReadHistory(trimReadingHistory(loaded(8), new Set(["m-9100"]), "newer", 20));
   assert.equal(transcriptHole(released), null);

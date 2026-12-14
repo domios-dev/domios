@@ -45,7 +45,9 @@ impl Attached {
         match &self.rows {
             Rows::Live(session) => {
                 let cache = session.cache.lock();
-                read(&mut cache.rows(), cache.rows().len())
+                let mut rows = cache.rows();
+                let total = rows.len();
+                read(&mut rows, total)
             }
             Rows::Kept(rows) => read(&mut rows.iter(), rows.len()),
         }

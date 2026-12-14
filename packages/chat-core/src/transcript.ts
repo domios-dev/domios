@@ -6,7 +6,7 @@ import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type Reconcil
 import { matchesMatchedRow, reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
-import { refillShedPage } from "./transcriptReading";
+import { refillShedPage, releaseReadHistory } from "./transcriptReading";
 import type { NormalizedChatMessage } from "./types";
 
 /** Half-open source window; byte boundaries align to complete records. */
@@ -36,6 +36,8 @@ export interface TranscriptSegment {
   places?: ReadonlyMap<string, ServerPlace>;
   /** The rows went back to disk while older history is read; `range` says which page brings them back. */
   shed?: boolean;
+  /** First and last row of a shed page, which must be in the page that comes back for it. */
+  shedEnds?: { first?: string; last?: string };
   rows: NormalizedChatMessage[];
 }
 
@@ -523,36 +525,15 @@ function reduceItems(
   const sameUnitSegments = state.segments.filter(
     (segment) => segment.range != null && rangeUnit(segment.range) === "items",
   );
-  const existingRanges = sameUnitSegments.map((segment) => segment.range as TranscriptRange);
-  const sameUnitEnd = existingRanges.length > 0
-    ? Math.max(...existingRanges.map((entry) => entry.end))
+  const sameUnitEnd = sameUnitSegments.length > 0
+    ? Math.max(...sameUnitSegments.map((segment) => segment.range!.end))
     : null;
   const disjointJump = batch.kind === "snapshot" && sameUnitEnd != null && sameUnitEnd < rangeInput.start;
   const mode: ReconcileMode = batch.kind === "snapshot" ? "snapshot" : "delta";
-
-  if (batch.kind === "backfill") {
-    if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== "items")) {
-      return { state, outcome: "rejected_range" };
-    }
-    const ranges = [...existingRanges, rangeInput];
-    const range: TranscriptRange = {
-      unit: "items",
-      start: Math.min(...ranges.map((entry) => entry.start)),
-      end: Math.max(...ranges.map((entry) => entry.end)),
-    };
-    const previousSameUnit = sameUnitSegments.length > 0
-      ? mergeBatchesById(sameUnitSegments.map((segment) => segment.rows))
-      : [];
-    const rows = mergeById(ownedRows(batch.authority, batch.rows), previousSameUnit);
-    const unrangedLive = state.segments.filter(
-      (segment) => segment.range == null && segment.placement !== "oldest",
-    );
-    return {
-      state: { ...state, segments: [...oldest, { kind: "backfill", range, rows }, ...unrangedLive] },
-      outcome: "adopted",
-    };
+  // Rows over a page that went back to disk mean new numbering, so that page can no longer be asked for.
+  if (!disjointJump && sameUnitSegments.some((segment) => segment.shed && segment.range!.end > rangeInput.start)) {
+    return reduceItems(releaseReadHistory(state), batch, limit);
   }
-
   const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), mode);
   if (disjointJump) {
     // Disjoint forward jump: drop stale pre-gap items so backfill pages the missed middle.
@@ -576,23 +557,26 @@ function reduceItems(
     };
   }
 
-  const ranges = [...existingRanges, rangeInput];
+  // Older pages stay apart, so a long read can put each of them back on disk.
+  const isOlderPage = (segment: TranscriptSegment) =>
+    segment.kind === "backfill" && segment.range!.end <= rangeInput.start;
+  const pages = sameUnitSegments.filter(isOlderPage);
+  const joined = sameUnitSegments.filter((segment) => !isOlderPage(segment));
+  const ranges = [...joined.map((segment) => segment.range!), rangeInput];
   const range: TranscriptRange = {
     unit: "items",
     start: Math.min(...ranges.map((entry) => entry.start)),
     end: Math.max(...ranges.map((entry) => entry.end)),
   };
-  const previousSameUnit = sameUnitSegments.length > 0
-    ? mergeBatchesById(sameUnitSegments.map((segment) => segment.rows))
-    : [];
-  const rows = mergeById(previousSameUnit, incoming, mode);
-  const coveredIds = new Set([...segmentRowIds(oldest), ...rows.map((row) => row.id)]);
+  const rows = mergeById(mergeBatchesById(joined.map((segment) => segment.rows)), incoming, mode);
+  const coveredIds = new Set([...segmentRowIds([...oldest, ...pages]), ...rows.map((row) => row.id)]);
   const liveTail = collectUnsupersededLiveTail(state, "items", range, coveredIds, false, limit);
   return {
     state: {
       ...state,
       segments: [
         ...oldest,
+        ...pages,
         { kind: batch.kind, range, rows },
         ...(liveTail.segment ? [liveTail.segment] : []),
       ],
@@ -846,7 +830,7 @@ export function reduceTranscript(
   if (batch.placement === "oldest" && batch.range == null) {
     return reduceSnapshot(based, batch, limit);
   }
-  if (batch.range?.unit === "items") {
+  if (batch.range?.unit === "items" && batch.kind !== "backfill") {
     return reduceItems(based, batch, limit);
   }
   if (batch.kind === "snapshot") return reduceSnapshot(based, batch, limit);
