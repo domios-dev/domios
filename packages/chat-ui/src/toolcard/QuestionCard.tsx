@@ -1,0 +1,26 @@
+import type { AskedQuestion, ToolEvent } from "@codeterm/chat-core";
+import { ToolCardFrame } from "./ToolCardFrame";
+
+/** What was asked and what was chosen; the provider's own wording appears only when no answer came. */
+export function QuestionCard({ event, questions, expanded, onToggle }: {
+  event: ToolEvent;
+  questions: readonly AskedQuestion[];
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const answered = questions.some((item) => item.answer);
+  const only = questions.length === 1 ? questions[0] : undefined;
+  const summary = only
+    ? only.answer ? `${only.question} ${only.answer}` : only.question
+    : questions.map((item) => item.answer ?? item.question).join(" · ");
+  const note = !answered && event.status !== "pending" ? event.result?.trim() : undefined;
+  return <ToolCardFrame event={event} title="Question" summary={summary} expanded={expanded} expandable onToggle={onToggle}>
+    <dl data-testid="toolcard-question" className="m-0 flex flex-col gap-2 text-xs" style={{ color: "var(--ct-fg)" }}>
+      {questions.map((item) => <div key={item.question}>
+        <dt className="whitespace-pre-wrap break-words" style={{ color: "var(--ct-muted-fg)" }}>{item.question}</dt>
+        {item.answer && <dd className="m-0 whitespace-pre-wrap break-words font-medium">{item.answer}</dd>}
+      </div>)}
+    </dl>
+    {note && !/^[[{]/.test(note) && <p className="mb-0 mt-2 whitespace-pre-wrap break-words text-xs" style={{ color: "var(--ct-muted-fg)" }}>{note}</p>}
+  </ToolCardFrame>;
+}

@@ -1,5 +1,5 @@
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
-import { materializeToolEvent } from "@codeterm/chat-core";
+import { askedQuestions, materializeToolEvent, proposedPlan } from "@codeterm/chat-core";
 import { useState } from "react";
 import { retainStreamedCommandShell } from "./toolPresentationState";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
@@ -15,9 +15,11 @@ import { EditRunCard } from "./toolcard/EditRunCard";
 import { FetchCard } from "./toolcard/FetchCard";
 import { FileDiffCards } from "./toolcard/FileDiffCards";
 import { GenericCard } from "./toolcard/GenericCard";
+import { QuestionCard } from "./toolcard/QuestionCard";
 import { ReadCard } from "./toolcard/ReadCard";
 import { RichResultCard } from "./toolcard/RichResultCard";
 import { SearchCard } from "./toolcard/SearchCard";
+import { PlanCard } from "./toolcard/PlanCard";
 import { TaskCard } from "./toolcard/TaskCard";
 import { StreamedCommandDetail } from "./toolcard/StreamedCommandDetail";
 import { ToolActivityStream, type RenderStreamAction } from "./toolcard/ToolActivityStream";
@@ -84,6 +86,9 @@ function ToolCallBubbleContent({
   // A structured source diff is the truthful record of the edit, so it replaces the old/new-string card.
   if (event.fileDiffs?.length) return <FileDiffCards event={event} initiallyExpanded={openDiffs} />;
 
+  const questions = askedQuestions(event);
+  if (questions) return <QuestionCard event={event} questions={questions} expanded={expanded} onToggle={() => onToggle(!expanded)} />;
+
   const shape = event.kind === "command" || event.kind === "codeterm" ? toolCommandShape(event) : null;
   if (shape?.kind === "group") {
     return <CommandGroupCard event={event} rows={shape.rows} expanded={expanded} onToggle={onToggle} {...codetermProps} />;
@@ -106,7 +111,10 @@ function ToolCallBubbleContent({
   case "fetch": return <FetchCard {...props} />;
   case "web":
   case "image": return <RichResultCard {...props} />;
-  case "generic": return <GenericCard {...props} />;
+  case "generic": {
+    const plan = proposedPlan(event);
+    return plan ? <PlanCard {...props} plan={plan} /> : <GenericCard {...props} />;
+  }
   default: return null;
   }
 }

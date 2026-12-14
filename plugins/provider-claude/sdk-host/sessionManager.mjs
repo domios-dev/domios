@@ -41,6 +41,7 @@ import {
   buildQueryCompatibilityFingerprint,
   buildTurnQueryOptions,
   createCanUseToolHandler,
+  liveAnswerHandlers,
   executeLiveMcpControl,
   normalizeRuntimeModeToSdk,
   normalizeSdkModeToRuntime,
@@ -66,8 +67,10 @@ import {
   resolveTurnOutcome,
   validateAndBindRootSession,
 } from "./stream.mjs";
+import { createElicitationHandler } from "./elicitation.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
 import { createMidTurnCapability, createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
+import { adoptMode, setSessionMode } from "./planMode.mjs";
 import { createPlanUsageReader } from "./planUsage.mjs";
 import { proveTranscriptAbsent } from "./transcriptStore.mjs";
 import {
@@ -91,7 +94,7 @@ import {
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
 const INTERRUPT_SETTLE_TIMEOUT_MS = 5_000;
-const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
+const UNATTENDED_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
 const HISTORY_PAGE_LIMIT = 200;
 
 export class ClaudeSdkSessionManager {
@@ -102,7 +105,7 @@ export class ClaudeSdkSessionManager {
     sdkLoader = null,
     allocateSessionId = () => crypto.randomUUID(),
     emit = () => {},
-    controlTimeoutMs = DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
+    controlTimeoutMs = UNATTENDED_CONTROL_REQUEST_TIMEOUT_MS,
     suggestionTailTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
     idleQueryTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
     interruptSettleTimeoutMs = INTERRUPT_SETTLE_TIMEOUT_MS,
@@ -134,6 +137,7 @@ export class ClaudeSdkSessionManager {
     this.session = null;
     this.activeTurn = null;
     this.pendingControls = new Map();
+    this.unattended = false;
     this.closed = false;
     this.reusableQuery = null;
     this.sessionGeneration = 0;
@@ -578,17 +582,18 @@ export class ClaudeSdkSessionManager {
     return { threadId, items, nextCursor: page.nextCursor };
   }
 
-  #buildCanUseTool(turnId, controller) {
-    return createCanUseToolHandler({
+  #answerPorts(turnId, controller) {
+    return {
       turnId,
       controller,
       getSession: () => this.session,
       isClosed: () => this.closed,
       pendingControls: this.pendingControls,
       secrets: this.secrets,
-      controlTimeoutMs: this.controlTimeoutMs,
+      controlTimeoutMs: this.unattended ? this.controlTimeoutMs : null,
       emit: this.emit,
-    });
+      onModeChosen: (mode) => adoptMode(mode, this.session, this.reusableQuery, () => this.#emitSessionUpdated()),
+    };
   }
 
   #assertTurnScopeAndAuthority(params, auth, fallbackReason) {
@@ -638,8 +643,7 @@ export class ClaudeSdkSessionManager {
     if (!override.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, override.reason);
     this.session.model = override.nextModel;
     this.session.effort = override.nextEffort;
-    this.session.permissionMode = override.nextSdkMode;
-    this.session.allowDangerouslySkipPermissions = override.nextSdkMode === "bypassPermissions";
+    setSessionMode(this.session, override.nextSdkMode);
 
     const turnId = typeof params.turnId === "string" && params.turnId.trim()
       ? params.turnId.trim()
@@ -663,6 +667,7 @@ export class ClaudeSdkSessionManager {
     const promptSuggestionsEnabled = requestedPromptSuggestions
       && !sdkPromptSuggestionsOptedOut(scopedEnv, { cwd: this.session.cwd, fsPort: this.fsPort });
     const queryEnv = applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled);
+    this.unattended = params.hostUnattended === true;
     const retainLiveQuery = isOwnerOrigin(params.hostTurnOrigin);
     const suggestionDiagnosticsEnabled = params.hostSuggestionDiagnostics === true;
     const fingerprint = buildQueryCompatibilityFingerprint({
@@ -703,11 +708,7 @@ export class ClaudeSdkSessionManager {
         executablePath: this.executablePath,
         scopedEnv: queryEnv,
         abortController: queryController,
-        canUseTool: (toolName, input, opts) => (
-          reusable?.activeToolHandler
-            ? reusable.activeToolHandler(toolName, input, opts)
-            : Promise.resolve({ behavior: "deny", message: "No active turn for tool approval" })
-        ),
+        ...liveAnswerHandlers(() => reusable),
       });
       let queryHandle;
       try {
@@ -791,7 +792,9 @@ export class ClaudeSdkSessionManager {
   }
 
   #runTurn(turnId, reusable, options) {
-    reusable.activeToolHandler = this.#buildCanUseTool(turnId, options.controller);
+    const ports = this.#answerPorts(turnId, options.controller);
+    reusable.activeToolHandler = createCanUseToolHandler(ports);
+    reusable.activeElicitationHandler = createElicitationHandler(ports);
     reusable.midTurnCapability ??= createMidTurnCapability();
     const turn = {
       turnId, controller: options.controller, query: reusable.queryHandle, userText: options.userText,

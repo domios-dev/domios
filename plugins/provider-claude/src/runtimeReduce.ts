@@ -13,6 +13,7 @@ import { accountAuthEvent } from "./runtimeAuth";
 import { classifyAccessError, type AccessErrorClass } from "../../provider-shared/accessError";
 import { billingRefusal } from "./signals";
 import { isImageDisplayMetadata } from "./imageMetadata";
+import { buildElicitationPromptEvent } from "./runtimeElicitation";
 import { buildPermissionPromptEvent, buildQuestionPromptEvent } from "./runtimePrompts";
 import type { ClaudeEntry } from "./session";
 
@@ -538,6 +539,8 @@ export function runtimeReduce(
         events.push(...buildPermissionPromptEvent(threadId, frame.requestId, params, turnId));
       } else if (frame.method === "question/request") {
         events.push(...buildQuestionPromptEvent(threadId, frame.requestId, params, turnId));
+      } else if (frame.method === "elicitation/request") {
+        events.push(...buildElicitationPromptEvent(threadId, frame.requestId, params, turnId));
       }
       continue;
     }
@@ -1023,6 +1026,22 @@ export function runtimeReduce(
         const rateLimits = parseRateLimits(params.rateLimits);
         if (rateLimits.length > 0) {
           events.push({ kind: "rateLimits", threadId, rateLimits });
+        }
+        break;
+      }
+      case "action/denied": {
+        const itemId = asText(params.itemId);
+        const title = asText(params.title), subject = asText(params.subject), reason = asText(params.reason);
+        if (itemId && title && subject) {
+          const row = stampSettled(state, {
+            id: `${itemId}:denied`,
+            seq: state.seq + 1,
+            type: "system",
+            systemSubtype: "action_denied",
+            content: [title, subject, reason && `Reason: ${reason}`].filter(Boolean).join("\n"),
+            toolInput: { title, subject, ...(reason ? { reason } : {}) },
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: row });
         }
         break;
       }

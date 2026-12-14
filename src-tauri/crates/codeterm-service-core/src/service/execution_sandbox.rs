@@ -438,6 +438,7 @@ fn runtime_mode_label(mode: Option<&str>) -> &'static str {
         Some("approval-required") => "approval-required",
         Some("auto-accept-edits") => "auto-accept-edits",
         Some("auto") => "auto",
+        Some("plan") => "plan",
         Some("full-access") => "full-access",
         Some(_) => "other",
     }

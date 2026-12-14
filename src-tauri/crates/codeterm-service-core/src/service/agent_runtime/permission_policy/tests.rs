@@ -115,6 +115,22 @@ fn interactive_tabs_always_ask() {
 }
 
 #[test]
+fn a_host_mode_that_asks_is_not_answered_by_the_full_access_launch() {
+    let live = |settings: serde_json::Value| {
+        asks_in_live_mode(&serde_json::from_value::<RuntimeSettings>(settings).unwrap())
+    };
+    for mode in ["approval-required", "auto-accept-edits", "auto", "plan"] {
+        assert!(live(serde_json::json!({ "mode": mode })), "{mode}");
+    }
+    assert!(!live(serde_json::json!({"mode": "full-access"})));
+    assert!(!live(serde_json::json!({})));
+    assert!(!live(serde_json::json!({"mode": "opaque-mode"})));
+    assert!(!live(serde_json::json!({
+        "mode": "plan", "modes": [{"id": "plan", "name": "Plan"}]
+    })));
+}
+
+#[test]
 fn declared_values_absent_from_the_prompt_are_never_chosen() {
     let (permission, mut prompt) = request(Write, ALL);
     prompt.options.retain(|option| option.value != "o2");

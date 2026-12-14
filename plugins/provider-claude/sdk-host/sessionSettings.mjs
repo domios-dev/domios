@@ -4,6 +4,7 @@ import {
   resolveNextSettings,
   validateRequestedModel,
 } from "./controls.mjs";
+import { setSessionMode } from "./planMode.mjs";
 import { RPC_ERROR } from "./protocol.mjs";
 
 export async function changeModel(params, host) {
@@ -45,8 +46,7 @@ export async function changeSettings(params, host) {
   if (queryChanged) host.dropQuery();
   session.model = nextModel;
   session.effort = nextEffort;
-  session.permissionMode = nextSdkMode;
-  session.allowDangerouslySkipPermissions = nextSdkMode === "bypassPermissions";
+  setSessionMode(session, nextSdkMode);
   host.onChanged();
   return {
     model: session.model,

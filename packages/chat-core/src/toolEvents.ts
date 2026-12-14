@@ -4,6 +4,7 @@ import { groupEditRuns, isTurnDiff, reconcileTurnDiffs } from "./editRuns";
 import { groupToolRuns, type ToolRunGroup } from "./toolRuns";
 import { wellFormedFileDiffs } from "./fileDiffs";
 import { parseUnifiedDiff } from "./unifiedDiff";
+import { askedQuestionLabel } from "./questionCalls";
 import { assignedCommand, toolCommand, unwrapShellLauncher } from "./shellComposition";
 import { normalizeToolRichResult } from "./toolRichResult";
 import type { AgentActivity, FileDiff, NormalizedChatMessage, ToolEdit, ToolEventKind, ToolLocation, ToolRichResult } from "./types";
@@ -246,6 +247,8 @@ function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
 /** The label a stream may roll to: the source's description, else the command an assignment runs, else the call-derived title. */
 export function toolStreamLabel(event: ToolEvent): string | undefined {
   if (event.description) return event.description;
+  const asked = askedQuestionLabel(event);
+  if (asked) return asked;
   if (event.kind === "command") {
     const { command, argv } = toolCommand(event);
     const assigned = assignedCommand(command, argv);

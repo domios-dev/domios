@@ -1976,18 +1976,18 @@
           "options": []
         },
         "prompt": {
-          "question": "\"C:\\\\Users\\\\User\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command 'Set-Content -LiteralPath capture-proof.txt -Value capture'",
+          "question": "Run this command?\nSet-Content -LiteralPath capture-proof.txt -Value capture\nFolder: /work/capture\nNote: \"Always allow Set-Content -LiteralPath captur…\" also covers later sessions and every command that starts with: Set-Content -LiteralPath capture-proof.txt -Value capture",
           "options": [
             {
-              "label": "Approve",
+              "label": "Allow once",
               "value": "accept"
             },
             {
-              "label": "Approve with the proposed rule",
+              "label": "Always allow Set-Content -LiteralPath captur…",
               "value": "{\"acceptWithExecpolicyAmendment\":{\"execpolicy_amendment\":[\"Set-Content\",\"-LiteralPath\",\"capture-proof.txt\",\"-Value\",\"capture\"]}}"
             },
             {
-              "label": "Cancel",
+              "label": "Decline and stop",
               "value": "cancel"
             },
             {

@@ -16,6 +16,7 @@ pub mod compact;
 mod completions;
 pub mod controls;
 pub mod declared_controls;
+pub mod denied_action;
 pub mod engine;
 mod envelope_delivery;
 mod environment;

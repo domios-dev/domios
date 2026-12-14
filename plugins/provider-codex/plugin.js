@@ -78,12 +78,12 @@ function recordedPatchDiff(path, patch, kind) {
   }
   if (hunks.some((h) => h.lines.filter((l) => /^[ -]/.test(l)).length !== h.oldLines || h.lines.filter((l) => /^[ +]/.test(l)).length !== h.newLines)) return [];
   if (!hunks.length && kind === "modify") return [];
-  const lines = hunks.flatMap((h) => h.lines);
+  const lines2 = hunks.flatMap((h) => h.lines);
   return [{
     path,
     kind,
-    additions: lines.filter((l) => l.startsWith("+")).length,
-    deletions: lines.filter((l) => l.startsWith("-")).length,
+    additions: lines2.filter((l) => l.startsWith("+")).length,
+    deletions: lines2.filter((l) => l.startsWith("-")).length,
     hunks
   }];
 }
@@ -417,12 +417,12 @@ function activityLabel(tool) {
 
 // plugins/provider-shared/runPromptStep.ts
 function bytes(text8) {
-  let count2 = 0;
+  let count3 = 0;
   for (const point of text8) {
     const code = point.codePointAt(0);
-    count2 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+    count3 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
   }
-  return count2;
+  return count3;
 }
 function bounded(text8) {
   if (bytes(JSON.stringify(text8)) <= 60 * 1024) return text8;
@@ -476,12 +476,12 @@ ${fence}`;
 // plugins/provider-shared/sessionRecords.ts
 function* sessionRecords(input, accepts) {
   if (typeof input !== "string") {
-    for (const record6 of input) yield { row: record6.row, value: record6.value };
+    for (const record7 of input) yield { row: record7.row, value: record7.value };
     return;
   }
-  const lines = String(input || "").split("\n");
-  for (let row3 = 0; row3 < lines.length; row3++) {
-    const line = lines[row3];
+  const lines2 = String(input || "").split("\n");
+  for (let row3 = 0; row3 < lines2.length; row3++) {
+    const line = lines2[row3];
     if (!line || accepts && !accepts(line)) continue;
     let value;
     try {
@@ -509,9 +509,9 @@ var sessionStoreOverrides = {
 var STATE_DB_NAME = /^state_(\d+)\.sqlite$/;
 function foldSessionIndex(contents) {
   const folded = /* @__PURE__ */ new Map();
-  const lines = String(contents || "").split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
+  const lines2 = String(contents || "").split("\n");
+  for (let i = 0; i < lines2.length; i++) {
+    const line = lines2[i].trim();
     if (!line) continue;
     let entry;
     try {
@@ -602,11 +602,11 @@ function* detectSessionReasoningEffort(_cwd, sessionId) {
   if (!path) return null;
   const contents = yield* host.io.fs.readFileTail(path, 4 * 1024 * 1024);
   if (typeof contents !== "string") return null;
-  const lines = contents.split("\n");
-  for (let index = lines.length - 1; index >= 0; index--) {
+  const lines2 = contents.split("\n");
+  for (let index = lines2.length - 1; index >= 0; index--) {
     let entry;
     try {
-      entry = JSON.parse(lines[index]);
+      entry = JSON.parse(lines2[index]);
     } catch (_) {
       continue;
     }
@@ -633,8 +633,8 @@ function* queryThreadRow(sessionId, sql) {
 function unixSeconds(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
 }
-function trimmedField(row3, field) {
-  const value = row3 ? row3[field] : null;
+function trimmedField(row3, field2) {
+  const value = row3 ? row3[field2] : null;
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 function* codexStateDbPath() {
@@ -767,14 +767,14 @@ function* detectCodexLaunchSession(evidence) {
 function* rolloutCarriesMarker(path, id, marker) {
   const head = yield* host.io.fs.readFileHead(path, ROLLOUT_HEAD_BYTES);
   if (typeof head !== "string") return false;
-  const lines = head.split("\n");
+  const lines2 = head.split("\n");
   let records = 0;
-  for (let i = 0; i < lines.length && records < EARLY_RECORDS; i++) {
-    if (!lines[i].trim()) continue;
+  for (let i = 0; i < lines2.length && records < EARLY_RECORDS; i++) {
+    if (!lines2[i].trim()) continue;
     records++;
     let entry;
     try {
-      entry = JSON.parse(lines[i]);
+      entry = JSON.parse(lines2[i]);
     } catch (_) {
       if (records === 1) return false;
       continue;
@@ -1222,12 +1222,12 @@ function headUnits(text8, units) {
 function clipCodePoints(text8, limit, marker = "\u2026") {
   if (text8.length <= limit) return text8;
   let kept = 0;
-  let count2 = 0;
+  let count3 = 0;
   for (const point of text8) {
-    if (++count2 > limit) break;
-    if (count2 <= limit - [...marker].length) kept += point.length;
+    if (++count3 > limit) break;
+    if (count3 <= limit - [...marker].length) kept += point.length;
   }
-  return count2 > limit ? text8.slice(0, kept) + marker : text8;
+  return count3 > limit ? text8.slice(0, kept) + marker : text8;
 }
 
 // plugins/provider-codex/src/agentTask.ts
@@ -1497,20 +1497,20 @@ var serverRequestMethods = [
 var LINE_MARKERS = " +-\\";
 var HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 function splitLines(text8) {
-  const lines = text8.split("\n");
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines;
+  const lines2 = text8.split("\n");
+  if (lines2[lines2.length - 1] === "") lines2.pop();
+  return lines2;
 }
 function contentHunks(content, marker) {
-  const lines = content ? splitLines(content) : [];
-  if (lines.length === 0) return [];
+  const lines2 = content ? splitLines(content) : [];
+  if (lines2.length === 0) return [];
   const added = marker === "+";
   return [{
     oldStart: added ? 0 : 1,
-    oldLines: added ? 0 : lines.length,
+    oldLines: added ? 0 : lines2.length,
     newStart: added ? 1 : 0,
-    newLines: added ? lines.length : 0,
-    lines: lines.map((line) => marker + line)
+    newLines: added ? lines2.length : 0,
+    lines: lines2.map((line) => marker + line)
   }];
 }
 function unifiedHunks(diff) {
@@ -1599,14 +1599,14 @@ function runtimeFileDiffs(changes) {
     let rows2;
     if (/^Binary files|^GIT binary patch/m.test(diff)) rows2 = [{ path, kind: selected, binary: true, additions: 0, deletions: 0, hunks: [] }];
     else if (selected === "add" || selected === "delete") {
-      const lines = diff.replace(/\n$/, "").split("\n");
+      const lines2 = diff.replace(/\n$/, "").split("\n");
       const add = selected === "add";
       rows2 = [{
         path,
         kind: selected,
-        additions: add ? lines.length : 0,
-        deletions: add ? 0 : lines.length,
-        hunks: [{ oldStart: add ? 0 : 1, oldLines: add ? 0 : lines.length, newStart: add ? 1 : 0, newLines: add ? lines.length : 0, lines: lines.map((line) => (add ? "+" : "-") + line) }]
+        additions: add ? lines2.length : 0,
+        deletions: add ? 0 : lines2.length,
+        hunks: [{ oldStart: add ? 0 : 1, oldLines: add ? 0 : lines2.length, newStart: add ? 1 : 0, newLines: add ? lines2.length : 0, lines: lines2.map((line) => (add ? "+" : "-") + line) }]
       }];
     } else rows2 = recordedPatchDiff(path, diff, "modify");
     const movePath = text2(kind.move_path);
@@ -2357,9 +2357,9 @@ function completedActivity(value, ts, timestamp2, turnId) {
 function storedHistoryAvailable(sessionId, head) {
   if (!sessionId || !head) return false;
   try {
-    const record6 = object2(JSON.parse(head.split("\n", 1)[0]));
-    const payload = object2(record6.payload);
-    return record6.type === "session_meta" && payload.id === sessionId && payload.history_base == null;
+    const record7 = object2(JSON.parse(head.split("\n", 1)[0]));
+    const payload = object2(record7.payload);
+    return record7.type === "session_meta" && payload.id === sessionId && payload.history_base == null;
   } catch {
     return false;
   }
@@ -2425,19 +2425,19 @@ function* textRecords(records) {
   }
 }
 function runtimeStoredRecords(sessionId, records) {
-  return projectStoredRecords(sessionId, records.map((record6) => {
-    if (!record6.oversized) return record6.value;
-    const value = object2(record6.value), payload = object2(value.payload);
+  return projectStoredRecords(sessionId, records.map((record7) => {
+    if (!record7.oversized) return record7.value;
+    const value = object2(record7.value), payload = object2(value.payload);
     return { ...value, payload: { ...payload, item: { ...object2(payload.item), historyTruncated: true } } };
   }));
 }
 function projectStoredRecords(sessionId, records) {
   const rows2 = /* @__PURE__ */ new Map();
   for (const raw of records) {
-    const record6 = object2(raw);
-    const payload = object2(record6.payload);
-    if (record6.type === "session_meta" && text2(payload.id) !== sessionId) throw new Error("Stored session identity differs");
-    if (record6.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
+    const record7 = object2(raw);
+    const payload = object2(record7.payload);
+    if (record7.type === "session_meta" && text2(payload.id) !== sessionId) throw new Error("Stored session identity differs");
+    if (record7.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
     const turn = text2(payload.turn_id);
     if (!turn || !text2(object2(payload.item).id)) throw new Error("Stored runtime item identity missing");
     const projected = projectHistoryItem(recordedItem(payload.item), rows2.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
@@ -2493,12 +2493,12 @@ function initializedResult(state) {
 // plugins/provider-shared/outputLimit.ts
 function outputLimit(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const record6 = value;
-  const details = record6.incomplete_details;
-  if (record6.stop_reason === "max_tokens") return true;
-  if (record6.finish_reason === "length") return true;
-  if (record6.status === "incomplete" && details?.reason === "max_output_tokens") return true;
-  const message = record6.message;
+  const record7 = value;
+  const details = record7.incomplete_details;
+  if (record7.stop_reason === "max_tokens") return true;
+  if (record7.finish_reason === "length") return true;
+  if (record7.status === "incomplete" && details?.reason === "max_output_tokens") return true;
+  const message = record7.message;
   return typeof message === "string" && message.length <= 16384 && /incomplete response[^\n]*\bmax_output_tokens\b/i.test(message);
 }
 
@@ -2623,10 +2623,10 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   const offset = state.offset ?? 0;
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.data.length) failure("History item offset is invalid");
   for (let index = offset; index < value.data.length; index++) {
-    const record6 = object2(value.data[index]), item = record6.item ?? record6;
-    const rows2 = projectHistoryItem(item, 0, state.turn.id, record6.startedAtMs ?? record6.completedAtMs, op.threadId);
+    const record7 = object2(value.data[index]), item = record7.item ?? record7;
+    const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, item, questions);
-    const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record6.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
+    const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
     const opened = active ? rows2.map((item2) => ({ turnId: state.turn.id, item: item2 })) : [];
     const used = serializedBytes({ rows: rows2, opened, questions: nextQuestions });
     if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index }, state.ended);
@@ -2681,8 +2681,8 @@ function expiry(value) {
 }
 function resetCredits(raw) {
   const summary = object2(raw);
-  const count2 = summary.availableCount;
-  if (typeof count2 !== "number" || !Number.isSafeInteger(count2) || count2 < 0) return void 0;
+  const count3 = summary.availableCount;
+  if (typeof count3 !== "number" || !Number.isSafeInteger(count3) || count3 < 0) return void 0;
   const credits = Array.isArray(summary.credits) ? summary.credits.flatMap((rawCredit) => {
     const credit = object2(rawCredit);
     const id = text2(credit.id);
@@ -2697,7 +2697,7 @@ function resetCredits(raw) {
     }];
   }) : null;
   const expiries = credits?.filter((credit) => credit.status === "available" && credit.expiresAt !== null).map((credit) => credit.expiresAt) ?? [];
-  return { availableCount: count2, nextExpiry: expiries.length ? Math.min(...expiries) : null, credits };
+  return { availableCount: count3, nextExpiry: expiries.length ? Math.min(...expiries) : null, credits };
 }
 function resetOutcome(raw) {
   const outcome2 = object2(raw).outcome;
@@ -2827,7 +2827,7 @@ function interruptTargets(ctx, root) {
   const turns = [...ctx.activeTurns];
   const depth = (thread) => {
     let current = thread;
-    let count2 = 0;
+    let count3 = 0;
     const seen = /* @__PURE__ */ new Set();
     while (current !== root) {
       if (seen.has(current)) return -1;
@@ -2835,9 +2835,9 @@ function interruptTargets(ctx, root) {
       const parent = ctx.threadParents.find((parent2) => parent2.threadId === current)?.parentThreadId;
       if (!parent) return -1;
       current = parent;
-      count2++;
+      count3++;
     }
-    return count2;
+    return count3;
   };
   return turns.map((turn) => ({ turn, depth: depth(turn.threadId) })).filter((entry) => entry.depth >= 0).sort((a, b) => b.depth - a.depth || a.turn.threadId.localeCompare(b.turn.threadId)).map((entry) => entry.turn);
 }
@@ -2867,82 +2867,1076 @@ function historyThread(ctx, value, expected) {
   return (declared !== void 0 || source !== void 0) && (declared === void 0 || declared === parent) && (source === void 0 || source === parent);
 }
 
-// plugins/provider-codex/src/runtimePrompts.ts
-function fail(message) {
-  throw { code: "provider_refused", message };
+// packages/chat-core/src/shellLexer.ts
+var UnsupportedShell = class extends Error {
+};
+var POSIX_ESCAPABLE = /* @__PURE__ */ new Set([..." 	\"'\\$`|&;<>(){}#*?[]~!"]);
+var POSIX_DOUBLE_QUOTE_ESCAPABLE = /* @__PURE__ */ new Set(['"', "\\", "$", "`"]);
+var COMPOUND_KEYWORDS = /* @__PURE__ */ new Set([
+  "if",
+  "elif",
+  "else",
+  "fi",
+  "then",
+  "for",
+  "foreach",
+  "while",
+  "until",
+  "do",
+  "done",
+  "case",
+  "esac",
+  "function",
+  "select",
+  "switch",
+  "try",
+  "catch",
+  "finally",
+  "{",
+  "}"
+]);
+function unsupported() {
+  throw new UnsupportedShell();
 }
-function decisionOptions(data) {
-  const decisions = list(data.availableDecisions);
-  const supported = decisions.length ? [...decisions] : ["accept", "acceptForSession", "decline", "cancel"];
-  if (!supported.includes("decline")) supported.push("decline");
-  const labels = { accept: "Approve", acceptForSession: "Approve for session", decline: "Decline", cancel: "Cancel" };
-  return supported.map((value) => ({ label: typeof value === "string" ? labels[value] ?? value : "Approve with the proposed rule", value: typeof value === "string" ? value : canonicalJson(value) }));
+function draft() {
+  return { argv: [], redirects: [], start: -1, end: -1, operator: null };
 }
-function runtimePrompt(method, params, _id) {
-  const data = object2(params);
-  if (method === "item/tool/requestUserInput") {
-    const questions = list(data.questions).map(object2);
-    if (!questions.length) return void 0;
-    return {
-      question: questions.map((q) => String(q.question ?? "")).join("\n"),
-      options: questions.flatMap((q) => list(q.options).flatMap((o) => {
-        const parsed = nativeOption(o);
-        return parsed ? [parsed] : [];
-      })),
-      sections: questions.map((q) => ({ label: String(q.header ?? q.question ?? "") })),
-      multi_select: questions.length > 1
-    };
+function isStrong(operator) {
+  return operator === "pipe" || operator === "and" || operator === "or";
+}
+var Lexer = class {
+  constructor(src, dialect, captureRaw, maxTokens) {
+    this.src = src;
+    this.dialect = dialect;
+    this.captureRaw = captureRaw;
+    this.maxTokens = maxTokens;
+    this.i = 0;
+    this.word = "";
+    this.inWord = false;
+    this.wordStart = -1;
+    this.wordEnd = -1;
+    this.tokens = 0;
+    this.target = null;
+    this.current = draft();
+    this.segments = [];
+    this.heredocs = [];
   }
+  run() {
+    while (this.i < this.src.length) this.step();
+    this.close(null, false);
+    if (this.heredocs.length > 0) unsupported();
+    return this.segments;
+  }
+  get escape() {
+    return this.dialect === "posix" ? "\\" : this.dialect === "powershell" ? "`" : "^";
+  }
+  touch(from, to) {
+    if (this.current.start < 0) this.current.start = from;
+    this.current.end = Math.max(this.current.end, to);
+  }
+  append(text8, from, to) {
+    if (this.captureRaw) {
+      if (!this.inWord) this.wordStart = from;
+      this.wordEnd = to;
+    }
+    this.word += text8;
+    this.inWord = true;
+    this.touch(from, to);
+  }
+  endWord() {
+    var _a, _b;
+    if (!this.inWord) return;
+    if (++this.tokens > this.maxTokens) unsupported();
+    const value = this.word;
+    const raw = this.captureRaw ? this.src.slice(this.wordStart, this.wordEnd) : "";
+    this.word = "";
+    this.inWord = false;
+    const target = this.target;
+    this.target = null;
+    if (!target) {
+      this.current.argv.push(value);
+      if (this.captureRaw) ((_a = this.current).rawArgv ?? (_a.rawArgv = [])).push(raw);
+    } else if (target.kind === "redirect") {
+      this.current.redirects.push(target.op + value);
+      if (this.captureRaw) ((_b = this.current).redirectTargets ?? (_b.redirectTargets = [])).push({ operator: target.op, raw });
+    } else this.heredocs.push({ delimiter: value, stripTabs: target.stripTabs, segment: this.current });
+  }
+  close(operator, soft) {
+    this.endWord();
+    if (this.target) unsupported();
+    const segment = this.current;
+    const previous = this.segments[this.segments.length - 1];
+    if (segment.argv.length === 0) {
+      if (segment.redirects.length > 0) unsupported();
+      if (operator === null) {
+        if (isStrong(previous?.operator)) unsupported();
+        if (previous) previous.operator = null;
+        return;
+      }
+      if (operator === "then" && (soft || !isStrong(previous?.operator))) return;
+      unsupported();
+    }
+    if (COMPOUND_KEYWORDS.has(segment.argv[0].toLowerCase())) unsupported();
+    segment.operator = operator;
+    this.segments.push(segment);
+    this.current = draft();
+  }
+  step() {
+    const { src, dialect } = this;
+    const ch = src[this.i];
+    const next = src[this.i + 1];
+    if (ch === this.escape && (next === "\n" || next === "\r" && src[this.i + 2] === "\n")) {
+      this.i += next === "\n" ? 2 : 3;
+      return;
+    }
+    if (ch === " " || ch === "	" || ch === "\r" && next !== "\n") {
+      this.endWord();
+      this.i++;
+      return;
+    }
+    if (ch === "\r" || ch === "\n") {
+      const newline = ch === "\r" ? this.i + 1 : this.i;
+      this.endWord();
+      const resume = this.heredocs.length > 0 ? this.readHeredocs(newline + 1) : newline + 1;
+      this.close("then", true);
+      this.i = resume;
+      return;
+    }
+    if (ch === "#" && !this.inWord && dialect !== "cmd") {
+      while (this.i < src.length && src[this.i] !== "\n" && src[this.i] !== "\r") this.i++;
+      return;
+    }
+    if (ch === ";" && dialect !== "cmd") {
+      this.close("then", false);
+      this.i++;
+      return;
+    }
+    if (ch === "|") {
+      this.close(next === "|" ? "or" : "pipe", false);
+      this.i += next === "|" ? 2 : 1;
+      return;
+    }
+    if (ch === "&") {
+      if (next === "&") {
+        this.close("and", false);
+        this.i += 2;
+      } else if (next === ">" && dialect !== "cmd") {
+        this.endWord();
+        this.redirect("");
+      } else if (dialect === "cmd") {
+        this.close("then", false);
+        this.i++;
+      } else if (!this.inWord && this.current.argv.length === 0 && !this.target) {
+        this.i++;
+      } else {
+        unsupported();
+      }
+      return;
+    }
+    if (ch === ">" || ch === "<") {
+      this.angle(ch, next);
+      return;
+    }
+    if (ch === "'") {
+      if (dialect === "cmd") this.literal(ch);
+      else this.singleQuoted();
+      return;
+    }
+    if (ch === '"') {
+      this.doubleQuoted();
+      return;
+    }
+    if (ch === "`" && dialect !== "cmd") {
+      if (dialect === "powershell") this.escaped(1);
+      else this.backtickSubstitution(this.i);
+      return;
+    }
+    if ((ch === "$" || ch === "@") && dialect !== "cmd") {
+      if (next === "(" || next === "{") {
+        const end = this.balanced(this.i + 1);
+        this.append(src.slice(this.i, end), this.i, end);
+        this.i = end;
+        return;
+      }
+      if (ch === "@" && (next === "'" || next === '"') && this.hereStringStart(this.i + 2) >= 0) {
+        this.hereString(next);
+        return;
+      }
+      if (ch === "$" && next === "'" && dialect === "posix") {
+        this.i++;
+        this.singleQuoted(true);
+        return;
+      }
+    }
+    if (ch === "(" || ch === ")" || ch === "{" || ch === "}") {
+      if (dialect === "powershell" && (ch === "(" || ch === "{")) {
+        const end = this.balanced(this.i);
+        this.append(src.slice(this.i, end), this.i, end);
+        this.i = end;
+        return;
+      }
+      if (dialect !== "cmd" && (ch === "(" || ch === ")")) unsupported();
+      if (dialect === "powershell") unsupported();
+      this.literal(ch);
+      return;
+    }
+    if (ch === "\\" && dialect === "posix" && next !== void 0) {
+      if (POSIX_ESCAPABLE.has(next)) this.escaped(1);
+      else this.literal(ch);
+      return;
+    }
+    if (ch === "^" && dialect === "cmd" && next !== void 0) {
+      this.escaped(1);
+      return;
+    }
+    this.literal(ch);
+  }
+  literal(ch) {
+    this.append(ch, this.i, this.i + 1);
+    this.i++;
+  }
+  escaped(width) {
+    const at = this.i;
+    const value = this.src[at + width];
+    if (value === void 0) unsupported();
+    this.append(value, at, at + width + 1);
+    this.i = at + width + 1;
+  }
+  angle(ch, next) {
+    const { src, dialect } = this;
+    if (ch === "<" && next === "<") {
+      if (dialect !== "posix") unsupported();
+      this.endWord();
+      if (src[this.i + 2] === "<") {
+        this.redirect("");
+        return;
+      }
+      const stripTabs = src[this.i + 2] === "-";
+      this.i += stripTabs ? 3 : 2;
+      this.target = { kind: "heredoc", stripTabs };
+      this.skipBlanks();
+      return;
+    }
+    if (ch === "<" && (next === "(" || next === "#")) unsupported();
+    if (ch === ">" && next === "(") unsupported();
+    const prefix = this.inWord && /^(?:\d+|\*)$/.test(this.word) ? this.word : "";
+    if (prefix) {
+      this.word = "";
+      this.inWord = false;
+    } else {
+      this.endWord();
+    }
+    this.redirect(prefix);
+  }
+  redirect(prefix) {
+    if (this.target) unsupported();
+    const { src } = this;
+    const from = this.i;
+    let op = prefix;
+    while (src[this.i] === "&" || src[this.i] === ">" || src[this.i] === "<") {
+      op += src[this.i];
+      this.i++;
+      if (op.length > prefix.length + 3) unsupported();
+    }
+    this.touch(from, this.i);
+    const fd = /^(?:\d+|-)/.exec(src.slice(this.i));
+    if (op.endsWith("&") && fd) {
+      this.i += fd[0].length;
+      this.current.redirects.push(op + fd[0]);
+      this.touch(from, this.i);
+      return;
+    }
+    this.target = { kind: "redirect", op };
+    this.skipBlanks();
+  }
+  skipBlanks() {
+    while (this.src[this.i] === " " || this.src[this.i] === "	") this.i++;
+    const ch = this.src[this.i];
+    if (ch === void 0 || ch === "\n" || ch === "\r" || ch === "|" || ch === ";" || ch === "&") unsupported();
+  }
+  singleQuoted(ansi = false) {
+    const { src, dialect } = this;
+    const open = this.i;
+    let value = "";
+    for (let i = open + 1; i < src.length; i++) {
+      const ch = src[i];
+      if (ansi && ch === "\\" && i + 1 < src.length) {
+        value += src[++i];
+      } else if (ch === "'") {
+        if (dialect === "powershell" && src[i + 1] === "'") {
+          value += "'";
+          i++;
+          continue;
+        }
+        this.captureLiteral(open, i + 1);
+        this.append(value, open, i + 1);
+        this.i = i + 1;
+        return;
+      } else {
+        value += ch;
+      }
+    }
+    unsupported();
+  }
+  doubleQuoted() {
+    const { src, dialect } = this;
+    const open = this.i;
+    let value = "";
+    for (let i = open + 1; i < src.length; i++) {
+      const ch = src[i];
+      const next = src[i + 1];
+      if (ch === '"') {
+        if (dialect === "powershell" && next === '"') {
+          value += '"';
+          i++;
+          continue;
+        }
+        this.captureLiteral(open, i + 1);
+        this.append(value, open, i + 1);
+        this.i = i + 1;
+        return;
+      }
+      if (dialect === "posix" && ch === "\\" && next !== void 0) {
+        if (next === "\n") i++;
+        else if (POSIX_DOUBLE_QUOTE_ESCAPABLE.has(next)) value += src[++i];
+        else value += ch;
+      } else if (dialect === "powershell" && ch === "`" && next !== void 0) {
+        i++;
+        value += next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next === "0" ? "\0" : next;
+      } else if (dialect !== "cmd" && ch === "$" && next === "(") {
+        const end = this.balanced(i + 1);
+        value += src.slice(i, end);
+        i = end - 1;
+      } else if (dialect === "posix" && ch === "`") {
+        const end = this.backtickEnd(i);
+        value += src.slice(i, end);
+        i = end - 1;
+      } else {
+        value += ch;
+      }
+    }
+    unsupported();
+  }
+  backtickEnd(open) {
+    for (let i = open + 1; i < this.src.length; i++) {
+      if (this.src[i] === "\\") i++;
+      else if (this.src[i] === "`") return i + 1;
+    }
+    return unsupported();
+  }
+  captureLiteral(start, end) {
+    var _a;
+    if (!this.captureRaw) return;
+    if (this.src[start] === '"' && this.src.slice(start + 1, end - 1).includes("$(")) return;
+    ((_a = this.current).literalRanges ?? (_a.literalRanges = [])).push({ start, end });
+  }
+  backtickSubstitution(open) {
+    const end = this.backtickEnd(open);
+    this.append(this.src.slice(open, end), open, end);
+    this.i = end;
+  }
+  /** Index after the pair closing the opener at `open`, skipping quoted text and nested pairs. */
+  balanced(open) {
+    const { src, dialect } = this;
+    const closers = [];
+    for (let i = open; i < src.length; i++) {
+      const ch = src[i];
+      if (ch === "(") closers.push(")");
+      else if (ch === "{") closers.push("}");
+      else if (ch === ")" || ch === "}") {
+        if (closers.pop() !== ch) unsupported();
+        if (closers.length === 0) return i + 1;
+      } else if (ch === "'" || ch === '"') {
+        const quote = ch;
+        const start = i;
+        for (i++; i < src.length; i++) {
+          if (src[i] === quote) {
+            if (dialect === "powershell" && src[i + 1] === quote) {
+              i++;
+              continue;
+            }
+            break;
+          }
+          if (quote === '"' && (dialect === "powershell" ? src[i] === "`" : src[i] === "\\" || src[i] === "`")) i++;
+        }
+        if (i >= src.length) unsupported();
+        this.captureLiteral(start, i + 1);
+      } else if (ch === this.escape && dialect !== "cmd") {
+        i++;
+      }
+    }
+    return unsupported();
+  }
+  /** Index where a here-string body starts, when the opener is followed only by a line break. */
+  hereStringStart(at) {
+    if (this.src[at] === "\n") return at + 1;
+    if (this.src[at] === "\r" && this.src[at + 1] === "\n") return at + 2;
+    return -1;
+  }
+  hereString(quote) {
+    const { src } = this;
+    const open = this.i;
+    const bodyStart = this.hereStringStart(open + 2);
+    const closer = new RegExp(`\\r?\\n${quote === "'" ? "'" : '"'}@`, "g");
+    closer.lastIndex = bodyStart - 1;
+    const match = closer.exec(src);
+    if (!match) unsupported();
+    const end = match.index + match[0].length;
+    this.append(src.slice(bodyStart, match.index), open, end);
+    this.i = end;
+  }
+  /** Consumes every pending heredoc body starting at `from`; returns the index after the last delimiter line. */
+  readHeredocs(from) {
+    const { src } = this;
+    let position = from;
+    for (const heredoc of this.heredocs.splice(0)) {
+      const lines2 = [];
+      for (; ; ) {
+        if (position > src.length) unsupported();
+        const newline = src.indexOf("\n", position);
+        const lineEnd = newline < 0 ? src.length : newline;
+        const line = src.slice(position, lineEnd).replace(/\r$/, "");
+        position = lineEnd + 1;
+        const candidate = heredoc.stripTabs ? line.replace(/^\t+/, "") : line;
+        if (candidate === heredoc.delimiter) break;
+        lines2.push(candidate);
+        if (newline < 0) unsupported();
+      }
+      heredoc.segment.heredoc = lines2.join("\n");
+    }
+    return Math.min(position, src.length);
+  }
+};
+function lexShell(src, dialect, captureRaw = false, maxTokens = Infinity) {
+  if (typeof src !== "string") return null;
+  try {
+    return new Lexer(src, dialect, captureRaw, maxTokens).run();
+  } catch {
+    return null;
+  }
+}
+
+// packages/chat-core/src/shellComposition.ts
+var MAX_LAUNCHER_DEPTH = 3;
+var POWERSHELL_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "-executionpolicy",
+  "-ex",
+  "-ep",
+  "-workingdirectory",
+  "-wd",
+  "-outputformat",
+  "-of",
+  "-inputformat",
+  "-if",
+  "-windowstyle",
+  "-w",
+  "-configurationname",
+  "-settingsfile"
+]);
+var POSIX_SHELLS2 = /* @__PURE__ */ new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+function commandBasename(token) {
+  const slash = Math.max(token.lastIndexOf("/"), token.lastIndexOf("\\"));
+  return (slash >= 0 ? token.slice(slash + 1) : token).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, "");
+}
+function commandArgvStart(argv) {
+  let i = 0;
+  while (i < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i])) i++;
+  if (argv[i] !== "env") return i;
+  for (i++; i < argv.length; i++) {
+    const token = argv[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) continue;
+    if ((token === "-u" || token === "--unset") && argv[i + 1] != null) {
+      i++;
+      continue;
+    }
+    if (!token.startsWith("-")) break;
+  }
+  return i;
+}
+function launcherCommand(argv) {
+  let start = commandArgvStart(argv);
+  if (argv[start] === "command") start++;
+  const launcher = argv[start] == null ? "" : commandBasename(argv[start]);
+  if (launcher === "pwsh" || launcher === "powershell") {
+    for (let i = start + 1; i < argv.length; i++) {
+      const flag = argv[i].toLowerCase();
+      if (flag === "-command" || flag === "-c" || flag === "--command") {
+        return i + 1 < argv.length ? { command: argv.slice(i + 1).join(" "), dialect: "powershell", launcher } : null;
+      }
+      if (!flag.startsWith("-") || flag === "-file" || flag === "-f" || flag.startsWith("-e") && !POWERSHELL_VALUE_FLAGS.has(flag)) return null;
+      if (POWERSHELL_VALUE_FLAGS.has(flag)) i++;
+    }
+    return null;
+  }
+  if (POSIX_SHELLS2.has(launcher)) {
+    for (let i = start + 1; i < argv.length; i++) {
+      const flag = argv[i];
+      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(flag)) {
+        return i + 1 < argv.length ? { command: argv[i + 1], dialect: "posix", launcher } : null;
+      }
+      if (!flag.startsWith("-") && !flag.startsWith("+")) return null;
+      if (flag === "-o" || flag === "+o" || flag === "-O" || flag === "+O" || flag === "--rcfile" || flag === "--init-file") i++;
+    }
+    return null;
+  }
+  if (launcher === "cmd") {
+    for (let i = start + 1; i < argv.length; i++) {
+      const flag = argv[i].toLowerCase();
+      if (flag === "/c" || flag === "/k") {
+        const command = argv.slice(i + 1).join(" ");
+        const unquoted = /^"[\s\S]*"$/.test(command) ? command.slice(1, -1) : command;
+        return unquoted.trim() ? { command: unquoted, dialect: "cmd", launcher } : null;
+      }
+      if (!flag.startsWith("/")) return null;
+    }
+  }
+  return null;
+}
+function singleArgv(command, dialect) {
+  const segments = lexShell(command, dialect);
+  return segments?.length === 1 && segments[0].redirects.length === 0 && !segments[0].heredoc ? segments[0].argv : null;
+}
+function unwrapShellLauncher(command, argv) {
+  let unwrapped = { command, dialect: "posix" };
+  let words = argv && argv.length > 0 ? argv : singleArgv(command, "posix");
+  for (let depth = 0; depth < MAX_LAUNCHER_DEPTH && words; depth++) {
+    const inner = launcherCommand(words);
+    if (!inner) break;
+    unwrapped = { ...inner, launcher: unwrapped.launcher ?? inner.launcher };
+    words = singleArgv(inner.command, inner.dialect);
+  }
+  return unwrapped;
+}
+
+// plugins/provider-codex/src/plainText.ts
+function readable(value, limit = 1024) {
+  if (typeof value !== "string") return "";
+  const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim();
+  if (clean.length <= limit) return clean;
+  const cut = /[\uD800-\uDBFF]/.test(clean[limit - 1]) ? limit - 1 : limit;
+  return `${clean.slice(0, cut)}\u2026 (${clean.length - cut} more characters)`;
+}
+function oneLine(value, limit = 200) {
+  return readable(typeof value === "string" ? value.replace(/\s+/g, " ") : value, limit);
+}
+function plainValue(value, limit = 200) {
+  if (value === null || value === void 0) return "none";
+  if (typeof value === "string") return oneLine(value, limit);
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (Array.isArray(value)) return oneLine(value.map((entry) => plainValue(entry, limit)).join(", "), limit);
+  if (typeof value === "object") return oneLine(Object.entries(object2(value)).map(([key, entry]) => `${key}: ${plainValue(entry, limit)}`).join(", "), limit);
+  return String(value);
+}
+
+// plugins/provider-codex/src/runtimeApprovals.ts
+var COMMAND_LIMIT = 8e3;
+function lines(...parts) {
+  return parts.filter(Boolean).join("\n");
+}
+function labelled(name, value) {
+  const shown3 = readable(value);
+  return shown3 ? `${name}: ${shown3}` : void 0;
+}
+function specialPlace(value) {
+  const below = text2(value.subpath) ? ` (${value.subpath})` : "";
+  switch (value.kind) {
+    case "root":
+      return "the whole computer";
+    case "minimal":
+      return "basic system files";
+    case "project_roots":
+      return `the project folder${below}`;
+    case "tmpdir":
+    case "slash_tmp":
+      return "the temporary folder";
+    default:
+      return `${text2(value.path) ?? "a location Codex did not name"}${below}`;
+  }
+}
+function place(raw) {
+  const path = object2(raw);
+  if (path.type === "glob_pattern") return `files matching ${oneLine(path.pattern)}`;
+  return path.type === "special" ? specialPlace(object2(path.value)) : oneLine(path.path, 1024);
+}
+function accessLines(raw) {
+  const profile = object2(raw);
+  const files = object2(profile.fileSystem);
+  const entries = list(files.entries).map(object2);
+  const asked = entries.length ? entries.map((entry) => ({ access: entry.access, where: place(entry.path) })) : [
+    ...list(files.read).map((path) => ({ access: "read", where: oneLine(path, 1024) })),
+    ...list(files.write).map((path) => ({ access: "write", where: oneLine(path, 1024) }))
+  ];
+  const verbs = { read: "Read", write: "Read and change", deny: "No access to" };
+  return [
+    ...object2(profile.network).enabled === true ? ["Use the internet"] : [],
+    ...asked.filter((entry) => entry.where).map((entry) => `${verbs[String(entry.access)] ?? "Use"} ${entry.where}`)
+  ];
+}
+function quoted(value) {
+  return value.length > 32 ? `${value.slice(0, 31)}\u2026` : value;
+}
+function rulePrefix(decision) {
+  const prefix = list(object2(decision.acceptWithExecpolicyAmendment).execpolicy_amendment).map(String);
+  if (!prefix.length || prefix.some((part) => /[\r\n]/.test(part))) return void 0;
+  return activityCommand({ toolInput: { command: prefix } }) || prefix.join(" ");
+}
+function commandChoices(data, sessionScope) {
+  const offered = list(data.availableDecisions);
+  const decisions = offered.length ? [...offered] : ["accept", "acceptForSession", "decline", "cancel"];
+  if (!decisions.includes("decline")) decisions.push("decline");
+  const fixed = { accept: "Allow once", acceptForSession: "Allow for this session", decline: "Decline", cancel: "Decline and stop" };
+  const notes = [];
+  const options = decisions.flatMap((decision) => {
+    if (typeof decision === "string") {
+      if (decision === "acceptForSession") notes.push(`"Allow for this session" covers ${sessionScope}.`);
+      return fixed[decision] ? [{ label: fixed[decision], value: decision }] : [];
+    }
+    const value = canonicalJson(decision);
+    const prefix = rulePrefix(object2(decision));
+    if (prefix) {
+      const label2 = `Always allow ${quoted(prefix)}`;
+      notes.push(`"${label2}" also covers later sessions and every command that starts with: ${prefix}`);
+      return [{ label: label2, value }];
+    }
+    const rule = object2(object2(object2(decision).applyNetworkPolicyAmendment).network_policy_amendment);
+    const host2 = oneLine(rule.host);
+    if (!host2 || rule.action !== "allow" && rule.action !== "deny") return [];
+    const label = `Always ${rule.action === "allow" ? "allow" : "block"} ${quoted(host2)}`;
+    notes.push(`"${label}" also covers later sessions${label.endsWith("\u2026") ? `: ${host2}` : ""}.`);
+    return [{ label, value }];
+  });
+  return { options, notes };
+}
+function commandApproval(data) {
+  const network = object2(data.networkApprovalContext);
+  const host2 = oneLine(network.host);
+  const typed = data.kind === "writeStdin";
+  const access = accessLines(data.additionalPermissions);
+  const command = readable(unwrapShellLauncher(text2(data.command) ?? "").command, COMMAND_LIMIT);
+  const { options, notes } = commandChoices(data, host2 ? `${host2}` : access.length ? "this command and the access listed here" : typed ? "this input" : "this exact command");
+  return { options, question: lines(
+    host2 ? `Allow internet access to ${host2}?` : typed ? "Send this input to a running command?" : "Run this command?",
+    host2 && command ? `Command: ${command}` : command,
+    labelled("Folder", data.cwd),
+    labelled("Reason", data.reason),
+    ...access.length ? ["It also gets this access:", ...access.map((line) => `\u2022 ${line}`)] : [],
+    ...notes.map((note) => `Note: ${note}`)
+  ) };
+}
+function fileApproval(data, edited) {
+  const { options, notes } = commandChoices(data, "these files");
+  const root = oneLine(data.grantRoot, 1024);
+  const files = (edited?.toolSummary ?? "").split("\n").filter((path) => path && path !== "File change");
+  const shown3 = list(edited?.fileDiffs).length > 0;
+  return { options, question: lines(
+    "Change these files?",
+    ...shown3 ? [] : files.map((path) => `\u2022 ${path}`),
+    labelled("Reason", data.reason),
+    !shown3 && (files.length ? "Note: The change is too long to show here. Open it in the chat above." : "Note: Codex did not say which files it will change."),
+    root && `Note: Codex can then change anything in ${root} for the rest of this session.`,
+    ...notes.map((note) => `Note: ${note}`)
+  ) };
+}
+function accessApproval(data) {
+  const access = accessLines(data.permissions);
+  return {
+    question: lines(
+      "Give Codex more access?",
+      ...access.length ? access.map((line) => `\u2022 ${line}`) : ["Note: Codex did not say what access it needs."],
+      labelled("Folder", data.cwd),
+      labelled("Reason", data.reason)
+    ),
+    options: [{ label: "Allow for this turn", value: "turn" }, { label: "Allow for this session", value: "session" }, { label: "Decline", value: "deny" }]
+  };
+}
+function approvalPrompt(method, params, edited) {
+  const data = object2(params);
   switch (method) {
     case "item/commandExecution/requestApproval":
+      return commandApproval(data);
     case "item/fileChange/requestApproval":
-      return { question: String(data.command ?? data.reason ?? "Approve this operation?"), options: decisionOptions(data) };
+      return fileApproval(data, edited);
     case "item/permissions/requestApproval":
-      return { question: `Grant permissions: ${canonicalJson(data.permissions)}`, options: [{ label: "Grant for turn", value: "turn" }, { label: "Grant for session", value: "session" }, { label: "Deny", value: "deny" }] };
-    case "mcpServer/elicitation/request":
-      if (data.mode !== "form" || list(object2(data.requestedSchema).required).length)
-        return { question: String(data.message ?? "Unsupported tool request"), options: [{ label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] };
-      return { question: String(data.message ?? "Respond to the tool request"), options: [{ label: "Accept", value: "accept" }, { label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] };
+      return accessApproval(data);
     default:
       return void 0;
   }
 }
-function runtimeAnswer(method, params, id, answer) {
+function approvalAnswer(method, params, value) {
+  if (method !== "item/permissions/requestApproval") return { decision: value.startsWith("{") ? JSON.parse(value) : value };
+  const granted = value === "turn" || value === "session";
+  return { permissions: granted ? object2(params).permissions ?? {} : {}, scope: value === "session" ? "session" : "turn" };
+}
+var CHILD_EDITS = 4;
+var CHILD_EDIT_BYTES = 8 * 1024;
+function rememberChildEdit(edits, id, row3) {
+  const kept = JSON.stringify(row3.fileDiffs ?? []).length <= CHILD_EDIT_BYTES ? { fileDiffs: row3.fileDiffs, toolSummary: row3.toolSummary } : { toolSummary: oneLine(row3.toolSummary, CHILD_EDIT_BYTES) };
+  return Object.fromEntries([...Object.entries(edits ?? {}).filter(([key]) => key !== id), [id, kept]].slice(-CHILD_EDITS));
+}
+
+// plugins/provider-shared/elicitationForm.ts
+var MAX_FIELDS = 32;
+var MAX_CHOICES = 64;
+var FORMATS = ["email", "uri", "date", "date-time", "password"];
+var record5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+function shown(value, limit) {
+  if (typeof value !== "string") return void 0;
+  const clean = value.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim();
+  return clean ? clean.length > limit ? `${clean.slice(0, limit - 1)}\u2026` : clean : void 0;
+}
+var count2 = (value) => {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : void 0;
+};
+var finite = (value) => typeof value === "number" && Number.isFinite(value) ? value : void 0;
+function choices(spec) {
+  const titled = Array.isArray(spec.oneOf) ? spec.oneOf : Array.isArray(spec.anyOf) ? spec.anyOf : void 0;
+  if (titled) {
+    const options = titled.map(record5);
+    if (!options.length || options.length > MAX_CHOICES || options.some((option) => typeof option.const !== "string")) return null;
+    return { enum: options.map((option) => option.const), enumNames: options.map((option) => shown(option.title, 128) ?? option.const) };
+  }
+  if (spec.enum === void 0) return void 0;
+  if (!Array.isArray(spec.enum) || !spec.enum.length || spec.enum.length > MAX_CHOICES || !spec.enum.every((entry) => typeof entry === "string")) return null;
+  const values = spec.enum;
+  const names = Array.isArray(spec.enumNames) && spec.enumNames.length === values.length ? spec.enumNames : void 0;
+  return { enum: values, ...names ? { enumNames: names.map((name, index) => shown(name, 128) ?? values[index]) } : {} };
+}
+function defined(value) {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== void 0));
+}
+function field(name, spec, required) {
+  const common = defined({ name, title: shown(spec.title, 128), description: shown(spec.description, 256), required: required || void 0 });
+  switch (spec.type) {
+    case "string": {
+      const options = choices(spec);
+      if (options === null) return void 0;
+      const fallback = typeof spec.default === "string" && (!options?.enum || options.enum.includes(spec.default)) ? spec.default : void 0;
+      return defined({
+        ...common,
+        type: "string",
+        ...options,
+        default: fallback,
+        format: FORMATS.includes(String(spec.format)) ? String(spec.format) : void 0,
+        minLength: count2(spec.minLength),
+        maxLength: count2(spec.maxLength)
+      });
+    }
+    case "number":
+    case "integer":
+      return defined({ ...common, type: spec.type, minimum: finite(spec.minimum), maximum: finite(spec.maximum), default: finite(spec.default) });
+    case "boolean":
+      return defined({ ...common, type: "boolean", default: typeof spec.default === "boolean" ? spec.default : void 0 });
+    case "array": {
+      const options = choices(record5(spec.items));
+      if (!options) return void 0;
+      const preset = Array.isArray(spec.default) ? spec.default.filter((entry) => options.enum.includes(entry)) : void 0;
+      return defined({ ...common, type: "array", ...options, minItems: count2(spec.minItems), maxItems: count2(spec.maxItems), default: preset });
+    }
+    default:
+      return void 0;
+  }
+}
+function elicitationFields(schema) {
+  const form = record5(schema);
+  const properties = record5(form.properties);
+  const names = Object.keys(properties);
+  const required = Array.isArray(form.required) ? form.required.map(String) : [];
+  if (names.length > MAX_FIELDS || names.some((name) => !name || name.length > 128) || required.some((name) => !names.includes(name))) return void 0;
+  const fields = names.map((name) => field(name, record5(properties[name]), required.includes(name)));
+  return fields.every((entry) => entry !== void 0) ? fields : void 0;
+}
+function problem(spec, value) {
+  const label = spec.title ?? spec.name;
+  const outside = (size2, low, high) => low !== void 0 && size2 < low || high !== void 0 && size2 > high;
+  switch (spec.type) {
+    case "string":
+      if (typeof value !== "string" || spec.required && !value.trim()) return `${label} needs text.`;
+      if (spec.enum && !spec.enum.includes(value)) return `${label} must be one of the listed choices.`;
+      return outside(value.length, spec.minLength, spec.maxLength) ? `${label} has the wrong length.` : void 0;
+    case "number":
+    case "integer":
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${label} needs a number.`;
+      if (spec.type === "integer" && !Number.isSafeInteger(value)) return `${label} needs a whole number.`;
+      return outside(value, spec.minimum, spec.maximum) ? `${label} is outside the allowed range.` : void 0;
+    case "boolean":
+      return typeof value === "boolean" ? void 0 : `${label} needs yes or no.`;
+    case "array":
+      if (!Array.isArray(value) || value.some((entry) => !spec.enum.includes(entry)) || new Set(value).size !== value.length) return `${label} must use the listed choices.`;
+      return outside(value.length, spec.minItems, spec.maxItems) ? `${label} has the wrong number of choices.` : void 0;
+  }
+}
+function elicitationContent(fields, raw) {
+  const given = record5(raw);
+  const content = {};
+  for (const spec of fields) {
+    const value = given[spec.name];
+    if (value === void 0 || value === null) {
+      if (spec.required) return { problem: `${spec.title ?? spec.name} is required.` };
+      continue;
+    }
+    const found = problem(spec, value);
+    if (found) return { problem: found };
+    content[spec.name] = value;
+  }
+  return { content };
+}
+function safeLink(raw) {
+  const url = typeof raw === "string" ? raw.trim() : "";
+  if (!url || url.length > 4096 || /[\x00-\x20\x7f\\]/.test(url)) return void 0;
+  const match = /^(https?):\/\/((\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?)(?:[/?#].*)?$/i.exec(url);
+  if (!match || match[4] && (Number(match[4]) < 1 || Number(match[4]) > 65535)) return void 0;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(match[3].toLowerCase());
+  return match[1].toLowerCase() === "https" || local ? { url, host: match[2] } : void 0;
+}
+
+// plugins/provider-codex/src/runtimeToolRequests.ts
+var TOOL_REQUEST = "mcpServer/elicitation/request";
+var REMEMBER = { acceptForSession: "session", acceptAlways: "always" };
+var SHOWN_VALUES = 8;
+function fail(message) {
+  throw { code: "provider_refused", message };
+}
+function toolValues(meta) {
+  const named = list(meta.tool_params_display).map(object2).filter((entry) => oneLine(entry.name));
+  const values = named.length ? named.map((entry) => `${oneLine(entry.display_name) || oneLine(entry.name)}: ${plainValue(entry.value)}`) : Object.entries(object2(meta.tool_params)).map(([name, value]) => `${name}: ${plainValue(value)}`);
+  return values.length > SHOWN_VALUES ? [...values.slice(0, SHOWN_VALUES), `Note: ${values.length - SHOWN_VALUES} more values are not shown.`] : values;
+}
+function approval(message, meta) {
+  const remember = typeof meta.persist === "string" ? [meta.persist] : list(meta.persist);
+  return { prompt: { question: [message, ...toolValues(meta)].join("\n"), options: [
+    { label: "Allow once", value: "accept" },
+    ...remember.includes("session") ? [{ label: "Allow for this session", value: "acceptForSession" }] : [],
+    ...remember.includes("always") ? [{ label: "Always allow", value: "acceptAlways" }] : [],
+    { label: "Decline", value: "decline" },
+    { label: "Cancel", value: "cancel" }
+  ] } };
+}
+function refusalOnly(message, why) {
+  return { prompt: { question: `${message}
+Note: ${why} Decline to let Codex go on without it.`, options: [{ label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] } };
+}
+function toolRequest(params) {
   const data = object2(params);
+  const server2 = oneLine(data.serverName, 80);
+  const said = readable(data.message) || readable(data.description) || readable(data.title);
+  const message = server2 && !said.toLowerCase().includes(server2.toLowerCase()) ? `${server2}: ${said || "a tool needs your answer"}` : said || "A tool needs your answer";
+  if (data.mode === "url") {
+    const link = safeLink(data.url);
+    if (!link) return refusalOnly(message, "This link is missing or not safe to open from here.");
+    const elicitation2 = { mode: "url", message, ...link };
+    return { prompt: { question: `${message}
+${link.url}`, options: [{ label: "Open link", value: "accept" }, { label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] }, elicitation: elicitation2 };
+  }
+  const fields = ["form", "openai/form", "openaiForm"].includes(String(data.mode)) ? elicitationFields(data.requestedSchema) : void 0;
+  if (!fields) return refusalOnly(message, data.mode === "openai/userVerification" ? "This identity check can only be done in the Codex app." : "Domios cannot show this form.");
+  if (!fields.length) return approval(message, object2(data._meta));
+  const elicitation = { mode: "form", message, fields, required: fields.filter((field2) => field2.required).map((field2) => field2.name) };
+  return { prompt: { question: message, options: [] }, elicitation };
+}
+function toolRequestAnswer(params, answer) {
+  if (answer.kind === "cancel") return { action: "cancel" };
+  const { prompt } = toolRequest(params);
+  if (answer.kind === "choice") {
+    const value = answer.values[0];
+    if (answer.values.length !== 1 || !prompt.options.some((option) => option.value === value)) fail("Choose one of the offered answers.");
+    if (value === "decline" || value === "cancel") return { action: value };
+    const persist = REMEMBER[value];
+    return { action: "accept", content: object2(params).mode === "url" ? null : {}, ...persist ? { _meta: { persist } } : {} };
+  }
+  if (prompt.options.length) fail("Choose one of the offered answers.");
+  let given;
+  try {
+    given = object2(JSON.parse(answer.text));
+  } catch {
+    return fail("The form could not be read. Fill it in again.");
+  }
+  if (given.action === "decline" || given.action === "cancel") return { action: given.action };
+  if (given.action !== "accept") fail("The form could not be read. Fill it in again.");
+  const checked = elicitationContent(elicitationFields(object2(params).requestedSchema) ?? [], given.content);
+  return "problem" in checked ? fail(checked.problem) : { action: "accept", content: checked.content };
+}
+
+// plugins/provider-codex/src/runtimePrompts.ts
+function fail2(message) {
+  throw { code: "provider_refused", message };
+}
+function askedQuestions(params) {
+  return list(object2(params).questions).map(object2).map((q, index) => {
+    const question = text2(q.question) ?? text2(q.header) ?? "Choose an answer";
+    const options = list(q.options).flatMap((o) => {
+      const parsed = nativeOption(o);
+      return parsed ? [{ ...parsed, description: text2(object2(o).description) ?? "" }] : [];
+    });
+    return {
+      id: text2(q.id) ?? "",
+      header: text2(q.header) ?? `Question ${index + 1}`,
+      question,
+      options,
+      secret: q.isSecret === true,
+      listOnly: q.isOther === false && options.length > 0
+    };
+  });
+}
+function runtimeElicitation(method, params) {
+  if (method === TOOL_REQUEST) return toolRequest(params).elicitation;
+  const questions = method === "item/tool/requestUserInput" ? askedQuestions(params) : [];
+  if (!questions.length) return void 0;
+  return json({
+    mode: "questions",
+    message: questions.map((q) => q.question).join("\n"),
+    questions: questions.map((q) => ({
+      id: q.id,
+      header: q.header,
+      question: q.question,
+      multiSelect: false,
+      ...q.secret ? { secret: true } : {},
+      ...q.listOnly ? { allowCustom: false } : {},
+      options: q.options.map((option) => ({ label: option.label, description: option.description }))
+    }))
+  });
+}
+function questionReply(params, answer) {
+  if (answer.kind !== "text") fail2("Questions need an answer");
+  let parsed;
+  try {
+    parsed = object2(JSON.parse(answer.text));
+  } catch {
+    fail2("Question answer must be valid JSON");
+  }
+  if (parsed.action !== "answer") fail2("Questions cannot be cancelled without an answer");
+  const given = object2(parsed.answers);
+  const questions = askedQuestions(params);
+  if (Object.keys(given).some((id) => !questions.some((q) => q.id === id))) fail2("Unknown question id");
+  const answers = {};
+  for (const q of questions) {
+    if (!q.id) fail2("Missing question id");
+    const value = text2(given[q.id]);
+    if (!value?.trim()) fail2("Each question requires one answer");
+    const chosen = q.options.find((option) => option.label === value);
+    if (!chosen && q.listOnly) fail2("This question takes only its listed answers");
+    answers[q.id] = { answers: [chosen?.value ?? value] };
+  }
+  return json({ answers });
+}
+function runtimePrompt(method, params, _id, edited) {
+  if (method === "item/tool/requestUserInput") {
+    const questions = askedQuestions(params);
+    return questions.length ? { question: questions.map((q) => q.question).join("\n"), options: [] } : void 0;
+  }
+  return method === TOOL_REQUEST ? toolRequest(params).prompt : approvalPrompt(method, params, edited);
+}
+function runtimeAnswer(method, params, id, answer) {
   const values = answer.kind === "choice" ? answer.values : [];
   const prompt = runtimePrompt(method, params, id);
-  if (!prompt) fail("Unsupported server request");
-  if (values.some((value2) => !prompt.options.some((o) => o.value === value2))) fail("Invalid native option value");
-  if (method === "item/tool/requestUserInput") {
-    const questions = list(data.questions).map(object2);
-    const answers = {};
-    if (answer.kind === "cancel") fail("Questions cannot be cancelled without an answer");
-    for (const q of questions) {
-      const key = text2(q.id);
-      if (!key) fail("Missing question id");
-      const selected = list(q.options).flatMap((o) => {
-        const parsed = nativeOption(o);
-        return parsed && values.includes(parsed.value) ? [parsed.value] : [];
-      });
-      const value2 = answer.kind === "text" && questions.length === 1 ? answer.text : selected.length === 1 ? selected[0] : void 0;
-      if (!value2?.trim()) fail("Each question requires one answer");
-      answers[key] = { answers: [value2] };
-    }
-    return json({ answers });
-  }
-  if (answer.kind === "text" || answer.kind === "choice" && values.length !== 1) fail("Approval requires one declared option");
+  if (!prompt) fail2("Unsupported server request");
+  if (method === TOOL_REQUEST) return toolRequestAnswer(params, answer);
+  if (method === "item/tool/requestUserInput") return questionReply(params, answer);
+  if (values.some((value2) => !prompt.options.some((o) => o.value === value2))) fail2("Invalid native option value");
+  if (answer.kind === "text" || answer.kind === "choice" && values.length !== 1) fail2("Approval requires one declared option");
   const value = answer.kind === "cancel" ? "cancel" : values[0];
-  switch (method) {
-    case "item/commandExecution/requestApproval":
-    case "item/fileChange/requestApproval":
-      return { decision: value.startsWith("{") ? JSON.parse(value) : value };
-    case "item/permissions/requestApproval":
-      return json({ permissions: value === "turn" || value === "session" ? data.permissions ?? {} : {}, scope: value === "session" ? "session" : "turn" });
-    case "mcpServer/elicitation/request":
-      return json({ action: value, ...value === "accept" ? { content: {} } : {} });
+  return approvalAnswer(method, params, value);
+}
+
+// plugins/provider-codex/src/runtimeAutoReviews.ts
+var AUTO_REVIEW = "item/autoApprovalReview/completed";
+var AUTO_WARNING = "guardianWarning";
+var COMMAND_LIMIT2 = 2e3;
+var APPROVAL_LIMIT = 32 * 1024;
+function snake(value) {
+  return value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+}
+function shown2(action) {
+  const folder = oneLine(action.cwd, 1024) || void 0;
+  switch (action.type) {
+    case "command":
+      return { subject: readable(unwrapShellLauncher(text2(action.command) ?? "").command, COMMAND_LIMIT2), folder };
+    case "execve":
+      return { subject: readable(activityCommand({ toolInput: { command: list(action.argv).map(String) } }) || action.program, COMMAND_LIMIT2), folder };
+    case "writeStdin":
+      return { subject: `Send input to a running command: ${oneLine(action.stdin)}`, folder };
+    case "applyPatch":
+      return { subject: `Change these files:
+${list(action.files).slice(0, 20).map((file) => `\u2022 ${oneLine(file, 1024)}`).join("\n")}${list(action.files).length > 20 ? `
+\u2022 and ${list(action.files).length - 20} more` : ""}` };
+    case "networkAccess":
+      return { subject: `Connect to ${oneLine(action.host) || oneLine(action.target)}` };
+    case "mcpToolCall":
+      return { subject: `Use ${oneLine(action.toolTitle) || oneLine(action.toolName)} from ${oneLine(action.connectorName) || oneLine(action.server)}` };
+    case "requestPermissions":
+      return { subject: ["Get more access:", ...accessLines(action.permissions).map((line) => `\u2022 ${line}`)].join("\n") };
     default:
-      return fail("Unsupported server request");
+      return { subject: "Codex did not say what it tried to do." };
   }
+}
+function coreAction(action) {
+  const fields = {
+    command: ["command", "cwd"],
+    execve: ["program", "argv", "cwd"],
+    applyPatch: ["cwd", "files"],
+    networkAccess: ["target", "host", "port"],
+    mcpToolCall: ["server", "toolName", "connectorId", "connectorName", "toolTitle"]
+  };
+  const type = text2(action.type);
+  const names = type ? fields[type] : void 0;
+  if (!type || !names) return void 0;
+  return {
+    type: snake(type),
+    ...Object.fromEntries(names.map((name) => [snake(name), action[name] ?? null])),
+    ...text2(action.source) ? { source: snake(text2(action.source)) } : {},
+    ...text2(action.protocol) ? { protocol: snake(text2(action.protocol)) } : {}
+  };
+}
+function approval2(params) {
+  const review = object2(params.review);
+  const action = coreAction(object2(params.action));
+  const threadId = text2(params.threadId), id = text2(params.reviewId);
+  if (!action || !threadId || !id) return void 0;
+  const value = { threadId, event: {
+    id,
+    target_item_id: text2(params.targetItemId) ?? null,
+    turn_id: text2(params.turnId) ?? "",
+    started_at_ms: Number(params.startedAtMs) || 0,
+    completed_at_ms: Number(params.completedAtMs) || 0,
+    status: "denied",
+    risk_level: text2(review.riskLevel) ?? null,
+    user_authorization: text2(review.userAuthorization) ?? null,
+    rationale: text2(review.rationale) ?? null,
+    decision_source: "agent",
+    action
+  } };
+  return JSON.stringify(value).length <= APPROVAL_LIMIT ? value : void 0;
+}
+function autoReviewRow(params, seq) {
+  const review = object2(params.review);
+  const id = text2(params.reviewId);
+  if (!id || review.status !== "denied" && review.status !== "timedOut") return void 0;
+  const denied = review.status === "denied";
+  const { subject, folder } = shown2(object2(params.action));
+  const title = denied ? "Auto mode blocked this" : "Auto mode could not check this in time, so it did not run";
+  const reason = denied ? readable(review.rationale, COMMAND_LIMIT2) || "Codex gave no reason." : void 0;
+  const approve = denied ? approval2(params) : void 0;
+  return {
+    id: `auto-review:${id}`,
+    seq,
+    type: "system",
+    systemSubtype: "action_denied",
+    content: [title, subject, folder && `Folder: ${folder}`, reason && `Reason: ${reason}`].filter(Boolean).join("\n"),
+    toolInput: { title, subject, ...folder ? { folder } : {}, ...reason ? { reason } : {}, ...approve ? { approval: approve } : {} }
+  };
+}
+function autoWarningRow(params, turnId, seq) {
+  const message = readable(params.message, COMMAND_LIMIT2);
+  if (!message || /^Automatic approval review (?:approved|denied|timed out)\b/i.test(message)) return void 0;
+  return { id: `${turnId ?? "thread"}:error`, seq, type: "system", systemSubtype: "runtime_warning", content: message };
+}
+function approveDeniedParams(root, children, value) {
+  const approve = object2(object2(value).approval);
+  const threadId = text2(approve.threadId);
+  const event = object2(approve.event);
+  if (!threadId || threadId !== root && !children.some((child) => child.threadId === threadId)) return void 0;
+  if (event.status !== "denied" || !text2(event.id) || !text2(object2(event.action).type)) return void 0;
+  return { threadId, event };
 }
 
 // plugins/provider-codex/src/runtimeContext.ts
@@ -3137,9 +4131,9 @@ function codexReportedSettings(raw, requested) {
   const model = text2(settings.model) ?? text2(thread.model);
   const effort = text2(settings.reasoningEffort) ?? text2(settings.effort) ?? text2(thread.reasoningEffort) ?? text2(thread.effort);
   const sandbox = object2(settings.sandboxPolicy ?? settings.sandbox ?? thread.sandboxPolicy ?? thread.sandbox).type;
-  const approval = settings.approvalPolicy ?? thread.approvalPolicy;
+  const approval3 = settings.approvalPolicy ?? thread.approvalPolicy;
   const reviewer = settings.approvalsReviewer ?? thread.approvalsReviewer;
-  const mode = text2(settings.mode) ?? text2(thread.mode) ?? (approval === "untrusted" ? "approval-required" : approval === "never" && sandbox === "dangerFullAccess" ? "full-access" : approval === "never" && sandbox === "readOnly" ? "read-only" : approval === "never" && sandbox === "workspaceWrite" ? "workspace-write" : approval === "on-request" && reviewer === "auto_review" ? "auto" : approval === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : void 0);
+  const mode = text2(settings.mode) ?? text2(thread.mode) ?? (approval3 === "untrusted" ? "approval-required" : approval3 === "never" && sandbox === "dangerFullAccess" ? "full-access" : approval3 === "never" && sandbox === "readOnly" ? "read-only" : approval3 === "never" && sandbox === "workspaceWrite" ? "workspace-write" : approval3 === "on-request" && reviewer === "auto_review" ? "auto" : approval3 === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : void 0);
   const effectiveMode = requested?.mode === "read-only-with-writable-roots" && mode === "workspace-write" ? requested.mode : mode;
   return { ...serviceTier !== void 0 ? { serviceTier } : {}, ...model ? { model } : {}, ...effort ? { effort } : {}, ...effectiveMode ? { mode: effectiveMode } : {} };
 }
@@ -3331,8 +4325,8 @@ function clip3(value, limit) {
   return clipCodePoints(line, limit);
 }
 function firstLines(value) {
-  const lines = (value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  return lines.length ? lines[0] + (lines.length > 1 ? ` +${lines.length - 1}` : "") : "";
+  const lines2 = (value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines2.length ? lines2[0] + (lines2.length > 1 ? ` +${lines2.length - 1}` : "") : "";
 }
 function recordAgentAction(state, items, thread, raw, method) {
   const owner = state.rows[thread];
@@ -3536,17 +4530,17 @@ function coalesce(events) {
 function shrinkRow(row3, cap) {
   const result = { ...row3 };
   let shortened = false;
-  for (const field of TEXT_FIELDS) {
-    const value = result[field];
+  for (const field2 of TEXT_FIELDS) {
+    const value = result[field2];
     if (typeof value === "string" && value.length > cap) {
-      result[field] = capText(value, cap);
+      result[field2] = capText(value, cap);
       shortened = true;
     }
   }
   let omitted = false;
-  for (const field of DATA_FIELDS) {
-    if (result[field] !== void 0 && serializedBytes(result[field]) > cap) {
-      delete result[field];
+  for (const field2 of DATA_FIELDS) {
+    if (result[field2] !== void 0 && serializedBytes(result[field2]) > cap) {
+      delete result[field2];
       omitted = true;
     }
   }
@@ -3578,6 +4572,7 @@ function copyReducerState(state) {
     if (values) copy[key] = [...values];
   }
   if (state.parents) copy.parents = Object.assign(/* @__PURE__ */ Object.create(null), state.parents);
+  if (state.childEdits) copy.childEdits = { ...state.childEdits };
   if (state.childActive) copy.childActive = { ...state.childActive };
   if (state.agents) copy.agents = { ...state.agents, rows: Object.assign(/* @__PURE__ */ Object.create(null), state.agents.rows) };
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning).map(([id, parts]) => [id, { summary: [...parts.summary], content: [...parts.content] }]));
@@ -3736,8 +4731,19 @@ function runtimeReduce(ctx, raw, frames) {
       if (id && parent && (parent === ctx.threadId || Object.prototype.hasOwnProperty.call(state.parents, parent))) state.parents[id] = parent;
       continue;
     }
+    if (frame.kind === "notification" && frame.method === AUTO_REVIEW && ctx.threadId && (params.threadId === ctx.threadId || typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents, params.threadId))) {
+      const row3 = autoReviewRow(params, state.seq + 1);
+      if (row3) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, row3, params.threadId === ctx.threadId ? params : { completedAtMs: params.completedAtMs, turnId: state.activeTurnId }) });
+      continue;
+    }
     if (frame.kind === "notification" && params.threadId !== ctx.threadId && typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents, params.threadId) && frame.method !== "serverRequest/resolved") {
       if ((frame.method === "item/started" || frame.method === "item/completed") && ctx.threadId) {
+        const edit = object2(params.item), editId = text2(edit.id);
+        if (edit.type === "fileChange" && editId) {
+          const edited = frame.method === "item/started" ? runtimeItem(edit, 0) : void 0;
+          if (edited) state.childEdits = rememberChildEdit(state.childEdits, editId, edited);
+          else if (state.childEdits) delete state.childEdits[editId];
+        }
         state.agents ?? (state.agents = { rows: /* @__PURE__ */ Object.create(null), ordinal: 0 });
         const agents = reduceRuntimeAgents(state.agents, state.items, state.parents, params.threadId, params.item, state.seq + 1);
         if (agents) for (const activity of agents) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, activity, params) });
@@ -3773,15 +4779,20 @@ function runtimeReduce(ctx, raw, frames) {
     const descendant = typeof params.threadId === "string" && ctx.threadParents.some((parent) => parent.threadId === params.threadId);
     if (ctx.threadId && (params.threadId === ctx.threadId || descendant) && frame.kind === "request") {
       if (!serverRequestMethods.includes(frame.method)) continue;
-      const prompt = runtimePrompt(frame.method, params, frame.requestId);
+      const itemId = frame.method === "item/fileChange/requestApproval" ? text2(params.itemId) : void 0;
+      const edited = itemId ? state.items[itemId] ?? state.childEdits?.[itemId] : void 0;
+      const prompt = runtimePrompt(frame.method, params, frame.requestId, edited);
       const turnId2 = descendant ? ctx.activeTurnId : text2(params.turnId);
       const detail = requestDetail(frame.method);
+      const elicitation = runtimeElicitation(frame.method, params);
       if (prompt) {
         events.push({
           kind: "prompt",
           threadId: ctx.threadId,
           requestId: frame.requestId,
           prompt,
+          ...elicitation ? { elicitation } : {},
+          ...list(edited?.fileDiffs).length ? { fileDiffs: list(json(edited.fileDiffs)) } : {},
           ...detail === "awaitingApproval" ? { permission: { action: "other", options: [] } } : {}
         }, { kind: "turnState", threadId: ctx.threadId, state: "needs_input", detail, ...turnId2 ? { turnId: turnId2 } : {} });
       }
@@ -3888,6 +4899,12 @@ function runtimeReduce(ctx, raw, frames) {
         }
         break;
       }
+      case AUTO_WARNING: {
+        const warned = turnId ?? state.activeTurnId;
+        const row3 = autoWarningRow(params, warned, state.seq + 1);
+        if (row3) events.push({ kind: "chatItem", threadId, item: stamp(state, row3, { ...params, turnId: warned }) });
+        break;
+      }
       case "error": {
         if (turnId) events.push({ kind: "chatItem", threadId, item: stamp(state, turnError(state, turnId, params.error, params.willRetry === true, ctx.settings.model), params) });
         break;
@@ -3913,6 +4930,9 @@ function runtimeReduce(ctx, raw, frames) {
           state.questions ?? (state.questions = []);
           if (itemId && !state.questions.includes(itemId)) {
             state.questions.push(itemId);
+            const said = text2(rawItem.text)?.trim() ? mapItem(state, frame.method, { ...params, item: { ...rawItem, questions: [] } }) : void 0;
+            if (said) events.push({ kind: "chatItem", threadId, item: said });
+            markClosed(state, itemId);
             events.push({ kind: "question", threadId, itemId, questions: runtimeQuestions(rawItem.questions), response: "message" });
           }
           continue;
@@ -3979,7 +4999,7 @@ function pendingStatus(state, threadId) {
 }
 
 // plugins/provider-codex/src/runtime.ts
-function fail2(code, message) {
+function fail3(code, message) {
   throw { code, message };
 }
 function request(method, params, state = { stage: method }) {
@@ -4014,7 +5034,7 @@ function turnParams(ctx, op) {
     if (attachment.data) input.push({ type: "image", url: `data:${attachment.mimeType};base64,${attachment.data}` });
     else if (attachment.url) input.push({ type: "image", url: attachment.url });
     else if (attachment.path) input.push({ type: "localImage", path: attachment.path });
-    else fail2("invalid_schema", "Attachment has no image source");
+    else fail3("invalid_schema", "Attachment has no image source");
   }
   return {
     threadId: op.threadId,
@@ -4030,8 +5050,8 @@ function turnParams(ctx, op) {
 function threadHistoryPlan(ctx, thread, value) {
   const action = text2(object2(value).action);
   const turnId = text2(object2(value).turnId);
-  if (action !== "fork" && action !== "revert" || !turnId || turnId.length > 4096) fail2("invalid_schema", "Invalid thread history action");
-  if (ctx.activeTurnId) fail2("provider_refused", "Thread history cannot change during an active turn");
+  if (action !== "fork" && action !== "revert" || !turnId || turnId.length > 4096) fail3("invalid_schema", "Invalid thread history action");
+  if (ctx.activeTurnId) fail3("provider_refused", "Thread history cannot change during an active turn");
   return request(
     "thread/turns/list",
     { threadId: thread, itemsView: "notLoaded", sortDirection: "asc", limit: 8 },
@@ -4039,7 +5059,7 @@ function threadHistoryPlan(ctx, thread, value) {
   );
 }
 function forkThreadPlan(ctx, op) {
-  if (ctx.threadId || ctx.activeTurnId || ctx.activeTurns.length) fail2("binding_mismatch", "Fork requires an unbound child runtime");
+  if (ctx.threadId || ctx.activeTurnId || ctx.activeTurns.length) fail3("binding_mismatch", "Fork requires an unbound child runtime");
   return threadHistoryPlan(ctx, op.sourceThreadId, { action: "fork", turnId: op.turnId });
 }
 function threadHistoryTurns(ctx, op, state, value) {
@@ -4081,12 +5101,12 @@ function threadHistoryTurns(ctx, op, state, value) {
 }
 function validateBinding(ctx, op) {
   if (op.kind === "backgroundProcesses") {
-    if (!backgroundOwns(ctx, op.threadId)) fail2("binding_mismatch", "Background thread is not owned");
+    if (!backgroundOwns(ctx, op.threadId)) fail3("binding_mismatch", "Background thread is not owned");
     return;
   }
-  if (op.kind === "readHistory" && !ctx.threadId) fail2("binding_mismatch", "History requires a bound root thread");
-  if ("threadId" in op && op.threadId && ctx.threadId && op.threadId !== ctx.threadId && !(op.kind === "readHistory" && descendantThread(ctx, op.threadId))) fail2("binding_mismatch", "Thread differs from the bound thread");
-  if ("activeTurnId" in op && op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) fail2("binding_mismatch", "Active turn differs from the bound turn");
+  if (op.kind === "readHistory" && !ctx.threadId) fail3("binding_mismatch", "History requires a bound root thread");
+  if ("threadId" in op && op.threadId && ctx.threadId && op.threadId !== ctx.threadId && !(op.kind === "readHistory" && descendantThread(ctx, op.threadId))) fail3("binding_mismatch", "Thread differs from the bound thread");
+  if ("activeTurnId" in op && op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) fail3("binding_mismatch", "Active turn differs from the bound turn");
 }
 function historyTarget(ctx, op, plan) {
   if (op.kind !== "readHistory" || op.threadId === ctx.threadId || plan.action.kind !== "request") return plan;
@@ -4121,45 +5141,49 @@ function planOperation(ctx, op) {
     }
     case "interrupt": {
       const turns = interruptTargets(ctx, op.threadId);
-      if (!turns.length) fail2("provider_refused", "No active turn to interrupt");
+      if (!turns.length) fail3("provider_refused", "No active turn to interrupt");
       return request("turn/interrupt", { threadId: turns[0].threadId, turnId: turns[0].turnId }, { stage: "interrupt", remaining: turns.slice(1) });
     }
     case "answerQuestion":
       return { action: { kind: "questionAnswer", input: questionAnswerInput(op.itemId, op.answers) }, state: null };
     case "answer": {
       const pending = ctx.pendingRequest;
-      if (!pending || pending.requestId !== op.requestId) fail2("binding_mismatch", "Answer has no exact pending request");
+      if (!pending || pending.requestId !== op.requestId) fail3("binding_mismatch", "Answer has no exact pending request");
       return { action: { kind: "reply", requestId: op.requestId, result: { kind: "success", value: runtimeAnswer(pending.method, pending.params, op.requestId, op.answer) } }, state: null };
     }
     case "control": {
       if (op.action === "readResetCredits") return request("account/rateLimits/read", { excludeResetCreditDetails: object2(op.value).details !== true });
       if (op.action === "redeemResetCredit") {
         const key = text2(object2(op.value).idempotencyKey);
-        if (!key || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) fail2("invalid_schema", "A confirmation UUID is required");
+        if (!key || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) fail3("invalid_schema", "A confirmation UUID is required");
         const creditId = object2(op.value).creditId;
-        if (creditId != null && (typeof creditId !== "string" || !creditId.trim())) fail2("invalid_schema", "Reset credit identifier is invalid");
+        if (creditId != null && (typeof creditId !== "string" || !creditId.trim())) fail3("invalid_schema", "Reset credit identifier is invalid");
         return request("account/rateLimitResetCredit/consume", { idempotencyKey: key, ...creditId ? { creditId } : {} });
       }
       if (op.action === "login") return loginPlan(op.value);
       if (op.action === "auth") return request("account/read", { refreshToken: false }, { stage: "auth" });
       const thread = op.threadId ?? ctx.threadId;
-      if (!thread) fail2("binding_mismatch", "Control requires the bound thread");
+      if (!thread) fail3("binding_mismatch", "Control requires the bound thread");
       if (op.action === "goal") return goalPlan(thread, op.value);
       if (op.action === "threadHistory") return threadHistoryPlan(ctx, thread, op.value);
       if (op.action === "compact") return request("thread/compact/start", { threadId: thread });
+      if (op.action === "approveDenied") {
+        const params = approveDeniedParams(thread, ctx.threadParents, op.value);
+        return params ? request("thread/approveGuardianDeniedAction", params) : fail3("invalid_schema", "This blocked action is no longer available to approve");
+      }
       if (op.action === "serviceTiers") return request("model/list", { includeHidden: true, limit: 100 }, { stage: "serviceTiers", models: [], cursors: [] });
       if (op.action === "restoreContext") return request("thread/inject_items", { threadId: thread, items: restoreContextItems(op.value) });
-      if (!["model", "effort", "mode", "settings"].includes(op.action)) fail2("unsupported", `Unsupported control: ${op.action}`);
+      if (!["model", "effort", "mode", "settings"].includes(op.action)) fail3("unsupported", `Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? { ...ctx.settings, ...object2(op.value) } : { ...ctx.settings, [op.action]: op.value };
-      for (const key of ["model", "effort", "mode"]) if (settings[key] !== void 0 && typeof settings[key] !== "string") fail2("invalid_schema", `Invalid ${key}`);
-      if (settings.serviceTier !== void 0 && !serviceTierSelection(settings.serviceTier)) fail2("invalid_schema", "Invalid service tier");
+      for (const key of ["model", "effort", "mode"]) if (settings[key] !== void 0 && typeof settings[key] !== "string") fail3("invalid_schema", `Invalid ${key}`);
+      if (settings.serviceTier !== void 0 && !serviceTierSelection(settings.serviceTier)) fail3("invalid_schema", "Invalid service tier");
       const parsed = settings;
-      if (parsed.serviceTier && !tierAvailable({ ...parsed, serviceTierAvailability: ctx.settings.serviceTierAvailability }, parsed.serviceTier)) fail2("provider_refused", "Service tier is not available for this account and model");
+      if (parsed.serviceTier && !tierAvailable({ ...parsed, serviceTierAvailability: ctx.settings.serviceTierAvailability }, parsed.serviceTier)) fail3("provider_refused", "Service tier is not available for this account and model");
       if (ctx.settings.mode === "read-only-with-writable-roots") {
-        if (parsed.mode !== ctx.settings.mode || JSON.stringify(parsed.additionalDirectories) !== JSON.stringify(ctx.settings.additionalDirectories) || parsed.networkAccess !== ctx.settings.networkAccess) fail2("provider_refused", "Read-only writable roots require a new launch to change");
+        if (parsed.mode !== ctx.settings.mode || JSON.stringify(parsed.additionalDirectories) !== JSON.stringify(ctx.settings.additionalDirectories) || parsed.networkAccess !== ctx.settings.networkAccess) fail3("provider_refused", "Read-only writable roots require a new launch to change");
         return request("thread/settings/update", { threadId: thread, ...codexServiceTier(parsed), model: parsed.model, effort: parsed.effort }, { stage: "thread/settings/update", settings: parsed });
       }
-      if (parsed.mode === "read-only-with-writable-roots") fail2("provider_refused", "Read-only writable roots require a new launch");
+      if (parsed.mode === "read-only-with-writable-roots") fail3("provider_refused", "Read-only writable roots require a new launch");
       return request("thread/settings/update", { threadId: thread, ...codexRuntimePolicy(parsed), ...codexServiceTier(parsed), model: parsed.model, effort: parsed.effort }, { stage: "thread/settings/update", settings: parsed });
     }
   }
@@ -4354,12 +5378,12 @@ function collectHistoryItems(op, state, turn, entries) {
   let questions = list(state.questions);
   let bytes2 = serializedBytes({ items, openItems, questions });
   for (let index = Number(state.offset ?? 0); index < entries.length; index++) {
-    const record6 = object2(entries[index]);
-    const rawItem = historyItem(record6.item ?? record6);
+    const record7 = object2(entries[index]);
+    const rawItem = historyItem(record7.item ?? record7);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, rawItem, questions);
-    const timestamp2 = record6.startedAtMs ?? record6.completedAtMs;
+    const timestamp2 = record7.startedAtMs ?? record7.completedAtMs;
     const rows2 = projectHistoryItem(rawItem, seq + 1, String(turn.id), timestamp2, op.threadId);
-    const active = turn.status === "inProgress" && turn.startedAt != null && record6.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(rawItem).status));
+    const active = turn.status === "inProgress" && turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(rawItem).status));
     const opened = active ? rows2.map((item) => ({ turnId: String(turn.id), item })) : [];
     const rowBytes = serializedBytes(rows2) + serializedBytes(opened) + serializedBytes(nextQuestions);
     if (bytes2 + rowBytes > HISTORY_CHUNK_BYTES && items.length) return { ...state, items, openItems, seq, questions, offset: index };
@@ -4432,7 +5456,7 @@ function statusCode2(value) {
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
   return null;
 }
-function classifyAccessError(error, record6) {
+function classifyAccessError(error, record7) {
   const detail = object3(error);
   const info = detail?.codexErrorInfo;
   const infoObject = object3(info);
@@ -4447,11 +5471,11 @@ function classifyAccessError(error, record6) {
     typeof info === "string" ? info : null,
     ...Object.keys(infoObject ?? {}),
     ...Object.values(infoObject ?? {}).map((value) => object3(value)?.httpStatusCode),
-    record6.status,
-    record6.statusCode,
-    record6.status_code,
-    record6.apiErrorStatus,
-    record6.apiErrorCode
+    record7.status,
+    record7.statusCode,
+    record7.status_code,
+    record7.apiErrorStatus,
+    record7.apiErrorCode
   ];
   const named = (codes) => fields.some((value) => typeof value === "string" && codes.includes(value));
   const prefixed = (prefix) => fields.some((value) => typeof value === "string" && value.startsWith(prefix));
@@ -4470,21 +5494,21 @@ function classifyAccessError(error, record6) {
 function readRetry(value) {
   if (!value) return null;
   for (const key of ["retryAfter", "retry_after", "retryAfterSeconds", "retry_after_secs", "retryAfterSecs"]) {
-    const field = value[key];
-    if (typeof field === "number" && Number.isInteger(field) && field >= 0) return field;
-    if (typeof field === "string" && /^\d+$/.test(field)) return Number(field);
+    const field2 = value[key];
+    if (typeof field2 === "number" && Number.isInteger(field2) && field2 >= 0) return field2;
+    if (typeof field2 === "string" && /^\d+$/.test(field2)) return Number(field2);
   }
   return null;
 }
-function retryAfterSecs(error, record6) {
-  return readRetry(object3(error)) ?? readRetry(record6);
+function retryAfterSecs(error, record7) {
+  return readRetry(object3(error)) ?? readRetry(record7);
 }
-function observationTurnId(record6) {
+function observationTurnId(record7) {
   for (const key of ["uuid", "turn_id", "turnId", "requestId"]) {
-    const value = record6[key];
+    const value = record7[key];
     if (typeof value === "string" && value) return value;
   }
-  const payload = object3(record6.payload);
+  const payload = object3(record7.payload);
   if (!payload) return null;
   for (const key of ["turn_id", "turnId", "uuid", "requestId"]) {
     const value = payload[key];
@@ -4492,32 +5516,32 @@ function observationTurnId(record6) {
   }
   return null;
 }
-function observationRetrying(error, record6) {
-  return record6.willRetry === true || object3(error)?.willRetry === true;
+function observationRetrying(error, record7) {
+  return record7.willRetry === true || object3(error)?.willRetry === true;
 }
-function observationExtras(error, record6) {
+function observationExtras(error, record7) {
   const extras = {};
-  const retry = retryAfterSecs(error, record6);
+  const retry = retryAfterSecs(error, record7);
   if (retry != null) extras.retry_after_secs = retry;
-  const turn = observationTurnId(record6);
+  const turn = observationTurnId(record7);
   if (turn) extras.turn_id = turn;
-  if (observationRetrying(error, record6)) extras.retrying = true;
+  if (observationRetrying(error, record7)) extras.retrying = true;
   return extras;
 }
 
 // plugins/provider-codex/src/signals.ts
 function parseSessionObservations(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record6 = value;
-  if (record6.type !== "event_msg" || !record6.payload || typeof record6.payload !== "object" || Array.isArray(record6.payload)) return null;
-  const payload = record6.payload;
+  const record7 = value;
+  if (record7.type !== "event_msg" || !record7.payload || typeof record7.payload !== "object" || Array.isArray(record7.payload)) return null;
+  const payload = record7.payload;
   if (payload.type === "error" || payload.type === "task_complete" && outputLimit(payload)) {
     const error = payload.error ?? payload;
     return {
       api_error: classifyAccessError(error, payload),
       permission_mode: null,
       clears_api_error: false,
-      ...observationExtras(error, record6),
+      ...observationExtras(error, record7),
       retry_error: runtimeError(error, payload.willRetry === true).metadata
     };
   }
@@ -4647,7 +5671,7 @@ function projectTablePath(parts) {
   return parts?.length === 2 && parts[0] === "projects" ? parts[1] : null;
 }
 function collectProfileEntries(profile) {
-  const lines = profile.split(/\r?\n/);
+  const lines2 = profile.split(/\r?\n/);
   const entries = /* @__PURE__ */ new Map();
   const seenProjectPaths = /* @__PURE__ */ new Set();
   let activePath = null;
@@ -4663,7 +5687,7 @@ function collectProfileEntries(profile) {
     }
     return true;
   };
-  for (const line of lines) {
+  for (const line of lines2) {
     const parts = headerParts(line);
     if (parts) {
       if (!flush()) return null;
@@ -4783,7 +5807,7 @@ function inlineTableKeys(value) {
   return keys;
 }
 function collectExistingPaths(config) {
-  const lines = config.split(/\r?\n/);
+  const lines2 = config.split(/\r?\n/);
   const paths = /* @__PURE__ */ new Set();
   const directTables = /* @__PURE__ */ new Set();
   const nestedTables = /* @__PURE__ */ new Set();
@@ -4793,7 +5817,7 @@ function collectExistingPaths(config) {
   let rootInline = null;
   let projectsTableSeen = false;
   let invalid3 = false;
-  for (const line of lines) {
+  for (const line of lines2) {
     const parts = headerParts(line);
     if (parts) {
       currentTable = parts;
@@ -4971,8 +5995,8 @@ function isAbsolutePath(host2, path) {
   return host2.platform() === "windows" ? /^[A-Za-z]:[\\/]/.test(path) || /^\\\\/.test(path) : path.startsWith("/");
 }
 function projectRootMarkers(config) {
-  const lines = config.split(/\r?\n/);
-  const assignments = lines.filter((line) => /^\s*project_root_markers\s*=/.test(line));
+  const lines2 = config.split(/\r?\n/);
+  const assignments = lines2.filter((line) => /^\s*project_root_markers\s*=/.test(line));
   if (assignments.length === 0) return [".git"];
   if (assignments.length !== 1) return null;
   const value = assignments[0].slice(assignments[0].indexOf("=") + 1).trim();
@@ -5342,20 +6366,20 @@ function classifyCodexFolderTrustPrompt(screen) {
   };
 }
 function hasConfirmFooter(screen, lastOptionLine) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   let footerLine = -1;
-  for (let i = lastOptionLine + 1; i < Math.min(lines.length, lastOptionLine + 5); i++) {
-    if (/\benter\b.{0,24}\b(?:confirm|continue|select)\b/i.test(lines[i])) {
+  for (let i = lastOptionLine + 1; i < Math.min(lines2.length, lastOptionLine + 5); i++) {
+    if (/\benter\b.{0,24}\b(?:confirm|continue|select)\b/i.test(lines2[i])) {
       footerLine = i;
       break;
     }
   }
-  return footerLine >= 0 && lastMeaningfulLineIndex(lines) === footerLine;
+  return footerLine >= 0 && lastMeaningfulLineIndex(lines2) === footerLine;
 }
 function hasDirectoryContextLine(screen, firstOptionLine) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const start = Math.max(0, firstOptionLine - 12);
-  const context = lines.slice(start, firstOptionLine).map((line) => line.trim()).filter(Boolean).join(" ");
+  const context = lines2.slice(start, firstOptionLine).map((line) => line.trim()).filter(Boolean).join(" ");
   const questionEnds = [];
   const questionPattern = /\?/g;
   let questionMatch;
@@ -5400,17 +6424,17 @@ function responseKeysForIndex(optionIndex, screen) {
   return steps;
 }
 function parseMenuOptions(screen) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const options = [];
-  for (let i = 0; i < lines.length; i++) {
-    const m = MENU_OPTION_RE.exec(lines[i]);
+  for (let i = 0; i < lines2.length; i++) {
+    const m = MENU_OPTION_RE.exec(lines2[i]);
     if (!m) continue;
-    const indent = leadingIndent(lines[i]);
+    const indent = leadingIndent(lines2[i]);
     const wrapped = [];
-    for (let j = i + 1; j < lines.length; j++) {
-      if (!lines[j].trim() || MENU_OPTION_RE.test(lines[j]) || isPromptFooter(lines[j])) break;
-      if (leadingIndent(lines[j]) <= indent) break;
-      wrapped.push(lines[j]);
+    for (let j = i + 1; j < lines2.length; j++) {
+      if (!lines2[j].trim() || MENU_OPTION_RE.test(lines2[j]) || isPromptFooter(lines2[j])) break;
+      if (leadingIndent(lines2[j]) <= indent) break;
+      wrapped.push(lines2[j]);
     }
     options.push({
       highlighted: !!m[1],
@@ -5427,41 +6451,41 @@ function joinWrappedLabel(label, row3) {
   return `${label}${pathBoundary ? "" : " "}${continuation2}`;
 }
 function parseActiveTerminalChoice(screen) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const options = activeMenuOptions(screen);
   if (options.length < 2 || options.filter((option) => option.highlighted).length !== 1) return null;
   const lastOptionLine = options[options.length - 1].line;
   let footerLine = -1;
-  for (let i = lastOptionLine + 1; i < Math.min(lines.length, lastOptionLine + 5); i++) {
-    if (isActiveChoiceFooter(lines[i])) {
+  for (let i = lastOptionLine + 1; i < Math.min(lines2.length, lastOptionLine + 5); i++) {
+    if (isActiveChoiceFooter(lines2[i])) {
       footerLine = i;
       break;
     }
   }
-  if (footerLine === -1 || lastMeaningfulLineIndex(lines) > footerLine) return null;
-  return { question: questionForMenu(lines, options[0].line), options };
+  if (footerLine === -1 || lastMeaningfulLineIndex(lines2) > footerLine) return null;
+  return { question: questionForMenu(lines2, options[0].line), options };
 }
 function menuPreamble(screen, firstOptionLine) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   let i = firstOptionLine - 1;
-  while (i >= 0 && !lines[i].trim()) i--;
+  while (i >= 0 && !lines2[i].trim()) i--;
   const parts = [];
-  while (i >= 0 && lines[i].trim()) {
-    parts.unshift(lines[i].trim());
+  while (i >= 0 && lines2[i].trim()) {
+    parts.unshift(lines2[i].trim());
     i--;
   }
   return parts.join(" ");
 }
 function activeMenuOptions(screen) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const all = parseMenuOptions(screen);
   if (all.length < 2) return [];
   const cluster = [];
   let prev = all[all.length - 1].line;
   for (let i = all.length - 1; i >= 0; i--) {
-    const between = lines.slice(all[i].line + 1, prev);
+    const between = lines2.slice(all[i].line + 1, prev);
     const wrapsPreviousOption = between.every(
-      (line) => line.trim().length > 0 && leadingIndent(line) > leadingIndent(lines[all[i].line])
+      (line) => line.trim().length > 0 && leadingIndent(line) > leadingIndent(lines2[all[i].line])
     );
     if (wrapsPreviousOption || cluster.length === 0) {
       cluster.unshift(all[i]);
@@ -5488,13 +6512,13 @@ function isActiveChoiceFooter(line) {
 function isActiveChoiceEnterFooter(line) {
   return /^(?:\S+[ \t]+)?enter[ \t]+\S.*$/i.test(line.trim());
 }
-function questionForMenu(lines, firstLine) {
+function questionForMenu(lines2, firstLine) {
   for (let i = firstLine - 1; i >= 0 && firstLine - i <= 16; i--) {
-    const t = lines[i].trim();
+    const t = lines2[i].trim();
     if (t.length > 3 && t.charAt(t.length - 1) === "?") return t;
   }
   for (let i = firstLine - 1; i >= 0 && firstLine - i <= 3; i--) {
-    const t = lines[i].trim();
+    const t = lines2[i].trim();
     if (t.length > 3) return t;
   }
   return "Permission required";
@@ -5502,9 +6526,9 @@ function questionForMenu(lines, firstLine) {
 function normalizeLines(text8) {
   return String(text8 || "").replace(/\r*\n|\r/g, "\n").split("\n");
 }
-function lastMeaningfulLineIndex(lines) {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim();
+function lastMeaningfulLineIndex(lines2) {
+  for (let i = lines2.length - 1; i >= 0; i--) {
+    const line = lines2[i].trim();
     if (!line || /^[-─━═]{8,}$/.test(line.replace(/\s/g, ""))) continue;
     return i;
   }
@@ -5572,8 +6596,8 @@ function parseCodexUsage(rawText, nowMs) {
     };
   }
   const text8 = raw.split("\r").join("").split("\u2588").join(" ").split("\u2591").join(" ");
-  const lines = text8.split("\n");
-  const limits = parseCodexLimits(lines, nowMs);
+  const lines2 = text8.split("\n");
+  const limits = parseCodexLimits(lines2, nowMs);
   const session = limits.find((line) => line.family === "general") ?? limits.find((line) => line.family === "legacy-session");
   const weekly = limits.find((line) => line.family === "weekly");
   if (session === void 0 && weekly === void 0) return null;
@@ -5627,11 +6651,11 @@ function isCodexSectionHeader(line) {
   if (!line || line.indexOf("%") !== -1) return false;
   return CODEX_HEADER_RE.test(line);
 }
-function parseCodexLimits(lines, nowMs) {
+function parseCodexLimits(lines2, nowMs) {
   const out = [];
   let sectionHeader = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = stripCodexBorder(lines[i]);
+  for (let i = 0; i < lines2.length; i++) {
+    const line = stripCodexBorder(lines2[i]);
     if (!line) continue;
     if (isCodexSectionHeader(line)) {
       sectionHeader = line;
@@ -5639,7 +6663,7 @@ function parseCodexLimits(lines, nowMs) {
     }
     let context = line;
     for (let j = i - 1; j >= 0; j--) {
-      const prev = stripCodexBorder(lines[j]);
+      const prev = stripCodexBorder(lines2[j]);
       if (prev) {
         context = `${prev} ${line}`;
         break;
@@ -5755,7 +6779,7 @@ function codexParseWeeklyResets(raw, nowMs) {
 }
 
 // plugins/provider-shared/updateCheck.ts
-function record5(raw) {
+function record6(raw) {
   if (raw !== null && typeof raw === "object") return raw;
   if (typeof raw !== "string") return null;
   try {
@@ -5805,15 +6829,15 @@ function newestSupportedVersion(versions, compatibility) {
   }, null);
 }
 function installedVersion(result) {
-  const installed = record5(result);
+  const installed = record6(result);
   if (installed?.code !== 0 || typeof installed.stdout !== "string") return null;
   const version = installed.stdout.match(/(?:^|\s)(\d+\.\d+\.\d+)(?=\s|$)/)?.[1];
   return version && versionParts(version) ? version : null;
 }
 function availableUpdate(currentVersion, result, compatibility) {
-  const response = record5(result);
+  const response = record6(result);
   if (response?.status !== 200) return null;
-  const metadata = record5(response.body);
+  const metadata = record6(response.body);
   let latestVersion = typeof metadata?.version === "string" ? metadata.version : null;
   if (!compatibility && (!latestVersion || !versionParts(latestVersion))) return null;
   if (compatibility) {
@@ -5904,12 +6928,12 @@ function editFingerprint(edits) {
   const files = /* @__PURE__ */ new Map();
   for (const edit of edits) {
     if (!edit.path || typeof edit.old !== "string" || typeof edit.new !== "string") return "";
-    const lines = files.get(edit.path) ?? { old: [], new: [] };
-    if (edit.old) lines.old.push(edit.old);
-    if (edit.new) lines.new.push(edit.new);
-    files.set(edit.path, lines);
+    const lines2 = files.get(edit.path) ?? { old: [], new: [] };
+    if (edit.old) lines2.old.push(edit.old);
+    if (edit.new) lines2.new.push(edit.new);
+    files.set(edit.path, lines2);
   }
-  return JSON.stringify([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, lines]) => [path, lines.old.join("\n"), lines.new.join("\n")]));
+  return JSON.stringify([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, lines2]) => [path, lines2.old.join("\n"), lines2.new.join("\n")]));
 }
 function pairFileChange(activity, turnId, pending) {
   if (!activity || typeof turnId !== "string" || !turnId) return activity;
@@ -6424,17 +7448,17 @@ function trustTableKey(line) {
   return null;
 }
 function recordedTrustedHash(config, key) {
-  const lines = config.split("\n");
+  const lines2 = config.split("\n");
   const normalizedKey = slashNormalize(key);
-  for (let i = 0; i < lines.length; i++) {
-    const tableKey = trustTableKey(lines[i]);
+  for (let i = 0; i < lines2.length; i++) {
+    const tableKey = trustTableKey(lines2[i]);
     const normalizedTableKey = tableKey === null ? null : slashNormalize(tableKey);
     const sameKey = host.platform() === "windows" ? normalizedTableKey?.toLowerCase() === normalizedKey.toLowerCase() : normalizedTableKey === normalizedKey;
     if (!sameKey) continue;
-    for (let j = i + 1; j < lines.length; j++) {
-      const trimmed = lines[j].trim();
+    for (let j = i + 1; j < lines2.length; j++) {
+      const trimmed = lines2[j].trim();
       if (trimmed.startsWith("[") && trimmed.endsWith("]")) break;
-      const match = /^trusted_hash\s*=\s*(['"])([^'"\r\n]+)\1\s*(?:#.*)?\r?$/.exec(lines[j]);
+      const match = /^trusted_hash\s*=\s*(['"])([^'"\r\n]+)\1\s*(?:#.*)?\r?$/.exec(lines2[j]);
       if (match) return match[2];
     }
     return null;
@@ -6732,19 +7756,19 @@ function* installIntegrationLocked(apiPort, options) {
     ...ownershipSnapshot ? [ownershipSnapshot] : [],
     ...artifactSnapshots
   ];
-  const fail3 = function* (error) {
+  const fail4 = function* (error) {
     const restored = yield* restoreIntegrationFiles(rollbackSnapshots);
     invalidateCodexHookTrust(path);
     return { ok: false, error: restored ? error : error + "; exact rollback failed" };
   };
   if (!(yield* writeFileIfChanged(path + ".codeterm-backup", originalHooks)) || !(yield* writeFileIfChanged(path + ".codeterm-backup-state", hooksExisted ? "present" : "absent"))) {
-    return yield* fail3("could not write recoverable backup for " + path);
+    return yield* fail4("could not write recoverable backup for " + path);
   }
   if (configPath && configExisted && !(yield* writeFileIfChanged(configPath + ".codeterm-backup", originalConfig))) {
-    return yield* fail3("could not write recoverable backup for " + configPath);
+    return yield* fail4("could not write recoverable backup for " + configPath);
   }
   if (scriptPath && (!(yield* writeFileIfChanged(scriptPath + ".codeterm-backup", originalScript)) || !(yield* writeFileIfChanged(scriptPath + ".codeterm-backup-state", scriptExisted ? "present" : "absent")))) {
-    return yield* fail3("could not write recoverable backup for " + scriptPath);
+    return yield* fail4("could not write recoverable backup for " + scriptPath);
   }
   if (!json2.hooks) json2.hooks = {};
   for (const event of ["SessionStart", "Stop"]) {
@@ -6769,7 +7793,7 @@ function* installIntegrationLocked(apiPort, options) {
   const scriptContents = codexWindowsHookScript();
   const scriptChanged = !!scriptPath && (!scriptExisted || originalScript !== scriptContents);
   if (scriptChanged && scriptPath && !(yield* host.io.fs.writeFile(scriptPath, scriptContents))) {
-    return yield* fail3("writeFile failed for " + scriptPath);
+    return yield* fail4("writeFile failed for " + scriptPath);
   }
   json2.hooks.SessionStart.push({
     matcher: "startup|resume|clear|compact",
@@ -6794,17 +7818,17 @@ function* installIntegrationLocked(apiPort, options) {
   const ok = hooksChanged ? yield* host.io.fs.writeJson(path, json2) : true;
   if (ok) {
     const trust = yield* enableExistingCodexHookTrust(path);
-    if (trust.write_failed) return yield* fail3("could not enable existing Codex hook trust");
+    if (trust.write_failed) return yield* fail4("could not enable existing Codex hook trust");
     if (trust.changed) {
       if (!ownershipPath || !(yield* writeFileIfChanged(ownershipPath, path))) {
-        return yield* fail3("could not record owned Codex hook trust expansion");
+        return yield* fail4("could not record owned Codex hook trust expansion");
       }
     }
     if (scriptChanged || hooksChanged || trust.changed) invalidateCodexHookTrust(path);
     host.log("info", "[codex-plugin] SessionStart + Stop hooks installed at " + path);
     return { ok: true, hook_trust_state: trust.state };
   }
-  return yield* fail3("writeJson failed for " + path);
+  return yield* fail4("writeJson failed for " + path);
 }
 function* grantIntegrationTrustLocked(managedKeys, then = (result) => result) {
   const hooksPath = codexHooksPath();
@@ -7007,19 +8031,19 @@ function* codexHookTrustContext(hooksPath) {
 function hookTrustConfigSections(config) {
   const sections = [];
   let active = false;
-  let lines = [];
+  let lines2 = [];
   for (const line of config.split(/\r?\n/)) {
     const value = line.trim();
     const header = value.startsWith("[") && value.endsWith("]");
     if (header) {
-      if (active) sections.push(lines.join("\n"));
+      if (active) sections.push(lines2.join("\n"));
       active = /^\[hooks\.state(?:\.|\])/.test(value);
-      lines = active ? [line] : [];
+      lines2 = active ? [line] : [];
     } else if (active) {
-      lines.push(line);
+      lines2.push(line);
     }
   }
-  if (active) sections.push(lines.join("\n"));
+  if (active) sections.push(lines2.join("\n"));
   return sections.join(String.fromCharCode(0));
 }
 function* cacheCodexHookTrust(hooksPath, verdict, reason) {
@@ -7126,24 +8150,24 @@ function findCodexHookTrustBlock(text8, hooksPath) {
   return span ? text8.substring(span.start, span.end) : null;
 }
 function findCodexHookTrustBlockSpan(text8, hooksPath) {
-  const lines = text8.split("\n");
+  const lines2 = text8.split("\n");
   const marker = normalizeCodexHookKey(hooksPath + ":session_start:");
   let offset = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+  for (let i = 0; i < lines2.length; i++) {
+    const line = lines2[i];
     const trimmed = line.trim();
     const rawKey = hookTrustKeyFromHeader(trimmed);
     if (rawKey !== null && normalizeCodexHookKey(rawKey).startsWith(marker)) {
       const start = offset;
       let end = text8.length;
       let scanOffset = offset + line.length + 1;
-      for (let j = i + 1; j < lines.length; j++) {
-        const t = lines[j].trim();
+      for (let j = i + 1; j < lines2.length; j++) {
+        const t = lines2[j].trim();
         if (t.charAt(0) === "[" && t.charAt(t.length - 1) === "]") {
           end = scanOffset;
           break;
         }
-        scanOffset += lines[j].length + 1;
+        scanOffset += lines2[j].length + 1;
       }
       return { start, end };
     }

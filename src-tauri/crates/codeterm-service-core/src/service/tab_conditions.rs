@@ -87,6 +87,13 @@ pub(crate) fn condition_owner(mux: &MultiplexerState, tab_id: &str) -> Option<Co
     Some(ConditionOwner::Reporter(target))
 }
 
+/// A hidden automation run that reports to no live tab: neither a person nor an agent can answer it.
+pub(crate) fn nobody_to_ask(mux: &MultiplexerState, tab_id: &str) -> bool {
+    mux.get_tab(tab_id)
+        .is_some_and(super::unattended_launch::runs_unattended)
+        && condition_owner(mux, tab_id) == Some(ConditionOwner::Reporter(None))
+}
+
 /// What one condition says, to whichever owner it reaches. `hint` is the extra
 /// line an agent owner needs to act on it without the user's controls.
 pub(crate) struct ConditionNotice {

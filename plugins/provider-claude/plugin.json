@@ -571,6 +571,7 @@
         "usage/updated",
         "rateLimits/updated",
         "request/resolved",
+        "action/denied",
         "prompt/suggestion",
         "api/retry",
         "error"
@@ -587,6 +588,10 @@
         {
           "id": "auto",
           "displayName": "Auto"
+        },
+        {
+          "id": "plan",
+          "displayName": "Plan"
         },
         {
           "id": "full-access",

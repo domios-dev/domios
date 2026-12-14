@@ -17,8 +17,10 @@ import {
   reconcileToolResultBackgroundWork,
   recordObservedToolCall,
 } from "./backgroundTasks.mjs";
+import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
+import { setSessionMode } from "./planMode.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -552,7 +554,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     }
     if (typeof msg.permissionMode === "string" && msg.permissionMode) {
       ctx.onObservedRuntimeState?.({ permissionMode: msg.permissionMode });
-      if (session) session.permissionMode = msg.permissionMode;
+      if (session) setSessionMode(session, msg.permissionMode);
     }
     onSessionUpdated();
     return;
@@ -585,6 +587,11 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
       maxRetries: msg.max_retries ?? null,
       retryDelayMs: msg.retry_delay_ms ?? null,
     }));
+    return;
+  }
+
+  if (subtype === "permission_denied") {
+    reportDeniedAction(ctx, threadId, turnId, msg, streamState?.toolsById);
     return;
   }
 

@@ -21,6 +21,7 @@ pub enum RuntimeMode {
     #[default]
     AutoAcceptEdits,
     Auto,
+    Plan,
     FullAccess,
 }
 

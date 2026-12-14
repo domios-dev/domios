@@ -61,10 +61,8 @@
         "kind": "answer",
         "requestId": "q-1",
         "answer": {
-          "kind": "choice",
-          "values": [
-            "JSON"
-          ]
+          "kind": "text",
+          "text": "{\"action\":\"answer\",\"answers\":{\"format\":\"JSON\"}}"
         }
       },
       "context": {
@@ -250,14 +248,14 @@
         "threadId": "thread-fixture",
         "requestId": 7,
         "prompt": {
-          "question": "git status",
+          "question": "Run this command?\ngit status\nNote: \"Allow for this session\" covers this exact command.",
           "options": [
             {
-              "label": "Approve",
+              "label": "Allow once",
               "value": "accept"
             },
             {
-              "label": "Approve for session",
+              "label": "Allow for this session",
               "value": "acceptForSession"
             },
             {
@@ -265,7 +263,7 @@
               "value": "decline"
             },
             {
-              "label": "Cancel",
+              "label": "Decline and stop",
               "value": "cancel"
             }
           ]
@@ -293,22 +291,29 @@
         "requestId": "q-1",
         "prompt": {
           "question": "Choose format",
-          "options": [
+          "options": []
+        },
+        "elicitation": {
+          "mode": "questions",
+          "message": "Choose format",
+          "questions": [
             {
-              "label": "JSON",
-              "value": "JSON"
-            },
-            {
-              "label": "Text",
-              "value": "Text"
+              "id": "format",
+              "header": "Format",
+              "question": "Choose format",
+              "multiSelect": false,
+              "options": [
+                {
+                  "label": "JSON",
+                  "description": ""
+                },
+                {
+                  "label": "Text",
+                  "description": ""
+                }
+              ]
             }
-          ],
-          "sections": [
-            {
-              "label": "Format"
-            }
-          ],
-          "multi_select": false
+          ]
         }
       },
       {
