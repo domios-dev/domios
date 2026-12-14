@@ -65,7 +65,7 @@ import { useTabProvider, useShellSessionModel } from "../../lib/useTabProvider";
 import { getAgentDescriptor } from "../../lib/agentDescriptorCache";
 import { resolveModelDisplayName } from "../../lib/agentModelName";
 import { formatModelBadge } from "../../lib/formatModelBadge";
-import { runtimeStatusLineIdentity, statusLineModelName } from "./statusLinePickerModel";
+import { declaredModelLabel, runtimeStatusLineIdentity, statusLineModelName } from "./statusLinePickerModel";
 import { usePlanIndexOptional } from "../Canvas/PlansProvider";
 import { usePlanTargetNavigation } from "../Canvas/teamViewNavigation";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
@@ -234,7 +234,7 @@ function TabSessionChatBody({
   );
   const shellSessionModel = useShellSessionModel(tab);
   const tabModel = tab?.agent_session_model ?? shellSessionModel;
-  const workingModelBadge = formatModelBadge(tab ? statusLineModelName(tab, shellSessionModel) : tabModel ?? "Unknown model");
+  const workingModelBadge = formatModelBadge(declaredModelLabel(getAgentDescriptor(tabProvider), tab ? statusLineModelName(tab, shellSessionModel) : tabModel ?? "Unknown model"));
   const agentSessionId = chatSessionId(tab);
   const runtime = useAgentRuntimeState(tabId, tab?.session_binding_nonce ?? null, tab?.agent_runtime_state, tab?.agent_runtime_questions, liveRuntimePrompt(tab)?.request_id);
   const currentPtyId = tab?.pty_id ?? null;
@@ -278,7 +278,7 @@ function TabSessionChatBody({
     enrichedMessages,
     hasHiddenOlder,
     evictedOlder,
-    olderMessageLabel,
+    olderMessageLabel, olderProgressLabel,
     newerMessageCount,
     hasNewerMessages,
     newerMessageLabel,
@@ -1086,8 +1086,8 @@ function TabSessionChatBody({
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
           paused={gestureOwned}
-          stalled={backfillNotice === "stalled_cursor"}
-          olderMessageLabel={olderMessageLabel}
+          stalled={backfillNotice === "stalled_cursor"} resting={backfillNotice === "limit"}
+          olderMessageLabel={olderMessageLabel} progressLabel={olderProgressLabel}
           sessionKey={`${tabId}:${agentSessionId ?? ""}`}
           onLoadOlder={handleLoadOlder}
         />

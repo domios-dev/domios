@@ -1762,10 +1762,11 @@ function runtimeStoredHistory(sessionId, records) {
 function runtimeStoredRecords(sessionId, records) {
   const normalized = [];
   for (const record3 of records) {
-    if (record3.oversized) {
+    const value = asObject3(record3.value);
+    if (record3.oversized && !value.message && !value.attachment) {
       normalized.push({
         row: record3.row,
-        value: { uuid: `oversized-${record3.offset}`, ...asObject3(record3.value), type: "oversized_record" }
+        value: { uuid: `oversized-${record3.offset}`, ...value, type: "oversized_record" }
       });
     } else {
       normalized.push({ row: record3.row, value: record3.value });
@@ -1991,13 +1992,22 @@ function projectClaudeRecords(sessionId, records) {
       for (const entry of msg.content) {
         const block = asObject3(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
-          const target = toolRowsById.get(block.tool_use_id);
-          if (target) {
-            target.toolResult = extractToolResultText(block.content);
-            target.toolError = block.is_error === true;
-            target.toolStatus = block.is_error === true ? "error" : "completed";
-            target.toolPairing = "paired";
+          let target = toolRowsById.get(block.tool_use_id);
+          if (!target) {
+            target = {
+              id: `${block.tool_use_id}:result`,
+              seq: ++seq,
+              type: "tool_result",
+              content: "",
+              toolId: block.tool_use_id,
+              ...timestamp2 ? { timestamp: timestamp2 } : {}
+            };
+            rows.push(target);
           }
+          target.toolResult = extractToolResultText(block.content);
+          target.toolError = block.is_error === true;
+          target.toolStatus = block.is_error === true ? "error" : "completed";
+          target.toolPairing = "paired";
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {

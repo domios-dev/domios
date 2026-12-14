@@ -8,6 +8,7 @@ import { useHeldState } from "../../hooks/useHeldState";
 import {
   lastSessionResetIndex,
   captureSendEchoBoundary,
+  keepShownRowIds,
   projectContextEpochs,
   projectTranscript,
   reduceToolEvents,
@@ -15,6 +16,8 @@ import {
   timestampMs,
   transcriptBackfillCursor,
   transcriptCommittedEnd,
+  transcriptHole,
+  transcriptOffsetKind,
   transcriptRows,
   transcriptSourceRows,
   type NormalizedChatMessage,
@@ -40,7 +43,8 @@ import {
 import { getPersistedChatScrollState } from "./chatViewport";
 import { initialChatScrollAnchor } from "./chatScrollMemory";
 import { chatWindowRows } from "./chatWindowRowsModel";
-import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, newerMessageLabel, revealEarlierMessages, revealNewerMessages } from "./chatPagingModel";
+import { CHAT_PAGE_SIZE, CHAT_READING_SIZE, conversationEntries, earlierMessageLabel, historyProgressLabel, newerMessageLabel,
+  revealEarlierMessages, revealNewerMessages, rowsBesideHole, timelineSourceIds } from "./chatPagingModel";
 import {
   addChatSend,
   readChatSendDismissalMarkers,
@@ -69,8 +73,8 @@ import { createDeliveryProjectionMemory, outsideSliceSendIds, queuedDeliveryIds,
 import { useChatSendDismissals } from "./useChatSendDismissals";
 import { cancelChatStartPaintTiming, paintChatStartTiming } from "./chatStartTiming";
 import { chatScrollDiagnostic } from "./chatScrollDiagnostic";
-import { setTranscriptAnchor } from "./transcriptStore";
-import { CHAT_INITIAL_HISTORY_SCAN_BYTES, searchOlderChatHistory, type OlderChatPage } from "./chatHistorySearch";
+import { releaseTranscriptReading, setTranscriptAnchor, trimTranscriptReading } from "./transcriptStore";
+import { CHAT_HISTORY_PAGE_BYTES, CHAT_HISTORY_STEP_BYTES, CHAT_HISTORY_STEP_PAGES, searchOlderChatHistory, type OlderChatPage } from "./chatHistorySearch";
 import { useVisibleChatTools } from "./useVisibleChatTools";
 
 /** Viewport projection over the committed transcript and the tab's sends: window anchor
@@ -125,12 +129,14 @@ export function useChatWindowView({
   const setWindowSize = (size: number) => setReadingSize({ key: windowKey, size });
   const initialFillRef = useRef(false);
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
-  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "stalled_cursor" | null>(null);
+  const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "limit" | "stalled_cursor" | null>(null);
+  const [pendingNewer, setPendingNewer] = useHeldState<AbortSignal | null>(null);
 
   useLayoutEffect(() => {
     setBackfillLoading(false);
     setBackfillNotice(null);
     setPendingReveal(null);
+    setPendingNewer(null);
     initialFillRef.current = false;
     if (!historyReady) return;
     const lifetime = new AbortController();
@@ -186,7 +192,12 @@ export function useChatWindowView({
   // Built only when an older page arrives, never on the stream path.
   const transcriptIds = useLatestCallback(() => new Set(allMessages.map(row => row.id)), [windowKey]);
   const gaps = useChatHistoryGaps(windowKey, loadHistoryPage, cwd, transcriptIds);
-  const visibleMessages = useVisibleChatTools(allMessages, liveToolsScope);
+  // Far from the tail, the newer pages in between are back on disk: the window shows only the rows on the reader's side.
+  const hole = transcriptHole(transcript);
+  const followTailNow = followTailRef.current;
+  const readableMessages = useMemo(() => hole ? rowsBesideHole(allMessages, hole, followTailNow) : allMessages,
+    [allMessages, followTailNow, hole]);
+  const visibleMessages = useVisibleChatTools(readableMessages, liveToolsScope);
   const reducedTimelineRef = useRef<TimelineItem[] | undefined>(undefined);
   const committedProjectionRef = useRef<(ProjectedViewport & { windowKey: string }) | null>(null);
   const [viewportProjection, setViewportProjection] = useState<{
@@ -213,7 +224,6 @@ export function useChatWindowView({
   const persistedAnchor = mountedRange == null && !followTailRef.current
     ? initialChatScrollAnchor(getPersistedChatScrollState(windowKey)).anchor
     : null;
-  const followTailNow = followTailRef.current;
   const requestedEndKey = followTailNow ? null : (anchorKey ?? anchorIdentityRef.current?.sourceId ?? null);
   const requestedStartKey = followTailNow ? null : (committedStartRef.current?.sourceId ?? null);
   const mountedStartKey = mountedRange?.startKey ?? persistedAnchor?.key ?? null;
@@ -242,7 +252,7 @@ export function useChatWindowView({
       projectSlice: (rawSlice, includesLeadingGap, sliceStart, sliceEnd) => {
         const reduced = stabilizeTimelineItems(
           reducedTimelineRef.current,
-          reduceToolEvents(rawSlice, cwd, liveToolsScope !== null),
+          keepShownRowIds(reducedTimelineRef.current, reduceToolEvents(rawSlice, cwd, liveToolsScope !== null)),
         );
         const priority = priorityViewportRange(reduced, {
           anchorKey: requestedEndKey,
@@ -408,16 +418,24 @@ export function useChatWindowView({
   useLayoutEffect(() => () => cancelChatStartPaintTiming(tabId), [tabId]);
 
   const hasUnprojectedOlder = bounded.unprojectedOlderCount > 0;
-  const hasUnprojectedNewer = bounded.unprojectedNewerCount > 0;
   const hiddenMessageCount = windowRange.start;
   const newerMessageCount = windowProjection.newerCount;
   const hasHiddenOlder = hiddenMessageCount > 0 || hasUnprojectedOlder;
-  const hasNewerMessages = newerMessageCount > 0 || hasUnprojectedNewer;
+  const unloadedNewerCount = bounded.unprojectedNewerCount + (hole ? 1 : 0);
+  const hasNewerMessages = newerMessageCount > 0 || unloadedNewerCount > 0;
   const backfillCursor = transcriptBackfillCursor(transcript);
   const canReadServer = backfillCursor != null && backfillCursor > 0;
   const canBackfillOlder = canReadServer || leadingGap != null;
-  const olderMessageLabel = earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
-  const newerLabel = newerMessageLabel(newerMessageCount, hasUnprojectedNewer);
+  const olderMessageLabel = backfillNotice === "limit" ? "Nothing to show in this part. Keep looking"
+    : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
+  const olderProgressLabel = historyProgressLabel(transcriptOffsetKind(transcript) === "bytes" ? backfillCursor : null);
+  const newerLabel = newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
+
+  // Keeps the memory of a long read around the rows on screen; the side the reader left goes back to disk.
+  const trimAround = (anchor: string | null, size: number, side: "newer" | "older") => {
+    const range = chatWindowRange(allTimelineItems, anchor, size, anchor == null ? committedStartRef.current?.sourceId : null);
+    trimTranscriptReading(windowKey, timelineSourceIds(allTimelineItems.slice(range.start, range.end)), side);
+  };
 
   const revealOlder = useLatestCallback(() => {
     const next = revealEarlierMessages(
@@ -425,7 +443,7 @@ export function useChatWindowView({
       loadedAnchorKey,
       windowSize,
       startAnchorKey,
-      bounded.unprojectedNewerCount,
+      unloadedNewerCount,
     );
     const nextStart = Math.max(0, windowRange.start - next.count);
     const first = allTimelineItems[nextStart];
@@ -434,7 +452,8 @@ export function useChatWindowView({
       : null;
     setWindowSize(next.size);
     updateWindowAnchor(next.anchor);
-  }, [allTimelineItems, bounded.unprojectedNewerCount, loadedAnchorKey, startAnchorKey, windowRange.start, windowSize, updateWindowAnchor]);
+    trimAround(next.anchor, next.size, "newer");
+  }, [allTimelineItems, unloadedNewerCount, loadedAnchorKey, startAnchorKey, windowRange.start, windowSize, updateWindowAnchor]);
 
   const loadOlder = useLatestCallback(async (initial = false) => {
     if (backfillInFlightRef.current) return;
@@ -463,26 +482,22 @@ export function useChatWindowView({
         if (!signal.aborted && !initial) setPendingReveal(signal);
         return;
       }
-      let cursor = backfillCursor!;
-      let result: Awaited<ReturnType<typeof searchOlderChatHistory>>;
-      do {
-        result = await searchOlderChatHistory(cursor, async (before, maxBytes) => {
-          if (signal.aborted) return null;
-          const page = await loadOlderPage(before, maxBytes, signal);
-          if (signal.aborted) return null;
-          if (page) cursor = page.cursor;
-          return page;
-        }, initial ? CHAT_INITIAL_HISTORY_SCAN_BYTES : undefined, page => {
-        if (!page.messages) return page.rows >= CHAT_PAGE_SIZE;
-        const entries = conversationEntries(page.messages, undefined, cwd);
-        return firstKey == null ? entries.length >= CHAT_PAGE_SIZE
-          : entries.findIndex(entry => entry.msg.id === firstKey) >= CHAT_PAGE_SIZE;
-        });
-      } while (!initial && result.kind === "stop" && result.reason === "limit");
+      // Progress is counted in rows gained, never by finding a row again: an older page may fold or rename any of them.
+      const loadedBefore = conversationEntries(committedRows, undefined, cwd).length;
+      let older = hiddenMessageCount;
+      const result = await searchOlderChatHistory(backfillCursor!, async (before, maxBytes) => {
+        const page = signal.aborted ? null : await loadOlderPage(before, maxBytes, signal);
+        return signal.aborted ? null : page;
+      }, CHAT_HISTORY_STEP_BYTES, page => {
+        const loaded = page.messages ? conversationEntries(page.messages, undefined, cwd).length : loadedBefore + page.rows;
+        older = hiddenMessageCount + loaded - loadedBefore;
+        return (initial ? loaded : older) >= CHAT_PAGE_SIZE;
+      });
       if (signal.aborted) return;
-      if (!initial && (result.kind === "reveal" || result.kind === "stop")) setPendingReveal(signal);
+      if (!initial && older > 0 && (result.kind === "reveal" || result.kind === "stop")) setPendingReveal(signal);
       if (result.kind === "error") setBackfillNotice(result.reason);
       else if (result.kind === "stop" && result.reason === "exhausted") setBackfillNotice("exhausted");
+      else if (!initial && result.kind === "stop" && older <= 0) setBackfillNotice("limit");
     } catch {
       if (!signal.aborted) setBackfillNotice("stalled_cursor");
     } finally {
@@ -491,7 +506,7 @@ export function useChatWindowView({
         setBackfillLoading(false);
       }
     }
-  }, [allTimelineItems, backfillCursor, canBackfillOlder, followTailRef, hasUnprojectedOlder, hiddenMessageCount,
+  }, [allTimelineItems, backfillCursor, canBackfillOlder, committedRows, followTailRef, hasUnprojectedOlder, hiddenMessageCount,
     canReadServer, cwd, gaps.load, leadingGap, loadOlderPage, revealOlder, updateWindowAnchor, windowRange]);
 
   useLayoutEffect(() => {
@@ -510,11 +525,40 @@ export function useChatWindowView({
   }, [allTimelineItems.length, attachmentGeneration, bounded.unprojectedOlderCount, canBackfillOlder, canReadServer, historyReady, leadingGap, loadOlder,
     transcript.authority, windowKey]);
 
+  /** Brings back the pages right below the reader, bounded like a step into older history. */
+  const loadNewer = useLatestCallback(async () => {
+    const signal = pagingLifetimeRef.current?.signal;
+    if (!hole || !signal || backfillInFlightRef.current) return;
+    backfillInFlightRef.current = signal;
+    setBackfillLoading(true);
+    try {
+      let rows = 0;
+      for (const end of hole.pageEnds.slice(0, CHAT_HISTORY_STEP_PAGES)) {
+        const page = await loadOlderPage(end, CHAT_HISTORY_PAGE_BYTES, signal);
+        if (signal.aborted || !page) return;
+        rows += page.rows;
+        if (rows >= CHAT_PAGE_SIZE) break;
+      }
+      setPendingNewer(signal);
+    } catch {
+      if (!signal.aborted) setBackfillNotice("stalled_cursor");
+    } finally {
+      if (backfillInFlightRef.current === signal) {
+        backfillInFlightRef.current = null;
+        setBackfillLoading(false);
+      }
+    }
+  }, [hole, loadOlderPage]);
+
   // A detached reader resting on the frozen bottom edge of a deep-history page gets the newer rows below it.
   const revealNewer = useLatestCallback(() => {
     if (followTailRef.current) return false;
-    const next = revealNewerMessages(allTimelineItems, loadedAnchorKey, windowSize, bounded.unprojectedNewerCount);
-    if (!next) return false;
+    const next = revealNewerMessages(allTimelineItems, loadedAnchorKey, windowSize, unloadedNewerCount);
+    if (!next) {
+      if (!hole || backfillInFlightRef.current) return false;
+      void loadNewer();
+      return true;
+    }
     const nextRange = chatWindowRange(allTimelineItems, next.anchor, next.size);
     const first = allTimelineItems[nextRange.start];
     committedStartRef.current = next.anchor == null && first
@@ -522,15 +566,23 @@ export function useChatWindowView({
       : null;
     setWindowSize(next.size);
     updateWindowAnchor(next.anchor);
+    trimAround(next.anchor, next.size, "older");
     return true;
-  }, [allTimelineItems, bounded.unprojectedNewerCount, followTailRef, loadedAnchorKey, updateWindowAnchor, windowSize]);
+  }, [allTimelineItems, followTailRef, hole, loadNewer, loadedAnchorKey, unloadedNewerCount, updateWindowAnchor, windowSize]);
+
+  useLayoutEffect(() => {
+    if (!pendingNewer || pendingNewer.aborted) return;
+    setPendingNewer(null);
+    revealNewer();
+  }, [allTimelineItems, pendingNewer, revealNewer]);
 
   const showLatest = useLatestCallback(() => {
     followTailRef.current = true;
     committedStartRef.current = null;
     setWindowSize(CHAT_PAGE_SIZE);
     updateWindowAnchor(null);
-  }, [followTailRef, updateWindowAnchor]);
+    releaseTranscriptReading(windowKey);
+  }, [followTailRef, updateWindowAnchor, windowKey]);
 
   const prepareMessage = useLatestCallback((messageId: string) => {
     const anchor = chatMessageAnchor(allTimelineItems, messageId);
@@ -539,7 +591,7 @@ export function useChatWindowView({
       const index = allTimelineItems.findIndex((item) => timelineItemKey(item) === anchor);
       if (index < 0 || (index >= windowRange.start && index < windowRange.end)) return false;
       followTailRef.current = false;
-      if (bounded.unprojectedNewerCount === 0 && allTimelineItems.length - index <= CHAT_READING_SIZE) {
+      if (unloadedNewerCount === 0 && allTimelineItems.length - index <= CHAT_READING_SIZE) {
         committedStartRef.current = chatWindowAnchorIdentity(allTimelineItems, anchor);
         setWindowSize(Math.max(windowSize, allTimelineItems.length - index));
         updateWindowAnchor(null);
@@ -549,9 +601,11 @@ export function useChatWindowView({
       updateWindowAnchor(anchor);
       return true;
     }
-    const rawIndex = findRawAnchorIndex(visibleMessages, messageId, null);
-    if (rawIndex < 0) return false;
-    const rawTarget = visibleMessages[rawIndex];
+    const rawTarget = visibleMessages[findRawAnchorIndex(visibleMessages, messageId, null)]
+      ?? (hole ? allMessages[findRawAnchorIndex(allMessages, messageId, null)] : undefined);
+    if (!rawTarget) return false;
+    // A message below the hole sits by the tail, so the reader leaves the older pages for it.
+    if (hole?.below.has(rawTarget.id)) releaseTranscriptReading(windowKey);
     const rawAnchor = rawTarget.sourceMessageId ?? rawTarget.id;
     if (loadedAnchorKey === rawAnchor) return false;
     followTailRef.current = false;
@@ -559,7 +613,7 @@ export function useChatWindowView({
     anchorIdentityRef.current = { sourceId: rawAnchor, correlationId: rawTarget.correlationId };
     updateWindowAnchor(rawAnchor);
     return true;
-  }, [allTimelineItems, bounded.unprojectedNewerCount, loadedAnchorKey, followTailRef, updateWindowAnchor, visibleMessages, windowRange.end, windowRange.start, windowSize]);
+  }, [allMessages, allTimelineItems, unloadedNewerCount, hole, loadedAnchorKey, followTailRef, updateWindowAnchor, visibleMessages, windowKey, windowRange.end, windowRange.start, windowSize]);
 
   useLayoutEffect(() => {
     if (anchorKey == null || loadedAnchorKey === anchorKey) return;
@@ -614,6 +668,7 @@ export function useChatWindowView({
     hasHiddenOlder,
     evictedOlder: transcript.evictedOlder,
     olderMessageLabel,
+    olderProgressLabel,
     historyGapLabel: gaps.label,
     historyGapScope: historyReady ? JSON.stringify([windowKey, attachmentGeneration]) : undefined,
     loadHistoryGap,

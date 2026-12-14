@@ -161,10 +161,12 @@ export function runtimeStoredRecords(
 ): ChatMsg[] {
   const normalized: StoredRecord[] = [];
   for (const record of records) {
-    if (record.oversized) {
+    const value = asObject(record.value);
+    // The host keeps a large record's message with its long strings cut; without one only a placeholder is left.
+    if (record.oversized && !value.message && !value.attachment) {
       normalized.push({
         row: record.row,
-        value: { uuid: `oversized-${record.offset}`, ...asObject(record.value), type: "oversized_record" },
+        value: { uuid: `oversized-${record.offset}`, ...value, type: "oversized_record" },
       });
     } else {
       normalized.push({ row: record.row, value: record.value });
@@ -473,13 +475,23 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
         if (index === notice.skipIndex) continue;
         const block = asObject(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
-          const target = toolRowsById.get(block.tool_use_id);
-          if (target) {
-            target.toolResult = extractToolResultText(block.content);
-            target.toolError = block.is_error === true;
-            target.toolStatus = block.is_error === true ? "error" : "completed";
-            target.toolPairing = "paired";
+          let target = toolRowsById.get(block.tool_use_id);
+          if (!target) {
+            // The call is in an earlier window; the chat joins them by tool id.
+            target = {
+              id: `${block.tool_use_id}:result`,
+              seq: ++seq,
+              type: "tool_result",
+              content: "",
+              toolId: block.tool_use_id,
+              ...(timestamp ? { timestamp } : {}),
+            };
+            rows.push(target);
           }
+          target.toolResult = extractToolResultText(block.content);
+          target.toolError = block.is_error === true;
+          target.toolStatus = block.is_error === true ? "error" : "completed";
+          target.toolPairing = "paired";
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {

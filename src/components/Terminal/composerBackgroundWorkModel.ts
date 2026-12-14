@@ -1,7 +1,7 @@
 import type { NormalizedChatMessage, ToolEvent } from "@codeterm/chat-core";
 import { materializeToolEvent, reduceToolEvents, toolCommand } from "@codeterm/chat-core";
 import type { BackgroundProcessEntry } from "../../lib/backgroundProcesses";
-import { groupBackgroundProcesses, type BackgroundProcessMember } from "../../lib/backgroundProcessGroups";
+import { groupBackgroundProcesses, isObservedProcess, type BackgroundProcessMember } from "../../lib/backgroundProcessGroups";
 import type { ChildTranscriptAuthority } from "../../lib/childTranscript";
 import type { ProviderBackgroundRoster } from "../../lib/providerSignals";
 import { activityLabel } from "../../../packages/plugin-sdk/src/activityLabel";
@@ -38,6 +38,8 @@ export interface ComposerBackgroundWorkItem {
   osPid?: number | null;
   processes?: readonly BackgroundProcessMember[];
   helperCount?: number;
+  /** An observed process that fits none of the running commands: listed so it can be stopped, never counted. */
+  unmatched?: boolean;
   memberProcessIds?: readonly string[];
   memberItemIds?: readonly string[];
   /** Set when the provider gave nothing readable. */
@@ -47,7 +49,7 @@ export interface ComposerBackgroundWorkItem {
 }
 
 export const SUBAGENT_NAME = "Sub-agent";
-export const BACKGROUND_PROCESS_NAME = "Background process";
+export const BACKGROUND_PROCESS_NAME = "Background command";
 export const BACKGROUND_TASK_NAME = "Background task";
 
 export interface ComposerBackgroundWorkBubble {
@@ -55,6 +57,8 @@ export interface ComposerBackgroundWorkBubble {
   commandCount: number;
   subagentCount: number;
   unknownCount: number;
+  /** Commands whose outcome is unknown; with the running ones they make the number on the button. */
+  unknownCommandCount: number;
   unknownOnly: boolean;
   items: ComposerBackgroundWorkItem[];
 }
@@ -525,7 +529,7 @@ export function composerBackgroundWorkItems(
   const terminalItems: ComposerBackgroundWorkItem[] = [];
   for (const group of groups) {
     const terminal = group.primary;
-    const isSyntheticOs = terminal.processId.startsWith("os:");
+    const isSyntheticOs = isObservedProcess(terminal.processId);
     if (isSyntheticOs && nativeShells.length > 0) {
       const normalizedTerminalCmd = normalizeComparableCommand(terminal.command);
       const matchIndex = nativeShells.findIndex((item, index) => (
@@ -590,7 +594,8 @@ export function isRunningWork(item: ComposerBackgroundWorkItem): boolean {
 }
 
 export function composerBackgroundWorkBubble(items: readonly ComposerBackgroundWorkItem[]): ComposerBackgroundWorkBubble | null {
-  const running = items.filter(isRunningWork);
+  const unmatched = items.filter((item) => item.unmatched);
+  const running = items.filter((item) => isRunningWork(item) && !item.unmatched);
   const unknown = items.filter((item) => item.status === "unknown");
   const commandCount = running.filter((item) => item.kind === "terminal" || item.kind === "shell").length;
   const subagentCount = running.filter((item) => item.kind === "agent").length;
@@ -602,9 +607,44 @@ export function composerBackgroundWorkBubble(items: readonly ComposerBackgroundW
     commandCount,
     subagentCount,
     unknownCount,
+    unknownCommandCount: unknown.filter((item) => item.kind === "terminal" || item.kind === "shell").length,
     unknownOnly: count === 0 && unknownCount > 0,
-    items: [...running, ...unknown],
+    items: [...running, ...unknown, ...unmatched],
   };
+}
+
+/**
+ * While the provider reports its own running commands, processes the host observes belong to them. They join the
+ * command they match, or the only one running; with several and no match they are listed as unmatched.
+ */
+function foldObservedProcesses(items: ComposerBackgroundWorkItem[]): ComposerBackgroundWorkItem[] {
+  const isObserved = (item: ComposerBackgroundWorkItem) =>
+    item.kind === "terminal" && item.processId !== undefined && isObservedProcess(item.processId);
+  const commands = items.filter((item) => item.kind === "shell" && isRunningWork(item));
+  if (commands.length === 0 || !items.some(isObserved)) return items;
+  const folded = new Map(commands.map((item) => [item.id, item]));
+  const unmatched: ComposerBackgroundWorkItem[] = [];
+  for (const observed of items.filter(isObserved)) {
+    const text = normalizeComparableCommand(observed.command);
+    const open = [...folded.values()];
+    const owner = open.find((item) => !item.processes && text !== null && normalizeComparableCommand(item.command) === text)
+      ?? (open.length === 1 ? open[0] : undefined);
+    if (!owner) {
+      unmatched.push({ ...observed, unmatched: true });
+      continue;
+    }
+    const held = owner.processes ?? [];
+    const processes = [...held, ...(observed.processes ?? []).map((member) => held.length ? { ...member, role: "helper" as const } : member)];
+    folded.set(owner.id, {
+      ...owner,
+      osPid: owner.osPid ?? observed.osPid,
+      processes,
+      helperCount: Math.max(0, processes.length - 1),
+      memberProcessIds: [...(owner.memberProcessIds ?? []), ...(observed.memberProcessIds ?? [])],
+      memberItemIds: [...(owner.memberItemIds ?? []), ...(observed.memberItemIds ?? [])],
+    });
+  }
+  return [...items.filter((item) => !isObserved(item)).map((item) => folded.get(item.id) ?? item), ...unmatched];
 }
 
 function numberUnnamedSubagents(items: ComposerBackgroundWorkItem[]): ComposerBackgroundWorkItem[] {
@@ -663,7 +703,7 @@ export function withProviderBackgroundWork(
   rootThreadId?: string,
   messages: readonly NormalizedChatMessage[] = [],
 ): ComposerBackgroundWorkItem[] {
-  if (!rootThreadId || !roster) return numberUnnamedSubagents(items);
+  if (!rootThreadId || !roster) return numberUnnamedSubagents(foldObservedProcesses(items));
   const { running, unknown = {}, kinds = {}, tool_use_ids: toolUseIds = {} } = roster;
   const shellIds = new Set([...Object.keys(running), ...Object.keys(unknown)].filter(id => kinds[id] === "shell"));
   const commands = shellIds.size ? providerBackgroundCommands(messages, rootThreadId, shellIds) : new Map<string, string>();
@@ -692,7 +732,7 @@ export function withProviderBackgroundWork(
       if (agentId) liveTerminalIds.delete(agentId);
     }
   }
-  return numberUnnamedSubagents([...items, ...[
+  return numberUnnamedSubagents(foldObservedProcesses([...items, ...[
     ...Object.entries(running).map(([id, label]) => ({id, label: label.trim(), status: "running"})),
     ...Object.entries(unknown).map(([id, label]) => ({id, label: label.trim(), status: "unknown"})),
   ].filter(({id}) => !known.has(id) && !liveTerminalIds.has(id)).map(({id, label, status}): ComposerBackgroundWorkItem => {
@@ -717,5 +757,5 @@ export function withProviderBackgroundWork(
       ...(sourceItemId ? { sourceItemId } : {}),
       prompt: kind === "shell" ? undefined : (label || undefined),
     };
-  })]);
+  })]));
 }

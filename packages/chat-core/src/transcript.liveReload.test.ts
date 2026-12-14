@@ -4,6 +4,7 @@ import type { ChatSend } from "./sendOrder";
 import {
   createTranscriptState, projectTranscript, reduceTranscript, type TranscriptBatch, type TranscriptState,
 } from "./transcript";
+import { transcriptHole, trimReadingHistory } from "./transcriptReading";
 import type { NormalizedChatMessage } from "./types";
 
 const authority = { sourceSessionId: "session", sessionBindingNonce: "binding" };
@@ -77,6 +78,45 @@ test("paging to the first message keeps live rows in place as their stored copie
   assert.deepEqual(shown(state), expected);
   state = run([older(0, 30, all.slice(0, 2))], state);
   assert.deepEqual(shown(state), expected);
+});
+
+const toolCall = (turn: number): NormalizedChatMessage =>
+  ({ id: `tool-${turn}`, type: "tool_call", content: "", toolId: `tool-${turn}`, toolName: "Bash", seq: turn * 10 + 2 });
+const toolResult = (turn: number): NormalizedChatMessage => ({
+  id: `tool-${turn}:result`, type: "tool_result", content: "", toolId: `tool-${turn}`, toolResult: "done", seq: 3, timestamp: at(turn, 6),
+});
+
+test("a result whose call is in an older page disturbs no row, before and after the call arrives", () => {
+  const answer = (turn: number): NormalizedChatMessage => ({ ...liveTurn(turn)[1], seq: turn * 10 + 4 });
+  const liveRows = [liveTurn(1)[0], toolCall(1), answer(1), ...liveTurn(2)];
+  const window = [toolResult(1), storedTurn(1)[1], ...storedTurn(2)];
+  const visible = (state: TranscriptState) => shown(state).filter(id => !id.endsWith(":result"));
+  const expected = ["send-1", "tool-1", "reply-1", ...turns(2)];
+  let state = run([snapshot(50, window), tail(...liveRows)]);
+  assert.deepEqual(visible(state), expected);
+  assert.ok(shown(state).indexOf("tool-1") < shown(state).indexOf("tool-1:result"));
+  state = run([older(0, 50, [storedTurn(1)[0], { ...toolCall(1), seq: 2, timestamp: at(1, 4) }])], state);
+  assert.deepEqual(visible(state), expected);
+  assert.ok(shown(state).indexOf("tool-1") < shown(state).indexOf("tool-1:result"));
+  const withoutLive = run([snapshot(50, window), older(0, 50, [storedTurn(1)[0], toolCall(1)])]);
+  assert.deepEqual(shown(withoutLive), ["uuid-1", "tool-1", "tool-1:result", "reply-1", "uuid-2", "reply-2"]);
+});
+
+test("a live row keeps its side when newer pages go back to disk", () => {
+  const all = [1, 2, 3, 4].flatMap(storedTurn);
+  const full = run([
+    snapshot(90, all.slice(6)), older(60, 90, all.slice(4, 6)), older(30, 60, all.slice(2, 4)), older(0, 30, all.slice(0, 2)),
+    tail(...liveTurn(1), interrupted(1), ...liveTurn(2), ...liveTurn(3), ...liveTurn(4)),
+  ]);
+  const expected = [...turns(1), "interrupted-1", ...turns(2, 3, 4)];
+  assert.deepEqual(shown(full), expected);
+  const trimmed = trimReadingHistory(full, new Set(["reply-1"]), "newer", 0);
+  const hole = transcriptHole(trimmed)!;
+  assert.ok(hole.above.has("send-1") && !hole.below.has("send-1"));
+  assert.ok(hole.below.has("send-4") && !hole.above.has("send-4"));
+  assert.ok(shown(trimmed).indexOf("send-1") < shown(trimmed).indexOf("reply-1"));
+  const pages = new Map([[60, older(30, 60, all.slice(2, 4))], [90, older(60, 90, all.slice(4, 6))]]);
+  assert.deepEqual(shown(run(hole.pageEnds.map(end => pages.get(end)!), trimmed)), expected);
 });
 
 test("a fork keeps inherited rows ahead of its own turns", () => {

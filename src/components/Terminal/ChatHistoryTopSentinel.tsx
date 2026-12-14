@@ -22,7 +22,10 @@ export interface ChatHistoryTopSentinelProps {
   loading: boolean;
   paused: boolean;
   stalled: boolean;
+  /** The last step found nothing to show; the reader decides whether to look further. */
+  resting?: boolean;
   olderMessageLabel: string;
+  progressLabel?: string;
   sessionKey: string;
   onLoadOlder: (source?: ChatHistoryLoadSource) => void;
   createObserver?: HistorySentinelObserverFactory;
@@ -84,7 +87,9 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   loading,
   paused,
   stalled,
+  resting = false,
   olderMessageLabel,
+  progressLabel = "Loading earlier messages",
   sessionKey,
   onLoadOlder,
   createObserver,
@@ -143,7 +148,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             data-testid="chat-history-sentinel"
             className="pointer-events-none absolute inset-0"
           />
-          <div className="sr-only focus-within:not-sr-only">
+          <div className={resting ? "relative" : "sr-only focus-within:not-sr-only"}>
             <Button
               variant="ghost"
               size="sm"
@@ -185,8 +190,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
             >
               <BusyState
                 inline
-                hideLabel
-                label="Loading earlier messages"
+                label={progressLabel}
                 phase="work"
                 dotSize="small"
                 data-testid="chat-history-loading"
