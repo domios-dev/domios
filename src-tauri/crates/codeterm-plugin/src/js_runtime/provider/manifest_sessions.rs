@@ -219,9 +219,12 @@ impl JsProvider {
             }
             None => None,
         };
-        if cfg.root_environment.as_ref().is_some_and(|environment| {
-            crate::provider_account::environment_is_selected(&environment.variable)
-        }) && overridden.is_none()
+        // A store binding that clears the selector launched on the default root; only an account must name its own.
+        if crate::provider_account::current().is_some()
+            && cfg.root_environment.as_ref().is_some_and(|environment| {
+                crate::provider_account::environment_is_selected(&environment.variable)
+            })
+            && overridden.is_none()
         {
             log::debug!(
                 "[session-store] provider={} selected root selector is unresolved",

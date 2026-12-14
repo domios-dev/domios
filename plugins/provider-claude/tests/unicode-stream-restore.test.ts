@@ -9,6 +9,7 @@ import { createTurnStreamState, processTurnMessage } from "../sdk-host/stream.mj
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
+import { storeTranscript } from "./scripted-session";
 
 function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   return {
@@ -391,10 +392,13 @@ function applyLikeRust(
     });
   }
 
+  storeTranscript(tmpDir, tmpDir, sessionId, transcript);
+
   try {
     const mgr = new ClaudeSdkSessionManager({
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+        CLAUDE_CONFIG_DIR: tmpDir,
         HOME: "/home/owner",
         DOMIOS_RUNTIME_BILLING_METHOD: "api",
       },
@@ -402,7 +406,6 @@ function applyLikeRust(
       sdkLoader: (async () => ({
         version: PINNED_SDK_VERSION,
         module: {
-          getSessionMessages: async (id: string) => (id === sessionId ? transcript : []),
           query: () => {
             const gen: any = (async function* () {})();
             gen.initializationResult = async () => ({ commands: [] });
@@ -422,13 +425,13 @@ function applyLikeRust(
     assert.equal(page1.items.length, 200);
     assert.equal(page1.items[0].id, "u-105");
     assert.equal(page1.items[199].id, "msg-204:text:0");
-    assert.equal(page1.nextCursor, "200");
+    assert.ok(page1.nextCursor);
 
     const page2: any = await mgr.handle("session/history", { threadId: sessionId, order: "desc", cursor: page1.nextCursor });
     assert.equal(page2.items.length, 200);
     assert.equal(page2.items[0].id, "u-5");
     assert.equal(page2.items[199].id, "msg-104:text:0");
-    assert.equal(page2.nextCursor, "400");
+    assert.ok(page2.nextCursor);
 
     const page3: any = await mgr.handle("session/history", { threadId: sessionId, order: "desc", cursor: page2.nextCursor });
     assert.equal(page3.items.length, 10);

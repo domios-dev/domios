@@ -756,7 +756,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(invalidUnavailable.kind, "refused");
 }
 
-// An empty SDK reply can hide an existing file or another read failure.
+// Only a proven absence reports a missing thread; an empty or unreadable transcript does not.
 {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "domios-claude-resume-"));
   try {
@@ -765,7 +765,6 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     const ownerProjects = path.join(tmpDir, "projects");
     const otherProject = path.join(ownerProjects, "other-project");
     fs.mkdirSync(otherProject, { recursive: true });
-    let unreadable = false;
     const ownerMgr = new ClaudeSdkSessionManager({
       env: {
         DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
@@ -780,10 +779,6 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
             accountInfo: async () => ({ email: "sub@example.test", subscriptionType: "pro", tokenSource: "oauth" }),
             supportedCommands: async () => [],
           }),
-          getSessionMessages: async () => {
-            if (unreadable) throw new Error("opaque read failure");
-            return [];
-          },
         },
       }),
     });
@@ -827,12 +822,14 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     fs.rmSync(linkedTranscript);
     fs.writeFileSync(path.join(otherProject, `${absentThread}.jsonl`), "");
     await assert.rejects(resumeOwner, (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE);
-    unreadable = true;
-    await assert.rejects(
-      () => ownerMgr.handle("session/resume", { threadId: "88888888-8888-4888-8888-888888888888", cwd: tmpDir }),
-      (error: any) => error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE,
-    );
-
+    const open = fs.promises.open;
+    fs.promises.open = async () => { throw Object.assign(new Error("opaque read failure"), { code: "EACCES" }); };
+    try {
+      await assert.rejects(resumeOwner, (error: any) =>
+        error.rpcCode === RPC_ERROR.RUNTIME_UNAVAILABLE && error.message.includes("opaque read failure"));
+    } finally {
+      fs.promises.open = open;
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
