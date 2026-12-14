@@ -110,6 +110,25 @@ test("elicitation/create supports form mode schema validation and url/OAuth mode
     { action: "cancel" },
   );
 
+  const choiceParams: JsonValue = {
+    sessionId: "sess-elicit", mode: "form", message: "Where to deploy?",
+    requestedSchema: { type: "object", required: ["env", "confirm"], properties: {
+      env: { type: "string", title: "Environment", enum: ["s", "p"], enumNames: ["Staging", "Production"] },
+      confirm: { type: "boolean", title: "Confirm" },
+    } },
+  };
+  const choice = runtimePrompt(context, "elicitation/create", choiceParams);
+  const asked = choice?.elicitation as { mode: string; questions: { id: string; allowCustom: boolean; options: { label: string }[] }[] };
+  assert.equal(asked.mode, "questions");
+  assert.deepEqual(asked.questions.map((item) => [item.id, item.allowCustom, item.options.map((option) => option.label)]),
+    [["env", false, ["Staging", "Production"]], ["confirm", false, ["Yes", "No"]]]);
+  const choose = (answers: Record<string, string>) => runtimeAnswer(context, "elicitation/create", choiceParams, 7, {
+    kind: "text", text: JSON.stringify({ action: "answer", answers }),
+  });
+  assert.deepEqual(choose({ env: "Production", confirm: "No" }), { action: "accept", content: { env: "p", confirm: false } });
+  assert.throws(() => choose({ env: "Elsewhere", confirm: "No" }));
+  assert.throws(() => choose({ env: "Staging" }));
+
   const urlParams: JsonValue = {
     sessionId: "sess-elicit",
     mode: "url",

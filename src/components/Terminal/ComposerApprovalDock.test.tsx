@@ -183,7 +183,7 @@ test("url elicitation displays host safely and opens via host open_url", async (
   }
 });
 
-test("questions elicitation supports multi-select, custom text, validation, cancel, and ignores digit hotkeys", async () => {
+test("several questions toggle their options and one button sends them once", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -214,34 +214,44 @@ test("questions elicitation supports multi-select, custom text, validation, canc
   };
   try {
     await act(async () => root.render(<ComposerApprovalDock prompt={prompt} tabId="q-tab" active onRespond={async (v) => { calls.push(v); }} />));
-    const inputs = [...host.querySelectorAll<HTMLInputElement>('input[type="text"]')];
-    assert.equal(inputs.length, 2);
-    await act(async () => inputs[0].dispatchEvent(new KeyboardEvent("keydown", { code: "Digit1", bubbles: true })));
+    assert.equal(host.querySelectorAll("input").length, 0);
+    const button = (label: string) => [...host.querySelectorAll("button")].find((item) => item.textContent?.startsWith(label))!;
+    assert.equal([...host.querySelectorAll("button")].some((item) => /^(Submit|Cancel)$/.test(item.textContent ?? "")), false);
+    assert.equal(button("Answer").disabled, true);
+    await act(async () => button("Alpha").click());
+    await act(async () => button("Beta").click());
+    assert.equal(button("Answer").disabled, true);
+    await act(async () => button("Default").click());
     assert.deepEqual(calls, []);
-    const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    await act(async () => submitBtn.click());
-    assert.ok(host.querySelector('[role="alert"]')?.textContent?.includes("Features requires at least one answer"));
-    assert.deepEqual(calls, []);
+    await act(async () => button("Answer").click());
+    await act(async () => button("Answer").click());
+    assert.deepEqual(calls, [JSON.stringify({ action: "answer", answers: { "q-1": ["Alpha", "Beta"], "q-2": "Default" } })]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
 
-    const alphaBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Alpha"))!;
-    const betaBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Beta"))!;
-    await act(async () => { alphaBtn.click(); betaBtn.click(); });
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
-      setter?.call(inputs[0], "Extra custom");
-      inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
-      setter?.call(inputs[1], "ZEBRA-99");
-      inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => submitBtn.click());
-    await act(async () => submitBtn.click());
-    assert.deepEqual(calls, [JSON.stringify({
-      action: "answer",
-      answers: {
-        "q-1": ["Alpha", "Beta", "Extra custom"],
-        "q-2": "ZEBRA-99",
-      },
-    })]);
+test("one choice answers on click, and a failed answer can be tried again", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const calls: string[] = [];
+  let failing = true;
+  const prompt: PendingPrompt = { question: "Which color?", options: [], elicitation: { mode: "questions", message: "Which color?",
+    questions: [{ id: "q", header: "Color", question: "Which color?", options: [{ label: "Red" }, { label: "Blue" }] }] } };
+  try {
+    await act(async () => root.render(<ComposerApprovalDock prompt={prompt} tabId="one" active onRespond={async (value) => {
+      calls.push(value);
+      if (failing) throw new Error("offline");
+    }} />));
+    const [red, blue] = host.querySelectorAll("button");
+    assert.equal(host.querySelectorAll("button").length, 2);
+    await act(async () => red.click());
+    failing = false;
+    await act(async () => blue.click());
+    await act(async () => red.click());
+    assert.deepEqual(calls.map((value) => JSON.parse(value).answers.q), ["Red", "Blue"]);
   } finally {
     await act(async () => root.unmount());
     host.remove();

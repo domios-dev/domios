@@ -90,7 +90,7 @@ import {
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
 const INTERRUPT_SETTLE_TIMEOUT_MS = 5_000;
-const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
+const UNATTENDED_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
 const HISTORY_PAGE_LIMIT = 200;
 
 export class ClaudeSdkSessionManager {
@@ -101,7 +101,7 @@ export class ClaudeSdkSessionManager {
     sdkLoader = null,
     allocateSessionId = () => crypto.randomUUID(),
     emit = () => {},
-    controlTimeoutMs = DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
+    controlTimeoutMs = UNATTENDED_CONTROL_REQUEST_TIMEOUT_MS,
     suggestionTailTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
     idleQueryTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
     interruptSettleTimeoutMs = INTERRUPT_SETTLE_TIMEOUT_MS,
@@ -133,6 +133,7 @@ export class ClaudeSdkSessionManager {
     this.session = null;
     this.activeTurn = null;
     this.pendingControls = new Map();
+    this.unattended = false;
     this.closed = false;
     this.reusableQuery = null;
     this.sessionGeneration = 0;
@@ -585,7 +586,7 @@ export class ClaudeSdkSessionManager {
       isClosed: () => this.closed,
       pendingControls: this.pendingControls,
       secrets: this.secrets,
-      controlTimeoutMs: this.controlTimeoutMs,
+      controlTimeoutMs: this.unattended ? this.controlTimeoutMs : null,
       emit: this.emit,
     });
   }
@@ -662,6 +663,7 @@ export class ClaudeSdkSessionManager {
     const promptSuggestionsEnabled = requestedPromptSuggestions
       && !sdkPromptSuggestionsOptedOut(scopedEnv, { cwd: this.session.cwd, fsPort: this.fsPort });
     const queryEnv = applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled);
+    this.unattended = params.hostUnattended === true;
     const retainLiveQuery = isOwnerOrigin(params.hostTurnOrigin);
     const suggestionDiagnosticsEnabled = params.hostSuggestionDiagnostics === true;
     const fingerprint = buildQueryCompatibilityFingerprint({

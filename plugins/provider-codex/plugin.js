@@ -3761,47 +3761,78 @@ function toolRequestAnswer(params, answer) {
 function fail2(message) {
   throw { code: "provider_refused", message };
 }
-function runtimePrompt(method, params, _id, edited) {
-  const data = object2(params);
-  if (method === "item/tool/requestUserInput") {
-    const questions = list(data.questions).map(object2);
-    if (!questions.length) return void 0;
+function askedQuestions(params) {
+  return list(object2(params).questions).map(object2).map((q, index) => {
+    const question = text2(q.question) ?? text2(q.header) ?? "Choose an answer";
+    const options = list(q.options).flatMap((o) => {
+      const parsed = nativeOption(o);
+      return parsed ? [{ ...parsed, description: text2(object2(o).description) ?? "" }] : [];
+    });
     return {
-      question: questions.map((q) => String(q.question ?? "")).join("\n"),
-      options: questions.flatMap((q) => list(q.options).flatMap((o) => {
-        const parsed = nativeOption(o);
-        return parsed ? [parsed] : [];
-      })),
-      sections: questions.map((q) => ({ label: String(q.header ?? q.question ?? "") })),
-      multi_select: questions.length > 1
+      id: text2(q.id) ?? "",
+      header: text2(q.header) ?? `Question ${index + 1}`,
+      question,
+      options,
+      secret: q.isSecret === true,
+      listOnly: q.isOther === false && options.length > 0
     };
+  });
+}
+function runtimeElicitation(method, params) {
+  if (method === TOOL_REQUEST) return toolRequest(params).elicitation;
+  const questions = method === "item/tool/requestUserInput" ? askedQuestions(params) : [];
+  if (!questions.length) return void 0;
+  return json({
+    mode: "questions",
+    message: questions.map((q) => q.question).join("\n"),
+    questions: questions.map((q) => ({
+      id: q.id,
+      header: q.header,
+      question: q.question,
+      multiSelect: false,
+      ...q.secret ? { secret: true } : {},
+      ...q.listOnly ? { allowCustom: false } : {},
+      options: q.options.map((option) => ({ label: option.label, description: option.description }))
+    }))
+  });
+}
+function questionReply(params, answer) {
+  if (answer.kind !== "text") fail2("Questions need an answer");
+  let parsed;
+  try {
+    parsed = object2(JSON.parse(answer.text));
+  } catch {
+    fail2("Question answer must be valid JSON");
+  }
+  if (parsed.action !== "answer") fail2("Questions cannot be cancelled without an answer");
+  const given = object2(parsed.answers);
+  const questions = askedQuestions(params);
+  if (Object.keys(given).some((id) => !questions.some((q) => q.id === id))) fail2("Unknown question id");
+  const answers = {};
+  for (const q of questions) {
+    if (!q.id) fail2("Missing question id");
+    const value = text2(given[q.id]);
+    if (!value?.trim()) fail2("Each question requires one answer");
+    const chosen = q.options.find((option) => option.label === value);
+    if (!chosen && q.listOnly) fail2("This question takes only its listed answers");
+    answers[q.id] = { answers: [chosen?.value ?? value] };
+  }
+  return json({ answers });
+}
+function runtimePrompt(method, params, _id, edited) {
+  if (method === "item/tool/requestUserInput") {
+    const questions = askedQuestions(params);
+    return questions.length ? { question: questions.map((q) => q.question).join("\n"), options: [] } : void 0;
   }
   return method === TOOL_REQUEST ? toolRequest(params).prompt : approvalPrompt(method, params, edited);
 }
 function runtimeAnswer(method, params, id, answer) {
-  const data = object2(params);
   const values = answer.kind === "choice" ? answer.values : [];
   const prompt = runtimePrompt(method, params, id);
   if (!prompt) fail2("Unsupported server request");
   if (method === TOOL_REQUEST) return toolRequestAnswer(params, answer);
+  if (method === "item/tool/requestUserInput") return questionReply(params, answer);
   if (values.some((value2) => !prompt.options.some((o) => o.value === value2))) fail2("Invalid native option value");
-  if (method === "item/tool/requestUserInput") {
-    const questions = list(data.questions).map(object2);
-    const answers = {};
-    if (answer.kind === "cancel") fail2("Questions cannot be cancelled without an answer");
-    for (const q of questions) {
-      const key = text2(q.id);
-      if (!key) fail2("Missing question id");
-      const selected = list(q.options).flatMap((o) => {
-        const parsed = nativeOption(o);
-        return parsed && values.includes(parsed.value) ? [parsed.value] : [];
-      });
-      const value2 = answer.kind === "text" && questions.length === 1 ? answer.text : selected.length === 1 ? selected[0] : void 0;
-      if (!value2?.trim()) fail2("Each question requires one answer");
-      answers[key] = { answers: [value2] };
-    }
-    return json({ answers });
-  }
   if (answer.kind === "text" || answer.kind === "choice" && values.length !== 1) fail2("Approval requires one declared option");
   const value = answer.kind === "cancel" ? "cancel" : values[0];
   return approvalAnswer(method, params, value);
@@ -4753,14 +4784,14 @@ function runtimeReduce(ctx, raw, frames) {
       const prompt = runtimePrompt(frame.method, params, frame.requestId, edited);
       const turnId2 = descendant ? ctx.activeTurnId : text2(params.turnId);
       const detail = requestDetail(frame.method);
-      const toolForm = frame.method === TOOL_REQUEST ? toolRequest(params).elicitation : void 0;
+      const elicitation = runtimeElicitation(frame.method, params);
       if (prompt) {
         events.push({
           kind: "prompt",
           threadId: ctx.threadId,
           requestId: frame.requestId,
           prompt,
-          ...toolForm ? { elicitation: toolForm } : {},
+          ...elicitation ? { elicitation } : {},
           ...list(edited?.fileDiffs).length ? { fileDiffs: list(json(edited.fileDiffs)) } : {},
           ...detail === "awaitingApproval" ? { permission: { action: "other", options: [] } } : {}
         }, { kind: "turnState", threadId: ctx.threadId, state: "needs_input", detail, ...turnId2 ? { turnId: turnId2 } : {} });
@@ -4899,6 +4930,9 @@ function runtimeReduce(ctx, raw, frames) {
           state.questions ?? (state.questions = []);
           if (itemId && !state.questions.includes(itemId)) {
             state.questions.push(itemId);
+            const said = text2(rawItem.text)?.trim() ? mapItem(state, frame.method, { ...params, item: { ...rawItem, questions: [] } }) : void 0;
+            if (said) events.push({ kind: "chatItem", threadId, item: said });
+            markClosed(state, itemId);
             events.push({ kind: "question", threadId, itemId, questions: runtimeQuestions(rawItem.questions), response: "message" });
           }
           continue;
