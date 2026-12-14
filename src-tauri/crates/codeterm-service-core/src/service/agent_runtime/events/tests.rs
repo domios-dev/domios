@@ -207,7 +207,8 @@ fn shared_long_stream_fixtures_fold_append_content_and_survive_replay() {
                 let event = translate_with_items(source, &mut maps, false).unwrap();
                 fold(&mut maps, 1, &event);
             }
-            assert_eq!(maps.items.len(), 1);
+            let omitted = usize::from(name == "batch-event-limit");
+            assert_eq!(maps.items.len(), 1 + omitted);
             let content = &maps.items[0].item.content;
             if name.starts_with("batch-") {
                 assert!(content.ends_with("healthy"));

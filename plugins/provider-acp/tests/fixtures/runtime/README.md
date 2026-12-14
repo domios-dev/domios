@@ -62,8 +62,8 @@ explicit result; `cancel-mid-tool` retains and interrupts the active tool card.
 `plan-updates` replaces one plan row. `commands-modes-config-usage` retains bounded
 command/config/session information in reducer state, publishes the command and
 configuration declarations, confirms the mode setting and maps usage and compaction
-facts. Notices use the transient runtime event. `unknown-update-kind` emits one
-transient warning per kind and epoch, then continues the turn.
+facts. An agent notice becomes one warning row in the chat. `unknown-update-kind`
+skips updates Domios does not know, then continues the turn.
 
 `lost-stream` is only the recorded transcript prefix before transport loss. ACP
 has no pipe-loss notification, so this fixture intentionally contains no invented

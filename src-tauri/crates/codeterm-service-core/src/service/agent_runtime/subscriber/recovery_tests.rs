@@ -142,9 +142,20 @@ async fn a_failed_approval_stays_pending_and_is_not_refused() {
     let step = run(&mut scene, vec![frame], false, 1).await;
     assert!(matches!(step, Step::Continue));
     assert!(scene.session.prompts.lock().contains_key(&id));
-    assert!(scene.session.state.lock().notice.is_some());
+    assert_eq!(notices(&scene), 1, "the chat says why the agent waits");
     assert_eq!(*scene.session.hook_state.lock(), json!({"keep": 1}));
     assert!(alive(&scene));
+}
+
+#[tokio::test]
+async fn the_chat_says_the_same_thing_once_in_a_turn_and_again_in_the_next() {
+    let scene = fixtures::scene();
+    let svc = scene.fixture.service.clone();
+    for turn in ["one", "one", "two"] {
+        scene.session.context.lock().active_turn_id = Some(turn.into());
+        bookkeeping::tell_in_turn(&svc, &scene.session, "opaque");
+    }
+    assert_eq!(notices(&scene), 2);
 }
 
 #[tokio::test]

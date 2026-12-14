@@ -123,7 +123,7 @@ pub(super) fn validate_loaded_settings(
             if let (Some(requested), Some(reported)) = (requested_value, reported_value) {
                 if requested != reported {
                     notice = Some(format!(
-                        "Requested model {requested}, agent reports {reported}"
+                        "The agent started with the model {reported}, not with the selected {requested}. You can change the model under the message box."
                     ));
                 }
             }

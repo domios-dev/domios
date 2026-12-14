@@ -360,7 +360,10 @@ async fn recover_interactive(
         context.tab_id
     );
     if session.context.lock().epoch == epoch && engine::validate_binding(svc, session).is_ok() {
-        super::super::declared_controls::notice(svc, session,
-            "The provider is waiting for input that could not be displayed. Stop the turn to continue.".into());
+        bookkeeping::tell_in_turn(
+            svc,
+            session,
+            "The agent asked something that Domios could not show, so it may keep waiting. Stop it, then tell it how to go on.",
+        );
     }
 }

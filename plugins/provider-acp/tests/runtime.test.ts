@@ -207,7 +207,7 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
   if (name === "batch-byte-limit.json" || name === "batch-event-limit.json") {
     const rows=new Map<string,ChatMsg>();
     for (const event of events) foldRow(rows,event);
-    assert.equal(rows.size,1);
+    assert.equal(rows.size,name === "batch-event-limit.json" ? 2 : 1);
     const content=[...rows.values()][0].content;
     assert.ok(content.endsWith("healthy"),"post-limit continuation has the visible row offset");
     if (name === "batch-byte-limit.json") {
@@ -217,7 +217,7 @@ function replayFixture(name:string, splitFrames=false):AgentEvent[] {
     } else {
       assert.equal(maxReductionEvents,1024);
       assert.equal(content,"z".repeat(1022)+"healthy");
-      assert.ok(events.some(event=>event.kind === "notice" && event.message.includes("runtime reduction event limit")));
+      assert.equal([...rows.values()][1].systemSubtype,"runtime_warning","the person reads that text is missing");
     }
   }
   if (name.startsWith("long-stream-") || (name.startsWith("oversize-") || name.startsWith("large-"))) {
