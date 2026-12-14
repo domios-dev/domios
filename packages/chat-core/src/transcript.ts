@@ -937,7 +937,7 @@ export function projectTranscript(
     : { echoes: new Map<string, SendEcho>(), pending: [] as ChatSend[], outside: new Set<string>() };
   // Sends are matched against every row first, so leaving a row out never changes a delivery.
   const unplaced = unplacedLiveRows(state);
-  const unsettled = sends.filter(send => send.delivered !== true);
+  const unsettled = sends.filter(send => send.delivered !== true || send.unconfirmed === true);
   const shownRows = unplaced.size === 0 ? committedRows : committedRows.filter(row => !unplaced.has(row.id)
     || unsettled.some(send => row.id === send.id || row.id === send.hostSendId
       || (send.correlationId != null && row.correlationId === send.correlationId)

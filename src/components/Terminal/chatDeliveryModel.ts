@@ -98,6 +98,12 @@ function hostSaysUnread(send: DeliverySend): boolean {
     && UNREAD_VERDICTS.some((verdict) => send.status!.error?.startsWith(verdict));
 }
 
+/** Also a turn that ended without an answer, which says nothing about whether the agent read the message. */
+function hostDoubtsDelivery(send: DeliverySend): boolean {
+  return hostSaysUnread(send)
+    || (send.status?.state === "submit_unconfirmed" && Boolean(send.status.error?.startsWith("agent_turn_unanswered:")));
+}
+
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status && !send.echo) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
@@ -353,6 +359,9 @@ export function deliveryProjectionSends(
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
         delivered: state === "delivered",
+        unconfirmed: hostDoubtsDelivery(send),
+        // Beside this verdict an echo is only the host's own row, so it must not stand for a delivered message.
+        echo: hostSaysUnread(send) ? undefined : send.echo,
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
         // A send that waited at the tail flows from where it was delivered, not from when it was sent.
