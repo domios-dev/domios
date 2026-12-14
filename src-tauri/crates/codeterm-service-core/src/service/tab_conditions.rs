@@ -6,6 +6,11 @@ use crate::multiplexer::state::MultiplexerState;
 use crate::multiplexer::types::{PendingPrompt, Tab, TabAudience};
 use crate::notification::dedupe::{ConditionTransition, TabCondition};
 
+mod screen_prompts;
+
+/// How long an agent has to answer for its Worker before the person is told too.
+pub(crate) const AGENT_ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
 pub(crate) fn is_user_facing(tab: &Tab) -> bool {
     !tab.hidden && tab.audience == TabAudience::User
 }
@@ -87,11 +92,24 @@ pub(crate) fn condition_owner(mux: &MultiplexerState, tab_id: &str) -> Option<Co
     Some(ConditionOwner::Reporter(target))
 }
 
-/// A hidden automation run that reports to no live tab: neither a person nor an agent can answer it.
+/// Reports to an agent that is closed or on another machine, so the person has to be told.
+fn reports_out_of_reach(mux: &MultiplexerState, tab_id: &str) -> bool {
+    condition_owner(mux, tab_id) == Some(ConditionOwner::Reporter(None))
+        && matches!(resolve_report_target(mux, tab_id), Ok((_, Some(_))))
+}
+
+/// A hidden automation run that never reported to anybody: no person and no agent expects it.
 pub(crate) fn nobody_to_ask(mux: &MultiplexerState, tab_id: &str) -> bool {
     mux.get_tab(tab_id)
         .is_some_and(super::unattended_launch::runs_unattended)
         && condition_owner(mux, tab_id) == Some(ConditionOwner::Reporter(None))
+        && !reports_out_of_reach(mux, tab_id)
+}
+
+/// An agent in this state hears nothing until somebody starts it again.
+pub(crate) fn agent_away(mux: &MultiplexerState, tab_id: &str) -> bool {
+    mux.get_tab(tab_id)
+        .is_none_or(|tab| tab.frozen || tab.exit_suspected_at.is_some() || tab.agent_type.is_none())
 }
 
 /// What one condition says, to whichever owner it reaches. `hint` is the extra
@@ -287,16 +305,24 @@ impl ServiceContext {
         }
     }
 
+    fn shows_prompt(
+        &self,
+        tab_id: &str,
+        prompt: &PendingPrompt,
+        kind: codeterm_types::pty::PromptKind,
+    ) -> bool {
+        self.mux.read().get_tab(tab_id).is_some_and(|tab| {
+            tab.pending_prompt.as_ref() == Some(prompt) && tab.pending_prompt_kind == Some(kind)
+        })
+    }
+
     pub(crate) fn route_pending_prompt(
         &self,
         tab_id: &str,
         prompt: &PendingPrompt,
         kind: codeterm_types::pty::PromptKind,
     ) -> Option<String> {
-        let prompt_is_current = self.mux.read().get_tab(tab_id).is_some_and(|tab| {
-            tab.pending_prompt.as_ref() == Some(prompt) && tab.pending_prompt_kind == Some(kind)
-        });
-        if !prompt_is_current {
+        if !self.shows_prompt(tab_id, prompt, kind) {
             return None;
         }
 
@@ -306,11 +332,12 @@ impl ServiceContext {
 
         let launch_question = self.notify_launch_provider_question(tab_id, prompt, kind);
 
-        let (owner, parent) = {
+        let (owner, parent, out_of_reach) = {
             let mux = self.mux.read();
             (
                 condition_owner(&mux, tab_id),
                 local_parent_target(&mux, tab_id),
+                reports_out_of_reach(&mux, tab_id),
             )
         };
 
@@ -342,7 +369,11 @@ impl ServiceContext {
             .read()
             .get_tab(tab_id)
             .is_some_and(|tab| tab.audience == TabAudience::UserOwnedAutomation);
-        if may_not_approve || scheduled {
+        let away = out_of_reach
+            || target
+                .as_deref()
+                .is_some_and(|agent| agent_away(&self.mux.read(), agent));
+        if may_not_approve || scheduled || away {
             self.offer_prompt_to_person(tab_id, prompt, kind);
             return None;
         }
@@ -351,31 +382,42 @@ impl ServiceContext {
         else {
             return None;
         };
-        if self.mux.read().get_tab(&target).is_none() {
-            log::info!(
-                "[tab-condition] tab={tab_id} condition={} is not user-facing and has no report target; kept off the user's surfaces",
-                TabCondition::PendingPrompt.as_str()
-            );
-            return None;
-        }
 
         let body = parent_prompt_report_body(tab_id, prompt);
+        let asked = screen_prompts::remember(tab_id, &target, prompt, kind);
         let service = self.clone();
         let reporter = tab_id.to_string();
         let condition = TabCondition::PendingPrompt;
         let reported_to = target.clone();
-        std::thread::spawn(
-            move || match service.report_prompt(&reporter, &reported_to, body) {
+        std::thread::spawn(move || {
+            match service.report_prompt(&reporter, &reported_to, body) {
                 Ok(()) => log::info!(
                     "[tab-condition] tab={reporter} condition={} reported to {reported_to}",
                     condition.as_str()
                 ),
-                Err(error) => log::warn!(
-                    "[tab-condition] tab={reporter} condition={} report failed: {error}",
-                    condition.as_str()
-                ),
-            },
-        );
+                Err(error) => {
+                    log::warn!(
+                        "[tab-condition] tab={reporter} condition={} report failed: {error}",
+                        condition.as_str()
+                    );
+                    service.screen_prompt_unanswered(&reporter, asked);
+                }
+            }
+            // The agent may have gone while the report was on its way.
+            let away = agent_away(&service.mux.read(), &reported_to);
+            if away {
+                service.screen_prompt_unanswered(&reporter, asked);
+            }
+        });
+        let service = self.clone();
+        let reporter = tab_id.to_string();
+        crate::async_runtime::spawn(async move {
+            tokio::time::sleep(AGENT_ANSWER_LIMIT).await;
+            let _ = crate::async_runtime::spawn_blocking(move || {
+                service.screen_prompt_unanswered(&reporter, asked);
+            })
+            .await;
+        });
         Some(target)
     }
 

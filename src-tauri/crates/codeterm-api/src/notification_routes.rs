@@ -261,12 +261,12 @@ pub async fn answer_notification(
         ));
     }
     if !owner {
-        let (tab, permission) = state.svc.notification_answer_target(&id, &body.label);
+        let (tab, asked) = state.svc.notification_answer_target(&id, &body.label);
         crate::auth::authorize_prompt_answer(
             &state,
             &headers,
             tab.as_deref().unwrap_or_default(),
-            permission,
+            asked,
         )
         .await?;
     }

@@ -1,34 +1,37 @@
 use super::{AccessLevel, CallerIdentity, RequestActor};
 use crate::routes::AppState;
 use axum::http::{HeaderMap, StatusCode};
-use codeterm_service_core::service::prompt_authority::PromptAnswerer;
+use codeterm_service_core::service::prompt_authority::{AskedFor, PromptAnswerer};
 
 /// Every route that answers an agent's prompt asks here first.
 pub(crate) async fn authorize_prompt_answer(
     state: &AppState,
     headers: &HeaderMap,
     target: &str,
-    permission: bool,
+    asked: AskedFor,
 ) -> Result<(), (StatusCode, String)> {
     let target = target.to_owned();
     super::off_runtime(state, headers, move |state, headers| {
         let identity = super::caller_identity(state, headers)?;
-        let limited_peer = matches!(
-            &identity,
-            CallerIdentity::Peer { access_level, .. } if *access_level != AccessLevel::Full
-        );
+        let limited_peer = match &identity {
+            CallerIdentity::Peer {
+                instance_id,
+                access_level,
+                ..
+            } if *access_level != AccessLevel::Full => Some(instance_id.as_str()),
+            _ => None,
+        };
         let actor = RequestActor::authenticate(state, headers)?;
-        let caller = match &actor {
-            RequestActor::Owner | RequestActor::Peer if limited_peer => {
-                PromptAnswerer::Peer { full: false }
+        let caller = match (&actor, limited_peer) {
+            (RequestActor::Owner | RequestActor::Peer, Some(peer)) => {
+                PromptAnswerer::LimitedPeer { peer }
             }
-            RequestActor::Owner => PromptAnswerer::Owner,
-            RequestActor::Peer => PromptAnswerer::Peer { full: true },
-            RequestActor::LocalAgent(caller) => PromptAnswerer::Tab(caller),
-            RequestActor::RemoteAgent(agent) => PromptAnswerer::PeerAgent {
+            (RequestActor::Owner | RequestActor::Peer, None) => PromptAnswerer::Owner,
+            (RequestActor::LocalAgent(caller), _) => PromptAnswerer::Tab(caller),
+            (RequestActor::RemoteAgent(agent), _) => PromptAnswerer::PeerAgent {
                 peer: &agent.instance_id,
             },
-            RequestActor::Service => {
+            (RequestActor::Service, _) => {
                 return Err((
                     StatusCode::FORBIDDEN,
                     "A service cannot answer for a person.".into(),
@@ -37,7 +40,7 @@ pub(crate) async fn authorize_prompt_answer(
         };
         state
             .svc
-            .authorize_prompt_answer(caller, &target, permission)
+            .authorize_prompt_answer(caller, &target, asked)
             .map_err(|message| (StatusCode::FORBIDDEN, message))
     })
     .await

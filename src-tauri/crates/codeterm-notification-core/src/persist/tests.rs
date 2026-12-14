@@ -1,8 +1,10 @@
 use crate::contract::NotificationAction;
 use crate::dedupe::TabCondition;
 use crate::persist;
-use crate::push::NotifyLevel;
-use crate::store::{Ask, NotificationProvenance, NotificationSeverity, NotificationStore};
+use crate::push::{self, NotifyLevel};
+use crate::store::{
+    Ask, NotificationProvenance, NotificationSeverity, NotificationStore, PushRequest,
+};
 use codeterm_types::pty::{PendingPrompt, PromptIdentity, PromptKind, PromptOption};
 
 fn provenance(tab_id: &str) -> NotificationProvenance {
@@ -121,31 +123,46 @@ fn questions_of_the_previous_run_end_once_and_their_channel_message_closes() {
         label: "Open tab".into(),
         value: "domios://tab/tab-live".into(),
     }];
-    let asked: Vec<String> = {
+    let mut asked: Vec<String> = {
         let mut store = NotificationStore::open_persisted(path.clone(), 10);
-        sticky_prompt(&mut store, "tab-live");
-        [prompt_actions(), tab_link]
-            .into_iter()
-            .map(|actions| {
-                let id = store.add_ext(
-                    "opaque title".into(),
-                    None,
-                    NotificationSeverity::Warning,
-                    provenance("tab-live"),
-                    Ask::about(TabCondition::AgentQuestion, Some(actions)),
-                    Some(true),
-                    Some(NotifyLevel::ActionNeeded),
-                );
-                store.remember_channel_placement(&id, "telegram", &id);
-                id
-            })
-            .collect()
+        // The same admission as a live push, so a question that push forgets fails here.
+        [
+            (TabCondition::AgentQuestion, prompt_actions()),
+            (TabCondition::AgentQuestion, tab_link),
+            (TabCondition::PendingPrompt, prompt_actions()),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (condition, actions))| {
+            let provenance = provenance("tab-live");
+            let id = store
+                .add_push(PushRequest {
+                    scope: push::scope_key(&provenance),
+                    level: NotifyLevel::ActionNeeded,
+                    event_key: format!("request-{index}"),
+                    title: "opaque title".into(),
+                    body: None,
+                    severity: NotificationSeverity::Warning,
+                    provenance,
+                    per_scope_limit: 100,
+                    sticky: Some(true),
+                    ask: Ask::about(condition, Some(actions)),
+                })
+                .id()
+                .to_string();
+            store.remember_channel_placement(&id, "telegram", &id);
+            id
+        })
+        .collect()
     };
 
     let mut restarted = NotificationStore::open_persisted(path, 10);
-    assert_eq!(restarted.end_restored_questions(), 2);
-    assert_eq!(restarted.list(true).len(), 1, "a screen prompt stays");
-    assert_eq!(restarted.take_ended_questions(), asked);
+    assert_eq!(restarted.end_restored_questions(), 3);
+    assert!(restarted.list(true).is_empty());
+    let mut ended = restarted.take_ended_questions();
+    ended.sort();
+    asked.sort();
+    assert_eq!(ended, asked);
     assert!(restarted.take_ended_questions().is_empty());
     for id in &asked {
         assert!(restarted.notification(id).unwrap().resolved);

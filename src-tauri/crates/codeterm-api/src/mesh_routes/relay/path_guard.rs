@@ -130,10 +130,19 @@ pub(super) fn preflight_outbound(
     Ok(is_login_code)
 }
 
-pub(super) fn is_sensitive_relay(method: &str, path: &str, body: &serde_json::Value) -> bool {
+/// An answer to a prompt always counts: this side cannot know that it is a password.
+fn is_sensitive_relay(method: &str, path: &str, body: &serde_json::Value) -> bool {
     let bare = path.split('?').next().unwrap_or(path);
+    let answers_prompt = bare.starts_with("/api/tabs/") && bare.ends_with("/prompt/respond");
     is_runtime_login_code_relay(method, path, body)
-        || (method.eq_ignore_ascii_case("POST") && bare == "/api/secure-input/deliver")
+        || (method.eq_ignore_ascii_case("POST")
+            && (answers_prompt || bare == "/api/secure-input/deliver"))
+}
+
+pub(super) fn zeroize_if_sensitive(method: &str, path: &str, body: &mut serde_json::Value) {
+    if is_sensitive_relay(method, path, body) {
+        zeroize_login_body(body);
+    }
 }
 
 pub(super) fn zeroize_login_body(body: &mut serde_json::Value) {
@@ -146,3 +155,6 @@ fn is_dot_segment(segment: &str) -> bool {
         "." | ".."
     )
 }
+
+#[cfg(test)]
+mod tests;

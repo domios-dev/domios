@@ -6,6 +6,7 @@ use axum::{
 };
 use codeterm_neighbors_service::NeighborsNeighborsCapabilitiesSpawn1Ext;
 use codeterm_orchestration::traits::HierarchyExt;
+use codeterm_service_core::service::prompt_authority::AskedFor;
 use codeterm_service_core::service::spawn_failure::AgentSpawnLedger;
 use serde::Deserialize;
 
@@ -850,7 +851,15 @@ pub async fn respond_prompt(
                 "A text answer requires 'identity'".to_string(),
             )
         })?;
-        crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, false).await?;
+        // Typed words approve nothing, but they can still be the secret itself.
+        let asked = match state
+            .svc
+            .prompt_asks_for(&tab_id, identity.request_id.as_deref())
+        {
+            AskedFor::Secret => AskedFor::Secret,
+            AskedFor::Permission | AskedFor::Answer => AskedFor::Answer,
+        };
+        crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, asked).await?;
         let outcome = state
             .svc
             .respond_prompt_text_async(&tab_id, text, &identity)
@@ -866,8 +875,10 @@ pub async fn respond_prompt(
     let key = body.get("request").and_then(|v| v.as_str());
     let answered = state.svc.answered_request(&tab_id, key, identity);
     // A closed request tells a stranger nothing either, so the caller is checked first.
-    let permission = answered.as_ref().is_some_and(|request| request.permission);
-    crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, permission).await?;
+    let asked = answered
+        .as_ref()
+        .map_or(AskedFor::Answer, |request| request.asked);
+    crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, asked).await?;
     let Some(answered) = answered else {
         return Ok(respond_prompt_response(
             codeterm_service_core::service::tab::RespondPromptOutcome::StalePrompt,

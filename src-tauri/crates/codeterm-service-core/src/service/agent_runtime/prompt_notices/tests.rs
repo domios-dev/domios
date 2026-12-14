@@ -79,8 +79,8 @@ fn a_password_form_is_a_secret_and_a_bare_request_is_a_permission() {
             { "name": "token", "type": "string", "format": format }
         ] } })))
     };
-    assert!(form("password").secret());
-    assert!(!form("email").secret());
+    assert!(form("password").secret);
+    assert!(!form("email").secret);
     assert!(form("email").form && !form("email").permission());
     assert!(request(None).permission());
     assert!(request(Some(json!({ "elicitation": null, "fileDiffs": [] }))).permission());

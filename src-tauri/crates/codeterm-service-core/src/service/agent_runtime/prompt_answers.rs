@@ -117,6 +117,18 @@ pub(super) fn take_told(agent: &str) -> Vec<Arc<Opened>> {
         .collect()
 }
 
+/// This one request, if it is still open and the person has not heard of it yet.
+pub(super) fn take_told_request(tab: &str, token: &str) -> Option<Arc<Opened>> {
+    PROMPTS
+        .lock()
+        .get_mut(tab)?
+        .iter_mut()
+        .find(|entry| has_token(entry, token))?
+        .told
+        .take()
+        .map(|(_, opened)| opened)
+}
+
 /// Ends a request nobody can answer, so the run goes on instead of hanging.
 pub(super) async fn decline_unanswered(svc: &ServiceContext, tab: &str, token: &str) {
     let Some(session) = engine::for_tab(tab) else {
@@ -208,6 +220,16 @@ pub(crate) fn asks_permission(tab: &str, request: Option<&str>) -> Option<bool> 
         None => queue.front(),
     }?;
     Some(entry.kind != PromptKind::Structured || elicitation(entry).is_none())
+}
+
+/// Without a named request, any open secret counts: the answer could reach it.
+pub(crate) fn asks_for_secret(tab: &str, request: Option<&str>) -> bool {
+    PROMPTS.lock().get(tab).is_some_and(|queue| {
+        queue
+            .iter()
+            .filter(|entry| request.is_none_or(|token| has_token(entry, token)))
+            .any(|entry| super::question_answers::asks_for_secret(entry.detail.as_ref()))
+    })
 }
 
 fn elicitation(entry: &Entry) -> Option<&serde_json::Value> {

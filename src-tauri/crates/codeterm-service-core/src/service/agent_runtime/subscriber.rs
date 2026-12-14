@@ -172,6 +172,8 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
                 .or_else(|| ended.borrow().clone())
                 .unwrap_or(RuntimeFailure::PipeEof);
             let expired = session.context.lock().clone();
+            // Also after a wanted stop: nobody answers for its Workers until it runs again.
+            super::agent_left(&svc, &expired.tab_id);
             let diagnostics = format!("epoch={epoch} thread={:?} turn={:?} after_compaction={} unexpected={unexpected} observed={observed:?} exit={reason:?} cleanup={cleanup:?}", expired.thread_id, expired.active_turn_id, session.compaction.lock().observed(epoch));
             let journal = svc.lifecycle_journal.clone();
             let tab = expired.tab_id.clone();
@@ -207,9 +209,6 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             super::login::forget(&session);
             session.login.lock().login = None;
             super::prompt_answers::clear(&svc, &expired);
-            if unexpected {
-                super::agent_left(&svc, &expired.tab_id);
-            }
             session.prompts.lock().clear();
             if unload_retaining_degradation(&mut session.state.lock(), epoch, &reason) {
                 publish_runtime_ended(&svc, &session, &expired, epoch, &reason);

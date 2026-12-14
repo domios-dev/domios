@@ -134,6 +134,5 @@ fn several_questions_and_secrets_need_the_complete_reply() {
     assert_eq!(reply_for(&two, complete).as_deref(), Some(complete));
 
     let secret = questions(json!([color(json!({ "secret": true, "options": [] }))]));
-    assert!(asks_for_secret(&secret));
     assert_eq!(answered(&secret, "opaque"), None);
 }

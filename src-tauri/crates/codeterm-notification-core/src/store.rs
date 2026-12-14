@@ -191,6 +191,8 @@ pub struct PushRequest {
     pub severity: NotificationSeverity,
     pub provenance: NotificationProvenance,
     pub per_scope_limit: u32,
+    /// Stays until somebody deals with it, also across a restart.
+    pub sticky: Option<bool>,
     /// A levelled notification carries its question too: an escalation that
     /// asks must be answerable on the channel it reached.
     pub ask: Ask,
@@ -460,17 +462,19 @@ impl NotificationStore {
     /// The agents that asked these questions stopped with the previous daemon.
     /// Their channel messages are closed by `take_ended_questions`.
     pub fn end_restored_questions(&mut self) -> usize {
-        let mut tabs: Vec<String> = self
-            .notifications
-            .iter()
-            .filter(|n| !n.resolved && n.condition == Some(TabCondition::AgentQuestion))
-            .filter_map(|n| n.tab_id.clone())
-            .collect();
-        tabs.sort_unstable();
-        tabs.dedup();
-        for tab in tabs {
-            let ended = self.resolve_tab_condition(&tab, TabCondition::AgentQuestion);
-            self.ended_questions.extend(ended);
+        for condition in [TabCondition::AgentQuestion, TabCondition::PendingPrompt] {
+            let mut tabs: Vec<String> = self
+                .notifications
+                .iter()
+                .filter(|n| !n.resolved && n.condition == Some(condition))
+                .filter_map(|n| n.tab_id.clone())
+                .collect();
+            tabs.sort_unstable();
+            tabs.dedup();
+            for tab in tabs {
+                let ended = self.resolve_tab_condition(&tab, condition);
+                self.ended_questions.extend(ended);
+            }
         }
         self.ended_questions.len()
     }
@@ -616,6 +620,7 @@ impl NotificationStore {
             severity,
             provenance,
             per_scope_limit,
+            sticky,
             ask,
         } = request;
 
@@ -642,7 +647,7 @@ impl NotificationStore {
         let is_supersede = reused.is_some();
         let id = match reused {
             Some(id) => id,
-            None => self.add_ext(title, body, severity, provenance, ask, None, Some(level)),
+            None => self.add_ext(title, body, severity, provenance, ask, sticky, Some(level)),
         };
 
         self.remember_question(scope.clone(), event_key.clone(), &id);

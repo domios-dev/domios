@@ -48,8 +48,19 @@ pub(super) fn asked(detail: Option<&Value>) -> Option<Vec<Question>> {
         .filter(|questions| !questions.is_empty())
 }
 
-pub(super) fn asks_for_secret(questions: &[Question]) -> bool {
-    questions.iter().any(|question| question.secret)
+/// Whether a request asks for a password or another secret, in a question or in a form.
+pub(super) fn asks_for_secret(detail: Option<&Value>) -> bool {
+    let any = |list: &str, secret: fn(&Value) -> bool| {
+        detail
+            .and_then(|detail| detail.pointer(list))
+            .and_then(Value::as_array)
+            .is_some_and(|items| items.iter().any(secret))
+    };
+    any("/elicitation/questions", |question| {
+        question.get("secret").and_then(Value::as_bool) == Some(true)
+    }) || any("/elicitation/fields", |field| {
+        field.get("format").and_then(Value::as_str) == Some("password")
+    })
 }
 
 fn reply(id: &str, answer: Value) -> String {

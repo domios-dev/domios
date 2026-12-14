@@ -2,25 +2,29 @@ use super::*;
 use crate::multiplexer::{state::MultiplexerState, types::AgentRole};
 use crate::service::test_fixture::ServiceFixture;
 
+const EVERYTHING: [AskedFor; 3] = [AskedFor::Answer, AskedFor::Permission, AskedFor::Secret];
+
 #[test]
 fn an_agent_answers_only_for_tabs_it_leads_and_approves_only_what_it_may_do_itself() {
     for current_launch in [false, true] {
         for own_tab in [false, true] {
             for leads in [false, true] {
                 for asks_nobody in [false, true] {
-                    for permission in [false, true] {
+                    for asked in EVERYTHING {
                         let allowed = agent_may_answer(AgentFacts {
                             current_launch,
                             own_tab,
                             leads,
                             asks_nobody,
-                            permission,
+                            asked,
                         })
                         .is_ok();
-                        assert_eq!(
-                            allowed,
-                            current_launch && !own_tab && leads && (asks_nobody || !permission)
-                        );
+                        let may_give = match asked {
+                            AskedFor::Answer => true,
+                            AskedFor::Permission => asks_nobody,
+                            AskedFor::Secret => false,
+                        };
+                        assert_eq!(allowed, current_launch && !own_tab && leads && may_give);
                     }
                 }
             }
@@ -68,49 +72,55 @@ fn only_the_orchestrator_answers_its_worker_and_its_own_mode_bounds_approvals() 
     for full in [false, true] {
         let team = team(full);
         let svc = &team.fixture.service;
-        let may = |tab: &str, target: &str, permission: bool| {
+        let may = |tab: &str, target: &str, asked: AskedFor| {
             let caller = TabCaller {
                 tab_id: tab.into(),
                 binding_nonce: "current".into(),
             };
-            svc.authorize_prompt_answer(PromptAnswerer::Tab(&caller), target, permission)
+            svc.authorize_prompt_answer(PromptAnswerer::Tab(&caller), target, asked)
                 .is_ok()
         };
-        assert!(may(&team.lead, &team.worker, false));
-        assert_eq!(may(&team.lead, &team.worker, true), full);
-        for permission in [false, true] {
-            assert!(!may(&team.worker, &team.worker, permission), "itself");
-            assert!(!may(&team.sibling, &team.worker, permission), "a sibling");
-            assert!(!may(&team.worker, &team.lead, permission), "its leader");
-            assert!(
-                !may(&team.lead, &team.person, permission),
-                "the owner's tab"
-            );
+        assert!(may(&team.lead, &team.worker, AskedFor::Answer));
+        assert_eq!(may(&team.lead, &team.worker, AskedFor::Permission), full);
+        assert!(!may(&team.lead, &team.worker, AskedFor::Secret));
+        for asked in EVERYTHING {
+            assert!(!may(&team.worker, &team.worker, asked), "itself");
+            assert!(!may(&team.sibling, &team.worker, asked), "a sibling");
+            assert!(!may(&team.worker, &team.lead, asked), "its leader");
+            assert!(!may(&team.lead, &team.person, asked), "the owner's tab");
         }
         let stale = TabCaller {
             tab_id: team.lead.clone(),
             binding_nonce: "earlier".into(),
         };
         assert!(svc
-            .authorize_prompt_answer(PromptAnswerer::Tab(&stale), &team.worker, false)
+            .authorize_prompt_answer(PromptAnswerer::Tab(&stale), &team.worker, AskedFor::Answer)
             .is_err());
     }
 }
 
 #[test]
-fn the_owner_always_answers_and_a_limited_peer_never_approves() {
+fn the_owner_always_answers_and_a_limited_peer_only_questions_of_its_own_tabs() {
     let team = team(true);
     let svc = &team.fixture.service;
+    svc.mux.write().get_tab_mut(&team.worker).unwrap().ownership =
+        Some(codeterm_types::pty::RemoteOwnership {
+            controller_title: "Lead".into(),
+            controller_tab_id: None,
+            peer_id: "started-it".into(),
+            peer_name: "Laptop".into(),
+            team: None,
+        });
     for target in [&team.person, &team.worker] {
-        for permission in [false, true] {
-            let allowed = |caller| {
-                svc.authorize_prompt_answer(caller, target, permission)
-                    .is_ok()
-            };
+        for asked in EVERYTHING {
+            let allowed = |caller| svc.authorize_prompt_answer(caller, target, asked).is_ok();
+            let plain_in_its_tab = target == &team.worker && asked == AskedFor::Answer;
             assert!(allowed(PromptAnswerer::Owner));
-            assert!(allowed(PromptAnswerer::Peer { full: true }));
-            assert_eq!(allowed(PromptAnswerer::Peer { full: false }), !permission);
-            assert!(!allowed(PromptAnswerer::PeerAgent { peer: "stranger" }));
+            for peer in ["started-it", "stranger", ""] {
+                let expected = plain_in_its_tab && peer == "started-it";
+                assert_eq!(allowed(PromptAnswerer::LimitedPeer { peer }), expected);
+                assert_eq!(allowed(PromptAnswerer::PeerAgent { peer }), expected);
+            }
         }
     }
 }

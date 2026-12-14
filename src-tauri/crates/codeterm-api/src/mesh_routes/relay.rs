@@ -356,9 +356,7 @@ pub async fn mesh_relay_to_peer(
     }
     let is_login_code = path_guard::preflight_outbound(&identity, &headers, &mut req)?;
     if let Some(early) = cloud_wake::preflight_cloud_wake(&state, &headers, &req).await? {
-        if is_login_code {
-            path_guard::zeroize_login_body(&mut req.body);
-        }
+        path_guard::zeroize_if_sensitive(&req.method, &req.path, &mut req.body);
         return Ok(Json(early));
     }
     let inbound_only = cloud_producer::has_cloud_outbox(&state);
@@ -528,9 +526,7 @@ pub async fn mesh_relay_to_peer(
     // The sender hop's own transport failure classifies into the same
     // relay_failure() vocabulary the receiving hop uses (see relay_error_summary).
     let relay_result = transport.send_relay(&state, &cmd).await;
-    if is_login_code || path_guard::is_sensitive_relay(&cmd.method, &cmd.path, &cmd.body) {
-        path_guard::zeroize_login_body(&mut cmd.body);
-    }
+    path_guard::zeroize_if_sensitive(&cmd.method, &cmd.path, &mut cmd.body);
     let resp = match relay_result {
         Ok(resp) => resp,
         Err(failure) => return Ok(answered_by(failure)),

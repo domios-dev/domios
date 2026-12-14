@@ -1084,7 +1084,13 @@ pub async fn agent_runtime_answer_question(
     Json<codeterm_service_core::service::chat_send_transaction::ChatSendStatus>,
     (StatusCode, String),
 > {
-    crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, false).await?;
+    crate::auth::authorize_prompt_answer(
+        &state,
+        &headers,
+        &tab_id,
+        codeterm_service_core::service::prompt_authority::AskedFor::Answer,
+    )
+    .await?;
     codeterm_service_core::service::agent_runtime::answer_question(
         &state.svc,
         &tab_id,
