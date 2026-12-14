@@ -280,7 +280,7 @@ function emitFullSnapshot(emit, session, threadId, turnId, reason) {
   if (!ledger || !threadId) return;
   const tasks = [];
   for (const task of ledger.tasks.values()) {
-    if (!task.isBackgrounded && task.status === "running") continue;
+    if (!task.isBackgrounded && !isTerminal(task.status)) continue;
     tasks.push(projectTask(task, ledger.handleGeneration));
   }
   emit(makeRpcNotification("background/tasksChanged", {
@@ -341,6 +341,24 @@ export function invalidateSessionBackgroundTasks(session, emit, threadId, reason
   if (changed && emit && threadId) {
     emitFullSnapshot(emit, session, threadId, null, reason);
   }
+}
+
+/** Marks running work stopped by the owner: foreground work, or all of it. Returns the background count. */
+export function settleStoppedTasks(session, emit, threadId, turnId, { includeBackground = false } = {}) {
+  const ledger = session?.backgroundTasks;
+  let ended = 0;
+  for (const task of ledger?.tasks.values() ?? []) {
+    if (task.status !== "running" || (task.isBackgrounded && !includeBackground)) continue;
+    if (task.isBackgrounded) ended += 1;
+    task.status = "stopped";
+    task.stopping = false;
+    task.stopUnconfirmed = false;
+    task.completedAtMs = Date.now();
+    ledger.liveMembership.delete(task.taskId);
+    emitTaskUpdated(emit, threadId, turnId, task, ledger.handleGeneration);
+    emitSubagentIfApplicable(emit, session, threadId, turnId, task);
+  }
+  return ended;
 }
 
 export function hasLiveBackgroundTasks(session) {
@@ -732,10 +750,6 @@ export function handleSdkTaskMessage(ctx, threadId, turnId, msg, handleGeneratio
 }
 
 export function routeIdleSdkTaskMessage(ctx, session, idleThreadId, msg, idleGen) {
-  if (msg?.type === "system" && (msg.subtype === "compact_boundary" || msg.subtype === "init")) {
-    invalidateSessionBackgroundTasks(session, ctx.emit, idleThreadId, msg.subtype);
-    return;
-  }
   if (msg?.type === "system" || msg?.type === "background_tasks_changed") {
     handleSdkTaskMessage(ctx, idleThreadId, null, msg, idleGen);
   }

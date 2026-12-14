@@ -20,7 +20,6 @@ import {
   createBackgroundTaskLedger,
   handleSdkTaskMessage,
   hasLiveBackgroundTasks,
-  invalidateSessionBackgroundTasks,
   reconcileToolResultBackgroundWork,
   recordObservedToolCall,
 } from "./backgroundTasks.mjs";
@@ -114,8 +113,10 @@ export function normalizeCommandsList(raw) {
 
 export function createTurnStreamState({
   expectedUserUuid = null, sendId = "", userText = "", attachments = [], midTurn = createMidTurnInput(),
+  cliStarted = false,
 } = {}) {
   return {
+    cliStarted, interrupted: false,
     msgOrdinal: 0, currentMessageId: null, currentStopReason: null,
     blocksByIndex: new Map(), finalizedBlockIndices: new Set(),
     blockCursorByMsgId: new Map(), seenUuidBlockByMsgId: new Map(),
@@ -542,7 +543,8 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
     const known = streamState.toolsById.get(toolUseId);
     if (!known) continue;
     const resultText = extractToolResultText(block.content, secrets);
-    const isError = block.is_error === true;
+    const stopped = block.is_error === true && streamState.interrupted;
+    const isError = block.is_error === true && !stopped;
     const diffs = computeToolDiffs(known.toolName, known.input, rawToolResult);
     const { toolArgs } = summarizeToolCall(known.toolName, known.input);
     emit(makeRpcNotification("item/completed", {
@@ -555,8 +557,9 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
         toolId: toolUseId,
         toolName: known.toolName,
         toolKind: known.toolKind,
-        toolStatus: isError ? "error" : "completed",
-        toolResult: resultText,
+        toolStatus: stopped ? "interrupted" : isError ? "error" : "completed",
+        // The text of a stopped call is an instruction to the model, not output.
+        ...(stopped ? { toolInterrupted: true } : { toolResult: resultText }),
         toolError: isError,
         toolPairing: "paired",
         ...(bgTaskId ? { toolBackgroundTaskId: bgTaskId } : {}),
@@ -573,7 +576,6 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
   const { emit, session, secrets, setCommands, onSessionUpdated } = ctx;
   const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
   if (subtype === "init") {
-    invalidateSessionBackgroundTasks(session, emit, threadId, "session_init");
     const cmds = normalizeCommandsList(msg.commands ?? msg.slash_commands);
     if (cmds.length > 0) setCommands(cmds);
     if (typeof msg.model === "string" && msg.model) {
@@ -589,7 +591,6 @@ export function handleSystemMessage(ctx, threadId, turnId, msg) {
   }
 
   if (subtype === "compact_boundary") {
-    invalidateSessionBackgroundTasks(session, emit, threadId, "compact_boundary");
     const itemId = typeof msg.uuid === "string" && msg.uuid ? msg.uuid : `${turnId}:compact`;
     const meta = msg.compact_metadata && typeof msg.compact_metadata === "object" ? msg.compact_metadata : {};
     const postTokens = typeof meta.post_tokens === "number" && Number.isFinite(meta.post_tokens)
@@ -652,7 +653,7 @@ export function resolveTurnOutcome(streamState, aborted, hostCloseReason = null)
     return { status: "failed", error: streamState.resultError || "Claude turn ended with an error" };
   }
   if (streamState.resultOutcome === "success") {
-    if (streamState.sawUserAccepted) {
+    if (streamState.sawUserAccepted || streamState.cliStarted) {
       return { status: "completed", error: null };
     }
     return { status: "failed", error: "Claude SDK finished without confirming user message delivery" };
@@ -776,6 +777,7 @@ export function createReusableQuerySession({
   isClosed,
   handleGeneration = 0,
   onIdleTaskMessage = null,
+  onCliTurn = null,
   suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
   onDead = () => {},
@@ -797,6 +799,8 @@ export function createReusableQuerySession({
   let suggestionWindow = null;
   let lastSuggestionDiag = null;
   let bufferedPostResultSuggestion = null;
+  // A CLI turn can open while the previous turn is still being settled; its frames wait here in order.
+  const heldFrames = [];
   let postResultStats = emptyPostResultStats();
   let idleTimer = null;
   let teardownPromise = null;
@@ -930,6 +934,36 @@ export function createReusableQuerySession({
     }
   };
 
+  const receive = (msg) => {
+    if (!currentTurn) {
+      const settling = bufferedPostResultSuggestion !== null;
+      if (settling && msg?.type === "prompt_suggestion") {
+        if (bufferedPostResultSuggestion.length < 4) bufferedPostResultSuggestion.push(msg);
+        return;
+      }
+      if (settling && (heldFrames.length > 0 || opensCliTurn(msg))) {
+        heldFrames.push(msg);
+        return;
+      }
+      if (opensCliTurn(msg) && !dead && !isClosed() && isCurrentSession(fingerprint.sessionRef)
+        && extractMsgSessionId(msg) === fingerprint.sessionId) {
+        onCliTurn?.();
+      }
+    }
+    if (currentTurn) currentTurn.onMessage(msg);
+    else handleIdleMessage(msg);
+  };
+
+  const armIdleTimer = () => {
+    clearIdleTimer();
+    idleTimer = setTimeout(() => {
+      if (currentTurn !== null || dead) return;
+      if (hasLiveBackgroundTasks(fingerprint.sessionRef)) armIdleTimer();
+      else void closeInternal("cancelled");
+    }, idleTtlMs);
+    idleTimer.unref?.();
+  };
+
   void (async () => {
     let streamError = null;
     try {
@@ -938,17 +972,7 @@ export function createReusableQuerySession({
         if (step.done) break;
         if (isClosed()) break;
         const msg = step.value;
-        if (currentTurn) {
-          currentTurn.onMessage(msg);
-          continue;
-        }
-        if (bufferedPostResultSuggestion !== null && msg?.type === "prompt_suggestion") {
-          if (bufferedPostResultSuggestion.length < 4) {
-            bufferedPostResultSuggestion.push(msg);
-          }
-          continue;
-        }
-        handleIdleMessage(msg);
+        receive(msg);
       }
     } catch (error) {
       streamError = error;
@@ -1007,13 +1031,13 @@ export function createReusableQuerySession({
         fingerprint.sessionId = nextSessionId;
       }
     },
-    beginTurn: ({ onMessage, onEnded }) => {
+    beginTurn: ({ onMessage, onEnded, sendsPrompt = true }) => {
       clearIdleTimer();
       closeSuggestionWindow("cancelled", "post_result_tail");
       lastSuggestionDiag = null;
       bufferedPostResultSuggestion = [];
       postResultStats = emptyPostResultStats();
-      sendCount = Math.min(65535, sendCount + 1);
+      if (sendsPrompt) sendCount = Math.min(65535, sendCount + 1);
       currentTurn = { onMessage, onEnded };
       return sendCount;
     },
@@ -1061,13 +1085,8 @@ export function createReusableQuerySession({
       if (!keepAlive || dead || isClosed()) {
         return closeInternal(streamEndOutcome || "cancelled");
       }
-      clearIdleTimer();
-      idleTimer = setTimeout(() => {
-        if (currentTurn === null && !dead && !hasLiveBackgroundTasks(fingerprint.sessionRef)) {
-          void closeInternal("cancelled");
-        }
-      }, idleTtlMs);
-      idleTimer.unref?.();
+      armIdleTimer();
+      for (const msg of heldFrames.splice(0)) receive(msg);
       return Promise.resolve();
     },
     close: (reason = "cancelled") => {
@@ -1095,13 +1114,22 @@ function reportPromptCache({ emit, session }, threadId, msg) {
   }));
 }
 
+// The CLI answers finished background work without a prompt. A subagent's frames name their parent tool.
+function opensCliTurn(msg) {
+  if (!msg || msg.parent_tool_use_id != null || msg.agent_id) return false;
+  if (msg.type === "system") return msg.subtype === "status" && msg.status === "requesting";
+  return msg.type === "stream_event" || msg.type === "assistant";
+}
+
 function answeredUuids(msg) {
   return [msg.user_message_uuid, ...(Array.isArray(msg.user_message_uuids) ? msg.user_message_uuids : [])]
     .filter((uuid) => typeof uuid === "string" && uuid);
 }
 
 // On resume the CLI first settles its own queued prompts (orphaned task notifications), each with a result.
-function resultBelongsToTurn(msg, { expectedUserUuid, midTurn }) {
+function resultBelongsToTurn(msg, { expectedUserUuid, midTurn, cliStarted }) {
+  // The CLI runs one turn at a time, so the next result is the one that ends its own turn.
+  if (cliStarted) return true;
   const answered = answeredUuids(msg);
   if (expectedUserUuid && answered.length > 0) {
     return answered.some((uuid) => uuid === expectedUserUuid || midTurn.owns(uuid));
@@ -1180,7 +1208,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
       const redacted = redactText(detail, secrets);
       streamState.resultOutcome = "failed";
       streamState.resultError = redacted;
-      emit(makeRpcNotification("error", { threadId, turnId, message: redacted }));
+      if (!streamState.interrupted) emit(makeRpcNotification("error", { threadId, turnId, message: redacted }));
     } else {
       streamState.resultOutcome = "success";
       streamState.resultError = null;

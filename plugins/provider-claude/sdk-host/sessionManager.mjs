@@ -53,8 +53,10 @@ import {
 import {
   executeLiveStopTask,
   executeLiveTaskOutput,
+  hasLiveBackgroundTasks,
   invalidateSessionBackgroundTasks,
   routeIdleSdkTaskMessage,
+  settleStoppedTasks,
   syncBackgroundHandleGeneration,
 } from "./backgroundTasks.mjs";
 import {
@@ -74,11 +76,12 @@ import {
   withTimeout,
 } from "./stream.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
-import { createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
+import { createMidTurnCapability, createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
 import { createPlanUsageReader } from "./planUsage.mjs";
 import { proveTranscriptAbsent } from "./transcriptStore.mjs";
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
+const INTERRUPT_SETTLE_TIMEOUT_MS = 5_000;
 const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
 const HISTORY_PAGE_LIMIT = 200;
 
@@ -107,7 +110,9 @@ export class ClaudeSdkSessionManager {
     controlTimeoutMs = DEFAULT_CONTROL_REQUEST_TIMEOUT_MS,
     suggestionTailTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
     idleQueryTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
+    interruptSettleTimeoutMs = INTERRUPT_SETTLE_TIMEOUT_MS,
   } = {}) {
+    this.interruptSettleTimeoutMs = interruptSettleTimeoutMs;
     this.env = env;
     this.secrets = collectSecrets(env);
     this.nodeVersion = nodeVersion;
@@ -752,6 +757,7 @@ export class ClaudeSdkSessionManager {
         isCurrentSession: (ref) => this.session === ref, isClosed: () => this.closed,
         handleGeneration,
         onIdleTaskMessage: (msg, idleThreadId, idleGen) => routeIdleSdkTaskMessage(this.#streamContext(null, idleGen), ownerSession, idleThreadId, msg, idleGen),
+        onCliTurn: () => this.#startCliTurn(reusable),
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
         onDead: () => {
           invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");
@@ -762,16 +768,9 @@ export class ClaudeSdkSessionManager {
       if (retainLiveQuery) this.reusableQuery = reusable;
     }
 
-    reusable.activeToolHandler = this.#buildCanUseTool(turnId, turnController);
-    const midTurn = createMidTurnInput();
-    this.activeTurn = {
-      turnId, controller: turnController, query: reusable.queryHandle, midTurn,
-      push: (message) => reusable.channel.push(message),
-      releasePrompt: () => { void reusable.close("cancelled"); },
-    };
-    const outcome = await this.#drainTurn(turnId, reusable, {
+    const outcome = await this.#runTurn(turnId, reusable, {
       userMessage, expectedUserUuid: userMessageUuid, sendId, userText: promptText,
-      attachments: sanitizedAttachments, controller: turnController, midTurn,
+      attachments: sanitizedAttachments, controller: turnController,
       retainLiveQuery, promptSuggestionsEnabled,
       requestedPromptSuggestions,
       suggestionDiagnosticsEnabled, resumedHistory, queryReused,
@@ -815,8 +814,11 @@ export class ClaudeSdkSessionManager {
   /** Not read is claimed only when the CLI cancelled the message and its transcript never recorded it. */
   async #reportWithdrawn(active, receipt) {
     try {
-      const cancelled = (await withTimeout(receipt, CONTROL_PROBE_TIMEOUT_MS, "Claude interrupt"))?.cancelled;
-      const unread = active.midTurn.cancelledUnread(Array.isArray(cancelled) ? cancelled : []);
+      const answer = await Promise.race([receipt, active.midTurn.abandoned]);
+      const cancelled = Array.isArray(answer?.cancelled) ? answer.cancelled : [];
+      if (active.midTurn.noteCancelled(cancelled)) active.endHeldTurn?.();
+      if (!(await active.midTurn.accounted())) return;
+      const unread = active.midTurn.cancelledUnread(cancelled);
       if (unread.length === 0) return;
       const { sessionId, cwd } = this.session;
       const messages = await this.sdk.getSessionMessages(sessionId, { dir: cwd });
@@ -829,6 +831,28 @@ export class ClaudeSdkSessionManager {
     } catch {
       // Without this proof the message stays unconfirmed.
     }
+  }
+
+  #runTurn(turnId, reusable, options) {
+    reusable.activeToolHandler = this.#buildCanUseTool(turnId, options.controller);
+    reusable.midTurnCapability ??= createMidTurnCapability();
+    const turn = {
+      turnId, controller: options.controller, query: reusable.queryHandle,
+      midTurn: createMidTurnInput({ capability: reusable.midTurnCapability }),
+      push: (message) => reusable.channel.push(message),
+      releasePrompt: () => { void reusable.close("cancelled"); },
+    };
+    this.activeTurn = turn;
+    turn.settled = this.#drainTurn(turnId, reusable, options);
+    return turn.settled;
+  }
+
+  // Claude answers finished background work by itself; that answer is a turn with no user message.
+  #startCliTurn(reusable) {
+    if (this.closed || this.activeTurn || this.reusableQuery !== reusable) return;
+    void this.#runTurn(`cli-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, reusable, {
+      cliStarted: true, controller: new AbortController(), retainLiveQuery: true,
+    });
   }
 
   #streamContext(onObservedRuntimeState = null, handleGeneration = 0) {
@@ -864,8 +888,8 @@ export class ClaudeSdkSessionManager {
   }
 
   async #drainTurn(turnId, reusable, {
-    userMessage, expectedUserUuid, sendId, userText, attachments, controller, midTurn,
-    retainLiveQuery = false, promptSuggestionsEnabled = false, requestedPromptSuggestions = false,
+    userMessage = null, expectedUserUuid = null, sendId = "", userText = "", attachments = [], controller,
+    cliStarted = false, retainLiveQuery = false, promptSuggestionsEnabled = false, requestedPromptSuggestions = false,
     suggestionDiagnosticsEnabled = false, resumedHistory = false, queryReused = false,
     reuseReject = "none", isDeferredForkTurn = false, forkSourceId = null,
   }) {
@@ -873,7 +897,9 @@ export class ClaudeSdkSessionManager {
     let streamEndOutcome = null;
     let keepAlive = false;
     let armSuggestion = null;
-    const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments, midTurn });
+    const turn = this.activeTurn;
+    const { midTurn } = turn;
+    const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments, midTurn, cliStarted });
     const handleGeneration = this.liveHandleMeta.get(reusable.queryHandle)?.generation || 0;
     const ctx = this.#streamContext((obs) => reusable.noteObservedState(obs), handleGeneration);
     const reportUnavailableSuggestion = (outcome) => {
@@ -904,8 +930,20 @@ export class ClaudeSdkSessionManager {
           if (err) reject(err);
           else resolve();
         };
+        const endNativeTurn = () => {
+          midTurn.close();
+          if (retainLiveQuery) settle();
+          else reusable.channel.close();
+        };
+        turn.endHeldTurn = () => {
+          if (settled) return;
+          streamState.sawResult = true;
+          endNativeTurn();
+        };
         const querySends = reusable.beginTurn({
+          sendsPrompt: !cliStarted,
           onMessage: (msg) => {
+            streamState.interrupted = controller.signal.aborted;
             if (this.closed) {
               settle();
               return;
@@ -924,14 +962,11 @@ export class ClaudeSdkSessionManager {
               this.emit(makeRpcNotification("turn/started", { threadId, turnId }));
             }
             processTurnMessage(ctx, threadId, turnId, msg, streamState);
-            if (streamState.sawResult) {
-              midTurn.close();
-              if (retainLiveQuery) settle();
-              else reusable.channel.close();
-            }
+            if (streamState.sawResult) endNativeTurn();
           },
           onEnded: (error) => {
             streamEndOutcome = error ? "error" : "not_started_eof";
+            midTurn.abandon();
             settle(error || null);
           },
         });
@@ -942,12 +977,12 @@ export class ClaudeSdkSessionManager {
           resumedHistory, queryReused, reuseReject, querySends,
           initAck: reusable.getInitAck(),
         });
-        if (!reusable.channel.push(userMessage)) {
+        if (userMessage && !reusable.channel.push(userMessage)) {
           settle(new Error("Claude SDK prompt channel closed before user message delivery"));
         }
       });
 
-      if (!streamState.sawUserAccepted && (streamState.sawResult || streamState.sawSubstantiveOutput)) {
+      if (!cliStarted && !streamState.sawUserAccepted && (streamState.sawResult || streamState.sawSubstantiveOutput)) {
         const verifiedOnDisk = await this.#verifyTranscriptUserAppend(expectedUserUuid);
         if (verifiedOnDisk && this.session) {
           streamState.sawUserAccepted = true;
@@ -964,7 +999,7 @@ export class ClaudeSdkSessionManager {
         }
       }
 
-      await this.activeTurn?.withdrawal;
+      await turn.withdrawal;
 
       const hostCloseReason = reusable.getHostCloseReason();
       const { status, error: outcomeError } = resolveTurnOutcome(
@@ -973,7 +1008,12 @@ export class ClaudeSdkSessionManager {
         hostCloseReason,
       );
       const cliEnded = status === "failed" && !streamState.sawResult && !hostCloseReason;
-      const error = cliEnded ? reusable.stderrTail.describe(outcomeError, this.secrets) : outcomeError;
+      const error = cliEnded
+        ? reusable.stderrTail.describe(outcomeError, this.secrets)
+        : outcomeError ?? turn.stopNote ?? null;
+      if (status === "interrupted" && !this.closed) {
+        settleStoppedTasks(this.session, this.emit, this.session?.sessionId, turnId);
+      }
 
       if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
@@ -985,10 +1025,12 @@ export class ClaudeSdkSessionManager {
       }
       const completedOwnerTurn = retainLiveQuery && !this.closed
         && status === "completed"
-        && streamState.sawUserAccepted
+        && (streamState.sawUserAccepted || cliStarted)
         && Boolean(this.session?.sessionId)
         && !controller?.signal?.aborted;
-      keepAlive = completedOwnerTurn && !streamEndOutcome && !reusable.isDead();
+      // A turn the CLI itself stopped leaves its background commands running in the same process.
+      const stoppedInPlace = retainLiveQuery && !this.closed && status === "interrupted" && streamState.sawResult;
+      keepAlive = (completedOwnerTurn || stoppedInPlace) && !streamEndOutcome && !reusable.isDead();
       if (completedOwnerTurn && promptSuggestionsEnabled) {
         armSuggestion = { threadId: this.session.sessionId, turnId, diagnosticsEnabled: suggestionDiagnosticsEnabled };
       } else {
@@ -1039,28 +1081,35 @@ export class ClaudeSdkSessionManager {
   async interruptTurn() {
     this.#requireInitialized();
     this.#cancelPendingControls("Turn interrupted by owner");
-    if (!this.activeTurn) {
-      this.#cancelSuggestionTail();
+    const active = this.activeTurn;
+    if (!active) {
+      if (!hasLiveBackgroundTasks(this.session)) this.#cancelSuggestionTail();
       return { interrupted: false };
     }
-    const active = this.activeTurn;
+    active.stopping ??= this.#stopTurn(active);
+    await active.stopping;
+    return { interrupted: true, turnId: active.turnId };
+  }
+
+  async #stopTurn(active) {
     active.midTurn.close();
     active.controller.abort();
-    if (typeof active.query?.interrupt === "function") {
-      try {
-        // A plain interrupt lets the CLI run a still unread message as a new turn.
-        const cancelQueued = active.midTurn.hasUnread();
-        const receipt = active.query.interrupt({ cancelQueued });
-        if (cancelQueued) active.withdrawal = this.#reportWithdrawn(active, receipt);
-        await receipt;
-        await active.withdrawal;
-      } catch {
-        // AbortController already signaled cancellation.
-      }
+    // The query outlives Stop, and a plain interrupt would let it run a still unread message.
+    const cancelQueued = active.midTurn.hasUnread();
+    const receipt = Promise.resolve().then(() => active.query?.interrupt?.({ cancelQueued }));
+    if (cancelQueued) active.withdrawal = this.#reportWithdrawn(active, receipt);
+    const interrupted = receipt.then(() => active.settled);
+    try {
+      await withTimeout(interrupted, this.interruptSettleTimeoutMs, "Claude interrupt");
+    } catch {
+      if (this.activeTurn !== active || this.closed) return;
+      const ended = settleStoppedTasks(this.session, this.emit, this.session?.sessionId, active.turnId, { includeBackground: true });
+      active.stopNote = "Claude did not stop in time, so Domios closed its session."
+        + (ended > 0 ? ` ${ended} background ${ended === 1 ? "task" : "tasks"} ended too.` : "");
+      active.midTurn.abandon();
+      this.#cancelSuggestionTail();
+      active.releasePrompt();
     }
-    this.#cancelSuggestionTail();
-    active.releasePrompt?.();
-    return { interrupted: true, turnId: active.turnId };
   }
 
   async setModel(params = {}) {

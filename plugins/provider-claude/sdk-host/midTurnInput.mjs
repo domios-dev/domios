@@ -5,45 +5,62 @@ const LIFECYCLE_CAPABILITY = "msg_lifecycle_v1";
 const OPEN_STATES = new Set(["queued", "started"]);
 const CAPABILITY_TIMEOUT_MS = 5_000;
 
+/** What one CLI process said about queued messages; every turn of that process shares it. */
+export function createMidTurnCapability({ timeoutMs = CAPABILITY_TIMEOUT_MS } = {}) {
+  const waiters = new Set();
+  let supported = null;
+  return {
+    note: (msg) => {
+      if (Array.isArray(msg?.capabilities)) supported = msg.capabilities.includes(LIFECYCLE_CAPABILITY);
+      else supported ??= false;
+      for (const resolve of waiters) resolve();
+      waiters.clear();
+    },
+    /** True once this CLI proved it reports what happens to queued messages. */
+    proven: async (turnClosed) => {
+      if (supported === null) {
+        let timer;
+        await Promise.race([turnClosed, new Promise((resolve) => {
+          waiters.add(resolve);
+          timer = setTimeout(resolve, timeoutMs);
+        })]);
+        clearTimeout(timer);
+      }
+      return supported === true;
+    },
+  };
+}
+
 /**
  * Messages written into one running turn. The CLI reads them at its next tool boundary; one still
  * unread when the native turn ends is answered by a native turn of its own, which this turn owns too.
  */
-export function createMidTurnInput({ capabilityTimeoutMs = CAPABILITY_TIMEOUT_MS } = {}) {
+export function createMidTurnInput({ capability = createMidTurnCapability() } = {}) {
   const inputs = new Map();
-  const waiters = new Set();
-  let supported = null;
   let closed = false;
   let heldForUnread = false;
+  let signalClosed;
+  let signalAbandoned;
+  let signalAccounted;
+  const turnClosed = new Promise((resolve) => { signalClosed = resolve; });
+  const abandoned = new Promise((resolve) => { signalAbandoned = resolve; });
+  const allAccounted = new Promise((resolve) => { signalAccounted = resolve; });
 
-  const wake = () => {
-    for (const resolve of waiters) resolve();
-    waiters.clear();
-  };
-  const unread = () => [...inputs.values()].filter((input) => input.state === "unread");
-  const drop = (uuid) => {
+  const hasUnread = () => [...inputs.values()].some((input) => input.state === "unread");
+  const settle = (uuid, state) => {
     const input = inputs.get(uuid);
-    if (input?.state === "unread") input.state = "unconfirmed";
+    if (input?.state === "unread" || (input && state === "read")) input.state = state;
+    if (closed && !hasUnread()) signalAccounted(true);
+  };
+  const releaseHeld = () => {
+    if (!heldForUnread || hasUnread()) return false;
+    heldForUnread = false;
+    return true;
   };
 
   return {
-    noteInit: (msg) => {
-      if (Array.isArray(msg?.capabilities)) supported = msg.capabilities.includes(LIFECYCLE_CAPABILITY);
-      else supported ??= false;
-      wake();
-    },
-    /** Resolves true once this CLI proved it reports what happens to queued messages. */
-    ready: async () => {
-      if (supported === null && !closed) {
-        let timer;
-        await new Promise((resolve) => {
-          waiters.add(resolve);
-          timer = setTimeout(resolve, capabilityTimeoutMs);
-        });
-        clearTimeout(timer);
-      }
-      return supported === true && !closed;
-    },
+    noteInit: capability.note,
+    ready: async () => (await capability.proven(turnClosed)) && !closed,
     write: (uuid, input, push) => {
       if (closed) return false;
       // Registered first: the CLI may read it and end the turn before anything else runs here.
@@ -52,17 +69,29 @@ export function createMidTurnInput({ capabilityTimeoutMs = CAPABILITY_TIMEOUT_MS
       inputs.delete(uuid);
       return false;
     },
+    /** True when the cancellation also ends a native turn that only waited for these messages. */
+    noteCancelled: (uuids) => {
+      for (const uuid of uuids) settle(uuid, "unconfirmed");
+      return releaseHeld();
+    },
     /** Messages the CLI says it cancelled and that no echo ever confirmed. */
     cancelledUnread: (uuids) => uuids
       .filter((uuid) => inputs.has(uuid) && inputs.get(uuid).state !== "read")
       .map((uuid) => ({ uuid, sendId: inputs.get(uuid).sendId })),
-    hasUnread: () => unread().length > 0,
+    /** After close: true once none of the messages can still run, false when the CLI never said so. */
+    accounted: () => {
+      if (!hasUnread()) signalAccounted(true);
+      return Promise.race([allAccounted, abandoned.then(() => false)]);
+    },
+    abandoned,
+    abandon: () => signalAbandoned(),
+    hasUnread,
     owns: (uuid) => inputs.has(uuid),
     /** The own-uuid echo: the only proof of delivery, accepted once. */
     read: (uuid) => {
       const input = inputs.get(uuid);
       if (!input || input.state === "read") return null;
-      input.state = "read";
+      settle(uuid, "read");
       const startsAnswer = heldForUnread;
       heldForUnread = false;
       return { ...input, startsAnswer };
@@ -70,20 +99,18 @@ export function createMidTurnInput({ capabilityTimeoutMs = CAPABILITY_TIMEOUT_MS
     /** True when the CLI dropped the last message an ended native turn was waiting for. */
     noteLifecycle: (msg) => {
       if (OPEN_STATES.has(msg?.state)) return false;
-      drop(msg?.command_uuid);
-      if (!heldForUnread || unread().length > 0) return false;
-      heldForUnread = false;
-      return true;
+      settle(msg?.command_uuid, "unconfirmed");
+      return releaseHeld();
     },
-    /** True when this native result also ends the turn: no written message is left unread. */
+    /** True when this native result also ends the turn: no written message can still run. */
     settles: (answeredUuids) => {
-      for (const uuid of answeredUuids) drop(uuid);
-      heldForUnread = !closed && unread().length > 0;
+      for (const uuid of answeredUuids) settle(uuid, "unconfirmed");
+      heldForUnread = hasUnread();
       return !heldForUnread;
     },
     close: () => {
       closed = true;
-      wake();
+      signalClosed();
     },
   };
 }

@@ -1,101 +1,70 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { DIRECT_LOCAL_OWNER_ORIGIN, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
-import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
+import { DIRECT_LOCAL_OWNER_ORIGIN } from "../sdk-host/environment.mjs";
+import { SID, cleanup, liveTurn } from "./fixtures/live-turn";
 
-const SID = "44444444-5555-4666-8777-888888888888";
-const API_ACCOUNT = { apiKeySource: "user", tokenSource: "api_key" };
-const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "domios-claude-steer-"));
-const fakeClaudeBin = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
-fs.writeFileSync(fakeClaudeBin, "#!/bin/sh\n");
-if (process.platform !== "win32") fs.chmodSync(fakeClaudeBin, 0o755);
-
+const NOTIFICATION = { kind: "task-notification", producer: "session-task" };
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 /** One running turn whose CLI frames the test writes by hand, in the order the real CLI sent them. */
 async function runningTurn({
-  capabilities = ["msg_lifecycle_v1"] as string[] | null,
+  capabilities = ["msg_lifecycle_v1"] as string[],
   recorded = () => false,
-}: { capabilities?: string[] | null; recorded?: () => boolean } = {}) {
-  const events: any[] = [];
-  const written: any[] = [];
+  options = {},
+}: { capabilities?: string[]; recorded?: () => boolean; options?: Record<string, unknown> } = {}) {
+  const t = await liveTurn(options);
+  const { live, events, written, mgr } = t;
+  t.setHistory(() => [
+    { type: "user", uuid: "earlier" },
+    ...(recorded() ? written.map((m) => ({ type: "user", uuid: m.uuid })) : []),
+  ]);
   const interrupts: any[] = [];
-  let live: any;
-  const query = ({ prompt, options }: any) => {
-    const probe = options.persistSession === false;
-    const out: any[] = [];
-    let wake = () => {};
-    let ended = false;
-    let failure: Error | null = null;
-    const handle: any = {
-      emit: (msg: any) => { out.push({ session_id: SID, ...msg }); wake(); },
-      end: (error: Error | null = null) => { failure = error; ended = true; wake(); },
-    };
-    if (!probe) {
-      live = handle;
-      void (async () => { for await (const msg of prompt) written.push(msg); })();
-    }
-    const gen: any = (async function* () {
-      while (!probe) {
-        if (out.length) { yield out.shift(); continue; }
-        if (failure) throw failure;
-        if (ended) return;
-        await new Promise<void>((resolve) => { wake = resolve; });
-      }
-    })();
-    gen.initializationResult = async () => ({ commands: [] });
-    gen.accountInfo = async () => API_ACCOUNT;
-    gen.supportedCommands = async () => [];
-    gen.interrupt = async (options: any) => {
-      interrupts.push(options);
-      return { still_queued: [], cancelled: options.cancelQueued ? written.slice(1).map((m) => m.uuid) : [] };
-    };
-    gen.close = async () => handle.end();
-    return gen;
-  };
-  const mgr = new ClaudeSdkSessionManager({
-    env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
-    nodeVersion: "v22.14.0",
-    emit: (msg: any) => events.push(msg),
-    sdkLoader: async () => ({
-      version: PINNED_SDK_VERSION,
-      module: { query, getSessionMessages: async () => [
-        { type: "user", uuid: "earlier" },
-        ...(recorded() ? written.map((m) => ({ type: "user", uuid: m.uuid })) : []),
-      ] },
-    }),
-  } as any);
-  await mgr.handle("initialize", { cwd: tmpDir });
-  await mgr.handle("session/resume", { threadId: SID, cwd: tmpDir });
-  let outcome: any = null;
-  const turn = mgr.handle("turn/start", {
-    prompt: "work", turnId: "t1", sendId: "s1", hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN,
-  }).then((value: any) => { outcome = value; return value; });
-  await flush();
-  const echo = (msg: any) => live.emit({
-    type: "user", isReplay: true, uuid: msg.uuid, parent_tool_use_id: null, message: msg.message,
+  const result = (uuids: string[], extra: any = {}) => live.emit({
+    type: "result", subtype: "success", is_error: false,
+    ...(uuids.length ? { user_message_uuid: uuids[0], user_message_uuids: uuids } : {}), ...extra,
   });
-  if (capabilities) live.emit({ type: "system", subtype: "init", capabilities });
-  echo(written[0]);
+  const stopResult = () => result([], { subtype: "error_during_execution", is_error: true });
+  live.onInterrupt = async (asked: any) => {
+    interrupts.push(asked);
+    stopResult();
+    return { still_queued: [], cancelled: asked.cancelQueued ? written.slice(1).map((m) => m.uuid) : [] };
+  };
+  live.emit({ type: "system", subtype: "init", capabilities });
+  await t.acceptUser();
   await flush();
+  let outcome: any = null;
+  const turn = t.turn.then(({ value, error }: any) => { if (error) throw error; outcome = value; return value; });
+  const named = (method: string) => events.filter((e) => e.method === method).map((e) => e.params);
   return {
-    mgr, events, written, interrupts, turn, echo,
-    emit: (msg: any) => live.emit(msg),
-    end: (error?: Error) => live.end(error),
+    mgr, events, written, interrupts, turn, live, named, result, stopResult,
+    emit: live.emit, end: live.end,
+    echo: (msg: any) => live.emit({
+      type: "user", isReplay: true, uuid: msg.uuid, parent_tool_use_id: null, message: msg.message,
+    }),
     steer: (sendId: string, extra: any = {}) => mgr.handle("turn/steer", {
       threadId: SID, turnId: "t1", sendId, prompt: `text ${sendId}`,
       hostTurnOrigin: DIRECT_LOCAL_OWNER_ORIGIN, ...extra,
     }),
-    result: (uuids: string[], extra: any = {}) => live.emit({
-      type: "result", subtype: "success", is_error: false,
-      user_message_uuid: uuids[0], user_message_uuids: uuids, ...extra,
-    }),
     lifecycle: (uuid: string, state: string) => live.emit({ type: "command_lifecycle", command_uuid: uuid, state }),
     settled: async () => { await flush(); await flush(); return outcome; },
-    delivered: () => events.filter((e) => e.method === "user/delivered").map((e) => [e.params.sendId, e.params.turnId]),
-    completions: () => events.filter((e) => e.method === "turn/completed").length,
+    delivered: () => named("user/delivered").map((p) => [p.sendId, p.turnId]),
+    completions: () => named("turn/completed").length,
+    say: (id: string, text: string) => live.emit({
+      type: "assistant", parent_tool_use_id: null, message: { id, content: [{ type: "text", text }] },
+    }),
+    said: () => named("item/completed").filter((p) => p.item.type === "assistant").map((p) => [p.turnId, p.item.content]),
+    startTask: (id: string) => live.emit({
+      type: "system", subtype: "task_started", task_id: id, tool_use_id: `call-${id}`, task_type: "local_bash", is_backgrounded: true,
+    }),
+    finishTask: (id: string) => live.emit({
+      type: "system", subtype: "task_notification", task_id: id, tool_use_id: `call-${id}`, status: "completed",
+    }),
+    openCliTurn: async () => {
+      live.emit({ type: "system", subtype: "init", capabilities });
+      live.emit({ type: "system", subtype: "status", status: "requesting" });
+      await flush();
+      return mgr.activeTurn?.turnId as string;
+    },
+    cliResult: () => result([], { num_turns: 1, origin: NOTIFICATION }),
   };
 }
 
@@ -109,7 +78,7 @@ try {
     assert.deepEqual(replies.map((r: any) => [r.sendId, r.queued]), [["a", true], ["b", true]]);
     await flush();
     const [p, a, b] = t.written;
-    assert.deepEqual(t.written.map((m) => m.message.content.at(-1).text), ["work", "text a", "text b"]);
+    assert.deepEqual(t.written.map((m) => m.message.content.at(-1).text), ["continue", "text a", "text b"]);
     assert.deepEqual([a.priority, b.priority], ["next", "next"]);
     assert.deepEqual(t.delivered(), [["s1", "t1"]]);
     for (const m of [a, b, a]) t.echo(m);
@@ -224,7 +193,118 @@ try {
     await t.mgr.close();
   }
 
+  // 8. A message joins a turn Claude started by itself. Claude's own result, which names nobody,
+  //    does not end it while the message is unread.
+  {
+    const t = await runningTurn();
+    t.startTask("bg");
+    await flush();
+    t.result([t.written[0].uuid]);
+    await t.turn;
+    t.finishTask("bg");
+    const cli = await t.openCliTurn();
+    assert.match(cli, /^cli-/);
+    await t.steer("read", { turnId: cli });
+    await t.steer("late", { turnId: cli });
+    await flush();
+    const [, read, late] = t.written;
+    t.echo(read);
+    t.say("m1", "task answer");
+    t.cliResult();
+    await flush();
+    assert.equal(t.completions(), 1);
+    assert.equal(t.mgr.activeTurn.turnId, cli);
+    t.echo(late);
+    t.say("m2", "late answer");
+    t.result([late.uuid]);
+    await flush();
+    assert.deepEqual(t.delivered().slice(1), [["read", cli], ["late", cli]]);
+    assert.deepEqual(t.said(), [[cli, "task answer"], [cli, "late answer"]]);
+    assert.deepEqual(t.named("turn/completed").map((p) => [p.turnId, p.status]), [["t1", "completed"], [cli, "completed"]]);
+    // A turn the host still believes in, such as one restored from history, takes nothing.
+    for (const turnId of [cli, "restored"]) await declined(t.steer("stale", { turnId }));
+    assert.equal(t.written.length, 3);
+    await t.mgr.close();
+  }
+
+  // 9. A background answer that runs before an unread message ends neither the turn nor the message.
+  {
+    const t = await runningTurn();
+    t.startTask("bg");
+    await t.steer("a");
+    await flush();
+    t.finishTask("bg");
+    t.result([t.written[0].uuid]);
+    assert.equal(await t.openCliTurn(), "t1");
+    t.say("m1", "task answer");
+    t.cliResult();
+    assert.equal(await t.settled(), null);
+    t.echo(t.written[1]);
+    t.say("m2", "message answer");
+    t.result([t.written[1].uuid]);
+    assert.equal((await t.turn).status, "completed");
+    assert.equal(t.completions(), 1);
+    assert.deepEqual(t.named("turn/started").map((p) => p.turnId), ["t1"]);
+    assert.deepEqual(t.delivered(), [["s1", "t1"], ["a", "t1"]]);
+    await t.mgr.close();
+  }
+
+  // 10. Stop gives the unread message back and keeps the process: the background command still reports.
+  //     The cancellation may come in the receipt or as a lifecycle frame after the result.
+  for (const proof of ["receipt", "lifecycle"]) {
+    const t = await runningTurn();
+    t.startTask("bg");
+    await t.steer("a");
+    await flush();
+    const [, a] = t.written;
+    if (proof === "lifecycle") {
+      t.live.onInterrupt = async () => { t.stopResult(); setImmediate(() => t.lifecycle(a.uuid, "cancelled")); };
+    }
+    await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
+    assert.equal((await t.turn).status, "interrupted");
+    assert.equal(t.live.closed, false);
+    assert.deepEqual(t.named("user/withdrawn").map((p) => p.sendId), proof === "receipt" ? ["a"] : []);
+    t.finishTask("bg");
+    const cli = await t.openCliTurn();
+    t.say("m1", "task answer");
+    t.cliResult();
+    await flush();
+    assert.deepEqual(t.said(), [[cli, "task answer"]]);
+    assert.deepEqual(t.delivered(), [["s1", "t1"]]);
+    assert.equal(t.written.length, 2);
+    await t.mgr.close();
+  }
+
+  // 11. Stop between the two native turns: no further result comes, the cancellation ends the turn.
+  {
+    const t = await runningTurn();
+    await t.steer("a");
+    await flush();
+    t.result([t.written[0].uuid]);
+    assert.equal(await t.settled(), null);
+    t.live.onInterrupt = async () => ({ cancelled: [t.written[1].uuid] });
+    await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
+    assert.equal((await t.turn).status, "interrupted");
+    assert.equal(t.live.closed, false);
+    assert.deepEqual(t.named("user/withdrawn").map((p) => p.sendId), ["a"]);
+    await t.mgr.close();
+  }
+
+  // 12. A CLI that never says what became of the message loses its process, so it cannot run it later.
+  for (const answer of [{ cancelled: [] }, undefined, "hang"]) {
+    const t = await runningTurn({ options: { interruptSettleTimeoutMs: 20 } });
+    await t.steer("a");
+    await flush();
+    t.live.onInterrupt = () => { t.stopResult(); return answer === "hang" ? new Promise(() => {}) : Promise.resolve(answer); };
+    await t.mgr.handle("turn/interrupt", { threadId: SID, turnId: "t1" });
+    assert.equal((await t.turn).status, "interrupted");
+    assert.equal(t.live.closed, true);
+    assert.equal(t.named("user/withdrawn").length, 0);
+    assert.deepEqual(t.delivered(), [["s1", "t1"]]);
+    await t.mgr.close();
+  }
+
   console.log("sdk-host-mid-turn-input.test.ts: all assertions passed");
 } finally {
-  fs.rmSync(tmpDir, { recursive: true, force: true });
+  cleanup();
 }
