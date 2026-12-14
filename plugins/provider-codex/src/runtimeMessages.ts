@@ -125,7 +125,9 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
       break;
     }
     case "planUpdate":
-      row.toolName = "update_plan"; row.toolSummary = String(item.explanation ?? ""); row.toolResult = display(item.plan); break;
+      row.toolName = "update_plan"; row.toolTitle = "Plan"; row.toolSummary = String(item.explanation ?? "");
+      row.toolInput = json({plan:list(item.plan),explanation:item.explanation});
+      row.toolResult = list(item.plan).map(object).map(step => `${({completed:"✓",inProgress:"→"} as Record<string,string>)[String(step.status)] ?? "○"} ${step.step ?? ""}`).join("\n") || "No steps"; break;
     default: return undefined;
   }
   row.toolId = id; row.toolName ??= String(item.type); row.toolInput ??= item;

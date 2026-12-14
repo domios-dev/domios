@@ -1,5 +1,5 @@
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
-import { askedQuestions, materializeToolEvent } from "@codeterm/chat-core";
+import { askedQuestions, materializeToolEvent, planSteps } from "@codeterm/chat-core";
 import { useState } from "react";
 import { retainStreamedCommandShell } from "./toolPresentationState";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
@@ -15,6 +15,7 @@ import { EditRunCard } from "./toolcard/EditRunCard";
 import { FetchCard } from "./toolcard/FetchCard";
 import { FileDiffCards } from "./toolcard/FileDiffCards";
 import { GenericCard } from "./toolcard/GenericCard";
+import { PlanCard } from "./toolcard/PlanCard";
 import { QuestionCard } from "./toolcard/QuestionCard";
 import { ReadCard } from "./toolcard/ReadCard";
 import { RichResultCard } from "./toolcard/RichResultCard";
@@ -87,6 +88,8 @@ function ToolCallBubbleContent({
 
   const questions = askedQuestions(event);
   if (questions) return <QuestionCard event={event} questions={questions} expanded={expanded} onToggle={() => onToggle(!expanded)} />;
+  const steps = planSteps(event);
+  if (steps) return <PlanCard event={event} steps={steps} expanded={expanded} onToggle={() => onToggle(!expanded)} />;
 
   const shape = event.kind === "command" || event.kind === "codeterm" ? toolCommandShape(event) : null;
   if (shape?.kind === "group") {

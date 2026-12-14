@@ -1892,8 +1892,10 @@ function runtimeItem(raw, seq, previous) {
     }
     case "planUpdate":
       row3.toolName = "update_plan";
+      row3.toolTitle = "Plan";
       row3.toolSummary = String(item.explanation ?? "");
-      row3.toolResult = display(item.plan);
+      row3.toolInput = json({ plan: list(item.plan), explanation: item.explanation });
+      row3.toolResult = list(item.plan).map(object2).map((step) => `${{ completed: "\u2713", inProgress: "\u2192" }[String(step.status)] ?? "\u25CB"} ${step.step ?? ""}`).join("\n") || "No steps";
       break;
     default:
       return void 0;

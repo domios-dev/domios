@@ -1,3 +1,4 @@
+import { planLabel } from "./planSteps";
 import { askedQuestionLabel } from "./questionCalls";
 import { toolCommandLabel } from "./shellComposition";
 import type { StreamEntry, TimelineItem, ToolEvent } from "./toolEvents";
@@ -91,7 +92,7 @@ export function normalizedToolIdentity(
 }
 
 export function toolCallSummaryLine(event: ToolEvent): string | undefined {
-  const asked = cleanOneLine(askedQuestionLabel(event));
+  const asked = cleanOneLine(askedQuestionLabel(event) ?? planLabel(event));
   if (asked) return asked;
 
   const toolName = event.message.toolName?.trim() ?? "";
