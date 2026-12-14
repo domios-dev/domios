@@ -220,6 +220,48 @@ fn published_state(svc: &ServiceContext, tab: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A message a person sends while the agent has failed to start asks for one more start. During
+/// automatic recovery, or while the chat is opening, the message only waits for that outcome.
+pub(crate) fn ask_to_reopen(svc: &ServiceContext, tab: &str) -> bool {
+    let failed = super::requested_for_tab(svc, tab)
+        && published_state(svc, tab).as_deref() == Some("degraded")
+        && !svc.runtime_recovery_owns_sends(tab);
+    if failed {
+        svc.pending_delivery_payloads
+            .user_sends
+            .tab(tab)
+            .reopen_asked
+            .store(true, Ordering::Release);
+    }
+    failed
+}
+
+/// The asking message was not accepted; wakes the owner for messages that waited on its start.
+pub(crate) fn withdraw_reopen(svc: &ServiceContext, tab: &str) {
+    svc.pending_delivery_payloads
+        .user_sends
+        .tab(tab)
+        .reopen_asked
+        .store(false, Ordering::Release);
+    svc.wake_user_owner_on_state_change(tab);
+}
+
+/// Starts the agent for the waiting messages. A failed start stays failed until a person asks again.
+fn open(
+    svc: &ServiceContext,
+    tab: &str,
+    asked: bool,
+) -> Result<Arc<engine::Session>, super::model::RuntimeFailure> {
+    crate::async_runtime::block_on(async {
+        if asked {
+            super::clear_failed_start(svc, tab)
+                .await
+                .map_err(super::model::RuntimeFailure::Refused)?;
+        }
+        engine::ensure(svc, tab).await
+    })
+}
+
 fn settle_held_sends(svc: &ServiceContext, tab: &str) -> Result<(), String> {
     let store = &svc.pending_delivery_payloads.user_sends;
     for record in store.queued(tab)? {
@@ -314,10 +356,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     }
     #[cfg(debug_assertions)]
     let ensure_started = Instant::now();
+    let asked = owner.reopen_asked.swap(false, Ordering::AcqRel);
     // Only launch or restore enters provisioning. A warm submit uses the retained session.
     let (session, _ensure_mode) = match ready_session(svc, tab) {
         Some(session) => (session, "fast_ready"),
-        None => match crate::async_runtime::block_on(engine::ensure(svc, tab)) {
+        None => match open(svc, tab, asked) {
             Ok(session) => (session, "ensured"),
             Err(reason) => {
                 #[cfg(debug_assertions)]
@@ -328,6 +371,10 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                 // Recovery may have claimed the runtime while this attempt ran; its completion wakes the owner.
                 if svc.runtime_recovery_owns_sends(tab) {
                     hold_for_recovery(svc, tab)?;
+                    return Ok(UserDrain::Idle);
+                }
+                // Asked again after this start failed: that message wakes the owner, and all go in order.
+                if owner.reopen_asked.load(Ordering::Acquire) {
                     return Ok(UserDrain::Idle);
                 }
                 if degrade_ends_held_sends(&reason, published_state(svc, tab).as_deref()) {

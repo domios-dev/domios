@@ -25,7 +25,7 @@ const NOT_READ = "Not read, stopped";
 /** Runtime failure codes that reach the bubble, said the way a person reads them. */
 const FAILURE_COPY: Record<string, string> = {
   chat_backend_recipient_changed_before_write: "Not delivered: the agent restarted before this message reached it.",
-  launch_degraded_before_write: "Not delivered: the agent did not start. Open the chat again first, then send this message.",
+  launch_degraded_before_write: "Not delivered: the agent did not start. Retry opens the chat again and sends this message.",
   [WITHDRAWN_UNREAD]: NOT_READ,
 };
 

@@ -461,16 +461,30 @@ impl crate::service::ServiceContext {
             body.is_some() || follow_up.is_some() || deferred_image_prep,
         )?;
         let held_before_readiness = !self.user_authority_is_ready(&reservation.authority);
-        let record = store.admit_with_follow_up_deferred_with_origin(
-            &reservation,
-            original,
-            prepared,
-            body,
-            follow_up,
-            held_before_readiness,
-            deferred_image_prep,
-            direct_local_owner,
-        )?;
+        // Asked before the record exists, so no drain can take it for a message nobody retried.
+        let reopening = super::super::agent_runtime::user_delivery::ask_to_reopen(
+            self,
+            &reservation.authority.tab_id,
+        );
+        let record = store
+            .admit_with_follow_up_deferred_with_origin(
+                &reservation,
+                original,
+                prepared,
+                body,
+                follow_up,
+                held_before_readiness,
+                deferred_image_prep,
+                direct_local_owner,
+            )
+            .inspect_err(|_| {
+                if reopening {
+                    super::super::agent_runtime::user_delivery::withdraw_reopen(
+                        self,
+                        &reservation.authority.tab_id,
+                    );
+                }
+            })?;
         let status = self.chat_send_ledger.admit_user(&record);
         self.record_product_event(codeterm_analytics::Event::ChatMessageSubmitted {});
         self.record_product_activity();

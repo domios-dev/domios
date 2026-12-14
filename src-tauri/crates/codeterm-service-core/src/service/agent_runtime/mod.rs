@@ -88,13 +88,12 @@ pub fn requested_for_tab(svc: &crate::service::ServiceContext, tab: &str) -> boo
     provider.is_some_and(|provider| engine::requested(svc, &provider))
 }
 
-pub async fn retry(
+/// Lets a start that failed be tried again because a person asked. A refused start needs a whole
+/// restart, which has then already happened: answers whether it did.
+pub(super) async fn clear_failed_start(
     svc: &crate::service::ServiceContext,
     tab: &str,
-) -> Result<model::RuntimeSnapshot, String> {
-    if !requested_for_tab(svc, tab) {
-        return Err("Tab has no agent runtime capability".into());
-    }
+) -> Result<bool, String> {
     if let Some(existing) = engine::for_tab(tab) {
         existing.recovery.reset();
     }
@@ -103,7 +102,7 @@ pub async fn retry(
             state["state"] == "degraded" && state["failureCode"] == "provider_refused"
         })
     });
-    let session = if refused {
+    if refused {
         let owner = svc.clone();
         let target = tab.to_owned();
         codeterm_plugin::js_runtime::spawn_blocking(move || {
@@ -134,6 +133,18 @@ pub async fn retry(
             },
             crate::service::agent_lifecycle::RestartAttemptError::Failed { reason, .. } => reason,
         })?;
+    }
+    Ok(refused)
+}
+
+pub async fn retry(
+    svc: &crate::service::ServiceContext,
+    tab: &str,
+) -> Result<model::RuntimeSnapshot, String> {
+    if !requested_for_tab(svc, tab) {
+        return Err("Tab has no agent runtime capability".into());
+    }
+    let session = if clear_failed_start(svc, tab).await? {
         engine::for_tab(tab).ok_or_else(|| "Runtime binding unavailable".to_string())?
     } else {
         engine::ensure_addressed(svc, tab)

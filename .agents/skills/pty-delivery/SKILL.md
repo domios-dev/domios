@@ -148,6 +148,9 @@ Claimed or uncertain records remain held and are never replayed.
   loads again. If that attempt fails on the published degraded state, each
   never-written send settles `failed` with `launch_degraded_before_write`;
   sign-in and a replaced launch keep them held for the launch that follows.
+  A message a person sends or retries after such a failure asks for one more start:
+  it is held, the runtime opens once, and waiting sends are written in admission
+  order. A start that fails again settles them again and is never repeated unasked.
 - Automatic recovery owns the runtime from the moment its exit is observed until
   it knows the outcome (`runtime_recovery_owns_sends`). Its transient degrade
   settles nothing: only its own continuation is written, then held sends follow
