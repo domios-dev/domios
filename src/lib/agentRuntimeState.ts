@@ -1,3 +1,4 @@
+import { shareRecord } from "./sameJson";
 import { describeError, isPendingRuntimeDeadline } from "./describeError";
 
 export type RuntimeStoreRootRole = "data" | "config";
@@ -269,6 +270,23 @@ export function runtimeStateFromSnapshot(
   return { ...next, reason: next.reason?.trim() || "Agent runtime unavailable" };
 }
 
+/** Keeps the identity of every field that did not change, and of the whole state when none did. */
+export function shareRuntimeState(previous: AgentRuntimeState | null, next: AgentRuntimeState | null): AgentRuntimeState | null {
+  if (!previous || !next) return next;
+  return shareRecord(previous as unknown as Record<string, unknown>, next as unknown as Record<string, unknown>) as unknown as AgentRuntimeState;
+}
+
+export type RuntimePromptDetail = NonNullable<AgentRuntimeState["pendingPromptDetail"]>;
+
+/** The detail of exactly the open prompt: kept while that prompt waits, gone with it. */
+export function promptDetailFor(
+  requestId: string | null, latest: RuntimePromptDetail | null | undefined, held: RuntimePromptDetail | null,
+): RuntimePromptDetail | null {
+  if (!requestId) return null;
+  if (latest && (!latest.requestId || latest.requestId === requestId)) return latest;
+  return held?.requestId === requestId ? held : null;
+}
+
 export function runtimeStateFromEvent(
   current: AgentRuntimeState | null,
   authority: RuntimeAuthority,
@@ -326,7 +344,12 @@ export interface AgentRuntimeView {
 export function runtimeViewFromEvent(
   current: AgentRuntimeView, authority: RuntimeAuthority, event: AgentRuntimeStateEvent,
 ): AgentRuntimeView {
-  const state = runtimeStateFromEvent(current.state, authority, event);
+  // A question event carries only the core runtime state; what it never reports stays as it was.
+  const core = event.questions && current.state?.epoch === event.state.epoch
+    ? { ...event, state: { ...current.state, reason: undefined, failureCode: undefined, restoreState: undefined,
+      storeMismatch: undefined, notice: undefined, accessFailure: undefined, unavailableModels: undefined, ...event.state } }
+    : event;
+  const state = runtimeStateFromEvent(current.state, authority, core);
   if (state === current.state) return current;
   return { ...current, state, questions: event.questions ?? current.questions };
 }

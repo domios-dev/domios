@@ -3,46 +3,24 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { invoke, listen } from "../../lib/bridge";
 import {
-  beginRuntimeRetry, runtimeRetryFailed, runtimeViewFromEvent, runtimeStateFromSnapshot,
-  type AgentRuntimeState, type AgentRuntimeStateEvent,
+  beginRuntimeRetry, promptDetailFor, type RuntimePromptDetail, runtimeRetryFailed, runtimeViewFromEvent, runtimeStateFromSnapshot,
+  shareRuntimeState, type AgentRuntimeState, type AgentRuntimeStateEvent,
 } from "../../lib/agentRuntimeState";
 
 import type { AgentRuntimeQuestion } from "../../lib/agentRuntimeQuestions";
 
 const EMPTY_QUESTIONS: AgentRuntimeQuestion[] = [];
 
-export function useAgentRuntimeState(tabId: string, nonce: string | null, snapshot?: AgentRuntimeState | null, snapshotQuestions: AgentRuntimeQuestion[] = EMPTY_QUESTIONS) {
+export function useAgentRuntimeState(tabId: string, nonce: string | null, snapshot?: AgentRuntimeState | null, snapshotQuestions: AgentRuntimeQuestion[] = EMPTY_QUESTIONS, promptRequestId: string | null = null) {
   const key = JSON.stringify([tabId, nonce]);
   const [record, setRecord] = useState(() => ({ key, state: runtimeStateFromSnapshot(null, snapshot), questions: snapshotQuestions }));
   const current = useRef(record);
   const revision = useRef(0);
   const generation = useRef(0);
-  const snapshotControls = snapshot?.controls;
-  const snapshotAuthentication = snapshot?.authentication;
-  const snapshotAuth = snapshot?.auth;
-  const snapshotAuthAuthority = snapshot?.authAuthority;
-  const snapshotLogin = snapshot?.login;
-  const snapshotLoginBinding = snapshot?.loginBinding;
-  const snapshotLoginCodeInput = snapshot?.loginCodeInput;
-  const snapshotCodeSubmission = snapshot?.codeSubmission;
-  const snapshotPreferredLoginMethod = snapshot?.preferredLoginMethod;
-  const snapshotLoginChoices = snapshot?.loginChoices;
-  const snapshotLoginMethods = snapshot?.loginMethods;
-  const snapshotLoginProviderName = snapshot?.loginProviderName;
-  const snapshotLoginTerminal = snapshot?.loginTerminal;
-  const snapshotApiKeyMethods = snapshot?.apiKeyMethods;
-  const snapshotState = snapshot?.state;
-  const snapshotEpoch = snapshot?.epoch;
-  const snapshotReason = snapshot?.reason;
-  const snapshotFailureCode = snapshot?.failureCode;
-  const snapshotStartedAt = snapshot?.active_turn_started_at_ms;
-  const snapshotDuration = snapshot?.last_turn_duration_ms;
-  const snapshotHistory = snapshot?.history;
-  const snapshotHistoryPages = snapshot?.historyPages;
-  const snapshotHistoryError = snapshot?.historyError;
-  const snapshotAutoRestart = snapshot?.autoRestart;
-  const snapshotRestoreState = snapshot?.restoreState;
-  const snapshotStoreMismatch = snapshot?.storeMismatch;
+  // A refetched snapshot that says the same must not replay over a newer live event.
+  const heldSnapshot = useRef<AgentRuntimeState | null>(snapshot ?? null);
+  heldSnapshot.current = shareRuntimeState(heldSnapshot.current, snapshot ?? null);
+  const stableSnapshot = heldSnapshot.current;
   const pending = useRef(false);
   const publish = (state: AgentRuntimeState | null) => {
     current.current = { key, state, questions: current.current.key === key ? current.current.questions : snapshotQuestions };
@@ -51,17 +29,13 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
 
   useEffect(() => {
     revision.current++;
-    const next = snapshotState !== undefined && snapshotEpoch !== undefined
-      ? { controls:snapshotControls, authentication:snapshotAuthentication, state: snapshotState, epoch: snapshotEpoch, reason: snapshotReason, failureCode: snapshotFailureCode, auth:snapshotAuth, authAuthority:snapshotAuthAuthority, login:snapshotLogin, loginBinding:snapshotLoginBinding, loginCodeInput:snapshotLoginCodeInput, codeSubmission:snapshotCodeSubmission, preferredLoginMethod:snapshotPreferredLoginMethod, loginChoices:snapshotLoginChoices, loginMethods:snapshotLoginMethods, loginProviderName:snapshotLoginProviderName, loginTerminal:snapshotLoginTerminal, apiKeyMethods:snapshotApiKeyMethods,
-        active_turn_started_at_ms: snapshotStartedAt, last_turn_duration_ms: snapshotDuration,
-        history: snapshotHistory, historyPages: snapshotHistoryPages, historyError: snapshotHistoryError,
-        autoRestart: snapshotAutoRestart, restoreState: snapshotRestoreState, storeMismatch: snapshotStoreMismatch } : null;
-    const state = runtimeStateFromSnapshot(current.current.key === key ? current.current.state : null, next);
+    const previous = current.current.key === key ? current.current.state : null;
+    const state = shareRuntimeState(previous, runtimeStateFromSnapshot(previous, stableSnapshot));
     if (state?.auth === "signedOut") clearResetCreditsForTab(tabId);
     if (current.current.key === key && current.current.state === state && current.current.questions === snapshotQuestions) return;
     current.current = { key, state, questions: snapshotQuestions };
     setRecord(current.current);
-  }, [key, snapshotControls, snapshotAuthentication, snapshotState, snapshotEpoch, snapshotReason, snapshotFailureCode, snapshotStartedAt, snapshotDuration, snapshotHistory, snapshotHistoryPages, snapshotHistoryError, snapshotAutoRestart, snapshotRestoreState, snapshotStoreMismatch, snapshotQuestions, snapshotAuth, snapshotAuthAuthority, snapshotLogin, snapshotLoginBinding, snapshotLoginCodeInput, snapshotCodeSubmission, snapshotPreferredLoginMethod, snapshotLoginChoices, snapshotLoginMethods, snapshotLoginProviderName, snapshotLoginTerminal, snapshotApiKeyMethods, tabId]);
+  }, [key, stableSnapshot, snapshotQuestions, tabId]);
 
   useEffect(() => {
     generation.current++;
@@ -75,7 +49,7 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
       if (next === current.current) return;
       if (next.state?.auth === "signedOut") clearResetCreditsForTab(tabId);
       revision.current++;
-      current.current = { ...next, key };
+      current.current = { ...next, state: shareRuntimeState(current.current.state, next.state), key };
       setRecord(current.current);
     }).then((stop) => { if (disposed) stop(); else unlisten = stop; }).catch((error: unknown) => {
       if (disposed || !current.current.state) return;
@@ -114,5 +88,8 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
 
   const effectiveQuestions = record.key === key ? record.questions : snapshotQuestions;
   const effectiveState = record.key === key ? record.state : runtimeStateFromSnapshot(null, snapshot);
-  return useMemo(() => ({ questions: effectiveQuestions, state: effectiveState, retry }), [effectiveQuestions, effectiveState, retry]);
+  const heldDetail = useRef<RuntimePromptDetail | null>(null);
+  const promptDetail = promptDetailFor(promptRequestId, effectiveState?.pendingPromptDetail, heldDetail.current);
+  heldDetail.current = promptDetail;
+  return useMemo(() => ({ questions: effectiveQuestions, state: effectiveState, promptDetail, retry }), [effectiveQuestions, effectiveState, promptDetail, retry]);
 }
