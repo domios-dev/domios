@@ -984,7 +984,50 @@ fn apply_runtime_controls(
     if settings.modes.is_none() {
         if let Some(mode) = settings.mode.as_ref() {
             tab.structured_runtime_mode = Some(mode.clone());
+            leave_restorable_plan_mode(tab, mode);
+            record_plan_return_mode(tab, mode, settings.plan_return_mode.as_deref());
         }
+    }
+}
+
+/// The mode before planning lives with the tab's runtime settings only while the tab plans.
+fn record_plan_return_mode(
+    tab: &mut crate::multiplexer::types::Tab,
+    live: &str,
+    before: Option<&str>,
+) {
+    const KEY: &str = "planReturnMode";
+    if live != "plan" {
+        if let Some(config) = tab
+            .agent_runtime_config
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            config.remove(KEY);
+        }
+    } else if let Some(before) = before {
+        tab.agent_runtime_config
+            .get_or_insert_with(|| serde_json::json!({}))[KEY] = before.into();
+    }
+}
+
+/// An approved plan ends planning inside the live session; a restart must not bring the tab back to planning.
+fn leave_restorable_plan_mode(tab: &mut crate::multiplexer::types::Tab, live: &str) {
+    const PLAN: &str = "plan";
+    let launch = &mut tab.restorable_launch;
+    if live == PLAN || launch.structured_runtime_mode.as_deref() != Some(PLAN) {
+        return;
+    }
+    launch.structured_runtime_mode = Some(live.to_owned());
+    if let Some(options) = launch.runtime_launch_options.as_mut() {
+        options.mode = live.to_owned();
+    }
+    if let Some(config) = tab
+        .agent_runtime_config
+        .as_mut()
+        .filter(|config| config["mode"] == PLAN)
+    {
+        config["mode"] = live.into();
     }
 }
 

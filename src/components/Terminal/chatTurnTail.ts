@@ -24,7 +24,7 @@ export function latestTurnStopNoticeId(entries: readonly EnrichedChatEntry[]): s
         stopNotice ??= msg.id;
       }
     }
-    if (msg.type === "user" || msg.type === "assistant") {
+    if (msg.type === "user" || msg.type === "assistant" || msg.type === "thinking" || msg.type === "tool_call") {
       break;
     }
   }

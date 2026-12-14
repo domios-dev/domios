@@ -128,6 +128,10 @@ impl ServiceContext {
             activate: Some(true),
             ..Default::default()
         })?;
+        if let Some(tab) = self.mux.write().get_tab_mut(&result.tab_id) {
+            tab.restorable_launch.conversation_account =
+                source.restorable_launch.conversation_account.clone();
+        }
         self.name_fork_tab(&result.tab_id, &source.title)?;
         let bound = self
             .mux

@@ -293,7 +293,8 @@
             ],
             "in": [
               "session_meta",
-              "event_msg"
+              "event_msg",
+              "response_item"
             ]
           }
         },
@@ -303,12 +304,34 @@
               "type"
             ],
             [
+              "ordinal"
+            ],
+            [
+              "timestamp"
+            ],
+            [
               "payload",
               "type"
             ],
             [
               "payload",
               "id"
+            ],
+            [
+              "payload",
+              "role"
+            ],
+            [
+              "payload",
+              "name"
+            ],
+            [
+              "payload",
+              "call_id"
+            ],
+            [
+              "payload",
+              "client_id"
             ],
             [
               "payload",

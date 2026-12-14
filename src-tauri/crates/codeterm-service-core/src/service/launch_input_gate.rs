@@ -29,7 +29,16 @@ impl LaunchInputRefusal {
         match self {
             Self::PendingPrompt => "active provider prompt".into(),
             Self::DirectoryTrustPrompt => "active directory-trust prompt".into(),
-            Self::ProviderDialog(state) => format!("provider classified {state:?} dialog"),
+            Self::ProviderDialog(state) => match state {
+                TabState::WaitingOnAuth => "the agent is waiting for a sign-in",
+                TabState::UpdatePrompt => "the agent is asking about an update",
+                TabState::RateLimited => "the agent reached its usage limit",
+                TabState::ClarifyingQuestion => "the agent is waiting for an answer",
+                TabState::Working | TabState::IdleStuck | TabState::Unknown => {
+                    "the agent is not ready for input"
+                }
+            }
+            .into(),
             Self::Deadline => "provider composer readiness deadline elapsed".into(),
             Self::ComposerNotRecognised => "provider composer layout was not recognised".into(),
             Self::AttemptSuperseded => "launch attempt changed before input readiness".into(),

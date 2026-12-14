@@ -5,6 +5,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use codeterm_agent_lifecycle::prelude::RuntimeRestartExt;
 use codeterm_service_core::service::agent_runtime::login::{
     operate, requires_local_credential_recovery, LoginRequest,
 };
@@ -469,8 +470,23 @@ fn typed_login_refusal(code: &str, reason: &str) -> String {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ClearAction {
+    Clear,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ClearRequest {
+    #[serde(rename = "action")]
+    _action: ClearAction,
+    thread_id: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum ControlRequest {
+    Clear(ClearRequest),
     Compact(codeterm_service_core::service::agent_runtime::compact::Request),
     ApproveDenied(codeterm_service_core::service::agent_runtime::denied_action::Request),
     Review(codeterm_service_core::service::agent_runtime::review::Request),
@@ -494,6 +510,17 @@ async fn controls(
             .await
             .map(Json)
             .map_err(|reason| (StatusCode::CONFLICT, reason));
+        }
+        ControlRequest::Clear(request) => {
+            require_permission_authority(&state, &headers)?;
+            let svc = state.svc.clone();
+            return tokio::task::spawn_blocking(move || {
+                svc.clear_conversation(&tab, request.thread_id.as_deref())
+            })
+            .await
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+                .map(|()| Json(serde_json::json!({"ok": true})))
+                .map_err(|reason| (StatusCode::CONFLICT, reason));
         }
         ControlRequest::ApproveDenied(request) => {
             require_permission_authority(&state, &headers)?;

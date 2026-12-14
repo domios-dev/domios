@@ -2,10 +2,13 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Check, ExternalLink, Loader2, Lock, X } from "lucide-react";
 import { BlockButton } from "@codeterm/chat-ui";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { isVerifiedOfficialHttpsUrl } from "./secureInputUiModel";
+import {
+  canRetrySecureInput,
+  isFailedSecureInputDelivery,
+  isVerifiedOfficialHttpsUrl,
+} from "./secureInputUiModel";
 import {
   SECURE_INPUT_EXPIRED,
-  SECURE_INPUT_REFUSED,
   SECURE_INPUT_UNCERTAIN,
   secureInputActionLabel,
   secureInputAssurance,
@@ -13,6 +16,7 @@ import {
   secureInputMeta,
   secureInputPlaceholder,
   secureInputProgressLabel,
+  secureInputRefusedLabel,
   secureInputTitle,
 } from "./secureInputCopy";
 
@@ -96,6 +100,7 @@ export interface SecureInputRequestView {
   status: SecureInputStatus;
   reasonDetail?: string | null;
   refusalCode?: string | null;
+  retriedAs?: string | null;
   pluginInput?: SecureInputPluginMeta | null;
   browserAction?: SecureInputBrowserAction | null;
   requesterTabId?: string | null;
@@ -121,6 +126,7 @@ interface Props {
     expectedInstallationId: string,
     methodId: string,
   ) => Promise<SecureInputRequestView | null>;
+  onRetry?: (requestId: string) => Promise<void>;
   onDismiss?: (requestId: string) => void;
   /** Called when the card settles while focus was inside it, so the composer takes focus back. */
   onReturnFocus?: () => void;
@@ -158,7 +164,10 @@ function settledLine(request: SecureInputRequestView): { text: ReactNode; color:
     case "uncertain":
       return { text: <span>{SECURE_INPUT_UNCERTAIN}</span>, color: "var(--ct-warn)" };
     case "refused":
-      return { text: <span>{SECURE_INPUT_REFUSED}</span>, color: "var(--ct-muted-fg)" };
+      return {
+        text: <span>{secureInputRefusedLabel(request)}</span>,
+        color: isFailedSecureInputDelivery(request) ? "var(--ct-err)" : "var(--ct-muted-fg)",
+      };
     default:
       return { text: <span>{SECURE_INPUT_EXPIRED}</span>, color: "var(--ct-muted-fg)" };
   }
@@ -170,6 +179,7 @@ export function SecureInputRequestCard({
   onRefuse,
   onRefreshBrowserAction,
   onAuthorizeProviderLoginStart,
+  onRetry,
   onDismiss,
   onReturnFocus,
 }: Props) {
@@ -177,6 +187,7 @@ export function SecureInputRequestCard({
   const [submitting, setSubmitting] = useState(false);
   const [refreshingAction, setRefreshingAction] = useState(false);
   const [startingLogin, setStartingLogin] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [selectedStartMethodId, setSelectedStartMethodId] = useState<string>(() => {
     const methods = request.ownerStartMethods ?? [];
     const nonPaid = methods.find((m) => !m.paidBilling);
@@ -260,6 +271,19 @@ export function SecureInputRequestCard({
     }
   };
 
+  const handleRetry = async () => {
+    if (!onRetry || retrying) return;
+    setRetrying(true);
+    setLocalError(null);
+    try {
+      await onRetry(settled.requestId);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRetrying(false);
+    }
+  };
+
   const handleRefreshBrowserAction = async () => {
     if (!onRefreshBrowserAction || locked || refreshingAction) return;
     setRefreshingAction(true);
@@ -340,6 +364,18 @@ export function SecureInputRequestCard({
           <p role="status" className="flex min-w-0 flex-1 items-center gap-2" style={{ color: line.color }}>
             {line.text}
           </p>
+          {onRetry && canRetrySecureInput(settled) && (
+            <BlockButton
+              type="button"
+              disabled={retrying}
+              onClick={() => {
+                void handleRetry();
+              }}
+              className="shrink-0"
+            >
+              Try again
+            </BlockButton>
+          )}
           {onDismiss && (
             <button
               type="button"

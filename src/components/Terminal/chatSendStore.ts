@@ -2,7 +2,8 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type { ChatSend, NormalizedChatMessage, SendEcho } from "@codeterm/chat-core";
 import { applyDeliveryStatus, canRetryChatSend, canDeleteChatSend, canDismissSettledChatSend, chatSendFailureReason, deliveryState, reconcileDeliveryStatusesModel, reconcileAdmissionEvidence, unownedHeldSends, type AdmissionEvidence, type DeliveryDraft, type DeliverySend } from "./chatDeliveryModel";
 import type { ChatSendStatus } from "./chatSendStatus";
-import { isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
+import { authoredCause } from "../../lib/describeError";
+import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { sameDeliveryStatus } from "./chatDeliveryModel";
 import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
 import { uid } from "../../lib/uid";
@@ -489,15 +490,24 @@ function notifyPrewriteAuthRefusal(tabId: string, status: ChatSendStatus): void 
   for (const listener of prewriteAuthRefusalListeners.get(tabId) ?? []) listener(status);
 }
 
+/** A refused message stays retryable with all its parts until the composer has taken it back. */
+function keepRefused(sends: readonly DeliverySend[], refusals: readonly ChatSendStatus[]): DeliverySend[] {
+  return sends.map(send => {
+    const refusal = refusals.find(status => send.status?.send_id === status.send_id
+      || (status.correlationId ?? status.send_id) === (send.correlationId ?? send.id));
+    if (!refusal || deliveryState(send) === "delivered") return send;
+    const requestError = authoredCause(formatPrewriteAuthRefusal(refusal.error));
+    return send.requestFailed && !send.status && send.requestError === requestError ? send
+      : { ...send, status: undefined, requestFailed: true, requestUncertain: false, requestError };
+  });
+}
+
 export function observeDeliveryStatus(status: ChatSendStatus): void | Promise<void> {
   if (status.state === "failed" && isProvenPrewriteAuthRefusal(status.error)) {
     updateHostStatus(status);
     const current = readChatSends(status.tab_id);
-    const next = current.filter((send) =>
-      send.id !== status.send_id
-      && send.status?.send_id !== status.send_id
-      && (!status.correlationId || (send.id !== status.correlationId && send.correlationId !== status.correlationId)));
-    if (next.length !== current.length) publish(status.tab_id, next);
+    const next = keepRefused(current, [status]);
+    if (next.some((send, index) => send !== current[index])) publish(status.tab_id, next);
     else notifyIfLoadedSnapshotChanged(status.tab_id);
     notifyPrewriteAuthRefusal(status.tab_id, status);
     return;
@@ -582,16 +592,10 @@ export function reconcileDeliveryStatuses(
   const prewriteRefusals = statuses.filter(
     (status) => status.state === "failed" && isProvenPrewriteAuthRefusal(status.error),
   );
-  const refusalKeys = new Set(prewriteRefusals.flatMap((status) =>
-    status.correlationId ? [status.send_id, status.correlationId] : [status.send_id]));
   const current = readChatSends(tabId);
-  const reconciledSends = reconcileDeliveryStatusesModel(current, statuses, requested);
-  const next = refusalKeys.size > 0
-    ? reconciledSends.filter((send) =>
-        !refusalKeys.has(send.id)
-        && !(send.correlationId && refusalKeys.has(send.correlationId))
-        && !(send.status?.send_id && refusalKeys.has(send.status.send_id)))
-    : reconciledSends;
+  const kept = prewriteRefusals.length ? keepRefused(current, prewriteRefusals) : current;
+  const next = reconcileDeliveryStatusesModel(kept,
+    prewriteRefusals.length ? statuses.filter(status => !prewriteRefusals.includes(status)) : statuses, requested);
   // A pruned stale hold shortens the list, which an element-wise check alone would miss.
   if (next.length !== current.length || next.some((send, index) => send !== current[index])) publish(tabId, next);
   for (const status of prewriteRefusals) {

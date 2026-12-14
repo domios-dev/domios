@@ -10,6 +10,7 @@ pub(crate) mod capacity_retry;
 pub(crate) mod capture;
 pub mod chat_markers;
 pub mod children;
+pub mod clear;
 pub mod cli_exception;
 mod client_bridge;
 pub mod compact;
@@ -64,7 +65,10 @@ pub use projections::latest as projections_latest;
 pub use projections::read_for_tab as read_usage_for_tab;
 mod permission_policy;
 pub(crate) mod prompt_answers;
+mod prompt_notices;
+pub(crate) use prompt_notices::agent_left;
 mod provider_commands;
+mod question_answers;
 mod question_delivery;
 pub mod questions;
 pub mod restart;
@@ -79,6 +83,7 @@ mod subscriber;
 pub mod transport;
 mod turn_requests;
 pub(crate) mod user_delivery;
+pub mod window_presence;
 mod working_directory;
 
 pub fn requested_for_tab(svc: &crate::service::ServiceContext, tab: &str) -> bool {

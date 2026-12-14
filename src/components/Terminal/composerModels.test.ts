@@ -3,14 +3,26 @@ import { test } from "node:test";
 import { composerPickerState, createApprovalLatch, recallPrompt, approvalActions, approvalHotkey, rememberPrompt, swapStash } from "./composerModels";
 import { modelSwitchLabel, supportsLiveModelSwitch } from "../../lib/modelSwitch";
 
-test("approval docking orders allow, always allow, then reject without changing response values or hotkeys", () => {
+test("approval docking orders allow, always allow, then reject, and its keys follow that order", () => {
   const prompt = { question: "opaque", options: [{ label: "C", value: "reject" }, { label: "A", value: "once" }, { label: "B", value: "always" }] };
-  assert.deepEqual(approvalActions(prompt).map(({ value, hotkey }) => [value, hotkey]), [["once", 2], ["always", 3], ["reject", 1]]);
-  assert.equal(approvalHotkey(prompt, "Digit1"), "reject");
-  assert.equal(approvalHotkey(prompt, "Digit9"), undefined);
-  assert.equal(approvalHotkey(prompt, "Numpad1"), undefined);
-  assert.equal(approvalHotkey({ ...prompt, multi_select: true }, "Digit1"), undefined);
-  assert.equal(approvalHotkey({ ...prompt, elicitation: { mode: "url", message: "opaque", url: "https://example.com", host: "example.com" } }, "Digit1"), undefined);
+  assert.deepEqual(approvalActions(prompt).map(({ value, hotkey }) => [value, hotkey]), [["once", 1], ["always", 2], ["reject", 3]]);
+  assert.equal(approvalHotkey(prompt, 1, false), "once");
+  assert.equal(approvalHotkey(prompt, 3, false), "reject");
+  assert.equal(approvalHotkey(prompt, 9, false), undefined);
+  assert.equal(approvalHotkey({ ...prompt, multi_select: true }, 1, false), undefined);
+  assert.equal(approvalHotkey({ ...prompt, elicitation: { mode: "url", message: "opaque", url: "https://example.com", host: "example.com" } }, 1, false), undefined);
+});
+
+test("no key allows a request that must be allowed deliberately, and rejecting it keeps its number", () => {
+  const prompt = { question: "opaque", options: [{ label: "Reject", value: "reject_once" }, { label: "Allow once", value: "allow_once:deliberate" }] };
+  const keyed = approvalActions(prompt).map(({ hotkey }) => approvalHotkey(prompt, hotkey, true)).filter(Boolean);
+  assert.deepEqual(keyed, ["reject_once"]);
+});
+
+test("a permission key works only for a button that is on screen", () => {
+  const prompt = { question: "opaque", options: [{ label: "A", value: "once" }, { label: "Never", value: "reject_always" }] };
+  assert.equal(approvalHotkey(prompt, 2, false), undefined);
+  assert.equal(approvalHotkey(prompt, 2, true), "reject_always");
 });
 
 test("recall retains distinct submitted prompts within a bounded stack", () => {

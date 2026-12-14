@@ -47,10 +47,9 @@ fn capture_keeps_worker_identity_without_assignment() {
         let mut mux = writer_mux.write();
         locked_tx.send(()).unwrap();
         capture_rx.recv_timeout(DEADLINE).unwrap();
-        mux.get_tab_mut(&writer_tab)
-            .unwrap()
-            .restorable_launch
-            .account_id = Some("account-capture".into());
+        let launch = &mut mux.get_tab_mut(&writer_tab).unwrap().restorable_launch;
+        launch.account_id = Some("account-capture".into());
+        launch.conversation_account = Some(serde_json::json!({"accountLabel": "opaque"}));
     });
     locked_rx.recv_timeout(DEADLINE).unwrap();
 
@@ -106,6 +105,10 @@ fn capture_keeps_worker_identity_without_assignment() {
     let state = mux.read();
     let persisted = &state.get_tab(&tab_id).unwrap().restorable_launch;
     assert_eq!(persisted.account_id.as_deref(), Some("account-capture"));
+    assert_eq!(
+        persisted.conversation_account,
+        Some(serde_json::json!({"accountLabel": "opaque"}))
+    );
     assert_eq!(
         persisted.identity_instructions.as_deref(),
         Some(identity.as_str())

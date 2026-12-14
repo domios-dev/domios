@@ -315,7 +315,7 @@ try {
     selectedBillingMethod: "sso",
   });
   assert.equal(mismatchSso.allowedForInference, false);
-  // Missing explicit billing selection with observed API key is DENIED before inference.
+  // An unconfirmed API key outside the owner scope is DENIED before inference.
   let unselectedInferenceCalls = 0;
   const unselectedApiMgr = new ClaudeSdkSessionManager({
     env: {
@@ -338,7 +338,7 @@ try {
   assert.equal(unselectedInit.account.skipLogin, true);
   assert.equal(unselectedInit.account.entitlement, "blocked_unverified");
   assert.equal(unselectedInit.account.allowedForInference, false);
-  assert.match(String(unselectedInit.account.recoveryAction), /without repeating sign-in/i);
+  assert.match(String(unselectedInit.account.recoveryAction), /can't use your Claude account/i);
   await unselectedApiMgr.handle("session/start", { cwd: tmpDir, model: "haiku" });
   await assert.rejects(
     () => unselectedApiMgr.handle("turn/start", { prompt: "must not bill without selection" }),
@@ -545,8 +545,8 @@ try {
     disallowedTools: ["Bash(rm *)"],
   });
   assert.equal(iStart.commands.length, 2);
-  // Switch model/effort/mode before first send on bound empty session; reject unsupported model without mutating.
-  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "not-a-claude-model" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
+  // Switch model/effort/mode before first send on bound empty session; reject an unusable model id without mutating.
+  await assert.rejects(() => fullMgr.handle("session/setSettings", { model: "two words" }), (e: any) => e.rpcCode === RPC_ERROR.INVALID_PARAMS);
   const switched = await fullMgr.handle("session/setSettings", { model: "haiku", effort: "high", mode: "auto-accept-edits" });
   assert.equal(switched.model, "haiku");
   assert.equal(switched.effort, "high");
@@ -1058,6 +1058,8 @@ try {
       sdkAuth: { status: "authorized" },
       billingMode: "api",
       selectedBillingMethod: null,
+      subscriptionScope: "owner",
+      choiceRequired: true,
     });
     assert.equal(unconfirmedApi.billingConfirmationRequired, true);
     assert.equal(unconfirmedApi.allowedForInference, false);

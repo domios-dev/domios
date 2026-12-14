@@ -165,23 +165,26 @@ fn model_unavailable_completes_without_retry_or_continue() {
 
 #[test]
 fn stopped_recovery_is_a_typed_retry_continuation_without_cli_text() {
-    let line = RecoveryLine::Stopped {
-        reason: "opaque reason".into(),
-    };
-    let item = line.chat_item();
-    assert!(line.stopped());
+    let cause = StopCause::Payment;
+    let line = RecoveryLine::Stopped { cause };
+    let item = line.chat_item("turn", 123);
     assert_eq!(
         item.system_subtype.as_deref(),
         Some(RECOVERY_STOPPED_SUBTYPE)
     );
-    assert_eq!(item.tool_input, Some(json!({"continuation":"retry"})));
-    assert!(item.content.contains("opaque reason"));
+    assert_eq!(
+        item.tool_input,
+        Some(json!({"continuation":"retry","nextStep":cause.next_step()}))
+    );
+    assert!(item.content.contains(cause.reason()));
     assert!(!item.content.contains("domios"));
-    let after_row = line.chat_item_after_error_row();
-    assert_eq!(after_row.system_subtype, item.system_subtype);
-    assert_eq!(after_row.tool_input, item.tool_input);
-    assert!(!after_row.content.contains("opaque reason"));
-    let retrying = RecoveryLine::Retrying { attempt: 2 }.chat_item();
+    assert_eq!(
+        item.timestamp.as_deref(),
+        Some("1970-01-01T00:00:00.123+00:00")
+    );
+    assert_eq!(item.id, line.chat_item("turn", 456).id);
+    let retrying = RecoveryLine::Retrying { attempt: 2 }.chat_item("turn", 123);
+    assert!(retrying.timestamp.is_some());
     assert_eq!(retrying.system_subtype, None);
     assert_eq!(retrying.tool_input, None);
 }

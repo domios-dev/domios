@@ -60,6 +60,7 @@ pub enum RuntimeEvent {
         permission: Option<RuntimePermission>,
         file_diffs: Option<serde_json::Value>,
         elicitation: Option<serde_json::Value>,
+        outlives_turn: bool,
         resolved: bool,
     },
     EvidenceUpdated {
@@ -503,6 +504,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: None,
             file_diffs: None,
             elicitation: None,
+            outlives_turn: false,
             resolved: false,
         },
         AgentRuntimeEvent::RateLimits {
@@ -580,6 +582,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission,
             file_diffs,
             elicitation,
+            outlives_turn,
         } => RuntimeEvent::RequestUpdated {
             thread_id: thread_id.clone(),
             request_id: Some(request_id.clone()),
@@ -590,6 +593,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: permission.clone(),
             file_diffs: file_diffs.clone(),
             elicitation: elicitation.clone(),
+            outlives_turn: outlives_turn.unwrap_or(false),
             resolved: false,
         },
         AgentRuntimeEvent::PromptResolved {
@@ -605,6 +609,7 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             permission: None,
             file_diffs: None,
             elicitation: None,
+            outlives_turn: false,
             resolved: true,
         },
         AgentRuntimeEvent::ControlsConfirmed {

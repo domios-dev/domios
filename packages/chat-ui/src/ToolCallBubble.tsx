@@ -1,5 +1,5 @@
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
-import { askedQuestions, materializeToolEvent, planSteps } from "@codeterm/chat-core";
+import { askedQuestions, materializeToolEvent, planSteps, proposedPlan } from "@codeterm/chat-core";
 import { useState } from "react";
 import { retainStreamedCommandShell } from "./toolPresentationState";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
@@ -20,6 +20,7 @@ import { QuestionCard } from "./toolcard/QuestionCard";
 import { ReadCard } from "./toolcard/ReadCard";
 import { RichResultCard } from "./toolcard/RichResultCard";
 import { SearchCard } from "./toolcard/SearchCard";
+import { ProposedPlanCard } from "./toolcard/ProposedPlanCard";
 import { TaskCard } from "./toolcard/TaskCard";
 import { StreamedCommandDetail } from "./toolcard/StreamedCommandDetail";
 import { ToolActivityStream, type RenderStreamAction } from "./toolcard/ToolActivityStream";
@@ -113,7 +114,10 @@ function ToolCallBubbleContent({
   case "fetch": return <FetchCard {...props} />;
   case "web":
   case "image": return <RichResultCard {...props} />;
-  case "generic": return <GenericCard {...props} />;
+  case "generic": {
+    const plan = proposedPlan(event);
+    return plan ? <ProposedPlanCard {...props} plan={plan} /> : <GenericCard {...props} />;
+  }
   default: return null;
   }
 }

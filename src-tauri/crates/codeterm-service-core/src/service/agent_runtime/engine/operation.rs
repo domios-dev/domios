@@ -21,6 +21,7 @@ fn policy_label(value: Option<&Value>) -> &'static str {
             "approval-required" => "approval-required",
             "auto-accept-edits" => "auto-accept-edits",
             "auto" => "auto",
+            "plan" => "plan",
             "never" => "never",
             "on-request" => "on-request",
             "untrusted" => "untrusted",

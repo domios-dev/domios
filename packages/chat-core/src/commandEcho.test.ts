@@ -28,6 +28,10 @@ test("a sent command and the CLI's record of it show once, and each repeat keeps
   ]), ["sent-1", "out-1", "sent-2"]);
 });
 
+test("a command sent by its alias hides the record kept under the main name", () => {
+  assert.deepEqual(shown([row("sent", "/cost", 0), row("record", record("usage"), 1)]), ["sent"]);
+});
+
 test("a record with no sent message beside it stays, as after a restart", () => {
   assert.deepEqual(shown([row("record", record("cost"), 0)]), ["record"]);
   assert.deepEqual(shown([row("sent", "/cost", 0), row("later", record("cost"), 600)]), ["sent", "later"]);

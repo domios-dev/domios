@@ -24,7 +24,18 @@ test("each answer is taken from beside its own question", () => {
     { question: "Which color?", answer: 'Red, "dark"' }, { question: "Which size?", answer: "Small" },
   ]);
   assert.equal(askedQuestionLabel(call({ ...two, answers: { "Which color?": "Blue", "Which size?": ["S", "M"] } })),
-    "Which color? Blue · Which size? S, M");
+    "Which color? → Blue · Which size? → S, M");
+});
+
+test("a secret answer never shows, whichever way the provider marks the question", () => {
+  const input = { questions: [{ question: "Which key?", isSecret: true }, { question: "Which size?" }, { question: "Which token?", secret: true }] };
+  const result = '"Which key?"="hunter2", "Which size?"="S", "Which token?"="t0ken". You can now continue.';
+  const answers = { "Which key?": "hunter2", "Which size?": "S", "Which token?": "t0ken" };
+  for (const event of [call(input, result), call({ ...input, answers })]) {
+    assert.deepEqual(askedQuestions(event)?.map(({ answer }) => answer), ["Hidden answer", "S", "Hidden answer"]);
+    assert.doesNotMatch(askedQuestionLabel(event)!, /hunter2|t0ken/);
+  }
+  assert.equal(askedQuestions(call(input))?.[0].answer, undefined);
 });
 
 test("an answer sent as a message reads in plain words, other JSON stays as written", () => {

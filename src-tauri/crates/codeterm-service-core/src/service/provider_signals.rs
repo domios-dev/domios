@@ -168,7 +168,9 @@ pub fn apply(
     }
     if let Some(error) = changed_error {
         if !matches!(error, ApiErrorKind::Authentication | ApiErrorKind::Billing) {
-            warn(svc, tab_id, format!("Provider API error: {error:?}"));
+            let cause =
+                crate::service::agent_runtime::capacity_retry::StopCause::of(Some(error), None);
+            warn(svc, tab_id, format!("A turn failed: {}.", cause.reason()));
         }
         if error == ApiErrorKind::Authentication || error == ApiErrorKind::AuthExpiry {
             refresh_auth(svc, tab_id);

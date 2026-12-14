@@ -279,6 +279,7 @@ fn hold_request(
             },
             prompt: None,
             permission: None,
+            outlives_turn: false,
         },
     );
     true

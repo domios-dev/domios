@@ -96,3 +96,9 @@ const repeatedFailures = chatWindowRows([
   { msg: { id: "f2", type: "system", systemSubtype: "turn_stop_reason", content: "connection refused" } },
 ] as { msg: NormalizedChatMessage }[]);
 assert.deepEqual(repeatedFailures.map(({ msg }) => [msg.id, msg.repeatCount]), [["f2", 2]]);
+
+const retry = { id: "retry", type: "system", systemSubtype: "provider_retry", content: "trying again" } satisfies NormalizedChatMessage;
+const after = (...rest: NormalizedChatMessage[]) => chatWindowRows([retry, ...rest].map((msg) => ({ msg }))).map(({ msg }) => msg.id);
+assert.deepEqual(after({ id: "waiting", type: "user", content: "next" }), ["retry", "waiting"], "a new message does not end a retry");
+assert.deepEqual(after({ id: "answer", type: "assistant", content: "done" }), ["answer"]);
+assert.deepEqual(after({ id: "failed", type: "system", systemSubtype: "api_error", content: "gave up" }), ["failed"]);

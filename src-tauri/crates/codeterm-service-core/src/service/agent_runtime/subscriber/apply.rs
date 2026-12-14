@@ -501,11 +501,14 @@ fn apply(
             let authority_changed = {
                 let mut login = session.login.lock();
                 let changed = login.auth_authority != authority;
-                if authority.is_some() {
-                    if login.auth_authority_seq == 0 && login.initial_auth_authority.is_none() {
-                        login.initial_auth_authority = authority.clone();
-                    }
+                if let Some(authority) = authority.as_ref() {
+                    super::super::login::account::observe(&mut login, authority);
                     login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
+                }
+                if authority.is_some() {
+                    if let Some(check) = super::super::login::shareable_check(detail.as_deref()) {
+                        login.shared_check = Some(check);
+                    }
                 }
                 login.auth_authority = authority;
                 changed
@@ -830,6 +833,7 @@ fn apply(
             permission,
             file_diffs,
             elicitation,
+            outlives_turn,
             resolved: false,
             ..
         } if owned(&thread_id) => {
@@ -838,6 +842,7 @@ fn apply(
                 if let Some(pending) = prompts.get_mut(&request_id) {
                     pending.prompt = Some(prompt.clone());
                     pending.permission = permission.clone();
+                    pending.outlives_turn = outlives_turn;
                     true
                 } else {
                     false
