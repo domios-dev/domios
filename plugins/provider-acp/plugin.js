@@ -96,7 +96,7 @@ var methods = {
 };
 
 // plugins/provider-acp/src/runtimeReduceAccounting.ts
-var mapKeys = ["items", "controls", "warnings", "offsetById"];
+var mapKeys = ["items", "controls", "offsetById"];
 var totalsByState = /* @__PURE__ */ new WeakMap();
 var ASCII_ONLY = /^[\x00-\x7f]*$/;
 var NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
@@ -117,7 +117,7 @@ function contribution(id, value) {
 function totals(state) {
   let cached = totalsByState.get(state);
   if (!cached) {
-    cached = { items: 0, controls: 0, warnings: 0, offsetById: 0 };
+    cached = { items: 0, controls: 0, offsetById: 0 };
     for (const key of mapKeys) for (const [id, value] of Object.entries(state[key])) cached[key] += contribution(id, value);
     totalsByState.set(state, cached);
   }
@@ -1784,7 +1784,6 @@ function cloneStreamState(source) {
     ...state,
     items: Object.assign(/* @__PURE__ */ Object.create(null), object(source.items)),
     offsetById: Object.assign(/* @__PURE__ */ Object.create(null), object(source.offsetById)),
-    warnings: Object.assign(/* @__PURE__ */ Object.create(null), object(source.warnings)),
     controls: { ...object(source.controls) },
     evidenced: Array.isArray(state.evidenced) ? [...state.evidenced] : [],
     compacted: Array.isArray(state.compacted) ? [...state.compacted] : [],
@@ -1831,7 +1830,6 @@ function initial(ctx, raw, cursor) {
       seq: 0,
       items: /* @__PURE__ */ Object.create(null),
       offsetById: /* @__PURE__ */ Object.create(null),
-      warnings: /* @__PURE__ */ Object.create(null),
       controls: /* @__PURE__ */ Object.create(null),
       evidenced: [],
       compacted: [],
@@ -1984,20 +1982,6 @@ function rememberOffset(state, base, cursor) {
 function rememberControl(state, kind, update) {
   const encoded = JSON.stringify(update);
   if (encoded.length <= 16384) putEntry(state, "controls", kind, JSON.parse(encoded));
-}
-function warnInvalidToolCallId(state, events) {
-  const key = "invalid_tool_call_id";
-  if (!Object.prototype.hasOwnProperty.call(state.warnings, key) && Object.keys(state.warnings).length >= 32) return;
-  const count2 = state.warnings[key] ?? 0;
-  putEntry(state, "warnings", key, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
-  if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: "Refused ACP tool update with invalid or oversized toolCallId" });
-}
-function warn(state, events, rawKind) {
-  const kind = headUnits(rawKind, 128);
-  if (!Object.prototype.hasOwnProperty.call(state.warnings, kind) && Object.keys(state.warnings).length >= 32) return;
-  const count2 = state.warnings[kind] ?? 0;
-  putEntry(state, "warnings", kind, Math.min(count2 + 1, Number.MAX_SAFE_INTEGER));
-  if (!count2) events.push({ kind: "notice", threadId: state.sessionId, message: `Ignored unknown ACP session update: ${kind}` });
 }
 function closeChunk(ctx, state, events) {
   const chunk = state.chunk;
@@ -2276,10 +2260,7 @@ ${body2}`;
         closeChunk(ctx, state, events);
         const rawId = text(update.toolCallId);
         const id = validToolCallId(rawId);
-        if (!id) {
-          if (rawId) warnInvalidToolCallId(state, events);
-          continue;
-        }
+        if (!id) continue;
         const previous = state.items[id];
         const owner = previous ? void 0 : owningAgent(state.agents, state.items, update, id);
         if (owner) {
@@ -2355,9 +2336,12 @@ ${body2}`;
       } else if (kind === "compaction_summary_chunk") {
         continue;
       } else if (kind === "agent_notice") {
-        if (typeof update.message === "string" && update.message.length)
-          events.push({ kind: "notice", threadId: ctx.threadId, message: headUnits(update.message, 4096) });
-      } else warn(state, events, kind);
+        const message = typeof update.message === "string" ? headUnits(update.message.trim(), 1e3) : "";
+        if (message && !state.loading) {
+          const seq = ++state.seq;
+          events.push({ kind: "chatItem", threadId: ctx.threadId, item: { id: `${ctx.threadId}:turn:${state.turn}:notice:${seq}`, seq, type: "system", systemSubtype: "runtime_warning", content: message } });
+        }
+      }
     } finally {
       boundState(state);
       bounded = true;
@@ -2368,10 +2352,10 @@ ${body2}`;
 }
 function boundState(state) {
   for (const key of ["evidenced", "compacted", "seenItems"]) state[key] = state[key].slice(-32);
-  let bytes = utf8Length(JSON.stringify({ ...state, items: {}, controls: {}, warnings: {}, offsetById: {} }));
+  let bytes = utf8Length(JSON.stringify({ ...state, items: {}, controls: {}, offsetById: {} }));
   for (const key of mapKeys) bytes += mapBytes(state, key) - 2;
   const evicted = [];
-  for (const key of ["items", "controls", "warnings"]) {
+  for (const key of ["items", "controls"]) {
     for (const id of Object.keys(state[key])) {
       if (bytes <= 47e3) break;
       const value = state[key][id];
@@ -2539,7 +2523,16 @@ function fitTextReduction(state, source) {
       shift(state, events, index, text2.id, stringBytes(text2.content).raw);
       events.splice(index, 1);
     }
-    if (thread) events.push({ kind: "notice", threadId: thread, message: "ACP text omitted: runtime reduction event limit" });
+    if (thread) {
+      const rows = state;
+      events.push({ kind: "chatItem", threadId: thread, item: {
+        id: `${thread}:turn:${rows.turn}:omitted`,
+        seq: ++rows.seq,
+        type: "system",
+        systemSubtype: "runtime_warning",
+        content: "Part of this answer came too fast to show and is missing here. Ask the agent to repeat it if you need it."
+      } });
+    }
   }
   let measured = size({ state, events: [] }) + Math.max(0, events.length - 1);
   const candidates = events.flatMap((event, index) => {
@@ -3457,7 +3450,7 @@ function runtimeResponse(ctx, op, raw, reply) {
       if (object5(raw).mcpTransport === "http") {
         return { kind: "continue", plan: sessionRequest(ctx, state2.capabilities, method, sessionId, true) };
       }
-      state2.mcpUnavailable = `Domios tools are unavailable for this agent: ${Array.from(reply.error.message).slice(0, 1e3).join("")}`;
+      state2.mcpUnavailable = "The Domios tools did not start for this agent. It can still answer you. Restart the agent to try them again.";
       const plan = request(method, { ...sessionId ? { sessionId } : {}, cwd: ctx.cwd, mcpServers: [] });
       plan.state = { method, mcpOffered: false };
       return { kind: "continue", plan };

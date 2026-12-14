@@ -43,7 +43,11 @@ fn a_runtime_mode_request_selects_the_advertised_session_mode_and_ends_a_named_a
         .map(|row| row.content.clone())
         .collect();
     assert_eq!(shown.len(), 1);
-    assert!(!shown[0].contains("full_access_unavailable"), "{}", shown[0]);
+    assert!(
+        !shown[0].contains("full_access_unavailable"),
+        "{}",
+        shown[0]
+    );
     engine::publish_controls(&fixture.service, &id, &session);
     let failure = fixture
         .service

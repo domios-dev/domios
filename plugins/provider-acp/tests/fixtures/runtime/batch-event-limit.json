@@ -22796,9 +22796,15 @@
         "offset": 1021
       },
       {
-        "kind": "notice",
+        "kind": "chatItem",
         "threadId": "session-fixture",
-        "message": "ACP text omitted: runtime reduction event limit"
+        "item": {
+          "id": "session-fixture:turn:1:omitted",
+          "seq": 2,
+          "type": "system",
+          "systemSubtype": "runtime_warning",
+          "content": "Part of this answer came too fast to show and is missing here. Ask the agent to repeat it if you need it."
+        }
       },
       {
         "kind": "chatItemAppend",

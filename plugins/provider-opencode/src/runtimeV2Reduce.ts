@@ -179,7 +179,7 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
         const detail=type === "session.execution.failed" || type === "session.error" ? "failed" : type === "session.execution.interrupted" ? "interrupted" : undefined;
         if (detail === "failed") {
           const {content,remediation}=classifiedTurnError(object(data.error),ctx.settings.model,"OpenCode execution failed");
-          events.push(...runtimeTurnErrorEvents(ctx.threadId,turn,state.completed.at(-1),++state.seq,content,remediation));
+          events.push(...runtimeTurnErrorEvents(ctx.threadId,turn,state.completed[state.completed.length-1],++state.seq,content,remediation));
         }
         events.push({kind:"turnState",threadId:ctx.threadId,...(turn ? {turnId:turn} : {}),state:"idle",...(detail ? {detail} : {})});delete state.turn;
       }
