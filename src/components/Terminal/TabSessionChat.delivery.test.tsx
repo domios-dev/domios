@@ -69,12 +69,7 @@ function setupDom() {
     configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 0; },
   });
   Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
-  class StubResizeObserver {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: StubResizeObserver });
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
   return window;
 }
 
