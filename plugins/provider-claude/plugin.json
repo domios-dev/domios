@@ -524,7 +524,8 @@
           "session/history"
         ],
         "submitTurn": [
-          "turn/start"
+          "turn/start",
+          "turn/steer"
         ],
         "interrupt": [
           "turn/interrupt"
@@ -550,6 +551,7 @@
         "session/updated",
         "turn/started",
         "user/delivered",
+        "user/withdrawn",
         "turn/completed",
         "item/started",
         "item/delta",

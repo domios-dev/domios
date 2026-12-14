@@ -183,7 +183,10 @@ impl ChatSendLedger {
             return;
         }
         let (send_state, error) = match receipt.state {
-            ReceiptState::Failed | ReceiptState::Degraded | ReceiptState::Cancelled => (
+            ReceiptState::Failed
+            | ReceiptState::Degraded
+            | ReceiptState::Cancelled
+            | ReceiptState::Withdrawn => (
                 ChatSendState::Failed,
                 Some(receipt_failure_reason(receipt.state).into()),
             ),
@@ -251,6 +254,7 @@ fn receipt_failure_reason(receipt: ReceiptState) -> &'static str {
     match receipt {
         ReceiptState::Degraded => "launch_degraded_before_write",
         ReceiptState::Cancelled => "user_cancelled_queued_send",
+        ReceiptState::Withdrawn => super::RPC_WITHDRAWN_UNREAD,
         _ => "launch_ended_before_write",
     }
 }

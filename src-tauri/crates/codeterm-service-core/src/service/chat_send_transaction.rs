@@ -42,6 +42,9 @@ pub(crate) const RPC_REFUSED_WHILE_BUSY: &str = "agent_refused_while_busy";
 /// Marks a message the agent took into a turn that ended before it showed it had read it.
 pub(crate) const RPC_KEPT_BY_AGENT: &str = "agent_kept_unread";
 
+/// Fails a send the agent gave back with proof that the model never read it.
+pub(crate) const RPC_WITHDRAWN_UNREAD: &str = "withdrawn_unread";
+
 /// Later transport classification keeps the agent's note; only exact evidence clears it.
 fn rpc_refusal_note(error: Option<String>) -> Option<String> {
     error.filter(|error| {

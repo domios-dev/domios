@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, test } from "vitest";
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { MessageBubble } from "@codeterm/chat-ui";
-import { ChatDeliveryState } from "./ChatDeliveryState";
+import { ChatDeliveryState, WithdrawnMessageNotice } from "./ChatDeliveryState";
 import type { DeliveryState } from "./chatDeliveryModel";
 
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
@@ -122,6 +122,20 @@ test("a known runtime failure code is said in plain words", async () => {
   assert.equal(host.querySelector('[role="status"]')?.getAttribute("aria-label"),
     "Not delivered: the agent restarted before this message reached it. Resend with domios send.");
   assert.ok(!host.textContent?.includes("chat_backend_recipient_changed_before_write"));
+  await act(async () => root.unmount());
+});
+
+test("a message Stop took back unread is sent again by one click, and no other failure offers that", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  let resent = 0;
+  const render = (error: string) => act(async () => root.render(<WithdrawnMessageNotice error={error} onResend={() => { resent += 1; }} />));
+  await render("withdrawn_unread");
+  assert.equal(resent, 0);
+  await act(async () => host.querySelector("button")!.click());
+  assert.equal(resent, 1);
+  await render("launch_ended_before_write");
+  assert.equal(host.querySelector("button"), null);
   await act(async () => root.unmount());
 });
 

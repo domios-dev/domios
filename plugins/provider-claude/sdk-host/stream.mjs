@@ -24,6 +24,7 @@ import {
   recordObservedToolCall,
 } from "./backgroundTasks.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
+import { createMidTurnInput } from "./midTurnInput.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -111,7 +112,8 @@ export function normalizeCommandsList(raw) {
 }
 
 export function createTurnStreamState({
-  expectedUserUuid = null, sendId = "", userText = "", attachments = [], cliStarted = false,
+  expectedUserUuid = null, sendId = "", userText = "", attachments = [], midTurn = createMidTurnInput(),
+  cliStarted = false,
 } = {}) {
   return {
     cliStarted, interrupted: false,
@@ -121,7 +123,7 @@ export function createTurnStreamState({
     toolUseMsgIds: new Set(), seenAssistantCursorUuids: new Set(),
     streamedItemIds: new Set(), toolsById: new Map(),
     latestContextTokens: null, emittedResultUsage: false,
-    expectedUserUuid, sendId, userText, attachments,
+    expectedUserUuid, sendId, userText, attachments, midTurn,
     sawUserAccepted: false, sawSubstantiveOutput: false, sawResult: false,
     preResultSuggestionCount: 0, resultOutcome: null, resultError: null,
   };
@@ -501,6 +503,24 @@ function handleUserMessage(ctx, threadId, turnId, msg, streamState) {
       itemId: msgUuid,
       userText: streamState.userText,
       attachments: streamState.attachments,
+    }));
+  }
+  const joined = isRoot && threadId && msgSessionId === threadId && msgUuid && !isLocalCommandEcho(msg)
+    ? streamState.midTurn.read(msgUuid)
+    : null;
+  if (joined) {
+    if (joined.startsAnswer) {
+      // The CLI now answers this message in a native turn of its own, and that result ends ours.
+      streamState.resultOutcome = null;
+      streamState.resultError = null;
+    }
+    emit(makeRpcNotification("user/delivered", {
+      threadId,
+      turnId,
+      sendId: joined.sendId || null,
+      itemId: msgUuid,
+      userText: joined.userText,
+      attachments: joined.attachments,
     }));
   }
 
@@ -1101,13 +1121,19 @@ function opensCliTurn(msg) {
   return msg.type === "stream_event" || msg.type === "assistant";
 }
 
+function answeredUuids(msg) {
+  return [msg.user_message_uuid, ...(Array.isArray(msg.user_message_uuids) ? msg.user_message_uuids : [])]
+    .filter((uuid) => typeof uuid === "string" && uuid);
+}
+
 // On resume the CLI first settles its own queued prompts (orphaned task notifications), each with a result.
-function resultBelongsToTurn(msg, { expectedUserUuid, cliStarted }) {
+function resultBelongsToTurn(msg, { expectedUserUuid, midTurn, cliStarted }) {
   // The CLI runs one turn at a time, so the next result is the one that ends its own turn.
   if (cliStarted) return true;
-  const answered = [msg.user_message_uuid, ...(Array.isArray(msg.user_message_uuids) ? msg.user_message_uuids : [])]
-    .filter((uuid) => typeof uuid === "string" && uuid);
-  if (expectedUserUuid && answered.length > 0) return answered.includes(expectedUserUuid);
+  const answered = answeredUuids(msg);
+  if (expectedUserUuid && answered.length > 0) {
+    return answered.some((uuid) => uuid === expectedUserUuid || midTurn.owns(uuid));
+  }
   const origin = msg.origin?.kind;
   return !origin || origin === "human";
 }
@@ -1133,7 +1159,12 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     return;
   }
   if (msg?.type === "system") {
+    if (msg.subtype === "init") streamState.midTurn.noteInit(msg);
     handleSystemMessage(ctx, threadId, turnId, msg);
+    return;
+  }
+  if (msg?.type === "command_lifecycle") {
+    if (streamState.midTurn.noteLifecycle(msg)) streamState.sawResult = true;
     return;
   }
   if (msg?.type === "background_tasks_changed") {
@@ -1163,7 +1194,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     if (!threadId || resultSessionId !== threadId || !resultBelongsToTurn(msg, streamState)) {
       return;
     }
-    streamState.sawResult = true;
+    streamState.sawResult = streamState.midTurn.settles(answeredUuids(msg));
     const subtype = typeof msg.subtype === "string" ? msg.subtype : "";
     const isError = msg.is_error === true || (Boolean(subtype) && subtype !== "success");
     if (isError) {
@@ -1180,10 +1211,12 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
       if (!streamState.interrupted) emit(makeRpcNotification("error", { threadId, turnId, message: redacted }));
     } else {
       streamState.resultOutcome = "success";
+      streamState.resultError = null;
     }
     const totals = extractModelUsageTotals(msg.modelUsage, msg.usage, msg.total_cost_usd);
     if (totals && !streamState.emittedResultUsage) {
-      streamState.emittedResultUsage = true;
+      // Totals are cumulative per process, so the result that ends the turn replaces a held one.
+      streamState.emittedResultUsage = streamState.sawResult;
       if (totals.window_tokens && session) {
         session.lastContextWindow = totals.window_tokens;
       }

@@ -586,6 +586,14 @@ export function runtimeReduce(
         );
         break;
       }
+      case "user/withdrawn": {
+        const sendId = asText(params.sendId);
+        if (!turnId || !sendId || state.evidencedSends.includes(sendId)) break;
+        if (!ctx.claimedSends.some((c) => c.sendId === sendId && c.threadId === threadId)) break;
+        rememberMarker(state.evidencedSends, sendId);
+        events.push({ kind: "sendWithdrawn", threadId, sendId, turnId });
+        break;
+      }
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         rememberMarker(state.completedTurns, turnId);
