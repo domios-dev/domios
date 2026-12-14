@@ -194,10 +194,7 @@ async fn run_tracked(
     handed_off: &AtomicBool,
     authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
-    let limit = match &operation {
-        RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
-        _ => std::time::Duration::from_secs(60),
-    };
+    let limit = session.recovery.opening_limit();
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
@@ -766,7 +763,7 @@ async fn run_inner(
                 }
                 let limit = match &*operation {
                     RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
-                    _ => rpc::REPLY_LIMIT,
+                    _ => session.recovery.reply_limit(rpc::REPLY_LIMIT),
                 };
                 let reply = process
                     .client

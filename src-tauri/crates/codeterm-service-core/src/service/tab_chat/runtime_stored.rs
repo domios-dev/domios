@@ -174,8 +174,13 @@ fn store_environment(
     .or_else(|| session_store::default_overlay_for_provider(svc, provider_id))
 }
 
-/// Size of the file that holds only `session`; `None` when the provider keeps no such file.
-pub(crate) fn stored_bytes(svc: &ServiceContext, tab_id: &str, session: &str) -> Option<u64> {
+/// Whether `session` has more than `bytes` of stored history; `None` when no file holds all of it.
+pub(crate) fn stores_more_than(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &str,
+    bytes: u64,
+) -> Option<bool> {
     let tab = svc.mux.read().get_tab(tab_id).cloned()?;
     let provider = svc
         .agent_registry
@@ -184,11 +189,10 @@ pub(crate) fn stored_bytes(svc: &ServiceContext, tab_id: &str, session: &str) ->
     let store_env = store_environment(svc, &tab, provider.id());
     codeterm_plugin::provider_account::with_context(None, || {
         codeterm_plugin::provider_account::with_store_environment(store_env, || {
-            if !provider.runtime_stored_history_available(cwd, session) {
-                return None;
-            }
             let path = provider.session_file_path_checked(cwd, session).ok()??;
-            std::fs::metadata(path).ok().map(|file| file.len())
+            let larger = std::fs::metadata(path).ok()?.len() > bytes;
+            // The file of a fork may hold only its own part, so a small one proves nothing alone.
+            (larger || provider.runtime_stored_history_available(cwd, session)).then_some(larger)
         })
     })
 }

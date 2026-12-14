@@ -494,9 +494,10 @@ async fn ensure_scoped(
             .map_err(RuntimeFailure::Refused)?;
     }
     let cancellation = session.recovery.observe();
-    let permit = tokio::time::timeout(session.recovery.opening_limit(), session.gate.acquire())
-        .await
-        .map_err(|_| RuntimeFailure::Deadline)?
+    let permit = session
+        .recovery
+        .within_opening(session.gate.acquire())
+        .await?
         .map_err(|_| RuntimeFailure::Superseded)?;
     check_expected_nonce(svc, tab, Some(&nonce))?;
     let result = recovery::ensure(
