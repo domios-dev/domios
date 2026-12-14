@@ -22,6 +22,10 @@ pub(crate) struct UserSendReceipt {
     pub(crate) state: ReceiptState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) queue_edit: Option<queue::QueuedSendEdit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) provider_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session_id: Option<String>,
 }
 
 pub(crate) fn can_carry_held_send(record: &UserSendRecord, current: &UserSendAuthority) -> bool {
@@ -59,6 +63,11 @@ pub(super) fn retain_receipt(index: &mut UserIndex, record: &UserSendRecord, sta
         ledger_sequence: record.ledger_sequence,
         state,
         queue_edit: record.edit.as_ref().map(|edit| edit.view.clone()),
+        provider_id: Some(record.authority.provider_id.clone()),
+        session_id: record
+            .handoff_session
+            .clone()
+            .or_else(|| record.authority.observed_session_id.clone()),
     });
     if index.receipts.len() > MAX_RECEIPTS {
         index.receipts.drain(..index.receipts.len() - MAX_RECEIPTS);
@@ -79,7 +88,11 @@ pub(super) fn validate_receipts(index: &UserIndex, tab_id: &str) -> Result<(), S
     Ok(())
 }
 
-fn settle_fresh_launch(index: &mut UserIndex, possibly_written: &[String]) -> Vec<UserSendRecord> {
+fn settle_fresh_launch(
+    index: &mut UserIndex,
+    possibly_written: &[String],
+    before: Option<u64>,
+) -> Vec<UserSendRecord> {
     let ended = index
         .records
         .iter()
@@ -87,6 +100,7 @@ fn settle_fresh_launch(index: &mut UserIndex, possibly_written: &[String]) -> Ve
             record.state == UserSendState::Queued
                 && record.handoff_session.is_none()
                 && !possibly_written.contains(&record.send_id)
+                && before.is_none_or(|sequence| record.ledger_sequence < sequence)
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -171,15 +185,36 @@ impl UserSendStore {
         binding_nonce: Option<String>,
         possibly_written: &[String],
     ) -> Result<Vec<UserSendRecord>, String> {
+        self.end_held(tab_id, possibly_written, None, |tab| {
+            *tab.ended_launch_nonce.lock() = binding_nonce;
+        })
+    }
+
+    pub(crate) fn end_held_before(
+        &self,
+        tab_id: &str,
+        sequence: u64,
+        possibly_written: &[String],
+    ) -> Result<Vec<UserSendRecord>, String> {
+        self.end_held(tab_id, possibly_written, Some(sequence), |_| ())
+    }
+
+    fn end_held(
+        &self,
+        tab_id: &str,
+        possibly_written: &[String],
+        before: Option<u64>,
+        fence: impl FnOnce(&UserTab),
+    ) -> Result<Vec<UserSendRecord>, String> {
         let tab = self.tab(tab_id);
         let mut data = tab.data.lock();
         let loaded = self.load(&tab, &mut data)?;
         tab.check_available()?;
         let mut next = loaded.index.clone();
-        let ended = settle_fresh_launch(&mut next, possibly_written);
+        let ended = settle_fresh_launch(&mut next, possibly_written, before);
         self.persist(&tab, &next)?;
         loaded.index = next;
-        *tab.ended_launch_nonce.lock() = binding_nonce;
+        fence(&tab);
         tab.unsettled
             .store(unsettled_count(&loaded.index), Ordering::Release);
         drop(data);
@@ -238,6 +273,48 @@ impl UserSendStore {
         current.authority = authority;
         current.held_before_readiness = true;
         let carried = current.clone();
+        self.persist(&tab, &next)?;
+        loaded.index = next;
+        Ok(Some(carried))
+    }
+
+    /// Text prepared for the source's input is prepared again when the target reads a terminal.
+    pub(crate) fn carry_switched_send(
+        &self,
+        record: &UserSendRecord,
+        authority: UserSendAuthority,
+        typed_follow_up: Option<String>,
+        pty_target: bool,
+    ) -> Result<Option<UserSendRecord>, String> {
+        let tab = self.tab(&authority.tab_id);
+        if tab.revoked.load(Ordering::Acquire) || tab.failed.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let mut data = tab.data.lock();
+        let loaded = self.load(&tab, &mut data)?;
+        let mut next = loaded.index.clone();
+        let Some(current) = next
+            .records
+            .iter_mut()
+            .find(|item| item.send_id == record.send_id)
+        else {
+            return Ok(None);
+        };
+        if current.state != UserSendState::Queued
+            || current.handoff_session.is_some()
+            || current.authority != record.authority
+            || current.owner_epoch != self.epoch
+            || current.queue_version() != record.queue_version()
+        {
+            return Ok(None);
+        }
+        let prepare_again = pty_target && current.body_digest.is_none() && current.edit.is_none();
+        current.authority = authority;
+        current.held_before_readiness = true;
+        current.deferred_image_prep = prepare_again;
+        current.typed_follow_up = typed_follow_up.filter(|_| !prepare_again);
+        let carried = current.clone();
+        validate_index(&next, &carried.authority.tab_id)?;
         self.persist(&tab, &next)?;
         loaded.index = next;
         Ok(Some(carried))

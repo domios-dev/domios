@@ -49,12 +49,15 @@ type UserReadiness = super::supporter_tab_state::UserDeliveryReadiness;
 
 mod authority;
 mod continuity;
+use continuity::HeldSendEnd;
 mod drain;
 mod handoff;
 mod liveness;
 use handoff::{PayloadEnqueued, UserWrite};
 mod owner_wake;
 use owner_wake::OwnerWakeBoundary;
+mod switch_hold;
+pub use switch_hold::ProviderSwitchSendHold;
 
 fn is_prelaunch_stage(stage: Option<codeterm_types::pty::BootStage>) -> bool {
     matches!(
@@ -167,9 +170,13 @@ impl super::ServiceContext {
             .read()
             .get_tab(tab_id)
             .is_some_and(|tab| tab.agent_type.is_some() || exited_chat_authority(tab).is_some())
+            || self.provider_switch_holds_sends(tab_id)
     }
 
     pub fn user_authority_is_ready(&self, authority: &UserSendAuthority) -> bool {
+        if self.provider_switch_holds_sends(&authority.tab_id) {
+            return false;
+        }
         if super::agent_runtime::requested_for_tab(self, &authority.tab_id) {
             return super::agent_runtime::user_delivery::is_ready(self, authority);
         }

@@ -240,6 +240,7 @@ impl ServiceContext {
             || session.prompts_cancelled.load(Ordering::Acquire)
             || session.compaction.lock().held(context.epoch)
             || self.require_managed_delivery_allowed(tab, None).is_err()
+            || self.provider_switch_holds_sends(tab)
         {
             return Ok(None);
         }

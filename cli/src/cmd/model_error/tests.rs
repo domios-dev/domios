@@ -86,3 +86,27 @@ fn launch_profile_error_prints_the_typed_code_and_declared_ids() {
     assert!(rendered.contains("unknown_launch_profile"));
     assert!(rendered.contains("selected"));
 }
+
+#[test]
+fn a_refusal_prints_the_recovery_its_data_declares_once() {
+    let refusal = |message: &str| {
+        super::render_socket_error(&SocketCallError::Rpc(RpcError {
+            code: -32602,
+            message: message.into(),
+            data: Some(json!({
+                "code": "provider_signed_out",
+                "message": message,
+                "hint": "opaque next step",
+                "retry_hint": "opaque next step",
+            })),
+        }))
+    };
+    assert_eq!(
+        refusal("opaque refusal"),
+        "Error: opaque refusal\nfix: opaque next step"
+    );
+    assert_eq!(
+        refusal("refused; opaque next step"),
+        "Error: refused; opaque next step"
+    );
+}

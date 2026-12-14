@@ -109,6 +109,8 @@ struct ChatSendLedgerState {
     /// emitted status, never read by evidence/confirm/retry logic.
     token_by_id: HashMap<String, String>,
     neighbor_message_by_send: HashMap<String, String>,
+    /// Provider and session each stored user send was addressed to; outlives its settlement.
+    recipient_by_id: HashMap<String, (String, Option<String>)>,
     anchor_by_id: HashMap<String, SendEvidenceAnchor>,
     rpc_by_id: HashMap<String, SendLiveBinding>,
     live_binding_by_id: HashMap<String, SendLiveBinding>,
@@ -128,6 +130,38 @@ struct ChatSendLedgerState {
     consumed_turn_by_tab: HashMap<String, ConsumedTurnWatermark>,
 }
 
+impl ChatSendLedgerState {
+    fn addressed_elsewhere(&self, send_id: &str, provider_id: &str, session_id: &str) -> bool {
+        // The binding the bytes were written under outranks the address given at admission.
+        let written_to = self
+            .rpc_by_id
+            .get(send_id)
+            .or_else(|| self.live_binding_by_id.get(send_id))
+            .and_then(|binding| binding.session_id.as_deref());
+        if let Some(written_to) = written_to {
+            return written_to != session_id;
+        }
+        self.recipient_by_id
+            .get(send_id)
+            .is_some_and(|(provider, session)| {
+                provider != provider_id || session.as_deref().is_some_and(|id| id != session_id)
+            })
+            || self.anchor_by_id.get(send_id).is_some_and(|anchor| {
+                anchor.provider_id != provider_id || anchor.session_id != session_id
+            })
+    }
+
+    fn address(&mut self, send_id: &str, authority: &UserSendAuthority) {
+        self.recipient_by_id.insert(
+            send_id.to_string(),
+            (
+                authority.provider_id.clone(),
+                authority.observed_session_id.clone(),
+            ),
+        );
+    }
+}
+
 impl Default for ChatSendLedgerState {
     fn default() -> Self {
         Self {
@@ -139,6 +173,7 @@ impl Default for ChatSendLedgerState {
             turn_normalization_by_id: HashMap::new(),
             token_by_id: HashMap::new(),
             neighbor_message_by_send: HashMap::new(),
+            recipient_by_id: HashMap::new(),
             anchor_by_id: HashMap::new(),
             rpc_by_id: HashMap::new(),
             live_binding_by_id: HashMap::new(),
@@ -223,13 +258,20 @@ impl ChatSendLedger {
             .any(|status| status.tab_id == tab_id)
     }
 
-    /// Failed sends are proven unwritten; everything else may have reached the conversation.
-    pub(crate) fn may_have_written_for_tab(&self, tab_id: &str) -> bool {
-        self.state
-            .lock()
-            .by_id
-            .values()
-            .any(|status| status.tab_id == tab_id && status.state != ChatSendState::Failed)
+    /// Failed sends are proven unwritten, and a send addressed to another conversation never
+    /// reached this one. Every other send, a send of unknown address included, may have.
+    pub(crate) fn may_have_written_to_conversation(
+        &self,
+        tab_id: &str,
+        provider_id: &str,
+        session_id: &str,
+    ) -> bool {
+        let state = self.state.lock();
+        state.by_id.values().any(|status| {
+            status.tab_id == tab_id
+                && status.state != ChatSendState::Failed
+                && !state.addressed_elsewhere(&status.send_id, provider_id, session_id)
+        })
     }
 
     pub fn status(&self, send_id: &str) -> Option<ChatSendStatus> {
@@ -950,6 +992,7 @@ impl ChatSendLedger {
             state.turn_normalization_by_id.remove(&expired);
             state.token_by_id.remove(&expired);
             state.neighbor_message_by_send.remove(&expired);
+            state.recipient_by_id.remove(&expired);
             state.anchor_by_id.remove(&expired);
             state.rpc_by_id.remove(&expired);
             state.live_binding_by_id.remove(&expired);

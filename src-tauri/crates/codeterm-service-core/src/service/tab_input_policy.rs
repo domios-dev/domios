@@ -34,6 +34,9 @@ impl ServiceContext {
         use super::tab_transport_chat::{
             closed_chat_context_refusal, needs_closed_chat_context_proof,
         };
+        if self.provider_switch_holds_sends(target) {
+            return Ok(());
+        }
         let provider = {
             let mux = self.mux.read();
             mux.resolve_tab_id(target)

@@ -305,6 +305,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     if queued.is_empty() {
         return Ok(UserDrain::Idle);
     }
+    if svc.hold_queued_for_switch(tab)? {
+        return Ok(UserDrain::Idle);
+    }
     if next_queued(queued, svc.runtime_recovery_owns_sends(tab)).is_none() {
         hold_for_recovery(svc, tab)?;
         return Ok(UserDrain::Idle);
@@ -319,6 +322,9 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             Err(reason) => {
                 #[cfg(debug_assertions)]
                 let ensure_us = ensure_started.elapsed().as_micros();
+                if svc.hold_queued_for_switch(tab)? {
+                    return Ok(UserDrain::Idle);
+                }
                 // Recovery may have claimed the runtime while this attempt ran; its completion wakes the owner.
                 if svc.runtime_recovery_owns_sends(tab) {
                     hold_for_recovery(svc, tab)?;
@@ -363,6 +369,13 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
             break;
         };
         svc.chat_send_ledger.restore_user_record(&record);
+        // Checked after the read: a send made during a switch is never seen without its hold.
+        if svc.hold_queued_for_switch(tab)? {
+            return Ok(UserDrain::Idle);
+        }
+        if let Some(carried) = svc.carry_switched_user_send(&record)? {
+            record = carried;
+        }
         let authority = svc.user_send_authority(tab)?;
         if let Some(carried) = store.carry_held_send(&record, authority)? {
             if !svc.chat_send_ledger.rebind_queued_user_authority(

@@ -49,7 +49,10 @@ impl crate::service::ServiceContext {
         self.require_closed_chat_input_ready(tab_id)?;
         let _update_input = self.admit_update_input(tab_id)?;
         super::super::agent_runtime::capacity_retry::cancel(self, tab_id)?;
-        if !super::super::agent_runtime::requested_for_tab(self, tab_id) || capture.is_some() {
+        let switching = capture.is_none() && self.provider_switch_holds_sends(tab_id);
+        if !switching
+            && (!super::super::agent_runtime::requested_for_tab(self, tab_id) || capture.is_some())
+        {
             self.wake_frozen_tab(tab_id)?;
         }
         if let Some(capture) = &capture {
@@ -74,7 +77,8 @@ impl crate::service::ServiceContext {
                 );
             }
         }
-        if self.tab_chat_backing(tab_id).is_none()
+        if switching
+            || self.tab_chat_backing(tab_id).is_none()
             || super::super::agent_runtime::requested_for_tab(self, tab_id)
             || capture.is_none() && self.chatbackend_inbound_supported(tab_id)
         {
@@ -186,12 +190,16 @@ impl crate::service::ServiceContext {
         replay_only: bool,
         expected: Option<&ExpectedChatRecipient>,
     ) -> Result<UserReservation, String> {
+        let switching = self.switch_held_source(tab_id);
         if let Some(expected) = expected {
             if !self
                 .mux
                 .read()
                 .get_tab(tab_id)
                 .is_some_and(|tab| expected.matches(tab))
+                && !switching
+                    .as_ref()
+                    .is_some_and(|source| expected.names(source))
             {
                 return Err("The message recipient changed while preparing the message.".into());
             }
@@ -199,10 +207,17 @@ impl crate::service::ServiceContext {
         if !replay_only {
             self.require_closed_chat_input_ready(tab_id)?;
         }
-        self.prepare_user_send_target(tab_id)?;
+        if switching.is_none() {
+            self.prepare_user_send_target(tab_id)?;
+        }
         self.chat_send_ledger
             .restore_before_user_admission(tab_id, || self.restore_durable_user_statuses(tab_id))?;
-        let authority = self.resolve_user_send_authority(tab_id, true, expected)?;
+        let authority = match switching {
+            Some(source) => source,
+            None => self
+                .resolve_user_send_authority(tab_id, true, expected)
+                .or_else(|error| self.switch_held_source(tab_id).ok_or(error))?,
+        };
         self.bind_user_send_owner();
         if let Some(weak) = self.try_ext::<std::sync::Weak<super::super::ServiceContext>>() {
             let weak = weak.clone();
