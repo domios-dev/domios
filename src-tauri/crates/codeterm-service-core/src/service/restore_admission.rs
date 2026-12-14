@@ -120,7 +120,7 @@ impl Changes {
         }
     }
 
-    #[cfg(test)]
+    /// Returns false when the deadline passes without a change.
     pub(crate) fn wait_until(&self, observed: u64, deadline: std::time::Instant) -> bool {
         let mut revision = self.revision.lock();
         while *revision == observed {
@@ -813,7 +813,7 @@ mod tests {
                         ..Default::default()
                     },
                 );
-                let command = input.prepared_command(&service, &id).unwrap();
+                let command = input.prepared_command(&service, &id).unwrap().unwrap();
                 service
                     .ensure_restored_launch_host_with_claim(&claim, &command, None)
                     .unwrap();

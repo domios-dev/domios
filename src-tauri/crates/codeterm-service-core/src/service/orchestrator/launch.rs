@@ -195,7 +195,13 @@ pub(super) fn launch_agent_in_background_inner(
     let prepared_command = launch_cmd.into();
     let launch_cmd = prepared_command.shell_command;
     let direct_spec = prepared_command.direct;
-    if let Some(reason) = cwd_guard::refuse_launch_without_cwd(&svc, &tab_id) {
+    let refusal = cwd_guard::refuse_launch_without_cwd(&svc, &tab_id).or_else(|| {
+        direct_spec
+            .is_none()
+            .then(|| cwd_guard::refuse_empty_launch(&svc, &tab_id, &agent_cmd, &launch_cmd))
+            .flatten()
+    });
+    if let Some(reason) = refusal {
         if let Some(tx) = ready_tx {
             let _ = tx.send(Err(reason.clone()));
         }
