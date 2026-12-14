@@ -5,6 +5,7 @@ import { mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from ".
 import { reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
+import { refillShedPage } from "./transcriptReading";
 import type { NormalizedChatMessage } from "./types";
 
 /** Half-open source window; byte boundaries align to complete records. */
@@ -30,6 +31,8 @@ export interface TranscriptSegment {
   placement?: "oldest";
   /** Holds history the user paged in behind a gap; the retention bound never trims it. */
   pinned?: boolean;
+  /** The rows went back to disk while older history is read; `range` says which page brings them back. */
+  shed?: boolean;
   rows: NormalizedChatMessage[];
 }
 
@@ -170,7 +173,7 @@ function holdsHistoryGap(segment: TranscriptSegment): boolean {
 
 /** Ranged segments stay whole so the paging cursor cannot skip evicted rows;
  *  gap-paged segments stay whole so their gap row stays reachable. */
-function withRetentionBound(state: TranscriptState, limit: number): TranscriptState {
+function withRetentionBound(state: TranscriptState, limit: number, reading = false): TranscriptState {
   let evicted = 0;
   let kept = orderedSegments(state.segments).map((segment) => {
     if (segment.range != null || segment.rows.length <= limit || holdsHistoryGap(segment)) return segment;
@@ -179,7 +182,8 @@ function withRetentionBound(state: TranscriptState, limit: number): TranscriptSt
     return { ...segment, rows: segment.rows.slice(overflow) };
   });
   let total = kept.reduce((count, segment) => count + segment.rows.length, 0);
-  while (kept.length > 1 && total > limit) {
+  // A detached reader looks at those oldest windows; `trimReadingHistory` bounds them around the view instead.
+  while (!reading && kept.length > 1 && total > limit) {
     const oldest = kept[0];
     if (holdsHistoryGap(oldest) || total - oldest.rows.length < limit) break;
     total -= oldest.rows.length;
@@ -195,9 +199,10 @@ function committed(
   segments: TranscriptSegment[],
   outcome: TranscriptOutcome,
   limit: number,
+  reading = false,
 ): TranscriptResult {
   return {
-    state: withRetentionBound({ ...state, segments: orderedSegments(segments) }, limit),
+    state: withRetentionBound({ ...state, segments: orderedSegments(segments) }, limit, reading),
     outcome,
   };
 }
@@ -532,6 +537,10 @@ function supersedeRows(
   let anchorStart = Number.POSITIVE_INFINITY;
   let anchorEnd = 0;
   for (const segment of segments) {
+    if (segment.shed) {
+      preserved.push(segment);
+      continue;
+    }
     const rows = segment.rows.every(row => incomingIds.has(row.id)) ? [] : segment.rows;
     if (rows.length > 0) {
       preserved.push({ ...segment, rows });
@@ -552,6 +561,7 @@ function reduceDelta(
   state: TranscriptState,
   batch: TranscriptBatch,
   limit: number,
+  reading: boolean,
 ): TranscriptResult {
   if (!isRange(batch.range)) {
     const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
@@ -560,6 +570,7 @@ function reduceDelta(
       applyUnrangedRows(state, "delta", incoming, undefined, "delta"),
       "adopted",
       limit,
+      reading,
     );
   }
   const range = batch.range;
@@ -581,6 +592,7 @@ function reduceDelta(
     [...preserved, { kind: "delta", range, rows: incoming }],
     "adopted",
     limit,
+    reading,
   );
 }
 
@@ -591,8 +603,12 @@ function reduceBackfill(state: TranscriptState, batch: TranscriptBatch): Transcr
   if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== unit)) {
     return { state, outcome: "rejected_range" };
   }
+  const refilled = refillShedPage(state.segments,
+    { kind: "backfill", range, rows: ownedRows(batch.authority, batch.rows) });
+  if (refilled) return { state: { ...state, segments: refilled }, outcome: "adopted" };
   const oldest = transcriptBackfillCursor(state);
-  if (oldest != null && range.end > oldest) return { state, outcome: "rejected_range" };
+  // A page must join the loaded rows: the tail may have moved on while it was being read.
+  if (oldest != null && range.end !== oldest) return { state, outcome: "rejected_range" };
   // Paging older never evicts: the bound applies to tail growth only.
   return {
     state: {
@@ -627,11 +643,13 @@ export function expandTranscriptGap(
   };
 }
 
-/** Byte ranges decide window adoption; source IDs decide row identity. */
+/** Byte ranges decide window adoption; source IDs decide row identity. While `reading` older
+ *  history, tail growth never evicts the loaded pages the reader is looking at. */
 export function reduceTranscript(
   state: TranscriptState,
   batch: TranscriptBatch,
   limit: number = TRANSCRIPT_RETENTION_LIMIT,
+  reading = false,
 ): TranscriptResult {
   if (batch.range != null && !isRange(batch.range)) {
     return { state, outcome: "rejected_range" };
@@ -673,7 +691,7 @@ export function reduceTranscript(
     return reduceItems(based, batch, limit);
   }
   if (batch.kind === "snapshot") return reduceSnapshot(based, batch, limit);
-  if (batch.kind === "delta") return reduceDelta(based, batch, limit);
+  if (batch.kind === "delta") return reduceDelta(based, batch, limit, reading);
   return reduceBackfill(based, batch);
 }
 

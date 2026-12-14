@@ -1,10 +1,12 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { olderChatAction, type OlderChatAction } from "./chatWindow";
 
-const CHAT_HISTORY_PAGE_BYTES = 1024 * 1024;
+export const CHAT_HISTORY_PAGE_BYTES = 1024 * 1024;
 const CHAT_HISTORY_SCAN_BYTES = 2 * CHAT_HISTORY_PAGE_BYTES;
-// Initial hydration must cross image results and silent records before counting conversation rows.
-export const CHAT_INITIAL_HISTORY_SCAN_BYTES = 8 * CHAT_HISTORY_PAGE_BYTES;
+// One step must cross image results and silent records before counting conversation rows, and no more than this:
+// the next step continues from the cursor whatever the size of the file.
+export const CHAT_HISTORY_STEP_PAGES = 8;
+export const CHAT_HISTORY_STEP_BYTES = CHAT_HISTORY_STEP_PAGES * CHAT_HISTORY_PAGE_BYTES;
 
 export interface OlderChatPage {
   cursor: number;
