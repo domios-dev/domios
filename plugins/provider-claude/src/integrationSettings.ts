@@ -12,6 +12,21 @@ export function* replaceSettings(path: string, original: string | null, settings
   return yield* host.io.fs.writeFileAtomic(path, JSON.stringify(settings, null, 2));
 }
 
+/** Keeps the person's settings from before the first install (null: no file); a later install never replaces them. */
+export function* keepFirstBackup(path: string, original: string | null): HostIoSteps<"kept" | "fresh" | false> {
+  const backup = path + ".codeterm-backup";
+  if (yield* ioValue<boolean>({ op: "fileExists", path: backup })) return "kept";
+  return (yield* host.io.fs.writeFile(backup, original ?? ""))
+    && (yield* host.io.fs.writeFile(backup + "-state", original === null ? "absent" : "present"))
+    && "fresh";
+}
+
+/** Takes back a backup whose install did not happen: those settings were never ours to restore. */
+export function* dropBackup(path: string): HostIoSteps<boolean> {
+  const backup = path + ".codeterm-backup";
+  return (yield* host.io.fs.removeFile(backup)) && (yield* host.io.fs.removeFile(backup + "-state"));
+}
+
 /** Starts over from the new content when someone else saved the settings in the meantime. */
 export function* untilUnchanged<T>(path: string, work: () => HostIoSteps<T | typeof CHANGED>): HostIoSteps<T | { ok: false; error: string }> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {

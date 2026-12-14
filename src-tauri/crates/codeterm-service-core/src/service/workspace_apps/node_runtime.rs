@@ -17,7 +17,7 @@ fn requirement(found_version: Option<String>) -> NodeRuntimeRequirement {
         runtime: "node".into(),
         min_version: MIN_NODE_VERSION.into(),
         found_version,
-        install_supported: cfg!(any(windows, target_os = "macos", target_os = "linux")),
+        install_supported: super::node_install::available(),
     }
 }
 

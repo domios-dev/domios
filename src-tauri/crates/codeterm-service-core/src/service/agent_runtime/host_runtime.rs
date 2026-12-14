@@ -127,6 +127,10 @@ pub(super) async fn prepare(
                             min_version,
                         )
                     }
+                    node_install::Failure::Blocked(reason) => format!(
+                        "{} ({reason})",
+                        sdk_runtime_preflight::blocked_host_runtime_diagnostic(&name)
+                    ),
                     node_install::Failure::Failed(reason) => format!(
                         "{} ({reason})",
                         sdk_runtime_preflight::missing_host_runtime_diagnostic(&name)

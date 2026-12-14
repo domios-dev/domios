@@ -288,6 +288,15 @@ function* replaceSettings(path, original, settings) {
   if (exists && (yield* host.io.fs.readFile(path)) !== original) return CHANGED;
   return yield* host.io.fs.writeFileAtomic(path, JSON.stringify(settings, null, 2));
 }
+function* keepFirstBackup(path, original) {
+  const backup = path + ".codeterm-backup";
+  if (yield* ioValue({ op: "fileExists", path: backup })) return "kept";
+  return (yield* host.io.fs.writeFile(backup, original ?? "")) && (yield* host.io.fs.writeFile(backup + "-state", original === null ? "absent" : "present")) && "fresh";
+}
+function* dropBackup(path) {
+  const backup = path + ".codeterm-backup";
+  return (yield* host.io.fs.removeFile(backup)) && (yield* host.io.fs.removeFile(backup + "-state"));
+}
 function* untilUnchanged(path, work) {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const result = yield* work();
@@ -6391,11 +6400,13 @@ var plugin = {
           json.hooks[k] = existing;
         }
       }
-      if (!(yield* host.io.fs.writeFile(path + ".codeterm-backup", original)) || !(yield* host.io.fs.writeFile(path + ".codeterm-backup-state", existed ? "present" : "absent"))) {
-        return { ok: false, error: "could not write recoverable backup for " + path };
-      }
+      const backup = yield* keepFirstBackup(path, existed ? original : null);
+      if (!backup) return { ok: false, error: "could not write recoverable backup for " + path };
       const written = yield* replaceSettings(path, existed ? original : null, json);
-      if (written === "changed") return written;
+      if (written === "changed") {
+        if (backup === "fresh" && !(yield* dropBackup(path))) return { ok: false, error: "could not renew the backup for " + path };
+        return written;
+      }
       if (written) {
         if (options.repair === true && preservedUnclassified > 0) {
           host.log("warn", "[claude-plugin] repair preserved " + preservedUnclassified + " foreign or unclassifiable hook entries at " + path);

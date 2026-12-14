@@ -258,6 +258,16 @@ test("a system Domios has no Node.js for is told to install it, not to check the
   }
 });
 
+test("a Node.js copy that did not start is tried again, not blamed on the connection or the system", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js, and the copy Domios downloaded did not start. A virus scanner may still be checking it. Wait a moment, then try again. (opaque EBUSY)";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /Opaque Agent/);
+    assert.doesNotMatch(shown, /connection|EBUSY|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+  }
+});
+
 test("a start without Node.js names the agent and the next step, never the download's raw error", () => {
   const raw = "Runtime could not start: Opaque Agent needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again. (opaque spawn ENOENT)";
   for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {

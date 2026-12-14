@@ -27,6 +27,8 @@ const MAX_NODE: u64 = 512 * 1024 * 1024;
 pub(crate) enum Failure {
     /// No official build runs here, so another attempt cannot help.
     Unsupported,
+    /// The verified copy did not start this time, for example because a virus scanner holds it.
+    Blocked(String),
     Failed(String),
 }
 
@@ -87,7 +89,7 @@ fn build(os: &str, arch: &str) -> Option<(Release, Option<&'static str>)> {
     Some((Release { archive, sha256 }, loader))
 }
 
-/// Set when the verified build did not run here, so it is not downloaded again for nothing.
+/// Set when this Linux is too old for the verified build, so it is not downloaded again for nothing.
 static UNFIT: AtomicBool = AtomicBool::new(false);
 
 /// The build for this computer. A Linux without glibc (musl) lacks the loader it needs.
@@ -99,6 +101,11 @@ fn supported() -> Result<Release, Failure> {
         return Err(Failure::Unsupported);
     }
     Ok(release)
+}
+
+/// Whether an official Node.js build runs on this computer at all.
+pub(super) fn available() -> bool {
+    supported().is_ok()
 }
 
 /// Only copies of the pinned version live here, each published after its archive was verified.
@@ -113,7 +120,9 @@ fn target(root: &Path) -> PathBuf {
 
 /// Domios' verified copy, when it has one.
 pub(crate) fn installed() -> Option<PathBuf> {
-    root().map(|root| target(&root)).filter(|path| path.is_file())
+    root()
+        .map(|root| target(&root))
+        .filter(|path| path.is_file())
 }
 
 #[derive(Clone)]
@@ -284,11 +293,14 @@ fn install(min_version: &str, progress: &dyn Fn(u8)) -> Result<PathBuf, Failure>
         .0
         .join(if cfg!(windows) { "node.exe" } else { "node" });
     extract(&archive, &release, &staged)?;
-    // A virus scanner may hold a new program past the first check, so only two misses count.
+    // A virus scanner may hold a new program past the first check, so try a second time.
     if let Err(reason) = runs(&staged, min_version).or_else(|_| runs(&staged, min_version)) {
         log::warn!("[node-install] the official Node.js does not run here: {reason}");
-        UNFIT.store(true, Ordering::Relaxed);
-        return Err(Failure::Unsupported);
+        if cfg!(target_os = "linux") {
+            UNFIT.store(true, Ordering::Relaxed);
+            return Err(Failure::Unsupported);
+        }
+        return Err(Failure::Blocked(reason));
     }
     let usable = |path: &Path| path.is_file() && runs(path, min_version).is_ok();
     Ok(publish(&staged, &target(&root), &usable)?)

@@ -1,6 +1,6 @@
 import { claudeFirstRunPrompt, claudeOAuthScreen, claudeTextPromptResponse, isClaudeLoginScreen } from "./firstRun";
 import { parseUsageRecord } from "./usageRecord";
-import { readIntegrationSettings, replaceSettings, untilUnchanged } from "./integrationSettings";
+import { dropBackup, keepFirstBackup, readIntegrationSettings, replaceSettings, untilUnchanged } from "./integrationSettings";
 import { ioFileTransaction } from "@codeterm/plugin-sdk";
 import { defineProviderIo, type IoExports } from "@codeterm/plugin-sdk";
 import { ioValue, type HostIoSteps } from "@codeterm/plugin-sdk";
@@ -697,12 +697,13 @@ const plugin = {
       }
     }
 
-    if (!(yield* host.io.fs.writeFile(path + ".codeterm-backup", original))
-      || !(yield* host.io.fs.writeFile(path + ".codeterm-backup-state", existed ? "present" : "absent"))) {
-      return { ok: false, error: "could not write recoverable backup for " + path };
-    }
+    const backup = yield* keepFirstBackup(path, existed ? original : null);
+    if (!backup) return { ok: false, error: "could not write recoverable backup for " + path };
     const written = yield* replaceSettings(path, existed ? original : null, json);
-    if (written === "changed") return written;
+    if (written === "changed") {
+      if (backup === "fresh" && !(yield* dropBackup(path))) return { ok: false, error: "could not renew the backup for " + path };
+      return written;
+    }
     if (written) {
       if (options.repair === true && preservedUnclassified > 0) {
         host.log("warn", "[claude-plugin] repair preserved " + preservedUnclassified + " foreign or unclassifiable hook entries at " + path);

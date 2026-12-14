@@ -36,7 +36,7 @@ fn requirement_contract_keeps_missing_version_null() {
     assert_eq!(
         serde_json::to_value(requirement(None)).unwrap(),
         serde_json::json!({
-            "runtime": "node", "min_version": "22.14.0", "found_version": null, "install_supported": cfg!(any(windows, target_os = "macos", target_os = "linux"))
+            "runtime": "node", "min_version": "22.14.0", "found_version": null, "install_supported": crate::service::workspace_apps::node_install::available()
         })
     );
 }

@@ -39,7 +39,10 @@ export function isSessionStoreUnavailable(input: unknown): boolean {
 
 /** The daemon's words for a start without Node.js, see `missing_host_runtime_diagnostic`. */
 const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could not download its own copy\./;
-/** A system without a Node.js build for it, see `unsupported_host_runtime_diagnostic`. */
+/** A downloaded copy that did not start, see `blocked_host_runtime_diagnostic`. */
+const NODE_BLOCKED = /(?:^|: )([^:]+) needs Node\.js, and the copy Domios downloaded did not start\./;
+const NODE_BLOCKED_NEXT = "A virus scanner may still be checking it. Wait a moment, then try again.";
+/** A system without a Node.js build for it,see `unsupported_host_runtime_diagnostic`. */
 const NODE_UNSUPPORTED = /(?:^|: )([^:]+ needs Node\.js \S+ or newer), and Domios has no copy that runs on this system\./;
 
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
@@ -171,6 +174,8 @@ export function describeRuntimeConnectionError(input: unknown): ErrorDescription
   const {raw, code, reported: message} = unpack(input);
   const agent = raw.match(NODE_NOT_DOWNLOADED)?.[1];
   if (agent) return { title: `${agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.`, cause: "", actions: ["retry"], raw };
+  const blocked = raw.match(NODE_BLOCKED)?.[1];
+  if (blocked) return { title: `${blocked} needs Node.js, and the copy Domios downloaded did not start. ${NODE_BLOCKED_NEXT}`, cause: "", actions: ["retry"], raw };
   const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
   if (unsupported) return { title: `${unsupported}. Install Node.js, then try again.`, cause: "", actions: ["retry"], raw };
   const summaries: Record<string, string> = {
@@ -213,6 +218,8 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   const withoutNode = raw.match(NODE_NOT_DOWNLOADED)?.[1];
   if (withoutNode) return result("Node.js could not be downloaded", `${withoutNode} needs it to run. Check your internet connection, then try again.`, ["retry"]);
+  const blocked = raw.match(NODE_BLOCKED)?.[1];
+  if (blocked) return result("Node.js did not start", `${blocked} needs it to run. ${NODE_BLOCKED_NEXT}`, ["retry"]);
   const unsupported = raw.match(NODE_UNSUPPORTED)?.[1];
   if (unsupported) return result("Node.js is not installed", `${unsupported}. Install Node.js, then try again.`, ["retry"]);
   if (FIRST_RUN_ANSWERS_OUTDATED.test(raw)) {

@@ -349,6 +349,27 @@ for (const saves of [1, 99]) {
   assert(String(written.model).startsWith("theirs-"), "the other program's setting survives");
   eq(result.ok, saves === 1, "one change is retried, endless changes are reported");
   eq(Boolean(written.hooks.Stop), saves === 1, "hooks are added only on top of the newest settings");
+  eq(files.get(SETTINGS_PATH + ".codeterm-backup") ?? null,
+    saves === 1 ? JSON.stringify({ model: "theirs-0", hooks: {} }) : null,
+    "the backup holds the settings the hooks were added to, or nothing when they were not");
+}
+
+// ── a_later_install_keeps_the_first_backup ─────────────────────────────────
+{
+  console.log("a_later_install_keeps_the_first_backup");
+  const original = JSON.stringify({ model: "before Domios" });
+  for (const state of ["present", null]) {
+    const files = new Map<string, string>([[SETTINGS_PATH, original]]);
+    const claude = loadClaude(files);
+    assert(claude.installIntegration(7686, { consent: true }).ok === true, "the first install succeeds");
+    // Older versions left a backup without its state file.
+    if (state === null) files.delete(SETTINGS_PATH + ".codeterm-backup-state");
+    files.set(SETTINGS_PATH, JSON.stringify({ ...JSON.parse(files.get(SETTINGS_PATH) as string), model: "later" }));
+    assert(claude.installIntegration(7686, { consent: true }).ok === true, "a later install succeeds");
+    eq(files.get(SETTINGS_PATH + ".codeterm-backup"), original, "the backup is still the one from before Domios");
+    assert(claude.restoreIntegration().ok === true, "restoring succeeds");
+    eq(files.get(SETTINGS_PATH), original, "restoring brings back the settings from before Domios");
+  }
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
