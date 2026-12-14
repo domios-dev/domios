@@ -11,6 +11,7 @@ import { notificationAuth } from "./runtimeAuth";
 import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
+import { TOOL_REQUEST, toolRequest } from "./runtimeToolRequests";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
 import { recordAgentAction, reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
@@ -235,9 +236,11 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       const prompt = runtimePrompt(frame.method,params,frame.requestId,edited);
       const turnId = descendant ? ctx.activeTurnId : text(params.turnId);
       const detail = requestDetail(frame.method);
+      const toolForm = frame.method === TOOL_REQUEST ? toolRequest(params).elicitation : undefined;
       if (prompt) {
         events.push({
           kind:"prompt",threadId:ctx.threadId,requestId:frame.requestId,prompt,
+          ...(toolForm ? {elicitation:toolForm} : {}),
           ...(list(edited?.fileDiffs).length ? {fileDiffs:list(json(edited!.fileDiffs)) as JsonValue[]} : {}),
           ...(detail === "awaitingApproval" ? {permission:{action:"other",options:[]}} : {}),
         },{kind:"turnState",threadId:ctx.threadId,state:"needs_input",detail,...(turnId ? {turnId} : {})});

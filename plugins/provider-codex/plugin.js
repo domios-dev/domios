@@ -417,12 +417,12 @@ function activityLabel(tool) {
 
 // plugins/provider-shared/runPromptStep.ts
 function bytes(text8) {
-  let count2 = 0;
+  let count3 = 0;
   for (const point of text8) {
     const code = point.codePointAt(0);
-    count2 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+    count3 += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
   }
-  return count2;
+  return count3;
 }
 function bounded(text8) {
   if (bytes(JSON.stringify(text8)) <= 60 * 1024) return text8;
@@ -476,7 +476,7 @@ ${fence}`;
 // plugins/provider-shared/sessionRecords.ts
 function* sessionRecords(input, accepts) {
   if (typeof input !== "string") {
-    for (const record6 of input) yield { row: record6.row, value: record6.value };
+    for (const record7 of input) yield { row: record7.row, value: record7.value };
     return;
   }
   const lines2 = String(input || "").split("\n");
@@ -633,8 +633,8 @@ function* queryThreadRow(sessionId, sql) {
 function unixSeconds(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
 }
-function trimmedField(row3, field) {
-  const value = row3 ? row3[field] : null;
+function trimmedField(row3, field2) {
+  const value = row3 ? row3[field2] : null;
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 function* codexStateDbPath() {
@@ -1222,12 +1222,12 @@ function headUnits(text8, units) {
 function clipCodePoints(text8, limit, marker = "\u2026") {
   if (text8.length <= limit) return text8;
   let kept = 0;
-  let count2 = 0;
+  let count3 = 0;
   for (const point of text8) {
-    if (++count2 > limit) break;
-    if (count2 <= limit - [...marker].length) kept += point.length;
+    if (++count3 > limit) break;
+    if (count3 <= limit - [...marker].length) kept += point.length;
   }
-  return count2 > limit ? text8.slice(0, kept) + marker : text8;
+  return count3 > limit ? text8.slice(0, kept) + marker : text8;
 }
 
 // plugins/provider-codex/src/agentTask.ts
@@ -2357,9 +2357,9 @@ function completedActivity(value, ts, timestamp2, turnId) {
 function storedHistoryAvailable(sessionId, head) {
   if (!sessionId || !head) return false;
   try {
-    const record6 = object2(JSON.parse(head.split("\n", 1)[0]));
-    const payload = object2(record6.payload);
-    return record6.type === "session_meta" && payload.id === sessionId && payload.history_base == null;
+    const record7 = object2(JSON.parse(head.split("\n", 1)[0]));
+    const payload = object2(record7.payload);
+    return record7.type === "session_meta" && payload.id === sessionId && payload.history_base == null;
   } catch {
     return false;
   }
@@ -2425,19 +2425,19 @@ function* textRecords(records) {
   }
 }
 function runtimeStoredRecords(sessionId, records) {
-  return projectStoredRecords(sessionId, records.map((record6) => {
-    if (!record6.oversized) return record6.value;
-    const value = object2(record6.value), payload = object2(value.payload);
+  return projectStoredRecords(sessionId, records.map((record7) => {
+    if (!record7.oversized) return record7.value;
+    const value = object2(record7.value), payload = object2(value.payload);
     return { ...value, payload: { ...payload, item: { ...object2(payload.item), historyTruncated: true } } };
   }));
 }
 function projectStoredRecords(sessionId, records) {
   const rows2 = /* @__PURE__ */ new Map();
   for (const raw of records) {
-    const record6 = object2(raw);
-    const payload = object2(record6.payload);
-    if (record6.type === "session_meta" && text2(payload.id) !== sessionId) throw new Error("Stored session identity differs");
-    if (record6.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
+    const record7 = object2(raw);
+    const payload = object2(record7.payload);
+    if (record7.type === "session_meta" && text2(payload.id) !== sessionId) throw new Error("Stored session identity differs");
+    if (record7.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
     const turn = text2(payload.turn_id);
     if (!turn || !text2(object2(payload.item).id)) throw new Error("Stored runtime item identity missing");
     const projected = projectHistoryItem(recordedItem(payload.item), rows2.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
@@ -2493,12 +2493,12 @@ function initializedResult(state) {
 // plugins/provider-shared/outputLimit.ts
 function outputLimit(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const record6 = value;
-  const details = record6.incomplete_details;
-  if (record6.stop_reason === "max_tokens") return true;
-  if (record6.finish_reason === "length") return true;
-  if (record6.status === "incomplete" && details?.reason === "max_output_tokens") return true;
-  const message = record6.message;
+  const record7 = value;
+  const details = record7.incomplete_details;
+  if (record7.stop_reason === "max_tokens") return true;
+  if (record7.finish_reason === "length") return true;
+  if (record7.status === "incomplete" && details?.reason === "max_output_tokens") return true;
+  const message = record7.message;
   return typeof message === "string" && message.length <= 16384 && /incomplete response[^\n]*\bmax_output_tokens\b/i.test(message);
 }
 
@@ -2623,10 +2623,10 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   const offset = state.offset ?? 0;
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.data.length) failure("History item offset is invalid");
   for (let index = offset; index < value.data.length; index++) {
-    const record6 = object2(value.data[index]), item = record6.item ?? record6;
-    const rows2 = projectHistoryItem(item, 0, state.turn.id, record6.startedAtMs ?? record6.completedAtMs, op.threadId);
+    const record7 = object2(value.data[index]), item = record7.item ?? record7;
+    const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, item, questions);
-    const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record6.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
+    const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
     const opened = active ? rows2.map((item2) => ({ turnId: state.turn.id, item: item2 })) : [];
     const used = serializedBytes({ rows: rows2, opened, questions: nextQuestions });
     if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index }, state.ended);
@@ -2681,8 +2681,8 @@ function expiry(value) {
 }
 function resetCredits(raw) {
   const summary = object2(raw);
-  const count2 = summary.availableCount;
-  if (typeof count2 !== "number" || !Number.isSafeInteger(count2) || count2 < 0) return void 0;
+  const count3 = summary.availableCount;
+  if (typeof count3 !== "number" || !Number.isSafeInteger(count3) || count3 < 0) return void 0;
   const credits = Array.isArray(summary.credits) ? summary.credits.flatMap((rawCredit) => {
     const credit = object2(rawCredit);
     const id = text2(credit.id);
@@ -2697,7 +2697,7 @@ function resetCredits(raw) {
     }];
   }) : null;
   const expiries = credits?.filter((credit) => credit.status === "available" && credit.expiresAt !== null).map((credit) => credit.expiresAt) ?? [];
-  return { availableCount: count2, nextExpiry: expiries.length ? Math.min(...expiries) : null, credits };
+  return { availableCount: count3, nextExpiry: expiries.length ? Math.min(...expiries) : null, credits };
 }
 function resetOutcome(raw) {
   const outcome2 = object2(raw).outcome;
@@ -2827,7 +2827,7 @@ function interruptTargets(ctx, root) {
   const turns = [...ctx.activeTurns];
   const depth = (thread) => {
     let current = thread;
-    let count2 = 0;
+    let count3 = 0;
     const seen = /* @__PURE__ */ new Set();
     while (current !== root) {
       if (seen.has(current)) return -1;
@@ -2835,9 +2835,9 @@ function interruptTargets(ctx, root) {
       const parent = ctx.threadParents.find((parent2) => parent2.threadId === current)?.parentThreadId;
       if (!parent) return -1;
       current = parent;
-      count2++;
+      count3++;
     }
-    return count2;
+    return count3;
   };
   return turns.map((turn) => ({ turn, depth: depth(turn.threadId) })).filter((entry) => entry.depth >= 0).sort((a, b) => b.depth - a.depth || a.turn.threadId.localeCompare(b.turn.threadId)).map((entry) => entry.turn);
 }
@@ -3419,6 +3419,14 @@ function readable(value, limit = 1024) {
 function oneLine(value, limit = 200) {
   return readable(typeof value === "string" ? value.replace(/\s+/g, " ") : value, limit);
 }
+function plainValue(value, limit = 200) {
+  if (value === null || value === void 0) return "none";
+  if (typeof value === "string") return oneLine(value, limit);
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (Array.isArray(value)) return oneLine(value.map((entry) => plainValue(entry, limit)).join(", "), limit);
+  if (typeof value === "object") return oneLine(Object.entries(object2(value)).map(([key, entry]) => `${key}: ${plainValue(entry, limit)}`).join(", "), limit);
+  return String(value);
+}
 
 // plugins/provider-codex/src/runtimeApprovals.ts
 var COMMAND_LIMIT = 8e3;
@@ -3426,8 +3434,8 @@ function lines(...parts) {
   return parts.filter(Boolean).join("\n");
 }
 function labelled(name, value) {
-  const shown = readable(value);
-  return shown ? `${name}: ${shown}` : void 0;
+  const shown2 = readable(value);
+  return shown2 ? `${name}: ${shown2}` : void 0;
 }
 function specialPlace(value) {
   const below = text2(value.subpath) ? ` (${value.subpath})` : "";
@@ -3519,12 +3527,12 @@ function fileApproval(data, edited) {
   const { options, notes } = commandChoices(data, "these files");
   const root = oneLine(data.grantRoot, 1024);
   const files = (edited?.toolSummary ?? "").split("\n").filter((path) => path && path !== "File change");
-  const shown = list(edited?.fileDiffs).length > 0;
+  const shown2 = list(edited?.fileDiffs).length > 0;
   return { options, question: lines(
     "Change these files?",
-    ...shown ? [] : files.map((path) => `\u2022 ${path}`),
+    ...shown2 ? [] : files.map((path) => `\u2022 ${path}`),
     labelled("Reason", data.reason),
-    !shown && (files.length ? "Note: The change is too long to show here. Open it in the chat above." : "Note: Codex did not say which files it will change."),
+    !shown2 && (files.length ? "Note: The change is too long to show here. Open it in the chat above." : "Note: Codex did not say which files it will change."),
     root && `Note: Codex can then change anything in ${root} for the rest of this session.`,
     ...notes.map((note) => `Note: ${note}`)
   ) };
@@ -3566,8 +3574,191 @@ function rememberChildEdit(edits, id, row3) {
   return Object.fromEntries([...Object.entries(edits ?? {}).filter(([key]) => key !== id), [id, kept]].slice(-CHILD_EDITS));
 }
 
-// plugins/provider-codex/src/runtimePrompts.ts
+// plugins/provider-shared/elicitationForm.ts
+var MAX_FIELDS = 32;
+var MAX_CHOICES = 64;
+var FORMATS = ["email", "uri", "date", "date-time", "password"];
+var record5 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+function shown(value, limit) {
+  if (typeof value !== "string") return void 0;
+  const clean = value.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trim();
+  return clean ? clean.length > limit ? `${clean.slice(0, limit - 1)}\u2026` : clean : void 0;
+}
+var count2 = (value) => {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  return typeof parsed === "number" && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : void 0;
+};
+var finite = (value) => typeof value === "number" && Number.isFinite(value) ? value : void 0;
+function choices(spec) {
+  const titled = Array.isArray(spec.oneOf) ? spec.oneOf : Array.isArray(spec.anyOf) ? spec.anyOf : void 0;
+  if (titled) {
+    const options = titled.map(record5);
+    if (!options.length || options.length > MAX_CHOICES || options.some((option) => typeof option.const !== "string")) return null;
+    return { enum: options.map((option) => option.const), enumNames: options.map((option) => shown(option.title, 128) ?? option.const) };
+  }
+  if (spec.enum === void 0) return void 0;
+  if (!Array.isArray(spec.enum) || !spec.enum.length || spec.enum.length > MAX_CHOICES || !spec.enum.every((entry) => typeof entry === "string")) return null;
+  const values = spec.enum;
+  const names = Array.isArray(spec.enumNames) && spec.enumNames.length === values.length ? spec.enumNames : void 0;
+  return { enum: values, ...names ? { enumNames: names.map((name, index) => shown(name, 128) ?? values[index]) } : {} };
+}
+function defined(value) {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== void 0));
+}
+function field(name, spec, required) {
+  const common = defined({ name, title: shown(spec.title, 128), description: shown(spec.description, 256), required: required || void 0 });
+  switch (spec.type) {
+    case "string": {
+      const options = choices(spec);
+      if (options === null) return void 0;
+      const fallback = typeof spec.default === "string" && (!options?.enum || options.enum.includes(spec.default)) ? spec.default : void 0;
+      return defined({
+        ...common,
+        type: "string",
+        ...options,
+        default: fallback,
+        format: FORMATS.includes(String(spec.format)) ? String(spec.format) : void 0,
+        minLength: count2(spec.minLength),
+        maxLength: count2(spec.maxLength)
+      });
+    }
+    case "number":
+    case "integer":
+      return defined({ ...common, type: spec.type, minimum: finite(spec.minimum), maximum: finite(spec.maximum), default: finite(spec.default) });
+    case "boolean":
+      return defined({ ...common, type: "boolean", default: typeof spec.default === "boolean" ? spec.default : void 0 });
+    case "array": {
+      const options = choices(record5(spec.items));
+      if (!options) return void 0;
+      const preset = Array.isArray(spec.default) ? spec.default.filter((entry) => options.enum.includes(entry)) : void 0;
+      return defined({ ...common, type: "array", ...options, minItems: count2(spec.minItems), maxItems: count2(spec.maxItems), default: preset });
+    }
+    default:
+      return void 0;
+  }
+}
+function elicitationFields(schema) {
+  const form = record5(schema);
+  const properties = record5(form.properties);
+  const names = Object.keys(properties);
+  const required = Array.isArray(form.required) ? form.required.map(String) : [];
+  if (names.length > MAX_FIELDS || names.some((name) => !name || name.length > 128) || required.some((name) => !names.includes(name))) return void 0;
+  const fields = names.map((name) => field(name, record5(properties[name]), required.includes(name)));
+  return fields.every((entry) => entry !== void 0) ? fields : void 0;
+}
+function problem(spec, value) {
+  const label = spec.title ?? spec.name;
+  const outside = (size2, low, high) => low !== void 0 && size2 < low || high !== void 0 && size2 > high;
+  switch (spec.type) {
+    case "string":
+      if (typeof value !== "string" || spec.required && !value.trim()) return `${label} needs text.`;
+      if (spec.enum && !spec.enum.includes(value)) return `${label} must be one of the listed choices.`;
+      return outside(value.length, spec.minLength, spec.maxLength) ? `${label} has the wrong length.` : void 0;
+    case "number":
+    case "integer":
+      if (typeof value !== "number" || !Number.isFinite(value)) return `${label} needs a number.`;
+      if (spec.type === "integer" && !Number.isSafeInteger(value)) return `${label} needs a whole number.`;
+      return outside(value, spec.minimum, spec.maximum) ? `${label} is outside the allowed range.` : void 0;
+    case "boolean":
+      return typeof value === "boolean" ? void 0 : `${label} needs yes or no.`;
+    case "array":
+      if (!Array.isArray(value) || value.some((entry) => !spec.enum.includes(entry)) || new Set(value).size !== value.length) return `${label} must use the listed choices.`;
+      return outside(value.length, spec.minItems, spec.maxItems) ? `${label} has the wrong number of choices.` : void 0;
+  }
+}
+function elicitationContent(fields, raw) {
+  const given = record5(raw);
+  const content = {};
+  for (const spec of fields) {
+    const value = given[spec.name];
+    if (value === void 0 || value === null) {
+      if (spec.required) return { problem: `${spec.title ?? spec.name} is required.` };
+      continue;
+    }
+    const found = problem(spec, value);
+    if (found) return { problem: found };
+    content[spec.name] = value;
+  }
+  return { content };
+}
+function safeLink(raw) {
+  const url = typeof raw === "string" ? raw.trim() : "";
+  if (!url || url.length > 4096 || /[\x00-\x20\x7f\\]/.test(url)) return void 0;
+  const match = /^(https?):\/\/((\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?)(?:[/?#].*)?$/i.exec(url);
+  if (!match || match[4] && (Number(match[4]) < 1 || Number(match[4]) > 65535)) return void 0;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(match[3].toLowerCase());
+  return match[1].toLowerCase() === "https" || local ? { url, host: match[2] } : void 0;
+}
+
+// plugins/provider-codex/src/runtimeToolRequests.ts
+var TOOL_REQUEST = "mcpServer/elicitation/request";
+var REMEMBER = { acceptForSession: "session", acceptAlways: "always" };
+var SHOWN_VALUES = 8;
 function fail(message) {
+  throw { code: "provider_refused", message };
+}
+function toolValues(meta) {
+  const named = list(meta.tool_params_display).map(object2).filter((entry) => oneLine(entry.name));
+  const values = named.length ? named.map((entry) => `${oneLine(entry.display_name) || oneLine(entry.name)}: ${plainValue(entry.value)}`) : Object.entries(object2(meta.tool_params)).map(([name, value]) => `${name}: ${plainValue(value)}`);
+  return values.length > SHOWN_VALUES ? [...values.slice(0, SHOWN_VALUES), `Note: ${values.length - SHOWN_VALUES} more values are not shown.`] : values;
+}
+function approval(message, meta) {
+  const remember = typeof meta.persist === "string" ? [meta.persist] : list(meta.persist);
+  return { prompt: { question: [message, ...toolValues(meta)].join("\n"), options: [
+    { label: "Allow once", value: "accept" },
+    ...remember.includes("session") ? [{ label: "Allow for this session", value: "acceptForSession" }] : [],
+    ...remember.includes("always") ? [{ label: "Always allow", value: "acceptAlways" }] : [],
+    { label: "Decline", value: "decline" },
+    { label: "Cancel", value: "cancel" }
+  ] } };
+}
+function refusalOnly(message, why) {
+  return { prompt: { question: `${message}
+Note: ${why} Decline to let Codex go on without it.`, options: [{ label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] } };
+}
+function toolRequest(params) {
+  const data = object2(params);
+  const server2 = oneLine(data.serverName, 80);
+  const said = readable(data.message) || readable(data.description) || readable(data.title);
+  const message = server2 && !said.toLowerCase().includes(server2.toLowerCase()) ? `${server2}: ${said || "a tool needs your answer"}` : said || "A tool needs your answer";
+  if (data.mode === "url") {
+    const link = safeLink(data.url);
+    if (!link) return refusalOnly(message, "This link is missing or not safe to open from here.");
+    const elicitation2 = { mode: "url", message, ...link };
+    return { prompt: { question: `${message}
+${link.url}`, options: [{ label: "Open link", value: "accept" }, { label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] }, elicitation: elicitation2 };
+  }
+  const fields = ["form", "openai/form", "openaiForm"].includes(String(data.mode)) ? elicitationFields(data.requestedSchema) : void 0;
+  if (!fields) return refusalOnly(message, data.mode === "openai/userVerification" ? "This identity check can only be done in the Codex app." : "Domios cannot show this form.");
+  if (!fields.length) return approval(message, object2(data._meta));
+  const elicitation = { mode: "form", message, fields, required: fields.filter((field2) => field2.required).map((field2) => field2.name) };
+  return { prompt: { question: message, options: [] }, elicitation };
+}
+function toolRequestAnswer(params, answer) {
+  if (answer.kind === "cancel") return { action: "cancel" };
+  const { prompt } = toolRequest(params);
+  if (answer.kind === "choice") {
+    const value = answer.values[0];
+    if (answer.values.length !== 1 || !prompt.options.some((option) => option.value === value)) fail("Choose one of the offered answers.");
+    if (value === "decline" || value === "cancel") return { action: value };
+    const persist = REMEMBER[value];
+    return { action: "accept", content: object2(params).mode === "url" ? null : {}, ...persist ? { _meta: { persist } } : {} };
+  }
+  if (prompt.options.length) fail("Choose one of the offered answers.");
+  let given;
+  try {
+    given = object2(JSON.parse(answer.text));
+  } catch {
+    return fail("The form could not be read. Fill it in again.");
+  }
+  if (given.action === "decline" || given.action === "cancel") return { action: given.action };
+  if (given.action !== "accept") fail("The form could not be read. Fill it in again.");
+  const checked = elicitationContent(elicitationFields(object2(params).requestedSchema) ?? [], given.content);
+  return "problem" in checked ? fail(checked.problem) : { action: "accept", content: checked.content };
+}
+
+// plugins/provider-codex/src/runtimePrompts.ts
+function fail2(message) {
   throw { code: "provider_refused", message };
 }
 function runtimePrompt(method, params, _id, edited) {
@@ -3585,50 +3776,35 @@ function runtimePrompt(method, params, _id, edited) {
       multi_select: questions.length > 1
     };
   }
-  switch (method) {
-    case "mcpServer/elicitation/request":
-      if (data.mode !== "form" || list(object2(data.requestedSchema).required).length)
-        return { question: String(data.message ?? "Unsupported tool request"), options: [{ label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] };
-      return { question: String(data.message ?? "Respond to the tool request"), options: [{ label: "Accept", value: "accept" }, { label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] };
-    default:
-      return approvalPrompt(method, params, edited);
-  }
+  return method === TOOL_REQUEST ? toolRequest(params).prompt : approvalPrompt(method, params, edited);
 }
 function runtimeAnswer(method, params, id, answer) {
   const data = object2(params);
   const values = answer.kind === "choice" ? answer.values : [];
   const prompt = runtimePrompt(method, params, id);
-  if (!prompt) fail("Unsupported server request");
-  if (values.some((value2) => !prompt.options.some((o) => o.value === value2))) fail("Invalid native option value");
+  if (!prompt) fail2("Unsupported server request");
+  if (method === TOOL_REQUEST) return toolRequestAnswer(params, answer);
+  if (values.some((value2) => !prompt.options.some((o) => o.value === value2))) fail2("Invalid native option value");
   if (method === "item/tool/requestUserInput") {
     const questions = list(data.questions).map(object2);
     const answers = {};
-    if (answer.kind === "cancel") fail("Questions cannot be cancelled without an answer");
+    if (answer.kind === "cancel") fail2("Questions cannot be cancelled without an answer");
     for (const q of questions) {
       const key = text2(q.id);
-      if (!key) fail("Missing question id");
+      if (!key) fail2("Missing question id");
       const selected = list(q.options).flatMap((o) => {
         const parsed = nativeOption(o);
         return parsed && values.includes(parsed.value) ? [parsed.value] : [];
       });
       const value2 = answer.kind === "text" && questions.length === 1 ? answer.text : selected.length === 1 ? selected[0] : void 0;
-      if (!value2?.trim()) fail("Each question requires one answer");
+      if (!value2?.trim()) fail2("Each question requires one answer");
       answers[key] = { answers: [value2] };
     }
     return json({ answers });
   }
-  if (answer.kind === "text" || answer.kind === "choice" && values.length !== 1) fail("Approval requires one declared option");
+  if (answer.kind === "text" || answer.kind === "choice" && values.length !== 1) fail2("Approval requires one declared option");
   const value = answer.kind === "cancel" ? "cancel" : values[0];
-  switch (method) {
-    case "item/commandExecution/requestApproval":
-    case "item/fileChange/requestApproval":
-    case "item/permissions/requestApproval":
-      return approvalAnswer(method, params, value);
-    case "mcpServer/elicitation/request":
-      return json({ action: value, ...value === "accept" ? { content: {} } : {} });
-    default:
-      return fail("Unsupported server request");
-  }
+  return approvalAnswer(method, params, value);
 }
 
 // plugins/provider-codex/src/runtimeContext.ts
@@ -3823,9 +3999,9 @@ function codexReportedSettings(raw, requested) {
   const model = text2(settings.model) ?? text2(thread.model);
   const effort = text2(settings.reasoningEffort) ?? text2(settings.effort) ?? text2(thread.reasoningEffort) ?? text2(thread.effort);
   const sandbox = object2(settings.sandboxPolicy ?? settings.sandbox ?? thread.sandboxPolicy ?? thread.sandbox).type;
-  const approval = settings.approvalPolicy ?? thread.approvalPolicy;
+  const approval2 = settings.approvalPolicy ?? thread.approvalPolicy;
   const reviewer = settings.approvalsReviewer ?? thread.approvalsReviewer;
-  const mode = text2(settings.mode) ?? text2(thread.mode) ?? (approval === "untrusted" ? "approval-required" : approval === "never" && sandbox === "dangerFullAccess" ? "full-access" : approval === "never" && sandbox === "readOnly" ? "read-only" : approval === "never" && sandbox === "workspaceWrite" ? "workspace-write" : approval === "on-request" && reviewer === "auto_review" ? "auto" : approval === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : void 0);
+  const mode = text2(settings.mode) ?? text2(thread.mode) ?? (approval2 === "untrusted" ? "approval-required" : approval2 === "never" && sandbox === "dangerFullAccess" ? "full-access" : approval2 === "never" && sandbox === "readOnly" ? "read-only" : approval2 === "never" && sandbox === "workspaceWrite" ? "workspace-write" : approval2 === "on-request" && reviewer === "auto_review" ? "auto" : approval2 === "on-request" && reviewer === "user" && sandbox === "workspaceWrite" ? "auto-accept-edits" : void 0);
   const effectiveMode = requested?.mode === "read-only-with-writable-roots" && mode === "workspace-write" ? requested.mode : mode;
   return { ...serviceTier !== void 0 ? { serviceTier } : {}, ...model ? { model } : {}, ...effort ? { effort } : {}, ...effectiveMode ? { mode: effectiveMode } : {} };
 }
@@ -4222,17 +4398,17 @@ function coalesce(events) {
 function shrinkRow(row3, cap) {
   const result = { ...row3 };
   let shortened = false;
-  for (const field of TEXT_FIELDS) {
-    const value = result[field];
+  for (const field2 of TEXT_FIELDS) {
+    const value = result[field2];
     if (typeof value === "string" && value.length > cap) {
-      result[field] = capText(value, cap);
+      result[field2] = capText(value, cap);
       shortened = true;
     }
   }
   let omitted = false;
-  for (const field of DATA_FIELDS) {
-    if (result[field] !== void 0 && serializedBytes(result[field]) > cap) {
-      delete result[field];
+  for (const field2 of DATA_FIELDS) {
+    if (result[field2] !== void 0 && serializedBytes(result[field2]) > cap) {
+      delete result[field2];
       omitted = true;
     }
   }
@@ -4471,12 +4647,14 @@ function runtimeReduce(ctx, raw, frames) {
       const prompt = runtimePrompt(frame.method, params, frame.requestId, edited);
       const turnId2 = descendant ? ctx.activeTurnId : text2(params.turnId);
       const detail = requestDetail(frame.method);
+      const toolForm = frame.method === TOOL_REQUEST ? toolRequest(params).elicitation : void 0;
       if (prompt) {
         events.push({
           kind: "prompt",
           threadId: ctx.threadId,
           requestId: frame.requestId,
           prompt,
+          ...toolForm ? { elicitation: toolForm } : {},
           ...list(edited?.fileDiffs).length ? { fileDiffs: list(json(edited.fileDiffs)) } : {},
           ...detail === "awaitingApproval" ? { permission: { action: "other", options: [] } } : {}
         }, { kind: "turnState", threadId: ctx.threadId, state: "needs_input", detail, ...turnId2 ? { turnId: turnId2 } : {} });
@@ -4675,7 +4853,7 @@ function pendingStatus(state, threadId) {
 }
 
 // plugins/provider-codex/src/runtime.ts
-function fail2(code, message) {
+function fail3(code, message) {
   throw { code, message };
 }
 function request(method, params, state = { stage: method }) {
@@ -4710,7 +4888,7 @@ function turnParams(ctx, op) {
     if (attachment.data) input.push({ type: "image", url: `data:${attachment.mimeType};base64,${attachment.data}` });
     else if (attachment.url) input.push({ type: "image", url: attachment.url });
     else if (attachment.path) input.push({ type: "localImage", path: attachment.path });
-    else fail2("invalid_schema", "Attachment has no image source");
+    else fail3("invalid_schema", "Attachment has no image source");
   }
   return {
     threadId: op.threadId,
@@ -4726,8 +4904,8 @@ function turnParams(ctx, op) {
 function threadHistoryPlan(ctx, thread, value) {
   const action = text2(object2(value).action);
   const turnId = text2(object2(value).turnId);
-  if (action !== "fork" && action !== "revert" || !turnId || turnId.length > 4096) fail2("invalid_schema", "Invalid thread history action");
-  if (ctx.activeTurnId) fail2("provider_refused", "Thread history cannot change during an active turn");
+  if (action !== "fork" && action !== "revert" || !turnId || turnId.length > 4096) fail3("invalid_schema", "Invalid thread history action");
+  if (ctx.activeTurnId) fail3("provider_refused", "Thread history cannot change during an active turn");
   return request(
     "thread/turns/list",
     { threadId: thread, itemsView: "notLoaded", sortDirection: "asc", limit: 8 },
@@ -4735,7 +4913,7 @@ function threadHistoryPlan(ctx, thread, value) {
   );
 }
 function forkThreadPlan(ctx, op) {
-  if (ctx.threadId || ctx.activeTurnId || ctx.activeTurns.length) fail2("binding_mismatch", "Fork requires an unbound child runtime");
+  if (ctx.threadId || ctx.activeTurnId || ctx.activeTurns.length) fail3("binding_mismatch", "Fork requires an unbound child runtime");
   return threadHistoryPlan(ctx, op.sourceThreadId, { action: "fork", turnId: op.turnId });
 }
 function threadHistoryTurns(ctx, op, state, value) {
@@ -4777,12 +4955,12 @@ function threadHistoryTurns(ctx, op, state, value) {
 }
 function validateBinding(ctx, op) {
   if (op.kind === "backgroundProcesses") {
-    if (!backgroundOwns(ctx, op.threadId)) fail2("binding_mismatch", "Background thread is not owned");
+    if (!backgroundOwns(ctx, op.threadId)) fail3("binding_mismatch", "Background thread is not owned");
     return;
   }
-  if (op.kind === "readHistory" && !ctx.threadId) fail2("binding_mismatch", "History requires a bound root thread");
-  if ("threadId" in op && op.threadId && ctx.threadId && op.threadId !== ctx.threadId && !(op.kind === "readHistory" && descendantThread(ctx, op.threadId))) fail2("binding_mismatch", "Thread differs from the bound thread");
-  if ("activeTurnId" in op && op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) fail2("binding_mismatch", "Active turn differs from the bound turn");
+  if (op.kind === "readHistory" && !ctx.threadId) fail3("binding_mismatch", "History requires a bound root thread");
+  if ("threadId" in op && op.threadId && ctx.threadId && op.threadId !== ctx.threadId && !(op.kind === "readHistory" && descendantThread(ctx, op.threadId))) fail3("binding_mismatch", "Thread differs from the bound thread");
+  if ("activeTurnId" in op && op.activeTurnId && op.activeTurnId !== ctx.activeTurnId) fail3("binding_mismatch", "Active turn differs from the bound turn");
 }
 function historyTarget(ctx, op, plan) {
   if (op.kind !== "readHistory" || op.threadId === ctx.threadId || plan.action.kind !== "request") return plan;
@@ -4817,45 +4995,45 @@ function planOperation(ctx, op) {
     }
     case "interrupt": {
       const turns = interruptTargets(ctx, op.threadId);
-      if (!turns.length) fail2("provider_refused", "No active turn to interrupt");
+      if (!turns.length) fail3("provider_refused", "No active turn to interrupt");
       return request("turn/interrupt", { threadId: turns[0].threadId, turnId: turns[0].turnId }, { stage: "interrupt", remaining: turns.slice(1) });
     }
     case "answerQuestion":
       return { action: { kind: "questionAnswer", input: questionAnswerInput(op.itemId, op.answers) }, state: null };
     case "answer": {
       const pending = ctx.pendingRequest;
-      if (!pending || pending.requestId !== op.requestId) fail2("binding_mismatch", "Answer has no exact pending request");
+      if (!pending || pending.requestId !== op.requestId) fail3("binding_mismatch", "Answer has no exact pending request");
       return { action: { kind: "reply", requestId: op.requestId, result: { kind: "success", value: runtimeAnswer(pending.method, pending.params, op.requestId, op.answer) } }, state: null };
     }
     case "control": {
       if (op.action === "readResetCredits") return request("account/rateLimits/read", { excludeResetCreditDetails: object2(op.value).details !== true });
       if (op.action === "redeemResetCredit") {
         const key = text2(object2(op.value).idempotencyKey);
-        if (!key || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) fail2("invalid_schema", "A confirmation UUID is required");
+        if (!key || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(key)) fail3("invalid_schema", "A confirmation UUID is required");
         const creditId = object2(op.value).creditId;
-        if (creditId != null && (typeof creditId !== "string" || !creditId.trim())) fail2("invalid_schema", "Reset credit identifier is invalid");
+        if (creditId != null && (typeof creditId !== "string" || !creditId.trim())) fail3("invalid_schema", "Reset credit identifier is invalid");
         return request("account/rateLimitResetCredit/consume", { idempotencyKey: key, ...creditId ? { creditId } : {} });
       }
       if (op.action === "login") return loginPlan(op.value);
       if (op.action === "auth") return request("account/read", { refreshToken: false }, { stage: "auth" });
       const thread = op.threadId ?? ctx.threadId;
-      if (!thread) fail2("binding_mismatch", "Control requires the bound thread");
+      if (!thread) fail3("binding_mismatch", "Control requires the bound thread");
       if (op.action === "goal") return goalPlan(thread, op.value);
       if (op.action === "threadHistory") return threadHistoryPlan(ctx, thread, op.value);
       if (op.action === "compact") return request("thread/compact/start", { threadId: thread });
       if (op.action === "serviceTiers") return request("model/list", { includeHidden: true, limit: 100 }, { stage: "serviceTiers", models: [], cursors: [] });
       if (op.action === "restoreContext") return request("thread/inject_items", { threadId: thread, items: restoreContextItems(op.value) });
-      if (!["model", "effort", "mode", "settings"].includes(op.action)) fail2("unsupported", `Unsupported control: ${op.action}`);
+      if (!["model", "effort", "mode", "settings"].includes(op.action)) fail3("unsupported", `Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? { ...ctx.settings, ...object2(op.value) } : { ...ctx.settings, [op.action]: op.value };
-      for (const key of ["model", "effort", "mode"]) if (settings[key] !== void 0 && typeof settings[key] !== "string") fail2("invalid_schema", `Invalid ${key}`);
-      if (settings.serviceTier !== void 0 && !serviceTierSelection(settings.serviceTier)) fail2("invalid_schema", "Invalid service tier");
+      for (const key of ["model", "effort", "mode"]) if (settings[key] !== void 0 && typeof settings[key] !== "string") fail3("invalid_schema", `Invalid ${key}`);
+      if (settings.serviceTier !== void 0 && !serviceTierSelection(settings.serviceTier)) fail3("invalid_schema", "Invalid service tier");
       const parsed = settings;
-      if (parsed.serviceTier && !tierAvailable({ ...parsed, serviceTierAvailability: ctx.settings.serviceTierAvailability }, parsed.serviceTier)) fail2("provider_refused", "Service tier is not available for this account and model");
+      if (parsed.serviceTier && !tierAvailable({ ...parsed, serviceTierAvailability: ctx.settings.serviceTierAvailability }, parsed.serviceTier)) fail3("provider_refused", "Service tier is not available for this account and model");
       if (ctx.settings.mode === "read-only-with-writable-roots") {
-        if (parsed.mode !== ctx.settings.mode || JSON.stringify(parsed.additionalDirectories) !== JSON.stringify(ctx.settings.additionalDirectories) || parsed.networkAccess !== ctx.settings.networkAccess) fail2("provider_refused", "Read-only writable roots require a new launch to change");
+        if (parsed.mode !== ctx.settings.mode || JSON.stringify(parsed.additionalDirectories) !== JSON.stringify(ctx.settings.additionalDirectories) || parsed.networkAccess !== ctx.settings.networkAccess) fail3("provider_refused", "Read-only writable roots require a new launch to change");
         return request("thread/settings/update", { threadId: thread, ...codexServiceTier(parsed), model: parsed.model, effort: parsed.effort }, { stage: "thread/settings/update", settings: parsed });
       }
-      if (parsed.mode === "read-only-with-writable-roots") fail2("provider_refused", "Read-only writable roots require a new launch");
+      if (parsed.mode === "read-only-with-writable-roots") fail3("provider_refused", "Read-only writable roots require a new launch");
       return request("thread/settings/update", { threadId: thread, ...codexRuntimePolicy(parsed), ...codexServiceTier(parsed), model: parsed.model, effort: parsed.effort }, { stage: "thread/settings/update", settings: parsed });
     }
   }
@@ -5050,12 +5228,12 @@ function collectHistoryItems(op, state, turn, entries) {
   let questions = list(state.questions);
   let bytes2 = serializedBytes({ items, openItems, questions });
   for (let index = Number(state.offset ?? 0); index < entries.length; index++) {
-    const record6 = object2(entries[index]);
-    const rawItem = historyItem(record6.item ?? record6);
+    const record7 = object2(entries[index]);
+    const rawItem = historyItem(record7.item ?? record7);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, rawItem, questions);
-    const timestamp2 = record6.startedAtMs ?? record6.completedAtMs;
+    const timestamp2 = record7.startedAtMs ?? record7.completedAtMs;
     const rows2 = projectHistoryItem(rawItem, seq + 1, String(turn.id), timestamp2, op.threadId);
-    const active = turn.status === "inProgress" && turn.startedAt != null && record6.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(rawItem).status));
+    const active = turn.status === "inProgress" && turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(rawItem).status));
     const opened = active ? rows2.map((item) => ({ turnId: String(turn.id), item })) : [];
     const rowBytes = serializedBytes(rows2) + serializedBytes(opened) + serializedBytes(nextQuestions);
     if (bytes2 + rowBytes > HISTORY_CHUNK_BYTES && items.length) return { ...state, items, openItems, seq, questions, offset: index };
@@ -5128,7 +5306,7 @@ function statusCode2(value) {
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
   return null;
 }
-function classifyAccessError(error, record6) {
+function classifyAccessError(error, record7) {
   const detail = object3(error);
   const info = detail?.codexErrorInfo;
   const infoObject = object3(info);
@@ -5143,11 +5321,11 @@ function classifyAccessError(error, record6) {
     typeof info === "string" ? info : null,
     ...Object.keys(infoObject ?? {}),
     ...Object.values(infoObject ?? {}).map((value) => object3(value)?.httpStatusCode),
-    record6.status,
-    record6.statusCode,
-    record6.status_code,
-    record6.apiErrorStatus,
-    record6.apiErrorCode
+    record7.status,
+    record7.statusCode,
+    record7.status_code,
+    record7.apiErrorStatus,
+    record7.apiErrorCode
   ];
   const named = (codes) => fields.some((value) => typeof value === "string" && codes.includes(value));
   const prefixed = (prefix) => fields.some((value) => typeof value === "string" && value.startsWith(prefix));
@@ -5166,21 +5344,21 @@ function classifyAccessError(error, record6) {
 function readRetry(value) {
   if (!value) return null;
   for (const key of ["retryAfter", "retry_after", "retryAfterSeconds", "retry_after_secs", "retryAfterSecs"]) {
-    const field = value[key];
-    if (typeof field === "number" && Number.isInteger(field) && field >= 0) return field;
-    if (typeof field === "string" && /^\d+$/.test(field)) return Number(field);
+    const field2 = value[key];
+    if (typeof field2 === "number" && Number.isInteger(field2) && field2 >= 0) return field2;
+    if (typeof field2 === "string" && /^\d+$/.test(field2)) return Number(field2);
   }
   return null;
 }
-function retryAfterSecs(error, record6) {
-  return readRetry(object3(error)) ?? readRetry(record6);
+function retryAfterSecs(error, record7) {
+  return readRetry(object3(error)) ?? readRetry(record7);
 }
-function observationTurnId(record6) {
+function observationTurnId(record7) {
   for (const key of ["uuid", "turn_id", "turnId", "requestId"]) {
-    const value = record6[key];
+    const value = record7[key];
     if (typeof value === "string" && value) return value;
   }
-  const payload = object3(record6.payload);
+  const payload = object3(record7.payload);
   if (!payload) return null;
   for (const key of ["turn_id", "turnId", "uuid", "requestId"]) {
     const value = payload[key];
@@ -5188,32 +5366,32 @@ function observationTurnId(record6) {
   }
   return null;
 }
-function observationRetrying(error, record6) {
-  return record6.willRetry === true || object3(error)?.willRetry === true;
+function observationRetrying(error, record7) {
+  return record7.willRetry === true || object3(error)?.willRetry === true;
 }
-function observationExtras(error, record6) {
+function observationExtras(error, record7) {
   const extras = {};
-  const retry = retryAfterSecs(error, record6);
+  const retry = retryAfterSecs(error, record7);
   if (retry != null) extras.retry_after_secs = retry;
-  const turn = observationTurnId(record6);
+  const turn = observationTurnId(record7);
   if (turn) extras.turn_id = turn;
-  if (observationRetrying(error, record6)) extras.retrying = true;
+  if (observationRetrying(error, record7)) extras.retrying = true;
   return extras;
 }
 
 // plugins/provider-codex/src/signals.ts
 function parseSessionObservations(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record6 = value;
-  if (record6.type !== "event_msg" || !record6.payload || typeof record6.payload !== "object" || Array.isArray(record6.payload)) return null;
-  const payload = record6.payload;
+  const record7 = value;
+  if (record7.type !== "event_msg" || !record7.payload || typeof record7.payload !== "object" || Array.isArray(record7.payload)) return null;
+  const payload = record7.payload;
   if (payload.type === "error" || payload.type === "task_complete" && outputLimit(payload)) {
     const error = payload.error ?? payload;
     return {
       api_error: classifyAccessError(error, payload),
       permission_mode: null,
       clears_api_error: false,
-      ...observationExtras(error, record6),
+      ...observationExtras(error, record7),
       retry_error: runtimeError(error, payload.willRetry === true).metadata
     };
   }
@@ -6451,7 +6629,7 @@ function codexParseWeeklyResets(raw, nowMs) {
 }
 
 // plugins/provider-shared/updateCheck.ts
-function record5(raw) {
+function record6(raw) {
   if (raw !== null && typeof raw === "object") return raw;
   if (typeof raw !== "string") return null;
   try {
@@ -6501,15 +6679,15 @@ function newestSupportedVersion(versions, compatibility) {
   }, null);
 }
 function installedVersion(result) {
-  const installed = record5(result);
+  const installed = record6(result);
   if (installed?.code !== 0 || typeof installed.stdout !== "string") return null;
   const version = installed.stdout.match(/(?:^|\s)(\d+\.\d+\.\d+)(?=\s|$)/)?.[1];
   return version && versionParts(version) ? version : null;
 }
 function availableUpdate(currentVersion, result, compatibility) {
-  const response = record5(result);
+  const response = record6(result);
   if (response?.status !== 200) return null;
-  const metadata = record5(response.body);
+  const metadata = record6(response.body);
   let latestVersion = typeof metadata?.version === "string" ? metadata.version : null;
   if (!compatibility && (!latestVersion || !versionParts(latestVersion))) return null;
   if (compatibility) {
@@ -7428,19 +7606,19 @@ function* installIntegrationLocked(apiPort, options) {
     ...ownershipSnapshot ? [ownershipSnapshot] : [],
     ...artifactSnapshots
   ];
-  const fail3 = function* (error) {
+  const fail4 = function* (error) {
     const restored = yield* restoreIntegrationFiles(rollbackSnapshots);
     invalidateCodexHookTrust(path);
     return { ok: false, error: restored ? error : error + "; exact rollback failed" };
   };
   if (!(yield* writeFileIfChanged(path + ".codeterm-backup", originalHooks)) || !(yield* writeFileIfChanged(path + ".codeterm-backup-state", hooksExisted ? "present" : "absent"))) {
-    return yield* fail3("could not write recoverable backup for " + path);
+    return yield* fail4("could not write recoverable backup for " + path);
   }
   if (configPath && configExisted && !(yield* writeFileIfChanged(configPath + ".codeterm-backup", originalConfig))) {
-    return yield* fail3("could not write recoverable backup for " + configPath);
+    return yield* fail4("could not write recoverable backup for " + configPath);
   }
   if (scriptPath && (!(yield* writeFileIfChanged(scriptPath + ".codeterm-backup", originalScript)) || !(yield* writeFileIfChanged(scriptPath + ".codeterm-backup-state", scriptExisted ? "present" : "absent")))) {
-    return yield* fail3("could not write recoverable backup for " + scriptPath);
+    return yield* fail4("could not write recoverable backup for " + scriptPath);
   }
   if (!json2.hooks) json2.hooks = {};
   for (const event of ["SessionStart", "Stop"]) {
@@ -7465,7 +7643,7 @@ function* installIntegrationLocked(apiPort, options) {
   const scriptContents = codexWindowsHookScript();
   const scriptChanged = !!scriptPath && (!scriptExisted || originalScript !== scriptContents);
   if (scriptChanged && scriptPath && !(yield* host.io.fs.writeFile(scriptPath, scriptContents))) {
-    return yield* fail3("writeFile failed for " + scriptPath);
+    return yield* fail4("writeFile failed for " + scriptPath);
   }
   json2.hooks.SessionStart.push({
     matcher: "startup|resume|clear|compact",
@@ -7490,17 +7668,17 @@ function* installIntegrationLocked(apiPort, options) {
   const ok = hooksChanged ? yield* host.io.fs.writeJson(path, json2) : true;
   if (ok) {
     const trust = yield* enableExistingCodexHookTrust(path);
-    if (trust.write_failed) return yield* fail3("could not enable existing Codex hook trust");
+    if (trust.write_failed) return yield* fail4("could not enable existing Codex hook trust");
     if (trust.changed) {
       if (!ownershipPath || !(yield* writeFileIfChanged(ownershipPath, path))) {
-        return yield* fail3("could not record owned Codex hook trust expansion");
+        return yield* fail4("could not record owned Codex hook trust expansion");
       }
     }
     if (scriptChanged || hooksChanged || trust.changed) invalidateCodexHookTrust(path);
     host.log("info", "[codex-plugin] SessionStart + Stop hooks installed at " + path);
     return { ok: true, hook_trust_state: trust.state };
   }
-  return yield* fail3("writeJson failed for " + path);
+  return yield* fail4("writeJson failed for " + path);
 }
 function* grantIntegrationTrustLocked(managedKeys, then = (result) => result) {
   const hooksPath = codexHooksPath();

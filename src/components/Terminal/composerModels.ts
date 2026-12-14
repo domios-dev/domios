@@ -5,8 +5,7 @@ export function approvalHotkey(prompt: PendingPrompt, code: string): string | un
   if (
     prompt.multi_select
     || prompt.sections?.length
-    || prompt.elicitation?.mode === "form"
-    || prompt.elicitation?.mode === "questions"
+    || prompt.elicitation
     || !/^Digit[1-9]$/.test(code)
   ) {
     return undefined;

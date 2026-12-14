@@ -6,7 +6,7 @@ export type { PromptSection } from "../../gen/PromptSection";
 export type { AutoConfirmedPrompt } from "../../gen/AutoConfirmedPrompt";
 export interface PromptElicitationField {
   name: string;
-  type: "string" | "number" | "integer" | "boolean";
+  type: "string" | "number" | "integer" | "boolean" | "array";
   title?: string;
   description?: string;
   required?: boolean;
@@ -17,6 +17,8 @@ export interface PromptElicitationField {
   maxLength?: number;
   minimum?: number;
   maximum?: number;
+  minItems?: number;
+  maxItems?: number;
   default?: unknown;
 }
 

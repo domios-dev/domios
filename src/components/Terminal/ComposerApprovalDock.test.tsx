@@ -121,6 +121,33 @@ test("form elicitation validates fields, ignores digit hotkeys, and submits JSON
   }
 });
 
+test("a form with several choices sends the ones picked and leaves optional fields out", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const calls: string[] = [];
+  const prompt: PendingPrompt = { question: "Pick", options: [], elicitation: { mode: "form", message: "Pick", fields: [
+    { name: "stages", type: "array", required: true, maxItems: 2, enum: ["build", "test", "ship"] },
+    { name: "region", type: "string", enum: ["eu", "us"] },
+  ] } };
+  try {
+    await act(async () => root.render(<ComposerApprovalDock prompt={prompt} tabId="multi" active onRespond={async (value) => { calls.push(value); }} />));
+    const boxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    await act(async () => submit.click());
+    assert.ok(host.querySelector('[role="alert"]'));
+    for (const box of boxes) await act(async () => box.click());
+    await act(async () => submit.click());
+    assert.deepEqual(calls, []);
+    await act(async () => boxes[1].click());
+    await act(async () => submit.click());
+    assert.deepEqual(calls.map((value) => JSON.parse(value)), [{ action: "accept", content: { stages: ["build", "ship"] } }]);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 test("url elicitation displays host safely and opens via host open_url", async () => {
   const host = document.createElement("div");
   document.body.append(host);
@@ -145,7 +172,7 @@ test("url elicitation displays host safely and opens via host open_url", async (
     await act(async () => root.render(<ComposerApprovalDock prompt={prompt} tabId="url-tab" active onRespond={async (v) => { calls.push(v); }} />));
     assert.equal(host.querySelector('[data-testid="elicitation-url-host"]')?.textContent, "github.com");
     assert.ok(!host.textContent?.includes("state=secret"));
-    const openBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Open sign-in"))!;
+    const openBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Open link"))!;
     await act(async () => openBtn.click());
     assert.deepEqual(opened, [["open_url", { url: "https://github.com/login/oauth/authorize?state=secret" }]]);
     assert.deepEqual(calls, ["accept"]);
