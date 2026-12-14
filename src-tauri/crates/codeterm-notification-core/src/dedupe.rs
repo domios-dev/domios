@@ -148,9 +148,10 @@ impl ConditionLedger {
         }
     }
 
-    pub fn observe_absent(&mut self, scope: &str, condition: &str) {
+    /// Whether the condition was announced until now.
+    pub fn observe_absent(&mut self, scope: &str, condition: &str) -> bool {
         self.announced
-            .remove(&(scope.to_string(), condition.to_string()));
+            .remove(&(scope.to_string(), condition.to_string()))
     }
 
     /// A closing tab takes its latches with it. Tab ids are not reused, so this

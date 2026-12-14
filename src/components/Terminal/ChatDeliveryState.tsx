@@ -11,11 +11,28 @@ const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
 };
 const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
+/** The turn ended without the agent's answer, so the message may or may not have arrived; the reason follows. */
+const TURN_UNANSWERED = "agent_turn_unanswered:";
 const RESEND_WITH_CLI = "Resend with domios send.";
+/** The agent holds the written message unread, so a resend can reach it a second time. */
+const KEPT_BY_AGENT = "agent_kept_unread:";
+/** Stop took the message back before the agent read it. */
+const WITHDRAWN_UNREAD = "withdrawn_unread";
+const NOT_READ = "Not read, stopped";
 /** Runtime failure codes that reach the bubble, said the way a person reads them. */
 const FAILURE_COPY: Record<string, string> = {
   chat_backend_recipient_changed_before_write: "Not delivered: the agent restarted before this message reached it.",
+  [WITHDRAWN_UNREAD]: NOT_READ,
 };
+
+/** Says it under the bubble and sends again in one click; it never goes out by itself. */
+export function WithdrawnMessageNotice({ error, onResend }: { error?: string | null; onResend?: () => void }) {
+  if (error?.trim() !== WITHDRAWN_UNREAD) return null;
+  return <div className="flex items-center gap-2 text-xs text-[var(--ct-muted-fg)]">
+    <span>{NOT_READ}</span>
+    {onResend && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={onResend}>Resend</button>}
+  </div>;
+}
 
 export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, resendWithCli = false, queuedBehindTurn = false, inline = false, quietFailure = false }: {
   state: DeliveryState; error?: string | null; onRetry?: () => void; onRemove?: () => void; onEdit?: () => void; resendWithCli?: boolean; queuedBehindTurn?: boolean; inline?: boolean; quietFailure?: boolean;
@@ -23,7 +40,9 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   if (state === "delivered") return null;
   const trimmedError = error?.trim() ?? "";
   const refusalMarker = state === "failed" ? ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"].find(marker => trimmedError.includes(marker))
-    : state === "uncertain" ? "agent_refused_while_busy:" : null;
+    : state === "uncertain" ? ["agent_refused_while_busy:", KEPT_BY_AGENT].find(marker => trimmedError.includes(marker)) : null;
+  const unanswered = state === "uncertain" && trimmedError.startsWith(TURN_UNANSWERED)
+    ? trimmedError.slice(TURN_UNANSWERED.length).trim() : "";
   const refusal = refusalMarker && trimmedError.includes(refusalMarker)
     ? trimmedError.slice(trimmedError.indexOf(refusalMarker) + refusalMarker.length).trim()
     : state === "failed" && (trimmedError === "expired_not_delivered" || trimmedError === "wake_deadline_exceeded")
@@ -31,11 +50,11 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
     ? FAILURE_COPY[trimmedError] || trimmedError || "Message was not sent; the failure reason is unavailable." : null;
-  const reason = refusal || failure || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
+  const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
     ? [{ label: "Retry", run: state === "failed" ? onRetry : undefined },
-      { label: "Edit and resend", run: state === "uncertain" ? onEdit : undefined },
+      { label: refusalMarker === KEPT_BY_AGENT ? "Edit and resend (may arrive twice)" : "Edit and resend", run: state === "uncertain" ? onEdit : undefined },
       { label: "Remove", run: onRemove }].filter(action => action.run)
     : [];
   return <span role="status" aria-live="polite" aria-label={label}

@@ -60,3 +60,18 @@ test("a late transcript echo is consumed by the hidden send across projection", 
   assert.equal(projected.echoes.has("bubble"), true);
   assert.deepEqual(visibleDeliveryRows(projected.rows, [hidden], projected.echoes).map((row) => row.id), ["reply"]);
 });
+
+test("retrying a message the agent never got sends it once and keeps one bubble", () => {
+  forgetChatSendsInMemory();
+  const tab = "retry-unwritten";
+  addChatSend(tab, { id: "bubble", correlationId: "first", content: "opaque", sentAtMs: 1 });
+  observeDeliveryStatus({ send_id: "host-1", tab_id: tab, correlationId: "first", state: "failed",
+    error: "runtime_rejected_before_write: opaque", ledger_id: "ledger", sequence: 1, retained_from: 1 });
+  const row = { id: "host-1", type: "user" as const, content: "opaque" };
+  assert.deepEqual(visibleDeliveryRows([row], readChatSends(tab)), [row], "the failed attempt keeps its own row");
+  const retry = beginChatSendRetry(tab, "bubble")!;
+  assert.notEqual(retry.correlationId, "first");
+  assert.equal(beginChatSendRetry(tab, "bubble"), undefined, "a second click starts no second send");
+  const fresh = { id: "host-2", type: "user" as const, content: "opaque" };
+  assert.deepEqual(visibleDeliveryRows([row, fresh], readChatSends(tab)), [fresh]);
+});

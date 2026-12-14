@@ -616,7 +616,8 @@ export function beginChatSendRetry(tabId: string, id: string): DeliverySend | un
   const send = current.find((item) => item.id === id);
   if (!send || deleting.has(deletionKey(tabId, id)) || !canRetryChatSend(send)) return;
   const next = { ...send, requestFailed: false, requestError: undefined, requestUncertain: false, requestHadResponse: undefined, admissionSettled: undefined, status: undefined,
-    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, restored: undefined, correlationId: uid() };
+    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, restored: undefined, correlationId: uid(),
+    ...(send.status ? { retiredSendIds: [...(send.retiredSendIds ?? []), send.status.send_id] } : {}) };
   publish(tabId, current.map((item) => item.id === id ? next : item));
   return next;
 }

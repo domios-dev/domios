@@ -1,6 +1,7 @@
 use crate::service::message_gateway::{DeliveryClass, MessageBody, MessageOrigin, OutboundMessage};
 use crate::service::messenger::MessageEnvelope;
 use crate::service::ServiceContext;
+use codeterm_provider_signals::ApiErrorKind;
 use codeterm_types::agent::AgentRole;
 
 pub(super) fn stopped(svc: &ServiceContext, tab_id: &str, nonce: &str, reason: &str) {
@@ -74,9 +75,10 @@ fn publish(
             tab.role,
             tab.parent_tab_id.clone(),
             tab.task_binding.clone(),
+            tab.provider_signals.api_error == Some(ApiErrorKind::Billing),
         )
     };
-    let (role, parent, binding) = context;
+    let (role, parent, binding, billing) = context;
     let task = binding
         .as_ref()
         .and_then(|binding| binding.task_id.as_deref())
@@ -93,6 +95,10 @@ fn publish(
             "parent_tab_id":parent,"recovery":recovery
         }),
     );
+    // The billing notice already covers this stop for every tab of the account.
+    if billing {
+        return;
+    }
     if let Some(parent) = parent
         .clone()
         .filter(|parent| role == Some(AgentRole::Worker) && parent != tab_id)

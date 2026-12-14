@@ -275,7 +275,9 @@ impl ServiceContext {
             let Ok(text) = store.prepared(&record) else {
                 break;
             };
-            if !foldable(&record, &text)
+            // Input the agent takes into this turn itself goes that way only.
+            if turn_requests::joined::takes_input(&session, &text)
+                || !foldable(&record, &text)
                 || bytes + text.len() > TOOL_BUDGET_BYTES
                 || !hand_off(self, tab, &record, &text, &thread, &binding)
             {
@@ -594,8 +596,10 @@ pub(super) fn begin_digest(
     context: &RuntimeContext,
 ) -> Option<Digest> {
     let thread = context.thread_id.clone()?;
+    // Input that joins a running turn costs no turn of its own, so each send keeps its own proof.
     if head.direct_local_owner
         || !turn_requests::submit_owns_turn(session)
+        || turn_requests::joined::takes_input(session, head_text)
         || !foldable(head, head_text)
     {
         return None;
@@ -813,10 +817,25 @@ pub(super) async fn confirm_digest_members(
     context: &RuntimeContext,
     head: &str,
 ) {
-    let delivered = svc
-        .chat_send_ledger
-        .status(head)
-        .is_some_and(|status| status.state == ChatSendState::Sent);
+    let head_status = svc.chat_send_ledger.status(head);
+    if let Some(reason) = head_status
+        .as_ref()
+        .filter(|status| status.state == ChatSendState::Failed)
+        .and_then(|status| status.error.clone())
+    {
+        // The members travelled inside the head, so what never reached the agent includes them.
+        let members = session.maps.lock().take_digest(head);
+        for member in members {
+            if let Some(status) = svc.chat_send_ledger.fail_rpc_unwritten(&member, &reason) {
+                session.cache.lock().withdraw(&member);
+                emit_status(svc, status);
+                let owner = svc.clone();
+                let _ = tokio::task::spawn_blocking(move || persist_outcome(&owner, &member)).await;
+            }
+        }
+        return;
+    }
+    let delivered = head_status.is_some_and(|status| status.state == ChatSendState::Sent);
     let Some(thread) = context.thread_id.as_deref().filter(|_| delivered) else {
         return;
     };

@@ -15,6 +15,14 @@ pub(super) struct Probe {
     pub reduce_failures: std::sync::atomic::AtomicU32,
     pub history: Mutex<Vec<String>>,
     pub history_orders: Mutex<Vec<Option<HistoryOrder>>>,
+    pub history_thread: Mutex<Option<String>>,
+    pub history_events: Mutex<Vec<Value>>,
+}
+
+fn params(frame: &RuntimeFrame) -> &Value {
+    match frame {
+        RuntimeFrame::Request { params, .. } | RuntimeFrame::Notification { params, .. } => params,
+    }
 }
 
 struct Adapter(Arc<Probe>);
@@ -33,7 +41,12 @@ impl Adapter {
         }
         let index = cursor.and_then(|cursor| cursor.parse().ok()).unwrap_or(0);
         RuntimeResult::HistoryPage {
-            thread_id: thread_id.into(),
+            thread_id: self
+                .0
+                .history_thread
+                .lock()
+                .clone()
+                .unwrap_or_else(|| thread_id.into()),
             items: ids
                 .get(index)
                 .map(|id| codeterm_types::agent::chat_types::ChatMsg {
@@ -126,6 +139,7 @@ impl AgentProvider for Adapter {
             store_environment: Vec::new(),
             login: None,
             turn_scoped_requests: Vec::new(),
+            unwritten_refusal_codes: Vec::new(),
             request_methods: std::collections::BTreeMap::from([
                 (
                     "control".into(),
@@ -187,7 +201,13 @@ impl AgentProvider for Adapter {
                     } => self.history_page(thread_id, cursor.as_deref(), *order),
                     _ => RuntimeResult::Done,
                 },
-                events: None,
+                events: matches!(operation, RuntimeOperation::ReadHistory { .. }).then(|| {
+                    let events = self.0.history_events.lock();
+                    events
+                        .iter()
+                        .map(|event| serde_json::from_value(event.clone()).unwrap())
+                        .collect()
+                }),
                 notification: None,
             },
             RpcReply::Error { .. } => RuntimeStep::Refused {
@@ -211,7 +231,8 @@ impl AgentProvider for Adapter {
             .0
             .fail_next
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
-        if armed.is_ok() {
+        let poisoned = frames.iter().any(|frame| params(frame)["poison"] == true);
+        if armed.is_ok() || poisoned {
             self.0.reduce_failures.fetch_add(1, Ordering::SeqCst);
             return Err(codeterm_plugin::agent_runtime::RuntimeFailure::new(
                 RuntimeFailureCode::ProviderRefused,
@@ -223,7 +244,11 @@ impl AgentProvider for Adapter {
             events: if self.0.native_prompt.load(Ordering::SeqCst) {
                 frames.iter().filter_map(|frame| match frame {RuntimeFrame::Request {request_id,..} => Some(AgentRuntimeEvent::Prompt {thread_id:ctx.thread_id.clone().unwrap(),request_id:request_id.clone(),prompt:serde_json::from_value(json!({"question":"opaque","options":[{"label":"Allow","value":"yes"}]})).unwrap(),permission:None,file_diffs:None,elicitation:None}),_ => None}).collect()
             } else {
-                Vec::new()
+                frames
+                    .iter()
+                    .filter_map(|frame| params(frame).get("event"))
+                    .map(|event| serde_json::from_value(event.clone()).unwrap())
+                    .collect()
             },
         })
     }
@@ -304,8 +329,7 @@ pub(super) fn scene() -> Scene {
         turn_requests: Mutex::new(HashMap::new()),
         hook_state: Mutex::new(Value::Null),
         maps: Mutex::new(super::super::events::RuntimeMaps::default()),
-        provider_operation_failures: std::sync::atomic::AtomicU32::new(0),
-        bookkeeping_warning_emitted: std::sync::atomic::AtomicBool::new(false),
+        bookkeeping: Default::default(),
         transcript_io: Default::default(),
         prompts: Mutex::new(HashMap::new()),
         prompts_cancelled: std::sync::atomic::AtomicBool::new(false),

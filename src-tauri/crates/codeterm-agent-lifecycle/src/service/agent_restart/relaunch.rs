@@ -17,21 +17,22 @@ pub(super) fn build_relaunch(
     svc: &ServiceContext,
     snap: &TabRestartSnapshot,
     session_present: bool,
-) -> Option<Relaunch> {
+) -> Result<Relaunch, String> {
     let provider = snap.target_provider.as_deref().unwrap_or(&snap.provider);
     let provider_changed = provider != snap.provider;
     let confined = svc.mux.read().get_tab(&snap.tab_id).is_some_and(|tab| {
         tab.restorable_launch.execution_sandbox.is_some() || tab.neighbor_authority.is_some()
     });
+    let no_command = || format!("provider {provider} returned no launch command");
     if confined {
         if provider_changed {
-            return None;
+            return Err(no_command());
         }
-        return recorded_launch_relaunch(svc, snap, session_present, None);
+        return recorded_launch_relaunch(svc, snap, session_present, None)?.ok_or_else(no_command);
     }
     if !provider_changed {
-        if let Some(relaunch) = recorded_launch_relaunch(svc, snap, session_present, None) {
-            return Some(relaunch);
+        if let Some(relaunch) = recorded_launch_relaunch(svc, snap, session_present, None)? {
+            return Ok(relaunch);
         }
     }
     let mut task = (!session_present)
@@ -56,12 +57,13 @@ pub(super) fn build_relaunch(
             history,
         ));
     }
-    build_relaunch_command(svc, snap, provider, session_present, task.as_deref()).map(|command| {
-        Relaunch {
+    build_relaunch_command(svc, snap, provider, session_present, task.as_deref())
+        .filter(|command| !command.trim().is_empty())
+        .map(|command| Relaunch {
             command: command.with_stub(provider),
             task,
-        }
-    })
+        })
+        .ok_or_else(no_command)
 }
 
 /// The restore seam: model, effort, args and identity instructions come from
@@ -73,6 +75,8 @@ pub(super) fn build_account_relaunch(
     target: &crate::service::agent_lifecycle::AccountRestartTarget,
 ) -> Option<Relaunch> {
     recorded_launch_relaunch(svc, snap, true, Some(target))
+        .ok()
+        .flatten()
 }
 
 fn recorded_launch_relaunch(
@@ -80,7 +84,7 @@ fn recorded_launch_relaunch(
     snap: &TabRestartSnapshot,
     session_present: bool,
     account: Option<&crate::service::agent_lifecycle::AccountRestartTarget>,
-) -> Option<Relaunch> {
+) -> Result<Option<Relaunch>, String> {
     let structured_prompt_server = svc
         .agent_registry
         .with_provider(&snap.provider, |provider| {
@@ -89,7 +93,9 @@ fn recorded_launch_relaunch(
         .unwrap_or(false);
     let (mut launch_parameters, resolved_model) = {
         let mux = svc.mux.read();
-        let tab = mux.get_tab(&snap.tab_id)?;
+        let Some(tab) = mux.get_tab(&snap.tab_id) else {
+            return Ok(None);
+        };
         (
             tab.restorable_launch.clone(),
             tab.agent_provider_resolved_model.clone(),
@@ -104,7 +110,7 @@ fn recorded_launch_relaunch(
     if account.is_none()
         && ((structured_prompt_server && !model_config_capable) || !launch_parameters.captured)
     {
-        return None;
+        return Ok(None);
     }
     let permission_bypass_authorization = match restore_permission_bypass_authorization(
         &svc,
@@ -119,7 +125,7 @@ fn recorded_launch_relaunch(
                 "[agent-restart] refusing policy downgrade for provider={}: {error}",
                 snap.provider
             );
-            return None;
+            return Ok(None);
         }
     };
     if let Some(account) = account {
@@ -145,10 +151,13 @@ fn recorded_launch_relaunch(
         Some(account) => {
             input.prepared_command_with_invocation(svc, &snap.tab_id, account.invocation.clone())
         }
-        None => input.prepared_command(svc, &snap.tab_id),
-    }?;
+        None => input.prepared_command(svc, &snap.tab_id)?,
+    };
+    let Some(command) = command else {
+        return Ok(None);
+    };
     if command.trim().is_empty() {
-        return None;
+        return Ok(None);
     }
     // The fresh builder already wrapped its command in the dev stub.
     let command = if input.params.resume_session_id.is_some() {
@@ -156,10 +165,10 @@ fn recorded_launch_relaunch(
     } else {
         command
     };
-    Some(Relaunch {
+    Ok(Some(Relaunch {
         command,
         task: input.launch_task,
-    })
+    }))
 }
 
 #[cfg(test)]

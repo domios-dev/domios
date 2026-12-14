@@ -48,6 +48,27 @@ pub(super) fn identity(
     Some(identity)
 }
 
+/// A past-due subscription carries the same codes as a disabled organization; only the billing page tells them apart.
+fn error_kind(record: &Value) -> ApiErrorKind {
+    match ApiErrorKind::from_error(record.get("error"), record) {
+        ApiErrorKind::Authentication if billing_page(record).is_some() => ApiErrorKind::Billing,
+        kind => kind,
+    }
+}
+
+fn billing_page(record: &Value) -> Option<String> {
+    static PAGE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"https://[A-Za-z0-9.-]+/settings/billing").expect("billing page pattern")
+    });
+    record["message"]["content"]
+        .as_array()?
+        .iter()
+        .filter(|part| part["type"] == "text")
+        .filter_map(|part| part["text"].as_str())
+        .find_map(|text| PAGE.find(text))
+        .map(|page| page.as_str().to_string())
+}
+
 pub(super) fn session(record: &Value) -> Option<SessionObservations> {
     let permission_mode = record
         .get("permissionMode")
@@ -59,7 +80,7 @@ pub(super) fn session(record: &Value) -> Option<SessionObservations> {
             signal.retryable_kind
                 == Some(codeterm_provider_signals::RuntimeRetryableErrorKind::OutputLimit)
         });
-    let api_error = is_error.then(|| ApiErrorKind::from_error(record.get("error"), record));
+    let api_error = is_error.then(|| error_kind(record));
     log::debug!("[provider-access] Claude record error={api_error:?}");
     let clears_api_error = record.get("type").and_then(Value::as_str) == Some("assistant")
         && !is_error
@@ -78,6 +99,9 @@ pub(super) fn session(record: &Value) -> Option<SessionObservations> {
         clears_api_error,
         retry_after_secs: ApiErrorKind::retry_after(record.get("error"), record),
         turn_id: ApiErrorKind::turn_id(record),
+        action_url: (api_error == Some(ApiErrorKind::Billing))
+            .then(|| billing_page(record))
+            .flatten(),
         retrying: ApiErrorKind::retrying(record.get("error"), record),
     })
 }

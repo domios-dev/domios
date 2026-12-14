@@ -1,7 +1,17 @@
 use super::*;
 use crate::js_runtime::scan_roots;
 
-const ID: &str = "claude";
+/// Any bundled plugin that loads as a provider; the fallback must not depend on which one.
+fn bundled_provider_id() -> &'static str {
+    ids()
+        .into_iter()
+        .find(|id| {
+            let plugins = tempfile::tempdir().unwrap();
+            extract_to(id, plugins.path()).unwrap();
+            !scan_roots(&[plugins.path().to_path_buf()]).0.is_empty()
+        })
+        .expect("the bundle ships a provider plugin")
+}
 
 fn manifest_with(installed: &std::path::Path, edit: impl FnOnce(&mut serde_json::Value)) {
     let path = installed.join("plugin.json");
@@ -23,9 +33,10 @@ fn loaded_version(root: &std::path::Path) -> Option<String> {
 fn a_rolled_back_host_runs_the_bundle_and_returns_to_the_newer_copy_once_it_loads() {
     let root = tempfile::tempdir().unwrap();
     let plugins = root.path().join("plugins");
-    let installed = plugins.join(ID);
-    extract_to(ID, &plugins).unwrap();
-    let bundled = embedded_version(ID).unwrap();
+    let id = bundled_provider_id();
+    let installed = plugins.join(id);
+    extract_to(id, &plugins).unwrap();
+    let bundled = embedded_version(id).unwrap();
 
     manifest_with(&installed, |manifest| {
         manifest["version"] = "9999.0.0".into();

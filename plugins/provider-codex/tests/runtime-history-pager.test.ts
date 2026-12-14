@@ -84,3 +84,33 @@ assert.equal(projected.result.items[0].id,"huge");
 assert.match(projected.result.items[0].content,/truncated/);
 assert.ok(Buffer.byteLength(JSON.stringify(projected)) < HISTORY_CHUNK_BYTES);
 console.log("PASS adaptive limits 16 -> 8 -> 4 -> 2 -> 1, cursor retained, truncated row delivered");
+
+// A lost turn/completed is recovered only when the turn record and the thread status agree.
+{
+  const request = (step:RuntimeStep) => {
+    if (step.kind !== "continue" || step.plan.action.kind !== "request") throw new Error("No request");
+    return {method:step.plan.action.call.method,state:step.plan.state as Record<string,unknown>};
+  };
+  const turnPage = (status:string, active?:string) => request(pagedHistoryResponse(initial,plan(initial).state as Record<string,unknown>,
+    success({data:[{id:"turn",status}],nextCursor:"older"}),active));
+  const ends = (status:string, confirmation:RpcReply) => {
+    const confirm = turnPage(status,"turn");
+    assert.equal(confirm.method,"thread/read");
+    const items = request(pagedHistoryResponse(initial,confirm.state,confirmation,"turn"));
+    assert.equal(items.method,"thread/items/list");
+    const page = pagedHistoryResponse(initial,items.state,success({data:[],nextCursor:"more"}),"turn");
+    if (page.kind !== "complete" || page.result.kind !== "historyPage") throw new Error("No page");
+    assert.ok(!page.result.nextCursor?.includes("ended"));
+    return page.events;
+  };
+  const thread = (type:string, id="own-thread") => success({thread:{id,status:{type}}});
+  const idle = {kind:"turnState",threadId:"own-thread",turnId:"turn",state:"idle"};
+  assert.deepEqual(ends("completed",thread("idle")),[idle]);
+  assert.deepEqual(ends("interrupted",thread("idle")),[{...idle,detail:"interrupted"}]);
+  assert.deepEqual(ends("failed",thread("idle")),[{...idle,detail:"failed"}]);
+  for (const other of [thread("active"),thread("notLoaded"),thread("idle","foreign"),{kind:"error",error:{code:-32601,message:"opaque"}} as RpcReply])
+    assert.equal(ends("interrupted",other),undefined);
+  for (const [status,active] of [["inProgress","turn"],["completed","another-turn"],["completed",undefined]] as const)
+    assert.equal(turnPage(status,active).method,"thread/items/list");
+  console.log("PASS lost turn end: needs a terminal turn and an idle thread, never a guess");
+}

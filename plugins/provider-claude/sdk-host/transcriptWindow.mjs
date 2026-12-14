@@ -7,6 +7,8 @@ import { unansweredTurnReplies, withQueuedPrompt } from "./transcriptRecords.mjs
 export const WINDOW_BYTES = 1024 * 1024;
 /** A larger record is reported by its identity only. */
 export const MAX_RECORD_BYTES = 16 * 1024 * 1024;
+/** More than this written since a message was sent is not searched for it. */
+export const MAX_SEARCH_BYTES = 64 * 1024 * 1024;
 const SCAN_BYTES = 64 * 1024;
 const ANCHOR_BYTES = 4096;
 const NEWLINE = 10;
@@ -28,7 +30,7 @@ async function isFile(file) {
 }
 
 /** Path of exactly this session's transcript, or of one of its sub-agents; null when the store has none. */
-async function findTranscript(env, { cwd, sessionId, agentId = null }) {
+export async function findTranscript(env, { cwd, sessionId, agentId = null }) {
   if (!SESSION_ID.test(sessionId) || (agentId !== null && !SESSION_ID.test(agentId))) return null;
   const configDir = (env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude")).normalize("NFC");
   const projects = path.join(configDir, "projects");
@@ -51,7 +53,7 @@ async function findTranscript(env, { cwd, sessionId, agentId = null }) {
   return null;
 }
 
-async function readRange(handle, start, end) {
+export async function readRange(handle, start, end) {
   const buffer = Buffer.allocUnsafe(end - start);
   let filled = 0;
   while (filled < buffer.length) {
@@ -63,7 +65,7 @@ async function readRange(handle, start, end) {
 }
 
 /** Start of the line that contains the byte before `end`, or `end` itself when a newline is right before it. */
-async function lineStart(handle, end) {
+export async function lineStart(handle, end) {
   let position = end;
   while (position > 0) {
     const from = Math.max(0, position - SCAN_BYTES);
@@ -74,7 +76,7 @@ async function lineStart(handle, end) {
   return 0;
 }
 
-function parse(line) {
+export function parse(line) {
   try {
     const value = JSON.parse(line);
     return value && typeof value === "object" && !Array.isArray(value) ? value : null;
@@ -98,7 +100,7 @@ async function readIdentity(handle, start, end) {
 }
 
 /** One window of complete records that ends at `before`, or at the newest complete record. */
-async function readWindow(handle, before) {
+export async function readWindow(handle, before) {
   const end = before ?? await lineStart(handle, (await handle.stat()).size);
   const from = Math.max(0, end - WINDOW_BYTES);
   const buffer = await readRange(handle, from, end);
@@ -273,4 +275,36 @@ export function holdsConversation(env, session) {
 
 export function holdsUserMessage(env, session, uuid) {
   return transcriptHolds(env, session, (record) => record.type === "user" && record.uuid === uuid);
+}
+
+/** Where the transcript ends now. Taken before a message is written, its record can only come after this. */
+export async function markTranscript(env, { cwd, sessionId }) {
+  const file = await findTranscript(env, { cwd, sessionId });
+  return file ? { file, offset: (await fs.promises.stat(file)).size } : { file: null, offset: 0 };
+}
+
+/** The given user messages recorded after `mark`; null when the records there do not settle the question. */
+export async function userMessagesSince(env, { cwd, sessionId }, mark, uuids) {
+  const file = await findTranscript(env, { cwd, sessionId });
+  if (!file || (mark.file && mark.file !== file)) return null;
+  const handle = await fs.promises.open(file, "r");
+  try {
+    const { size } = await handle.stat();
+    if (size < mark.offset || size - mark.offset > MAX_SEARCH_BYTES) return null;
+    if (size === mark.offset) return new Set();
+    if (await lineStart(handle, size) !== size) return null;
+    const found = new Set();
+    for (let before = size; before > mark.offset;) {
+      const window = await readWindow(handle, before);
+      for (const { record } of window.records) {
+        if (record.type === "oversized_record") return null;
+        const { type, uuid } = withQueuedPrompt(record);
+        if (type === "user" && uuids.includes(uuid)) found.add(uuid);
+      }
+      before = window.start;
+    }
+    return found;
+  } finally {
+    await handle.close();
+  }
 }

@@ -30,6 +30,7 @@ impl RetainedInput {
             after_sequence: self.after_sequence,
             written: self.written,
             handed_off: self.handed_off,
+            accepted_after_sequence: None,
         }
     }
 }

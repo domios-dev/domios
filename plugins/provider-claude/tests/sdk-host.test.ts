@@ -178,9 +178,6 @@ try {
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
-        forkSession: async (sourceId: string) => ({
-          sessionId: sourceId === providerCorrelatedId ? "22222222-3333-4444-8555-666666666666" : "",
-        }),
         query: ({ prompt, options }: any) => {
           if (options.persistSession === false) {
             return makeProbeQuery({
@@ -251,53 +248,14 @@ try {
   const resumed = await apiMgr.handle("session/resume", { threadId: providerCorrelatedId, cwd: tmpDir });
   assert.equal(resumed.threadId, providerCorrelatedId);
 
-  // 8. Fork happens ONCE via real sdk.forkSession and never sets forkSession:true on subsequent turns.
+  // 8. A fork is a session of its own before its first turn, which resumes it like any other.
   const forked = await apiMgr.handle("session/fork", { sourceThreadId: providerCorrelatedId, cwd: tmpDir });
-  assert.equal(forked.threadId, "22222222-3333-4444-8555-666666666666");
+  assert.notEqual(forked.threadId, providerCorrelatedId);
   await apiMgr.handle("turn/start", { prompt: "after-fork", sendId: "s-3" });
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(turnOptionsSeen[2].resume, "22222222-3333-4444-8555-666666666666");
+  assert.equal(turnOptionsSeen[2].resume, forked.threadId);
   assert.equal(turnOptionsSeen[2].forkSession, undefined);
   await apiMgr.handle("session/close");
-
-  // 9. Deferred fork fallback (when sdk.forkSession is absent) sets forkSession:true ONLY on the first turn.
-  const deferredTurnOpts: any[] = [];
-  const deferredForkMgr = new ClaudeSdkSessionManager({
-    env: {
-      DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
-      HOME: "/home/owner",
-      DOMIOS_RUNTIME_BILLING_METHOD: "api",
-    },
-    nodeVersion: "v22.14.0",
-    sdkLoader: async () => ({
-      version: PINNED_SDK_VERSION,
-      module: {
-        query: ({ prompt, options }: any) => {
-          if (options.persistSession === false) {
-            return makeProbeQuery({ accountInfo: { apiKeySource: "user" } });
-          }
-          deferredTurnOpts.push(options);
-          const gen: any = (async function* () {
-            const first = (await prompt[Symbol.asyncIterator]().next()).value;
-            yield { type: "user", isReplay: true, uuid: first.uuid, session_id: "33333333-4444-4555-8666-777777777777", parent_tool_use_id: null, message: first.message };
-            yield { type: "result", subtype: "success", is_error: false, session_id: "33333333-4444-4555-8666-777777777777" };
-          })();
-          return gen;
-        },
-      },
-    }),
-  });
-  await deferredForkMgr.handle("initialize", { cwd: tmpDir });
-  await deferredForkMgr.handle("session/fork", { sourceThreadId: providerCorrelatedId, cwd: tmpDir });
-  await deferredForkMgr.handle("turn/start", { prompt: "fork-turn-1" });
-  await new Promise((r) => setTimeout(r, 20));
-  await deferredForkMgr.handle("turn/start", { prompt: "fork-turn-2" });
-  await new Promise((r) => setTimeout(r, 20));
-  assert.equal(deferredTurnOpts[0].resume, providerCorrelatedId);
-  assert.equal(deferredTurnOpts[0].forkSession, true);
-  assert.equal(deferredTurnOpts[1].resume, "33333333-4444-4555-8666-777777777777");
-  assert.equal(deferredTurnOpts[1].forkSession, undefined);
-  await deferredForkMgr.handle("session/close");
 
   // 10. Host-bound authority ignores untrusted RPC approval/billing params and strips ambient API keys under Subscription mode.
   const observedSubEnv: Record<string, string | undefined>[] = [];

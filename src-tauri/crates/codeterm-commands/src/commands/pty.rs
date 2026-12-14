@@ -346,7 +346,13 @@ pub async fn spawn_pty_core(
                     },
                     launch_parameters.clone(),
                 );
-                let resume_cmd = input.command(svc.as_ref(), pid);
+                let resume_cmd = match input.command(svc.as_ref(), pid) {
+                    Ok(command) => command,
+                    Err(reason) => {
+                        refuse_restored_snapshot_launch(svc.as_ref(), pid, &reason);
+                        return Ok(pty_id);
+                    }
+                };
                 if let Some(cmd) = resume_cmd {
                     dispatch_restored_snapshot_launch(svc.as_ref(), pid, &provider_id, &input, cmd);
                     should_fresh_launch = false;
@@ -380,7 +386,13 @@ pub async fn spawn_pty_core(
                 },
                 launch_parameters.clone(),
             );
-            let launch_cmd = input.command(svc.as_ref(), pid);
+            let launch_cmd = match input.command(svc.as_ref(), pid) {
+                Ok(command) => command,
+                Err(reason) => {
+                    refuse_restored_snapshot_launch(svc.as_ref(), pid, &reason);
+                    return Ok(pty_id);
+                }
+            };
             if let Some(cmd) = launch_cmd {
                 dispatch_restored_snapshot_launch(svc.as_ref(), pid, &provider_id, &input, cmd);
             } else {
@@ -389,13 +401,10 @@ pub async fn spawn_pty_core(
                     provider_id,
                     pid
                 );
-                if let Some(tab) = svc.mux.write().get_tab_mut(pid) {
-                    tab.agent_booting = false;
-                }
-                svc.emit_boot_stage(
+                refuse_restored_snapshot_launch(
+                    svc.as_ref(),
                     pid,
-                    BootStage::SpawnFailed,
-                    Some("provider did not produce a restored launch command"),
+                    "provider did not produce a restored launch command",
                 );
             }
         }
@@ -454,6 +463,20 @@ async fn materialize_restored_pty_with_claim(
     timing::blocking("restore_materialize", move || materialize(&claim))
         .await
         .map_err(|error| format!("restore materialization task failed: {error}"))?
+}
+
+/// Keeps the saved session, so the tab can be started again in place.
+fn refuse_restored_snapshot_launch(
+    svc: &codeterm_service_core::service::ServiceContext,
+    tab_id: &str,
+    reason: &str,
+) {
+    log::warn!("[resume] Tab {tab_id} was not started: {reason}");
+    if let Some(tab) = svc.mux.write().get_tab_mut(tab_id) {
+        tab.agent_booting = false;
+    }
+    svc.emit_boot_stage(tab_id, BootStage::SpawnFailed, Some(reason));
+    svc.emit_state_changed(MuxEmitCause::TabLifecycle);
 }
 
 fn dispatch_restored_snapshot_launch(

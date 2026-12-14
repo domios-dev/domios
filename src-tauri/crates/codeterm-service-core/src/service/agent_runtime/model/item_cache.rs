@@ -2,6 +2,9 @@ use super::HistoryBackfill;
 use codeterm_types::agent::chat_types::ChatMsg;
 use std::collections::{HashMap, HashSet, VecDeque};
 
+mod missed;
+mod settled;
+
 pub const REREADABLE_CACHE_ROWS: usize = 400;
 pub const REREADABLE_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
@@ -20,6 +23,7 @@ pub struct ItemCache {
     pub(super) history_origin: HashSet<String>,
     archive_tracking: bool,
     archive_dirty: HashSet<String>,
+    evicted: settled::EvictedRows,
 }
 impl ItemCache {
     pub(in crate::service::agent_runtime) fn rows(
@@ -75,6 +79,7 @@ impl ItemCache {
                 break;
             };
             self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
+            self.evicted.remember(&row);
             self.positions.remove(&row.id);
             if let Some(source) = Self::user_source_id(&row) {
                 self.user_source_ids.remove(source);
@@ -205,10 +210,15 @@ impl ItemCache {
         self.evict();
         landed
     }
-    pub fn reconcile_live(&mut self, mut item: ChatMsg, at: u64) -> ChatMsg {
+    pub fn reconcile_live(&mut self, item: ChatMsg, at: u64) -> ChatMsg {
         if self.backfill != HistoryBackfill::Complete {
             self.live_during_backfill.insert(item.id.clone());
         }
+        let item = self.stamped(item, at);
+        self.reconcile(item)
+    }
+    /// Fills what this update leaves out from the row it updates, and times from the host clock.
+    fn stamped(&self, mut item: ChatMsg, at: u64) -> ChatMsg {
         if item.timestamp.is_none() {
             item.timestamp = self
                 .index(&item.id)
@@ -222,7 +232,14 @@ impl ItemCache {
                 item.tool_kind = item.tool_kind.or_else(|| previous.tool_kind.clone());
                 item.tool_name = item.tool_name.or_else(|| previous.tool_name.clone());
                 item.tool_input = item.tool_input.or_else(|| previous.tool_input.clone());
+                item.tool_args = item.tool_args.or_else(|| previous.tool_args.clone());
                 item.attachments = item.attachments.or_else(|| previous.attachments.clone());
+                item.tool_summary = item.tool_summary.or_else(|| previous.tool_summary.clone());
+                // A provider that had no room for these leaves them out; a failed call drops them.
+                if matches!(status, "running" | "completed") {
+                    item.tool_edits = item.tool_edits.or_else(|| previous.tool_edits.clone());
+                    item.file_diffs = item.file_diffs.or_else(|| previous.file_diffs.clone());
+                }
                 if item.tool_background_task_id.is_some()
                     && item.tool_background_task_id == previous.tool_background_task_id
                 {
@@ -241,11 +258,14 @@ impl ItemCache {
                     .or(Some(at));
             }
         }
-        self.reconcile(item)
+        item
     }
-    pub fn reconcile(&mut self, mut item: ChatMsg) -> ChatMsg {
+    fn normalized(mut item: ChatMsg) -> ChatMsg {
         crate::service::tab_chat::fork_history::sanitize_row_fork_cursor(&mut item);
-        item = item.with_segments();
+        item.with_segments()
+    }
+    pub fn reconcile(&mut self, item: ChatMsg) -> ChatMsg {
+        let mut item = Self::normalized(item);
         if self.archive_tracking {
             self.archive_dirty.insert(item.id.clone());
         }
@@ -371,6 +391,29 @@ impl ItemCache {
             }
         }
         true
+    }
+    /// Drops a row shown for a message that turned out never to have reached the agent.
+    pub fn withdraw(&mut self, id: &str) {
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let Some(row) = self.items.remove(index) else {
+            return;
+        };
+        self.positions.remove(id);
+        for (offset, later) in self.items.iter().enumerate().skip(index) {
+            self.positions
+                .insert(later.id.clone(), self.head + offset as i64);
+        }
+        if let Some(source) = Self::user_source_id(&row) {
+            self.user_source_ids.remove(source);
+        }
+        self.history_origin.remove(id);
+        self.live_during_backfill.remove(id);
+        self.archive_dirty.remove(id);
+        if self.rereadable {
+            self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
+        }
     }
     pub fn last_message_id(&self) -> Option<&str> {
         self.items.back().map(|row| row.id.as_str())

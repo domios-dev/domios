@@ -412,6 +412,19 @@ and answers in its own reply. Return a `refused` step with `beforeAcceptance: tr
 only when the agent proved it did not take the input; the host holds it for the
 next prompt. Any other failure stays uncertain and is never resent.
 
+`midTurnReply` beside it states what that reply proves. Without it the reply is the
+delivery evidence. `"queued"`: the reply proves the write only and must come at once;
+emit `sendEvidence` for the running turn when the model reads the input. `"turn"`:
+the joined request is another prompt that replaces the running one at the agent. The
+host keeps the first request as the turn's owner, hands `runtimeResponse` only the
+reply that ends the turn, and reports in `streamWindow.turnRequests` the sequence
+after which each joined prompt was accepted (`acceptedAfterSequence`). Acceptance is
+not reading. In both modes the send has no deadline: without evidence the end of the
+turn leaves it unconfirmed, and it is never resent.
+When a stop makes the agent give written input back, emit `sendWithdrawn` before the
+turn's end, but only with proof that the model never read it. The send then fails as
+`withdrawn_unread` and Chat offers to send it again.
+
 For an HTTP/SSE provider with `completionEvents: true`, a joined request's reply
 acknowledges admission only. Original execution completion retires the live
 request, including a lost reply. Up to eight late write witnesses and their
@@ -434,6 +447,16 @@ the completion reply, then settles interrupted with a visible notice. Ordinary
 request and operation deadlines continue to apply to undeclared operations.
 This declaration grants no new filesystem, environment, network or host API
 authority.
+
+A runtime that also starts turns without any host request declares
+`interrupt.agentStartedTurns: true`. It must report the start and the end of
+every such turn through `turnState`. Stop then interrupts that turn and waits for
+its reported end; without the declaration, a turn no request owns ends in the
+host at once. `unwrittenRefusalCodes` lists the JSON-RPC error codes a submit
+returns only before its prompt reaches the agent. Such a refusal, returned with
+`beforeAcceptance: true`, fails the send with its reason and lets the owner retry
+it. List no code that a busy agent may return for a prompt it still records:
+every other refusal stays unconfirmed and is never resent.
 
 For declared turn-scoped reducers, `RuntimeContext.streamWindow` supplies aligned
 `frameSequences` and `turnRequests` containing the send/turn identity, the

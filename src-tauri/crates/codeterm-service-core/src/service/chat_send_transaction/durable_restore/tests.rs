@@ -7,6 +7,7 @@ fn receipt(id: &str, sequence: u64) -> UserSendReceipt {
         client_token: Some(format!("token-{id}")),
         ledger_sequence: sequence,
         state: ReceiptState::Failed,
+        reason: None,
         queue_edit: None,
         provider_id: None,
         session_id: None,
@@ -158,5 +159,19 @@ fn durable_exact_delivery_upgrades_an_existing_uncertain_status() {
     assert_eq!(
         ledger.status(&send.send_id).unwrap().state,
         ChatSendState::Sent
+    );
+}
+
+#[test]
+fn a_withdrawn_receipt_restores_as_proven_unread() {
+    let ledger = ChatSendLedger::default();
+    let mut withdrawn = receipt("withdrawn", 1);
+    withdrawn.state = ReceiptState::Withdrawn;
+    ledger.restore_user_receipt(&withdrawn);
+    let status = ledger.status("withdrawn").unwrap();
+    assert_eq!(status.state, ChatSendState::Failed);
+    assert_eq!(
+        status.error.as_deref(),
+        Some(super::super::RPC_WITHDRAWN_UNREAD)
     );
 }

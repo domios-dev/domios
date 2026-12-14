@@ -724,6 +724,7 @@ impl ServiceContext {
         match new_state.state {
             TimelineState::Working => {
                 if let Some(status) = status {
+                    super::provider_signals::observe_status(self, &tab_id, pty_id, &status);
                     new_state.status_line = Some(status.line);
                     new_state.phase = status.phase;
                     new_state.elapsed_ms = status.elapsed_ms;

@@ -516,6 +516,9 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::ChatItemAppend { .. } | AgentRuntimeEvent::ChatItemPatch { .. } => {
             unreachable!("stream updates require translate_with_items")
         }
+        AgentRuntimeEvent::SendWithdrawn { .. } => {
+            unreachable!("withdrawn sends settle before translation")
+        }
         AgentRuntimeEvent::ChatItem { thread_id, item } => RuntimeEvent::ItemUpdated {
             thread_id: thread_id.clone(),
             item: item.clone(),

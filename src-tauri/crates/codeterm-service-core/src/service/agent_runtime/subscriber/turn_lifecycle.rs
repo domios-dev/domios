@@ -77,7 +77,8 @@ pub(super) fn prepare(
 ) -> bool {
     if let RuntimeEvent::ItemUpdated { thread_id, item } = event {
         reconcile_finished_item(session, thread_id, item);
-        return true;
+        // Providers forget finished tools, so only the host can tell a late start from a new one.
+        return !session.cache.lock().reopens(item);
     }
     let RuntimeEvent::TurnUpdated {
         thread_id,
@@ -118,6 +119,12 @@ pub(super) fn prepare(
             }
         }
     } else if root {
+        // A reply or a history read may report an end that its own event already reported.
+        if turn_id.as_deref().is_some_and(|turn| {
+            current != Some(turn) && session.completions.lock().contains(thread_id, turn)
+        }) {
+            return false;
+        }
         let include_unscoped =
             super::super::model::accepts_turn_transition(current, turn_id.as_deref(), state);
         settle_tools(

@@ -49,6 +49,15 @@ module.exports = {
 
 #[tokio::test]
 async fn http_ack_keeps_written_evidence_window_until_own_completion_event() {
+    receipt_leaves_the_turn_open(r#","result":{}}"#).await;
+}
+
+#[tokio::test]
+async fn an_unreadable_receipt_leaves_the_turn_to_its_completion_event() {
+    receipt_leaves_the_turn_open(r#","result":{"cut":"#).await;
+}
+
+async fn receipt_leaves_the_turn_open(receipt: &str) {
     let (fixture, tab, peer, _cleanup) = runtime_fixture_turn_scoped(ACK_SOURCE);
     let session = engine::for_tab(&tab).unwrap();
     *session.adapter.lock() = Some(adapter(true, ACK_SOURCE));
@@ -69,7 +78,7 @@ async fn http_ack_keeps_written_evidence_window_until_own_completion_event() {
         peer.read_line(&mut line).await.unwrap();
         let request: Value = serde_json::from_str(&line).unwrap();
         peer.get_mut()
-            .write_all(format!("{{\"id\":{},\"result\":{{}}}}\n", request["id"]).as_bytes())
+            .write_all(format!("{{\"id\":{}{receipt}\n", request["id"]).as_bytes())
             .await
             .unwrap();
         loop {
@@ -132,6 +141,7 @@ fn handed_off_turn(session: &Session) -> Arc<PendingTurn> {
         observed: AtomicBool::new(false),
         had_predecessor: false,
         input_only: false,
+        link: Default::default(),
         started_at: now(),
         order: 1,
         activity: tokio::sync::OnceCell::new(),

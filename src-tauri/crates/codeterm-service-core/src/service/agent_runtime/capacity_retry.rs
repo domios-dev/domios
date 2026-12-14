@@ -5,6 +5,7 @@ use codeterm_plugin::agent_runtime::{
     RuntimeErrorSignal, RuntimeRetryableErrorKind, RuntimeTurnDetail, RuntimeTurnState,
 };
 
+mod access;
 pub(super) mod notice;
 pub(crate) mod transcript;
 
@@ -36,6 +37,7 @@ pub(super) struct RetryState {
     stopped: bool,
     reason: Option<String>,
     last_failure: Option<String>,
+    refused_turn: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -49,6 +51,12 @@ enum Decision {
 }
 
 impl RetryState {
+    /// The failed send carries its own reason and Retry, so this turn end adds no second one.
+    pub(super) fn settled_without_agent(&mut self, turn: &str) {
+        self.error = None;
+        self.last_failure = Some(turn.into());
+    }
+
     fn clear_cycle(&mut self) {
         self.attempts = 0;
         self.output_continued = false;
@@ -194,6 +202,7 @@ pub(super) async fn observe(
     event: &RuntimeEvent,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
+    access::observe(svc, session, event).await?;
     if crate::service::provider_accounts::runtime_observe(svc, session, event) {
         remove_pending(
             svc,

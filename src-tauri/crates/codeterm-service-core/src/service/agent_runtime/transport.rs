@@ -476,8 +476,12 @@ pub(crate) async fn submit_loaded(
             send_id,
             turn_id,
         }) if thread_id == thread && send_id == pending.send_id => {
-            let asynchronous_input =
-                joins_turn && super::turn_requests::completes_with_events(session);
+            use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
+            let reply_meaning = super::turn_requests::joined::reply_meaning(session);
+            let open_until_evidence = joins_turn && !reply_meaning.is_delivered();
+            let queued_by_agent = joins_turn && reply_meaning == RuntimeMidTurnReply::Queued;
+            let asynchronous_input = open_until_evidence
+                || joins_turn && super::turn_requests::completes_with_events(session);
             let joined_turn = turn_id
                 .clone()
                 .filter(|_| joins_turn && !asynchronous_input);
@@ -506,10 +510,26 @@ pub(crate) async fn submit_loaded(
                     current.active_turn_id = Some(turn);
                 }
             }
-            if let Some(status) = svc.chat_send_ledger.mark_rpc_accepted(&pending.send_id) {
+            let status = if open_until_evidence {
+                svc.chat_send_ledger
+                    .mark_rpc_queued_by_agent(&pending.send_id)
+            } else {
+                svc.chat_send_ledger.mark_rpc_accepted(&pending.send_id)
+            };
+            if let Some(status) = status {
                 svc.ui.emit(
                     "chat-send-status",
                     serde_json::to_value(status).unwrap_or_default(),
+                );
+            }
+            if let Some(turn) = submitted_turn.filter(|_| queued_by_agent) {
+                super::turn_requests::joined::await_evidence(
+                    svc,
+                    session,
+                    process,
+                    &context,
+                    &pending.send_id,
+                    turn,
                 );
             }
             if let Some(turn) = joined_turn {

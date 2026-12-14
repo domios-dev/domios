@@ -351,8 +351,9 @@ check("claim evidence is emitted once",()=> {
   const reduction = hooks.runtimeReduce(ctx,null,[entry.frame,entry.frame]);
   assert.equal(reduction.events.filter(e=>e.kind === "sendEvidence").length,1);
 });
+const started=(id:string,type:string,turnId="turn-a"):RuntimeFrame=>({kind:"notification",method:"item/started",params:{threadId:ctx.threadId!,turnId,item:{id,type,status:"inProgress"}}});
 check("delta batches preserve final state and publish only the final row",()=> {
-  const frames:RuntimeFrame[] = ["a","b","c"].map(delta=>({kind:"notification",method:"item/agentMessage/delta",params:{threadId:ctx.threadId!,turnId:"turn-a",itemId:"stream",delta}}));
+  const frames:RuntimeFrame[] = [started("stream","agentMessage"),...["a","b","c"].map((delta):RuntimeFrame=>({kind:"notification",method:"item/agentMessage/delta",params:{threadId:ctx.threadId!,turnId:"turn-a",itemId:"stream",delta}}))];
   const batch = hooks.runtimeReduce(ctx,null,frames);
   let state:JsonValue = null;const events:AgentEvent[]=[];
   for (const frame of frames) {const step=hooks.runtimeReduce(ctx,state,[frame]);state=step.state;events.push(...step.events);}
@@ -376,6 +377,7 @@ check("fixture oracle detects corrupted expected content",()=> {
 console.log(`runtime hooks: ${count} checks passed (12 shared scenarios)`);
 check("reasoning summary and content streams stay separate",()=> {
   const frames:RuntimeFrame[]=[
+    started("r","reasoning"),
     {kind:"notification",method:"item/reasoning/textDelta",params:{threadId:ctx.threadId!,turnId:"turn-a",itemId:"r",contentIndex:0,delta:"private content"}},
     {kind:"notification",method:"item/reasoning/summaryTextDelta",params:{threadId:ctx.threadId!,turnId:"turn-a",itemId:"r",summaryIndex:0,delta:"summary"}},
     {kind:"notification",method:"item/reasoning/summaryTextDelta",params:{threadId:ctx.threadId!,turnId:"turn-a",itemId:"r",summaryIndex:1,delta:"second"}},
@@ -786,11 +788,11 @@ check("item snapshots retain streamed output only when the final field is absent
     const method=type === "agentMessage" ? "item/agentMessage/delta" : "item/commandExecution/outputDelta";
     const frame:RuntimeFrame={kind:"notification",method,params:{threadId:ctx.threadId!,turnId:"turn-a",itemId:"streamed",delta:"kept"}};
     const completed:RuntimeFrame={kind:"notification",method:"item/completed",params:{threadId:ctx.threadId!,turnId:"turn-a",item:{id:"streamed",type,status:"completed"}}};
-    const result=hooks.runtimeReduce(ctx,null,[frame,completed]);
+    const result=hooks.runtimeReduce(ctx,null,[started("streamed",type),frame,completed]);
     const row=result.events.filter(event=>event.kind === "chatItem").at(-1);if(row?.kind !== "chatItem")throw new Error("Expected item");
     assert.equal(type === "agentMessage" ? row.item.content : row.item.toolResult,"kept");
     const final={...completed,params:{threadId:ctx.threadId!,turnId:"turn-a",item:{id:"streamed",type,status:"completed",[type === "agentMessage" ? "text" : "aggregatedOutput"]:""}}} as RuntimeFrame;
-    const authoritative=hooks.runtimeReduce(ctx,null,[frame,final]).events.filter(event=>event.kind === "chatItem").at(-1);
+    const authoritative=hooks.runtimeReduce(ctx,null,[started("streamed",type),frame,final]).events.filter(event=>event.kind === "chatItem").at(-1);
     if(authoritative?.kind !== "chatItem")throw new Error("Expected final item");
     assert.equal(type === "agentMessage" ? authoritative.item.content : authoritative.item.toolResult,"");
   }
@@ -1039,12 +1041,14 @@ check("compaction stays Compacting across thread status updates and adds no earl
 });
 check("reasoning summary part boundaries and live patch updates reduce into rows",()=> {
   const parts=hooks.runtimeReduce(ctx,null,[
+    started("r","reasoning","t"),
     {kind:"notification",method:"item/reasoning/summaryPartAdded",params:{threadId:ctx.threadId!,turnId:"t",itemId:"r",summaryIndex:0}},
     {kind:"notification",method:"item/reasoning/summaryTextDelta",params:{threadId:ctx.threadId!,turnId:"t",itemId:"r",summaryIndex:0,delta:"one"}},
     {kind:"notification",method:"item/reasoning/summaryPartAdded",params:{threadId:ctx.threadId!,turnId:"t",itemId:"r",summaryIndex:1}},
   ]).events;
   assert.equal(parts.length,1);const row=parts[0];assert.ok(row.kind === "chatItem");assert.equal(row.item.content,"one");
   const patch=hooks.runtimeReduce(ctx,null,[
+    started("p","fileChange","t"),
     {kind:"notification",method:"item/fileChange/outputDelta",params:{threadId:ctx.threadId!,turnId:"t",itemId:"p",delta:"applying"}},
     {kind:"notification",method:"item/fileChange/patchUpdated",params:{threadId:ctx.threadId!,turnId:"t",itemId:"p",changes:[{path:"notes.txt",kind:{type:"add"},diff:"rain\n"}]}},
   ]).events;
@@ -1088,8 +1092,8 @@ check("stalled call remains running until the exact superseding turn event",()=>
   assert.equal(last?.kind,"turnState");
   if(last?.kind === "turnState") assert.equal(last.state,"working");
   const finished=hooks.runtimeReduce(fixture.context,prefix.state,frames.slice(4));
-  const state=plain(finished.state) as {items:Record<string,{toolStatus:string}>};
-  assert.equal(state.items["call-stalled"].toolStatus,"abandoned");
+  const stalled=finished.events.find(event=>event.kind === "chatItem" && event.item.id === "call-stalled");
+  assert.equal(stalled?.kind === "chatItem" && stalled.item.toolStatus,"abandoned");
   assert.equal(finished.events.filter(event=>event.kind === "chatItem" && event.item.systemSubtype === "turn_abandoned").length,1);
   assert.equal(hooks.runtimeReduce(fixture.context,finished.state,[frames[4]]).events.some(event=>event.kind === "chatItem"),false);
   const late:RuntimeFrame={kind:"notification",method:"item/completed",params:{threadId:fixture.context.threadId!,turnId:"turn-stalled",item:{id:"call-stalled",type:"commandExecution",status:"completed"}}};
