@@ -612,6 +612,12 @@ pub enum RuntimeResult {
         /// This agent takes input into a running turn, as it declared for this process.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         mid_turn_input: bool,
+        /// What this agent's reply to input joined into a running turn proves.
+        #[serde(
+            default,
+            skip_serializing_if = "super::RuntimeMidTurnReply::is_delivered"
+        )]
+        mid_turn_reply: super::RuntimeMidTurnReply,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         session_capabilities: Option<RuntimeSessionCapabilities>,

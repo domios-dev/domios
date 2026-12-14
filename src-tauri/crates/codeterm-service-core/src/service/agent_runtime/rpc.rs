@@ -27,6 +27,7 @@ type Pending = oneshot::Sender<Result<TurnReply, RuntimeFailure>>;
 type PendingResponse = oneshot::Receiver<Result<TurnReply, RuntimeFailure>>;
 type WriteReceipt = oneshot::Receiver<Result<(), RuntimeFailure>>;
 
+#[derive(Clone)]
 pub(super) struct TurnReply {
     pub result: Reply,
     pub through: u64,
@@ -82,6 +83,11 @@ impl WriteWitness {
     /// Exact own-session echo of this request's prompt: admission proof independent of the reply.
     pub(super) fn own_echo(&self) {
         self.apply(AdmissionInput::OwnEcho);
+    }
+    /// The request's own reply already proved its write.
+    pub(super) fn prove_written(&self) {
+        self.begin(0);
+        self.finish(Ok(()));
     }
     fn finish(&self, result: Result<(), RuntimeFailure>) {
         self.apply(match result {

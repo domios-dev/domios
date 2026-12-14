@@ -412,6 +412,16 @@ and answers in its own reply. Return a `refused` step with `beforeAcceptance: tr
 only when the agent proved it did not take the input; the host holds it for the
 next prompt. Any other failure stays uncertain and is never resent.
 
+`midTurnReply` beside it states what that reply proves. Without it the reply is the
+delivery evidence. `"queued"`: the reply proves the write only and must come at once;
+emit `sendEvidence` for the running turn when the model reads the input. `"turn"`:
+the joined request is another prompt that replaces the running one at the agent. The
+host keeps the first request as the turn's owner, hands `runtimeResponse` only the
+reply that ends the turn, and reports in `streamWindow.turnRequests` the sequence
+after which each joined prompt was accepted (`acceptedAfterSequence`). Acceptance is
+not reading. In both modes the send has no deadline: without evidence the end of the
+turn leaves it unconfirmed, and it is never resent.
+
 For an HTTP/SSE provider with `completionEvents: true`, a joined request's reply
 acknowledges admission only. Original execution completion retires the live
 request, including a lost reply. Up to eight late write witnesses and their
