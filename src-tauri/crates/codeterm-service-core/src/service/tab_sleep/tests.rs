@@ -501,3 +501,73 @@ async fn sleep_tab_async_freezes_chatbackend_tab_and_preserves_session() {
         }
     );
 }
+
+#[test]
+fn sleep_tab_ignores_restored_unknown_sends_but_blocks_live_unknown_sends() {
+    use crate::service::chat_send_transaction::{ChatSendState, SendLiveBinding};
+    use crate::service::pending_delivery_payloads::user_sends::continuity::{
+        ReceiptState, UserSendReceipt,
+    };
+
+    let (fixture, id) = idle_worker_fixture();
+    fixture
+        .service
+        .chat_send_ledger
+        .restore_user_receipt(&UserSendReceipt {
+            send_id: "restored-unknown-1".into(),
+            tab_id: id.clone(),
+            client_token: Some("tok-1".into()),
+            ledger_sequence: 1,
+            state: ReceiptState::Uncertain,
+            reason: None,
+            queue_edit: None,
+            provider_id: Some("fixture".into()),
+            session_id: Some("own-session".into()),
+        });
+
+    let live = fixture
+        .service
+        .chat_send_ledger
+        .try_start(&id, "timed out in live process", None)
+        .unwrap();
+    assert!(fixture.service.chat_send_ledger.bind_rpc_send(
+        &live.send_id,
+        SendLiveBinding {
+            session_id: Some("own-session".into()),
+            binding_nonce: Some("own-nonce".into()),
+        },
+    ));
+    fixture
+        .service
+        .chat_send_ledger
+        .mark_rpc_uncertain(&live.send_id)
+        .unwrap();
+    assert!(matches!(
+        fixture.service.sleep_tab(&id),
+        Err(TabSleepError::Busy(_))
+    ));
+
+    fixture
+        .service
+        .chat_send_ledger
+        .rpc_uncertain_for_launch(&id, Some("own-nonce"));
+    assert!(fixture.service.sleep_tab(&id).unwrap().frozen);
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status("restored-unknown-1")
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
+    );
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&live.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
+    );
+}

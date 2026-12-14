@@ -852,6 +852,9 @@ impl ServiceContext {
             let _ = manager.kill(id);
         }
         drop(manager);
+        for id in pty_ids {
+            self.chat_send_ledger.mark_pty_process_ended(id, None, None);
+        }
         self.retire_pty_memory(&generations);
     }
 

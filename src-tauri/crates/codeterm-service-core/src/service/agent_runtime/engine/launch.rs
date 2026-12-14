@@ -74,6 +74,12 @@ pub(super) async fn retire(svc: &ServiceContext, session: &std::sync::Arc<super:
         if !matches!(finished, Err(RuntimeFailure::OwnedCleanupPending(_))) {
             session.process.lock().take();
         }
+        let (tab, nonce) = {
+            let context = session.context.lock();
+            (context.tab_id.clone(), context.binding_nonce.clone())
+        };
+        svc.chat_send_ledger
+            .mark_rpc_launch_ended(&tab, Some(&nonce));
     }
     *session.hook_state.lock() = serde_json::Value::Null;
     session.initialization.reset();
