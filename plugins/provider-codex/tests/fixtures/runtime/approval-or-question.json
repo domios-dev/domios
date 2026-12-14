@@ -61,10 +61,8 @@
         "kind": "answer",
         "requestId": "q-1",
         "answer": {
-          "kind": "choice",
-          "values": [
-            "JSON"
-          ]
+          "kind": "text",
+          "text": "{\"action\":\"answer\",\"answers\":{\"format\":\"JSON\"}}"
         }
       },
       "context": {
@@ -293,22 +291,29 @@
         "requestId": "q-1",
         "prompt": {
           "question": "Choose format",
-          "options": [
+          "options": []
+        },
+        "elicitation": {
+          "mode": "questions",
+          "message": "Choose format",
+          "questions": [
             {
-              "label": "JSON",
-              "value": "JSON"
-            },
-            {
-              "label": "Text",
-              "value": "Text"
+              "id": "format",
+              "header": "Format",
+              "question": "Choose format",
+              "multiSelect": false,
+              "options": [
+                {
+                  "label": "JSON",
+                  "description": ""
+                },
+                {
+                  "label": "Text",
+                  "description": ""
+                }
+              ]
             }
-          ],
-          "sections": [
-            {
-              "label": "Format"
-            }
-          ],
-          "multi_select": false
+          ]
         }
       },
       {

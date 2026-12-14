@@ -31,6 +31,10 @@ export interface PromptQuestionItem {
   question: string;
   options: readonly PromptQuestionOption[];
   multiSelect?: boolean;
+  /** False when the asking tool accepts only the listed options. */
+  allowCustom?: boolean;
+  /** The answer is masked while typed and never repeated in the chat, a notification or a log. */
+  secret?: boolean;
 }
 
 export type PromptElicitation =

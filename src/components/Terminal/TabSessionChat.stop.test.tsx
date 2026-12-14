@@ -99,7 +99,7 @@ async function main() {
       </MultiplexerActionsContext.Provider>
     </MuxStateStoreContext.Provider>));
   await act(async () => { await Promise.resolve(); });
-  const labels = [...questionHost.querySelectorAll('[aria-label="Approval dock"] button')].map((button) => button.textContent);
+  const labels = [...questionHost.querySelectorAll('section[aria-label="Question"] button')].map((button) => button.textContent);
   assert(labels.some((label) => label?.startsWith("Red")) && labels.some((label) => label?.startsWith("Blue")),
     `an open question shows its choices, got ${JSON.stringify(labels)}`);
   const questionStops = [...questionHost.querySelectorAll<HTMLButtonElement>('button[aria-label="Stop the agent"]')].filter((button) => !button.disabled);

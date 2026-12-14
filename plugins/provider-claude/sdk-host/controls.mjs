@@ -414,11 +414,12 @@ export function createCanUseToolHandler({
         });
       };
 
-      const timer = setTimeout(() => {
+      // A person may take any time to answer; only a run with nobody to ask carries a limit.
+      const timer = controlTimeoutMs == null ? undefined : setTimeout(() => {
         emitResolved("expired");
         finish({
           behavior: "deny",
-          message: isQuestion ? "Question timed out before answer." : "Permission request expired.",
+          message: isQuestion ? "Nobody was there to answer this question." : "Permission request expired.",
           ...(toolUseID ? { toolUseID } : {}),
         });
       }, controlTimeoutMs);

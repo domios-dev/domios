@@ -1,5 +1,5 @@
 import type { NormalizedChatMessage as ChatMessage, ToolEvent } from "@codeterm/chat-core";
-import { materializeToolEvent } from "@codeterm/chat-core";
+import { askedQuestions, materializeToolEvent } from "@codeterm/chat-core";
 import { useState } from "react";
 import { retainStreamedCommandShell } from "./toolPresentationState";
 import type { PeerNameResolver, TabNameResolver } from "./codeterm/templates";
@@ -15,6 +15,7 @@ import { EditRunCard } from "./toolcard/EditRunCard";
 import { FetchCard } from "./toolcard/FetchCard";
 import { FileDiffCards } from "./toolcard/FileDiffCards";
 import { GenericCard } from "./toolcard/GenericCard";
+import { QuestionCard } from "./toolcard/QuestionCard";
 import { ReadCard } from "./toolcard/ReadCard";
 import { RichResultCard } from "./toolcard/RichResultCard";
 import { SearchCard } from "./toolcard/SearchCard";
@@ -83,6 +84,9 @@ function ToolCallBubbleContent({
   if (event.editRun?.length) return <EditRunCard event={event} expanded={expanded} onToggle={onToggle} />;
   // A structured source diff is the truthful record of the edit, so it replaces the old/new-string card.
   if (event.fileDiffs?.length) return <FileDiffCards event={event} initiallyExpanded={openDiffs} />;
+
+  const questions = askedQuestions(event);
+  if (questions) return <QuestionCard event={event} questions={questions} expanded={expanded} onToggle={() => onToggle(!expanded)} />;
 
   const shape = event.kind === "command" || event.kind === "codeterm" ? toolCommandShape(event) : null;
   if (shape?.kind === "group") {

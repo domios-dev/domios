@@ -9,7 +9,7 @@ import {outputLimit} from "../../provider-shared/outputLimit";
 import { loginCompleted } from "./runtimeLogin";
 import { notificationAuth } from "./runtimeAuth";
 import { runtimeQuestions } from "./runtimeQuestions";
-import { runtimePrompt } from "./runtimePrompts";
+import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
 import { recordAgentAction, reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
@@ -224,9 +224,10 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       const prompt = runtimePrompt(frame.method,params,frame.requestId);
       const turnId = descendant ? ctx.activeTurnId : text(params.turnId);
       const detail = requestDetail(frame.method);
+      const elicitation = runtimeElicitation(frame.method,params);
       if (prompt) {
         events.push({
-          kind:"prompt",threadId:ctx.threadId,requestId:frame.requestId,prompt,
+          kind:"prompt",threadId:ctx.threadId,requestId:frame.requestId,prompt,...(elicitation ? {elicitation} : {}),
           ...(detail === "awaitingApproval" ? {permission:{action:"other",options:[]}} : {}),
         },{kind:"turnState",threadId:ctx.threadId,state:"needs_input",detail,...(turnId ? {turnId} : {})});
       }
@@ -351,6 +352,9 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           state.questions ??= [];
           if (itemId && !state.questions.includes(itemId)) {
             state.questions.push(itemId);
+            const said = text(rawItem.text)?.trim() ? mapItem(state,frame.method,{...params,item:{...rawItem,questions:[]}}) : undefined;
+            if (said) events.push({kind:"chatItem",threadId,item:said});
+            markClosed(state,itemId);
             events.push({kind:"question",threadId,itemId,questions:runtimeQuestions(rawItem.questions),response:"message"});
           }
           continue;
