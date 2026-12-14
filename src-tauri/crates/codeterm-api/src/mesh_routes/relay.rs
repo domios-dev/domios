@@ -577,6 +577,7 @@ pub async fn mesh_relay(
     else {
         let outcome =
             perform_relay(&state, &caller, &cmd, headers.get(header::AUTHORIZATION)).await;
+        path_guard::zeroize_if_sensitive(&cmd.method, &cmd.path, &mut cmd.body);
         path_guard::zeroize_login_body(&mut cmd.body);
         return outcome.map(Json);
     };
@@ -994,6 +995,7 @@ async fn perform_relay_unredacted(
         return Ok((grant_refusal(), true));
     };
     let forward_target = origin::build_local_forward(state, cmd, &body, auth_header, &sender_name);
+    path_guard::zeroize_if_sensitive(&cmd.method, &cmd.path, &mut body);
     path_guard::zeroize_login_body(&mut body);
     let forward_target = forward_target?;
     if admitted_grant

@@ -272,6 +272,9 @@ pub(crate) fn agent_left(svc: &ServiceContext, agent: &str) {
     let mut waiting = super::prompt_answers::take_told(agent);
     // A Team closes as a whole: the asking tabs went with their Orchestrator.
     waiting.retain(|opened| svc.mux.read().get_tab(&opened.tab_id).is_some());
+    if waiting.is_empty() && !svc.screen_prompt_waits_for(agent) {
+        return;
+    }
     let svc = svc.clone();
     let agent = agent.to_owned();
     // This runs where an agent's process ends, which must not wait for a channel.

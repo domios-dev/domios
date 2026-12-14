@@ -89,11 +89,10 @@ impl Presence {
 pub fn report(svc: &ServiceContext, window: &str, sequence: u64, tabs: HashSet<String>) {
     let (left, first) = {
         let mut presence = PRESENCE.lock();
-        let first = !presence.windows.contains_key(window);
-        (
-            presence.report(window, sequence, tabs, Instant::now()),
-            first,
-        )
+        let known = presence.windows.contains_key(window);
+        let left = presence.report(window, sequence, tabs, Instant::now());
+        // A window over the limit was not taken, so there is nothing to end.
+        (left, !known && presence.windows.contains_key(window))
     };
     tell(svc, left);
     if first {

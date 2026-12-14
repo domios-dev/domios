@@ -49,6 +49,10 @@ impl ServiceContext {
         }
     }
 
+    pub(crate) fn screen_prompt_waits_for(&self, agent: &str) -> bool {
+        ASKED.lock().values().any(|asked| asked.agent == agent)
+    }
+
     /// Every screen prompt this agent was asked to answer; call it off the output path.
     pub(crate) fn screen_prompts_left_by(&self, agent: &str) {
         let left: Vec<(String, Asked)> = {
