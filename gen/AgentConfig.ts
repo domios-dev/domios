@@ -12,4 +12,8 @@ sandbox_ceiling: string | null,
 /**
  * Per-capability switch for native SDK next-prompt suggestions in the shared composer (on by default).
  */
-native_prompt_suggestions: boolean, };
+native_prompt_suggestions: boolean,
+/**
+ * Compact a long idle chat shortly before its reported prompt cache expires (off by default).
+ */
+compact_idle_chats: boolean, };

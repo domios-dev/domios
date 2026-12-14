@@ -1326,6 +1326,7 @@ Mark a cron run as complete (called by agent at end of task)
 Create a cron job
 
 - `--agent` — Agent to spawn (default: claude)
+- `--check` — Command run before each timed fire: exit 0 starts the agent, a normal non-zero exit skips the run. Its output reaches the agent as data
 - `--cwd` — Working directory
 - `--description` — Description
 - `--jitter-max-ms` — Max jitter in milliseconds added to each scheduled fire. 0 = off. Omit for default (10% of interval, clamped to [1m, 30m])
@@ -1360,6 +1361,7 @@ Disable a cron job
 Edit a cron job
 
 - `--agent` — Agent provider override (e.g. "claude", "codex")
+- `--check` — Command that must exit 0 before a timed fire starts the agent. Pass an empty string to clear
 - `--clear-tab` — Clear the report target, keeping runs private to the cron
 - `--cwd`
 - `--description`
@@ -1668,6 +1670,10 @@ Search retained speech and summaries (owner only)
 Show capture setup and routing readiness (owner only)
 
 - `--tab` — Exact live transcript owner tab ID
+
+#### `domios machine-load`
+
+Show CPU load, available memory and free data-disk space of this machine or a peer (--mesh)
 
 #### `domios mcp`
 

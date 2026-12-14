@@ -6308,6 +6308,16 @@
               "aliases": []
             },
             {
+              "name": "check",
+              "positional": false,
+              "required": false,
+              "value_name": "COMMAND",
+              "possible_values": [],
+              "default": null,
+              "help": "Command run before each timed fire: exit 0 starts the agent, a normal non-zero exit skips the run. Its output reaches the agent as data",
+              "aliases": []
+            },
+            {
               "name": "cwd",
               "positional": false,
               "required": false,
@@ -6519,6 +6529,16 @@
               "possible_values": [],
               "default": null,
               "help": "Agent provider override (e.g. \"claude\", \"codex\")",
+              "aliases": []
+            },
+            {
+              "name": "check",
+              "positional": false,
+              "required": false,
+              "value_name": "COMMAND",
+              "possible_values": [],
+              "default": null,
+              "help": "Command that must exit 0 before a timed fire starts the agent. Pass an empty string to clear",
               "aliases": []
             },
             {
@@ -7924,6 +7944,13 @@
           "subcommands": []
         }
       ]
+    },
+    {
+      "name": "machine-load",
+      "about": "Show CPU load, available memory and free data-disk space of this machine or a peer (--mesh)",
+      "aliases": [],
+      "args": [],
+      "subcommands": []
     },
     {
       "name": "mcp",

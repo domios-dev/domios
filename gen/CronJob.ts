@@ -18,4 +18,8 @@ tz?: string,
 /**
  * Per-cron run timeout. None → fall back to global memory.worker_timeout_seconds.
  */
-timeout_seconds?: number, consecutive_failures?: number, protected?: boolean, };
+timeout_seconds?: number,
+/**
+ * Shell command a timed run must pass (exit 0) before its agent starts.
+ */
+check?: string, consecutive_failures?: number, protected?: boolean, };
