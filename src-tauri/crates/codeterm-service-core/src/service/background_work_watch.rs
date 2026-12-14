@@ -236,7 +236,7 @@ fn read(
             })
     })
 }
-fn read_file(
+pub(crate) fn read_file(
     path: &Path,
     offset: u64,
     decode: impl Fn(&serde_json::Value) -> Option<RichMessage>,

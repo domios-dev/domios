@@ -480,11 +480,57 @@ async fn gone_process_clears_running_background_work_but_compaction_keeps_it() {
 
 #[tokio::test]
 async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idle_tab() {
+    use codeterm_types::agent::background_work::{BackgroundWorkObservation, BackgroundWorkState};
+    use std::io::Write;
+
     let (s, tab, epoch) = runtime_tab_scene();
     let svc = &s.fixture.service;
 
+    // Build a real >8 MiB JSONL chat file containing a compact_boundary record at the tail.
+    let dir = tempfile::TempDir::new().unwrap();
+    let jsonl = dir.path().join("thread.jsonl");
+    {
+        let file = std::fs::File::create(&jsonl).unwrap();
+        let mut writer = std::io::BufWriter::new(file);
+        let pad_line = format!(
+            "{{\"type\":\"assistant\",\"sessionId\":\"thread\",\"pad\":\"{}\"}}\n",
+            "x".repeat(4000)
+        );
+        let mut written = 0usize;
+        while written <= 8 * 1024 * 1024 + 4096 {
+            writer.write_all(pad_line.as_bytes()).unwrap();
+            written += pad_line.len();
+        }
+        writer
+            .write_all(b"{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"thread\"}\n")
+            .unwrap();
+        writer.flush().unwrap();
+    }
+    let (records, _, incomplete, _) =
+        crate::service::background_work_watch::read_file(&jsonl, 0, |value| {
+            let is_boundary = value.get("type").and_then(serde_json::Value::as_str) == Some("system")
+                && value.get("subtype").and_then(serde_json::Value::as_str)
+                    == Some("compact_boundary");
+            is_boundary.then(|| crate::agent::chat_types::RichMessage {
+                provider_session_id: value
+                    .get("sessionId")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+                background_work: vec![BackgroundWorkObservation {
+                    id: String::new(),
+                    state: BackgroundWorkState::SessionBoundary,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    assert!(incomplete, "real >8 MiB file must trigger incomplete flag");
+    assert_eq!(records.len(), 1, "real compact_boundary must be read");
+
     // Start a live SDK task, then invoke background_work_watch::ensure as external callers do:
-    // ChatBackend tabs must skip the JSONL watcher and never have live tasks wiped by mark_unavailable.
+    // ChatBackend tabs must skip the JSONL watcher so neither >8 MiB history nor compact_boundary
+    // nor a missing file wipes live tasks or locks the tab.
     super::publish_live_events(
         svc,
         &s.session,
@@ -503,7 +549,26 @@ async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idl
     crate::service::background_work_watch::ensure(svc, &tab);
     assert!(background_work::has_active(svc, &tab));
 
-    // Complete the task, then simulate >8 MiB / malformed-line JSONL flags on an idle tab:
+    // Compaction on the live SDK tab also keeps the task running and sleep refused.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![AgentRuntimeEvent::ContextCompacted {
+            thread_id: "thread".into(),
+            item_id: "compact-over-8mib".into(),
+        }],
+        1_797_285_202_000,
+    )
+    .await
+    .unwrap();
+    assert!(background_work::has_active(svc, &tab));
+    assert_eq!(
+        svc.sleep_tab_async(&tab).await.unwrap_err().reason_code(),
+        Some("tab_busy_background_work")
+    );
+
+    // Complete the task, then apply the real incomplete/overflow flags from a >8 MiB file:
     // incomplete/overflow metadata with no running task must never lock an idle tab as busy.
     super::publish_live_events(
         svc,
@@ -524,7 +589,7 @@ async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idl
         let mut mux = svc.mux.write();
         let bg = &mut mux.get_tab_mut(&tab).unwrap().provider_signals.background;
         bg.history_initialized = false;
-        bg.history_incomplete = true;
+        bg.history_incomplete = incomplete;
         bg.overflow = true;
     }
 
@@ -556,7 +621,7 @@ async fn chat_backend_skips_jsonl_watcher_and_incomplete_history_never_locks_idl
 }
 
 #[tokio::test]
-async fn codex_agent_activity_closed_and_not_found_clear_running_and_call_id_alias() {
+async fn codex_agent_activity_closed_not_found_and_unknown_word_clear_running_and_alias() {
     let (s, tab, epoch) = runtime_tab_scene();
     let svc = &s.fixture.service;
 
@@ -624,60 +689,69 @@ async fn codex_agent_activity_closed_and_not_found_clear_running_and_call_id_ali
     assert!(!background_work::has_active(svc, &tab));
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
 
-    // Codex notFound clears a running agent as unknown so it never blocks forever.
-    super::publish_live_events(
-        svc,
-        &s.session,
-        epoch,
-        vec![AgentRuntimeEvent::ChatItem {
-            thread_id: "thread".into(),
-            item: ChatMsg {
-                id: "agent:sub-2".into(),
-                kind: "tool_call".into(),
-                tool_kind: Some("agent".into()),
-                tool_name: Some("agent_activity".into()),
-                tool_input: Some(json!({
-                    "agent_id": "sub-2",
-                    "agent_state": "running",
-                    "agent_description": "Background worker",
-                    "agent_parent_thread_id": "thread",
-                    "agent_binding_nonce": "nonce",
-                    "agent_runtime_epoch": epoch,
-                })),
-                ..Default::default()
-            },
-        }],
-        1_797_285_310_000,
-    )
-    .await
-    .unwrap();
-    assert!(background_work::has_active(svc, &tab));
+    // Codex "not found" / "notFound" and any unrecognized state word clear running via Unknown.
+    for (sub_id, end_state) in [
+        ("sub-2", "notFound"),
+        ("sub-3", "not found"),
+        ("sub-4", "detached_unrecognized"),
+    ] {
+        super::publish_live_events(
+            svc,
+            &s.session,
+            epoch,
+            vec![AgentRuntimeEvent::ChatItem {
+                thread_id: "thread".into(),
+                item: ChatMsg {
+                    id: format!("agent:{sub_id}"),
+                    kind: "tool_call".into(),
+                    tool_kind: Some("agent".into()),
+                    tool_name: Some("agent_activity".into()),
+                    tool_input: Some(json!({
+                        "agent_id": sub_id,
+                        "agent_state": "running",
+                        "agent_description": "Background worker",
+                        "agent_parent_thread_id": "thread",
+                        "agent_binding_nonce": "nonce",
+                        "agent_runtime_epoch": epoch,
+                    })),
+                    ..Default::default()
+                },
+            }],
+            1_797_285_310_000,
+        )
+        .await
+        .unwrap();
+        assert!(background_work::has_active(svc, &tab), "{sub_id}");
 
-    super::publish_live_events(
-        svc,
-        &s.session,
-        epoch,
-        vec![AgentRuntimeEvent::ChatItem {
-            thread_id: "thread".into(),
-            item: ChatMsg {
-                id: "agent:sub-2".into(),
-                kind: "tool_call".into(),
-                tool_kind: Some("agent".into()),
-                tool_name: Some("agent_activity".into()),
-                tool_input: Some(json!({
-                    "agent_id": "sub-2",
-                    "agent_state": "notFound",
-                    "agent_parent_thread_id": "thread",
-                    "agent_binding_nonce": "nonce",
-                    "agent_runtime_epoch": epoch,
-                })),
-                ..Default::default()
-            },
-        }],
-        1_797_285_315_000,
-    )
-    .await
-    .unwrap();
-    assert!(!background_work::has_active(svc, &tab));
-    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+        super::publish_live_events(
+            svc,
+            &s.session,
+            epoch,
+            vec![AgentRuntimeEvent::ChatItem {
+                thread_id: "thread".into(),
+                item: ChatMsg {
+                    id: format!("agent:{sub_id}"),
+                    kind: "tool_call".into(),
+                    tool_kind: Some("agent".into()),
+                    tool_name: Some("agent_activity".into()),
+                    tool_input: Some(json!({
+                        "agent_id": sub_id,
+                        "agent_state": end_state,
+                        "agent_parent_thread_id": "thread",
+                        "agent_binding_nonce": "nonce",
+                        "agent_runtime_epoch": epoch,
+                    })),
+                    ..Default::default()
+                },
+            }],
+            1_797_285_315_000,
+        )
+        .await
+        .unwrap();
+        assert!(
+            !background_work::has_active(svc, &tab),
+            "{sub_id} with {end_state}"
+        );
+        assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+    }
 }
