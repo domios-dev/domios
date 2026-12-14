@@ -5,4 +5,8 @@ export type RuntimeTurnRequestWitness = { sendId: string, turnId: string, afterS
  * The request left the host but its admission is unproven: only an exact own-message echo
  * may count as evidence for it.
  */
-handedOff?: boolean, };
+handedOff?: boolean,
+/**
+ * This joined prompt replaced the running one before any frame after this sequence.
+ */
+acceptedAfterSequence?: number, };
