@@ -169,6 +169,8 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
 export const OWNER_SUBSCRIPTION_SCOPE = "owner";
 export const DIRECT_LOCAL_OWNER_ORIGIN = "direct_local_owner";
 export const OWNER_ORIGIN = "owner";
+/** A paired machine without full access: may use the subscription, but nothing else of the owner's. */
+export const LIMITED_PEER_ORIGIN = "limited_peer";
 
 export function isOwnerOrigin(origin) {
   return origin === DIRECT_LOCAL_OWNER_ORIGIN || origin === OWNER_ORIGIN;
@@ -851,7 +853,7 @@ export function validateTurnScopeAndAuthority({
       || auth.cliAuth !== "authenticated"
       || auth.sdkAuth !== "authorized"
       || auth.entitlement !== "not_required"
-      || !isOwnerOrigin(params.hostTurnOrigin)
+      || !(isOwnerOrigin(params.hostTurnOrigin) || params.hostTurnOrigin === LIMITED_PEER_ORIGIN)
     ) {
       return {
         ok: false,

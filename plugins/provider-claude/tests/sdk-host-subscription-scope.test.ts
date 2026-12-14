@@ -5,6 +5,7 @@ import path from "node:path";
 
 import {
   DIRECT_LOCAL_OWNER_ORIGIN,
+  LIMITED_PEER_ORIGIN,
   OWNER_ORIGIN,
   OWNER_SUBSCRIPTION_SCOPE,
   PINNED_SDK_VERSION,
@@ -166,25 +167,28 @@ try {
     assert.equal(capturedEnv?.ANTHROPIC_API_KEY, undefined);
     assert.equal(capturedEnv?.CLAUDE_CODE_OAUTH_TOKEN, undefined);
 
-    // Agent messages, briefs, schedules and paired machines carry the plain owner origin.
-    const routed = await manager.startTurn({
-      prompt: "routed brief",
-      sendId: "send-owner-2",
-      hostTurnOrigin: OWNER_ORIGIN,
-      expectedScope: {
-        installationId: "inst-local",
-        accountId: "default",
-        launchProfile: null,
-        selectedBillingMethod: "subscription",
-        subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
-      },
-    });
-    assert.equal(routed.status, "completed");
-    assert.equal(turnQueries, 2);
+    // Agent messages, briefs, schedules and the owner's machines carry the plain owner origin. A paired
+    // machine with fewer rights may use the subscription too.
+    for (const [index, hostTurnOrigin] of [OWNER_ORIGIN, LIMITED_PEER_ORIGIN].entries()) {
+      const routed = await manager.startTurn({
+        prompt: "routed brief",
+        sendId: `send-routed-${index}`,
+        hostTurnOrigin,
+        expectedScope: {
+          installationId: "inst-local",
+          accountId: "default",
+          launchProfile: null,
+          selectedBillingMethod: "subscription",
+          subscriptionScope: OWNER_SUBSCRIPTION_SCOPE,
+        },
+      });
+      assert.equal(routed.status, "completed");
+      assert.equal(turnQueries, 2 + index);
+    }
 
     // Compaction is an owner control and needs the same host-stamped origin.
     await assert.rejects(() => manager.compactSession({}), /only runs work that comes from its owner/i);
-    assert.equal(turnQueries, 2);
+    assert.equal(turnQueries, 3);
 
     await manager.close();
   }

@@ -497,8 +497,12 @@ async fn run_native_task_control(
         })
         .ok_or_else(|| "Live runtime process is unavailable".to_string())?;
     // Verify active account/session authority before submitting the control request.
-    super::login::verify_send_auth_authority_sync(svc, &session, request.origin.is_owner())
-        .map_err(|reason| reason.to_string())?;
+    super::login::verify_send_auth_authority_sync(
+        svc,
+        &session,
+        request.origin.may_use_subscription(),
+    )
+    .map_err(|reason| reason.to_string())?;
     let ((result, _), captured) = run_in_native_control_scope(
         tab,
         &request.session_id,

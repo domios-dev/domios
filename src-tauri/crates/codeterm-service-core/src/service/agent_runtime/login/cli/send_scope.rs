@@ -29,7 +29,7 @@ pub(in crate::service::agent_runtime) use refresh::{
 const NOT_OWNER_TAB: &str =
     "This tab works for a Neighbor, so it cannot use the owner's subscription.";
 const NOT_OWNER_WORK: &str =
-    "This message does not come from the owner of this computer, so it cannot use their subscription.";
+    "This message comes from a Neighbor, so it cannot use the owner's subscription.";
 
 pub(crate) fn provider_supports_local_owner_subscription(
     svc: &ServiceContext,

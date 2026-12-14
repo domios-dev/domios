@@ -1058,7 +1058,6 @@ pub async fn send_text(
 
     let raw_text = body.text.unwrap_or_default();
     if transport == TabInputTransport::ChatBackend
-        && !limited_peer
         && body.source_peer.is_none()
         && body.system_context.is_none()
         && body.pad_attachments.is_empty()

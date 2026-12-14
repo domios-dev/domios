@@ -51,17 +51,18 @@ fn owner_work_runs_in_every_owner_tab_and_neighbor_work_is_refused() {
     .framed_delivery("opaque");
     assert_eq!(owner, WorkOrigin::Owner);
     assert_eq!(foreign, WorkOrigin::Foreign);
-    assert_eq!(
-        AgentInput::Framed(limited_peer).work_origin(),
-        WorkOrigin::Foreign
-    );
+    let limited_peer = AgentInput::Framed(limited_peer).work_origin();
+    assert_eq!(limited_peer, WorkOrigin::LimitedPeer);
+    assert!(!limited_peer.is_owner() && !limited_peer.is_direct_owner());
 
-    let scope = verify_send_auth_authority_sync(svc, &session, owner.is_owner())
-        .unwrap()
-        .unwrap();
-    assert_eq!(scope["subscriptionScope"], OWNER_SUBSCRIPTION_SCOPE);
+    for origin in [owner, limited_peer] {
+        let scope = verify_send_auth_authority_sync(svc, &session, origin.may_use_subscription())
+            .unwrap()
+            .unwrap();
+        assert_eq!(scope["subscriptionScope"], OWNER_SUBSCRIPTION_SCOPE);
+    }
     assert!(matches!(
-        verify_send_auth_authority_sync(svc, &session, foreign.is_owner()),
+        verify_send_auth_authority_sync(svc, &session, foreign.may_use_subscription()),
         Err(RuntimeFailure::PrewriteRefused(_))
     ));
     svc.mux
@@ -361,11 +362,12 @@ fn direct_local_owner_flag_is_never_persisted_or_deserialized_from_user_send_sto
 }
 
 #[test]
-fn a_limited_peers_message_stays_foreign_after_a_restart() {
+fn whose_message_it_is_survives_a_restart() {
     use crate::service::agent_runtime::user_delivery::restore_input;
     use crate::service::messenger::WorkOrigin;
 
     for (origin, restored) in [
+        (WorkOrigin::LimitedPeer, WorkOrigin::LimitedPeer),
         (WorkOrigin::Foreign, WorkOrigin::Foreign),
         (WorkOrigin::Owner, WorkOrigin::Owner),
         (WorkOrigin::DirectOwner, WorkOrigin::Owner),

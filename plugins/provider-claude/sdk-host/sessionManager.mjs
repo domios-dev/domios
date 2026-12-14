@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   DIRECT_LOCAL_OWNER_ORIGIN,
+  LIMITED_PEER_ORIGIN,
   isOwnerOrigin,
   MIN_NODE_VERSION,
   PINNED_SDK_PACKAGE,
@@ -739,6 +740,8 @@ export class ClaudeSdkSessionManager {
     const decline = (message) => this.#fail(RPC_ERROR.BACKPRESSURE, message);
     if (this.#keepsTurnWhileAccountUnknown()) decline("Account access is being verified");
     this.#assertTurnScopeAndAuthority(params, this.authState, "Mid-turn input requires verified account authority");
+    // The running answer may have the owner's connectors.
+    if (params.hostTurnOrigin === LIMITED_PEER_ORIGIN) decline("This message waits for the running turn to end");
     const session = this.session;
     return steerRunningTurn({
       params,

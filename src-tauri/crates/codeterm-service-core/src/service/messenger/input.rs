@@ -16,13 +16,23 @@ impl InputProvenance {
     pub fn is_local(&self) -> bool {
         *self == Self::Local
     }
+
+    pub(crate) fn work_origin(self) -> WorkOrigin {
+        match self {
+            Self::Local => WorkOrigin::Owner,
+            Self::LimitedPeer => WorkOrigin::LimitedPeer,
+            Self::Neighbor => WorkOrigin::Foreign,
+        }
+    }
 }
 
-/// Whose work a runtime request carries; only owner work may use the owner's subscription.
+/// Whose work a runtime request carries.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkOrigin {
     DirectOwner,
     Owner,
+    /// May use the owner's subscription, but not their connectors, suggestions or running process.
+    LimitedPeer,
     #[default]
     Foreign,
 }
@@ -42,14 +52,18 @@ impl WorkOrigin {
 
     /// How a chat message of this origin is kept, so that it stays the same after a restart.
     pub(crate) fn chat_provenance(self) -> InputProvenance {
-        if self.is_owner() {
-            InputProvenance::Local
-        } else {
-            InputProvenance::LimitedPeer
+        match self {
+            Self::DirectOwner | Self::Owner => InputProvenance::Local,
+            Self::LimitedPeer => InputProvenance::LimitedPeer,
+            Self::Foreign => InputProvenance::Neighbor,
         }
     }
 
     pub fn is_owner(self) -> bool {
+        matches!(self, Self::DirectOwner | Self::Owner)
+    }
+
+    pub(crate) fn may_use_subscription(self) -> bool {
         self != Self::Foreign
     }
 
@@ -57,6 +71,7 @@ impl WorkOrigin {
         match self {
             Self::DirectOwner => Some("direct_local_owner"),
             Self::Owner => Some("owner"),
+            Self::LimitedPeer => Some("limited_peer"),
             Self::Foreign => None,
         }
     }
@@ -315,7 +330,7 @@ impl AgentInput {
 
     pub fn work_origin(&self) -> WorkOrigin {
         match self {
-            Self::Framed(frame) if !frame.provenance.is_local() => WorkOrigin::Foreign,
+            Self::Framed(frame) => frame.provenance.work_origin(),
             Self::Human(input) => input.origin,
             _ => WorkOrigin::Owner,
         }

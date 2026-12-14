@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DIRECT_LOCAL_OWNER_ORIGIN, OWNER_ORIGIN, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
+import { DIRECT_LOCAL_OWNER_ORIGIN, LIMITED_PEER_ORIGIN, OWNER_ORIGIN,PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 
 // Which queries may reach the owner's claude.ai connectors (mail, calendar, documents).
@@ -62,6 +62,7 @@ try {
   assert.equal(await connectorsSeen("1", DIRECT_LOCAL_OWNER_ORIGIN), true);
   assert.equal(await connectorsSeen("1", OWNER_ORIGIN), true, "a report from the owner's agents keeps the tools");
   assert.equal(await connectorsSeen("1", undefined), false, "a guest's message in the owner's chat");
+  assert.equal(await connectorsSeen("1", LIMITED_PEER_ORIGIN), false, "a paired machine without full access");
   assert.equal(await connectorsSeen("0", OWNER_ORIGIN), false, "a Worker, schedule or helper");
   assert.equal(await connectorsSeen(undefined, OWNER_ORIGIN), false, "an older host that says nothing");
 } finally {

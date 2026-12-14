@@ -27,7 +27,7 @@ impl axum::extract::FromRequestParts<AppState> for SenderOrigin {
             .get::<crate::auth::CallerIdentity>()
             .is_some_and(is_limited_peer)
         {
-            return Ok(Self(WorkOrigin::Foreign));
+            return Ok(Self(WorkOrigin::LimitedPeer));
         }
         let local_identity = matches!(
             parts.extensions.get::<crate::auth::CallerIdentity>(),

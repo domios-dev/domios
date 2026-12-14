@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DIRECT_LOCAL_OWNER_ORIGIN } from "../sdk-host/environment.mjs";
+import { DIRECT_LOCAL_OWNER_ORIGIN, LIMITED_PEER_ORIGIN } from "../sdk-host/environment.mjs";
 import { MAX_RECORD_BYTES } from "../sdk-host/transcriptWindow.mjs";
 import { SID, cleanup, liveTurn } from "./fixtures/live-turn";
 
@@ -180,6 +180,7 @@ try {
     const t = await runningTurn();
     await declined(t.steer("a", { prompt: " /compact" }));
     await declined(t.steer("a", { turnId: "t0" }));
+    await declined(t.steer("a", { hostTurnOrigin: LIMITED_PEER_ORIGIN }));
     await assert.rejects(t.steer("a", { attachments: [{ id: "x", mimeType: "image/tiff", data: "AA==" }] }));
     assert.equal(t.written.length, 1);
     t.result([t.written[0].uuid]);
