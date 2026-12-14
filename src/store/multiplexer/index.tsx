@@ -427,7 +427,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
       level?: "verbose" | "action_needed" | "failure";
       actions?: unknown;
       answer?: NotificationAnswer;
-      sticky?: boolean;
+      sticky?: boolean; condition?: Notification["condition"];
     }>("notification-created", (event) => {
       dispatch({
         type: "ADD_NOTIFICATION",
@@ -443,7 +443,7 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
           read: false,
           actions: adoptStoredActions(event.payload.actions),
           answer: event.payload.answer,
-          sticky: event.payload.sticky,
+          sticky: event.payload.sticky, condition: event.payload.condition,
         },
       });
     }).then((unlisten) => unlisteners.push(unlisten));

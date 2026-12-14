@@ -383,3 +383,54 @@ fn only_agent_notify_send_with_a_caller_reaches_the_bell_list() {
         Some("asking-tab")
     );
 }
+
+#[test]
+fn notification_created_event_includes_snake_case_tab_condition() {
+    use crate::notification::dedupe::TabCondition;
+
+    let sinks = Sinks::new();
+    create_notification_with_delivery(
+        NotificationAdmission::Explicit,
+        &sinks.store,
+        |_, _| panic!("desktop disabled"),
+        "Agent has a question".into(),
+        Some("Which option?".into()),
+        Some("info"),
+        Ask::about(TabCondition::AgentQuestion, None),
+        None,
+        NotificationOrigin::local_tab("asking-tab".into()),
+        |candidate| {
+            Some(NotificationProvenance {
+                tab_id: Some(candidate.into()),
+                ..Default::default()
+            })
+        },
+        PushDispatch::inert(),
+        SurfaceDispatch::silent(),
+        |payload| sinks.emitted.lock().push(payload),
+    );
+    create_notification_with_delivery(
+        NotificationAdmission::Explicit,
+        &sinks.store,
+        |_, _| panic!("desktop disabled"),
+        "Plain notice".into(),
+        None,
+        Some("info"),
+        Ask::default(),
+        None,
+        NotificationOrigin::local_tab("asking-tab".into()),
+        |candidate| {
+            Some(NotificationProvenance {
+                tab_id: Some(candidate.into()),
+                ..Default::default()
+            })
+        },
+        PushDispatch::inert(),
+        SurfaceDispatch::silent(),
+        |payload| sinks.emitted.lock().push(payload),
+    );
+    let emitted = sinks.emitted.lock();
+    assert_eq!(emitted.len(), 2);
+    assert_eq!(emitted[0]["condition"], "agent_question");
+    assert!(emitted[1].get("condition").is_none());
+}

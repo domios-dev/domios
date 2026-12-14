@@ -345,6 +345,11 @@ pub fn create_notification_with_delivery(
         if let Some(message_id) = &record.chat_message_id {
             payload["chat_message_id"] = serde_json::json!(message_id);
         }
+        if let Some(condition) = record.condition {
+            if let Ok(value) = serde_json::to_value(condition) {
+                payload["condition"] = value;
+            }
+        }
     }
     let emitted_actions = stored
         .as_ref()

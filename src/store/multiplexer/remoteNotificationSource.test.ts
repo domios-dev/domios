@@ -7,7 +7,7 @@ import type { PairedRoster } from "./useMeshPeerProjection";
 import { reducer, type Action } from "./reducer";
 import type { ExtendedState } from "./tree";
 import { createMuxNotificationActions } from "./useMuxNotificationActions";
-import { projectRemoteNotification } from "../../lib/remoteNotifications";
+import { projectRemoteNotification, remoteNotificationFromPayload } from "../../lib/remoteNotifications";
 import { MAX_BELL_NOTIFICATIONS } from "../../lib/notificationAdmission";
 
 afterEach(() => {
@@ -337,5 +337,25 @@ describe("remote notification source", () => {
       notifications: [expect.objectContaining({ id: "remote-notification/install-a/current" })],
     }]);
     source.dispose();
+  });
+
+  it("preserves valid tab conditions on remote notification payloads and projections", () => {
+    const projected = projectRemoteNotification("install-a", "Peer", {
+      ...notification("Question"),
+      condition: "agent_question",
+    });
+    expect(projected.condition).toBe("agent_question");
+
+    const fromLivePayload = remoteNotificationFromPayload("install-a", "Peer", {
+      ...notification("Stopped"),
+      condition: "provider_turn_error",
+    });
+    expect(fromLivePayload?.condition).toBe("provider_turn_error");
+
+    const invalidCondition = remoteNotificationFromPayload("install-a", "Peer", {
+      ...notification("Bogus"),
+      condition: "not_a_real_condition",
+    });
+    expect(invalidCondition?.condition).toBeUndefined();
   });
 });

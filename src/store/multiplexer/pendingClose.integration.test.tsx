@@ -80,11 +80,7 @@ function makeSnapshot(workspaces: BackendWs[], gen: number) {
   };
 }
 
-interface MuxLike {
-  workspaces: Array<{ id: string; tabs: string[] }>;
-  toasts: Array<Pick<import("../../lib/types").Notification, "title" | "body" | "level" | "severity">>;
-  notifications: Array<{ id: string }>;
-}
+type MuxLike = import("./tree").ExtendedState;
 function hasTab(state: MuxLike, tabId: string): boolean {
   return state.workspaces.some((w) => w.tabs.includes(tabId));
 }
@@ -158,7 +154,7 @@ async function renderHarness(
     const state = useMuxState();
     actionsRef = actions;
     useEffect(() => {
-      stateHolder.current = state as unknown as MuxLike;
+      stateHolder.current = state;
     }, [state]);
     return null;
   }
@@ -213,6 +209,40 @@ test("restore incidents and Blueprint outcomes cannot create toasts", async () =
     }));
     assert(h.state().notifications.length === 1, "agent notification remains in the bell");
     assert(h.state().toasts.length === 0, "agent notification does not synthesize a local toast");
+  } finally {
+    await h.act(async () => h.root.unmount());
+    h.clear();
+  }
+});
+
+test("live notification-created preserves condition so answered runtime questions do not leave a chat ask card", async () => {
+  const { selectTabAsks } = await import("./selectors");
+  const h = await renderHarness(async <T,>(cmd: string) => {
+    if (cmd === "mux_get_state") return makeSnapshot([{ id: "w1", tabs: [{ id: "tab-ask", title: "QaMt" }] }], 1) as T;
+    if (cmd === "list_notifications") return [] as T;
+    return {} as T;
+  });
+  try {
+    await h.act(async () => {
+      h.emit("notification-created", {
+        id: "q-live",
+        title: "QaMt has a question",
+        body: "Which option?",
+        tab_id: "tab-ask",
+        workspace_id: "w1",
+        severity: "Info",
+        level: "action_needed",
+        condition: "agent_question",
+        answer: { asked_from_tab: "tab-ask", answered: null, answered_via: null, delivered: false },
+      });
+    });
+    assert(h.state().notifications[0]?.condition === "agent_question", "live notification keeps condition");
+    assert(selectTabAsks(h.state(), "tab-ask").length === 0, "live runtime question renders no duplicate chat ask card");
+    await h.act(async () => {
+      h.emit("notification-resolved", { id: "q-live" });
+    });
+    assert(h.state().notifications[0]?.resolved === true, "bell entry resolves");
+    assert(selectTabAsks(h.state(), "tab-ask").length === 0, "resolved live runtime question leaves no chat ask card");
   } finally {
     await h.act(async () => h.root.unmount());
     h.clear();

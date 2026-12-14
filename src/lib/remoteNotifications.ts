@@ -48,6 +48,7 @@ export function projectRemoteNotification(peerId: string, peerName: string, sour
     ...(answer ? { answer } : {}),
     ...(typeof source.resolved === "boolean" ? { resolved: source.resolved } : {}),
     ...(typeof source.sticky === "boolean" ? { sticky: source.sticky } : {}),
+    ...(isTabCondition(source.condition) ? { condition: source.condition } : {}),
     peer_name: machine,
     remote_origin: { peerId, sourceId, peerName: machine },
   };
@@ -97,6 +98,7 @@ export function remoteNotificationFromPayload(peerId: string, peerName: string, 
       resolved: source.resolved === true,
       tab_title: typeof source.tab_title === "string" ? source.tab_title : undefined,
       sticky: source.sticky === true,
+      condition: isTabCondition(source.condition) ? source.condition : undefined,
     } as Notification);
   } catch {
     return null;
@@ -132,6 +134,14 @@ function requireRoutePart(value: string, label: string): string {
 
 function isNotifyLevel(value: unknown): value is Notification["level"] {
   return value === "verbose" || value === "action_needed" || value === "failure";
+}
+
+function isTabCondition(value: unknown): value is NonNullable<Notification["condition"]> {
+  return value === "agent_exited"
+    || value === "pending_prompt"
+    || value === "agent_question"
+    || value === "provider_access_lost"
+    || value === "provider_turn_error";
 }
 
 function tryRemoteNotificationId(peerId: string, sourceId: string): string | null {
