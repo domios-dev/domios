@@ -8,6 +8,7 @@ export interface ProviderErrorRemediation {
   title: string;
   message: string;
   commands?: ProviderErrorCommand[];
+  link?: { url: string; label: string };
   retry?: boolean;
   rawDetail?: string;
 }
@@ -42,6 +43,11 @@ export function parseProviderErrorRemediation(toolInput: unknown): ProviderError
     if (parsed.length > 0) commands = parsed;
   }
 
+  const rawLink = candidate.link && typeof candidate.link === "object" ? candidate.link as Record<string, unknown> : {};
+  const url = boundedText(rawLink.url, 2048);
+  const linkLabel = boundedText(rawLink.label, 160);
+  const link = url?.startsWith("https://") && linkLabel ? { url, label: linkLabel } : undefined;
+
   const retry = candidate.retry === true ? true : undefined;
   const rawDetail = boundedText(candidate.rawDetail, 4096);
   return {
@@ -49,6 +55,7 @@ export function parseProviderErrorRemediation(toolInput: unknown): ProviderError
     title,
     message,
     ...(commands ? { commands } : {}),
+    ...(link ? { link } : {}),
     ...(retry ? { retry } : {}),
     ...(rawDetail ? { rawDetail } : {}),
   };

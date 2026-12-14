@@ -171,10 +171,7 @@ async fn run_inner(
                 child.wait().await.map_err(|error| error.to_string())
             })?;
             if !status.success() {
-                return Err(format!(
-                    "Provider sign-in exited with code {:?}",
-                    status.code()
-                ));
+                return Err(format!("Provider sign-in stopped ({status})"));
             }
             Ok(())
         };
@@ -279,10 +276,7 @@ pub(super) async fn run_logout(
         }
     };
     if !status.success() {
-        return Err(format!(
-            "Provider sign-out exited with code {:?}",
-            status.code()
-        ));
+        return Err(format!("Provider sign-out stopped ({status})"));
     }
     Ok(())
 }

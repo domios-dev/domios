@@ -183,7 +183,8 @@ async fn capacity_retry_tenth_failure_stops_with_one_system_line() {
             .snapshot()
             .iter()
             .filter(|item| {
-                item.content == "Automatic recovery stopped."
+                item.id == "capacity-retry:turn-10"
+                    && item.timestamp.is_some()
                     && item.system_subtype.as_deref()
                         == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE)
                     && !item.content.contains("domios send")
@@ -923,4 +924,60 @@ async fn runtime_billing_row_sets_the_billing_reason_and_offers_one_retry() {
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn runtime_stop_names_its_class_and_its_row_and_notice_settle_with_the_next_good_turn() {
+    use super::super::capacity_retry::StopCause;
+    let scene = fixtures::scene();
+    let svc = &scene.fixture.service;
+    let tab = scene.session.context.lock().tab_id.clone();
+    let open = || {
+        svc.notif
+            .lock()
+            .list(false)
+            .iter()
+            .filter(|notice| !notice.resolved && notice.tab_id.as_deref() == Some(&tab))
+            .count()
+    };
+    fail(
+        &scene,
+        "refused",
+        json!({"class":"authentication","retryable":false}),
+        123,
+    )
+    .await;
+    assert_eq!(open(), 1);
+    // A restarted host keeps the notice but not the retry state.
+    *scene.session.capacity_retry.lock() = Default::default();
+    let epoch = scene.session.context.lock().epoch;
+    publish_events(
+        svc,
+        &scene.session,
+        epoch,
+        vec![
+            AgentRuntimeEvent::ChatItem {
+                thread_id: "thread".into(),
+                item: ChatMsg {
+                    id: "reply".into(),
+                    kind: "assistant".into(),
+                    content: "opaque".into(),
+                    tool_flow_id: Some("good".into()),
+                    ..Default::default()
+                },
+            },
+            finished("good", None),
+        ],
+        456,
+    )
+    .await
+    .unwrap();
+    assert_eq!(open(), 0);
+    let rows = scene.session.cache.lock().snapshot();
+    let stop = rows
+        .iter()
+        .position(|row| row.id == "capacity-retry:refused")
+        .unwrap();
+    assert!(rows[stop].content.contains(StopCause::SignIn.reason()));
+    assert!(stop < rows.iter().position(|row| row.id == "reply").unwrap());
 }

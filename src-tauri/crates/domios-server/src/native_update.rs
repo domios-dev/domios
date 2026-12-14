@@ -558,7 +558,7 @@ fn record_event(
                 active.status.clone(),
                 None,
                 active.state.clone(),
-                UpdateStatusEffect::Error(format!("Native update held: {refusal:?}")),
+                UpdateStatusEffect::Error(UNCONFIRMED_UPDATE.into()),
                 Some(refusal),
             )
         } else {
@@ -572,7 +572,7 @@ fn record_event(
                 ),
                 NativeUpdateState::Rejected { reason } => (
                     NativeUpdateCoordinatorPhase::Rejected { reason },
-                    UpdateStatusEffect::Error(format!("Native update refused: {reason:?}")),
+                    UpdateStatusEffect::Error(refused_update(reason)),
                     true,
                 ),
                 NativeUpdateState::Completed { .. }
@@ -667,10 +667,24 @@ fn reject_before_dispatch(
         active.status_tx.send_replace(active.status.clone());
         (active.state.clone(), active.lease.take())
     };
-    state.lock().set_error(format!(
-        "Native update refused before execution: {reason:?}"
-    ));
+    state.lock().set_error(refused_update(reason));
     drop(lease);
+}
+
+const UNCONFIRMED_UPDATE: &str =
+    "The update was not confirmed. Check the version of Domios before you update again.";
+
+fn refused_update(reason: NativeUpdateRefusal) -> String {
+    log::warn!("[native-update] refused: {reason:?}");
+    match reason {
+        NativeUpdateRefusal::AlreadyInFlight => "Another update is already running.",
+        NativeUpdateRefusal::NativeHostUnavailable
+        | NativeUpdateRefusal::DurableHandoffUnavailable => {
+            "The update was not installed: the Domios app is not connected. Restart Domios, then update again."
+        }
+        _ => "The update was not installed. Check for updates and start it again.",
+    }
+    .into()
 }
 
 fn hold_active(
@@ -695,9 +709,8 @@ fn hold_active(
         active.status_tx.send_replace(active.status.clone());
         (active.status.clone(), active.state.clone())
     };
-    state
-        .lock()
-        .set_error(format!("Native update held: {reason:?}"));
+    log::warn!("[native-update] held: {reason:?}");
+    state.lock().set_error(UNCONFIRMED_UPDATE.into());
     Some(status)
 }
 

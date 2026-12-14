@@ -2,6 +2,7 @@ import type { ProviderErrorRemediation } from "@codeterm/chat-core";
 import { SquareTerminal } from "lucide-react";
 import { Button } from "./Button";
 import { CodeBlock } from "./CodeBlock";
+import { MarkdownLink } from "./MarkdownLink";
 
 export function ProviderErrorNotice({
   remediation,
@@ -68,6 +69,11 @@ export function ProviderErrorNotice({
             </div>
           ))}
         </div>
+      )}
+      {remediation.link && (
+        <MarkdownLink href={remediation.link.url} data-testid="provider-error-link" className="self-start text-xs underline underline-offset-2" style={{ color: "var(--ct-accent)" }}>
+          {remediation.link.label}
+        </MarkdownLink>
       )}
       {remediation.retry && onRetry && (
         <div className="flex flex-wrap items-center gap-2">

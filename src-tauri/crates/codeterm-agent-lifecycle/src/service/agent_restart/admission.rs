@@ -104,9 +104,8 @@ pub(super) fn finish_admitted_restart(
                     {
                         svc.clear_runtime_restart_binding(&snap.tab_id);
                         log::warn!(
-                            "[agent_restart] tab={} admitted restart binding failed: {}",
-                            snap.tab_id,
-                            attempt_reason(&error)
+                            "[agent_restart] tab={} admitted restart binding failed: {error}",
+                            snap.tab_id
                         );
                     }
                 }
@@ -114,22 +113,14 @@ pub(super) fn finish_admitted_restart(
                     svc.clear_runtime_restart_binding(&snap.tab_id);
                     crate::service::task_files::release_tab(&svc, &snap.tab_id);
                     log::warn!(
-                        "[agent_restart] tab={} admitted restart did not become ready: {}",
-                        snap.tab_id,
-                        attempt_reason(&error)
+                        "[agent_restart] tab={} admitted restart did not become ready: {error}",
+                        snap.tab_id
                     );
                 }
             }
         });
     if let Err(error) = spawned {
         log::warn!("[agent_restart] admitted restart lifecycle did not start: {error}");
-    }
-}
-
-fn attempt_reason(error: &RestartAttemptError) -> String {
-    match error {
-        RestartAttemptError::Failed { reason, .. } => reason.clone(),
-        RestartAttemptError::Request(error) => format!("{error:?}"),
     }
 }
 

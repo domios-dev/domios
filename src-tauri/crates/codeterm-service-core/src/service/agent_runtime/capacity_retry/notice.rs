@@ -1,20 +1,57 @@
+use super::StopCause;
+use crate::notification::dedupe::TabCondition;
+use crate::notification::store::Ask;
 use crate::service::message_gateway::{DeliveryClass, MessageBody, MessageOrigin, OutboundMessage};
 use crate::service::messenger::MessageEnvelope;
 use crate::service::ServiceContext;
+use codeterm_notification_core::contract::NotificationAction;
 use codeterm_provider_signals::ApiErrorKind;
 use codeterm_types::agent::AgentRole;
 
-pub(super) fn stopped(svc: &ServiceContext, tab_id: &str, nonce: &str, reason: &str) {
+pub(super) fn stopped(svc: &ServiceContext, tab_id: &str, nonce: &str, cause: StopCause) {
+    let title = svc.mux.read().get_tab(tab_id).map(|tab| tab.title.clone());
+    let reason = cause.reason();
     publish(
         svc,
         tab_id,
         nonce,
-        reason,
+        &format!("The agent stopped: {reason}."),
         "automatic-recovery-stopped",
-        "Automatic recovery stopped",
+        &format!("{} stopped", title.unwrap_or_else(|| "Agent".into())),
         Some(format!("domios send --tab {tab_id} \"continue\"")),
-        true,
+        Some(Personal {
+            body: format!("The agent stopped: {reason}. {}", cause.next_step()),
+            ask: Ask::about(
+                TabCondition::ProviderTurnError,
+                Some(vec![NotificationAction::Answer {
+                    label: "Retry".into(),
+                }]),
+            ),
+        }),
     );
+}
+
+/// The tab finished a turn: its stop notice is over, also when it was announced before a restart.
+pub(super) fn settled(svc: &ServiceContext, tab_id: &str) {
+    let resolved = {
+        let mut store = svc.notif.lock();
+        // Resolving writes the store, so an ordinary turn end only reads it.
+        if !store.list(false).iter().any(|notice| {
+            !notice.resolved
+                && notice.condition == Some(TabCondition::ProviderTurnError)
+                && notice.tab_id.as_deref() == Some(tab_id)
+        }) {
+            return;
+        }
+        store.resolve_tab_condition(tab_id, TabCondition::ProviderTurnError)
+    };
+    svc.announce_resolved(&resolved);
+}
+
+/// The notice for the person who owns the tab; agents get the identified event instead.
+struct Personal {
+    body: String,
+    ask: Ask,
 }
 
 pub(in crate::service::agent_runtime) fn model_unavailable(
@@ -31,7 +68,10 @@ pub(in crate::service::agent_runtime) fn model_unavailable(
         "model_unavailable",
         "Agent model unavailable",
         None,
-        true,
+        Some(Personal {
+            body: reason.into(),
+            ask: Ask::default(),
+        }),
     );
 }
 
@@ -48,7 +88,7 @@ pub(in crate::service::agent_runtime) fn authority_blocked(
         "auth-authority-blocked",
         "Account access blocked",
         None,
-        false,
+        None,
     );
 }
 
@@ -61,7 +101,7 @@ fn publish(
     event: &'static str,
     title: &str,
     recovery: Option<String>,
-    notify_unparented: bool,
+    personal: Option<Personal>,
 ) {
     let context = {
         let mux = svc.mux.read();
@@ -120,14 +160,14 @@ fn publish(
                 log::warn!("[capacity-retry] parent notice failed: {error:?}");
             }
         });
-    } else if parent.is_none() && notify_unparented {
+    } else if let Some(personal) = personal.filter(|_| parent.is_none()) {
         svc.create_notification_actions_reported(
             title.into(),
-            Some(body),
+            Some(personal.body),
             Some("error"),
-            Default::default(),
+            personal.ask,
             None,
-            crate::service::notification::NotificationOrigin::default(),
+            crate::service::notification::NotificationOrigin::local_tab(tab_id.to_string()),
             crate::service::notification::PushIntent {
                 level: Some(crate::notification::push::NotifyLevel::Failure),
                 event_key: Some(uuid::Uuid::new_v4().to_string()),

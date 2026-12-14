@@ -300,7 +300,7 @@ pub(super) fn spawn_with_env_removals(
     let http_transport = http.is_some();
     if let Some(problem) = crate::service::spawn_cwd::cwd_problem(cwd) {
         return Err(RuntimeFailure::SpawnFailed {
-            reason: format!("Runtime cwd {cwd:?}: {problem}"),
+            reason: format!("the working folder {problem}"),
         });
     }
     let mut command = tokio::process::Command::from(

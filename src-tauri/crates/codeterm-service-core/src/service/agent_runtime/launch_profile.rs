@@ -94,7 +94,11 @@ pub enum LaunchProfileError {
 }
 impl std::fmt::Display for LaunchProfileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Runtime launch profile: {self:?}")
+        match self {
+            Self::BindingMismatch => f.write_str("the agent changed while it was starting"),
+            Self::InvalidReference => f.write_str("the saved launch profile is not valid"),
+            Self::Declaration(reason) => write!(f, "the launch profile cannot be used: {reason}"),
+        }
     }
 }
 

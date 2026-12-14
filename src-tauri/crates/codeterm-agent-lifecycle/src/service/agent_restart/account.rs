@@ -398,10 +398,7 @@ fn settle_resume(
     outcome.new_pty_id = Some(pty_id);
     svc.settle_restored_binding(outcome, snap, require_attempt_carry)
         .map_err(|error| ResumeFailure {
-            reason: match error {
-                RestartAttemptError::Failed { reason, .. } => reason,
-                other => format!("{other:?}"),
-            },
+            reason: error.to_string(),
             timed_out: false,
         })
 }
