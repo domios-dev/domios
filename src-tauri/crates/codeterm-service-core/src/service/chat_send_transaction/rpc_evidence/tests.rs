@@ -473,6 +473,31 @@ fn rpc_refused_then_exact_evidence_becomes_delivered() {
 }
 
 #[test]
+fn input_queued_by_the_agent_has_no_deadline_and_keeps_its_note_until_evidence() {
+    let ledger = ChatSendLedger::default();
+    let send = started(&ledger, "nonce-a");
+    assert_eq!(
+        ledger
+            .mark_rpc_queued_by_agent(&send.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Written
+    );
+    assert!(ledger.state.lock().written_deadlines.is_empty());
+    assert!(ledger.note_rpc_kept_by_agent(&send.send_id).is_none());
+    ledger.mark_rpc_uncertain(&send.send_id).unwrap();
+    ledger.note_rpc_kept_by_agent(&send.send_id).unwrap();
+    let kept = ledger.finish(&send.send_id, Ok(())).unwrap();
+    assert_eq!(kept.state, ChatSendState::Unknown);
+    assert!(kept.error.unwrap().starts_with(RPC_KEPT_BY_AGENT));
+    let delivered = ledger
+        .confirm_rpc_send("tab-a", "thread-a", "nonce-a", &send.send_id, None)
+        .unwrap();
+    assert_eq!(delivered.state, ChatSendState::Sent);
+    assert_eq!(delivered.error, None);
+}
+
+#[test]
 fn rpc_uncertain_without_correlated_refusal_stays_non_retryable() {
     let ledger = ChatSendLedger::default();
     let send = started(&ledger, "nonce-a");

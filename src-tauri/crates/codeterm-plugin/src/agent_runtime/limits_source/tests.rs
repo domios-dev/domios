@@ -193,6 +193,25 @@ fn registry_profiles_inherit_a_declared_full_access_mode_and_own_declarations_wi
 }
 
 #[test]
+fn manifest_accepts_only_exact_mid_turn_prompt_declarations() {
+    for (version, boundary, valid) in [
+        ("1.5.1", "agent.turnUsage", true),
+        ("1.5", "agent.turnUsage", false),
+        ("1.5.x", "agent.turnUsage", false),
+        ("1.5.1", "", false),
+        ("1.5.1", "agent..turnUsage", false),
+    ] {
+        let profile = json!({"binary":"fixture-agent","args":[],
+            "midTurnPrompt":{"minVersion":version,"replyBoundary":boundary}});
+        assert_eq!(
+            crate::js_runtime::PluginManifest::from_json_str(&manifest_with(&profile)).is_ok(),
+            valid,
+            "{version} {boundary}"
+        );
+    }
+}
+
+#[test]
 fn manifest_validator_agrees_on_limit_message_fixtures() {
     let path = crate::test_support::fixture_manifest_dir()
         .join("src/js_runtime/parity_test/fixtures/limit-messages.json");

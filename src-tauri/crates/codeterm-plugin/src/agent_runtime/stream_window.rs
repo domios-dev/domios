@@ -24,7 +24,31 @@ pub struct RuntimeTurnRequestWitness {
     /// may count as evidence for it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub handed_off: bool,
+    /// This joined prompt replaced the running one before any frame after this sequence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub accepted_after_sequence: Option<u64>,
 }
+/// The meaning of the reply to a submit that joined a running turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RuntimeMidTurnReply {
+    /// The agent took the input in: the reply is the delivery evidence.
+    #[default]
+    Delivered,
+    /// The agent queued the input: the reply proves the write, later send evidence the delivery.
+    Queued,
+    /// The input is a prompt that replaces the running one: the last such reply ends the turn,
+    /// and none of them alone proves the input was read.
+    Turn,
+}
+
+impl RuntimeMidTurnReply {
+    pub fn is_delivered(&self) -> bool {
+        *self == Self::Delivered
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -53,6 +77,9 @@ pub(super) fn validate(
                 || !sends.insert(&request.send_id)
                 || request
                     .after_sequence
+                    .is_some_and(|sequence| sequence > 9_007_199_254_740_991)
+                || request
+                    .accepted_after_sequence
                     .is_some_and(|sequence| sequence > 9_007_199_254_740_991)
                 || (request.written || request.handed_off) && request.after_sequence.is_none()
         })

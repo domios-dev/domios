@@ -1,6 +1,6 @@
 use super::{
     rpc_refusal_note, ChatSendLedger, ChatSendState, ChatSendStatus, SendLiveBinding,
-    RPC_REFUSED_WHILE_BUSY,
+    RPC_KEPT_BY_AGENT, RPC_REFUSED_WHILE_BUSY,
 };
 
 impl ChatSendLedger {
@@ -79,6 +79,14 @@ impl ChatSendLedger {
         self.mark_rpc_written(send_id, false)
     }
 
+    /// Input written into a running turn: the turn's end settles it, not a deadline, because one
+    /// long tool call may pass before the agent reads it.
+    pub(crate) fn mark_rpc_queued_by_agent(&self, send_id: &str) -> Option<ChatSendStatus> {
+        let status = self.mark_rpc_written(send_id, false)?;
+        self.state.lock().written_deadlines.remove(send_id);
+        Some(status)
+    }
+
     pub(crate) fn mark_owned_rpc_written(&self, send_id: &str) -> Option<ChatSendStatus> {
         self.mark_rpc_written(send_id, true)
     }
@@ -155,6 +163,20 @@ impl ChatSendLedger {
     /// The agent refused an already written prompt while busy: it stays unconfirmed, without
     /// Retry, and says so; exact late evidence can still deliver it.
     pub(crate) fn note_rpc_refused_while_busy(&self, send_id: &str) -> Option<ChatSendStatus> {
+        self.note_rpc_uncertain(send_id, format!(
+            "{RPC_REFUSED_WHILE_BUSY}: The agent refused this message while it was busy and has not recorded it. It was not resent; send it again if it is still needed."
+        ))
+    }
+
+    /// The turn ended before the agent showed it had read this message, which its session still
+    /// holds: it stays unconfirmed, without Retry, because a resend may arrive twice.
+    pub(crate) fn note_rpc_kept_by_agent(&self, send_id: &str) -> Option<ChatSendStatus> {
+        self.note_rpc_uncertain(send_id, format!(
+            "{RPC_KEPT_BY_AGENT}: The turn ended before the agent showed it had read this message. The message stays in the agent's session and may still be read in its next turn. It was not resent; if you send it again, it may arrive twice."
+        ))
+    }
+
+    fn note_rpc_uncertain(&self, send_id: &str, note: String) -> Option<ChatSendStatus> {
         let mut state = self.state.lock();
         if !state.rpc_by_id.contains_key(send_id) {
             return None;
@@ -165,9 +187,7 @@ impl ChatSendLedger {
         {
             return None;
         }
-        status.error = Some(format!(
-            "{RPC_REFUSED_WHILE_BUSY}: The agent refused this message while it was busy and has not recorded it. It was not resent; send it again if it is still needed."
-        ));
+        status.error = Some(note);
         let status = status.clone();
         Some(Self::with_retention_window(&state, status))
     }
