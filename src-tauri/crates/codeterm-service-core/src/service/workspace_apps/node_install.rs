@@ -102,7 +102,9 @@ fn install(min_version: &str, progress: &dyn Fn(u8)) -> Result<PathBuf, String> 
     let suffix = archive_suffix(std::env::consts::OS, std::env::consts::ARCH)
         .ok_or("no official Node.js build for this computer")?;
     let (root, executable) = managed_location().ok_or("the home folder is unavailable")?;
+    // The blocking client applies `timeout` to each read, not to the whole download.
     let client = reqwest::blocking::Client::builder()
+        .https_only(true)
         .connect_timeout(CONNECT)
         .timeout(STALL)
         .build()
