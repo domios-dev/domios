@@ -19,7 +19,7 @@ import { QuestionCard } from "./toolcard/QuestionCard";
 import { ReadCard } from "./toolcard/ReadCard";
 import { RichResultCard } from "./toolcard/RichResultCard";
 import { SearchCard } from "./toolcard/SearchCard";
-import { PlanCard } from "./toolcard/PlanCard";
+import { ProposedPlanCard } from "./toolcard/ProposedPlanCard";
 import { TaskCard } from "./toolcard/TaskCard";
 import { StreamedCommandDetail } from "./toolcard/StreamedCommandDetail";
 import { ToolActivityStream, type RenderStreamAction } from "./toolcard/ToolActivityStream";
@@ -113,7 +113,7 @@ function ToolCallBubbleContent({
   case "image": return <RichResultCard {...props} />;
   case "generic": {
     const plan = proposedPlan(event);
-    return plan ? <PlanCard {...props} plan={plan} /> : <GenericCard {...props} />;
+    return plan ? <ProposedPlanCard {...props} plan={plan} /> : <GenericCard {...props} />;
   }
   default: return null;
   }
