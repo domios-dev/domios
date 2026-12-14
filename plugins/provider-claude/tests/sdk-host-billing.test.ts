@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import type { RuntimeContext, RuntimeFrame } from "@codeterm/plugin-sdk";
+import { parseProviderErrorRemediation } from "../../../packages/chat-core/src/providerErrorRemediation";
 import { runtimeReduce } from "../src/runtime";
 import { SID, cleanup, liveTurn } from "./fixtures/live-turn";
 
@@ -27,9 +28,15 @@ try {
   const pastDue = await failedTurn(refusal.error, text);
   assert.equal(pastDue.params.errorKind, refusal.error);
   assert.equal(pastDue.row.systemSubtype, "api_error");
-  assert.deepEqual(pastDue.row.toolInput, { class: "billing", apiError: "billing", actionUrl: "https://claude.ai/settings/billing" });
+  const { remediation, ...named } = pastDue.row.toolInput;
+  assert.deepEqual(named, { class: "billing", apiError: "billing", actionUrl: "https://claude.ai/settings/billing" });
+  const shown = parseProviderErrorRemediation(pastDue.row.toolInput)!;
+  assert.equal(shown.link?.url, "https://claude.ai/settings/billing");
+  assert.equal(shown.rawDetail, text);
 
-  assert.deepEqual((await failedTurn("billing_error", "opaque")).row.toolInput, { class: "billing", apiError: "billing" });
+  const unlinked = (await failedTurn("billing_error", "opaque")).row.toolInput;
+  assert.equal(unlinked.actionUrl, undefined);
+  assert.equal(parseProviderErrorRemediation(unlinked)!.link, undefined);
   assert.deepEqual((await failedTurn(refusal.error, "Your organization has disabled access")).row.toolInput, { class: "authentication" });
   assert.deepEqual((await failedTurn("rate_limit", "opaque")).row.toolInput, { class: "rate_limit" });
   assert.equal((await failedTurn("billing_error", "opaque", "call-agent")).params.errorKind, undefined);
