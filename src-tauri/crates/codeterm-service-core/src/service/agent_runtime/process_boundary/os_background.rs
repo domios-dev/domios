@@ -42,6 +42,7 @@ pub(in crate::service::agent_runtime) struct SelectedBackgroundProcess {
     pub children: Vec<SelectedBackgroundChild>,
 }
 
+#[derive(Default)]
 pub(in crate::service::agent_runtime) struct OsBackgroundSnapshot {
     pub entries: Vec<SelectedBackgroundProcess>,
     pub watch_handles: Vec<(u32, u128, native::Member)>,
@@ -129,6 +130,22 @@ fn is_persistent_mcp_sidecar(argv: &[String]) -> bool {
         .skip(1)
         .take(4)
         .any(|arg| !arg.starts_with('-') && looks_like_mcp_token(arg))
+}
+
+/// A shell that only launches excluded tool servers is part of them, not a command of its own.
+fn launches_only_sidecars(
+    process: &ObservedProcess,
+    observed: &[ObservedProcess],
+    excluded: &HashSet<u32>,
+) -> bool {
+    if shell_command(&process.argv).is_none() {
+        return false;
+    }
+    let mut children = observed
+        .iter()
+        .filter(|child| child.parent_pid == process.pid && !is_console_host(&child.argv))
+        .peekable();
+    children.peek().is_some() && children.all(|child| excluded.contains(&child.pid))
 }
 
 fn is_compiler_daemon(argv: &[String]) -> bool {
@@ -354,7 +371,9 @@ pub(in crate::service::agent_runtime) fn select_background_processes(
     loop {
         let before = excluded_sidecars.len();
         for process in observed {
-            if excluded_sidecars.contains(&process.parent_pid) {
+            if excluded_sidecars.contains(&process.parent_pid)
+                || launches_only_sidecars(process, observed, &excluded_sidecars)
+            {
                 excluded_sidecars.insert(process.pid);
             }
         }
