@@ -110,6 +110,31 @@ async function main() {
   questionHost.remove();
   console.log("PASS an open question shows its choices and keeps Stop");
 
+  const billingStoppedTab = {
+    ...tab, id: "billing-stopped-tab", session_binding_nonce: "binding-b",
+    agent_state: { state: "idle" },
+    pending_prompt: null, pending_prompt_kind: null,
+    provider_signals: { auth: null, api_error: "billing", permission_mode: null },
+    agent_runtime_state: { state: "loaded", epoch: 1, active_turn_started_at_ms: null },
+  } as unknown as Tab;
+  const billingState = { ...state, tabs: { [billingStoppedTab.id]: billingStoppedTab }, focused_tab_id: billingStoppedTab.id,
+    tabStatuses: { [billingStoppedTab.id]: "Waiting" } } as unknown as ExtendedState;
+  const billingHost = document.createElement("div");
+  document.body.appendChild(billingHost);
+  const billingRoot = createRoot(billingHost);
+  await act(async () => billingRoot.render(
+    <MuxStateStoreContext.Provider value={createMuxStateStore(() => billingState)}>
+      <MultiplexerActionsContext.Provider value={actions}>
+        <TabSessionChat tabId={billingStoppedTab.id} chatBackend isVisible />
+      </MultiplexerActionsContext.Provider>
+    </MuxStateStoreContext.Provider>));
+  await act(async () => { await Promise.resolve(); });
+  const billingStops = [...billingHost.querySelectorAll<HTMLButtonElement>('button[aria-label="Stop the agent"]')].filter((button) => !button.disabled);
+  assert(billingStops.length === 0, `a stopped billing chat must not render Stop, got ${billingStops.length}`);
+  await act(async () => billingRoot.unmount());
+  billingHost.remove();
+  console.log("PASS a stopped billing chat does not render Stop");
+
   for (const provider of ["acp", "opencode", "claude"]) {
     const remoteTabId = `mesh:install-b/${provider}-chat`;
     const remoteTab = {

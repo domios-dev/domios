@@ -20,12 +20,14 @@ async function failedTurn(kind: string, message: string, parent: string | null =
     settings: {}, activeTurns: [], claimedSends: [], threadParents: [],
   } as RuntimeContext;
   const { events } = runtimeReduce(ctx, null, [{ kind: "notification", method: "error", params }] as RuntimeFrame[]) as { events: any[] };
+  const assistantEchoes = t.events.filter((event) => event.method === "item/completed" && event.params?.item?.type === "assistant");
   await t.mgr.close();
-  return { params, row: events.find((event) => event.kind === "chatItem").item };
+  return { params, row: events.find((event) => event.kind === "chatItem").item, assistantEchoes };
 }
 
 try {
   const pastDue = await failedTurn(refusal.error, text);
+  assert.equal(pastDue.assistantEchoes.length, 0, "synthetic error assistant frame must not duplicate the api_error card");
   assert.equal(pastDue.params.errorKind, refusal.error);
   assert.equal(pastDue.row.systemSubtype, "api_error");
   const { remediation, ...named } = pastDue.row.toolInput;

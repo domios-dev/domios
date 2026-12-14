@@ -143,3 +143,13 @@ turnErrorState.notifications = [{
   actions: [{ type: "answer", label: "Retry" }],
 }];
 assert.equal(selectTabAsks(turnErrorState, "prompt").length, 0);
+const billingState = sampleState({ prompt: sampleTab("prompt") });
+billingState.notifications = [{
+  id: "billing-err", tab_id: "prompt", workspace_id: null, title: "Provider stopped: billing problem",
+  body: "Payment problem. Check billing, then try again.",
+  severity: "Error", level: "action_needed", timestamp: 3, read: false,
+  condition: "provider_access_lost",
+  answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+  actions: [{ type: "answer", label: "Try again" }],
+}];
+assert.equal(selectTabAsks(billingState, "prompt").length, 0);

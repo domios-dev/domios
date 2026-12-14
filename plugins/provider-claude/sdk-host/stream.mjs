@@ -367,7 +367,11 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
   }
 
   if (isSubagentMessage) return;
-  if (typeof msg.error === "string") streamState.errorKind = msg.error;
+  if (typeof msg.error === "string") {
+    streamState.errorKind = msg.error;
+    // The matching error result carries this text into one api_error row; emitting it as a reply duplicates it.
+    if (inner.model === "<synthetic>" || msg.isApiErrorMessage === true || !inner.model) return;
+  }
   const cursorInfo = resolveLiveAssistantForkCursor(msg, threadId, streamState);
 
   if (typeof inner.content === "string") {
