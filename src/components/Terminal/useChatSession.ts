@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
-import { transcriptRows, transcriptOffsetKind } from "@codeterm/chat-core";
+import { SOURCE_END, transcriptBackfillCursor, transcriptRows, transcriptOffsetKind } from "@codeterm/chat-core";
 import type {
   NormalizedChatMessage as ChatMessage,
   TranscriptBatch,
@@ -467,6 +467,9 @@ export function useChatSession({
       if (res.start_offset < 0 || res.start_offset >= beforeOffset) {
         return { cursor: res.start_offset, consumedBytes: 0, rows: 0 };
       }
+      // The window let go of its stored pages during the read, so this page no longer joins it.
+      if (beforeOffset !== SOURCE_END
+        && transcriptBackfillCursor(readTranscriptWindow(windowKeyRef.current).transcript) === SOURCE_END) return null;
       const page = res.messages ?? [];
       const receivedAt = performance.now();
       const outcome = commitBatch(
@@ -482,7 +485,7 @@ export function useChatSession({
         state: { beforeOffset, rows: page.length, requestMs: receivedAt - requestedAt, mergeMs: performance.now() - receivedAt, outcome } } });
       return outcome === "adopted" ? {
         cursor: res.start_offset,
-        consumedBytes: offsetKind === "items" ? 0 : beforeOffset - res.start_offset,
+        consumedBytes: offsetKind === "items" ? 0 : Math.min(beforeOffset, res.end_offset) - res.start_offset,
         rows: page.length,
         messages: transcriptRows(readTranscriptWindow(windowKeyRef.current).transcript, transcriptOrder),
       } : null;

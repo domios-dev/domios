@@ -551,6 +551,8 @@ export class ClaudeSdkSessionManager {
       return { threadId, items: [], nextCursor: null };
     }
 
+    // Read before the page too: a call may end, and its turn with it, while the page is read.
+    const runningBefore = this.activeTurn?.toolsById;
     let page;
     try {
       page = await readHistoryPage(this.env, {
@@ -568,6 +570,9 @@ export class ClaudeSdkSessionManager {
       isSubagent: isKnownChild,
       secrets: this.secrets,
       expectedSessionId: isRoot ? threadId : null,
+      // An older page can end between a call and its result.
+      mayStillEnd: (id) => !isRoot || Boolean(params.cursor)
+        || Boolean(runningBefore?.has(id) || this.activeTurn?.toolsById?.has(id)),
     });
     return { threadId, items, nextCursor: page.nextCursor };
   }
@@ -846,6 +851,7 @@ export class ClaudeSdkSessionManager {
     const turn = this.activeTurn;
     const { midTurn } = turn;
     const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments, midTurn, cliStarted });
+    turn.toolsById = streamState.toolsById;
     const handleGeneration = this.liveHandleMeta.get(reusable.queryHandle)?.generation || 0;
     const ctx = this.#streamContext((obs) => reusable.noteObservedState(obs), handleGeneration);
     const reportUnavailableSuggestion = (outcome) => {

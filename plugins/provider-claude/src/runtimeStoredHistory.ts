@@ -1,5 +1,6 @@
 import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@codeterm/plugin-sdk";
 import { isImageDisplayMetadata } from "./imageMetadata";
+import { storedNotice, toolResultOutcome } from "../sdk-host/cliNotices.mjs";
 import type { ClaudeEntry } from "./session";
 import { unansweredTurnReplies, withQueuedPrompt } from "../sdk-host/transcriptRecords.mjs";
 
@@ -450,6 +451,11 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
         }
         continue;
       }
+      const notice = storedNotice(raw, msg.content, baseId, timestamp);
+      if (notice.row) {
+        rows.push({ ...notice.row, seq: ++seq });
+        continue;
+      }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
         rows.push({
@@ -465,7 +471,8 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       const textParts: string[] = [];
       const attachments: ChatAttachment[] = [];
       let imageIndex = 0;
-      for (const entry of msg.content) {
+      for (const [index, entry] of msg.content.entries()) {
+        if (index === notice.skipIndex) continue;
         const block = asObject(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           let target = toolRowsById.get(block.tool_use_id);
@@ -481,10 +488,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
             };
             rows.push(target);
           }
-          target.toolResult = extractToolResultText(block.content);
-          target.toolError = block.is_error === true;
-          target.toolStatus = block.is_error === true ? "error" : "completed";
-          target.toolPairing = "paired";
+          Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content)));
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
@@ -516,6 +520,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           ...(timestamp ? { timestamp } : {}),
         });
       }
+      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;
     }
 

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { RPC_ERROR, redactText } from "./protocol.mjs";
+import { storedNotice, toolResultOutcome } from "./cliNotices.mjs";
 import { computeHistoryEligibleAssistantCursors } from "./forkCursor.mjs";
 
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -520,9 +521,10 @@ export function mapRateLimitEvent(info) {
 
 export function mapHistoryMessages(
   rawMessages,
-  { isSubagent = false, secrets = [], expectedSessionId = null } = {},
+  { isSubagent = false, secrets = [], expectedSessionId = null, mayStillEnd = () => true } = {},
 ) {
   if (!Array.isArray(rawMessages)) return [];
+  const unanswered = new Map();
   const eligibleCursors = computeHistoryEligibleAssistantCursors(rawMessages, {
     isSubagent,
     expectedSessionId,
@@ -541,6 +543,8 @@ export function mapHistoryMessages(
     const timestamp = typeof raw.timestamp === "string" ? raw.timestamp : undefined;
 
     if (raw.type === "oversized_record") {
+      // It may hold the result of any call before it.
+      unanswered.clear();
       rows.push({
         id: baseId,
         seq: ++seq,
@@ -592,6 +596,11 @@ export function mapHistoryMessages(
         continue;
       }
 
+      const notice = storedNotice(raw, msg.content, baseId, timestamp);
+      if (notice.row) {
+        rows.push({ ...notice.row, seq: ++seq });
+        continue;
+      }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(msg.content)) continue;
         rows.push({
@@ -609,16 +618,13 @@ export function mapHistoryMessages(
       const attachments = [];
       let imageIndex = 0;
 
-      for (const block of msg.content) {
-        if (!block || typeof block !== "object") continue;
+      for (const [index, block] of msg.content.entries()) {
+        if (!block || typeof block !== "object" || index === notice.skipIndex) continue;
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           const target = toolRowsById.get(block.tool_use_id);
           if (target) {
-            const resultText = extractToolResultText(block.content, secrets);
-            target.toolResult = resultText;
-            target.toolError = block.is_error === true;
-            target.toolStatus = block.is_error === true ? "error" : "completed";
-            target.toolPairing = "paired";
+            unanswered.delete(block.tool_use_id);
+            Object.assign(target, toolResultOutcome(raw, block, extractToolResultText(block.content, secrets)));
             const diffs = computeToolDiffs(target.toolName, target.toolInput, raw.tool_use_result ?? raw.toolUseResult);
             if (diffs?.length) target.fileDiffs = diffs;
           }
@@ -648,6 +654,7 @@ export function mapHistoryMessages(
           ...(timestamp ? { timestamp } : {}),
         });
       }
+      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;
     }
 
@@ -763,10 +770,15 @@ export function mapHistoryMessages(
                 ...(timestamp ? { timestamp } : {}),
               };
           toolRowsById.set(block.id, row);
+          if (!isAgent) unanswered.set(block.id, row);
           rows.push(row);
         }
       }
     }
+  }
+  // The CLI records the result of a call its process took down only when the session next runs.
+  for (const [id, row] of unanswered) {
+    if (!mayStillEnd(id)) Object.assign(row, { toolStatus: "interrupted", toolInterrupted: true });
   }
   return rows;
 }

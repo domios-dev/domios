@@ -44,6 +44,7 @@ export function withQueuedPrompt(entry) {
   return {
     ...record,
     type: "user",
+    ...(attachment.commandMode ? { promptSource: "queued" } : {}),
     uuid: typeof attachment.source_uuid === "string" && attachment.source_uuid ? attachment.source_uuid : entry.uuid,
     message: { role: "user", content: prompt },
   };

@@ -73,6 +73,7 @@
   "src/components/Terminal/useChatWindowView.paging.test.tsx",
   "src/components/Terminal/useChatWindowView.backendLog.test.tsx",
   "src/components/Terminal/useChatWindowView.hugeHistory.test.tsx",
+  "src/components/Terminal/useChatWindowView.longLiveSession.test.tsx",
   "src/components/Jobs/jobsCount.test.ts",
   "src/components/Canvas/missionControl/ConnectedPlanSettings.test.tsx",
   "src/hooks/useAppNotices.test.tsx",

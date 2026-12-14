@@ -1,4 +1,4 @@
-import type { TranscriptSegment, TranscriptState } from "./transcript";
+import { transcriptSourceRows, type TranscriptSegment, type TranscriptState } from "./transcript";
 
 /** Raw rows kept loaded past each end of the visible rows, so the next step reveals without a read. */
 export const READING_MARGIN_ROWS = 240;
@@ -29,6 +29,13 @@ export function transcriptHole(state: TranscriptState): TranscriptHole | null {
       else if (!above.has(row.id)) below.add(row.id);
     }
   });
+  // A live row stands among the pages, so its side follows from where it is shown.
+  const shown = transcriptSourceRows(state);
+  let lastAbove = shown.length - 1;
+  while (lastAbove >= 0 && !above.has(shown[lastAbove].id)) lastAbove -= 1;
+  for (const row of shown.slice(0, lastAbove + 1)) {
+    if (below.delete(row.id)) above.add(row.id);
+  }
   const pageEnds = state.segments.flatMap((segment) => segment.shed ? [segment.range!.end] : []);
   const hole = { pageEnds, above, below };
   holes.set(state, hole);

@@ -740,33 +740,30 @@ fn session_metadata(stem: &str, file_path: &Path, index: &SessionsIndex) -> Sess
 }
 
 fn is_turn_interrupted_text(text: &str) -> bool {
-    let Some(inner) = text
+    turn_interruption(text).is_some()
+}
+
+/// The reason inside the marker the CLI writes for a Stop: `Some(None)` when it gives none.
+pub(super) fn turn_interruption(text: &str) -> Option<Option<&str>> {
+    let inner = text
         .trim()
         .strip_prefix("[Request interrupted by user")
-        .and_then(|rest| rest.strip_suffix(']'))
-    else {
-        return false;
-    };
+        .and_then(|rest| rest.strip_suffix(']'))?;
     if inner.is_empty() {
-        return true;
+        return Some(None);
     }
-    let Some(rest) = inner.strip_prefix(|c: char| matches!(c, ' ' | '\t')) else {
-        return false;
-    };
-    let Some(after_for) = rest.trim_start_matches([' ', '\t']).strip_prefix("for") else {
-        return false;
-    };
-    let Some(reason) = after_for.strip_prefix(|c: char| matches!(c, ' ' | '\t')) else {
-        return false;
-    };
+    let rest = inner.strip_prefix([' ', '\t'])?;
+    let after_for = rest.trim_start_matches([' ', '\t']).strip_prefix("for")?;
+    let reason = after_for.strip_prefix([' ', '\t'])?;
     let reason = reason.trim_start_matches([' ', '\t']);
-    !reason.is_empty()
+    let valid = !reason.is_empty()
         && reason.len() <= 48
         && reason.as_bytes()[0].is_ascii_alphanumeric()
         && !reason.ends_with(' ')
         && reason
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-'))
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b' ' | b'_' | b'-'));
+    valid.then_some(Some(reason))
 }
 
 fn is_model_command_record(text: &str) -> bool {

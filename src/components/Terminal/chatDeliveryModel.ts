@@ -89,9 +89,25 @@ function mergeSystemSend(
   return priorSegments ? { ...incoming, segments: prior.segments, segments_version: prior.segments_version } : incoming;
 }
 
+/** The host's verdict that a written message was not read; markers of the same names in the delivery ledger. */
+const UNREAD_VERDICTS = ["agent_kept_unread:", "agent_refused_while_busy:"];
+
+/** The host draws a row for every message it writes, so beside this verdict a matching row proves no delivery. */
+function hostSaysUnread(send: DeliverySend): boolean {
+  return send.status?.state === "submit_unconfirmed"
+    && UNREAD_VERDICTS.some((verdict) => send.status!.error?.startsWith(verdict));
+}
+
+/** Also a turn that ended without an answer, which says nothing about whether the agent read the message. */
+function hostDoubtsDelivery(send: DeliverySend): boolean {
+  return hostSaysUnread(send)
+    || (send.status?.state === "submit_unconfirmed" && Boolean(send.status.error?.startsWith("agent_turn_unanswered:")));
+}
+
 export function deliveryState(send: DeliverySend): DeliveryState {
   if (!send.correlationId && !send.status && !send.echo) return "uncertain";
   if (send.status?.state === "failed" || (!send.status && (send.requestFailed || isRemoteMessageAttachmentRefusal(send.remoteFailure)))) return "failed";
+  if (hostSaysUnread(send)) return "uncertain";
   if (send.echo || send.status?.state === "delivered") return "delivered";
   if (!send.status && send.requestUncertain) return "uncertain";
   if (send.status?.state === "submit_unconfirmed") return "uncertain";
@@ -343,6 +359,9 @@ export function deliveryProjectionSends(
           : frame ? [{ type: "frame" as const, kind: (frame.attrs.from === "cli" ? "system" : frame.attrs.from) as FrameKind, from: frame.attrs.from, attrs: frame.attrs, body: frame.body,
             tip: frame.content.slice(frame.body.length).match(/<tip>([\s\S]*?)<\/tip>/)?.[1] ?? null }] : send.segments,
         delivered: state === "delivered",
+        unconfirmed: hostDoubtsDelivery(send),
+        // Beside this verdict an echo is only the host's own row, so it must not stand for a delivered message.
+        echo: hostSaysUnread(send) ? undefined : send.echo,
         echoEligible: state !== "failed",
         neverWritten: state === "queued",
         // A send that waited at the tail flows from where it was delivered, not from when it was sent.
@@ -374,6 +393,11 @@ export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
   const retired = new Set(sends.flatMap((send) => send.retiredSendIds ?? []));
+  // The host withdraws the row of a send that failed, so the send's own bubble stands alone.
+  for (const send of sends) {
+    const written = send.status?.send_id;
+    if (written && written !== send.id && deliveryState(send) === "failed" && rows.some((row) => row.id === send.id)) retired.add(written);
+  }
   if (retired.size > 0) rows = rows.filter((row) => !retired.has(row.id));
   if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;

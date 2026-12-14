@@ -36,9 +36,10 @@ import { ClaudeEntry, aiTitleFromEntry, ClaudeToolUseResult, claudeSessionFilePa
 import { discoverAnthropicModels, manifestModels } from "./models";
 
 import { claudeFileDiffs } from "./fileDiffs";
-import { inspectUserContentArrayForInterruption, parseTurnInterruptedText, turnInterruptedBlock, type TurnInterruptedEvent } from "./turnInterrupted";
+import { interruptionIn, isQueuedTaskNotification, isTaskNotification, taskNotificationLabel } from "../sdk-host/cliNotices.mjs";
+import { turnInterruptedBlock, type TurnInterruptedEvent } from "./turnInterrupted";
 import { isModelCommandEcho, modelCommandEchoBlock, modelSwitchBlock, parseModelCommandStdout } from "./modelCommand";
-import { isAgentActivityBlock, isSubAgentCall, subAgentCallBlock, subAgentLaunchBlock, subAgentNotificationBlock, subAgentUsageSources, xmlTagBody } from "./subagents";
+import { isAgentActivityBlock, isSubAgentCall, subAgentCallBlock, subAgentLaunchBlock, subAgentNotificationBlock, subAgentUsageSources } from "./subagents";
 import { canonicalToolFields, toolDescription } from "./toolFields";
 import { classifyClaudeTabState, TabStateSnapshot, TabStateClassification } from "./classify";
 import { buildClaudePromptResponse, claudeOnboardingPrompt, claudeOnboardingNotNowStep, parseClaudeLetteredPrompt, parseClaudeNumberedPrompt, parseClaudeWizardPrompt } from "./prompts";
@@ -77,18 +78,6 @@ const NOISE_FRAGMENTS = [
   "Monthly spend limit",
   "hold Space",
 ];
-
-function taskNotificationStatus(content: string): string | null {
-  const trimmed = content.trim();
-  const start = trimmed.indexOf("<task-notification>");
-  const end = trimmed.indexOf("</task-notification>", start);
-  if (start < 0 || end < 0) {
-    return null;
-  }
-  const block = trimmed.slice(start, end + "</task-notification>".length);
-  const status = xmlTagBody(block, "status");
-  return status ? `Task ${status}` : "Task notification";
-}
 
 function isCompactSummaryRow(entry: ClaudeEntry, content: string): boolean {
   if (entry.isCompactSummary === true) return true;
@@ -945,9 +934,10 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
       if (!msg) continue;
       const content = msg.content;
       if (typeof content === "string") {
-        const agentNotice = t === "user" ? (yield* subAgentNotificationBlock(content, v)) : null;
-        const taskStatus = t === "user" && !agentNotice ? taskNotificationStatus(content) : null;
-        const interrupted = t === "user" && !agentNotice && !taskStatus ? parseTurnInterruptedText(content) : null;
+        const notification = t === "user" && isTaskNotification(v, content);
+        const agentNotice = notification ? (yield* subAgentNotificationBlock(content, v)) : null;
+        const taskStatus = notification && !agentNotice ? taskNotificationLabel(content) : null;
+        const interrupted = t === "user" && !notification ? interruptionIn(v, content).standalone : undefined;
         const modelSwitch = t === "user" && !agentNotice && !taskStatus && !interrupted ? parseModelCommandStdout(content) : null;
         const modelEcho = t === "user" && !agentNotice && !taskStatus && !interrupted && !modelSwitch && isModelCommandEcho(content);
         if (agentNotice) {
@@ -977,7 +967,7 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
           blocks.push({ kind: "text", data: { text: content } });
         }
       } else if (Array.isArray(content)) {
-        const arrayInterruption = t === "user" ? inspectUserContentArrayForInterruption(content) : {};
+        const arrayInterruption = t === "user" ? interruptionIn(v, content) : {};
         if (arrayInterruption.standalone) {
           role = "system";
           sourceSubtype = "turn_interrupted";
@@ -1053,10 +1043,9 @@ function* parseSessionDelta(chunk: SessionRecordInput): HostIoSteps<{messages: u
         emitObservations();
         continue;
       }
-      const agentNotice = (yield* subAgentNotificationBlock(att.prompt, v));
-      const taskStatus = agentNotice ? null : att.commandMode === "task-notification"
-        ? taskNotificationStatus(att.prompt) ?? "Task notification"
-        : taskNotificationStatus(att.prompt);
+      const notification = isQueuedTaskNotification(att, att.prompt);
+      const agentNotice = notification ? (yield* subAgentNotificationBlock(att.prompt, v)) : null;
+      const taskStatus = notification && !agentNotice ? taskNotificationLabel(att.prompt) : null;
       if (agentNotice) {
         role = "assistant";
         blocks.push(agentNotice);
@@ -1157,7 +1146,9 @@ function parseSessionMessages(text: SessionRecordInput): unknown[] {
       continue;
     }
     if (!text2 || !text2.trim()) continue;
-    if (msgType === "user" && (parseTurnInterruptedText(text2) || isModelCommandEcho(text2) || parseModelCommandStdout(text2))) continue;
+    const interruption = msgType === "user" ? interruptionIn(v, content) : {};
+    if (interruption.standalone || interruption.trailing) continue;
+    if (msgType === "user" && (isModelCommandEcho(text2) || parseModelCommandStdout(text2))) continue;
     let ts: number | null = null;
     if (typeof v.timestamp === "string") {
       const d = Date.parse(v.timestamp);
