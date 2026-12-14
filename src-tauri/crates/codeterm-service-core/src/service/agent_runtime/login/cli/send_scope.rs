@@ -23,8 +23,7 @@ pub(in crate::service::agent_runtime) mod billing_choice;
 pub(in crate::service::agent_runtime) mod identity;
 mod refresh;
 pub(in crate::service::agent_runtime) use refresh::{
-    accept_account, account_moment, probe_reply_authority, recheck_send_access,
-    verify_send_auth_authority,
+    accept_account, probe_reply_authority, recheck_send_access, verify_send_auth_authority,
 };
 pub(super) use refresh::{
     commit_credential_login, credential_login_start, finish_credential_login,
@@ -176,40 +175,52 @@ fn started_by_limited_peer(svc: &ServiceContext, tab_id: &str) -> bool {
 }
 
 /// Work from a peer without full access may cost money only after the owner confirmed that access.
-/// Starts a sleeping agent first, because only the running one knows its account. Blocks.
-pub fn refuse_unconfirmed_paid_access(svc: &ServiceContext, tab_id: &str) -> Result<(), String> {
-    let Some((provider_id, account, profile)) = svc.mux.read().get_tab(tab_id).and_then(|tab| {
-        let account = selected_account(tab).to_owned();
-        Some((
-            tab.agent_type.clone()?,
-            account,
-            launch_profile::of_tab(tab),
-        ))
-    }) else {
+/// Starts a sleeping agent first, because only the running one knows its account.
+pub async fn refuse_unconfirmed_paid_access(
+    svc: &ServiceContext,
+    tab_id: &str,
+) -> Result<(), String> {
+    let provider = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .and_then(|tab| tab.agent_type.clone());
+    let Some(provider) = provider.filter(|id| provider_uses_sdk_runtime(svc, id)) else {
         return Ok(());
     };
-    if !provider_uses_sdk_runtime(svc, &provider_id) {
-        return Ok(());
-    }
-    let reported =
-        || engine::for_tab(tab_id).and_then(|session| session.login.lock().auth_authority.clone());
-    let known = |auth: &Value| !needs_check(auth);
-    if !reported().as_ref().is_some_and(known) {
-        svc.wake_frozen_tab(tab_id)?;
-        crate::async_runtime::block_on(async {
-            if engine::ensure(svc, tab_id).await.is_ok() && !reported().as_ref().is_some_and(known)
-            {
-                refresh::check_now(svc, tab_id).await;
-            }
-        });
-    }
-    let auth = reported()
-        .filter(known)
-        .ok_or_else(|| refusal_before_write(COULD_NOT_CHECK))?;
+    let unchecked = || refusal_before_write(COULD_NOT_CHECK);
+    let running = engine::for_tab(tab_id).filter(|session| {
+        let login = session.login.lock();
+        login
+            .auth_authority
+            .as_ref()
+            .is_some_and(|auth| !needs_check(auth))
+    });
+    let session = match running {
+        Some(session) => session,
+        None => {
+            let (owner, target) = (svc.clone(), tab_id.to_owned());
+            crate::async_runtime::spawn_blocking(move || owner.wake_frozen_tab(&target))
+                .await
+                .map_err(|_| unchecked())??;
+            engine::ensure(svc, tab_id).await.map_err(|_| unchecked())?
+        }
+    };
+    refresh::check_now(svc, tab_id, &session).await?;
+    let auth = session.login.lock().auth_authority.clone();
+    let auth = auth
+        .filter(|auth| !needs_check(auth))
+        .ok_or_else(unchecked)?;
+    let account = session.account.lock().clone();
+    let profile = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .and_then(launch_profile::of_tab);
     let answer = billing_answer(
         svc,
         local_installation_id(svc).as_deref(),
-        &provider_id,
+        &provider,
         &account,
         profile.as_deref(),
     );

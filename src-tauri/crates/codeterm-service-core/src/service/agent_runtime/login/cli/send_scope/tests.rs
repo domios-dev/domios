@@ -343,8 +343,8 @@ fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_confi
     );
 }
 
-#[test]
-fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_the_owner() {
+#[tokio::test]
+async fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_the_owner() {
     let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
         engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
     );
@@ -359,7 +359,7 @@ fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_the_ow
             "allowedForInference": true,
         }));
         assert_eq!(
-            refuse_unconfirmed_paid_access(svc, &tab).is_err(),
+            refuse_unconfirmed_paid_access(svc, &tab).await.is_err(),
             refused,
             "{mode}"
         );
@@ -367,7 +367,7 @@ fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_the_ow
     // An account nobody has read yet is no permission to spend.
     for unknown in [None, Some(unread)] {
         session.login.lock().auth_authority = unknown;
-        let refused = refuse_unconfirmed_paid_access(svc, &tab).unwrap_err();
+        let refused = refuse_unconfirmed_paid_access(svc, &tab).await.unwrap_err();
         assert!(refused.contains("access_temporary:"), "{refused}");
     }
 }

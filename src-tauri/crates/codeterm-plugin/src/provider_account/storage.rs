@@ -36,6 +36,9 @@ pub struct AccountCapability {
 pub struct AccountSettingsFile {
     pub file: String,
     pub keys: Vec<String>,
+    /// Read in the folder the agent works in instead of the account folder.
+    #[serde(default)]
+    pub project: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -109,7 +112,7 @@ impl AccountCapability {
             || self.account_settings.len() > 8
             || self.account_settings.iter().any(|settings| {
                 !relative(&settings.file)
-                    || settings.file.contains(['/', '\\'])
+                    || (!settings.project && settings.file.contains(['/', '\\']))
                     || settings.keys.is_empty()
                     || settings.keys.len() > 32
             })

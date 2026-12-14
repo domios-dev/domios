@@ -22,6 +22,8 @@ use std::{
 };
 
 mod account_check;
+#[cfg(any(test, feature = "test-support"))]
+pub use recovery::ensure_locked;
 mod accounts;
 mod credential_stamp;
 pub(super) use credential_stamp::changed as credentials_changed;
@@ -472,7 +474,6 @@ async fn ensure_scoped(
                     abort_note: Mutex::new(None),
                     history_retry: Mutex::new(None),
                     pending_store_binding: Mutex::new(None),
-                    account_check: Default::default(),
                 })
             })
             .clone();
@@ -495,11 +496,7 @@ async fn ensure_scoped(
             .map_err(RuntimeFailure::Refused)?;
     }
     let cancellation = session.recovery.observe();
-    let _prepared = account_check::prepare(svc, &session).await;
-    let permit = tokio::time::timeout(Duration::from_secs(60), session.gate.acquire())
-        .await
-        .map_err(|_| RuntimeFailure::Deadline)?
-        .map_err(|_| RuntimeFailure::Superseded)?;
+    let (permit, check) = account_check::admit(svc, &session).await?;
     check_expected_nonce(svc, tab, Some(&nonce))?;
     let result = recovery::ensure(
         svc,
@@ -509,6 +506,7 @@ async fn ensure_scoped(
         fork.as_ref(),
         cancellation,
         None,
+        check,
     )
     .await
     .map_err(|reason| super::restore::refusal(svc, &session, saved_state.as_ref(), reason));
@@ -543,7 +541,8 @@ fn check_expected_nonce(
     }
 }
 
-pub async fn ensure_locked(
+#[allow(clippy::too_many_arguments)]
+async fn start_locked(
     svc: &ServiceContext,
     tab: &str,
     provider: &str,
@@ -551,6 +550,7 @@ pub async fn ensure_locked(
     session: &Arc<Session>,
     fork: Option<&(String, String)>,
     exact_resume: bool,
+    check: &mut Option<account_check::Entry>,
 ) -> Result<(), RuntimeFailure> {
     let thread = session.context.lock().thread_id.clone();
     if exact_resume && thread.as_deref().is_none_or(str::is_empty) {
@@ -671,7 +671,6 @@ pub async fn ensure_locked(
                 login.chosen_billing = chosen;
                 login.lost_subscription_scope = loss;
                 login.initial_auth_authority = authority;
-                login.account_moment = super::login::account_moment(svc);
             }
             *session.auth.lock() = RuntimeAuthState::Unknown;
             *session.credential_stamp.lock() = None;
@@ -707,8 +706,7 @@ pub async fn ensure_locked(
             let scoped_reply = neighbor_reply.clone();
             let switch_launch =
                 crate::service::messenger::switch_handoff::launch_authority(svc, tab);
-            let prepared = session.account_check.lock().take();
-            let (shared_check, lead) = account_check::begin(session, prepared);
+            let (shared_check, lead) = account_check::begin(session, check.take());
             account_check = lead;
             let (process, host_mcp, declared_bridges, stamp, pending_store) =
                 codeterm_plugin::js_runtime::spawn_blocking(move || {
@@ -795,6 +793,7 @@ pub async fn ensure_locked(
                         &owner,
                         &provider_id,
                         spawn_invocation.as_deref(),
+                        Some(&cwd),
                     );
                     let pending_store = store.take_pending_binding();
                     super::process::spawn_with_env_removals(
@@ -872,7 +871,7 @@ pub async fn ensure_locked(
             })
             .await?;
         if let Some(lead) = account_check {
-            lead.finish(session.login.lock().shared_check.take().as_ref());
+            lead.finish(session);
         }
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
@@ -1156,11 +1155,11 @@ pub async fn ensure_locked(
 mod operation;
 pub(super) use operation::plan;
 pub use operation::run;
+pub(super) use operation::run_auth_probe;
 #[cfg(test)]
 pub(crate) use operation::run_submit;
 pub(super) use operation::run_submit_with_guard;
 pub(crate) use operation::run_submit_with_origin;
-pub(super) use operation::{run_auth_probe, AuthProbe};
 
 pub(crate) fn record_completed_turn(session: &Session, thread: &str, turn: Option<&str>) {
     if let Some(turn) = turn {

@@ -21,16 +21,8 @@ mod preparation;
 pub use admissions::chat_send_admissions;
 mod queue;
 pub use queue::{chat_send_queue, chat_send_queue_change};
-
-/// A peer without full access never spends on the owner's paid access before the owner confirmed it.
-fn limited_peer_access(state: &AppState, tab_id: &str, limited_peer: bool) -> Result<(), String> {
-    if !limited_peer {
-        return Ok(());
-    }
-    codeterm_service_core::service::agent_runtime::login::refuse_unconfirmed_paid_access(
-        &state.svc, tab_id,
-    )
-}
+mod limited_peer;
+use limited_peer::{limited_peer_access, send_preflight_failed};
 
 fn chat_admission_rejection(tab_id: &str, detail: String) -> SendRejection {
     if detail.starts_with("admission_unknown:") {
@@ -112,10 +104,9 @@ pub async fn chat_send_text(
     let replay_only = body.replay_only;
     let expected = body.expected_recipient;
     let check_text = body.text.clone();
-    let limited_peer = crate::auth::is_limited_peer(&state, &headers);
-    let (run_stages, reservation) = tokio::task::spawn_blocking(move || {
-        let state = owner;
-        let tab_id = target;
+    let (admitted, admitted_tab) = (state.clone(), tab_id.clone());
+    let has_agent_identity = tokio::task::spawn_blocking(move || {
+        let (state, tab_id) = (admitted, admitted_tab);
         chat_send_allowed(&state, &tab_id)?;
         let has_agent_identity = state.svc.tab_has_chat_send_target(&tab_id);
         if let Some(error) = chat_send_target_refusal(
@@ -126,11 +117,17 @@ pub async fn chat_send_text(
             return Err(error.into());
         }
         codeterm_service_core::service::agent_runtime::login::preflight_chat_send_auth_authority(
-            &state.svc,
-            &tab_id,
+            &state.svc, &tab_id,
         )
-        .and_then(|()| limited_peer_access(&state, &tab_id, limited_peer))
         .map_err(|detail| chat_admission_rejection(&tab_id, detail))?;
+        Ok::<_, SendRejection>(has_agent_identity)
+    })
+    .await
+    .map_err(|_| send_preflight_failed())??;
+    limited_peer_access(&state, &headers, &tab_id).await?;
+    let (run_stages, reservation) = tokio::task::spawn_blocking(move || {
+        let state = owner;
+        let tab_id = target;
         if check_text.as_deref().is_some_and(|text| {
             codeterm_service_core::service::agent_runtime::compact::matches_command(
                 &state.svc, &tab_id, text,
@@ -180,12 +177,7 @@ pub async fn chat_send_text(
         Ok::<_, SendRejection>((run_stages, reservation))
     })
     .await
-    .map_err(|_| {
-        SendRejection::from((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "send preflight task failed",
-        ))
-    })??;
+    .map_err(|_| send_preflight_failed())??;
     state.svc.clear_prompt_suggestion(&tab_id);
     let svc = state.svc.clone();
     let send_tab = tab_id.clone();
@@ -627,14 +619,14 @@ pub async fn send_text(
     let source_peer = body.source_peer.clone();
     let payload_bytes = route_payload_bytes(body.text.as_deref(), body.batch.as_deref());
     let has_service_token = svc_token_match.is_some();
-    let limited_peer = crate::auth::is_limited_peer(&state, &headers);
     let system_context = body
         .system_context
         .clone()
         .filter(|_| !body.raw && body.actions.is_none() && body.batch.is_none());
-    let (_origin, transport, target_has_agent) = tokio::task::spawn_blocking(move || {
-        let state = owner;
-        let tab_id = target;
+    let (admitted, admitted_tab, admitted_source) =
+        (state.clone(), tab_id.clone(), source_tab.clone());
+    tokio::task::spawn_blocking(move || {
+        let (state, tab_id, source_tab) = (admitted, admitted_tab, admitted_source);
         surface_send_refusal(&state, &tab_id)?;
 
         let admission = match system_context.as_deref() {
@@ -647,12 +639,18 @@ pub async fn send_text(
                 .svc
                 .require_managed_send_allowed(&tab_id, source_tab.as_deref()),
         };
-        admission
-            .and_then(|()| limited_peer_access(&state, &tab_id, limited_peer))
-            .map_err(|detail| DeliveryError::TabBusyRefused {
-                tab: tab_id.clone(),
-                detail,
-            })?;
+        admission.map_err(|detail| DeliveryError::TabBusyRefused {
+            tab: tab_id.clone(),
+            detail,
+        })?;
+        Ok::<_, SendRejection>(())
+    })
+    .await
+    .map_err(|_| send_preflight_failed())??;
+    limited_peer_access(&state, &headers, &tab_id).await?;
+    let (_origin, transport, target_has_agent) = tokio::task::spawn_blocking(move || {
+        let state = owner;
+        let tab_id = target;
 
         // Refuse over-bound programmatic payloads (16MB bound) before any delivery
         // machinery runs; user-origin sends keep today's behavior.
@@ -682,12 +680,7 @@ pub async fn send_text(
         Ok::<_, SendRejection>((origin, transport, target_has_agent))
     })
     .await
-    .map_err(|_| {
-        SendRejection::from((
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "send preflight task failed",
-        ))
-    })??;
+    .map_err(|_| send_preflight_failed())??;
 
     if !body.raw && body.actions.is_none() {
         state.svc.clear_prompt_suggestion(&tab_id);

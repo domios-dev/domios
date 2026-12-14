@@ -4,7 +4,7 @@ use super::{
 };
 use crate::service::{
     agent_runtime::{
-        engine::{self, AuthProbe, CredentialStamp, Session},
+        engine::{self, CredentialStamp, Session},
         login::{
             has_live_pending, parse_runtime_auth_authority, pending_cli_login_binding,
             session_login_binding, LoginBinding, LoginRequest,
@@ -16,43 +16,8 @@ use crate::service::{
     ServiceContext,
 };
 use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeAuthState, RuntimeContext};
-use parking_lot::Mutex;
 use serde_json::Value;
-use std::{
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
-    time::{Duration, Instant},
-};
-
-/// Between checks for a sign-in that leaves no trace in any file.
-const RETURN_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
-
-/// How often the person came back to Domios where a sign-in can change without any file.
-#[derive(Default)]
-struct AccountMoments {
-    count: AtomicU64,
-    last: Mutex<Option<Instant>>,
-}
-
-impl AccountMoments {
-    fn returned(&self, now: Instant) -> bool {
-        let mut last = self.last.lock();
-        if last.is_some_and(|last| now.duration_since(last) < RETURN_CHECK_INTERVAL) {
-            return false;
-        }
-        *last = Some(now);
-        self.count.fetch_add(1, Ordering::AcqRel);
-        true
-    }
-}
-
-pub(in crate::service::agent_runtime) fn account_moment(svc: &ServiceContext) -> u64 {
-    svc.ext_or_init::<AccountMoments>(Default::default)
-        .count
-        .load(Ordering::Acquire)
-}
+use std::sync::Arc;
 
 pub(in crate::service::agent_runtime) fn subscription_login_required() -> RuntimeFailure {
     refusal("access_sign_in: You're signed out. Sign in here or in your terminal.")
@@ -239,8 +204,7 @@ async fn prepare_send_authority(
     let finishing_login = check == Check::Login;
     let owner_work = check != (Check::Send { owner_work: false });
     let idle = context.active_turn_id.is_none() && session.turn_requests.lock().is_empty();
-    let moment = account_moment(svc);
-    let (accepted, current, unsettled, returned) = {
+    let (accepted, current, unsettled) = {
         let login = session.login.lock();
         (
             login
@@ -251,7 +215,6 @@ async fn prepare_send_authority(
             login.lost_subscription_scope.is_some()
                 || login.temporary_subscription_scope.is_some()
                 || identity::change(&login).is_some(),
-            idle && login.account_moment != moment,
         )
     };
     let accepted_stamp = session.credential_stamp.lock().clone();
@@ -261,21 +224,20 @@ async fn prepare_send_authority(
     };
     let moved = observed != accepted_stamp;
     let signed_out = matches!(*session.auth.lock(), RuntimeAuthState::SignedOut);
-    let refresh = !matches!(check, Check::Send { .. })
-        || unsettled
-        || returned
-        || signed_out
-        || moved
-        || current.as_ref().is_some_and(needs_check);
+    // Trying again reads a working account only when something points to a change, so being offline
+    // stops nobody whose account worked a moment ago.
+    let asked = match check {
+        Check::Send { .. } => false,
+        Check::Retry => !current.as_ref().is_some_and(identity::usable),
+        Check::Choice | Check::Login => true,
+    };
+    let refresh =
+        asked || unsettled || signed_out || moved || current.as_ref().is_some_and(needs_check);
     if !owner_work && idle && current.as_ref().is_some_and(unread) {
         verify_probe_target(svc, session, process, context, finishing_login)?;
         // Without an answer the refusal below says that the account could not be checked.
-        let probe = AuthProbe {
-            shared: true,
-            ..Default::default()
-        };
         let _ =
-            engine::run_auth_probe(svc, session, process, context.thread_id.clone(), probe).await;
+            engine::run_auth_probe(svc, session, process, context.thread_id.clone(), true).await;
         verify_probe_target(svc, session, process, context, finishing_login)?;
     }
     if !refresh || !owner_work {
@@ -319,21 +281,8 @@ async fn prepare_send_authority(
         return Err(temporary(session, &scope));
     }
     let shared = matches!(check, Check::Send { .. } | Check::Retry);
-    // Offline is not another account: without any sign of a change the working account stays.
-    let working = current.filter(|current| {
-        shared
-            && !unsettled
-            && !signed_out
-            && !moved
-            && accepted.is_some()
-            && identity::usable(current)
-    });
-    let probe = AuthProbe {
-        shared,
-        keep_on_failure: working.is_some(),
-    };
     let reply =
-        engine::run_auth_probe(svc, session, process, context.thread_id.clone(), probe).await;
+        engine::run_auth_probe(svc, session, process, context.thread_id.clone(), shared).await;
     let after = match observed.as_ref() {
         Some(observed) => Some(observe(observed.clone()).await?),
         None => None,
@@ -360,10 +309,8 @@ async fn prepare_send_authority(
         Ok(Some(fresh)) if !needs_check(&fresh) => fresh,
         Err(RuntimeFailure::SignInRequired) => return Err(require_login(session, &scope)),
         Err(RuntimeFailure::Superseded) => return Err(RuntimeFailure::Superseded),
-        Ok(None) | Err(_) if working.is_some() => working.expect("checked above"),
         _ => return Err(temporary(session, &scope)),
     };
-    session.login.lock().account_moment = moment;
     let scope = verify_send_auth_scope(svc, session, true, None)?.ok_or_else(settings_required)?;
     let authority = SendAuthority {
         scope,
@@ -492,27 +439,7 @@ pub(in crate::service::agent_runtime) async fn recheck_send_access(
     {
         return Err("Account access recheck only accepts the current session binding.".into());
     }
-    if request.action.as_deref() == Some("returned") {
-        // Only the macOS Keychain changes without a file; everywhere else the files tell.
-        let due = cfg!(target_os = "macos")
-            && svc
-                .ext_or_init::<AccountMoments>(Default::default)
-                .returned(Instant::now());
-        if !due {
-            return Ok(serde_json::json!({ "access": "stopped" }));
-        }
-    }
-    // A working agent keeps the account it works with; its next idle send checks again.
-    let returned_to_work = request.action.as_deref() == Some("returned")
-        && engine::for_tab(tab).is_some_and(|session| {
-            session.context.lock().active_turn_id.is_some()
-                || !session.turn_requests.lock().is_empty()
-        });
-    let current = exact_request(svc, tab, &request).filter(|_| !returned_to_work);
-    let established = current
-        .as_ref()
-        .is_some_and(|(session, _)| identity::remembered(&session.login.lock()).is_some());
-    let result = if let Some((session, binding)) = current {
+    let result = if let Some((session, binding)) = exact_request(svc, tab, &request) {
         match check_without_send(svc, tab, &session, &binding, Check::Retry).await {
             Ok(()) => "ready",
             Err(error) => access_result(&error),
@@ -520,7 +447,7 @@ pub(in crate::service::agent_runtime) async fn recheck_send_access(
     } else {
         "stopped"
     };
-    Ok(serde_json::json!({ "access": result, "established": established }))
+    Ok(serde_json::json!({ "access": result }))
 }
 
 fn exact_request(
@@ -606,11 +533,18 @@ pub(in crate::service::agent_runtime) fn credential_login_start(
     Ok(binding)
 }
 
-/// Reads the account of an idle agent; what it finds is in the session's login state.
-pub(super) async fn check_now(svc: &ServiceContext, tab: &str) {
-    if let Some(session) = engine::for_tab(tab) {
-        let binding = session_login_binding(svc, tab, &session);
-        let _ = check_without_send(svc, tab, &session, &binding, Check::Retry).await;
+/// Reads the account again when it was never read or something points to a change. A busy agent
+/// keeps the account it works with.
+pub(super) async fn check_now(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Arc<Session>,
+) -> Result<(), String> {
+    let binding = session_login_binding(svc, tab, session);
+    match check_without_send(svc, tab, session, &binding, Check::Retry).await {
+        Ok(()) | Err(RuntimeFailure::Superseded) => Ok(()),
+        Err(RuntimeFailure::PrewriteRefused(detail)) => Err(detail),
+        Err(_) => Err(refusal_before_write(super::COULD_NOT_CHECK)),
     }
 }
 

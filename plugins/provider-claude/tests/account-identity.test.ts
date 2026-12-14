@@ -218,16 +218,6 @@ try {
     const failed = await share({ failed: true });
     assert.deepEqual([failed.state.cliAuth, failed.state.allowedForInference], ["unknown", false]);
   });
-  await rule("a check that reaches nothing leaves a working account in place only when asked to", async () => {
-    let reachable = true;
-    const tab = await open({}, () => { if (!reachable) throw new Error("offline"); return subscription; });
-    reachable = false;
-    for (const sharedCheck of [undefined, { failed: true }]) {
-      assert.equal((await tab.read({ keepOnFailure: true, sharedCheck })).allowedForInference, true);
-    }
-    assert.equal((await tab.read({})).cliAuth, "unknown");
-    assert.equal((await tab.read({ keepOnFailure: true })).cliAuth, "unknown", "an account that did not work is not brought back");
-  });
   if (failures.length) { console.error(failures.join("\n")); process.exitCode = 1; } else console.log("claude account identity: passed");
 } finally {
   fs.rmSync(home, { recursive: true, force: true });

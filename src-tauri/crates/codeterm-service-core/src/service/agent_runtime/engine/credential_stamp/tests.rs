@@ -36,8 +36,9 @@ fn only_the_account_settings_of_a_busy_file_count_as_a_change() {
         let files = [AccountSettingsFile {
             file: "settings.json".into(),
             keys: vec!["env".into(), "login.person".into()],
+            project: false,
         }];
-        stamp.watch_settings(dir.path(), &files);
+        stamp.watch_settings(dir.path(), files.iter());
         stamp
     };
     let missing = watch();
@@ -52,8 +53,9 @@ fn only_the_account_settings_of_a_busy_file_count_as_a_change() {
     assert!(!format!("{first:?}").contains("opaque-one"));
 
     std::fs::write(&path, "{ half").unwrap();
-    assert_eq!(first, first.current(), "a half written file says nothing");
-    assert!(!first.current().temporarily_unavailable());
+    let half = first.current();
+    assert_ne!(first, half, "an unreadable file is checked, not assumed");
+    assert!(half.still_current() && !half.temporarily_unavailable());
 
     write(serde_json::json!({"login": {"person": "opaque-other"}}));
     assert_ne!(first, first.current());

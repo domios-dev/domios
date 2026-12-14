@@ -330,8 +330,7 @@ export class ClaudeSdkSessionManager {
     });
   }
 
-  /** `keepOnFailure`: nothing points to another account, so an unreachable check changes nothing. */
-  async readAccount({ sharedCheck = null, keepOnFailure = false } = {}) {
+  async readAccount({ sharedCheck = null } = {}) {
     this.#requireInitialized();
     const sessionBefore = this.session;
     const reusableBefore = this.reusableQuery;
@@ -354,7 +353,6 @@ export class ClaudeSdkSessionManager {
       choice = null;
     }
 
-    if (keepOnFailure && (choice?.cliStatus ?? "unknown") === "unknown" && this.authState?.allowedForInference) return this.authState;
     const { billingMode, apiProvider, accountLabel, cliStatus, sdkStatus } = choice ?? classifyAccountProbe(null, false);
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus }, sdkAuth: { status: sdkStatus },

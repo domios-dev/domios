@@ -81,7 +81,6 @@ pub fn loaded_runtime(
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
         pending_store_binding: Mutex::new(None),
-        account_check: Default::default(),
         capacity_retry: Mutex::new(Default::default()),
     });
     SESSIONS.lock().insert(tab.id.clone(), session);
@@ -160,7 +159,6 @@ pub fn signed_out_runtime(
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
         pending_store_binding: Mutex::new(None),
-        account_check: Default::default(),
         capacity_retry: Mutex::new(Default::default()),
     });
     SESSIONS.lock().insert(tab.id.clone(), session);

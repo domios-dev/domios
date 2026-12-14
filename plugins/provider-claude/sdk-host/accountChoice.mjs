@@ -153,7 +153,8 @@ function accessEnvironment(env, scope) {
     .map(([name, value]) => [name.toUpperCase(), value])
     .filter(([name, value]) => value && (DECIDING_ENV.test(name) || ACCOUNT_SECRET_ENVS.includes(name)))
     .sort(([left], [right]) => (left < right ? -1 : 1));
-  return fingerprint(scope, [homeDir(env), scope.configDir, scope.endpoint, String(Boolean(scope.isolatedAccount)), JSON.stringify(deciding)]);
+  return fingerprint(scope, [homeDir(env), scope.configDir, scope.endpoint, String(Boolean(scope.isolatedAccount)),
+    scope.selectedBillingMethod, scope.billingBinding, scope.subscriptionScope, JSON.stringify(deciding)]);
 }
 
 /** What other tabs of the same account need besides the account itself to start without a process. */

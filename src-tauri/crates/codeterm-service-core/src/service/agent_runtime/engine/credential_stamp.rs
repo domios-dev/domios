@@ -40,6 +40,11 @@ impl std::fmt::Debug for Settings {
     }
 }
 
+fn digest(text: &str) -> [u8; 32] {
+    use sha2::Digest;
+    sha2::Sha256::digest(text.as_bytes()).into()
+}
+
 impl Settings {
     fn read(path: &Path, keys: Arc<[String]>, before: Option<&Self>) -> Self {
         let read_at = match file_metadata(path) {
@@ -57,29 +62,24 @@ impl Settings {
         if let Some(before) = unchanged {
             return before.clone();
         }
-        let values = std::fs::read(path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
-        // A file caught half written says nothing yet; the next look reads it again.
-        let Some(values) = values else {
+        let parse = || serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).ok()?).ok();
+        // Unreadable twice counts as a change, so the account is checked instead of assumed.
+        let Some(values) = parse().or_else(parse) else {
             return Self {
                 keys,
                 read_at: None,
-                digest: before.and_then(|before| before.digest),
+                digest: Some(digest(&format!("{read_at:?}"))),
             };
         };
         let chosen: Vec<_> = keys
             .iter()
             .map(|key| values.pointer(&format!("/{}", key.replace('.', "/"))))
             .collect();
-        let digest = chosen.iter().any(Option::is_some).then(|| {
-            use sha2::Digest;
-            sha2::Sha256::digest(serde_json::json!(chosen).to_string().as_bytes()).into()
-        });
+        let set = chosen.iter().any(Option::is_some);
         Self {
-            keys,
             read_at,
-            digest,
+            digest: set.then(|| digest(&serde_json::json!(chosen).to_string())),
+            keys,
         }
     }
 }
@@ -105,8 +105,12 @@ impl CredentialStamp {
         )
     }
 
-    fn watch_settings(&mut self, folder: &Path, files: &[AccountSettingsFile]) {
-        self.0.extend(files.iter().map(|settings| {
+    fn watch_settings<'a>(
+        &mut self,
+        folder: &Path,
+        files: impl Iterator<Item = &'a AccountSettingsFile>,
+    ) {
+        self.0.extend(files.map(|settings| {
             let path = folder.join(&settings.file);
             let read = Settings::read(&path, settings.keys.clone().into(), None);
             (path, CredentialFile::Settings(read))
@@ -152,6 +156,7 @@ pub(super) fn capture(
     svc: &ServiceContext,
     provider: &str,
     invocation: Option<&InvocationContext>,
+    project: Option<&str>,
 ) -> Option<CredentialStamp> {
     let capability = svc
         .agent_registry
@@ -170,10 +175,21 @@ pub(super) fn capture(
         ),
     };
     let mut stamp = stamp_in(&home, &capability.credential_files);
-    // For the usual account the CLI keeps some of these beside its folder instead of inside it.
-    let beside = home.parent().filter(|_| invocation.is_none());
+    let (in_project, in_home): (Vec<_>, Vec<_>) = capability
+        .account_settings
+        .iter()
+        .partition(|settings| settings.project);
+    // Without a folder of its own, the CLI keeps some of these beside its usual folder.
+    let chosen_home =
+        std::env::var_os(&capability.home_environment).is_some_and(|value| !value.is_empty());
+    let beside = home
+        .parent()
+        .filter(|_| invocation.is_none() && !chosen_home);
     for folder in std::iter::once(home.as_path()).chain(beside) {
-        stamp.watch_settings(folder, &capability.account_settings);
+        stamp.watch_settings(folder, in_home.iter().copied());
+    }
+    if let Some(project) = project {
+        stamp.watch_settings(Path::new(project), in_project.into_iter());
     }
     Some(stamp)
 }
@@ -188,8 +204,9 @@ pub(in crate::service::agent_runtime) async fn changed(
     let owner = svc.clone();
     let provider = session.provider.clone();
     let invocation = session.invocation.lock().clone();
+    let project = session.context.lock().cwd.clone();
     let current = codeterm_plugin::js_runtime::spawn_blocking(move || {
-        capture(&owner, &provider, invocation.as_deref())
+        capture(&owner, &provider, invocation.as_deref(), Some(&project))
     })
     .await
     .ok()

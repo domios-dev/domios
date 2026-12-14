@@ -51,7 +51,6 @@ fn session() -> (Session, u64) {
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
         pending_store_binding: Mutex::new(None),
-        account_check: Default::default(),
         capacity_retry: Mutex::new(Default::default()),
     };
     (session, epoch)

@@ -23,9 +23,9 @@ pub(crate) use account_context::OpenedContext;
 pub(crate) use account_context::{close as close_account_context, open as open_account_context};
 pub(crate) use cli::send_scope::OWNER_SUBSCRIPTION_SCOPE;
 pub(in crate::service::agent_runtime) use cli::send_scope::{
-    account_moment, billing_choice::billing_choice_changed, identity as account,
-    probe_reply_authority, subscription_scope_for_tab, verify_send_auth_authority,
-    verify_send_auth_authority_sync, AUTH_REFUSED_BEFORE_WRITE,
+    billing_choice::billing_choice_changed, identity as account, probe_reply_authority,
+    subscription_scope_for_tab, verify_send_auth_authority, verify_send_auth_authority_sync,
+    AUTH_REFUSED_BEFORE_WRITE,
 };
 pub use cli::send_scope::{preflight_chat_send_auth_authority, refuse_unconfirmed_paid_access};
 
@@ -192,9 +192,6 @@ pub(super) struct LoginState {
     /// The agent's last account check, for tabs that start at the same moment.
     #[serde(skip)]
     pub shared_check: Option<Value>,
-    /// The last `account_moment` this agent read the account at.
-    #[serde(skip)]
-    pub account_moment: u64,
     #[serde(skip)]
     pub lost_subscription_scope: Option<Value>,
     #[serde(skip)]
@@ -596,7 +593,7 @@ pub fn requires_local_credential_recovery(
 ) -> bool {
     matches!(
         request.action.as_deref(),
-        Some("recheck_send_access" | "returned" | "recover_send_login" | "accept_account")
+        Some("recheck_send_access" | "recover_send_login" | "accept_account")
     ) || cli::has_credential_recovery(svc, tab)
 }
 
@@ -708,10 +705,7 @@ async fn operate_unlogged(
     expected_scope: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     cli::cleanup(svc);
-    if matches!(
-        request.action.as_deref(),
-        Some("recheck_send_access" | "returned")
-    ) {
+    if request.action.as_deref() == Some("recheck_send_access") {
         return cli::send_scope::recheck_send_access(svc, tab, request).await;
     }
     if request.action.as_deref() == Some("accept_account") {
