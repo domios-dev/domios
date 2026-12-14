@@ -188,10 +188,12 @@ export function tabActivity(tab: TabActivityInput | null | undefined, status?: T
   const curatorWorking = tab?.role_profile === "curator" && status === "Working"
     && sessionBound && Boolean(tab.session_binding_nonce)
     && tab.reported_session_binding_nonce === tab.session_binding_nonce;
+  const stoppedQuietly = chatBacked && tab?.agent_runtime_state?.state === "unloaded"
+    && !tab.agent_runtime_state.reason?.trim() && tab.agent_booting === false && !startingStages.has(tab.boot_stage);
   const launching = ((tab?.boot_stage !== "agent_ready" && tab?.agent_booting === true)
     || (startingStages.has(tab?.boot_stage) && !readyShell)
     || tab?.boot_stage === "awaiting_owner_prompt"
-    || (declaresAgent && !sessionBound && tab?.boot_stage !== "agent_ready"))
+    || (declaresAgent && !sessionBound && tab?.boot_stage !== "agent_ready" && !stoppedQuietly))
     && !lazyComposerReady && !boundSessionRetiresShellStartup(tab) && !curatorWorking;
   const runtimeFailed = tab?.backing?.kind === "chat_backend"
     && (tab.agent_runtime_state?.state === "degraded"

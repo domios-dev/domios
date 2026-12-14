@@ -202,3 +202,16 @@ it("uses the typed deadline code for degraded and unloaded response-pending stat
   }
   expect(runtimeResponseDeadlinePending({state:"loaded",epoch:2,failureCode:"deadline"})).toBe(false);
 });
+
+it("keeps a quietly unloaded runtime without a reason silent rather than unavailable", () => {
+  const stopped = runtimeStateFromSnapshot(
+    { state: "loading", epoch: 1, reason: "stale-fault" },
+    { state: "unloaded", epoch: 2 },
+  );
+  expect(stopped).toEqual({ state: "unloaded", epoch: 2 });
+  expect(runtimeStatusPresentation(stopped)).toBeNull();
+  expect(runtimeStatusPresentation({ state: "unloaded", epoch: 2, reason: "pipe closed" })).toMatchObject({
+    severity: "action_needed",
+    canRetry: true,
+  });
+});
