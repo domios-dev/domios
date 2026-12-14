@@ -40,7 +40,7 @@ export function useProviderSwitch(tab: Tab, initialProviderId: string) {
   // On the current harness the picker starts on the model that runs now, so nothing changes by accident.
   const [selectedModel, setModel] = useState<string | undefined>(initialProviderId === tab.agent_type ? tab.agent_session_model ?? undefined : undefined);
   const model = profileSelection.profile ? profileSelection.model || undefined
-    : sameHarness ? resolveProviderModel(provider, selectedModel) ?? selectedModel : launchModel(provider, selectedModel);
+    : sameHarness || tab.role === "Worker" ? resolveProviderModel(provider, selectedModel) ?? selectedModel : launchModel(provider, selectedModel);
   const [selectedEffort, setEffort] = useState<string>();
   const effort = profileSelection.profile ? profileSelection.effort || undefined : resolveEffort(provider, model, selectedEffort);
   const activity = useTabActivity(tab.id, tab);

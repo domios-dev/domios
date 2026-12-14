@@ -733,7 +733,7 @@ fn harness_default_sends_no_model_until_one_is_chosen() {
             ),
         );
         let resolve = |config: &crate::config::schema::AppConfig, requested: Option<&str>| {
-            resolve_fresh_agent_model_with_notice(
+            crate::service::spawn::resolve_personal_chat_model_with_notice(
                 config,
                 &registry,
                 provider_id,
@@ -749,16 +749,14 @@ fn harness_default_sends_no_model_until_one_is_chosen() {
             resolve(&config, Some("chosen")).model.as_deref(),
             Some("chosen")
         );
-        let helper = |config: &crate::config::schema::AppConfig, model: &str| {
-            super::super::spawn_model::background_helper_model(
-                config,
-                &registry,
-                provider_id,
-                model.into(),
-            )
-        };
-        assert_eq!(helper(&config, "").as_deref(), Some("declared"));
-        assert_eq!(helper(&config, "chosen").as_deref(), Some("chosen"));
+        let unwatched = resolve_fresh_agent_model_with_notice(
+            &config,
+            &registry,
+            provider_id,
+            None,
+            None,
+        );
+        assert_eq!(unwatched.model.as_deref(), Some("declared"));
 
         config
             .agents
@@ -766,7 +764,6 @@ fn harness_default_sends_no_model_until_one_is_chosen() {
             .or_default()
             .default_model = Some("chosen".into());
         assert_eq!(resolve(&config, None).model.as_deref(), Some("chosen"));
-        assert_eq!(helper(&config, ""), None);
     }
 }
 

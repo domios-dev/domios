@@ -185,6 +185,56 @@ pub fn resolve_fresh_agent_model(
     .model
 }
 
+/// Resolves the model of a launch that may or may not be a chat a person opens.
+pub fn resolve_launch_model_with_notice(
+    personal_chat: bool,
+    config: &crate::config::schema::AppConfig,
+    registry: &AgentRegistry,
+    provider_id: &str,
+    requested: Option<String>,
+    resume_session_id: Option<&str>,
+) -> FreshAgentModelResolution {
+    let resolve = if personal_chat {
+        resolve_personal_chat_model_with_notice
+    } else {
+        resolve_fresh_agent_model_with_notice
+    };
+    resolve(config, registry, provider_id, requested, resume_session_id)
+}
+
+/// As [`resolve_fresh_agent_model_with_notice`], for a chat a person opens: with nothing chosen,
+/// a harness that has its own default keeps it. Unwatched work must not use this, as that default
+/// may be an expensive model.
+pub fn resolve_personal_chat_model_with_notice(
+    config: &crate::config::schema::AppConfig,
+    registry: &AgentRegistry,
+    provider_id: &str,
+    requested: Option<String>,
+    resume_session_id: Option<&str>,
+) -> FreshAgentModelResolution {
+    let requested = requested.and_then(non_empty_model);
+    if requested.is_none()
+        && model_catalogue_capability(registry, provider_id).harness_default
+        && configured_default_model(config, provider_id).is_none()
+    {
+        return FreshAgentModelResolution {
+            model: None,
+            provider_resolved_model: None,
+            requested_model: None,
+            fallback_notice: None,
+            restore_notification: None,
+            warning: None,
+        };
+    }
+    resolve_fresh_agent_model_with_notice(
+        config,
+        registry,
+        provider_id,
+        requested,
+        resume_session_id,
+    )
+}
+
 pub fn resolve_fresh_agent_model_with_notice(
     config: &crate::config::schema::AppConfig,
     registry: &AgentRegistry,
@@ -326,18 +376,6 @@ pub fn resolve_fresh_agent_model_with_notice(
             warning,
         };
     }
-    if model_catalogue_capability(registry, provider_id).harness_default
-        && configured_default_model(config, provider_id).is_none()
-    {
-        return FreshAgentModelResolution {
-            model: None,
-            provider_resolved_model: None,
-            requested_model: None,
-            fallback_notice: None,
-            restore_notification: None,
-            warning: None,
-        };
-    }
     if let Some(resolution) = resolve_authoritative_live_default(config, registry, provider_id) {
         return resolution;
     }
@@ -383,24 +421,6 @@ fn configured_default_model(
     crate::config::provider_config_from(config, provider_id)
         .default_model
         .and_then(non_empty_model)
-}
-
-/// The model for a hidden background helper. With none set it keeps the provider's declared
-/// default, so a person's own, possibly expensive, CLI default never runs unseen work.
-pub(crate) fn background_helper_model(
-    config: &crate::config::schema::AppConfig,
-    registry: &AgentRegistry,
-    provider_id: &str,
-    model: String,
-) -> Option<String> {
-    non_empty_model(model).or_else(|| {
-        (model_catalogue_capability(registry, provider_id).harness_default
-            && configured_default_model(config, provider_id).is_none())
-        .then(|| registry.with_provider(provider_id, |provider| provider.default_model()))
-        .flatten()
-        .flatten()
-        .and_then(non_empty_model)
-    })
 }
 
 fn live_catalogue_missing(registry: &AgentRegistry, provider_id: &str) -> bool {

@@ -68,7 +68,7 @@ pub(super) fn start(
         )
     });
     let use_resume = session_id.is_some();
-    let model_resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+    let model_resolution = crate::service::spawn::resolve_personal_chat_model_with_notice(
         &svc.configuration(),
         &svc.agent_registry,
         provider_name,

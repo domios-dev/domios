@@ -11,7 +11,7 @@ pub(crate) fn is_user_facing(tab: &Tab) -> bool {
 }
 
 /// A chat the owner talks to, not a Worker, schedule, helper or Neighbor doing work on their behalf.
-pub(crate) fn is_owner_chat(tab: &Tab) -> bool {
+pub fn is_owner_chat(tab: &Tab) -> bool {
     is_user_facing(tab)
         && tab.neighbor_authority.is_none()
         && tab.role != Some(codeterm_types::pty::AgentRole::Worker)

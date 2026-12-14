@@ -222,7 +222,7 @@ fn launch(
         provider,
         selection.launch_profile.as_deref(),
     )?;
-    let resolution = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+    let resolution = crate::service::spawn::resolve_personal_chat_model_with_notice(
         &svc.configuration(),
         &svc.agent_registry,
         provider,

@@ -273,6 +273,7 @@ pub mod tab_adopt;
 pub mod tab_budget;
 pub mod tab_chat;
 pub(crate) mod tab_conditions;
+pub use tab_conditions::is_owner_chat;
 pub mod tab_credentials;
 pub mod tab_lifecycle;
 pub mod tab_repair;

@@ -82,7 +82,7 @@ export function ProviderSwitchDialog({ tab, initialProviderId, onClose }: { tab:
       {statusView?.kind === "busy" && " You can close this dialog while the switch continues."}
     </p>
     <HarnessPicker
-      providers={switchingTarget ? [switchingTarget.provider] : ordered.map((entry) => entry.id === tab.agent_type ? entry : withHarnessDefault(entry))}
+      providers={switchingTarget ? [switchingTarget.provider] : ordered.map((entry) => entry.id === tab.agent_type || tab.role === "Worker" ? entry : withHarnessDefault(entry))}
       providerId={providerId}
       modelId={(switchingTarget ? switchingTarget.model : model) ?? ""}
       effortId={switchingTarget ? switchingTarget.effort : effort}

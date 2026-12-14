@@ -298,7 +298,8 @@ impl ProviderSwitchExt for ServiceContext {
             selected_model.as_deref(),
         )
         .map_err(|error| error.to_string())?;
-        let resolved = crate::service::spawn::resolve_fresh_agent_model_with_notice(
+        let resolved = crate::service::spawn::resolve_launch_model_with_notice(
+            crate::service::is_owner_chat(&tab),
             &self.configuration(),
             &self.agent_registry,
             target,
