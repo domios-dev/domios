@@ -30,6 +30,7 @@ pub(super) fn merge(
     // An update that measured nothing must not make the held percentages look freshly read.
     if at >= merged.captured_at && !incoming.is_empty() {
         for mut window in incoming {
+            let full = held_scoped(&merged.value) >= MAX_SCOPED;
             match merged
                 .value
                 .iter_mut()
@@ -40,7 +41,7 @@ pub(super) fn merge(
                     window.window_minutes = window.window_minutes.or(held.window_minutes);
                     *held = window;
                 }
-                None if scoped(&window) && held_scoped(&merged.value) >= MAX_SCOPED => {}
+                None if full && scoped(&window) => {}
                 None => merged.value.push(window),
             }
         }
