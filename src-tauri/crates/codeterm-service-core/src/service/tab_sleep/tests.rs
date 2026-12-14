@@ -324,10 +324,9 @@ fn sleep_tab_refuses_runtime_background_processes_questions_login_and_pending_de
             "processes": [{ "processId": "proc-1" }]
         }
     }));
-    assert!(matches!(
-        fixture.service.sleep_tab(&id),
-        Err(TabSleepError::Busy(_))
-    ));
+    let err = fixture.service.sleep_tab(&id).unwrap_err();
+    assert!(matches!(err, TabSleepError::Busy(_)));
+    assert_eq!(err.reason_code(), Some("tab_busy_background_work"));
 
     // loginPending -> Busy
     fixture
@@ -361,10 +360,9 @@ fn sleep_tab_refuses_runtime_background_processes_questions_login_and_pending_de
             .get_tab_mut(&id)
             .unwrap()
             .agent_runtime_questions = Some(questions);
-        assert!(matches!(
-            fixture.service.sleep_tab(&id),
-            Err(TabSleepError::Busy(_))
-        ));
+        let err = fixture.service.sleep_tab(&id).unwrap_err();
+        assert!(matches!(err, TabSleepError::Busy(_)));
+        assert_eq!(err.reason_code(), Some("tab_busy_awaiting_answer"));
     }
 
     // Resolved runtime questions do not block sleep once pending_delivery is absent
@@ -387,10 +385,9 @@ fn sleep_tab_refuses_runtime_background_processes_questions_login_and_pending_de
         "digest-1".into(),
         PendingDeliveryChannel::InteractiveInput,
     ));
-    assert!(matches!(
-        fixture.service.sleep_tab(&id),
-        Err(TabSleepError::Busy(_))
-    ));
+    let err = fixture.service.sleep_tab(&id).unwrap_err();
+    assert!(matches!(err, TabSleepError::Busy(_)));
+    assert_eq!(err.reason_code(), Some("tab_busy_sending_message"));
 
     // Clearing pending_delivery with stale/mismatched backgroundProcesses allows sleep
     {
@@ -542,10 +539,9 @@ fn sleep_tab_ignores_restored_unknown_sends_but_blocks_live_unknown_sends() {
         .chat_send_ledger
         .mark_rpc_uncertain(&live.send_id)
         .unwrap();
-    assert!(matches!(
-        fixture.service.sleep_tab(&id),
-        Err(TabSleepError::Busy(_))
-    ));
+    let err = fixture.service.sleep_tab(&id).unwrap_err();
+    assert!(matches!(err, TabSleepError::Busy(_)));
+    assert_eq!(err.reason_code(), Some("tab_busy_sending_message"));
 
     fixture
         .service

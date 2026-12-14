@@ -161,10 +161,14 @@ pub(super) fn dispatch(
                     TabSleepError::NotFound(_) => "not_found",
                     _ => error.code(),
                 };
+                let mut data = serde_json::json!({ "code": data_code });
+                if let Some(reason) = error.reason_code() {
+                    data["reason"] = serde_json::Value::String(reason.to_string());
+                }
                 JsonRpcError {
                     code,
                     message: error.to_string(),
-                    data: Some(serde_json::json!({ "code": data_code })),
+                    data: Some(data),
                 }
             })?;
             Ok(serde_json::json!({

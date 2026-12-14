@@ -97,6 +97,7 @@ function serialize(input: unknown): string {
 interface UnpackedError {
   raw: string;
   code: string;
+  reason?: string;
   className?: string;
   path?: string;
   status: unknown;
@@ -174,6 +175,7 @@ function unpack(input: unknown): UnpackedError {
   const recovery = record(object?.recovery) ?? record(effectiveDetail?.recovery) ?? record(detail?.recovery);
   return { raw,
     code: String(outerCode ?? effectiveDetail?.code ?? effectiveDetail?.kind ?? detail?.code ?? detail?.kind ?? ""),
+    reason: nonEmptyString(object?.reason) ?? nonEmptyString(effectiveDetail?.reason) ?? nonEmptyString(detail?.reason),
     className: nonEmptyString(object?.class) ?? nonEmptyString(effectiveDetail?.class) ?? nonEmptyString(detail?.class),
     path: nonEmptyString(object?.path) ?? nonEmptyString(effectiveDetail?.path) ?? nonEmptyString(detail?.path),
     status: detail?.status ?? object?.status,
@@ -324,6 +326,21 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
       );
     }
     return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
+  }
+  if (kind === "tab_busy") {
+    const busyCause = ({
+      tab_busy_working: "The agent is working.",
+      tab_busy_background_work: "Background work is running.",
+      tab_busy_sending_message: "A message is being sent.",
+      tab_busy_awaiting_answer: "It is waiting for your answer.",
+    } as Record<string, string>)[unpacked.reason?.toLowerCase() ?? ""] ?? "The agent is working.";
+    return { title: "This tab can't sleep yet", cause: busyCause, actions: [], raw: "" };
+  }
+  if (kind === "protected_tab") return { title: "Pinned tabs stay awake", cause: "", actions: [], raw: "" };
+  if (kind === "already_asleep") return { title: "This tab is already asleep", cause: "", actions: [], raw: "" };
+  if (kind === "not_agent_tab") return { title: "This tab can't sleep", cause: "Only agent tabs can sleep.", actions: [], raw: "" };
+  if (kind === "lifecycle_conflict" && context.operation === "putting this tab to sleep") {
+    return { title: "This tab can't sleep yet", cause: "The tab is changing state.", actions: [], raw: "" };
   }
   if (kind === "reorder_failed") return result("Could not save the new order", message || "Refresh the workspace and try again.", ["retry"]);
   if (kind === "tab_rename_failed") return result("Could not rename the tab", message || "The previous name was restored. Try again.", ["retry"]);

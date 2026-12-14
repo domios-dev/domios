@@ -258,6 +258,33 @@ test("a system Domios has no Node.js for is told to install it, not to check the
   }
 });
 
+test("tab sleep refusals map typed codes without tab ids or raw transport text", () => {
+  const tabId = "QaMt-98765432";
+  const cases: Array<[string, string | undefined, string, string]> = [
+    ["tab_busy", "tab_busy_working", "This tab can't sleep yet", "The agent is working."],
+    ["tab_busy", "tab_busy_background_work", "This tab can't sleep yet", "Background work is running."],
+    ["tab_busy", "tab_busy_sending_message", "This tab can't sleep yet", "A message is being sent."],
+    ["tab_busy", "tab_busy_awaiting_answer", "This tab can't sleep yet", "It is waiting for your answer."],
+    ["protected_tab", undefined, "Pinned tabs stay awake", ""],
+    ["already_asleep", undefined, "This tab is already asleep", ""],
+    ["not_agent_tab", undefined, "This tab can't sleep", "Only agent tabs can sleep."],
+  ];
+  for (const [code, reason, expectedTitle, expectedCause] of cases) {
+    const body = JSON.stringify({
+      ok: false,
+      code,
+      ...(reason ? { reason } : {}),
+      error: `Tab ${tabId} opaque backend error detail`,
+    });
+    const transport = `/api/tabs/${tabId}/sleep → HTTP 409: ${body}`;
+    const view = describeError(transport, { operation: "updating this tab" });
+    assert.equal(view.title, expectedTitle, `${code}/${reason}`);
+    assert.equal(view.cause, expectedCause, `${code}/${reason}`);
+    assert.equal(view.raw, "", `${code}/${reason} must not expose raw error or tab id`);
+    assert.doesNotMatch(`${view.title} ${view.cause}`, new RegExp(`${tabId}|/api/|HTTP|opaque`, "i"));
+  }
+});
+
 test("a Node.js copy that did not start is tried again, not blamed on the connection or the system", () => {
   const raw = "Runtime could not start: Opaque Agent needs Node.js, and the copy Domios downloaded did not start. A virus scanner may still be checking it. Wait a moment, then try again. (opaque EBUSY)";
   for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {

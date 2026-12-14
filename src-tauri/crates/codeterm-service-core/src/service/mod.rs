@@ -280,7 +280,7 @@ pub mod tab_lifecycle;
 pub mod tab_repair;
 pub(crate) mod tab_session_binding;
 pub mod tab_sleep;
-pub use tab_sleep::{TabSleepError, TabSleepOutcome};
+pub use tab_sleep::{TabSleepBusy, TabSleepBusyReason, TabSleepError, TabSleepOutcome};
 pub mod tab_transport;
 pub mod tab_transport_chat;
 pub mod task_lane_guard;
