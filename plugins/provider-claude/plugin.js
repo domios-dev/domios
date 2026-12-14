@@ -2087,7 +2087,10 @@ function projectClaudeRecords(sessionId, records) {
 }
 
 // plugins/provider-claude/src/runtimeReduce.ts
-var STREAM_ITEM_CAP = 512;
+var STREAM_ITEM_CAP = 256;
+var SETTLED_ROW_CAP = 128;
+var TURN_MARKER_CAP = 128;
+var ACTIVITY_STATE_BUDGET_BYTES = 64 * 1024;
 var ASCII_ONLY = /^[\x00-\x7f]*$/;
 var NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
 function utf8ByteLength(value) {
@@ -2129,6 +2132,56 @@ function boundStreamItems(map) {
       excess--;
     }
   }
+}
+function rowDigest(row) {
+  return textDigest(JSON.stringify([
+    row.type,
+    row.content,
+    row.toolStatus ?? null,
+    row.toolResult ?? null,
+    row.toolError ?? null,
+    row.fileDiffs ?? null
+  ]));
+}
+function isTerminalActivity(row) {
+  const input = asObject4(row.toolInput);
+  const status = input.background_status ?? input.agent_state;
+  return status !== "running";
+}
+function boundItems(state) {
+  const settled = [];
+  const activity = [];
+  for (const [id, row] of Object.entries(state.items)) {
+    if (row.settledDigest !== void 0) settled.push(id);
+    else activity.push({ id, bytes: utf8ByteLength(JSON.stringify(row)) });
+  }
+  for (const id of settled.slice(0, Math.max(0, settled.length - SETTLED_ROW_CAP))) delete state.items[id];
+  let excess = activity.reduce((sum, row) => sum + row.bytes, 0) - ACTIVITY_STATE_BUDGET_BYTES;
+  for (const { id, bytes: bytes2 } of activity) {
+    if (excess <= 0) return;
+    if (!isTerminalActivity(state.items[id])) continue;
+    delete state.items[id];
+    excess -= bytes2;
+  }
+  for (const { id } of activity) {
+    if (excess <= 0) return;
+    const row = state.items[id];
+    const { background_output_tail: tail, ...toolInput } = asObject4(row?.toolInput);
+    if (!row || typeof tail !== "string") continue;
+    state.items[id] = { ...row, toolInput };
+    excess -= utf8ByteLength(JSON.stringify(tail));
+  }
+  for (const { id } of activity) {
+    if (excess <= 0) return;
+    const row = state.items[id];
+    if (!row) continue;
+    delete state.items[id];
+    excess -= utf8ByteLength(JSON.stringify(row));
+  }
+}
+function rememberMarker(markers, id) {
+  markers.push(id);
+  if (markers.length > TURN_MARKER_CAP) markers.splice(0, markers.length - TURN_MARKER_CAP);
 }
 function asObject4(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -2211,6 +2264,18 @@ function stamp(state, row, turnId) {
     ...turnId && !row.toolFlowId ? { toolFlowId: turnId } : {}
   };
   state.items[row.id] = stamped;
+  return stamped;
+}
+function stampSettled(state, row, turnId) {
+  const stamped = stamp(state, row, turnId);
+  state.items[row.id] = {
+    id: stamped.id,
+    seq: stamped.seq,
+    type: stamped.type,
+    content: "",
+    ...stamped.toolFlowId ? { toolFlowId: stamped.toolFlowId } : {},
+    settledDigest: rowDigest(stamped)
+  };
   return stamped;
 }
 function normalizeCommands(raw) {
@@ -2453,8 +2518,8 @@ function runtimeReduce(ctx, raw, frames) {
         if (!turnId || !sendId || !itemId || state.evidencedSends.includes(sendId)) break;
         const claim = ctx.claimedSends.find((c) => c.sendId === sendId && c.threadId === threadId);
         if (!claim) break;
-        state.evidencedSends.push(sendId);
-        const userRow = stamp(state, {
+        rememberMarker(state.evidencedSends, sendId);
+        const userRow = stampSettled(state, {
           id: itemId,
           seq: state.seq + 1,
           type: "user",
@@ -2469,14 +2534,14 @@ function runtimeReduce(ctx, raw, frames) {
       }
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
-        state.completedTurns.push(turnId);
+        rememberMarker(state.completedTurns, turnId);
         if (state.activeTurnId === turnId) {
           delete state.activeTurnId;
         }
         const status = asText4(params.status);
         const errorText = asText4(params.error);
         if (errorText) {
-          const row = stamp(state, {
+          const row = stampSettled(state, {
             id: `${turnId}:error`,
             seq: state.seq + 1,
             type: "system",
@@ -2574,11 +2639,8 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "chatItem", threadId, item: row2 });
           break;
         }
-        const prev = state.items[parsed.id];
-        if (prev && prev.type === parsed.type && prev.content === parsed.content && prev.toolStatus === parsed.toolStatus && prev.toolResult === parsed.toolResult && prev.toolError === parsed.toolError && JSON.stringify(prev.fileDiffs ?? null) === JSON.stringify(parsed.fileDiffs ?? null)) {
-          break;
-        }
-        const row = stamp(state, parsed, turnId);
+        if (state.items[parsed.id]?.settledDigest === rowDigest(parsed)) break;
+        const row = stampSettled(state, parsed, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;
       }
@@ -2875,7 +2937,7 @@ function runtimeReduce(ctx, raw, frames) {
         delete state.lastSuccessfulTurnId;
         const message = asText4(params.message) ?? asText4(asObject4(params.error).message);
         if (message) {
-          const row = stamp(state, {
+          const row = stampSettled(state, {
             id: `${turnId ?? "runtime"}:error`,
             seq: state.seq + 1,
             type: "system",
@@ -2890,6 +2952,7 @@ function runtimeReduce(ctx, raw, frames) {
         break;
     }
   }
+  boundItems(state);
   return {
     state: toJson3(state),
     events
