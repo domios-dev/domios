@@ -14,20 +14,17 @@ use super::{
     copy_content_type, origin, peer_not_paired_error, peer_unroutable_error, validate_relay_path,
 };
 
-/// The streams a relay target may serve: the two cursor'd ones, a surface, and
-/// the one a window holds while it shows a peer's tab.
+/// The only two cursor'd SSE streams a relay target may serve. Both carry D1
+/// frames unmodified, including surface state, frames and notices.
 pub(super) fn is_streamable_relay_path(bare: &str) -> bool {
     matches!(bare, "/api/events/stream" | "/api/output/stream")
         || surface_stream_tab(bare).is_some()
-        || tab_between(bare, "/api/tabs/", "/watch").is_some()
 }
 
 fn surface_stream_tab(path: &str) -> Option<&str> {
-    tab_between(path, "/api/surfaces/", "/stream")
-}
-
-fn tab_between<'a>(path: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
-    let tab = path.strip_prefix(prefix)?.strip_suffix(suffix)?;
+    let tab = path
+        .strip_prefix("/api/surfaces/")?
+        .strip_suffix("/stream")?;
     (!tab.is_empty() && !tab.contains('/') && !tab.contains('\\') && tab != "." && tab != "..")
         .then_some(tab)
 }

@@ -97,7 +97,6 @@ pub(crate) mod tab_repair_routes;
 pub mod tab_routes;
 pub(crate) mod tab_sleep_routes;
 mod tab_todo_routes;
-mod tab_watch_routes;
 pub mod task_routes;
 pub mod team_mission_control_routes;
 pub mod team_routes;
@@ -113,6 +112,7 @@ mod wallpaper_routes;
 pub mod web_plugin_routes;
 pub mod web_routes;
 pub mod webhook_routes;
+mod window_presence_routes;
 pub mod workspace_app_routes;
 pub mod workspace_routes;
 

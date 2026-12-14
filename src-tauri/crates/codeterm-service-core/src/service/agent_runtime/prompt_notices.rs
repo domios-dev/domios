@@ -2,7 +2,7 @@
 //! or the person. Both can answer the exact request from where they read it.
 
 use super::question_answers::{self, Question};
-use super::tab_watch;
+use super::window_presence;
 use crate::service::tab_conditions::{condition_owner, nobody_to_ask, ConditionOwner};
 use crate::service::ServiceContext;
 use codeterm_notification_core::contract::{NotificationAction, NotifyLevel};
@@ -310,7 +310,7 @@ fn limit_unattended(svc: &ServiceContext, opened: Arc<Opened>) {
 
 fn notify_person(svc: &ServiceContext, opened: Arc<Opened>) {
     let tab = opened.tab_id.clone();
-    let watched = tab_watch::is_watched(&tab);
+    let watched = window_presence::is_watched(&tab);
     notify(svc, opened, watched);
     // The person may have left while the quiet notice was being written.
     if watched {
@@ -319,7 +319,7 @@ fn notify_person(svc: &ServiceContext, opened: Arc<Opened>) {
 }
 
 pub(super) fn renotify_if_unwatched(svc: &ServiceContext, tab: &str) {
-    if !tab_watch::is_watched(tab) {
+    if !window_presence::is_watched(tab) {
         person_left(svc, tab);
     }
 }
@@ -331,7 +331,7 @@ pub(super) fn person_left(svc: &ServiceContext, tab: &str) -> Option<std::thread
         return None;
     }
     let svc = svc.clone();
-    // The window's connection closes on a runtime thread, which must not wait for a channel.
+    // A window's report arrives on a runtime thread, which must not wait for a channel.
     Some(std::thread::spawn(move || {
         for opened in unseen {
             notify(&svc, opened, false);

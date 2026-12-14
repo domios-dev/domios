@@ -60,7 +60,7 @@ import { resolveTabLayerVisibility } from "./tabWindowModel";
 import { EmptyMainPane } from "./EmptyMainPane";
 import { resolveEmptyMainPane } from "./emptyMainPaneModel";
 import { useLiveTranscriptHost } from "./useLiveTranscriptPanel";
-import { useTabWatch } from "./tabWatch";
+import { tabInView, useTabInView } from "./windowPresence";
 import { useTabWindowDrag } from "./useTabWindowDrag";
 
 function currentViewport(): ViewportSize {
@@ -197,7 +197,15 @@ const WorkspaceTabSurfaceItem = memo(function WorkspaceTabSurfaceItem({
     workspaceCanvasVisible,
     coveredByOverlay,
   });
-  useTabWatch(tabId, inPortal || (!visibility.inert && !(mode === "full" && mainCovered)));
+  useTabInView(tabId, tabInView({
+    inPortal,
+    mode,
+    isActiveTab,
+    hasDockSlot: dockedSlot !== null,
+    workspaceViewActive,
+    workspaceCanvasVisible,
+    covered: coveredByOverlay || mainCovered,
+  }));
 
   useEffect(() => {
     onFlushPendingFocus(key, mode, visibility.isVisible);

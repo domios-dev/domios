@@ -314,7 +314,7 @@ fn ask(svc: &ServiceContext, session: &Session, id: &str) -> RpcId {
 
 #[test]
 fn a_question_interrupts_once_and_only_after_the_person_leaves_its_tab() {
-    use super::super::{prompt_notices::person_left, tab_watch};
+    use super::super::{prompt_notices::person_left, window_presence::tests::set};
     use codeterm_notification_core::contract::NotifyLevel;
     crate::async_runtime::block_on(async {
         let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
@@ -330,14 +330,14 @@ fn a_question_interrupts_once_and_only_after_the_person_leaves_its_tab() {
                 .collect()
         };
 
-        tab_watch::enter(&tab);
+        set(&tab, 1, Some(&tab));
         let answered = ask(svc, &session, "answered-in-front");
         assert_eq!(open(), [None], "the bell keeps it, nothing interrupts");
         resolve(svc, &session, &answered);
         let waiting = ask(svc, &session, "left-open");
         assert_eq!(open(), [None]);
 
-        assert!(tab_watch::leave(&tab));
+        set(&tab, 2, None);
         person_left(svc, &tab)
             .expect("the open question interrupts")
             .join()

@@ -373,7 +373,9 @@ pub async fn mesh_relay_to_peer(
         is_login_code,
         &mut req.body,
     )?;
-    if request_origin == crate::auth::AuthenticatedOrigin::Owner {
+    if request_origin == crate::auth::AuthenticatedOrigin::Owner
+        && !cloud_wake::is_window_presence(&req.path)
+    {
         state
             .svc
             .cloud_machines()

@@ -216,7 +216,7 @@ Restore matches normalized `cwd`. `GET /api/mux/state`: newest-first `recently_c
 | GET | `/api/agent-runs/{tab_id}/log` | — | Agent run log for a tab |
 | POST | `/api/tabs/{id}/focus` | — | Focus request: no client moves; every client highlights the tab (snapshot `focus_requested`) until one opens it |
 | POST | `/api/tabs/{id}/select` | — | Record one client's own tab selection silently; no other client follows it |
-| GET | `/api/tabs/{id}/watch` | — | SSE a window holds open for exactly as long as it shows this tab in front. Meanwhile the tab's questions and permission requests stay in the bell without a push; when the last one closes, each still open is pushed once. Needs the owner or a full-access peer (`403`); unknown tab `404`. |
+| POST | `/api/presence` | `{window: uuid, sequence, tabs: [id]}` | A window the owner uses names the tabs it shows, on every change and every 10 seconds; `tabs: []` when it is left or had no input for 60 seconds. Meanwhile questions and permission requests of those tabs stay in the bell without a push. When no window shows a tab, or its last report is 30 seconds old, each still open is pushed once. Reports with an older `sequence` are ignored. Only the owner's own windows, here or on a full-access peer; agents get `403`. It never wakes a sleeping cloud machine. |
 | POST | `/api/tabs/{id}/close` | `?force=true` | Close tab + kill PTY. With `X-CodeTerm-Tab-Id`, closing a Worker that executes an `in_progress` task returns `409` unless `force=true`; without it the close proceeds and returns `warnings`. The Orchestrator is notified either way (see `tab.close` in API-TRANSPORT). |
 | POST | `/api/tabs/{id}/restart` | `{cwd?}` | Replace a plain shell PTY in the same tab while preserving tab and Team metadata. Agent and chat-backend tabs are rejected, including an agent-role tab whose provider exited (`shell_restart_agent_member`; resume it with `agent restart`). |
 | POST | `/api/tabs/{id}/rename` | `{title}` | Rename tab. |
@@ -347,4 +347,4 @@ Live authenticated Plan owners can recover `update`/`assign`/`respawn`/`close` a
 
 Related: `API-PLAN`, `API-TABS`, `API-CHAT`, `API-MEMORY`, `API-TRANSPORT`, `API-CLI`, `TELEGRAM-SETUP`. Analytics (`/api/analytics/{status,consent,event}`), account and plan routes: `ACCOUNT`.
 
-<!-- revision: 287 -->
+<!-- revision: 288 -->

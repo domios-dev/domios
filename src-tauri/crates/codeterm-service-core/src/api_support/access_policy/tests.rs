@@ -139,11 +139,19 @@ fn read_only_allows_reads_and_mesh_control_only() {
 }
 
 #[test]
+fn only_full_peers_report_which_tabs_are_in_front() {
+    let allowed = |access| check_access(&access, &Method::POST, "/api/presence");
+    assert!(allowed(AccessLevel::Full));
+    assert!(!allowed(AccessLevel::ReadOnly));
+    assert!(!allowed(AccessLevel::AgentIsolated));
+    assert!(!allowed(AccessLevel::Custom(vec![Permission::Admin])));
+}
+
+#[test]
 fn agent_isolated_keeps_agent_scope() {
     let access = AccessLevel::AgentIsolated;
     assert!(check_access(&access, &Method::GET, "/api/tabs"));
     assert!(check_access(&access, &Method::GET, "/api/tabs/abc/text"));
-    assert!(!check_access(&access, &Method::GET, "/api/tabs/abc/watch"));
     assert!(check_access(&access, &Method::POST, "/api/tabs/abc/send"));
     assert!(check_access(&access, &Method::POST, "/api/tabs/abc/exec"));
     assert!(check_access(

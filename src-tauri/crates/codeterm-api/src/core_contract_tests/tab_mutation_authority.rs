@@ -133,6 +133,23 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn only_the_owner_can_say_which_tabs_are_in_front() {
+    let fixture = Fixture::new();
+    let body = json!({
+        "window": "6f0c3a52-8f0e-4c58-9a44-0d9f7c1b2a10", "sequence": 1, "tabs": [fixture.worker]
+    });
+    for (token, expected) in [
+        (fixture.token(&fixture.owner), StatusCode::FORBIDDEN),
+        ("host-fixture".into(), StatusCode::OK),
+    ] {
+        let status = fixture
+            .request(&token, "POST", "/api/presence", body.clone())
+            .await;
+        assert_eq!(status, expected);
+    }
+}
+
+#[tokio::test]
 async fn every_answer_route_refuses_agents_that_do_not_lead_the_asking_tab() {
     use codeterm_notification_core::{
         contract::NotificationAction,
