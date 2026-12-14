@@ -1101,7 +1101,7 @@ console.log("\n--- Claude primary alias catalog ---\n");
       readFile: () => JSON.stringify(legacy),
       readJson: () => JSON.parse(JSON.stringify(legacy)),
       writeFile: () => true,
-      writeJson: (_path: string, value: unknown) => { written = value; return true; },
+      writeFileAtomic: (_path: string, value: string) => { written = JSON.parse(value); return true; },
     },
   }));
 

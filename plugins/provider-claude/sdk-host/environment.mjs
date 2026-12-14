@@ -92,8 +92,19 @@ export function meetsMinVersion(actualRaw, minRaw) {
   return true;
 }
 
+// Node.js started .cmd files itself until a security fix in these versions; a launcher worked there as it is.
+const NODE_WITH_BATCH_FIX = { 18: "18.20.2", 20: "20.12.2", 21: "21.7.3" };
+
+function startsBatchFiles(nodeVersion) {
+  const [major] = parseSemver(nodeVersion) ?? [];
+  if (major === undefined || major > 21) return false;
+  const fixed = NODE_WITH_BATCH_FIX[major];
+  return !fixed || !meetsMinVersion(nodeVersion, fixed);
+}
+
+// Only a program that gets exactly the launcher's arguments is the agent itself, not a version manager.
 // The SDK runs only .js and .mjs as scripts, so a .cjs target could not start.
-const LAUNCHER_TARGET = /"%(?:~dp0|dp0%)[\\/]*([^"%:]+\.(?:exe|m?js))"/gi;
+const LAUNCHER_TARGET = /"%(?:~dp0|dp0%)[\\/]*([^"%:]+\.(?:exe|m?js))"[ \t]+%\*/gi;
 const BATCH_COMMENT = /^[\s@]*(?:rem\b|::).*$/gim;
 
 function isShell(file) {
@@ -126,7 +137,7 @@ export function claudeExecutable(executablePath) {
   return { pathToClaudeCodeExecutable: executablePath, executable: process.execPath };
 }
 
-export function validateExecutablePath(execPath, fsPort = fs, platform = process.platform) {
+export function validateExecutablePath(execPath, fsPort = fs, platform = process.platform, nodeVersion = process.versions.node) {
   if (typeof execPath !== "string" || !execPath.trim()) {
     return { ok: false, reason: "Claude executable path is missing" };
   }
@@ -149,7 +160,7 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
       };
     }
     if (platform === "win32" && /\.(?:cmd|bat)$/i.test(normalized)) {
-      const target = launcherTarget(normalized, fsPort);
+      const target = launcherTarget(normalized, fsPort) ?? (startsBatchFiles(nodeVersion) ? normalized : null);
       return target
         ? { ok: true, path: target }
         : { ok: false, reason: `Domios can't start Claude Code from ${normalized}, because that file only points to another program. Install Claude Code with Anthropic's own installer or npm, then try again.` };
