@@ -105,12 +105,150 @@ fn the_session_log_keeps_every_row_the_restart_snapshot_drops() {
         chatbackend_history::read_log(&snapshot).unwrap().len(),
         REREADABLE_CACHE_ROWS
     );
-    let merged = merged_logs(&[snapshot, root.path().join("archive.jsonl")])
+    let merged = retained::all(&[snapshot, root.path().join("archive.jsonl")])
         .unwrap()
         .unwrap();
     assert_eq!(merged.len(), total);
     assert_eq!(merged[0].id, "row-0");
     assert_eq!(merged[total - 1].id, format!("row-{}", total - 1));
+}
+
+fn log_paths(dir: &Path) -> [PathBuf; 3] {
+    ["archive.prev.jsonl", "snapshot.jsonl", "archive.jsonl"].map(|name| dir.join(name))
+}
+
+fn ids(rows: &[ChatMsg]) -> Vec<&str> {
+    rows.iter().map(|row| row.id.as_str()).collect()
+}
+
+#[test]
+fn rows_older_than_the_restart_snapshot_page_back_to_the_first_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (io, cache) = (TranscriptIo::default(), tracking_cache());
+    let total = REREADABLE_CACHE_ROWS + 450;
+    for index in 0..total {
+        cache
+            .lock()
+            .reconcile(row(&format!("row-{index}"), 0, "assistant", "body"));
+    }
+    append(&io, &cache, root.path(), u64::MAX);
+    cache
+        .lock()
+        .reconcile(row("row-10", 0, "assistant", "newest version"));
+    append(&io, &cache, root.path(), u64::MAX);
+    let loaded = LoadedRows::of(&cache.lock().tail(REREADABLE_CACHE_ROWS));
+    let paths = log_paths(root.path());
+    let mut older = Vec::new();
+    loop {
+        let page = older_rows(&paths, &loaded, older.len()).unwrap();
+        assert!(!page.lost);
+        older.splice(0..0, page.messages);
+        if !page.more {
+            break;
+        }
+    }
+    let expected: Vec<String> = (0..450).map(|index| format!("row-{index}")).collect();
+    assert_eq!(ids(&older), expected);
+    assert_eq!(older[10].content, "newest version");
+}
+
+#[test]
+fn rows_of_a_crashed_turn_never_land_above_the_loaded_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = log_paths(root.path());
+    // The crashed turn reached the log but not the snapshot, and the next turn reuses its numbers.
+    ChatBackendHistory::open_at(paths[2].clone())
+        .try_upsert(&[
+            row("old", 0, "user", "old"),
+            row("kept", 1, "assistant", "kept"),
+            row("crashed-a", 2, "user", "crashed"),
+            row("crashed-b", 3, "assistant", "crashed"),
+        ])
+        .unwrap();
+    let loaded = LoadedRows::of(&[
+        row("kept", 1, "assistant", "kept"),
+        row("new-a", 2, "user", "new"),
+    ]);
+    let page = older_rows(&paths, &loaded, 0).unwrap();
+    assert_eq!(ids(&page.messages), ["old"]);
+    assert!(!page.more && !page.lost);
+
+    let unsaved = older_rows(&paths, &LoadedRows::default(), 0).unwrap();
+    assert_eq!(
+        ids(&unsaved.messages),
+        ["old", "kept", "crashed-a", "crashed-b"]
+    );
+}
+
+#[test]
+fn a_withdrawn_row_stays_withdrawn_in_every_log() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = log_paths(root.path());
+    ChatBackendHistory::open_at(paths[1].clone())
+        .snapshot(vec![row("refused", 0, "user", "refused")])
+        .unwrap();
+    ChatBackendHistory::open_at(paths[0].clone())
+        .try_upsert(&[row("refused", 0, "user", "refused")])
+        .unwrap();
+    // A new runtime whose writer still holds the log of the thread before /clear.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let (io, cache) = (TranscriptIo::default(), tracking_cache());
+    cache.lock().reconcile(row("other", 0, "user", "other"));
+    append(&io, &cache, elsewhere.path(), u64::MAX);
+
+    let refused = row("refused", 0, "user", "refused");
+    io.withdraw(&paths, Some(refused), "refused").unwrap();
+    ChatBackendHistory::open_at(paths[2].clone())
+        .try_upsert(&[row("sent", 1, "user", "sent")])
+        .unwrap();
+    let loaded = LoadedRows::of(&[row("later", 2, "user", "later")]);
+    let page = older_rows(&paths, &loaded, 0).unwrap();
+    assert_eq!(ids(&page.messages), ["sent"]);
+    assert!(!page.lost, "a withdrawn first message is not lost history");
+    let other = chatbackend_history::read_log(&elsewhere.path().join("archive.jsonl")).unwrap();
+    assert_eq!(ids(&other), ["other"]);
+}
+
+#[test]
+fn a_rotated_log_says_when_the_beginning_is_gone() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = log_paths(root.path());
+    ChatBackendHistory::open_at(paths[0].clone())
+        .try_upsert(&[row("survivor", 700, "assistant", "body")])
+        .unwrap();
+    let loaded = LoadedRows::of(&[row("loaded", 900, "assistant", "body")]);
+    let page = older_rows(&paths, &loaded, 0).unwrap();
+    assert_eq!(ids(&page.messages), ["survivor"]);
+    assert!(page.lost && !page.more);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let page = older_rows(&log_paths(elsewhere.path()), &loaded, 0).unwrap();
+    assert!(page.lost, "a missing log is not the beginning of the chat");
+}
+
+#[test]
+fn a_page_after_new_rows_or_a_rotation_reads_the_logs_as_they_are_now() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = log_paths(root.path());
+    let loaded = LoadedRows::of(&[row("loaded", 9, "assistant", "body")]);
+    let page = || older_rows(&paths, &loaded, 0).unwrap().messages;
+    let mut log = ChatBackendHistory::open_at(paths[2].clone());
+    log.try_upsert(&[row("a", 0, "user", "first"), row("b", 1, "assistant", "b")])
+        .unwrap();
+    assert_eq!(ids(&page()), ["a", "b"]);
+
+    log.try_upsert(&[row("a", 0, "user", "edited"), row("c", 2, "assistant", "c")])
+        .unwrap();
+    assert!(log.remove("b"));
+    let rows = page();
+    assert_eq!(ids(&rows), ["a", "c"]);
+    assert_eq!(rows[0].content, "edited");
+
+    drop(log);
+    std::fs::rename(&paths[2], &paths[0]).unwrap();
+    ChatBackendHistory::open_at(paths[2].clone())
+        .try_upsert(&[row("d", 3, "assistant", "d")])
+        .unwrap();
+    assert_eq!(ids(&page()), ["a", "c", "d"]);
 }
 
 #[test]
@@ -150,7 +288,7 @@ fn a_full_session_log_rotates_once_and_nothing_retained_is_lost() {
     cache.lock().reconcile(row("new", 0, "assistant", "new"));
     append(&io, &cache, root.path(), 1);
     assert!(root.path().join("archive.prev.jsonl").is_file());
-    let merged = merged_logs(&[
+    let merged = retained::all(&[
         root.path().join("archive.prev.jsonl"),
         root.path().join("archive.jsonl"),
     ])
@@ -160,6 +298,33 @@ fn a_full_session_log_rotates_once_and_nothing_retained_is_lost() {
         merged.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
         ["old", "new"]
     );
+}
+
+#[test]
+fn a_rotation_that_fails_loses_no_row_and_is_tried_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (io, cache) = (TranscriptIo::default(), tracking_cache());
+    let rotated = root.path().join("archive.prev.jsonl");
+    let ids = |path: &Path| -> Vec<String> {
+        let rows = chatbackend_history::read_log(path).unwrap();
+        rows.into_iter().map(|row| row.id).collect()
+    };
+    cache.lock().reconcile(row("one", 0, "assistant", "one"));
+    append(&io, &cache, root.path(), 1);
+    // A directory with content cannot be replaced by a file on any system.
+    std::fs::create_dir(&rotated).unwrap();
+    std::fs::write(rotated.join("file"), b"").unwrap();
+    cache.lock().reconcile(row("two", 0, "assistant", "two"));
+    append(&io, &cache, root.path(), 1);
+    assert_eq!(ids(&root.path().join("archive.jsonl")), ["one", "two"]);
+
+    std::fs::remove_dir_all(&rotated).unwrap();
+    cache
+        .lock()
+        .reconcile(row("three", 0, "assistant", "three"));
+    append(&io, &cache, root.path(), 1);
+    assert_eq!(ids(&rotated), ["one", "two"]);
+    assert_eq!(ids(&root.path().join("archive.jsonl")), ["three"]);
 }
 
 #[test]
@@ -206,7 +371,7 @@ fn mid_turn_appends_are_rate_limited_without_a_timer() {
 #[test]
 fn no_log_reads_as_absent_rather_than_empty() {
     let root = tempfile::tempdir().unwrap();
-    assert!(merged_logs(&[root.path().join("missing.jsonl")])
+    assert!(retained::all(&[root.path().join("missing.jsonl")])
         .unwrap()
         .is_none());
 }

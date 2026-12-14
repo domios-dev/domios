@@ -139,10 +139,11 @@ async fn two_starts_of_one_tab_take_turns_and_a_waiting_one_holds_up_no_other_ta
     let session = super::super::for_tab(&tab).unwrap();
     session.process.lock().take();
     let checks = svc.ext_or_init::<Checks>(Default::default).clone();
+    let admit = || super::admit(svc, &session, session.recovery.observe());
 
-    let (permit, first) = admit(svc, &session).await.unwrap();
+    let (permit, first) = admit().await.unwrap();
     assert!(matches!(first, Some(Entry::Lead(_))));
-    let mut second = Box::pin(admit(svc, &session));
+    let mut second = Box::pin(admit());
     let early = tokio::time::timeout(Duration::from_millis(50), &mut second).await;
     assert!(early.is_err());
     drop((permit, first));
@@ -153,10 +154,41 @@ async fn two_starts_of_one_tab_take_turns_and_a_waiting_one_holds_up_no_other_ta
 
     // The tab is busy with something else: its next start waits without a place or a claim.
     let busy = session.gate.acquire().await.unwrap();
-    let mut waiting = Box::pin(admit(svc, &session));
+    let mut waiting = Box::pin(admit());
     let early = tokio::time::timeout(Duration::from_millis(50), &mut waiting).await;
     assert!(early.is_err());
     assert!(checks.0.lock().is_empty());
     drop(busy);
     assert!(matches!(waiting.await.unwrap().1, Some(Entry::Lead(_))));
+}
+
+#[tokio::test]
+async fn stop_ends_a_start_that_waits_for_another_tabs_check() {
+    let (fixture, tab, _peer, _cleanup) =
+        super::super::sync_fixture::sdk_subscription_general_fixture(
+            super::super::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+        );
+    let svc = &fixture.service;
+    let session = super::super::for_tab(&tab).unwrap();
+    session.process.lock().take();
+    let _other_tab = Check::of(svc, &session).await.unwrap().claim().unwrap();
+
+    // Pressed before the wait began, for example while Node.js was still downloading.
+    let stopped = session.recovery.observe();
+    super::super::cancel_recovery_for_stop(&tab);
+    let Err(reason) = admit(svc, &session, stopped).await else {
+        panic!("a stopped start never gets its turn");
+    };
+    assert!(matches!(
+        reason,
+        RuntimeFailure::ProcessExited {
+            requested: true,
+            ..
+        }
+    ));
+    assert!(matches!(
+        session.state.lock().phase,
+        crate::service::agent_runtime::model::RuntimePhase::Degraded { .. }
+    ));
+    assert_eq!(session.gate.available_permits(), 1);
 }

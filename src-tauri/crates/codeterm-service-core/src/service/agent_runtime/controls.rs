@@ -475,6 +475,9 @@ async fn switch_inner(
             config["mode"] = value.clone().into();
         }
     }
+    if mode.is_some() {
+        super::permission_policy::follow_chosen_runtime_mode(svc, tab);
+    }
     session.state.lock().notice = None;
     engine::publish_controls(svc, tab, &session);
     super::selections::persist(svc, &session, &before, &settings, &confirmed)?;

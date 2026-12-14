@@ -179,11 +179,12 @@ pub(super) fn preview(
         return Err("A host thumbnail is unavailable for this format; use the file path".into());
     }
     let bytes = load()?;
+    let undecodable = |error: image::ImageError| format!("Image could not be decoded: {error}");
     let decoder = ImageReader::new(Cursor::new(&bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?
         .into_decoder()
-        .map_err(|error| error.to_string())?;
+        .map_err(undecodable)?;
     let dimensions = decoder.dimensions();
     if attachment_plan(
         &extension(source),
@@ -192,9 +193,11 @@ pub(super) fn preview(
         false,
     ) == ImagePlan::Refuse
     {
-        return Err("Image dimensions exceed the safe decoding limit".into());
+        return Err(format!(
+            "Image dimensions exceed the safe decoding limit of {MAX_DECODE_PIXELS} pixels"
+        ));
     }
-    let decoded = image::DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
+    let decoded = image::DynamicImage::from_decoder(decoder).map_err(undecodable)?;
     let Some(jpeg) = encode_thumbnail_bounded(decoded, MODEL_BYTES)? else {
         return Err("Image thumbnail exceeds its size limit".into());
     };

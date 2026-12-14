@@ -1,7 +1,7 @@
 //! One account check per account at a time: tabs that start together wait for it and share its answer,
 //! because many parallel checks on a slow computer time out without any account problem.
 
-use super::{credential_stamp, RuntimeFailure, Session};
+use super::{credential_stamp, recovery, RuntimeFailure, Session};
 use crate::service::{provider_accounts, ServiceContext};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -124,19 +124,23 @@ pub(super) fn begin(session: &Session, entry: Option<Entry>) -> (Option<Value>, 
 
 /// Whether an agent of this tab is about to start, which is when it reads its account.
 fn starts(svc: &ServiceContext, session: &Arc<Session>) -> bool {
-    let running = session.process.lock().as_ref().is_some_and(|process| {
+    !running(session) || super::super::login::billing_choice_changed(svc, session)
+}
+
+fn running(session: &Session) -> bool {
+    session.process.lock().as_ref().is_some_and(|process| {
         process.ended.borrow().is_none() && process.client.ended().borrow().is_none()
-    });
-    !running || super::super::login::billing_choice_changed(svc, session)
+    })
 }
 
 /// The tab's turn to start, with the check its agent starts from. Waiting for another tab holds
-/// nothing of this one, and only a tab whose turn it is makes the others wait.
+/// nothing of this one, and only a tab whose turn it is makes the others wait. `stopped` also
+/// knows a Stop from before this wait.
 pub(super) async fn admit<'a>(
     svc: &ServiceContext,
     session: &'a Arc<Session>,
+    mut stopped: watch::Receiver<bool>,
 ) -> Result<(SemaphorePermit<'a>, Option<Entry>), RuntimeFailure> {
-    let mut stopped = session.recovery.observe();
     let deadline = Instant::now() + LONGEST_WAIT;
     let mut check = if starts(svc, session) {
         Check::of(svc, session).await
@@ -145,15 +149,20 @@ pub(super) async fn admit<'a>(
     };
     loop {
         let answer = match &check {
-            Some(check) => check
-                .wait(deadline, &mut stopped)
-                .await
-                .ok_or(RuntimeFailure::Superseded)?,
+            Some(check) => match check.wait(deadline, &mut stopped).await {
+                Some(answer) => answer,
+                // With an agent running, Stop meant its turn, or the start that holds this tab's turn.
+                None if *stopped.borrow() && !running(session) => {
+                    return Err(recovery::stopped_while_waiting(svc, session).await);
+                }
+                None => return Err(RuntimeFailure::Superseded),
+            },
             None => None,
         };
-        let permit = tokio::time::timeout(Duration::from_secs(60), session.gate.acquire())
-            .await
-            .map_err(|_| RuntimeFailure::Deadline)?
+        let permit = session
+            .recovery
+            .within_opening(session.gate.acquire())
+            .await?
             .map_err(|_| RuntimeFailure::Superseded)?;
         if !starts(svc, session) {
             return Ok((permit, None));

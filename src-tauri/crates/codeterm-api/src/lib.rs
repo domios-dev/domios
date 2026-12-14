@@ -76,6 +76,7 @@ mod plugin_media_routes;
 pub mod plugin_package_routes;
 pub mod plugin_tab_menu_routes;
 pub mod plugin_tray_routes;
+mod preview_refusal;
 pub mod prompt_suggestion_routes;
 pub(crate) mod provider_cli_routes;
 pub mod pty_routes;

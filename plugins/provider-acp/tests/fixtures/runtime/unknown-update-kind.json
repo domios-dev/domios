@@ -355,11 +355,6 @@
         }
       },
       {
-        "kind": "notice",
-        "threadId": "session-fixture",
-        "message": "Ignored unknown ACP session update: future_update"
-      },
-      {
         "kind": "chatItem",
         "threadId": "session-fixture",
         "item": {

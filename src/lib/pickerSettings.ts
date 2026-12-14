@@ -21,8 +21,8 @@ const ORDER: readonly PickerCategory[] = ["model", "effort", "mode", "speed"];
 const ASK_LABELS: Readonly<Record<RuntimeAskScope, string>> = { outsideWorkspace: "Ask outside workspace" };
 
 /**
- * The tab's host-approval choice, or `undefined` when the control does not apply: the agent's own
- * approve-all mode is the single switch where it exists, and confinement owns the answer where it binds.
+ * The tab's host-approval choice, or `undefined` when the control does not apply: the runtime mode or the
+ * agent's own approve-all mode is the single switch where it exists, and confinement owns the answer where it binds.
  */
 export function hostApprovalsChoice(
   descriptor: ProviderDescriptor | undefined,
@@ -30,6 +30,7 @@ export function hostApprovalsChoice(
   controls: RuntimeSettings | undefined,
 ): HostApprovalsValue | undefined {
   if (!descriptor?.agent_runtime?.hostApprovals || config?.hostApprovals === "locked") return undefined;
+  if (descriptor.agent_runtime.runtimeModes?.length) return undefined;
   const native = declaredFullAccessMode(descriptor, config);
   if (native && (!controls || sessionOffersMode(controls, native))) return undefined;
   return config?.hostApprovals === "ask" ? "ask" : "allow_all";

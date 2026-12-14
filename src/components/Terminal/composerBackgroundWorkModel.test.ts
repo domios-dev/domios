@@ -170,6 +170,17 @@ test("projects readable command names without long arguments",()=>{
   assert.equal(backgroundCommandName("npx vitest run"),"vitest run");
 });
 
+test("a command that is only shell text gets a plain name, never its source",()=>{
+  for (const script of [
+    'bash -c \'if [ -n "$FIXTURE" ]; then curl -s "$FIXTURE"; fi\'',
+    '[ -f "$HOME/fixture" ] && cat "$HOME/fixture"',
+    "$(command -v node) fixture.mjs",
+    "for f in *; do echo $f; done",
+  ]) assert.equal(backgroundCommandName(script),BACKGROUND_PROCESS_NAME,script);
+  assert.equal(backgroundCommandName('echo "$FIXTURE"'),"echo");
+  assert.equal(backgroundCommandName('"$FIXTURE_ROOT/hook" run'),"hook run");
+});
+
 test("deduplicates process identity while preserving distinct jobs and exact tool ownership",()=>{
   const message:NormalizedChatMessage={id:process.itemId,type:"tool_call",content:"",timestamp:new Date(now-20_000).toISOString()};
   const items=composerBackgroundWorkItems([message],[process,process,{...process,processId:"another",itemId:"other-item"}],now);

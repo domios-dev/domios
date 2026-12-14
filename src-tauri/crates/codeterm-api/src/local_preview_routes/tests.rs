@@ -250,6 +250,7 @@ async fn referenced_images_documents_and_pages_match_desktop_shape_and_headers()
         let desktop = codeterm_service_core::service::local_preview::read(
             &fixture.state.svc,
             &fixture.owner,
+            codeterm_service_core::service::local_preview::OwnFiles::Open,
             &[],
             path.to_str().unwrap(),
             kind,
@@ -290,6 +291,7 @@ async fn relative_traversal_network_device_and_ads_paths_are_refused() {
         traversal.to_string_lossy().into_owned(),
         ads.to_string_lossy().into_owned(),
         "//server/share/read.md".into(),
+        r"/\server\share\read.md".into(),
         r"\\?\C:\read.md".into(),
         r"\\.\C:\read.md".into(),
     ] {
@@ -368,17 +370,17 @@ async fn missing_directory_wrong_kind_and_oversized_files_match_desktop_refusals
     let large_document = fixture.write("large.md", vec![b'x'; 1_000_001]);
     let large_page = fixture.write("large.html", vec![b'x'; 200_001]);
     let large_image = fixture.write("large.png", vec![b'x'; 10 * 1024 * 1024 + 1]);
-    for (path, kind) in [
-        (&missing, "document"),
-        (&directory, "document"),
-        (&wrong, "document"),
-        (&non_utf8, "document"),
-        (&document, "image"),
-        (&document, "page"),
-        (&document, "unknown"),
-        (&large_document, "document"),
-        (&large_page, "page"),
-        (&large_image, "image"),
+    for (path, kind, code) in [
+        (&missing, "document", "preview_missing"),
+        (&directory, "document", "preview_unsupported"),
+        (&wrong, "document", "preview_unsupported"),
+        (&non_utf8, "document", "preview_unsupported"),
+        (&document, "image", "preview_unsupported"),
+        (&document, "page", "preview_unsupported"),
+        (&document, "unknown", "preview_unsupported"),
+        (&large_document, "document", "preview_too_large"),
+        (&large_page, "page", "preview_too_large"),
+        (&large_image, "image", "preview_unsupported"),
     ] {
         fixture.reference(&fixture.owner, path);
         assert!(
@@ -393,8 +395,10 @@ async fn missing_directory_wrong_kind_and_oversized_files_match_desktop_refusals
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_headers(&response);
         assert_eq!(
-            json(response).await,
-            serde_json::json!({"error": "Preview unavailable"})
+            json(response).await["error"]["code"],
+            code,
+            "{}",
+            path.display()
         );
     }
 }
@@ -465,7 +469,8 @@ async fn admission_queues_a_burst_and_still_bounds_requests() {
         "a queued read is admitted once a permit frees"
     );
     drop(permits);
-    for _ in 6..REQUESTS_PER_WINDOW {
+    // Four permits and the queued read count; the read that timed out does not.
+    for _ in 5..REQUESTS_PER_WINDOW {
         drop(admission.admit(now).await.unwrap());
     }
     assert_eq!(
@@ -603,10 +608,7 @@ async fn only_complete_live_canonical_tags_grant_exact_own_session_reads() {
         fixture.content(&fixture.owner, content.clone());
         let response = fixture.read(&fixture.owner, &path, "document").await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{content}");
-        assert_eq!(
-            json(response).await,
-            serde_json::json!({"error":"Preview unavailable"})
-        );
+        assert_eq!(json(response).await["error"]["code"], "preview_outside");
     }
     for (kind, wire) in [
         (
@@ -1011,4 +1013,44 @@ async fn remote_non_owner_origins_cannot_prepare_read_or_check_previews_while_pe
         .await;
     assert_eq!(read.status(), StatusCode::OK);
     assert_eq!(json(read).await["data"], "<main>owner peer page</main>");
+}
+
+#[tokio::test]
+async fn limited_callers_get_one_refusal_and_no_unnamed_own_files() {
+    let fixture = Fixture::new();
+    let private = fixture.isolated_peer();
+    std::fs::create_dir_all(fixture.pad(&fixture.owner)).unwrap();
+    let pad = codeterm_service_core::service::local_preview::html_preview::preview_test_root(
+        &fixture.pad(&fixture.owner),
+    );
+    let own = pad.join("report.md");
+    std::fs::write(&own, "opaque").unwrap();
+    let named_missing = fixture.root.join("gone.md");
+    let named_large = fixture.write("large.md", vec![b'x'; 1_000_001]);
+    fixture.reference(&fixture.owner, &named_missing);
+    fixture.reference(&fixture.owner, &named_large);
+    for path in [&own, &pad.join("absent.md"), &named_missing, &named_large] {
+        let auth = format!(
+            "Bearer {}",
+            codeterm_service_core::mesh::crown::sign_request(&private, "preview-peer").unwrap()
+        );
+        let body = serde_json::json!({"path": path, "kind": "document"});
+        let response = fixture
+            .post(&fixture.owner, "read", body, Some(&auth))
+            .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            json(response).await,
+            serde_json::json!({"error": "Preview unavailable"}),
+            "{}",
+            path.display()
+        );
+    }
+    assert_eq!(
+        fixture
+            .read(&fixture.owner, &own, "document")
+            .await
+            .status(),
+        StatusCode::OK
+    );
 }

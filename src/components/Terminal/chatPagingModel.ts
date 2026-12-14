@@ -53,6 +53,11 @@ export function timelineSourceIds(items: readonly TimelineItem[]): Set<string> {
   return ids;
 }
 
+/** Changes when older rows arrive above the top row or join it as more members of its run. */
+export function topRowVersion(item: TimelineItem | undefined): string | null {
+  return item ? `${timelineItemKey(item)}:${timelineSourceIds([item]).size}` : null;
+}
+
 export function newerMessageLabel(loaded: number, hasUnprojectedNewer: boolean): string {
   if (hasUnprojectedNewer) return "Show newer messages";
   if (loaded > 0) return `Show ${loaded} ${loaded === 1 ? "new message" : "new messages"}`;

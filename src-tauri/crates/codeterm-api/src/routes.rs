@@ -132,7 +132,7 @@ pub(super) fn create_router_with_preview_admission(
             "/api/automation/blueprints/project",
             get(super::blueprint_viewer_routes::project),
         )
-        .route("/api/health", get(health_routes::health))
+        .route("/api/health", get(health_routes::liveness))
         .route("/api/identify", get(health_routes::identify))
         .route(
             "/api/automation/blueprints/export",

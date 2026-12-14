@@ -1,6 +1,9 @@
 use super::{RuntimePhase, Session};
 use crate::service::tab_chat::runtime_stored::bootstrap_origin;
-use crate::service::{agent_runtime::model::HistoryBackfill, ServiceContext};
+use crate::service::{
+    agent_runtime::model::{HistoryBackfill, REREADABLE_CACHE_BYTES, REREADABLE_CACHE_ROWS},
+    ServiceContext,
+};
 use codeterm_plugin::agent_runtime::*;
 use codeterm_types::agent::chat_types::ChatMsg;
 use std::{
@@ -14,6 +17,9 @@ use super::super::{model::RuntimeFailure, process::Process};
 
 #[path = "backfill/restored_status.rs"]
 mod restored_status;
+
+#[path = "backfill/older.rs"]
+pub(in crate::service::agent_runtime) mod older;
 
 const STARTUP_HISTORY_PAGES: u32 = 2;
 const HISTORY_CONCURRENCY: usize = 2;
@@ -48,9 +54,46 @@ pub(super) struct Replay {
     has_open_turn: bool,
     pub pages: u32,
     pub rows: usize,
+    bytes: usize,
     pub descending: bool,
     pub done: bool,
     startup_limit: Option<u32>,
+}
+
+/// Whether the session still runs this thread in this epoch, with the history this generation began.
+fn is_current(session: &Session, epoch: u64, generation: u64, thread: &str, ready: bool) -> bool {
+    let (state_epoch, phase_ready) = {
+        let state = session.state.lock();
+        (state.epoch, matches!(state.phase, RuntimePhase::Ready))
+    };
+    let (context_epoch, current_thread) = {
+        let context = session.context.lock();
+        (context.epoch, context.thread_id.clone())
+    };
+    state_epoch == epoch
+        && context_epoch == epoch
+        && (!ready || phase_ready)
+        && current_thread.as_deref() == Some(thread)
+        && session.cache.lock().backfill_current(generation)
+}
+
+/// Brings rows as the agent stored them to the form the chat shows.
+async fn prepared(
+    session: &Session,
+    thread: &str,
+    mut rows: Vec<ChatMsg>,
+) -> Result<Vec<ChatMsg>, RuntimeFailure> {
+    for row in &mut rows {
+        super::super::subscriber::reconcile_finished_item(session, thread, row);
+    }
+    let context = session.context.lock().clone();
+    let provider = session.provider.clone();
+    tokio::task::spawn_blocking(move || {
+        bootstrap_origin::hydrate(&context, &provider, &mut rows);
+        rows
+    })
+    .await
+    .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))
 }
 
 impl Replay {
@@ -67,6 +110,7 @@ impl Replay {
             has_open_turn: false,
             pages: 0,
             rows: 0,
+            bytes: 0,
             descending: false,
             done: false,
             startup_limit: None,
@@ -77,20 +121,21 @@ impl Replay {
         self.startup_limit = Some(STARTUP_HISTORY_PAGES);
     }
 
+    /// Startup has enough. Older pages come from the stored file, or on demand from the agent.
+    fn filled(&self) -> bool {
+        match self.startup_limit {
+            Some(limit) => self.pages >= limit,
+            None => self.rows >= REREADABLE_CACHE_ROWS || self.bytes >= REREADABLE_CACHE_BYTES,
+        }
+    }
+
+    /// Whether a reader can still ask the agent for pages this replay did not read.
+    fn leaves_older(&self) -> bool {
+        !self.done && self.descending && self.startup_limit.is_none()
+    }
+
     fn current(&self, session: &Session, ready: bool) -> bool {
-        let (epoch, phase_ready) = {
-            let state = session.state.lock();
-            (state.epoch, matches!(state.phase, RuntimePhase::Ready))
-        };
-        let (context_epoch, thread) = {
-            let context = session.context.lock();
-            (context.epoch, context.thread_id.clone())
-        };
-        epoch == self.epoch
-            && context_epoch == self.epoch
-            && (!ready || phase_ready)
-            && thread.as_deref() == Some(self.thread.as_str())
-            && session.cache.lock().backfill_current(self.generation)
+        is_current(session, self.epoch, self.generation, &self.thread, ready)
     }
 
     async fn page<P: HistoryPort>(
@@ -180,22 +225,19 @@ impl Replay {
                 rows.push(open.item.clone());
             }
         }
-        for row in &mut rows {
-            super::super::subscriber::reconcile_finished_item(session, &self.thread, row);
-        }
-        let context = session.context.lock().clone();
-        let provider = session.provider.clone();
-        rows = tokio::task::spawn_blocking(move || {
-            bootstrap_origin::hydrate(&context, &provider, &mut rows);
-            rows
-        })
-        .await
-        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?;
+        let rows = prepared(session, &self.thread, rows).await?;
         if !self.current(session, ready) {
             return Err(RuntimeFailure::Superseded);
         }
         session.cache.lock().note_history_page();
         if self.descending {
+            if self.startup_limit.is_none() {
+                self.bytes += rows
+                    .iter()
+                    .filter_map(|row| serde_json::to_vec(row).ok())
+                    .map(|row| row.len())
+                    .sum::<usize>();
+            }
             self.rows += session.cache.lock().reconcile_backfill(rows);
         } else {
             self.ascending.extend(rows);
@@ -245,13 +287,13 @@ impl Replay {
         Ok(())
     }
 
-    /// Lands the older pages; refuses to read unless the epoch is Ready.
+    /// Lands older pages until startup has enough; refuses to read unless the epoch is Ready.
     pub async fn rest<P: HistoryPort>(
         &mut self,
         session: &Session,
         port: &mut P,
     ) -> Result<(), RuntimeFailure> {
-        while !self.done && self.startup_limit.is_none_or(|limit| self.pages < limit) {
+        while !self.done && !self.filled() {
             self.page(session, port, true).await?;
         }
         Ok(())
@@ -275,9 +317,24 @@ pub(super) struct RpcPort {
     process: Arc<Process>,
     tab: String,
     thread: String,
+    /// A person waits for this page, so it does not queue behind chats that open in the background.
+    reader: bool,
 }
 
 impl RpcPort {
+    fn for_reader(
+        svc: &ServiceContext,
+        session: &Arc<Session>,
+        process: &Arc<Process>,
+        tab: &str,
+        thread: &str,
+    ) -> Self {
+        Self {
+            reader: true,
+            ..Self::new(svc, session, process, tab, thread)
+        }
+    }
+
     pub fn new(
         svc: &ServiceContext,
         session: &Arc<Session>,
@@ -291,16 +348,22 @@ impl RpcPort {
             process: process.clone(),
             tab: tab.into(),
             thread: thread.into(),
+            reader: false,
         }
     }
 }
 
 impl HistoryPort for RpcPort {
     async fn read(&mut self, cursor: Option<String>) -> Result<RuntimeResult, RuntimeFailure> {
-        let _permit = HISTORY_READS
-            .acquire()
-            .await
-            .map_err(|_| RuntimeFailure::Superseded)?;
+        let _permit = match self.reader {
+            true => None,
+            false => Some(
+                HISTORY_READS
+                    .acquire()
+                    .await
+                    .map_err(|_| RuntimeFailure::Superseded)?,
+            ),
+        };
         let provider = self.session.provider.clone();
         super::run(
             &self.svc,
@@ -375,9 +438,19 @@ pub(super) struct Reopen {
 pub(super) fn finish(
     port: &RpcPort,
     replay: &Replay,
-    outcome: Result<(), RuntimeFailure>,
+    mut outcome: Result<(), RuntimeFailure>,
     reopen: &Reopen,
 ) {
+    if let Err(reason) = &outcome {
+        if replay.leaves_older() && !matches!(reason, RuntimeFailure::Superseded) {
+            log::warn!(
+                "[agent-runtime] tab={} history page {} is left to a reader: {reason}",
+                port.tab,
+                replay.pages + 1
+            );
+            outcome = Ok(());
+        }
+    }
     let landed = match &outcome {
         Ok(()) => HistoryBackfill::Complete,
         Err(_) => HistoryBackfill::Failed,
@@ -401,6 +474,12 @@ pub(super) fn finish(
             error: format!("History page {}: {reason}", replay.pages + 1),
         });
     drop(checkpoint);
+    let older = &port.session.older_history;
+    if outcome.is_ok() && replay.leaves_older() {
+        older.keep(&port.session, replay);
+    } else {
+        older.clear();
+    }
     match outcome {
         Ok(()) => {
             super::super::transcript::schedule_fallback_mirror(&port.session);

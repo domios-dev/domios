@@ -5,7 +5,7 @@ use std::{
 };
 
 use axum::{
-    extract::{DefaultBodyLimit, Path, State},
+    extract::{Path, State},
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -19,13 +19,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     auth::{AuthenticatedOrigin, CallerIdentity},
+    local_preview_routes::{self, Admission},
     media_range::{playback_response, MediaReader},
+    preview_refusal,
     routes::AppState,
 };
 
 const LEASE_TTL: Duration = Duration::from_secs(1800);
-const MAX_LEASES: usize = 512;
-const MAX_LEASES_PER_TAB: usize = 64;
+const MAX_LEASES: usize = 4096;
+// Above the 256 addresses one chat client remembers, so a remembered address stays valid.
+const MAX_LEASES_PER_TAB: usize = 512;
+// One message may compare a hundred pictures, and a lease only opens a file and remembers it.
+const LEASES_PER_WINDOW: usize = 600;
 
 struct LeaseEntry {
     tab_id: String,
@@ -223,17 +228,10 @@ fn remote_viewer_refusal(
     })
 }
 
-fn unavailable() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({"error": "Media unavailable"})),
-    )
-        .into_response()
-}
-
 async fn lease(
     State(state): State<AppState>,
     Path(tab): Path<String>,
+    Extension(admission): Extension<Arc<Admission>>,
     caller: Option<Extension<CallerIdentity>>,
     origin: Option<Extension<AuthenticatedOrigin>>,
     Json(body): Json<LeaseBody>,
@@ -242,12 +240,9 @@ async fn lease(
         return refusal;
     }
     if passive_media_mime(std::path::Path::new(&body.path)).is_none() {
-        return (
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Json(serde_json::json!({"error": "Unsupported passive media type"})),
-        )
-            .into_response();
+        return preview_refusal::unsupported();
     }
+    let own_files = preview_refusal::own_files(&tab, caller.as_deref(), origin.as_deref());
     let owner_share_eligible = matches!(
         (caller.as_deref(), origin.as_deref()),
         (
@@ -255,8 +250,13 @@ async fn lease(
             Some(AuthenticatedOrigin::Owner)
         )
     );
+    let permit = match admission.enter().await {
+        Ok(permit) => permit,
+        Err(retry_after) => return preview_refusal::busy(retry_after),
+    };
     let tab_for_open = tab.clone();
     let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let configured = state.config.lock().api.preview_secret_paths.clone();
         use codeterm_service_core::service::local_preview::{
             open_canvas_passive_media, open_owner_share_passive_media, open_passive_media,
@@ -276,11 +276,18 @@ async fn lease(
             Some(canvas) => open_canvas_passive_media(
                 &state.svc,
                 &tab_for_open,
+                own_files,
                 &configured,
                 canvas,
                 &body.path,
             ),
-            None => open_passive_media(&state.svc, &tab_for_open, &configured, &body.path),
+            None => open_passive_media(
+                &state.svc,
+                &tab_for_open,
+                own_files,
+                &configured,
+                &body.path,
+            ),
         }
     })
     .await;
@@ -288,11 +295,11 @@ async fn lease(
         Ok(Ok(source)) => source,
         Ok(Err(error)) => {
             log::debug!("[tab-media] lease refused: {}", refusal_reason(&error));
-            return unavailable();
+            return preview_refusal::refusal(&error, own_files);
         }
         Err(_) => {
             log::debug!("[tab-media] lease refused: worker_failed");
-            return unavailable();
+            return preview_refusal::refusal("worker_failed", own_files);
         }
     };
     let (lease, mime, bytes) = LEASE_STORE
@@ -334,7 +341,10 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/api/tabs/{id}/media/lease",
-            post(lease).layer(DefaultBodyLimit::max(64 * 1024)),
+            local_preview_routes::bounded(
+                post(lease),
+                &Arc::new(Admission::default().with_limit(LEASES_PER_WINDOW)),
+            ),
         )
         .route("/api/tabs/{id}/media/{lease}", get(stream))
 }

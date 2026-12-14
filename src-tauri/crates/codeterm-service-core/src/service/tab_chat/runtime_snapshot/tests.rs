@@ -741,7 +741,7 @@ fn attach_serves_the_kept_transcript_while_the_runtime_refuses_to_load() {
         .agent_runtime_state = Some(serde_json::json!({"state":"degraded",
         "failureCode":"provider_refused","reason":"Provider refused: opaque; recovery required"}));
     assert!(transport::snapshot(&fixture.service, &tab_id).is_err());
-    let attached = transport::attach_transcript(&fixture.service, &tab_id).unwrap();
+    let attached = transport::transcript_page(&fixture.service, &tab_id, None).unwrap();
     assert_eq!(attached.messages.len(), 1);
     assert_eq!(attached.messages[0].content, "opaque kept");
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
@@ -762,7 +762,7 @@ fn attach_prefers_the_degraded_sessions_own_rows() {
         .degrade(epoch, &RuntimeFailure::Refused("opaque refusal".into()));
     engine::publish(&fixture.service, &tab_id, &session);
     assert!(transport::snapshot(&fixture.service, &tab_id).is_err());
-    let attached = transport::attach_transcript(&fixture.service, &tab_id).unwrap();
+    let attached = transport::transcript_page(&fixture.service, &tab_id, None).unwrap();
     assert_eq!(attached.messages.len(), 1);
     assert_eq!(attached.messages[0].content, "opaque own reply");
 }
@@ -771,11 +771,11 @@ fn attach_prefers_the_degraded_sessions_own_rows() {
 fn attach_with_no_kept_rows_is_empty_but_provider_held_history_still_refuses() {
     use crate::service::agent_runtime::transport;
     let (host_kept, _cwd, _provider, tab_id) = fixture(false);
-    let attached = transport::attach_transcript(&host_kept.service, &tab_id).unwrap();
+    let attached = transport::transcript_page(&host_kept.service, &tab_id, None).unwrap();
     assert!(attached.messages.is_empty());
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
     let (provider_held, _cwd, _provider, tab_id) = fixture(true);
-    assert!(transport::attach_transcript(&provider_held.service, &tab_id).is_err());
+    assert!(transport::transcript_page(&provider_held.service, &tab_id, None).is_err());
 }
 
 #[test]
@@ -867,8 +867,8 @@ fn degraded_provider_held_runtime_serves_domios_fallback_mirror_rows() {
     assert_eq!(rows[1].content, "opaque turn-2");
 
     let attached =
-        crate::service::agent_runtime::transport::attach_transcript(&fixture.service, &tab_id)
-            .expect("attach_transcript must return fallback mirror when runtime cannot resume");
+        crate::service::agent_runtime::transport::transcript_page(&fixture.service, &tab_id, None)
+            .expect("the fallback mirror must show when the runtime cannot resume");
     assert_eq!(attached.messages.len(), 2);
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
 }

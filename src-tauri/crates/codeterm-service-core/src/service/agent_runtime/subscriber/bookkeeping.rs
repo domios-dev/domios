@@ -6,6 +6,7 @@ use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
 use codeterm_types::agent::chat_types::ChatMsg;
+use std::hash::{Hash, Hasher};
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc,
@@ -146,8 +147,33 @@ pub async fn settle(
 }
 
 fn emit_notice(svc: &ServiceContext, session: &Session, epoch: u64) {
-    let id = warning_id(epoch);
-    let message = "Some messages may be missing here. The agent is still running.".to_string();
+    let message = "Some messages may be missing here. The agent is still running.";
+    show(svc, session, epoch, warning_id(epoch), message.into());
+}
+
+/// Says something in the chat once: the same message in the same scope keeps its one row.
+pub fn tell(svc: &ServiceContext, session: &Session, scope: &str, message: &str) {
+    let mut hasher = std::hash::DefaultHasher::new();
+    message.hash(&mut hasher);
+    let id = format!("runtime-warning-{scope}-{:016x}", hasher.finish());
+    if session.cache.lock().rows().any(|row| row.id == id) {
+        return;
+    }
+    let epoch = session.context.lock().epoch;
+    show(svc, session, epoch, id, message.into());
+}
+
+/// Says something about the running turn, once for that turn.
+pub fn tell_in_turn(svc: &ServiceContext, session: &Session, message: &str) {
+    let scope = {
+        let context = session.context.lock();
+        let turn = context.active_turn_id.as_deref().unwrap_or("idle");
+        format!("{}-{turn}", context.epoch)
+    };
+    tell(svc, session, &scope, message);
+}
+
+fn show(svc: &ServiceContext, session: &Session, epoch: u64, id: String, message: String) {
     let mut row = ChatMsg::default();
     row.id = id.clone();
     row.kind = "system".into();

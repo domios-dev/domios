@@ -148,6 +148,9 @@ impl ServiceContext {
                 .ok_or("Execution sandbox runtime mapping absent")?,
             None => authorized_mode(requested, skip)?,
         };
+        let chosen = super::permission_policy::chosen_runtime_mode(self, tab_id)
+            .filter(|_| policy.is_none());
+        let mode = chosen.as_deref().unwrap_or(mode);
         let pad = self.ensure_agent_pad(tab_id)?;
         let project =
             launch_session_detection::canonical_project_for_launch(self, tab_id, params, &cwd)?;

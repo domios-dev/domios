@@ -8,6 +8,7 @@ use super::{
     process::Process,
     process_slot::ProcessSlot,
 };
+use crate::lock_hold::TimedMutex;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::*;
@@ -403,38 +404,41 @@ async fn ensure_scoped(
                     update_generation: std::sync::atomic::AtomicU64::new(0),
                     update_recovery_available: std::sync::atomic::AtomicBool::new(false),
                     provider: provider.clone(),
-                    account: Mutex::new(account.clone()),
+                    account: TimedMutex::new("session.account", account.clone()),
                     invocation: Mutex::new(invocation.clone()),
                     adapter: Mutex::new(None),
                     controls_confirmation: Mutex::new(None),
                     control_changes: tokio::sync::watch::channel(()).0,
                     reverted_thread: Mutex::new(None),
                     completions: Mutex::new(Default::default()),
-                    context: Mutex::new(RuntimeContext {
-                        restored_row_ordinal: None,
-                        stream_window: None,
-                        host_mcp: None,
-                        client_bridges: None,
-                        restricted_cli: None,
-                        epoch: 0,
-                        tab_id: tab.into(),
-                        binding_nonce: nonce.clone(),
-                        host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
-                        thread_id: thread.clone(),
-                        active_turn_id: None,
-                        settings: super::model::settings_from_config(&config),
-                        provider_settings: super::model::public_provider_settings(&config),
-                        cwd: cwd.clone(),
-                        host_version: codeterm_build_info::version().into(),
-                        claimed_sends: Vec::new(),
-                        active_turns: Vec::new(),
-                        thread_parents: Vec::new(),
-                        pending_request: None,
-                    }),
-                    state: Mutex::new(state),
+                    context: TimedMutex::new(
+                        "session.context",
+                        RuntimeContext {
+                            restored_row_ordinal: None,
+                            stream_window: None,
+                            host_mcp: None,
+                            client_bridges: None,
+                            restricted_cli: None,
+                            epoch: 0,
+                            tab_id: tab.into(),
+                            binding_nonce: nonce.clone(),
+                            host_owned: crate::agent::DOMIOS_HOST_OWNED_CAPABILITIES,
+                            thread_id: thread.clone(),
+                            active_turn_id: None,
+                            settings: super::model::settings_from_config(&config),
+                            provider_settings: super::model::public_provider_settings(&config),
+                            cwd: cwd.clone(),
+                            host_version: codeterm_build_info::version().into(),
+                            claimed_sends: Vec::new(),
+                            active_turns: Vec::new(),
+                            thread_parents: Vec::new(),
+                            pending_request: None,
+                        },
+                    ),
+                    state: TimedMutex::new("session.state", state),
                     cache: Mutex::new(ItemCache::default()),
                     auth: Mutex::new(RuntimeAuthState::Unknown),
-                    login: Mutex::new(Default::default()),
+                    login: TimedMutex::new("session.login", Default::default()),
                     credential_stamp: Mutex::new(None),
                     thread_loaded: std::sync::atomic::AtomicBool::new(false),
                     stream_progress: tokio::sync::watch::channel(0).0,
@@ -451,6 +455,7 @@ async fn ensure_scoped(
                     compaction: Mutex::new(Default::default()),
                     abort_note: Mutex::new(None),
                     history_retry: Mutex::new(None),
+                    older_history: Default::default(),
                     pending_store_binding: Mutex::new(None),
                 })
             })
@@ -476,7 +481,7 @@ async fn ensure_scoped(
     let cancellation = session.recovery.observe();
     // Before the shared account check, so a download never keeps other tabs waiting for it.
     let prepared = super::host_runtime::prepare(svc, tab, &session).await;
-    let (permit, check) = account_check::admit(svc, &session).await?;
+    let (permit, check) = account_check::admit(svc, &session, cancellation.clone()).await?;
     check_expected_nonce(svc, tab, Some(&nonce))?;
     let result = match prepared {
         Ok(()) => {
@@ -1055,6 +1060,7 @@ async fn start_locked(
                 .get("readHistory")
                 .is_some_and(|methods| !methods.is_empty())
         });
+    session.older_history.clear();
     let generation = {
         let mut checkpoint = session.history_retry.lock();
         *checkpoint = None;

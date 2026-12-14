@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use parking_lot::Mutex;
 
 const RECORDED_LIMIT: usize = 4096;
+/// Agent session locks are taken under `mux`, so only waiting for `mux` with one held is an inversion.
+const SESSION_LOCK_PREFIX: &str = "session.";
 
 /// Canonical rank of a named lock; unnamed or subsystem-local locks are unranked.
 pub fn rank(name: &str) -> Option<u8> {
@@ -84,8 +86,12 @@ fn conflict(
             at(held.site)
         ));
     }
-    let (held_rank, wanted_rank) = (rank(held.name)?, rank(name)?);
-    (held_rank >= wanted_rank).then(|| {
+    let inverted = if held.name.starts_with(SESSION_LOCK_PREFIX) {
+        name == "mux"
+    } else {
+        rank(held.name)? >= rank(name)?
+    };
+    inverted.then(|| {
         format!(
             "[LOCK-ORDER] {name} acquired at {} while holding {} since {}",
             at(site),

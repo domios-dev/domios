@@ -54,15 +54,25 @@ pub(super) async fn retire_refused_start(
     if !matches!(reason, RuntimeFailure::Refused(_)) || session.context.lock().thread_id.is_some() {
         return;
     }
-    let process = session.process.lock().take();
+    retire(svc, session).await;
+}
+
+/// Ends the agent of a start that was given up, so that it never works on unseen.
+pub(super) async fn retire(svc: &ServiceContext, session: &std::sync::Arc<super::Session>) {
+    let process = session.process.lock().clone();
     if let Some(process) = process {
         if let Err(error) =
             super::super::client_bridge::cancel_all(svc, session, &process, true).await
         {
-            log::debug!("Refused runtime bridge cleanup: {error}");
+            log::debug!("Given up runtime bridge cleanup: {error}");
         }
-        if let Err(error) = process.finish().await {
-            log::debug!("Refused runtime process cleanup: {error}");
+        let finished = process.finish().await;
+        if let Err(error) = &finished {
+            log::debug!("Given up runtime process cleanup: {error}");
+        }
+        // The next start checks tool processes that outlived this agent through its slot.
+        if !matches!(finished, Err(RuntimeFailure::OwnedCleanupPending(_))) {
+            session.process.lock().take();
         }
     }
     *session.hook_state.lock() = serde_json::Value::Null;
@@ -113,7 +123,7 @@ pub(super) fn validate_loaded_settings(
             if let (Some(requested), Some(reported)) = (requested_value, reported_value) {
                 if requested != reported {
                     notice = Some(format!(
-                        "Requested model {requested}, agent reports {reported}"
+                        "The agent started with the model {reported}, not with the selected {requested}. You can change the model under the message box."
                     ));
                 }
             }

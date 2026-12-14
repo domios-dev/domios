@@ -435,11 +435,14 @@ function classifiedTurnError(error, modelId, fallback) {
   if (remediation) return { content: remediation.message, remediation };
   return { content: runtimeErrorMessage(object2(error), fallback) };
 }
-function runtimeTurnErrorEvents(threadId, turnId, seq, message, remediation) {
+function runtimeTurnErrorEvents(threadId, turnId, lastTurnId, seq, message, remediation) {
   const content = clampUtf8(message, 4096);
-  const notice = { kind: "notice", threadId, message: content };
-  if (!turnId) return [notice];
-  return [notice, {
+  if (!turnId) return [{
+    kind: "chatItem",
+    threadId,
+    item: { id: `${lastTurnId ?? threadId}:error-outside-turn`, seq, type: "system", systemSubtype: "runtime_warning", content }
+  }];
+  return [{
     kind: "chatItem",
     threadId,
     item: {
@@ -3664,7 +3667,7 @@ function v2Reduce(ctx, raw, frames) {
         const detail = type === "session.execution.failed" || type === "session.error" ? "failed" : type === "session.execution.interrupted" ? "interrupted" : void 0;
         if (detail === "failed") {
           const { content, remediation } = classifiedTurnError(object2(data.error), ctx.settings.model, "OpenCode execution failed");
-          events.push(...runtimeTurnErrorEvents(ctx.threadId, turn, turn ? ++state.seq : state.seq, content, remediation));
+          events.push(...runtimeTurnErrorEvents(ctx.threadId, turn, state.completed[state.completed.length - 1], ++state.seq, content, remediation));
         }
         events.push({ kind: "turnState", threadId: ctx.threadId, ...turn ? { turnId: turn } : {}, state: "idle", ...detail ? { detail } : {} });
         delete state.turn;
@@ -3934,7 +3937,7 @@ function failTurn(ctx, state, turn, error, fallback, events) {
   const interrupted = error.name === "MessageAbortedError";
   if (!interrupted) {
     const { content, remediation } = classifiedTurnError(error, ctx.settings.model, fallback);
-    events.push(...runtimeTurnErrorEvents(ctx.threadId, turn, turn ? ++state.seq : state.seq, content, remediation));
+    events.push(...runtimeTurnErrorEvents(ctx.threadId, turn, state.completed[state.completed.length - 1], ++state.seq, content, remediation));
   }
   if (turn) completeTurn(state, turn);
   events.push({ kind: "turnState", threadId: ctx.threadId, ...turn ? { turnId: turn } : {}, state: "idle", detail: interrupted ? "interrupted" : "failed" });

@@ -76,9 +76,9 @@ pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Resul
     .await;
     match result {
         Ok(RuntimeResult::Done) => Ok(json!({"ok":true,"status":"requested"})),
-        Err(RuntimeFailure::Deadline) => {
-            Err("The agent did not confirm the review. Check the chat before you send it again.".into())
-        }
+        Err(RuntimeFailure::Deadline) => Err(
+            "The agent did not confirm the review. Check the chat before you send it again.".into(),
+        ),
         Err(RuntimeFailure::Refused(reason)) => Err(reason),
         Err(error) => Err(error.to_string()),
         Ok(_) => Err("The agent did not confirm the review".into()),

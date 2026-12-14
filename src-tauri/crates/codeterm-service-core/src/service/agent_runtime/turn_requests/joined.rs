@@ -155,7 +155,18 @@ pub(super) async fn final_reply(
             .err()
             .filter(|error| !rpc::unreadable(error))
         {
-            report_replaced_failure(svc, session, owner, &error.message).await;
+            log::warn!(
+                "[agent-runtime] tab={} turn={} an earlier message failed before a newer one: {}",
+                owner.context.tab_id,
+                owner.turn,
+                error.message
+            );
+            // The turn goes on under the newer prompt, so this error is shown, not settled.
+            subscriber::tell_in_turn(
+                svc,
+                session,
+                "An error stopped the agent on an earlier message, and it went on with the newer one. Send the earlier message again if it was not answered.",
+            );
         }
         reply = answered;
         last = Some(next);
@@ -177,27 +188,6 @@ async fn next_reply(owner: &PendingTurn, next: &PendingTurn) -> PromptReply {
             changed = cancelled.changed() => changed.map_err(|_| RuntimeFailure::PipeEof)?,
         }
     }
-}
-
-/// The turn continues under the newer prompt, so the older prompt's error is shown, not settled.
-async fn report_replaced_failure(
-    svc: &ServiceContext,
-    session: &Arc<Session>,
-    owner: &PendingTurn,
-    message: &str,
-) {
-    let Some(thread_id) = owner.context.thread_id.clone() else {
-        return;
-    };
-    let notice = AgentRuntimeEvent::Notice {
-        thread_id,
-        message: format!(
-            "The agent reported an error before it continued with a newer message: {}",
-            message.chars().take(300).collect::<String>()
-        ),
-    };
-    let _ =
-        subscriber::publish_events(svc, session, owner.context.epoch, vec![notice], now()).await;
 }
 
 pub(super) fn ended_normally(pending: &PendingTurn, events: &[AgentRuntimeEvent]) -> bool {

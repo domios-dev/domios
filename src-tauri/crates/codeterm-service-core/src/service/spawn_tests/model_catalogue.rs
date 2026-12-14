@@ -749,13 +749,8 @@ fn harness_default_sends_no_model_until_one_is_chosen() {
             resolve(&config, Some("chosen")).model.as_deref(),
             Some("chosen")
         );
-        let unwatched = resolve_fresh_agent_model_with_notice(
-            &config,
-            &registry,
-            provider_id,
-            None,
-            None,
-        );
+        let unwatched =
+            resolve_fresh_agent_model_with_notice(&config, &registry, provider_id, None, None);
         assert_eq!(unwatched.model.as_deref(), Some("declared"));
 
         config

@@ -86,6 +86,8 @@ import { useTabActivity } from "../../lib/useTabActivity";
 import { ComposerBackgroundWorkProvider } from "./ComposerBackgroundWorkContext";
 import { useAttachments } from "./useAttachments";
 import { useChatSession, isCodeTermFrontendTestMode, paintTailSignature } from "./useChatSession";
+import { useOlderRowsReveal } from "./useChatWindowView";
+import { topRowVersion } from "./chatPagingModel";
 import { useChatWorkspace } from "./useChatWorkspace";
 import { chatProjectionMonitor, chatResponsivenessTrace, scheduleAfterPaint } from "./chatProjectionDiagnostics";
 import { ChatModelBubble } from "../Extensions/ChatModelBubble";
@@ -202,6 +204,7 @@ function TabSessionChatBody({
   const chatRootRef = useRef<HTMLDivElement>(null);
   const floatingBottomInset = useChatLayoutInsets(chatRootRef, isVisible);
   const chatFollowTailRef = useRef(true);
+  const chatUserScrollingRef = useRef(false);
   const mountedRangeKeysRef = useRef<MountedEnrichRange | null>(null);
   const { selectTabByTab, upsertToast, dismissToast, answerNotification, createTab } = useMultiplexer();
   const openPlanTarget = usePlanTargetNavigation();
@@ -286,7 +289,7 @@ function TabSessionChatBody({
     newerMessageLabel,
     canBackfillOlder,
     backfillLoading,
-    backfillNotice,
+    backfillNotice, olderResting, olderRowsRead, revealReadRows, resumeOlder,
     loadOlder,
     loadHistoryGap,
     historyGapLabel, historyGapScope,
@@ -430,7 +433,6 @@ function TabSessionChatBody({
     [agentActivity.kind, descriptor, effectiveChatBackend, renderedEnrichedMessages, tab?.backing, transcriptActivityAvailable],
   );
   const sharedScrollRef = useRef<HTMLDivElement | null>(null);
-  const chatUserScrollingRef = useRef(false);
   const mountedWindow = useMountedChatWindow({ rows: renderedEnrichedMessages, scrollRef: sharedScrollRef,
     active: transcriptMounted, followTailRef: chatFollowTailRef, sessionKey: `${tabId}:${agentSessionId ?? ""}`, userScrollingRef: chatUserScrollingRef, mountedRangeKeysRef });
   const mountedContentVersion = useMemo(() => ({ enrichedMessages, start: mountedWindow.range.start,
@@ -442,7 +444,7 @@ function TabSessionChatBody({
     gestureOwned,
     scrollToBottom,
     followSend: rawFollowSentMessage,
-    prepareForHistoryPrepend,
+    detach: detachScroll,
     handleScroll,
     handleContentLayout,
     revealMessage,
@@ -461,7 +463,7 @@ function TabSessionChatBody({
     loading,
     messageCount: enrichedMessages.length,
     contentVersion: mountedContentVersion,
-    prependVersion: enrichedMessages[0]?.msg.id ?? null,
+    prependVersion: useMemo(() => topRowVersion(enrichedMessages[0]?.item), [enrichedMessages[0]?.item]),
     followTailRef: chatFollowTailRef,
     onModeChange: (mode) => setHistoryReading(mode === "detached"),
     newerCount: hasNewerMessages ? Math.max(1, newerMessageCount) : 0, onNewerEdge: revealNewer, journalTabId: tabId,
@@ -474,14 +476,10 @@ function TabSessionChatBody({
     prepareMessage: (id) => mountedWindow.prepareMessage(id) || prepareMessage(id),
   });
 
-  const handleLoadOlder = useLatestCallback((source: "sentinel" | "manual" = "sentinel") => {
-    if (source === "manual") {
-      mountedWindow.anchorTop();
-      prepareForHistoryPrepend("top");
-    } else {
-      prepareForHistoryPrepend("anchor");
-    }
-    void loadOlder();
+  useOlderRowsReveal({ olderRowsRead, revealReadRows }, gestureOwned);
+  const handleLoadOlder = useLatestCallback((source: "sentinel" | "manual") => {
+    if (source === "manual") detachScroll();
+    return loadOlder(chatFollowTailRef.current) !== false;
   }, [tabId]);
 
   const followSentMessage = useLatestCallback(() => {
@@ -906,11 +904,6 @@ function TabSessionChatBody({
     scrollToBottom();
   }, [tabId]);
 
-  const handleLoadHistoryGap = useLatestCallback(async (...request: Parameters<typeof loadHistoryGap>) => {
-    prepareForHistoryPrepend();
-    await loadHistoryGap(...request);
-  }, [tabId]);
-
   const childTranscriptAuthority = useMemo(
     () => (runtime.state?.state === "loaded" && tab?.agent_session_id && tab.session_binding_nonce
       ? { rootThreadId: tab.agent_session_id, bindingNonce: tab.session_binding_nonce, epoch: runtime.state.epoch }
@@ -973,7 +966,7 @@ function TabSessionChatBody({
     composerProviderName, identityLabel, showChatComposer, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
 
   const questionOpen = effectiveChatBackend && composerActivity.kind === "waiting-on-user";
-  const toolbarOnStop = canInterrupt && (questionOpen || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
+  const toolbarOnStop = canInterrupt && (questionOpen || runtime.state?.openingLarge || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
   const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
   const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;
   const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? (accessRecovery && composerError?.access?.kind === "signIn" ? "Sign in to send messages." : null);
@@ -1022,7 +1015,7 @@ function TabSessionChatBody({
     <ChatBlockHostProvider value={chatBlockHost}>
     <ChatBlockActivityProvider active={isActive}>
     <PluginNameProvider resolve={resolvePluginName}>
-    <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? handleLoadHistoryGap : undefined}>
+    <HistoryGapProvider label={historyGapLabel} scope={historyGapScope} onLoad={historyGapScope ? loadHistoryGap : undefined}>
     <div
       ref={chatRootRef}
       className="ct-chat-shell w-full h-full flex flex-col relative"
@@ -1084,8 +1077,8 @@ function TabSessionChatBody({
           railsVisible={railsVisible}
           hasMore={hasHiddenOlder || canBackfillOlder}
           loading={backfillLoading}
-          paused={gestureOwned}
-          stalled={backfillNotice === "stalled_cursor"} resting={backfillNotice === "limit"}
+          stalled={backfillNotice === "stalled_cursor"} resting={olderResting} userScrollingRef={chatUserScrollingRef} onReadUp={resumeOlder}
+          beginning={backfillNotice === "exhausted"} olderLost={backfillNotice === "lost"}
           olderMessageLabel={olderMessageLabel} progressLabel={olderProgressLabel}
           sessionKey={`${tabId}:${agentSessionId ?? ""}`}
           onLoadOlder={handleLoadOlder}
@@ -1112,7 +1105,7 @@ function TabSessionChatBody({
           asks={asks}
           deliverySends={deliverySends}
           claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
-          agentActivityKind={agentActivity.kind}
+          agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
           agentActive={agentActivity.active}
           selected={messageSelection.selected}
           selecting={messageSelection.active}

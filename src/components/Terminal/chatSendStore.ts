@@ -6,7 +6,6 @@ import { authoredCause } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { sameDeliveryStatus } from "./chatDeliveryModel";
 import { applyQueuedSendEdit, EMPTY_QUEUE, sameComposerQueue, type ComposerSendQueue, type QueuedSendEdit } from "./composerQueueModel";
-import { uid } from "../../lib/uid";
 import {
   createChatSendRepository,
   type ChatSendRepositoryPort,
@@ -619,8 +618,10 @@ export function beginChatSendRetry(tabId: string, id: string): DeliverySend | un
   const current = readChatSends(tabId);
   const send = current.find((item) => item.id === id);
   if (!send || deleting.has(deletionKey(tabId, id)) || !canRetryChatSend(send)) return;
+  // Named after the failed attempt: every window that retries it asks with one token, and the host accepts a token once.
+  const correlationId = `retry:${send.status?.send_id ?? send.correlationId ?? send.id}`;
   const next = { ...send, requestFailed: false, requestError: undefined, requestUncertain: false, requestHadResponse: undefined, admissionSettled: undefined, status: undefined,
-    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, restored: undefined, correlationId: uid(),
+    matchedRow: undefined, remoteFailure: undefined, queueEdit: undefined, restored: undefined, correlationId,
     ...(send.status ? { retiredSendIds: [...(send.retiredSendIds ?? []), send.status.send_id] } : {}) };
   publish(tabId, current.map((item) => item.id === id ? next : item));
   return next;

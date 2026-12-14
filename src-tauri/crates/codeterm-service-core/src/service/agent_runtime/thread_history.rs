@@ -1,4 +1,11 @@
-use super::{engine, model::ItemCache};
+use super::{
+    engine::{
+        self,
+        backfill::older::{self, OlderPage},
+    },
+    model::ItemCache,
+};
+use crate::agent::chat_types::ChatMsg;
 use crate::multiplexer::types::TabBacking;
 use crate::service::{ServiceContext, SpawnAgentParams};
 use codeterm_plugin::agent_runtime::{RuntimeOperation, RuntimeResult, RuntimeThreadHistoryAction};
@@ -163,8 +170,8 @@ pub(crate) fn verify_fork_scope(
     Ok(())
 }
 
-pub(crate) fn has_unique_complete_assistant_cursor(
-    items: &[crate::agent::chat_types::ChatMsg],
+pub(crate) fn has_unique_complete_assistant_cursor<'a>(
+    items: impl IntoIterator<Item = &'a ChatMsg>,
     cursor: &str,
 ) -> bool {
     if !crate::service::tab_chat::fork_history::is_valid_opaque_cursor(cursor) {
@@ -240,12 +247,11 @@ fn truncate_after_evidence(
     Ok(())
 }
 
-fn fork_history_ends_at(items: &[crate::agent::chat_types::ChatMsg], turn_id: &str) -> bool {
-    items
-        .iter()
-        .rev()
-        .find_map(|item| item.tool_flow_id.as_deref())
-        == Some(turn_id)
+fn fork_history_ends_at<'a>(
+    items: impl DoubleEndedIterator<Item = &'a ChatMsg>,
+    turn_id: &str,
+) -> bool {
+    items.rev().find_map(|item| item.tool_flow_id.as_deref()) == Some(turn_id)
 }
 
 pub async fn operate(
@@ -357,32 +363,40 @@ async fn operate_with_policy(
             require_explicit_scope,
         )?;
     }
-    let turn_visible = {
-        let cache = session.cache.lock();
+    let shows_turn = |rows: &mut dyn Iterator<Item = &ChatMsg>| {
+        let turn = request.turn_id.as_str();
+        let of_turn = |row: &ChatMsg| row.tool_flow_id.as_deref() == Some(turn);
         if capability.is_some() {
-            cache.has_turn(&request.turn_id)
+            rows.map(of_turn).any(|shown| shown)
+        } else if (assistant_cursor_mode || session_fork_advertised)
+            && allow_whole_session_latest
+            && turn == "latest"
+        {
+            true
         } else if assistant_cursor_mode {
-            if allow_whole_session_latest && request.turn_id == "latest" {
-                true
-            } else {
-                // Assistant-cursor mode requires exact verified assistant fork_cursor proof, never "latest" or row.id prefix.
-                has_unique_complete_assistant_cursor(&cache.snapshot(), &request.turn_id)
-            }
-        } else if session_fork_advertised {
-            (allow_whole_session_latest && request.turn_id == "latest")
-                || cache.has_turn(&request.turn_id)
-                || cache.snapshot().iter().any(|row| {
-                    row.id == request.turn_id
-                        || row
-                            .id
-                            .strip_prefix(&request.turn_id)
-                            .is_some_and(|rest| rest.starts_with(':'))
-                })
+            // Assistant-cursor mode requires exact verified assistant fork_cursor proof, never "latest" or row.id prefix.
+            has_unique_complete_assistant_cursor(rows, turn)
         } else {
-            false
+            session_fork_advertised
+                && rows
+                    .map(|row| {
+                        of_turn(row)
+                            || row
+                                .id
+                                .strip_prefix(turn)
+                                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+                    })
+                    .any(|shown| shown)
         }
     };
-    if !turn_visible {
+    let in_memory = shows_turn(&mut session.cache.lock().rows());
+    // The window also shows rows that only the agent still holds.
+    let older = if in_memory {
+        None
+    } else {
+        older::find(svc, tab_id, &session, |rows| shows_turn(&mut rows.iter())).await?
+    };
+    if !in_memory && older.is_none() {
         return Err(if assistant_cursor_mode {
             "Selected assistant message cursor is unavailable or unverified".into()
         } else {
@@ -402,7 +416,9 @@ async fn operate_with_policy(
             )
             .await
         }
-        RuntimeThreadHistoryAction::Revert => revert(svc, tab_id, &session, current, request).await,
+        RuntimeThreadHistoryAction::Revert => {
+            revert(svc, tab_id, &session, current, request, older).await
+        }
     }
 }
 
@@ -651,8 +667,8 @@ async fn fork(
         close_fork_tab(svc, &spawned.tab_id).await;
         return Err(error.to_string());
     }
-    let cutoff_verified = !verify_cutoff
-        || fork_history_ends_at(&fork_session.cache.lock().snapshot(), &request.turn_id);
+    let cutoff_verified =
+        !verify_cutoff || fork_history_ends_at(fork_session.cache.lock().rows(), &request.turn_id);
     if !cutoff_verified {
         log::debug!(
             "[thread-history] fork={} rejected cutoff={}",
@@ -759,6 +775,7 @@ async fn revert(
     session: &std::sync::Arc<engine::Session>,
     current: ThreadHistoryBinding,
     request: ThreadHistoryRequest,
+    older: Option<OlderPage>,
 ) -> Result<Value, String> {
     let process = session
         .process
@@ -810,6 +827,9 @@ async fn revert(
         return Err("Thread history binding superseded".into());
     }
     let evidence_thread_id = session.reverted_thread.lock().clone();
+    if let Some(page) = older {
+        session.older_history.become_newest(session, page);
+    }
     truncate_after_evidence(
         &mut session.cache.lock(),
         &request.turn_id,
@@ -834,7 +854,6 @@ async fn close_fork_tab(svc: &ServiceContext, tab_id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use codeterm_types::agent::chat_types::ChatMsg;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -844,16 +863,11 @@ mod tests {
             tool_flow_id: Some(turn.into()),
             ..Default::default()
         };
-        assert!(fork_history_ends_at(
-            &[row("one"), row("two"), ChatMsg::default()],
-            "two"
-        ));
-        assert!(!fork_history_ends_at(
-            &[row("one"), row("two"), row("three")],
-            "two"
-        ));
-        assert!(!fork_history_ends_at(&[row("one")], "two"));
-        assert!(!fork_history_ends_at(&[], "two"));
+        let ends_at_two = |rows: &[ChatMsg]| fork_history_ends_at(rows.iter(), "two");
+        assert!(ends_at_two(&[row("one"), row("two"), ChatMsg::default()]));
+        assert!(!ends_at_two(&[row("one"), row("two"), row("three")]));
+        assert!(!ends_at_two(&[row("one")]));
+        assert!(!ends_at_two(&[]));
     }
 
     fn binding() -> ThreadHistoryBinding {

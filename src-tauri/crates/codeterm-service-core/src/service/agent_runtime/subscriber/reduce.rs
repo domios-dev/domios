@@ -248,10 +248,10 @@ impl Host<'_> {
             "[agent-runtime] epoch={} a provider request was not answered: {reason}",
             self.epoch
         );
-        super::super::declared_controls::notice(
+        super::bookkeeping::tell_in_turn(
             self.svc,
             self.session,
-            "A request from the provider could not be answered. Stop the turn if it does not continue.".into(),
+            "Domios could not answer a request from the agent. If the agent does not go on, stop it and send your message again.",
         );
     }
 }

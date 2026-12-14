@@ -56,6 +56,8 @@ impl StoredHistoryFailure {
 }
 
 const WINDOW_BYTES: u64 = super::session_window::SNAPSHOT_WINDOW_BYTES;
+/// The window's "from the end" offset, `SOURCE_END` in chat-core's `transcript.ts`.
+const SOURCE_END: u64 = (1 << 53) - 1;
 static STARTING: LazyLock<parking_lot::Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
 
@@ -172,6 +174,29 @@ fn store_environment(
     .or_else(|| session_store::default_overlay_for_provider(svc, provider_id))
 }
 
+/// Whether `session` has more than `bytes` of stored history; `None` when no file holds all of it.
+pub(crate) fn stores_more_than(
+    svc: &ServiceContext,
+    tab_id: &str,
+    session: &str,
+    bytes: u64,
+) -> Option<bool> {
+    let tab = svc.mux.read().get_tab(tab_id).cloned()?;
+    let provider = svc
+        .agent_registry
+        .provider_arc(tab.agent_type.as_deref()?)?;
+    let cwd = tab.cwd.as_deref().unwrap_or_default();
+    let store_env = store_environment(svc, &tab, provider.id());
+    codeterm_plugin::provider_account::with_context(None, || {
+        codeterm_plugin::provider_account::with_store_environment(store_env, || {
+            let path = provider.session_file_path_checked(cwd, session).ok()??;
+            let larger = std::fs::metadata(path).ok()?.len() > bytes;
+            // The file of a fork may hold only its own part, so a small one proves nothing alone.
+            (larger || provider.runtime_stored_history_available(cwd, session)).then_some(larger)
+        })
+    })
+}
+
 /// Whether a chat attach of this tab can page `session` from disk. A bounded live cache
 /// relies on it: rows the cache leaves out stay reachable only through those pages.
 pub(crate) fn readable(
@@ -273,10 +298,13 @@ fn read_stored_window(
     before: Option<u64>,
     live_session_may_be_unmaterialized: bool,
 ) -> Result<Option<StoredWindow>, String> {
+    let started = std::time::Instant::now();
+    // An offset inside the source came from a page already read from it, so its head is not read again.
+    let continues = before.is_some_and(|offset| offset < SOURCE_END);
     if !provider
         .agent_runtime()
         .is_some_and(|capability| capability.stored_history)
-        || !provider.runtime_stored_history_available(cwd, session)
+        || !(continues || provider.runtime_stored_history_available(cwd, session))
     {
         return Ok(None);
     }
@@ -298,7 +326,7 @@ fn read_stored_window(
             )))
         };
     }
-    let started = std::time::Instant::now();
+    let reading = std::time::Instant::now();
     let input = if provider.record_source("storedHistory").is_some() {
         StoredInput::Records(
             super::jsonl_kernel::stored_window(provider, session, &path, before, WINDOW_BYTES)
@@ -309,7 +337,7 @@ fn read_stored_window(
             read_window(&path, before).map_err(StoredHistoryFailure::projection)?;
         StoredInput::Text(records, start, end)
     };
-    let read_us = started.elapsed().as_micros();
+    let read_us = reading.elapsed().as_micros();
     let projecting = std::time::Instant::now();
     let (mut messages, start, end) = match input {
         StoredInput::Text(records, start, end) => (
@@ -484,6 +512,7 @@ pub fn backfill(
             messages: window.messages,
             source_session_id: Some(window.session),
             session_binding_nonce: window.nonce,
+            older_lost: false,
         }),
     )
 }

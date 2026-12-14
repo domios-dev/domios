@@ -312,9 +312,7 @@ pub(crate) async fn submit_loaded(
     {
         return Err(before_write(
             tab,
-            RuntimeFailure::Refused(
-                "Use /clear alone, in the chat itself, to start fresh.".into(),
-            ),
+            RuntimeFailure::Refused("Use /clear alone, in the chat itself, to start fresh.".into()),
         ));
     }
     let _update_input =
@@ -800,10 +798,7 @@ pub(crate) fn launch_with_context(
     result
 }
 
-pub fn snapshot(
-    svc: &ServiceContext,
-    tab: &str,
-) -> Result<(Arc<Session>, Vec<crate::agent::chat_types::ChatMsg>), String> {
+fn loaded_session(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, String> {
     let started = std::time::Instant::now();
     let cached = engine::for_tab(tab).filter(|session| {
         (session
@@ -821,9 +816,16 @@ pub fn snapshot(
         started.elapsed().as_millis(),
         ensured.is_ok()
     );
-    let session = ensured
+    ensured
         .or_else(|error| engine::login_pending_session(svc, tab, error))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+pub fn snapshot(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<(Arc<Session>, Vec<crate::agent::chat_types::ChatMsg>), String> {
+    let session = loaded_session(svc, tab)?;
     let reading = std::time::Instant::now();
     let items = session.cache.lock().snapshot();
     log::debug!(
@@ -834,86 +836,8 @@ pub fn snapshot(
     Ok((session, items))
 }
 
-/// What a tab's chat shows on attach, and the binding those rows belong to.
-pub struct AttachedTranscript {
-    pub messages: Vec<crate::agent::chat_types::ChatMsg>,
-    pub thread_id: Option<String>,
-    pub binding_nonce: Option<String>,
-}
-
-/// Reading history never needs a live runtime: when this tab's runtime cannot
-/// load, the rows come from what this host kept for the tab's bound session.
-pub fn attach_transcript(svc: &ServiceContext, tab: &str) -> Result<AttachedTranscript, String> {
-    match snapshot(svc, tab) {
-        Ok((session, messages)) => {
-            let context = session.context.lock().clone();
-            Ok(AttachedTranscript {
-                messages,
-                thread_id: context.thread_id,
-                binding_nonce: Some(context.binding_nonce),
-            })
-        }
-        Err(error) => kept_transcript(svc, tab).ok_or(error),
-    }
-}
-
-fn kept_transcript(svc: &ServiceContext, tab: &str) -> Option<AttachedTranscript> {
-    let (provider, thread, nonce) = {
-        let mux = svc.mux.read();
-        let target = mux.get_tab(tab)?;
-        (
-            target.agent_type.clone()?,
-            target
-                .agent_session_id
-                .clone()
-                .filter(|thread| !thread.is_empty())?,
-            target.session_binding_nonce.clone(),
-        )
-    };
-    let cached = engine::for_tab(tab)
-        .filter(|session| {
-            session.provider == provider
-                && session.context.lock().thread_id.as_deref() == Some(thread.as_str())
-        })
-        .map(|session| session.cache.lock().snapshot())
-        .filter(|rows| !rows.is_empty());
-    let messages = match cached {
-        Some(rows) => rows,
-        None => {
-            let capability = svc
-                .agent_registry
-                .with_provider(&provider, |adapter| adapter.agent_runtime())
-                .flatten()?;
-            match super::transcript::kept_rows(&provider, &thread, &capability) {
-                Ok(Some(rows)) => rows,
-                Ok(None) => match super::transcript::fallback_rows(&provider, &thread) {
-                    Ok(Some(rows)) => rows,
-                    Ok(None) => return None,
-                    Err(error) => {
-                        log::warn!(
-                            "[chat-attach] tab={tab} fallback transcript unreadable: {error}"
-                        );
-                        return None;
-                    }
-                },
-                Err(error) => {
-                    log::warn!("[chat-attach] tab={tab} kept transcript unreadable: {error}");
-                    return None;
-                }
-            }
-        }
-    };
-    let current = svc.mux.read().get_tab(tab).is_some_and(|target| {
-        target.agent_type.as_deref() == Some(provider.as_str())
-            && target.agent_session_id.as_deref() == Some(thread.as_str())
-            && target.session_binding_nonce == nonce
-    });
-    current.then_some(AttachedTranscript {
-        messages,
-        thread_id: Some(thread),
-        binding_nonce: nonce,
-    })
-}
+mod pages;
+pub use pages::{transcript_page, TranscriptPage};
 
 #[cfg(test)]
 mod tests;

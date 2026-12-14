@@ -68,7 +68,7 @@ describe("user image attachments", () => {
     expect(button!.querySelector("img")).toBeNull();
     await act(async () => button!.focus());
     expect(document.querySelector('[role="region"] img')?.getAttribute("src")).toBe(PNG);
-    expect(loader).toHaveBeenCalledWith(PATH, "image", "attachment-owner");
+    expect(loader).toHaveBeenCalledWith(PATH, "image", "attachment-owner", undefined, expect.any(AbortSignal));
     expect(host.textContent).not.toContain("[1 image]");
     expect(host.textContent).not.toContain("<image");
   });
@@ -201,7 +201,7 @@ it("retries a failed image read through the same scoped loader", async () => {
   expect(document.querySelector('[role="region"]')).toBeNull();
   await act(async () => openButton(host)!.click());
   await flush();
-  expect(loader).toHaveBeenLastCalledWith(PATH, "image", "attachment-owner");
+  expect(loader).toHaveBeenLastCalledWith(PATH, "image", "attachment-owner", undefined, expect.any(AbortSignal));
   expect(document.querySelector('[role="region"] img')?.getAttribute("src")).toBe(PNG);
   await act(async () => openButton(host)!.click());
   expect(viewer()?.querySelector("img")?.getAttribute("src")).toBe(PNG);

@@ -9,12 +9,15 @@ use axum::{
     routing::MethodRouter,
     Extension, Json,
 };
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use serde::Deserialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::routes::AppState;
-use crate::auth::{AuthenticatedOrigin, CallerIdentity};
+use crate::{
+    auth::{AuthenticatedOrigin, CallerIdentity},
+    preview_refusal::{busy, own_files, refusal},
+};
 
 const WINDOW: Duration = Duration::from_secs(60);
 const REQUESTS_PER_WINDOW: usize = 120;
@@ -29,6 +32,7 @@ pub(super) struct Admission {
     window: Mutex<(Instant, usize)>,
     active: Arc<Semaphore>,
     clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    per_window: usize,
 }
 
 impl Default for Admission {
@@ -43,19 +47,39 @@ impl Admission {
             window: Mutex::new((clock(), 0)),
             active: Arc::new(Semaphore::new(4)),
             clock,
+            per_window: REQUESTS_PER_WINDOW,
         }
     }
 
-    fn count(&self, now: Instant) -> Result<(), StatusCode> {
+    pub(super) fn with_limit(mut self, per_window: usize) -> Self {
+        self.per_window = per_window;
+        self
+    }
+
+    fn room(&self, now: Instant) -> Result<MutexGuard<'_, (Instant, usize)>, StatusCode> {
         let mut window = self.window.lock();
         if now.saturating_duration_since(window.0) >= WINDOW {
             *window = (now, 0);
         }
-        if window.1 >= REQUESTS_PER_WINDOW {
+        if window.1 >= self.per_window {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
-        window.1 += 1;
+        Ok(window)
+    }
+
+    fn count(&self, now: Instant) -> Result<(), StatusCode> {
+        self.room(now)?.1 += 1;
         Ok(())
+    }
+
+    /// When a full window renews; otherwise only a permit was missing and a short wait suffices.
+    fn retry_after(&self) -> Duration {
+        let window = self.window.lock();
+        if window.1 >= self.per_window {
+            WINDOW.saturating_sub((self.clock)().saturating_duration_since(window.0))
+        } else {
+            Duration::from_secs(1)
+        }
     }
 
     async fn admit_within(
@@ -63,15 +87,25 @@ impl Admission {
         now: Instant,
         deadline: Duration,
     ) -> Result<OwnedSemaphorePermit, StatusCode> {
-        self.count(now)?;
-        tokio::time::timeout(deadline, self.active.clone().acquire_owned())
+        drop(self.room(now)?);
+        let permit = tokio::time::timeout(deadline, self.active.clone().acquire_owned())
             .await
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?
-            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        // A request turned away while queueing must not use up the window.
+        self.count(now)?;
+        Ok(permit)
     }
 
     async fn admit(&self, now: Instant) -> Result<OwnedSemaphorePermit, StatusCode> {
         self.admit_within(now, PERMIT_DEADLINE).await
+    }
+
+    /// Admits one request now, or says how long the client should wait before the next try.
+    pub(super) async fn enter(&self) -> Result<OwnedSemaphorePermit, Duration> {
+        self.admit((self.clock)())
+            .await
+            .map_err(|_| self.retry_after())
     }
 }
 
@@ -103,14 +137,6 @@ pub(super) fn bounded(
         .layer::<_, std::convert::Infallible>(Extension(admission.clone()))
 }
 
-fn refusal() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({"error": "Preview unavailable"})),
-    )
-        .into_response()
-}
-
 fn remote_viewer_refusal(
     caller: Option<&CallerIdentity>,
     origin: Option<&AuthenticatedOrigin>,
@@ -136,9 +162,10 @@ pub(super) async fn prepare(
     if let Some(refusal) = remote_viewer_refusal(caller.as_deref(), origin.as_deref()) {
         return refusal;
     }
-    if let Err(status) = admission.count((admission.clock)()) {
-        return status.into_response();
+    if admission.count((admission.clock)()).is_err() {
+        return busy(admission.retry_after());
     }
+    let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
     let prepared = tokio::task::spawn_blocking(move || {
         codeterm_service_core::service::local_preview::reference_inventory::prepare_waitable(
             &state.svc, &tab,
@@ -148,9 +175,10 @@ pub(super) async fn prepare(
     match prepared {
         Ok(Ok(prepared)) => match prepared.wait_bounded(PREPARE_WAIT_DEADLINE).await {
             Ok(state) => Json(state).into_response(),
-            Err(_) => refusal(),
+            Err(error) => refusal(&error, own_files),
         },
-        _ => refusal(),
+        Ok(Err(error)) => refusal(&error, own_files),
+        Err(_) => refusal("worker_failed", own_files),
     }
 }
 
@@ -165,10 +193,11 @@ pub(super) async fn read(
     if let Some(refusal) = remote_viewer_refusal(caller.as_deref(), origin.as_deref()) {
         return refusal;
     }
-    let permit = match admission.admit((admission.clock)()).await {
+    let permit = match admission.enter().await {
         Ok(permit) => permit,
-        Err(status) => return status.into_response(),
+        Err(retry_after) => return busy(retry_after),
     };
+    let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
     let result = crate::blocking_json::prepare(permit, move || {
         let configured = state.config.lock().api.preview_secret_paths.clone();
         use codeterm_service_core::service::local_preview::{
@@ -196,12 +225,20 @@ pub(super) async fn read(
             Some(canvas) => read_canvas_item(
                 &state.svc,
                 &tab,
+                own_files,
                 &configured,
                 canvas,
                 &body.path,
                 &body.kind,
             ),
-            None => read_file(&state.svc, &tab, &configured, &body.path, &body.kind),
+            None => read_file(
+                &state.svc,
+                &tab,
+                own_files,
+                &configured,
+                &body.path,
+                &body.kind,
+            ),
         }
         .map(Json)
     })
@@ -213,11 +250,11 @@ pub(super) async fn read(
                 "[local-preview] read refused: {}",
                 codeterm_service_core::service::local_preview::html_preview::refusal_reason(&error)
             );
-            refusal()
+            refusal(&error, own_files)
         }
         Err(_) => {
             log::debug!("[local-preview] read refused: worker_failed");
-            refusal()
+            refusal("worker_failed", own_files)
         }
     }
 }
@@ -237,16 +274,17 @@ pub(super) async fn check(
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
     let started = Instant::now();
-    let permit = match admission.admit((admission.clock)()).await {
+    let permit = match admission.enter().await {
         Ok(permit) => permit,
-        Err(status) => {
+        Err(retry_after) => {
             log::debug!(
                 "[preview.check] phase=admission refused=true elapsed_us={}",
                 started.elapsed().as_micros()
             );
-            return status.into_response();
+            return busy(retry_after);
         }
     };
+    let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
     let admission_us = started.elapsed().as_micros();
     let config_started = Instant::now();
     let configured = state.config.lock().api.preview_secret_paths.clone();
@@ -258,6 +296,7 @@ pub(super) async fn check(
         let result = codeterm_service_core::service::local_preview::check(
             &state.svc,
             &tab,
+            own_files,
             &configured,
             body.paths,
         );
@@ -280,11 +319,11 @@ pub(super) async fn check(
                 "[local-preview] batch refused: {}",
                 codeterm_service_core::service::local_preview::html_preview::refusal_reason(&error)
             );
-            refusal()
+            refusal(&error, own_files)
         }
         Err(_) => {
             log::debug!("[local-preview] batch refused: worker_failed");
-            refusal()
+            refusal("worker_failed", own_files)
         }
     }
 }

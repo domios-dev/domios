@@ -61,32 +61,15 @@ function setupDom() {
   const window = new Window({ url: "http://localhost/" });
   Object.defineProperty(window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 900 });
   Object.defineProperty(globalThis, "window", { value: window, configurable: true });
-  Object.defineProperty(globalThis, "document", { value: window.document, configurable: true });
-  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
-  Object.defineProperty(globalThis, "HTMLElement", { value: window.HTMLElement, configurable: true });
-  Object.defineProperty(globalThis, "HTMLButtonElement", { value: window.HTMLButtonElement, configurable: true });
-  Object.defineProperty(globalThis, "HTMLTextAreaElement", { value: window.HTMLTextAreaElement, configurable: true });
-  Object.defineProperty(globalThis, "SVGElement", { value: window.SVGElement, configurable: true });
-  Object.defineProperty(globalThis, "Element", { value: window.Element, configurable: true });
-  Object.defineProperty(globalThis, "Node", { value: window.Node, configurable: true });
-  Object.defineProperty(globalThis, "Event", { value: window.Event, configurable: true });
-  Object.defineProperty(globalThis, "CustomEvent", { value: window.CustomEvent, configurable: true });
-  Object.defineProperty(globalThis, "KeyboardEvent", { value: window.KeyboardEvent, configurable: true });
-  Object.defineProperty(globalThis, "InputEvent", { value: window.InputEvent, configurable: true });
+  for (const name of ["document", "navigator", "HTMLElement", "HTMLButtonElement", "HTMLTextAreaElement", "SVGElement",
+    "Element", "Node", "Event", "CustomEvent", "KeyboardEvent", "InputEvent"] as const) {
+    Object.defineProperty(globalThis, name, { value: window[name], configurable: true });
+  }
   Object.defineProperty(globalThis, "requestAnimationFrame", {
-    configurable: true,
-    value: (callback: FrameRequestCallback) => {
-      callback(0);
-      return 0;
-    },
+    configurable: true, value: (callback: FrameRequestCallback) => { callback(0); return 0; },
   });
   Object.defineProperty(globalThis, "cancelAnimationFrame", { configurable: true, value: () => {} });
-  class StubResizeObserver {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: StubResizeObserver });
+  Object.defineProperty(globalThis, "ResizeObserver", { configurable: true, value: class { observe() {} unobserve() {} disconnect() {} } });
   return window;
 }
 
@@ -824,6 +807,23 @@ test("a held send stays one Queued bubble across a degraded runtime and a reload
     assert(rows[rows.length - 1]?.contains(bubbles[0]), "the held send is still the tail row");
   } finally {
     await act(async () => reloaded.root.unmount()); reloaded.host.remove();
+    __setChatSendRepositoryForTest(null);
+  }
+});
+
+test("a message waiting for a large chat says so once, offers Stop, and stops saying so when the chat is open", async () => {
+  const tabId = "held-while-opening";
+  const repository = new MemoryChatSendRepository();
+  const held = await heldSendBeforeDegrade(tabId, repository);
+  const { host, root, dispatch } = await renderChat(tabId, { state: "loading", epoch: 2, openingLarge: true }, undefined, undefined, { statuses: [held] });
+  const opening = () => Array.from(host.querySelectorAll('[role="status"]')).filter((line) => line.textContent?.includes("Opening a large chat"));
+  try {
+    assert(opening().length === 1 && heldBubble(host)?.contains(opening()[0]), "the line stands beside the waiting message");
+    assert(host.querySelector('button[aria-label^="Stop"]'), "Stop is offered while the chat opens");
+    await act(async () => dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "nonce-1", state: { state: "loaded", epoch: 2 } }));
+    assert(opening().length === 0, "the line leaves once the chat is open");
+  } finally {
+    await act(async () => root.unmount()); host.remove();
     __setChatSendRepositoryForTest(null);
   }
 });

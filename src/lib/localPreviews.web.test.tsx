@@ -279,6 +279,9 @@ it("opens page, document, image and canvas through web relayTarget even when pre
       });
     }
     expect(envelope.path).toBe("/api/tabs/relayed-tab/preview/read");
+    if (prepareCount < 2) {
+      return Response.json({ ok: false, status: 404, data: { error: { code: "preview_indexing", message: "Preview unavailable" } }, error: "preview_indexing: Preview unavailable" });
+    }
     const kind = envelope.body?.kind;
     const data = kind === "page" ? { data: "<main>Web relayed page</main>", media_type: "text/html" }
       : kind === "document" ? { data: "# Web relayed doc", media_type: "text/markdown" }
@@ -348,6 +351,9 @@ it("stops after one retry against an older peer whose prepare never waits and sh
   fetchMock.mockImplementation(async (input: string, init?: RequestInit) => {
     expect(new URL(input).pathname).toBe("/api/mesh/relay-to");
     const envelope = JSON.parse(String(init?.body)) as { path: string };
+    if (envelope.path === "/api/tabs/legacy-tab/preview/read") {
+      return Response.json({ ok: false, status: 404, data: { error: "Preview unavailable" }, error: "HTTP 404: Preview unavailable" });
+    }
     expect(envelope.path).toBe("/api/tabs/legacy-tab/preview/prepare");
     prepareCalls += 1;
     return Response.json({ ok: true, status: 200, data: { state: "indexing", index_id: "legacy-idx" } });

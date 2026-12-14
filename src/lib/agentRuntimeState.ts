@@ -153,6 +153,8 @@ export interface AgentRuntimeState {
   autoRestart?: { attempt: number; limit: number };
   /** Single authoritative restore state per tab; cleared when state === "loaded". */
   restoreState?: RuntimeRestoreState | null;
+  /** The agent is loading a chat big enough to take minutes. */
+  openingLarge?: boolean;
   /** Mirrors restoreState.mismatches[0] when restoreState.kind === "store_mismatch". */
   storeMismatch?: RuntimeStoreRootMismatch | null;
   agentName?: string;

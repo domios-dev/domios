@@ -43,8 +43,7 @@ export function transcriptHole(state: TranscriptState): TranscriptHole | null {
 }
 
 function isStoredPage(segment: TranscriptSegment): boolean {
-  return segment.kind === "backfill" && segment.range != null && segment.range.unit !== "items"
-    && segment.placement !== "oldest" && !segment.pinned;
+  return segment.kind === "backfill" && segment.range != null && segment.placement !== "oldest" && !segment.pinned;
 }
 
 /** Bounds a reader's memory: pages far below the visible rows keep only their byte range, and
@@ -69,7 +68,8 @@ export function trimReadingHistory(
     return {
       ...state,
       segments: segments.map((segment, at) => at >= index && at < end && isStoredPage(segment)
-        ? { ...segment, rows: [], shed: true } : segment),
+        ? { ...segment, rows: [], shed: true, shedEnds: { first: segment.rows[0]?.id, last: segment.rows[segment.rows.length - 1]?.id } }
+        : segment),
     };
   }
   let index = segments.findIndex((segment, at) => at < end && shows(segment));
@@ -86,10 +86,11 @@ export function trimReadingHistory(
   };
 }
 
-/** Back at the tail: forget the pages above the hole, so paging older starts again right above the tail. */
-export function releaseReadHistory(state: TranscriptState): TranscriptState {
+/** Back at the tail: forget the pages above the hole, so paging older starts again right above the tail.
+ *  `all` forgets every older page, also without a hole. */
+export function releaseReadHistory(state: TranscriptState, all = false): TranscriptState {
   let last = state.segments.length - 1;
-  while (last >= 0 && !state.segments[last].shed) last -= 1;
+  while (last >= 0 && !state.segments[last].shed && !(all && isStoredPage(state.segments[last]))) last -= 1;
   if (last < 0) return state;
   const evicted = state.segments.slice(0, last + 1)
     .reduce((total, segment) => total + (segment.placement === "oldest" ? 0 : segment.rows.length), 0);
@@ -110,9 +111,13 @@ export function refillShedPage(
   const index = segments.findIndex((segment) => segment.shed && segment.range!.end === range.end);
   if (index < 0) return null;
   const shed = segments[index];
+  const coversLess = range.start > shed.range!.start;
+  const returns = (id: string | undefined) => id === undefined || page.rows.some((row) => row.id === id);
+  // After a restart the host may number its rows anew; another page here would hide rows without a trace.
+  if (range.unit === "items" && !(returns(shed.shedEnds?.last) && (coversLess || returns(shed.shedEnds?.first)))) return null;
   // A page that now covers less leaves the rest of the hole to the next read.
-  const rest = range.start > shed.range!.start
-    ? [{ ...shed, range: { ...shed.range!, end: range.start } }] : [];
+  const rest = coversLess
+    ? [{ ...shed, range: { ...shed.range!, end: range.start }, shedEnds: { first: shed.shedEnds?.first } }] : [];
   const start = Math.max(range.start, shed.range!.start);
   return [...segments.slice(0, index), ...rest, { ...page, range: { ...range, start } }, ...segments.slice(index + 1)];
 }
