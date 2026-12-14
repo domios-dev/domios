@@ -258,7 +258,8 @@ export function createCanUseToolHandler(ports) {
         session: getSession(),
         toolUseID,
       });
-      if (immediate) return immediate;
+      // An action Auto mode could not check needs a person, so no standing rule allows it.
+      if (immediate && !(options?.autoModeUnchecked === true && immediate.behavior === "allow")) return immediate;
     }
 
     if (pendingControls.size >= MAX_PENDING_REQUESTS) {
@@ -487,6 +488,7 @@ export function buildTurnQueryOptions({
     env: scopedEnv,
     abortController,
     canUseTool,
+    askWhenAutoModeCannotCheck: true,
     ...(onElicitation ? { onElicitation } : {}),
   };
 }

@@ -570,6 +570,7 @@
         "usage/updated",
         "rateLimits/updated",
         "request/resolved",
+        "action/denied",
         "prompt/suggestion",
         "error"
       ],

@@ -977,6 +977,22 @@ export function runtimeReduce(
         }
         break;
       }
+      case "action/denied": {
+        const itemId = asText(params.itemId);
+        const title = asText(params.title), subject = asText(params.subject), reason = asText(params.reason);
+        if (itemId && title && subject) {
+          const row = stampSettled(state, {
+            id: `${itemId}:denied`,
+            seq: state.seq + 1,
+            type: "system",
+            systemSubtype: "action_denied",
+            content: [title, subject, reason && `Reason: ${reason}`].filter(Boolean).join("\n"),
+            toolInput: { title, subject, ...(reason ? { reason } : {}) },
+          }, turnId);
+          events.push({ kind: "chatItem", threadId, item: row });
+        }
+        break;
+      }
       case "request/resolved": {
         const requestId = params.requestId;
         if (typeof requestId === "string" || typeof requestId === "number") {

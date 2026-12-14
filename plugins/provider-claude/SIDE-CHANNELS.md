@@ -31,6 +31,10 @@ scraping or terminal screen parsing:
   against the form before it goes back. A form or link that cannot be shown
   safely offers only Decline and Cancel, with the reason. Stop, close and the
   limit of an unattended run answer `cancel`.
+- **Auto mode (`action/denied`)**: an action Auto mode refuses without asking
+  becomes an `action_denied` row with the action and Claude's reason. Where its
+  safety check is not available, `askWhenAutoModeCannotCheck` turns the refusal
+  into a permission request that covers one call and that no allow rule answers.
 - **Context, usage, and rate limits (`context/updated`, `usage/updated`, `rateLimits/updated`)**:
   Context usage counts `input_tokens + cache_creation_input_tokens + cache_read_input_tokens`
   from root assistant turns (excluding output tokens), resets on

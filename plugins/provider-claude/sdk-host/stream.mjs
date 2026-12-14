@@ -17,6 +17,7 @@ import {
   reconcileToolResultBackgroundWork,
   recordObservedToolCall,
 } from "./backgroundTasks.mjs";
+import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
 import { setSessionMode } from "./planMode.mjs";
@@ -572,6 +573,11 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
       window_tokens: session?.lastContextWindow || 0,
     }));
     if (streamState) streamState.latestContextTokens = postTokens;
+    return;
+  }
+
+  if (subtype === "permission_denied") {
+    reportDeniedAction(ctx, threadId, turnId, msg, streamState?.toolsById);
     return;
   }
 
