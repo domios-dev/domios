@@ -30,9 +30,11 @@ async function mount(pages: number, pageAt = storedPage) {
   let view!: ReturnType<typeof useChatWindowView>;
   let followTail!: MutableRefObject<boolean>;
   let reads = 0;
+  const refused = { current: false };
   commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: (pages - 1) * MB, end: pages * MB }, rows: pageAt(pages - 1) });
   const loadOlderPage = async (before: number) => {
     reads++;
+    if (refused.current) return null;
     const start = before - MB;
     const rows = pageAt(start / MB);
     const outcome = commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before }, rows }, !followTail.current);
@@ -57,7 +59,7 @@ async function mount(pages: number, pageAt = storedPage) {
     return reads;
   };
   const commit = () => act(async () => root!.render(<Harness />));
-  return { view: () => view, step, commit, userScrolling, mountedRange };
+  return { view: () => view, step, commit, userScrolling, mountedRange, refused };
 }
 
 const shownIds = (view: ReturnType<typeof useChatWindowView>) => view.enrichedMessages.map(entry => entry.msg.id);
@@ -90,6 +92,23 @@ it("pages to the first message and back in bounded steps with bounded memory and
   }
   expect(down.size).toBe(pages * 20);
   expect(sources(chat.view()).has(`p${pages - 1}-19`)).toBe(true);
+});
+
+it("a reader whose newer messages cannot come back is told so and still reaches the newest one", async () => {
+  const chat = await mount(120);
+  while (chat.view().canBackfillOlder) await chat.step(() => chat.view().loadOlder());
+  const usual = chat.view().newerMessageLabel;
+  chat.refused.current = true;
+  let asked = 0;
+  for (let index = 0; index < 120 && asked === 0; index++) asked = await chat.step(() => { chat.view().revealNewer(); });
+  expect(asked).toBe(1);
+  const shown = shownIds(chat.view());
+  expect(shown.length).toBeGreaterThan(0);
+  expect(chat.view().newerMessageLabel).not.toBe(usual);
+  expect(chat.view().hasNewerMessages).toBe(true);
+  await chat.step(() => chat.view().showLatest());
+  expect(sources(chat.view()).has("p119-19")).toBe(true);
+  expect(chat.view().newerMessageLabel).toBe("Scroll to latest");
 });
 
 it("stops after one bounded step over silent history and continues from the cursor", async () => {

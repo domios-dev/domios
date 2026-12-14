@@ -132,12 +132,14 @@ export function useChatWindowView({
   // Attach steps rerun the reset below; a repeated reset must not render the chat again.
   const [backfillNotice, setBackfillNotice] = useHeldState<"exhausted" | "lost" | "limit" | "resting" | "interrupted" | "stalled_cursor" | null>(null);
   const [pendingNewer, setPendingNewer] = useHeldState<AbortSignal | null>(null);
+  const [newerInterrupted, setNewerInterrupted] = useHeldState(false);
 
   useLayoutEffect(() => {
     setBackfillLoading(false);
     setBackfillNotice(null);
     setPendingReveal(null);
     setPendingNewer(null);
+    setNewerInterrupted(false);
     initialFillRef.current = false;
     if (!historyReady) return;
     const lifetime = new AbortController();
@@ -432,7 +434,8 @@ export function useChatWindowView({
     : earlierMessageLabel(hiddenMessageCount, canBackfillOlder || hasUnprojectedOlder);
   const olderProgressLabel = historyProgressLabel(
     transcriptOffsetKind(transcript) === "bytes" && backfillCursor !== SOURCE_END ? backfillCursor : null);
-  const newerLabel = newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
+  const newerLabel = hole && newerInterrupted ? "The next messages did not load. Go to the newest"
+    : newerMessageLabel(newerMessageCount, unloadedNewerCount > 0);
 
   // Keeps the memory of a long read around the rows on screen; the side the reader left goes back to disk.
   const trimAround = (anchor: string | null, size: number, side: "newer" | "older") => {
@@ -567,13 +570,15 @@ export function useChatWindowView({
       let rows = 0;
       for (const end of hole.pageEnds.slice(0, NEWER_STEP_PAGES)) {
         const page = await loadOlderPage(end, CHAT_HISTORY_PAGE_BYTES, signal);
-        if (signal.aborted || !page) return;
+        if (signal.aborted) return;
+        setNewerInterrupted(!page);
+        if (!page) return;
         rows += page.rows;
         if (rows >= CHAT_PAGE_SIZE) break;
       }
       setPendingNewer(signal);
     } catch {
-      if (!signal.aborted) setBackfillNotice("stalled_cursor");
+      if (!signal.aborted) setNewerInterrupted(true);
     } finally {
       if (backfillInFlightRef.current === signal) {
         backfillInFlightRef.current = null;
@@ -613,6 +618,7 @@ export function useChatWindowView({
     committedStartRef.current = null;
     setWindowSize(CHAT_PAGE_SIZE);
     updateWindowAnchor(null);
+    setNewerInterrupted(false);
     releaseTranscriptReading(windowKey);
   }, [followTailRef, updateWindowAnchor, windowKey]);
 
