@@ -14,6 +14,7 @@ import {
   meetsMinVersion,
   normalizeBillingMethod,
   normalizeSubscriptionScope,
+  claudeExecutable,
   validateExecutablePath,
   validateScopedConfigDir,
   validateSubscriptionEndpoint,
@@ -66,7 +67,7 @@ function isolatedSdkOptions({ cwd, executablePath, env, abortController, model =
     settingSources: [],
     extraArgs: { "disable-slash-commands": null },
     maxTurns: 1,
-    pathToClaudeCodeExecutable: executablePath,
+    ...claudeExecutable(executablePath),
     env,
     abortController,
     canUseTool: async () => ({

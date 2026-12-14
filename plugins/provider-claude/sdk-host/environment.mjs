@@ -109,6 +109,11 @@ function launcherTarget(launcher, fsPort) {
   return null;
 }
 
+/** Starts Claude from this path; a script runs on the host's own Node.js, as PATH may have none or an old one. */
+export function claudeExecutable(executablePath) {
+  return { pathToClaudeCodeExecutable: executablePath, executable: process.execPath };
+}
+
 export function validateExecutablePath(execPath, fsPort = fs, platform = process.platform) {
   if (typeof execPath !== "string" || !execPath.trim()) {
     return { ok: false, reason: "Claude executable path is missing" };
@@ -137,6 +142,11 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
       return target
         ? { ok: true, path: target }
         : { ok: false, reason: `Domios can't start Claude Code from ${normalized}. Install Claude Code again, then retry.` };
+    }
+    // npm links `claude` to a script whose first line looks for Node.js on PATH.
+    if (platform !== "win32" && typeof fsPort.realpathSync === "function") {
+      const target = fsPort.realpathSync(normalized);
+      if (/\.[cm]?js$/i.test(target)) return { ok: true, path: target };
     }
   } catch {
     return { ok: false, reason: "Claude executable path does not exist or is unreadable" };

@@ -1,4 +1,4 @@
-import { withoutConnectors } from "./environment.mjs";
+import { claudeExecutable, withoutConnectors } from "./environment.mjs";
 import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
 import {
   MAX_PENDING_REQUESTS,
@@ -615,7 +615,7 @@ export function buildTurnQueryOptions({
     ...(promptSuggestionsEnabled ? { promptSuggestions: true } : {}),
     thinking: { type: "adaptive", display: "summarized" },
     settings: { showThinkingSummaries: true },
-    pathToClaudeCodeExecutable: executablePath,
+    ...claudeExecutable(executablePath),
     env: scopedEnv,
     abortController,
     canUseTool,
@@ -1086,7 +1086,7 @@ export async function probeQueryAccountAndCommands({
     options: {
       cwd,
       persistSession: false,
-      pathToClaudeCodeExecutable: executablePath,
+      ...claudeExecutable(executablePath),
       env: withoutConnectors(scopedEnv),
       abortController: controller,
     },
