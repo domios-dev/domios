@@ -39,6 +39,7 @@ interface ReduceState {
   reasoning?:Record<string,{summary:string[]; content:string[]}>;
   agents?:RuntimeAgents;
   compacting?:string;
+  compactionTurn?:string;
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
 }
@@ -343,6 +344,8 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         if (row) events.push({kind:"chatItem",threadId,item:stamp(state,row,params)}); break;
       }
       case "thread/compacted": {
+        // Older Codex also announces the same compaction as an item; that one carries its own id.
+        if (turnId && state.compactionTurn === turnId) break;
         const itemId = text(params.itemId) ?? `${turnId ?? "thread"}:compacted`;
         if (!state.compacted.includes(itemId)) {
           state.compacted.push(itemId);
@@ -389,6 +392,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           continue;
         }
         const compactionId = rawItem.type === "contextCompaction" ? text(rawItem.id) : undefined;
+        if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
           if (state.compacting === compactionId || state.compacted.includes(compactionId)) continue;
           state.compacting = compactionId;

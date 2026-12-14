@@ -5174,6 +5174,7 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "thread/compacted": {
+        if (turnId && state.compactionTurn === turnId) break;
         const itemId = text2(params.itemId) ?? `${turnId ?? "thread"}:compacted`;
         if (!state.compacted.includes(itemId)) {
           state.compacted.push(itemId);
@@ -5220,6 +5221,7 @@ function runtimeReduce(ctx, raw, frames) {
           continue;
         }
         const compactionId = rawItem.type === "contextCompaction" ? text2(rawItem.id) : void 0;
+        if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
           if (state.compacting === compactionId || state.compacted.includes(compactionId)) continue;
           state.compacting = compactionId;
