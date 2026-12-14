@@ -121,7 +121,26 @@ fn decode_sse(input: &[u8]) -> Result<Vec<Vec<u8>>, RuntimeFailure> {
 }
 
 #[tokio::test]
-async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
+async fn a_failed_history_read_fails_alone() {
+    let (client, mut messages) = Client::channel(None, 16, 16);
+    let call = RpcCall {
+        method: "history".into(),
+        params: Value::Null,
+        target: None,
+    };
+    let answer = async {
+        let write = messages.recv().await.unwrap();
+        let frame = serde_json::from_str(&write.text).unwrap();
+        lost_after_handoff(&client, &frame, write, failure("opaque read failure"))
+    };
+    let (reply, transport) = tokio::join!(client.request_guarded(&call, None), answer);
+    assert_eq!(reply, Err(failure("opaque read failure")));
+    assert_eq!(transport, Ok(()), "the runtime and its turn stay open");
+    assert!(client.0.state.lock().pending.is_empty());
+}
+
+#[tokio::test]
+async fn http_event_stream_reconnects_after_every_loss_and_marks_each_gap() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     let endpoint = origin.join("event").unwrap();
@@ -140,7 +159,7 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
     let mut events = client.subscribe();
     let http = reqwest::Client::builder().no_proxy().build().unwrap();
     let fixture = async {
-        for value in ["first", "after-gap"] {
+        for value in ["first", "after-gap", "after-second-gap"] {
             let (socket, _) = listener.accept().await.unwrap();
             let mut socket = BufReader::new(socket);
             let mut request = String::new();
@@ -164,6 +183,8 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
                 .await
                 .unwrap();
         }
+        // Only a runtime that no longer answers ends the stream.
+        drop(listener.accept().await.unwrap());
     };
     let read = async {
         let initial = connect_events(&http, &endpoint, &launch).await.unwrap();
@@ -192,6 +213,12 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
         assert!(gap.frame.is_none());
         assert!(
             matches!(resumed.frame, Some(RuntimeFrame::Notification { params, .. }) if params["value"] == "after-gap")
+        );
+        let last = std::iter::from_fn(|| events.try_recv().ok())
+            .last()
+            .unwrap();
+        assert!(
+            matches!(last.frame, Some(RuntimeFrame::Notification { params, .. }) if params["value"] == "after-second-gap")
         );
     };
     tokio::time::timeout(Duration::from_secs(5), async {
