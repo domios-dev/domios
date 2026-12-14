@@ -391,6 +391,19 @@ describe("mounted chat wiring", () => {
     const remounted = mounted().find((row) => row.dataset.sourceMessageId === source && row.dataset.sourceMessageOrdinal === ordinal)!;
     expect(remounted.offsetTop - scroller().scrollTop).toBe(before);
   });
+  it("lets a command run at the top edge grow upward when an older page continues it", async () => {
+    await render();
+    await move(0);
+    const below = () => host.querySelector<HTMLElement>('[data-message-id="m1"]')!.offsetTop - scroller().scrollTop;
+    const before = below();
+    const older = { msg: { id: "older", sourceMessageId: "older-source" }, height: 200 };
+    for (const { above, height } of [{ above: [], height: 180 }, { above: [older], height: 420 }]) {
+      await act(async () => scrollApi.prepareForHistoryPrepend(true));
+      rows = [...above, ...rows.map((row) => row.msg.id === "m0" ? { ...row, height } : row)];
+      await render();
+      expect(below()).toBe(before);
+    }
+  });
   it("holds a detached anchor through row growth, prepend and warm return", async () => {
     await render();
     await move(10000);

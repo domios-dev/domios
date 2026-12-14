@@ -1,4 +1,4 @@
-import { captureChatAnchor, chatAnchorIdentities, resolveChatAnchorTop, type ChatAnchorGeometry, type ChatContentAnchor } from "./chatAnchorModel";
+import { captureChatAnchor, captureChatPrependAnchor, chatAnchorIdentities, resolveChatAnchorTop, type ChatAnchorGeometry, type ChatContentAnchor } from "./chatAnchorModel";
 export type { ChatContentAnchor } from "./chatAnchorModel";
 
 function renderedRows(el: HTMLElement): ChatAnchorGeometry[] {
@@ -15,6 +15,10 @@ function renderedRows(el: HTMLElement): ChatAnchorGeometry[] {
 
 export function captureChatContentAnchor(el: HTMLElement): ChatContentAnchor | null {
   return captureChatAnchor(renderedRows(el), el.scrollTop);
+}
+
+export function capturePrependContentAnchor(el: HTMLElement): ChatContentAnchor | null {
+  return captureChatPrependAnchor(renderedRows(el), el.scrollTop);
 }
 
 export function chatScrollTopForAnchor(el: HTMLElement, anchor: ChatContentAnchor): number | null {

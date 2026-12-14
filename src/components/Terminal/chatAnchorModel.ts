@@ -38,6 +38,14 @@ export function captureChatAnchor(rows: readonly ChatAnchorGeometry[], scrollTop
   return row ? { id: row.id, key: row.key, ordinal: row.ordinal, offset: anchorTop(row) - scrollTop } : null;
 }
 
+/** The anchor while older rows arrive: never the top row, because an older page may continue its run of commands.
+ *  Held by the row below it, such a run grows upward and nothing being read moves. */
+export function captureChatPrependAnchor(rows: readonly ChatAnchorGeometry[], scrollTop: number): ChatContentAnchor | null {
+  const index = chatVisibleAnchorIndex(rows, scrollTop);
+  const row = rows[index === 0 && rows.length > 1 ? 1 : index];
+  return row ? { id: row.id, key: row.key, ordinal: row.ordinal, offset: anchorTop(row) - scrollTop } : null;
+}
+
 export function resolveChatAnchorIndex(rows: readonly ChatAnchorIdentity[], anchor: ChatContentAnchor): number {
   const exact = anchor.id == null ? -1 : rows.findIndex((row) => row.id === anchor.id);
   return exact >= 0 ? exact : rows.findIndex((row) => row.key === anchor.key && row.ordinal === anchor.ordinal);

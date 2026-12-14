@@ -21,6 +21,7 @@ import {
 } from "./chatViewport";
 import {
   captureChatContentAnchor,
+  capturePrependContentAnchor,
   chatScrollTopForAnchor,
   type ChatContentAnchor,
 } from "./chatScrollAnchor";
@@ -40,15 +41,6 @@ const SHOW_SCROLL_DOWN_THRESHOLD_PX = 240;
 
 interface PendingPrependSnapshot extends ChatPrependSnapshot {
   version: unknown;
-  anchor: ChatContentAnchor | null;
-}
-
-function capturePrependAnchor(el: HTMLDivElement): Pick<PendingPrependSnapshot, "anchor"> {
-  return { anchor: captureChatContentAnchor(el) };
-}
-
-function resolvePrependAnchor(el: HTMLDivElement, snapshot: PendingPrependSnapshot): number | null {
-  return snapshot.anchor ? chatScrollTopForAnchor(el, snapshot.anchor) : null;
 }
 
 export interface UseChatScrollOptions {
@@ -299,12 +291,8 @@ export function useChatScroll({
     if (!el) return;
     if (detach && modeRef.current !== "detached") setMode("detached", el, "scroll");
     if (modeRef.current !== "detached") return;
-    prependSnapshotRef.current = {
-      scrollHeight: el.scrollHeight,
-      scrollTop: el.scrollTop,
-      version: prependVersionRef.current,
-      ...capturePrependAnchor(el),
-    };
+    contentAnchorRef.current = capturePrependContentAnchor(el);
+    prependSnapshotRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop, version: prependVersionRef.current };
   }, [setMode]);
 
   const handleScroll = useCallback((event: React.UIEvent<HTMLDivElement>) => {
@@ -440,9 +428,7 @@ export function useChatScroll({
       const anchoredTop = anchor ? chatScrollTopForAnchor(el, anchor) : null;
       writeScrollTop(
         el,
-        anchoredTop
-          ?? resolvePrependAnchor(el, prependSnapshot)
-          ?? chatScrollTopAfterPrepend(prependSnapshot, el.scrollHeight),
+        anchoredTop ?? chatScrollTopAfterPrepend(prependSnapshot, el.scrollHeight),
       );
       if (anchoredTop == null) contentAnchorRef.current = captureChatContentAnchor(el);
       persist(el);
