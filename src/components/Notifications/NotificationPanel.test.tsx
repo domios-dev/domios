@@ -170,6 +170,29 @@ async function run() {
   });
   assert(answered.length === before, "the recorded answer is not a control");
 
+  // A question answered from the bell stays recorded as answered even after the runtime resolves it.
+  panel = await render({
+    ...asked,
+    condition: "agent_question",
+    resolved: true,
+    actions: [],
+    answer: { asked_from_tab: "tab-tab-1", answered: "YesBell", delivered: true },
+  });
+  const bellAnswered = panel.querySelector('[data-testid="notification-answered"]');
+  assert(bellAnswered?.textContent?.includes("YesBell"), "a question answered from the bell keeps its answer after resolution");
+  assert(!panel.textContent?.includes("Resolved in tab"), "bell-answered question must not say Resolved in tab");
+
+  // A question answered in the tab (resolved with no notification choice) says Answered, not Resolved in tab.
+  panel = await render({
+    ...asked,
+    condition: "agent_question",
+    resolved: true,
+    actions: [],
+    answer: { asked_from_tab: "tab-tab-1", answered: null, delivered: false },
+  });
+  const resolvedMark = panel.querySelector('[data-testid="notification-resolved"]');
+  assert(resolvedMark?.textContent === "Answered", `resolved question in bell should say Answered, got: ${resolvedMark?.textContent}`);
+
   // The recorded tab is gone: the card says so instead of offering buttons that
   // would quietly do nothing.
   panel = await render({

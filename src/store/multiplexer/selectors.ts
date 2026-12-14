@@ -264,6 +264,9 @@ export function selectTabAsks(state: ExtendedState, tabId: string): Notification
     if (notification.answer?.asked_from_tab !== tabId) return false;
     // Runtime stops and billing refusals already render in the chat transcript; the bell keeps the card.
     if (notification.condition === "provider_turn_error" || notification.condition === "provider_access_lost") return false;
+    // Runtime permissions and questions show above the composer while open, then stay as their tool row.
+    if (notification.condition === "agent_question") return false;
+    if (notification.condition === "pending_prompt" && notification.resolved) return false;
     const action = notification.actions?.find((item) => item.type === "respond_prompt_option");
     if (!action || action.type !== "respond_prompt_option") return true;
     // A request with its own id is already shown above the composer.
