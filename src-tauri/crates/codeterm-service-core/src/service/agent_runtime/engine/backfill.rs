@@ -1,6 +1,9 @@
 use super::{RuntimePhase, Session};
 use crate::service::tab_chat::runtime_stored::bootstrap_origin;
-use crate::service::{agent_runtime::model::HistoryBackfill, ServiceContext};
+use crate::service::{
+    agent_runtime::model::{HistoryBackfill, REREADABLE_CACHE_BYTES, REREADABLE_CACHE_ROWS},
+    ServiceContext,
+};
 use codeterm_plugin::agent_runtime::*;
 use codeterm_types::agent::chat_types::ChatMsg;
 use std::{
@@ -14,6 +17,9 @@ use super::super::{model::RuntimeFailure, process::Process};
 
 #[path = "backfill/restored_status.rs"]
 mod restored_status;
+
+#[path = "backfill/older.rs"]
+pub(in crate::service::agent_runtime) mod older;
 
 const STARTUP_HISTORY_PAGES: u32 = 2;
 const HISTORY_CONCURRENCY: usize = 2;
@@ -48,9 +54,12 @@ pub(super) struct Replay {
     has_open_turn: bool,
     pub pages: u32,
     pub rows: usize,
+    bytes: usize,
     pub descending: bool,
     pub done: bool,
     startup_limit: Option<u32>,
+    /// A reader asked for this page: it only adds older rows and says nothing about running turns.
+    on_demand: bool,
 }
 
 impl Replay {
@@ -67,14 +76,24 @@ impl Replay {
             has_open_turn: false,
             pages: 0,
             rows: 0,
+            bytes: 0,
             descending: false,
             done: false,
             startup_limit: None,
+            on_demand: false,
         }
     }
 
     pub fn bound_startup(&mut self) {
         self.startup_limit = Some(STARTUP_HISTORY_PAGES);
+    }
+
+    /// Startup has enough. Older pages come from the stored file, or on demand from the agent.
+    fn filled(&self) -> bool {
+        match self.startup_limit {
+            Some(limit) => self.pages >= limit,
+            None => self.rows >= REREADABLE_CACHE_ROWS || self.bytes >= REREADABLE_CACHE_BYTES,
+        }
     }
 
     fn current(&self, session: &Session, ready: bool) -> bool {
@@ -167,6 +186,9 @@ impl Replay {
             ));
         }
         self.pages += 1;
+        if self.on_demand {
+            open_items.clear();
+        }
         open_items.retain(|open| {
             !session
                 .completions
@@ -196,7 +218,19 @@ impl Replay {
         }
         session.cache.lock().note_history_page();
         if self.descending {
-            self.rows += session.cache.lock().reconcile_backfill(rows);
+            if self.startup_limit.is_none() {
+                self.bytes += rows
+                    .iter()
+                    .filter_map(|row| serde_json::to_vec(row).ok())
+                    .map(|row| row.len())
+                    .sum::<usize>();
+            }
+            let mut cache = session.cache.lock();
+            if self.on_demand {
+                // Live rows are no longer tracked by now, so an older copy must not replace one.
+                rows.retain(|row| cache.get(&row.id).is_none());
+            }
+            self.rows += cache.reconcile_backfill(rows);
         } else {
             self.ascending.extend(rows);
             if next_cursor.is_none() {
@@ -216,7 +250,9 @@ impl Replay {
                 port.restored_state(state);
             }
         }
-        port.page_landed(self.pages);
+        if !self.on_demand {
+            port.page_landed(self.pages);
+        }
         match next_cursor {
             None => self.done = true,
             Some(next) => {
@@ -245,13 +281,13 @@ impl Replay {
         Ok(())
     }
 
-    /// Lands the older pages; refuses to read unless the epoch is Ready.
+    /// Lands older pages until startup has enough; refuses to read unless the epoch is Ready.
     pub async fn rest<P: HistoryPort>(
         &mut self,
         session: &Session,
         port: &mut P,
     ) -> Result<(), RuntimeFailure> {
-        while !self.done && self.startup_limit.is_none_or(|limit| self.pages < limit) {
+        while !self.done && !self.filled() {
             self.page(session, port, true).await?;
         }
         Ok(())
@@ -401,6 +437,12 @@ pub(super) fn finish(
             error: format!("History page {}: {reason}", replay.pages + 1),
         });
     drop(checkpoint);
+    let older = &port.session.older_history;
+    if outcome.is_ok() && !replay.done && replay.startup_limit.is_none() {
+        older.keep(&port.session, replay);
+    } else {
+        older.clear();
+    }
     match outcome {
         Ok(()) => {
             super::super::transcript::schedule_fallback_mirror(&port.session);

@@ -470,6 +470,7 @@ async fn ensure_scoped(
                     compaction: Mutex::new(Default::default()),
                     abort_note: Mutex::new(None),
                     history_retry: Mutex::new(None),
+                    older_history: Default::default(),
                     pending_store_binding: Mutex::new(None),
                 })
             })
@@ -1056,6 +1057,7 @@ pub async fn ensure_locked(
                 .get("readHistory")
                 .is_some_and(|methods| !methods.is_empty())
         });
+    session.older_history.clear();
     let generation = {
         let mut checkpoint = session.history_retry.lock();
         *checkpoint = None;

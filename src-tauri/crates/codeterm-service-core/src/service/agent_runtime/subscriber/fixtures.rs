@@ -339,6 +339,7 @@ pub(super) fn scene() -> Scene {
         compaction: Mutex::new(Default::default()),
         abort_note: Mutex::new(None),
         history_retry: Mutex::new(None),
+        older_history: Default::default(),
         pending_store_binding: Mutex::new(None),
         capacity_retry: Mutex::new(Default::default()),
         controls_confirmation: Mutex::new(None),

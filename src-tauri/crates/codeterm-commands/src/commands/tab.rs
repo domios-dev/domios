@@ -815,11 +815,17 @@ pub fn chat_backfill_core(
         }
     }
     if codeterm_service_core::service::agent_runtime::requested_for_tab(svc, &tab_id) {
+        let agent_holds_older =
+            codeterm_service_core::service::agent_runtime::transport::load_older(
+                svc,
+                &tab_id,
+                before_offset,
+            )?;
         let attached = codeterm_service_core::service::agent_runtime::transport::attach_transcript(
             svc, &tab_id,
         )?;
         let first = attached.first_offset(svc, &tab_id);
-        if before_offset <= first && first > 0 {
+        if agent_holds_older.is_none() && before_offset <= first && first > 0 {
             let skip = usize::try_from(first - before_offset).unwrap_or(usize::MAX);
             let page = codeterm_service_core::service::agent_runtime::transport::older_transcript(
                 svc, &tab_id, &attached, skip,
@@ -846,7 +852,11 @@ pub fn chat_backfill_core(
         return Ok(ChatBackfillResult {
             text: String::new(),
             offset_kind: ChatOffsetKind::Items,
-            start_offset: first + start as u64,
+            start_offset: if start == 0 && agent_holds_older == Some(false) {
+                0
+            } else {
+                first + start as u64
+            },
             end_offset: first + end as u64,
             messages: attached
                 .messages

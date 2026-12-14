@@ -357,7 +357,7 @@ async fn operate_with_policy(
             require_explicit_scope,
         )?;
     }
-    let turn_visible = {
+    let turn_in_memory = || {
         let cache = session.cache.lock();
         if capability.is_some() {
             cache.has_turn(&request.turn_id)
@@ -382,6 +382,17 @@ async fn operate_with_policy(
             false
         }
     };
+    let mut turn_visible = turn_in_memory();
+    // A window can still show a row from before a restart that is not in memory yet.
+    while !turn_visible {
+        let Some((front, true)) = session.older_history.front(&session) else {
+            break;
+        };
+        engine::backfill::older::load(svc, tab_id, &session, front)
+            .await
+            .map_err(|error| format!("Older messages could not be loaded: {error}"))?;
+        turn_visible = turn_in_memory();
+    }
     if !turn_visible {
         return Err(if assistant_cursor_mode {
             "Selected assistant message cursor is unavailable or unverified".into()

@@ -836,6 +836,12 @@ const LOGGED_ROWS_END: u64 = 1 << 40;
 
 impl AttachedTranscript {
     pub fn first_offset(&self, svc: &ServiceContext, tab: &str) -> u64 {
+        let agent_kept = engine::for_tab(tab)
+            .zip(self.messages.first())
+            .and_then(|(session, row)| session.older_history.offset_of(&session, &row.id));
+        if let Some(offset) = agent_kept {
+            return offset;
+        }
         let host_kept = || {
             let provider = svc.mux.read().get_tab(tab)?.agent_type.clone()?;
             svc.agent_registry
@@ -851,6 +857,33 @@ impl AttachedTranscript {
             0
         }
     }
+}
+
+/// Brings rows above `before` into memory when only the agent can read them back. Answers whether
+/// it still holds older ones, or `None` when this chat is paged another way.
+pub fn load_older(svc: &ServiceContext, tab: &str, before: u64) -> Result<Option<bool>, String> {
+    let Some(session) = engine::for_tab(tab) else {
+        return Ok(None);
+    };
+    if session.older_history.front(&session).is_none() {
+        // This offset was given out before a restart, and the new replay has not counted its rows yet.
+        let start = engine::backfill::older::STARTUP_ROWS_START;
+        let counted_before = (start / 2..=start).contains(&before);
+        let loading = session.cache.lock().backfill() == super::model::HistoryBackfill::Loading;
+        return if counted_before && loading {
+            Err("Older messages are still loading".into())
+        } else {
+            Ok(None)
+        };
+    }
+    crate::async_runtime::block_on(engine::backfill::older::load(svc, tab, &session, before))
+        .map_err(|reason| match reason {
+            RuntimeFailure::Superseded => {
+                "Older messages can be loaded once the agent is running again".to_string()
+            }
+            reason => format!("Older messages could not be loaded: {reason}"),
+        })?;
+    Ok(session.older_history.front(&session).map(|(_, more)| more))
 }
 
 /// The page of logged rows ending `skip` rows above what `attached` holds.

@@ -47,6 +47,7 @@ pub struct Session {
         Mutex<super::super::subscriber::CompactionState>,
     pub(in crate::service::agent_runtime) abort_note: Mutex<Option<String>>,
     pub(in crate::service::agent_runtime) history_retry: Mutex<Option<backfill::FailedReplay>>,
+    pub(in crate::service::agent_runtime) older_history: backfill::older::OlderHistory,
     pub(in crate::service::agent_runtime) pending_store_binding:
         Mutex<Option<crate::multiplexer::types::SessionStoreBinding>>,
 }
