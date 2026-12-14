@@ -250,6 +250,7 @@ async fn referenced_images_documents_and_pages_match_desktop_shape_and_headers()
         let desktop = codeterm_service_core::service::local_preview::read(
             &fixture.state.svc,
             &fixture.owner,
+            codeterm_service_core::service::local_preview::OwnFiles::Open,
             &[],
             path.to_str().unwrap(),
             kind,
@@ -368,17 +369,17 @@ async fn missing_directory_wrong_kind_and_oversized_files_match_desktop_refusals
     let large_document = fixture.write("large.md", vec![b'x'; 1_000_001]);
     let large_page = fixture.write("large.html", vec![b'x'; 200_001]);
     let large_image = fixture.write("large.png", vec![b'x'; 10 * 1024 * 1024 + 1]);
-    for (path, kind) in [
-        (&missing, "document"),
-        (&directory, "document"),
-        (&wrong, "document"),
-        (&non_utf8, "document"),
-        (&document, "image"),
-        (&document, "page"),
-        (&document, "unknown"),
-        (&large_document, "document"),
-        (&large_page, "page"),
-        (&large_image, "image"),
+    for (path, kind, code) in [
+        (&missing, "document", "preview_missing"),
+        (&directory, "document", "preview_unsupported"),
+        (&wrong, "document", "preview_unsupported"),
+        (&non_utf8, "document", "preview_unsupported"),
+        (&document, "image", "preview_unsupported"),
+        (&document, "page", "preview_unsupported"),
+        (&document, "unknown", "preview_unsupported"),
+        (&large_document, "document", "preview_too_large"),
+        (&large_page, "page", "preview_too_large"),
+        (&large_image, "image", "preview_unsupported"),
     ] {
         fixture.reference(&fixture.owner, path);
         assert!(
@@ -393,8 +394,10 @@ async fn missing_directory_wrong_kind_and_oversized_files_match_desktop_refusals
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_headers(&response);
         assert_eq!(
-            json(response).await,
-            serde_json::json!({"error": "Preview unavailable"})
+            json(response).await["error"]["code"],
+            code,
+            "{}",
+            path.display()
         );
     }
 }
@@ -603,10 +606,7 @@ async fn only_complete_live_canonical_tags_grant_exact_own_session_reads() {
         fixture.content(&fixture.owner, content.clone());
         let response = fixture.read(&fixture.owner, &path, "document").await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND, "{content}");
-        assert_eq!(
-            json(response).await,
-            serde_json::json!({"error":"Preview unavailable"})
-        );
+        assert_eq!(json(response).await["error"]["code"], "preview_outside");
     }
     for (kind, wire) in [
         (

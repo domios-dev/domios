@@ -120,7 +120,10 @@ impl PreviewSource {
         let mut source =
             secure_open(&path).map_err(|e| format!("Unable to open preview file: {e}"))?;
         let metadata = source.file.metadata().map_err(|e| e.to_string())?;
-        if !metadata.is_file() || multiple_links(&source.file, &metadata)? {
+        if !metadata.is_file() {
+            return Err("Local preview source is not a file".into());
+        }
+        if multiple_links(&source.file, &metadata)? {
             return Err("Local preview source is not a regular single-link file".into());
         }
         source.path = canonical;

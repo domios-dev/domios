@@ -14,7 +14,10 @@ use serde::Deserialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::routes::AppState;
-use crate::auth::{AuthenticatedOrigin, CallerIdentity};
+use crate::{
+    auth::{AuthenticatedOrigin, CallerIdentity},
+    preview_refusal::{busy, own_files, refusal},
+};
 
 const WINDOW: Duration = Duration::from_secs(60);
 const REQUESTS_PER_WINDOW: usize = 120;
@@ -56,6 +59,16 @@ impl Admission {
         }
         window.1 += 1;
         Ok(())
+    }
+
+    /// When a full window renews; otherwise only a permit was missing and a short wait suffices.
+    fn retry_after(&self) -> Duration {
+        let window = self.window.lock();
+        if window.1 >= REQUESTS_PER_WINDOW {
+            WINDOW.saturating_sub((self.clock)().saturating_duration_since(window.0))
+        } else {
+            Duration::from_secs(1)
+        }
     }
 
     async fn admit_within(
@@ -103,14 +116,6 @@ pub(super) fn bounded(
         .layer::<_, std::convert::Infallible>(Extension(admission.clone()))
 }
 
-fn refusal() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({"error": "Preview unavailable"})),
-    )
-        .into_response()
-}
-
 fn remote_viewer_refusal(
     caller: Option<&CallerIdentity>,
     origin: Option<&AuthenticatedOrigin>,
@@ -136,8 +141,8 @@ pub(super) async fn prepare(
     if let Some(refusal) = remote_viewer_refusal(caller.as_deref(), origin.as_deref()) {
         return refusal;
     }
-    if let Err(status) = admission.count((admission.clock)()) {
-        return status.into_response();
+    if admission.count((admission.clock)()).is_err() {
+        return busy(admission.retry_after());
     }
     let prepared = tokio::task::spawn_blocking(move || {
         codeterm_service_core::service::local_preview::reference_inventory::prepare_waitable(
@@ -148,9 +153,10 @@ pub(super) async fn prepare(
     match prepared {
         Ok(Ok(prepared)) => match prepared.wait_bounded(PREPARE_WAIT_DEADLINE).await {
             Ok(state) => Json(state).into_response(),
-            Err(_) => refusal(),
+            Err(error) => refusal(&error),
         },
-        _ => refusal(),
+        Ok(Err(error)) => refusal(&error),
+        Err(_) => refusal("worker_failed"),
     }
 }
 
@@ -165,10 +171,10 @@ pub(super) async fn read(
     if let Some(refusal) = remote_viewer_refusal(caller.as_deref(), origin.as_deref()) {
         return refusal;
     }
-    let permit = match admission.admit((admission.clock)()).await {
-        Ok(permit) => permit,
-        Err(status) => return status.into_response(),
+    let Ok(permit) = admission.admit((admission.clock)()).await else {
+        return busy(admission.retry_after());
     };
+    let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
     let result = crate::blocking_json::prepare(permit, move || {
         let configured = state.config.lock().api.preview_secret_paths.clone();
         use codeterm_service_core::service::local_preview::{
@@ -196,12 +202,20 @@ pub(super) async fn read(
             Some(canvas) => read_canvas_item(
                 &state.svc,
                 &tab,
+                own_files,
                 &configured,
                 canvas,
                 &body.path,
                 &body.kind,
             ),
-            None => read_file(&state.svc, &tab, &configured, &body.path, &body.kind),
+            None => read_file(
+                &state.svc,
+                &tab,
+                own_files,
+                &configured,
+                &body.path,
+                &body.kind,
+            ),
         }
         .map(Json)
     })
@@ -213,11 +227,11 @@ pub(super) async fn read(
                 "[local-preview] read refused: {}",
                 codeterm_service_core::service::local_preview::html_preview::refusal_reason(&error)
             );
-            refusal()
+            refusal(&error)
         }
         Err(_) => {
             log::debug!("[local-preview] read refused: worker_failed");
-            refusal()
+            refusal("worker_failed")
         }
     }
 }
@@ -239,14 +253,15 @@ pub(super) async fn check(
     let started = Instant::now();
     let permit = match admission.admit((admission.clock)()).await {
         Ok(permit) => permit,
-        Err(status) => {
+        Err(_) => {
             log::debug!(
                 "[preview.check] phase=admission refused=true elapsed_us={}",
                 started.elapsed().as_micros()
             );
-            return status.into_response();
+            return busy(admission.retry_after());
         }
     };
+    let own_files = own_files(&tab, caller.as_deref(), origin.as_deref());
     let admission_us = started.elapsed().as_micros();
     let config_started = Instant::now();
     let configured = state.config.lock().api.preview_secret_paths.clone();
@@ -258,6 +273,7 @@ pub(super) async fn check(
         let result = codeterm_service_core::service::local_preview::check(
             &state.svc,
             &tab,
+            own_files,
             &configured,
             body.paths,
         );
@@ -280,11 +296,11 @@ pub(super) async fn check(
                 "[local-preview] batch refused: {}",
                 codeterm_service_core::service::local_preview::html_preview::refusal_reason(&error)
             );
-            refusal()
+            refusal(&error)
         }
         Err(_) => {
             log::debug!("[local-preview] batch refused: worker_failed");
-            refusal()
+            refusal("worker_failed")
         }
     }
 }

@@ -71,6 +71,7 @@ pub fn refusal_reason(error: &str) -> &'static str {
         {
             "unsupported_kind"
         }
+        "Local preview source is not a file" => "not_a_file",
         "Local preview source is not a regular single-link file" => "unsafe_file",
         _ => "preview_failed",
     }

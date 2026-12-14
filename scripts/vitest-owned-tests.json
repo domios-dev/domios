@@ -230,6 +230,7 @@
   "src/components/Terminal/SurfaceTabView.test.tsx",
   "src/components/Surface/useSurfaceDecl.test.tsx",
   "src/lib/localPreviews.web.test.tsx",
+  "src/lib/previewRecovery.web.test.tsx",
   "src/components/Terminal/DocumentsPanel.test.tsx",
   "src/components/Terminal/tabPanel/documentGroups.test.ts",
   "packages/chat-ui/src/blocks/tableParser.test.ts",

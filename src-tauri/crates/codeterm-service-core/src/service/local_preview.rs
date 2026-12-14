@@ -13,6 +13,8 @@ use crate::service::local_preview::html_preview::{
 use codeterm_local_preview::PreviewPolicy;
 pub use codeterm_local_preview::{html_preview, references};
 
+pub const SESSION_CHANGED: &str = "Preview session changed";
+
 pub(crate) fn agent_pad_root(svc: &super::ServiceContext, tab_id: &str) -> Option<PathBuf> {
     svc.mux.read().get_tab(tab_id)?;
     let pad = super::agent_pad::AgentPad::open(&svc.agent_pad_data_dir, tab_id).ok()?;
@@ -42,9 +44,39 @@ fn tab_authority(svc: &super::ServiceContext, tab_id: &str) -> Result<TabAuthori
     })
 }
 
+/// Whether the viewer may open the tab's own pad and workspace files without a chat reference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnFiles {
+    Open,
+    ReferencedOnly,
+}
+
+/// Own files skip the reference inventory, so neither its size nor its state can refuse them.
+fn viewer_policy(
+    svc: &super::ServiceContext,
+    tab_id: &str,
+    own_files: OwnFiles,
+    configured: &[String],
+    paths: &[String],
+) -> Result<PreviewPolicy, String> {
+    if own_files == OwnFiles::Open {
+        let authority = tab_authority(svc, tab_id)?;
+        let policy =
+            artifact_policy(svc, Some(tab_id), Default::default(), configured)?.with_own_files();
+        if policy.owns_all(paths) {
+            if authority != tab_authority(svc, tab_id)? {
+                return Err(SESSION_CHANGED.into());
+            }
+            return Ok(policy);
+        }
+    }
+    tab_policy(svc, tab_id, own_files, configured, paths)
+}
+
 fn tab_policy(
     svc: &super::ServiceContext,
     tab_id: &str,
+    own_files: OwnFiles,
     configured: &[String],
     paths: &[String],
 ) -> Result<PreviewPolicy, String> {
@@ -58,6 +90,7 @@ fn tab_policy(
     }
     let authority_us = started.elapsed().as_micros();
     let transcript_started = std::time::Instant::now();
+    let mut unsettled = None;
     let references = if !generated.is_empty() && generated.len() == paths.len() {
         generated.into()
     } else {
@@ -68,8 +101,10 @@ fn tab_policy(
                     !generated.contains(&key) && !references.contains(&key)
                 });
                 if missing {
-                    if let Ok(Some(updated)) = reference_inventory::catch_up_if_grown(svc, tab_id) {
-                        references = updated;
+                    match reference_inventory::catch_up_if_grown(svc, tab_id) {
+                        Ok(Some(updated)) => references = updated,
+                        Ok(None) => {}
+                        Err(error) => unsettled = Some(error),
                     }
                 }
                 if generated.is_empty() {
@@ -87,20 +122,26 @@ fn tab_policy(
                 ));
                 generated.into()
             }
-            Err(_) if !generated.is_empty() => generated.into(),
-            Err(error) => return Err(error),
+            Err(error) => {
+                unsettled = Some(error);
+                generated.into()
+            }
         }
     };
     let transcript_us = transcript_started.elapsed().as_micros();
     let binding_started = std::time::Instant::now();
     if authority != tab_authority(svc, tab_id)? {
-        return Err("Preview session changed".into());
+        return Err(SESSION_CHANGED.into());
     }
     let binding_us = binding_started.elapsed().as_micros();
     let policy_started = std::time::Instant::now();
     let count = references.len();
-    let policy = artifact_policy(svc, Some(tab_id), Default::default(), configured)?
-        .with_reference_inventory(references);
+    let mut policy = artifact_policy(svc, Some(tab_id), Default::default(), configured)?
+        .with_reference_inventory(references)
+        .with_unsettled_inventory(unsettled);
+    if own_files == OwnFiles::Open {
+        policy = policy.with_own_files();
+    }
     log::debug!(
         "[preview.policy] tab={} authority_us={} references_us={} binding_us={} roots_us={} total_us={} references={}",
         tab_id, authority_us, transcript_us, binding_us,
@@ -146,12 +187,13 @@ pub(super) fn artifact_policy(
 pub fn read(
     svc: &super::ServiceContext,
     tab_id: &str,
+    own_files: OwnFiles,
     configured: &[String],
     path: &str,
     kind: &str,
 ) -> Result<LocalPreviewFile, String> {
     read_with(
-        tab_policy(svc, tab_id, configured, &[path.to_owned()]),
+        viewer_policy(svc, tab_id, own_files, configured, &[path.to_owned()]),
         path,
         kind,
     )
@@ -169,31 +211,40 @@ pub fn read_owner_share(
 }
 
 /// Reads an item of a `<ds-canvas src>` file: the tab must reference the canvas, and the item
-/// must be one the canvas names.
+/// must be one the canvas names, unless the item is one of the tab's own files.
 pub fn read_canvas_item(
     svc: &super::ServiceContext,
     tab_id: &str,
+    own_files: OwnFiles,
     configured: &[String],
     canvas: &str,
     path: &str,
     kind: &str,
 ) -> Result<LocalPreviewFile, String> {
-    let policy = canvas_policy(svc, tab_id, configured, canvas);
+    let policy = canvas_policy(svc, tab_id, own_files, configured, canvas);
     read_with(policy, path, kind)
 }
 
 fn canvas_policy(
     svc: &super::ServiceContext,
     tab_id: &str,
+    own_files: OwnFiles,
     configured: &[String],
     canvas: &str,
 ) -> Result<PreviewPolicy, String> {
-    tab_policy(svc, tab_id, configured, &[canvas.to_owned()]).and_then(|policy| {
+    tab_policy(svc, tab_id, own_files, configured, &[canvas.to_owned()]).and_then(|policy| {
         let file = read_local_preview_file_guarded(canvas, "canvas", |path, canonical| {
             policy.authorize(path, canonical)
         })?;
         let items = codeterm_local_preview::artifact_directive::canvas_file_paths(&file.data)
             .ok_or("Canvas file is not a valid canvas")?;
+        // Being an own file opens the board itself; only a referenced board vouches for outside items.
+        if policy
+            .authorize_referenced(&html_preview::checked_path(canvas)?, None)
+            .is_err()
+        {
+            return Ok(policy);
+        }
         Ok(policy.with_canvas_items(items))
     })
 }
@@ -201,21 +252,23 @@ fn canvas_policy(
 pub fn open_passive_media(
     svc: &super::ServiceContext,
     tab_id: &str,
+    own_files: OwnFiles,
     configured: &[String],
     path: &str,
 ) -> Result<html_preview::PassiveMediaSource, String> {
-    let policy = tab_policy(svc, tab_id, configured, &[path.to_owned()])?;
+    let policy = viewer_policy(svc, tab_id, own_files, configured, &[path.to_owned()])?;
     html_preview::open_passive_media_file(path, &policy)
 }
 
 pub fn open_canvas_passive_media(
     svc: &super::ServiceContext,
     tab_id: &str,
+    own_files: OwnFiles,
     configured: &[String],
     canvas: &str,
     path: &str,
 ) -> Result<html_preview::PassiveMediaSource, String> {
-    let policy = canvas_policy(svc, tab_id, configured, canvas)?;
+    let policy = canvas_policy(svc, tab_id, own_files, configured, canvas)?;
     html_preview::open_passive_media_file(path, &policy)
 }
 
@@ -282,6 +335,7 @@ fn read_with(
 pub fn check(
     svc: &super::ServiceContext,
     tab_id: &str,
+    own_files: OwnFiles,
     configured: &[String],
     paths: Vec<String>,
 ) -> Result<LocalPreviewFiles, String> {
@@ -291,7 +345,7 @@ pub fn check(
             Err("No preview paths".into())
         }));
     }
-    let policy = tab_policy(svc, tab_id, configured, &paths)?;
+    let policy = viewer_policy(svc, tab_id, own_files, configured, &paths)?;
     let count = paths.len();
     let started = std::time::Instant::now();
     let result = check_local_preview_files_guarded(paths, |path, canonical| {

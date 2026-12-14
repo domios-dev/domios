@@ -328,6 +328,13 @@ Only the complete matching outer close in HTML data state commits the body;
 quoted attrs, comments, raw text and inner slash closes cannot terminate it.
 Nested ds-html containers are invalid; ds-looking elements inside HTML are inert.
 
+Files in your own pad and working directory always preview in your own chat,
+unless the name or folder marks a secret, the path goes through a link, or the
+working directory itself contains private Domios data (such as the home
+folder). `<ds-compare>` images have no byte limit; `<ds-image>` accepts PNG and
+JPEG up to 150 MB and 100 megapixels, other image formats up to 10 MB. A
+refused card names the reason and offers Retry.
+
 In any chat, a referenced PNG, JPEG, GIF, WebP or SVG can render directly
 from any local agent pad. A tab-to-tab send on one host shares file cards
 from the sender's own pad with the recipient's chat in the owner's UI,
@@ -475,4 +482,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 32 -->
+<!-- revision: 33 -->

@@ -21,6 +21,8 @@ pub struct PreviewPolicy {
     provisioned_denied: Vec<String>,
     workspace: Option<PathBuf>,
     workspace_denied: Vec<String>,
+    own_files: bool,
+    unsettled: Option<String>,
 }
 
 pub struct PreviewRoots {
@@ -93,7 +95,47 @@ impl PreviewPolicy {
             provisioned_denied: Vec::new(),
             workspace: None,
             workspace_denied: Vec::new(),
+            own_files: false,
+            unsettled: None,
         })
+    }
+
+    /// Admits reads of the tab's own pad and workspace files without a chat reference.
+    /// Private roots, secret names and link escapes stay refused, and writes still need a reference.
+    pub fn with_own_files(mut self) -> Self {
+        self.own_files = true;
+        self
+    }
+
+    /// Reports `reason` instead of "not referenced" while the reference inventory is incomplete.
+    pub fn with_unsettled_inventory(mut self, reason: Option<String>) -> Self {
+        self.unsettled = reason;
+        self
+    }
+
+    /// Whether every path is admitted by `with_own_files` alone.
+    pub fn owns_all(&self, paths: &[String]) -> bool {
+        paths
+            .iter()
+            .all(|raw| checked_path(raw).is_ok_and(|path| self.owns(&path, None)))
+    }
+
+    fn owns(&self, requested: &Path, canonical: Option<&Path>) -> bool {
+        self.own_files
+            && self.exact_pad_read.is_none()
+            && self.own_roots().into_iter().any(|(root, denied)| {
+                root.as_deref().is_some_and(|root| {
+                    self.inside(root, denied, requested, canonical)
+                        || (canonical.is_none() && names_missing_file(root, denied, requested))
+                })
+            })
+    }
+
+    fn own_roots(&self) -> [(&Option<PathBuf>, &Vec<String>); 2] {
+        [
+            (&self.own_pad, &self.pad_denied),
+            (&self.workspace, &self.workspace_denied),
+        ]
     }
 
     pub fn with_reference_inventory(mut self, references: std::sync::Arc<HashSet<String>>) -> Self {
@@ -141,7 +183,7 @@ impl PreviewPolicy {
         if self.exact_pad_read.is_some() {
             return Err("Preview path is not writable".into());
         }
-        self.authorize(requested, canonical)?;
+        self.authorize_referenced(requested, canonical)?;
         let buckets = self.uploads.iter().chain(&self.referenced_uploads);
         let resolved = canonical
             .map(Path::to_path_buf)
@@ -343,6 +385,18 @@ impl PreviewPolicy {
     }
 
     pub fn authorize(&self, requested: &Path, canonical: Option<&Path>) -> Result<(), String> {
+        if self.owns(requested, canonical) {
+            return Ok(());
+        }
+        self.authorize_referenced(requested, canonical)
+    }
+
+    /// Authorizes only what the chat references (or uploads), ignoring `with_own_files`.
+    pub fn authorize_referenced(
+        &self,
+        requested: &Path,
+        canonical: Option<&Path>,
+    ) -> Result<(), String> {
         if let Some((pad, file)) = &self.exact_pad_read {
             let resolved = canonical
                 .map(Path::to_path_buf)
@@ -357,11 +411,7 @@ impl PreviewPolicy {
             };
         }
         if self.referenced(requested) {
-            let scoped = [
-                (&self.own_pad, &self.pad_denied),
-                (&self.workspace, &self.workspace_denied),
-            ];
-            for (root, denied) in scoped {
+            for (root, denied) in self.own_roots() {
                 if root
                     .as_deref()
                     .is_some_and(|root| self.inside(root, denied, requested, canonical))
@@ -417,7 +467,10 @@ impl PreviewPolicy {
             }
         }
         if !self.referenced(requested) {
-            return Err("Preview path is not referenced".into());
+            return Err(self
+                .unsettled
+                .clone()
+                .unwrap_or_else(|| "Preview path is not referenced".into()));
         }
         for path in std::iter::once(requested).chain(canonical) {
             let key = denial_key(path);
@@ -433,6 +486,20 @@ impl PreviewPolicy {
         }
         Ok(())
     }
+}
+
+/// A nonexistent path directly under an own root, so the open reports it missing, not forbidden.
+fn names_missing_file(root: &Path, denied: &[String], requested: &Path) -> bool {
+    let missing = requested
+        .canonicalize()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+    let key = denial_key(requested);
+    missing
+        && key
+            .strip_prefix(denial_key(root).as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|relative| !relative.split('/').any(secret_component))
+        && !denied.iter().any(|root| within(&key, root))
 }
 
 fn is_passive_image(path: &Path) -> bool {

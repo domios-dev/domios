@@ -873,6 +873,7 @@ fn provisioned_workspace_under_the_data_dir_previews_while_other_private_paths_s
     }
 }
 
+mod own_files;
 mod provisioned_workspace;
 
 #[test]

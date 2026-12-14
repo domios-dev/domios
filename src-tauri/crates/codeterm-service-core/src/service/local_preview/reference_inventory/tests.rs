@@ -156,6 +156,7 @@ fn historical_reference_previews_beyond_tail_and_warm_reads_never_parse() {
     assert!(super::super::read(
         &fixture.service,
         &tab,
+        super::super::OwnFiles::Open,
         &[],
         historical.to_str().unwrap(),
         "image"
@@ -167,6 +168,7 @@ fn historical_reference_previews_beyond_tail_and_warm_reads_never_parse() {
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             unreferenced.to_str().unwrap(),
             "image"
@@ -249,6 +251,7 @@ fn inventory_still_denies_referenced_private_and_secret_paths() {
             super::super::read(
                 &fixture.service,
                 &tab,
+                super::super::OwnFiles::Open,
                 &[private.to_string_lossy().into_owned()],
                 path.to_str().unwrap(),
                 "image"
@@ -262,7 +265,14 @@ fn inventory_still_denies_referenced_private_and_secret_paths() {
 #[test]
 fn empty_check_never_reads_transcript_or_allocates_an_index() {
     let (fixture, tab, reads) = fixture();
-    let result = super::super::check(&fixture.service, &tab, &[], Vec::new()).unwrap();
+    let result = super::super::check(
+        &fixture.service,
+        &tab,
+        super::super::OwnFiles::Open,
+        &[],
+        Vec::new(),
+    )
+    .unwrap();
     assert!(result.paths.is_empty());
     assert!(reads.lock().is_empty());
     assert!(fixture
@@ -303,6 +313,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             first_page.to_str().unwrap(),
             "page",
@@ -317,6 +328,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             first_page.to_str().unwrap(),
             "page",
@@ -344,6 +356,7 @@ async fn prepare_waitable_settles_to_ready_directly_and_read_catches_up_on_appen
         super::super::read(
             &fixture.service,
             &tab,
+            super::super::OwnFiles::Open,
             &[],
             second_page.to_str().unwrap(),
             "page",
@@ -428,4 +441,56 @@ async fn wait_bounded_follows_newer_run_on_uncancelled_entry_and_prepare_recover
         .unwrap();
     assert_eq!(recovered.state, "ready");
     assert!(entry.state.lock().error.is_none());
+}
+
+#[test]
+fn own_files_open_in_every_index_state_while_outside_files_report_why_they_wait() {
+    let (fixture, tab, reads) = fixture();
+    let svc = &fixture.service;
+    let work = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let root = codeterm_local_preview::html_preview::preview_test_root(work.path());
+    svc.mux.write().get_tab_mut(&tab).unwrap().cwd = Some(root.to_string_lossy().into_owned());
+    let pad = svc.ensure_agent_pad(&tab).unwrap();
+    let pad_image = codeterm_local_preview::html_preview::preview_test_root(pad.path())
+        .join("shots before.png");
+    let work_image = root.join("after.png");
+    let outside = codeterm_local_preview::html_preview::preview_test_root(elsewhere.path())
+        .join("outside.png");
+    for path in [&pad_image, &work_image, &outside] {
+        std::fs::write(path, b"image").unwrap();
+    }
+    append(&root.join("own.jsonl"), "no references yet");
+    let open = |own_files, path: &Path| {
+        super::super::open_passive_media(svc, &tab, own_files, &[], path.to_str().unwrap())
+            .map(drop)
+    };
+    use super::super::OwnFiles::{Open, ReferencedOnly};
+    let assert_state = |expected: &str| {
+        for path in [&pad_image, &work_image] {
+            open(Open, path).unwrap();
+            assert_eq!(open(ReferencedOnly, path).unwrap_err(), expected);
+        }
+        assert_eq!(open(Open, &outside).unwrap_err(), expected);
+    };
+
+    for path in [&pad_image, &work_image] {
+        open(Open, path).unwrap();
+    }
+    assert!(reads.lock().is_empty(), "own files never touch the index");
+    assert_state(INDEXING);
+
+    let entry = index(svc, &tab);
+    assert_state("Preview path is not referenced");
+
+    // Another card is already catching up on the message that names these files.
+    entry.state.lock().running = true;
+    assert_state(INDEXING);
+
+    let mut state = entry.state.lock();
+    state.running = false;
+    state.complete = false;
+    state.error = Some("Preview reference index capacity exceeded".into());
+    drop(state);
+    assert_state("Preview reference index capacity exceeded");
 }

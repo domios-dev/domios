@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     auth::{AuthenticatedOrigin, CallerIdentity},
     media_range::{playback_response, MediaReader},
+    preview_refusal,
     routes::AppState,
 };
 
@@ -223,14 +224,6 @@ fn remote_viewer_refusal(
     })
 }
 
-fn unavailable() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        Json(serde_json::json!({"error": "Media unavailable"})),
-    )
-        .into_response()
-}
-
 async fn lease(
     State(state): State<AppState>,
     Path(tab): Path<String>,
@@ -242,12 +235,9 @@ async fn lease(
         return refusal;
     }
     if passive_media_mime(std::path::Path::new(&body.path)).is_none() {
-        return (
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            Json(serde_json::json!({"error": "Unsupported passive media type"})),
-        )
-            .into_response();
+        return preview_refusal::unsupported();
     }
+    let own_files = preview_refusal::own_files(&tab, caller.as_deref(), origin.as_deref());
     let owner_share_eligible = matches!(
         (caller.as_deref(), origin.as_deref()),
         (
@@ -276,11 +266,18 @@ async fn lease(
             Some(canvas) => open_canvas_passive_media(
                 &state.svc,
                 &tab_for_open,
+                own_files,
                 &configured,
                 canvas,
                 &body.path,
             ),
-            None => open_passive_media(&state.svc, &tab_for_open, &configured, &body.path),
+            None => open_passive_media(
+                &state.svc,
+                &tab_for_open,
+                own_files,
+                &configured,
+                &body.path,
+            ),
         }
     })
     .await;
@@ -288,11 +285,11 @@ async fn lease(
         Ok(Ok(source)) => source,
         Ok(Err(error)) => {
             log::debug!("[tab-media] lease refused: {}", refusal_reason(&error));
-            return unavailable();
+            return preview_refusal::refusal(&error);
         }
         Err(_) => {
             log::debug!("[tab-media] lease refused: worker_failed");
-            return unavailable();
+            return preview_refusal::refusal("worker_failed");
         }
     };
     let (lease, mime, bytes) = LEASE_STORE

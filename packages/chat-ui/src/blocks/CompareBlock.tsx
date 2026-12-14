@@ -48,6 +48,7 @@ export function CompareBlock({
   const draggingRef = useRef(false);
   const [percent, setPercent] = useState(50);
   const [fullscreen, setFullscreen] = useState(false);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const inspectAction = useMediaInspectAction("compare");
 
   const updateFromClientX = (clientX: number) => {
@@ -96,12 +97,14 @@ export function CompareBlock({
 
   const ready = beforeLease.status === "ready" && afterLease.status === "ready";
   const failed = beforeLease.status === "error" ? beforeLease : afterLease.status === "error" ? afterLease : null;
+  const undecodable = ready && (brokenUrl === beforeLease.url || brokenUrl === afterLease.url);
 
   const handleInspect = () => {
     inspectAction.inspect({ kind: "compare", tabId, before, after, label, meta, source });
   };
 
   const retryBoth = () => {
+    setBrokenUrl(null);
     beforeLease.retry();
     afterLease.retry();
   };
@@ -133,7 +136,9 @@ export function CompareBlock({
           />
         </header>
       )}
-      {ready ? (
+      {undecodable ? (
+        <MediaErrorNotice message="This image could not be shown. It may be damaged or in an unsupported format." onRetry={retryBoth} />
+      ) : ready ? (
         <div
           ref={stageRef}
           className="ct-media-compare__stage"
@@ -142,12 +147,12 @@ export function CompareBlock({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         >
-          <img className="ct-media-compare__img" src={afterLease.url} alt={`After: ${title}`} draggable={false} />
+          <img className="ct-media-compare__img" src={afterLease.url} alt={`After: ${title}`} draggable={false} onError={() => setBrokenUrl(afterLease.url)} />
           <div
             className="ct-media-compare__before"
             style={{ clipPath: `inset(0 ${100 - percent}% 0 0)` }}
           >
-            <img className="ct-media-compare__img" src={beforeLease.url} alt={`Before: ${title}`} draggable={false} />
+            <img className="ct-media-compare__img" src={beforeLease.url} alt={`Before: ${title}`} draggable={false} onError={() => setBrokenUrl(beforeLease.url)} />
           </div>
           <span className="ct-media-compare__badge ct-media-compare__badge--before">Before</span>
           <span className="ct-media-compare__badge ct-media-compare__badge--after">After</span>

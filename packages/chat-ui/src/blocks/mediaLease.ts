@@ -56,7 +56,8 @@ export async function leaseLocalMedia(
   const existing = inFlight.get(key);
   if (existing) return existing;
 
-  const request = loader(tabId, path, signal)
+  // Other cards join this request, so one card going away must not cancel it.
+  const request = loader(tabId, path)
     .then((url) => {
       leaseCache.set(key, { url, expiresAt: Date.now() + LEASE_TTL_MS });
       if (leaseCache.size > LEASE_CACHE_LIMIT) {

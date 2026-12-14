@@ -350,7 +350,11 @@ pub fn catch_up_if_grown(
     let entry = svc.chat_registry.preview_references.entry(tab, source)?;
     {
         let mut state = entry.state.lock();
-        if state.running || !state.complete || state.error.is_some() {
+        // Cards opened together share one catch-up; the rest must wait for it, not miss their path.
+        if state.running {
+            return Err(INDEXING.into());
+        }
+        if !state.complete || state.error.is_some() {
             return Ok(None);
         }
         let meta = std::fs::metadata(&entry.source.path).map_err(|error| error.to_string())?;
