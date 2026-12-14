@@ -117,6 +117,37 @@ test("a message the agent kept unread keeps its warning beside the host's row un
   assert.deepEqual(shown(), ["delivered"]);
 });
 
+test("a message sent into a running turn waits beside the host's row until it is proven, and only that message", async () => {
+  const { createTranscriptState, reduceTranscript, projectTranscript } = await import("@codeterm/chat-core");
+  const { deliveryPresentation, deliveryProjectionSends, deliverySendForRow } = await import("./chatDeliveryModel");
+  const { recordChatSendEchoes } = await import("./chatSendStore");
+  const row = { id: "host-1", type: "user" as const, content: "opaque", timestamp: "1700000000001" };
+  const transcript = (rows: readonly (typeof row)[]) => reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" }, range: { start: 0, end: 100 },
+    rows: [...rows, { id: "reply", type: "assistant", content: "answer", timestamp: "1700000000002" }],
+  }).state;
+  for (const [reason, waiting] of [["awaiting_agent_read", "written"], [undefined, "delivered"]] as const) {
+    forgetChatSendsInMemory();
+    const tab = `joined-${reason}`;
+    addChatSend(tab, { id: "bubble", correlationId: "first", content: "opaque", sentAtMs: 1700000000000 });
+    const observe = (state: ChatSendStatus["state"], sequence: number, pending_reason?: string) => observeDeliveryStatus({
+      send_id: "host-1", tab_id: tab, correlationId: "first", state, error: null, pending_reason, ledger_id: "ledger", sequence, retained_from: 1 });
+    const shown = (rows: readonly (typeof row)[]) => {
+      const projected = projectTranscript(transcript(rows), deliveryProjectionSends(readChatSends(tab)));
+      recordChatSendEchoes(tab, projected.echoes);
+      const sends = readChatSends(tab);
+      return visibleDeliveryRows(projected.rows, sends, projected.echoes).filter((shownRow) => shownRow.type === "user")
+        .map((shownRow) => deliveryPresentation(deliverySendForRow(sends, shownRow)!));
+    };
+    observe("written", 1, reason);
+    assert.deepEqual(shown([row]), [waiting]);
+    assert.deepEqual(shown([row]), [waiting], "a recorded echo of the host's row changes nothing");
+    if (reason) assert.deepEqual(shown([]), [waiting], "the message stays when the host's row left memory");
+    observe("delivered", 2);
+    assert.deepEqual(shown([row]), ["delivered"]);
+  }
+});
+
 test("a message kept unread stays in view after the host's row left memory", async () => {
   const { createTranscriptState, reduceTranscript, projectTranscript } = await import("@codeterm/chat-core");
   const { deliveryProjectionSends } = await import("./chatDeliveryModel");
@@ -127,7 +158,7 @@ test("a message kept unread stays in view after the host's row left memory", asy
   const echoed = (error: string): DeliverySend => ({ id: "bubble", correlationId: "first", content: "opaque", sentAtMs: 1700000000000,
     echo: { content: "opaque", timestampMs: 1700000000001 }, status: { ...status, state: "submit_unconfirmed", error } });
   const rows = (send: DeliverySend) => projectTranscript(transcript, deliveryProjectionSends([send])).rows.map((row) => row.id);
-  for (const error of ["agent_kept_unread: opaque", "agent_refused_while_busy: opaque", "agent_turn_unanswered: opaque"]) {
+  for (const error of ["agent_kept_unread: opaque", "agent_refused_while_busy: opaque", "agent_may_have_read: opaque", "agent_turn_unanswered: opaque"]) {
     assert.equal(rows(echoed(error)).filter((id) => id === "bubble").length, 1, error);
   }
   assert.ok(!rows({ ...echoed(""), status: { ...status, state: "delivered" } }).includes("bubble"));

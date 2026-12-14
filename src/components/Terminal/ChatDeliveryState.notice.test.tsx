@@ -55,6 +55,7 @@ test("resending a message the agent still holds warns on the action itself", asy
   assert.equal(kept.length, plain.length);
   assert.notEqual(kept[0], plain[0]);
   assert.ok(!kept.includes("Retry"));
+  assert.deepEqual(await actions("agent_may_have_read: opaque"), kept);
   await act(async () => root.unmount());
 });
 
@@ -151,14 +152,15 @@ test("a message that may be unread says so in view and only goes back to the com
   const root = createRoot(host);
   let resent = 0, edited = 0;
   const texts = new Set<string>();
-  for (const error of ["agent_turn_unanswered: opaque", "agent_kept_unread: opaque", "agent_refused_while_busy: opaque"]) {
+  for (const error of ["agent_turn_unanswered: opaque", "agent_kept_unread: opaque", "agent_refused_while_busy: opaque", "agent_may_have_read: opaque worked on"]) {
     await act(async () => root.render(<UnreadMessageNotice state="uncertain" error={error} onResend={() => { resent += 1; }} onEdit={() => { edited += 1; }} />));
     texts.add(host.querySelector("span")!.textContent!);
     assert.equal(host.querySelectorAll("button").length, 1);
     await act(async () => host.querySelector("button")!.click());
   }
-  assert.equal(texts.size, 3);
-  assert.equal(resent, 0); assert.equal(edited, 3);
+  assert.equal(texts.size, 4);
+  assert.ok(texts.has("opaque worked on"), "the host's own reason is shown");
+  assert.equal(resent, 0); assert.equal(edited, 4);
   for (const state of ["sending", "written", "queued", "delivered"] as const) {
     await act(async () => root.render(<UnreadMessageNotice state={state} error="opaque" onEdit={() => {}} />));
     assert.equal(host.textContent, "");
