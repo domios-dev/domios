@@ -294,7 +294,7 @@ export function runtimeStateFromSnapshot(
   current: AgentRuntimeState | null,
   next: AgentRuntimeState | null | undefined,
 ): AgentRuntimeState | null {
-  if (!next) return current?.history === "complete" ? current : null;
+  if (!next) return current?.state === "loaded" && current.history === "complete" ? current : null;
   if (current && next.epoch < current.epoch) return current;
   if (current?.epoch === next.epoch) {
     if (current.notice && next.notice === undefined) next = { ...next, notice: current.notice };

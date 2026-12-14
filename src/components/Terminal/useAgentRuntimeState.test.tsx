@@ -126,3 +126,32 @@ it("a question event changes only the core state it reports", async () => {
   expect(scene.view().state?.failureCode).toBeUndefined();
   await scene.unmount();
 });
+
+it("clears pre-sleep runtime state and accepts a fresh lower-epoch loaded session on wake", async () => {
+  let emit!: (event: { payload: { tab_id: string; session_binding_nonce: string | null; state: AgentRuntimeState } }) => void;
+  bridge.listen.mockImplementation(async (_name: string, handler: typeof emit) => { emit = handler; return () => {}; });
+  const root = createRoot(document.createElement("div"));
+  const questions: never[] = [];
+  let view!: ReturnType<typeof useAgentRuntimeState>;
+  function Harness(props: { snapshot: AgentRuntimeState | null; frozen: boolean }) {
+    view = useAgentRuntimeState("tab", "nonce", props.snapshot, questions, null, props.frozen);
+    return null;
+  }
+  const render = (snapshot: AgentRuntimeState | null, frozen: boolean) =>
+    act(async () => root.render(<Harness snapshot={snapshot} frozen={frozen} />));
+  try {
+    await render({ state: "loaded", epoch: 2, history: "complete" }, false);
+    expect(view.state).toMatchObject({ state: "loaded", epoch: 2 });
+    // Tab goes to sleep: snapshot clears and frozen flips true.
+    await render(null, true);
+    expect(view.state).toBeNull();
+    // Tab wakes into a fresh session whose epoch starts at 1 under the same binding nonce.
+    await render(null, false);
+    await act(async () => emit({
+      payload: { tab_id: "tab", session_binding_nonce: "nonce", state: { state: "loaded", epoch: 1, history: "complete" } },
+    }));
+    expect(view.state).toMatchObject({ state: "loaded", epoch: 1, history: "complete" });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

@@ -108,7 +108,11 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
         }
         if session.context.lock().epoch == epoch {
             let client_failure = ended.borrow().clone();
-            let observed = exited.borrow().clone().or_else(|| client_failure.clone());
+            let observed = observed_exit(
+                exited.borrow().clone(),
+                client_failure.clone(),
+                process.stop_requested(),
+            );
             let unexpected = unexpected_exit(observed.as_ref());
             let was_ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
             let before_exit = session.context.lock().clone();
@@ -166,11 +170,12 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             if session.context.lock().epoch != epoch {
                 return;
             }
-            let reason = exited
-                .borrow()
-                .clone()
-                .or_else(|| ended.borrow().clone())
-                .unwrap_or(RuntimeFailure::PipeEof);
+            let reason = observed_exit(
+                exited.borrow().clone(),
+                ended.borrow().clone(),
+                process.stop_requested(),
+            )
+            .unwrap_or(RuntimeFailure::PipeEof);
             let expired = session.context.lock().clone();
             // Also after a wanted stop: nobody answers for its Workers until it runs again.
             super::agent_left(&svc, &expired.tab_id);
@@ -301,11 +306,31 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
     });
 }
 
+fn observed_exit(
+    exited: Option<RuntimeFailure>,
+    client_failure: Option<RuntimeFailure>,
+    stop_requested: bool,
+) -> Option<RuntimeFailure> {
+    exited.or_else(|| {
+        if stop_requested && matches!(client_failure, None | Some(RuntimeFailure::PipeEof)) {
+            Some(RuntimeFailure::ProcessExited {
+                code: None,
+                signal: None,
+                stderr: String::new(),
+                requested: true,
+            })
+        } else {
+            client_failure
+        }
+    })
+}
+
 fn unexpected_exit(reason: Option<&RuntimeFailure>) -> bool {
     !matches!(
         reason,
         Some(
             RuntimeFailure::Superseded
+                | RuntimeFailure::StoppedByPerson
                 | RuntimeFailure::ProcessExited {
                     requested: true,
                     ..

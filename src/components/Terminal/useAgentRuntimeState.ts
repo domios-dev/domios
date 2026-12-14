@@ -11,7 +11,7 @@ import type { AgentRuntimeQuestion } from "../../lib/agentRuntimeQuestions";
 
 const EMPTY_QUESTIONS: AgentRuntimeQuestion[] = [];
 
-export function useAgentRuntimeState(tabId: string, nonce: string | null, snapshot?: AgentRuntimeState | null, snapshotQuestions: AgentRuntimeQuestion[] = EMPTY_QUESTIONS, promptRequestId: string | null = null) {
+export function useAgentRuntimeState(tabId: string, nonce: string | null, snapshot?: AgentRuntimeState | null, snapshotQuestions: AgentRuntimeQuestion[] = EMPTY_QUESTIONS, promptRequestId: string | null = null, frozen = false) {
   const key = JSON.stringify([tabId, nonce]);
   const [record, setRecord] = useState(() => ({ key, state: runtimeStateFromSnapshot(null, snapshot), questions: snapshotQuestions }));
   const current = useRef(record);
@@ -30,12 +30,12 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
   useEffect(() => {
     revision.current++;
     const previous = current.current.key === key ? current.current.state : null;
-    const state = shareRuntimeState(previous, runtimeStateFromSnapshot(previous, stableSnapshot));
+    const state = shareRuntimeState(previous, frozen && !stableSnapshot ? null : runtimeStateFromSnapshot(previous, stableSnapshot));
     if (state?.auth === "signedOut") clearResetCreditsForTab(tabId);
     if (current.current.key === key && current.current.state === state && current.current.questions === snapshotQuestions) return;
     current.current = { key, state, questions: snapshotQuestions };
     setRecord(current.current);
-  }, [key, stableSnapshot, snapshotQuestions, tabId]);
+  }, [key, stableSnapshot, snapshotQuestions, tabId, frozen]);
 
   useEffect(() => {
     generation.current++;
@@ -87,7 +87,7 @@ export function useAgentRuntimeState(tabId: string, nonce: string | null, snapsh
   }, [tabId]);
 
   const effectiveQuestions = record.key === key ? record.questions : snapshotQuestions;
-  const effectiveState = record.key === key ? record.state : runtimeStateFromSnapshot(null, snapshot);
+  const effectiveState = record.key === key ? (frozen && !snapshot ? null : record.state) : runtimeStateFromSnapshot(null, snapshot);
   const heldDetail = useRef<RuntimePromptDetail | null>(null);
   const promptDetail = promptDetailFor(promptRequestId, effectiveState?.pendingPromptDetail, heldDetail.current);
   heldDetail.current = promptDetail;

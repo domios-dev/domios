@@ -215,3 +215,24 @@ it("keeps a quietly unloaded runtime without a reason silent rather than unavail
     canRetry: true,
   });
 });
+
+it("clears non-loaded failures when the snapshot clears even after history completed, while preserving healthy loaded history", () => {
+  const healthy: AgentRuntimeState = { state: "loaded", epoch: 2, history: "complete", historyPages: 4 };
+  expect(runtimeStateFromSnapshot(healthy, null)).toBe(healthy);
+  for (const state of ["unloaded", "degraded", "loading"] as const) {
+    const failed: AgentRuntimeState = {
+      state,
+      epoch: 2,
+      history: "complete",
+      reason: "Runtime stopped by Domios (code 1)",
+      failureCode: "process_unavailable",
+    };
+    expect(runtimeStateFromSnapshot(failed, null)).toBeNull();
+  }
+  const recovered = runtimeStateFromSnapshot(
+    { state: "unloaded", epoch: 2, reason: "pipe closed", failureCode: "process_unavailable" },
+    { state: "loaded", epoch: 2 },
+  );
+  expect(recovered?.reason).toBeUndefined();
+  expect(runtimeStatusPresentation(recovered)).toBeNull();
+});

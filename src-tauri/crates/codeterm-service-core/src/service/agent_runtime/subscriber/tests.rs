@@ -308,3 +308,40 @@ fn cached_assistant_emit_has_no_live_diagnostic_provenance() {
     assert!(events[0].1.get("diagnostic_live").is_none());
     assert_eq!(events[0].1["messages"][0]["id"], "opaque-cached-assistant");
 }
+
+#[test]
+fn requested_stop_never_unloads_as_error_even_with_nonzero_exit_or_early_eof() {
+    let eof_during_stop = observed_exit(None, Some(RuntimeFailure::PipeEof), true);
+    assert!(!unexpected_exit(eof_during_stop.as_ref()));
+    assert!(eof_during_stop.as_ref().is_some_and(RuntimeFailure::is_requested_stop));
+
+    let crash_before_stop = observed_exit(
+        Some(RuntimeFailure::ProcessExited {
+            code: Some(1),
+            signal: None,
+            stderr: "crash".into(),
+            requested: false,
+        }),
+        Some(RuntimeFailure::PipeEof),
+        true,
+    );
+    assert!(unexpected_exit(crash_before_stop.as_ref()));
+
+    let unrequested_eof = observed_exit(None, Some(RuntimeFailure::PipeEof), false);
+    assert!(unexpected_exit(unrequested_eof.as_ref()));
+
+    let mut state = RuntimeState::unloaded(Some("own".into()));
+    let epoch = state.begin();
+    assert!(state.load(epoch, "own"));
+    let requested = RuntimeFailure::ProcessExited {
+        code: Some(1),
+        signal: None,
+        stderr: String::new(),
+        requested: true,
+    };
+    assert!(unload_retaining_degradation(&mut state, epoch, &requested));
+    let snapshot = state.snapshot();
+    assert_eq!(snapshot.state, "unloaded");
+    assert_eq!(snapshot.reason, None);
+    assert_eq!(snapshot.failure_code, None);
+}

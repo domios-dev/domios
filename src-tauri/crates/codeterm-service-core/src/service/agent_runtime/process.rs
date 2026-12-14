@@ -233,6 +233,9 @@ impl Process {
     pub fn stop(&self) {
         self.signal_stop(true);
     }
+    pub(super) fn stop_requested(&self) -> bool {
+        *self.stop.borrow() == Some(true)
+    }
     fn signal_stop(&self, requested: bool) {
         signal_stop(&self.stop, requested);
     }
