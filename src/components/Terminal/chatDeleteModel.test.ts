@@ -116,3 +116,19 @@ test("a message the agent kept unread keeps its warning beside the host's row un
   observe("delivered", 3);
   assert.deepEqual(shown(), ["delivered"]);
 });
+
+test("a message kept unread stays in view after the host's row left memory", async () => {
+  const { createTranscriptState, reduceTranscript, projectTranscript } = await import("@codeterm/chat-core");
+  const { deliveryProjectionSends } = await import("./chatDeliveryModel");
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" }, range: { start: 0, end: 100 },
+    rows: [{ id: "reply", type: "assistant", content: "answer", timestamp: "1700000000002" }],
+  }).state;
+  const echoed = (error: string): DeliverySend => ({ id: "bubble", correlationId: "first", content: "opaque", sentAtMs: 1700000000000,
+    echo: { content: "opaque", timestampMs: 1700000000001 }, status: { ...status, state: "submit_unconfirmed", error } });
+  const rows = (send: DeliverySend) => projectTranscript(transcript, deliveryProjectionSends([send])).rows.map((row) => row.id);
+  for (const error of ["agent_kept_unread: opaque", "agent_refused_while_busy: opaque", "agent_turn_unanswered: opaque"]) {
+    assert.equal(rows(echoed(error)).filter((id) => id === "bubble").length, 1, error);
+  }
+  assert.ok(!rows({ ...echoed(""), status: { ...status, state: "delivered" } }).includes("bubble"));
+});

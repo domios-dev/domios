@@ -42,6 +42,8 @@ export interface ChatSend {
   echo?: SendEcho;
   matchedRow?: MatchedRow;
   delivered?: boolean;
+  /** The host gave a reason to doubt that the agent read it. Its echo may be the host's own row, which no page holds. */
+  unconfirmed?: boolean;
   echoEligible?: boolean;
   /** The host holds it unwritten, so no row can be its echo by text; only its own token can name a row. */
   neverWritten?: boolean;
@@ -174,6 +176,8 @@ export function reconcileSends(
   const appendedRow = (sendId: string, index: number) => {
     const send = sendsById.get(sendId)!;
     const row = rows[index];
+    // Its echo is already spent on a row that is gone, so only text and time can name its record in a page.
+    if (send.unconfirmed && send.echo && !send.matchedRow) return;
     if (send.matchedRow && !outsideClaimedRecordSpace(row, send.matchedRow)) return false;
     if (send.echoBoundary && row.sourceSessionId === authority?.sourceSessionId) {
       if (send.correlationId != null && row.correlationId === send.correlationId) return true;
@@ -236,7 +240,7 @@ export function reconcileSends(
         claim(send, index);
         continue;
       }
-      if (windowStart != null && sendPrecedesWindow(send, send.echoBoundary, rows, windowStart)) {
+      if (!send.unconfirmed && windowStart != null && sendPrecedesWindow(send, send.echoBoundary, rows, windowStart)) {
         outside.add(send.id);
         continue;
       }
@@ -244,6 +248,7 @@ export function reconcileSends(
     if (foreignBoundary || (send.echoBoundary && !deliveredWithoutRow
       && send.echoBoundary.sessionBindingNonce !== authority?.sessionBindingNonce)) {
       if (!send.echo) pending.push(send);
+      else if (send.unconfirmed && !foreignBoundary) open.push(send);
       continue;
     }
     if (!send.echo) {
@@ -252,7 +257,10 @@ export function reconcileSends(
     }
     const echo = send.echo;
     const index = users.find((candidate) => appendedRow(send.id, candidate) !== false && isRecordedEcho(echo, rows[candidate]));
-    if (index == null) continue;
+    if (index == null) {
+      if (send.unconfirmed) open.push(send);
+      continue;
+    }
     recorded.add(index);
     claim(send, index);
   }

@@ -130,3 +130,42 @@ test("hiding a row keeps its delivery, and a message nobody confirmed stays visi
   const waiting: ChatSend = { id: "send-new", content: "new", sentAtMs: Date.parse(at(turns)), flowAtMs: Date.parse(at(turns)), held: true };
   assert.equal(shown(state, [waiting]).at(-1), "send-new");
 });
+
+test("a message the host doubts stays visible, and a lost one returns once without doubling its record", () => {
+  const start = 100;
+  let turns = start;
+  let state = reload(turns);
+  while (transcriptBackfillCursor(state) !== SOURCE_END) state = grow(state, turns, ++turns);
+  const doubted = (turn: number, fields: Partial<ChatSend> = {}): ChatSend => ({
+    id: `local-${turn}`, hostSendId: `gone-${turn}`, content: `ask ${turn}`, sentAtMs: Date.parse(at(turn)), delivered: true,
+    unconfirmed: true, echo: { content: `ask ${turn}`, timestampMs: Date.parse(at(turn)) }, ...fields,
+  });
+  const copies = (from: TranscriptState, send: ChatSend, turn: number) =>
+    projectTranscript(from, [send], "source").rows.filter(row => row.content === `ask ${turn}`).length;
+
+  // Its row is in memory but its page is not.
+  const hidden = start - 1;
+  assert.equal(copies(state, doubted(hidden, { hostSendId: `send-${hidden}`, unconfirmed: false }), hidden), 0);
+  assert.equal(copies(state, doubted(hidden, { hostSendId: `send-${hidden}` }), hidden), 1);
+
+  // Its row left memory and no page holds it, also after the tab restarted under another binding.
+  const newest = reload(turns);
+  const lost = doubted(turns - 5, { content: "never read", echo: { content: "never read", timestampMs: Date.parse(at(turns - 5)) } });
+  const restarted = { echoBoundary: { sourceSessionId: "session", sessionBindingNonce: "older", lastRowId: null, endOffset: null } } as Partial<ChatSend>;
+  const rowsOf = (send: ChatSend) => projectTranscript(newest, [send], "source").rows.filter(row => row.content === "never read").length;
+  assert.equal(rowsOf(lost), 1);
+  assert.equal(rowsOf({ ...lost, ...restarted }), 1);
+  assert.equal(rowsOf({ ...lost, sentAtMs: Date.parse(at(0)) }), 1, "an unloaded page is no reason to hide it");
+  assert.equal(rowsOf({ ...lost, unconfirmed: false }), 0);
+
+  // Its record is in a page: shown once before and after that page loads, also when the recorded time differs.
+  for (const [skew, fields] of [[0, {}], [400, {}], [0, restarted], [400, restarted]] as const) {
+    const early = doubted(10, { ...fields, sentAtMs: Date.parse(at(10)) - 1_000, echo: { content: "ask 10", timestampMs: Date.parse(at(10)) - skew } });
+    let reader = newest;
+    while (transcriptBackfillCursor(reader)! > 0) {
+      reader = apply(reader, pageBefore("backfill", transcriptBackfillCursor(reader)!, turns), true);
+      assert.equal(copies(reader, early, 10), 1);
+    }
+    assert.equal(copies(reader, early, 10), 1);
+  }
+});
