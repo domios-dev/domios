@@ -435,6 +435,16 @@ request and operation deadlines continue to apply to undeclared operations.
 This declaration grants no new filesystem, environment, network or host API
 authority.
 
+A runtime that also starts turns without any host request declares
+`interrupt.agentStartedTurns: true`. It must report the start and the end of
+every such turn through `turnState`. Stop then interrupts that turn and waits for
+its reported end; without the declaration, a turn no request owns ends in the
+host at once. `unwrittenRefusalCodes` lists the JSON-RPC error codes a submit
+returns only before its prompt reaches the agent. Such a refusal, returned with
+`beforeAcceptance: true`, fails the send with its reason and lets the owner retry
+it. List no code that a busy agent may return for a prompt it still records:
+every other refusal stays unconfirmed and is never resent.
+
 For declared turn-scoped reducers, `RuntimeContext.streamWindow` supplies aligned
 `frameSequences` and `turnRequests` containing the send/turn identity, the
 exclusive `afterSequence` captured at the write boundary, and a `written` receipt.

@@ -11,6 +11,8 @@ const LABEL: Record<Exclude<DeliveryState, "delivered">, string> = {
 };
 const QUEUED_BEHIND_TURN = "Queued until the current turn ends";
 const EXPIRED_NOT_DELIVERED = "Not delivered: wake deadline expired before the machine connected.";
+/** The turn ended without the agent's answer, so the message may or may not have arrived; the reason follows. */
+const TURN_UNANSWERED = "agent_turn_unanswered:";
 const RESEND_WITH_CLI = "Resend with domios send.";
 /** Runtime failure codes that reach the bubble, said the way a person reads them. */
 const FAILURE_COPY: Record<string, string> = {
@@ -24,6 +26,8 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   const trimmedError = error?.trim() ?? "";
   const refusalMarker = state === "failed" ? ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"].find(marker => trimmedError.includes(marker))
     : state === "uncertain" ? "agent_refused_while_busy:" : null;
+  const unanswered = state === "uncertain" && trimmedError.startsWith(TURN_UNANSWERED)
+    ? trimmedError.slice(TURN_UNANSWERED.length).trim() : "";
   const refusal = refusalMarker && trimmedError.includes(refusalMarker)
     ? trimmedError.slice(trimmedError.indexOf(refusalMarker) + refusalMarker.length).trim()
     : state === "failed" && (trimmedError === "expired_not_delivered" || trimmedError === "wake_deadline_exceeded")
@@ -31,7 +35,7 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   const resendHint = state === "failed" && resendWithCli;
   const failure = state === "failed" && !quietFailure
     ? FAILURE_COPY[trimmedError] || trimmedError || "Message was not sent; the failure reason is unavailable." : null;
-  const reason = refusal || failure || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
+  const reason = refusal || failure || (unanswered && `${LABEL.uncertain}. ${unanswered}`) || (state === "queued" && queuedBehindTurn ? QUEUED_BEHIND_TURN : LABEL[state]);
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
     ? [{ label: "Retry", run: state === "failed" ? onRetry : undefined },

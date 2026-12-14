@@ -843,6 +843,7 @@ mod busy_refusal;
 #[path = "tests/cancelled_delivery.rs"]
 mod cancelled_delivery;
 mod early_input;
+mod own_turn_stop;
 
 #[tokio::test]
 async fn provider_refusal_before_handoff_is_a_prewrite_failure() {

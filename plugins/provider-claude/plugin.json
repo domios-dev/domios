@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.15.2",
+  "version": "1.15.3",
   "minCodeterm": "1.24.7",
   "hostApi": 2,
   "accounts": {
@@ -502,10 +502,15 @@
         }
       ],
       "interrupt": {
-        "beforeFirstTurn": true
+        "beforeFirstTurn": true,
+        "agentStartedTurns": true
       },
       "turnScopedRequests": [
         "submitTurn"
+      ],
+      "unwrittenRefusalCodes": [
+        -32602,
+        -32096
       ],
       "requestMethods": {
         "initialize": [

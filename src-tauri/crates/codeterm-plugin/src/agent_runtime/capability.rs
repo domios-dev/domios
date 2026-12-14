@@ -294,6 +294,10 @@ pub struct AgentRuntimeCapability {
     pub login: Option<RuntimeLoginCapability>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub turn_scoped_requests: Vec<String>,
+    /// Error codes a turn-scoped submit returns only before its prompt reaches the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(type = "Array<number>")]
+    pub unwritten_refusal_codes: Vec<i64>,
     pub request_methods: BTreeMap<String, Vec<String>>,
     pub notification_methods: Vec<String>,
 }
@@ -404,6 +408,9 @@ pub struct RuntimeClientBridges {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuntimeInterruptCapability {
     pub before_first_turn: bool,
+    /// The runtime starts turns no host request owns, and reports the end of each one.
+    #[serde(default)]
+    pub agent_started_turns: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

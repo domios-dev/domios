@@ -640,6 +640,7 @@ async fn live_session_recheck_rejects_busy_turn_stale_scope_and_failed_refresh()
                 store_environment: Vec::new(),
                 login: None,
                 turn_scoped_requests: Vec::new(),
+                unwritten_refusal_codes: Vec::new(),
                 request_methods: std::collections::BTreeMap::from([(
                     "control".into(),
                     vec!["account/read".into()],

@@ -1,6 +1,6 @@
 use super::{
     rpc_refusal_note, ChatSendLedger, ChatSendState, ChatSendStatus, SendLiveBinding,
-    RPC_REFUSED_WHILE_BUSY,
+    REJECTED_BEFORE_WRITE, RPC_REFUSED_WHILE_BUSY, RPC_TURN_UNANSWERED,
 };
 
 impl ChatSendLedger {
@@ -170,6 +170,63 @@ impl ChatSendLedger {
         ));
         let status = status.clone();
         Some(Self::with_retention_window(&state, status))
+    }
+
+    /// The turn ended without an answer to this written prompt: it stays unconfirmed and says why.
+    pub(crate) fn explain_rpc_uncertain(
+        &self,
+        send_id: &str,
+        reason: &str,
+    ) -> Option<ChatSendStatus> {
+        let marked = self.mark_rpc_uncertain(send_id);
+        let mut state = self.state.lock();
+        if !state.rpc_by_id.contains_key(send_id) {
+            return marked;
+        }
+        let status = state.by_id.get_mut(send_id)?;
+        if status.state != ChatSendState::Unknown
+            || rpc_refusal_note(status.error.clone()).is_some()
+        {
+            return marked;
+        }
+        status.error = Some(format!("{RPC_TURN_UNANSWERED}: {}", reason.trim()));
+        let status = status.clone();
+        Some(Self::with_retention_window(&state, status))
+    }
+
+    /// The runtime proved it refused this prompt before the agent saw it. The send ends failed, its
+    /// claim stays spent so nothing here writes it again, and only the owner may retry it.
+    pub(crate) fn fail_rpc_unwritten(&self, send_id: &str, reason: &str) -> Option<ChatSendStatus> {
+        let status = {
+            let mut state = self.state.lock();
+            if !state.rpc_by_id.contains_key(send_id) {
+                return None;
+            }
+            let status = state.by_id.get_mut(send_id)?;
+            if matches!(status.state, ChatSendState::Sent | ChatSendState::Failed) {
+                return None;
+            }
+            let reason = reason
+                .strip_prefix(REJECTED_BEFORE_WRITE)
+                .map_or(reason, |rest| rest.trim_start_matches(':'))
+                .trim();
+            status.state = ChatSendState::Failed;
+            status.error = Some(format!("{REJECTED_BEFORE_WRITE}: {reason}"));
+            status.pending_reason = None;
+            let status = status.clone();
+            state.written_deadlines.remove(send_id);
+            state.owned.remove(send_id);
+            state.held_before_readiness_by_id.remove(send_id);
+            state.terminal_failures.insert(send_id.to_string());
+            state
+                .latest_failure_by_tab
+                .insert(status.tab_id.clone(), send_id.to_string());
+            Self::with_retention_window(&state, status)
+        };
+        // Drop any pre-claimed submit reservation outside the submit_claims lock.
+        drop(self.take_user_submit_claim(send_id));
+        self.wake_owner(&status.tab_id);
+        Some(status)
     }
 
     pub(crate) fn rpc_uncertain_for_launch(

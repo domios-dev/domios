@@ -39,9 +39,15 @@ const MAX_IN_FLIGHT: usize = 32;
 /// Marks a written prompt the agent refused while busy; it stays unconfirmed and is never resent.
 pub(crate) const RPC_REFUSED_WHILE_BUSY: &str = "agent_refused_while_busy";
 
-/// Later transport classification keeps the refusal note; only exact evidence clears it.
+/// Marks an unconfirmed send whose turn ended without the agent's answer, followed by the reason.
+pub(crate) const RPC_TURN_UNANSWERED: &str = "agent_turn_unanswered";
+const REJECTED_BEFORE_WRITE: &str = "runtime_rejected_before_write";
+
+/// Later transport classification keeps the reason; only exact evidence clears it.
 fn rpc_refusal_note(error: Option<String>) -> Option<String> {
-    error.filter(|error| error.starts_with(RPC_REFUSED_WHILE_BUSY))
+    error.filter(|error| {
+        error.starts_with(RPC_REFUSED_WHILE_BUSY) || error.starts_with(RPC_TURN_UNANSWERED)
+    })
 }
 
 pub use codeterm_types::agent::delivery::{ChatSendState, ChatSendStatus};
