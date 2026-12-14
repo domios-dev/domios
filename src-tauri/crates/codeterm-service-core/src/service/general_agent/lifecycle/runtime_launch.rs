@@ -235,7 +235,17 @@ fn launch(
         resolution.model.as_deref(),
         selection.reasoning_effort.as_deref(),
     )?;
-    let prompt = instructions::render_system_prompt(
+    let current_prompt = session_id.as_ref().and_then(|_| {
+        mux.read()
+            .get_tab(&tab_id)?
+            .agent_runtime_config
+            .as_ref()?
+            .get("systemPrompt")?
+            .as_str()
+            .map(str::to_owned)
+    });
+    let prompt = instructions::render_resumed_system_prompt(
+        current_prompt.as_deref(),
         svc.configuration().general_agent.capability_hints,
         provider,
         Some(&svc.mem),

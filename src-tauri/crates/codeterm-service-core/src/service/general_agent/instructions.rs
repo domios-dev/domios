@@ -201,6 +201,41 @@ pub fn render_system_prompt(
     )
 }
 
+/// The text for a General chat that continues. A new memory snapshot alone keeps the text the chat
+/// already has: any change to it makes the provider read the whole conversation again.
+pub fn render_resumed_system_prompt(
+    current: Option<&str>,
+    capability_hints: bool,
+    provider_name: &str,
+    mem: Option<&std::sync::Arc<crate::mem::MemManager>>,
+) -> String {
+    let frame = compose_general_prompt_with_mem_at(
+        &general_dir(),
+        provider_name,
+        MEMORY_SNAPSHOT_SLOT,
+        None,
+        mem.map(|m| m.as_ref()),
+    );
+    match current.filter(|current| same_apart_from_snapshot(current, &frame)) {
+        Some(current) => current.to_owned(),
+        None => render_system_prompt(capability_hints, provider_name, mem),
+    }
+}
+
+const MEMORY_SNAPSHOT_SLOT: &str = "\u{0}memory-snapshot\u{0}";
+
+fn same_apart_from_snapshot(current: &str, frame: &str) -> bool {
+    let Some((before, after)) = frame.split_once(MEMORY_SNAPSHOT_SLOT) else {
+        return false;
+    };
+    current
+        .strip_prefix(before)
+        .and_then(|rest| rest.rfind(after).map(|at| &rest[at + after.len()..]))
+        .is_some_and(|hints| {
+            hints.is_empty() || hints.starts_with(super::capability_hints::HEADING)
+        })
+}
+
 fn runtime_capability_hints(dir: &std::path::Path, enabled: bool) -> Option<String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

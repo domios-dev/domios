@@ -581,8 +581,8 @@ export function isQuerySettingChange(session, reusable, { nextModel, nextEffort,
     || nextAllowBypass !== Boolean(session.allowDangerouslySkipPermissions);
 }
 
-// Only the preset keeps Claude Code's own prompt. A recorded prompt would hide a changed role or task
-// from a resumed session until compaction, so it is rendered fresh.
+// Only the preset keeps Claude Code's own prompt. A recorded prompt keeps the first text until compaction,
+// hiding a changed role or task; the fresh one is byte-equal between turns, so it costs no prompt cache.
 function claudeCodePrompt(append) {
   return { type: "preset", preset: "claude_code", snapshot: false, ...(append ? { append } : {}) };
 }

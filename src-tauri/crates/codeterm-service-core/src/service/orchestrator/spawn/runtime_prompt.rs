@@ -386,7 +386,8 @@ impl crate::service::ServiceContext {
         // A restored thread receives its identity, never a new onboarding turn.
         params.task = None;
         let prompt = if general {
-            crate::service::general_agent::instructions::render_system_prompt(
+            crate::service::general_agent::instructions::render_resumed_system_prompt(
+                current.filter(|_| tab.agent_session_id.is_some()),
                 service.configuration().general_agent.capability_hints,
                 tab.agent_type.as_deref().unwrap_or_default(),
                 Some(&service.mem),
