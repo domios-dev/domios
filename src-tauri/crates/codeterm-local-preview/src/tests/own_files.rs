@@ -380,3 +380,28 @@ fn a_link_above_the_project_opens_and_links_inside_it_stay_refused() {
     );
     assert!(read(&named, &picture).is_err());
 }
+
+#[test]
+fn text_inside_an_own_picture_format_shows_as_a_document_only_when_named() {
+    let layout = Layout::new();
+    let source = |policy: &PreviewPolicy, path: &Path| {
+        let named = path.to_str().unwrap();
+        read_local_preview_file_guarded(named, "document", |path, canonical| {
+            policy.authorize_document(named, path, canonical)
+        })
+        .map(|file| file.data)
+    };
+    for name in ["icon.svg", "scene.gltf"] {
+        let path = layout.write(layout.workspace.join(name));
+        assert_eq!(
+            source(&layout.policy(&[]).with_own_files(), &path).unwrap_err(),
+            "Preview path is not referenced"
+        );
+        let named = layout.policy(&[&path]).with_own_files();
+        assert_eq!(source(&named, &path).unwrap(), "fixture");
+    }
+    let picture = layout.write(layout.workspace.join("shot.png"));
+    assert!(source(&layout.policy(&[&picture]).with_own_files(), &picture).is_err());
+    let code = layout.write(layout.workspace.join("src/password/form.tsx"));
+    assert!(source(&layout.policy(&[]).with_own_files(), &code).is_ok());
+}

@@ -548,3 +548,40 @@ fn an_unnamed_own_board_opens_without_vouching_for_outside_items() {
     open(&own).unwrap();
     assert!(open(&outside).is_err());
 }
+
+#[test]
+fn the_source_of_an_own_svg_opens_once_the_chat_names_it() {
+    let (fixture, tab, _) = fixture();
+    let root = codeterm_local_preview::html_preview::preview_test_root(fixture.temp.path());
+    let icon = root.join("icon.svg");
+    std::fs::write(&icon, "<svg/>").unwrap();
+    let log = fixture.temp.path().join("own.jsonl");
+    append(&log, "nothing named yet");
+    let open = |kind: &str| {
+        super::super::read(
+            &fixture.service,
+            &tab,
+            super::super::OwnFiles::Open,
+            &[],
+            icon.to_str().unwrap(),
+            kind,
+        )
+        .map(|file| file.data)
+    };
+    index(&fixture.service, &tab);
+    assert!(open("image").is_ok());
+    assert_eq!(
+        open("document").unwrap_err(),
+        "Preview path is not referenced"
+    );
+    append(
+        &log,
+        &codeterm_local_preview::artifact_directive::serialize_artifact(
+            "document",
+            &[icon.to_string_lossy().into_owned()],
+        )
+        .unwrap(),
+    );
+    index(&fixture.service, &tab);
+    assert_eq!(open("document").unwrap(), "<svg/>");
+}

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::references::path_key;
-use crate::html_preview::{checked_path, extension, passive_media_mime};
+use crate::html_preview::{checked_path, extension, is_text_media, passive_media_mime};
 
 mod own_files;
 use own_files::{is_grantable, private_places, OwnFolder};
@@ -430,6 +430,20 @@ impl PreviewPolicy {
             return Ok(());
         }
         self.authorize_referenced(requested, canonical)
+    }
+
+    /// A document shows text, so text inside a picture or model format needs the chat to name it.
+    /// `named` is the path as the request spelled it.
+    pub fn authorize_document(
+        &self,
+        named: &str,
+        requested: &Path,
+        canonical: Option<&Path>,
+    ) -> Result<(), String> {
+        if is_text_media(requested) || canonical.is_some_and(is_text_media) {
+            self.authorize_referenced(&checked_path(named)?, None)?;
+        }
+        self.authorize(requested, canonical)
     }
 
     /// Authorizes only what the chat references (or uploads), ignoring `with_own_files`.

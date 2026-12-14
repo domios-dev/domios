@@ -213,6 +213,11 @@ pub(crate) fn is_media_extension(extension: &str) -> bool {
     KINDS.split_whitespace().any(|kind| kind == extension)
 }
 
+/// Media whose source is text, which a chat may show as a document once it names the file.
+pub fn is_text_media(path: &std::path::Path) -> bool {
+    matches!(extension(path).as_str(), "svg" | "gltf")
+}
+
 fn media(path: &std::path::Path, kind: &str) -> Result<(&'static str, u64), String> {
     let ext = extension(path);
     if kind == "canvas" {
@@ -240,7 +245,7 @@ fn media(path: &std::path::Path, kind: &str) -> Result<(&'static str, u64), Stri
         ("video", "webm") => ("video/webm", VIDEO_PREVIEW_FILE_LIMIT),
         ("page", _) => return Err("HTML preview source must use .html or .htm".into()),
         // Text named like a picture would otherwise pass the name rules and show its content.
-        ("document", ext) if is_media_extension(ext) => {
+        ("document", ext) if is_media_extension(ext) && !is_text_media(path) => {
             return Err("Unsupported document file extension".into())
         }
         ("document", _) => ("text/plain", DOCUMENT_PREVIEW_FILE_LIMIT),

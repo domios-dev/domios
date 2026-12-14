@@ -37,27 +37,30 @@ pub(super) const PRIVATE_HOME_FOLDERS: &[&str] = &[
     "Library/Application Support/Google",
 ];
 
-pub(super) fn is_secret_folder(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    matches!(
-        name.as_str(),
-        ".ssh" | ".aws" | ".azure" | ".gnupg" | ".password-store"
-    ) || matches!(
-        name.trim_start_matches('.'),
-        "secret"
-            | "secrets"
-            | "credential"
-            | "credentials"
-            | "password"
-            | "passwords"
-            | "client_secrets"
-            | "private_keys"
-    )
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SecretFolder {
+    /// Also an ordinary name for a feature, such as `src/password`, so program code stays open.
+    Feature,
+    Closed,
+}
+
+/// The strictest secret folder among the parts of a path.
+pub(super) fn secret_folder(path: &str) -> Option<SecretFolder> {
+    path.split('/')
+        .filter_map(|name| match name.to_ascii_lowercase().as_str() {
+            "secret" | "credential" | "password" | "passwords" => Some(SecretFolder::Feature),
+            "secrets" | "credentials" | "client_secrets" | "private_keys" | ".secret"
+            | ".secrets" | ".credential" | ".credentials" | ".password" | ".passwords"
+            | ".client_secrets" | ".private_keys" | ".ssh" | ".aws" | ".azure" | ".gnupg"
+            | ".password-store" => Some(SecretFolder::Closed),
+            _ => None,
+        })
+        .max()
 }
 
 /// Whether a file nobody named needs the chat to name it first. Secret stores and folders always
 /// do; words such as `token` in an ordinary name say nothing about a picture or source code.
-pub(super) fn is_sensitive(relative: &str, in_secret_folder: bool) -> bool {
+pub(super) fn is_sensitive(relative: &str, root: Option<SecretFolder>) -> bool {
     let relative = relative.to_ascii_lowercase();
     let (folders, name) = relative.rsplit_once('/').unwrap_or(("", &relative));
     if folders
@@ -73,13 +76,15 @@ pub(super) fn is_sensitive(relative: &str, in_secret_folder: bool) -> bool {
         _ => (name, ""),
     };
     let folder = folders.rsplit('/').next().unwrap_or_default();
-    if in_secret_folder
-        || folders.split('/').any(is_secret_folder)
-        || is_secret_store(name, extension, folder)
-    {
+    let closed = match secret_folder(folders).max(root) {
+        Some(SecretFolder::Closed) => true,
+        Some(SecretFolder::Feature) => !is_program_code(extension),
+        None => false,
+    };
+    if closed || is_secret_store(name, extension, folder) {
         return true;
     }
-    if is_media_extension(extension) || is_source_code(extension) {
+    if is_media_extension(extension) || is_program_code(extension) || is_shell_script(extension) {
         return false;
     }
     stem.ends_with("_key")
@@ -106,9 +111,14 @@ fn without_backup_suffix(mut name: &str) -> &str {
     }
 }
 
-fn is_source_code(extension: &str) -> bool {
+fn is_shell_script(extension: &str) -> bool {
+    const KINDS: &str = "sh bash zsh fish ps1 bat cmd";
+    KINDS.split_whitespace().any(|kind| kind == extension)
+}
+
+fn is_program_code(extension: &str) -> bool {
     const KINDS: &str = "rs ts tsx mts cts js jsx mjs cjs py go java kt swift m mm c h cc cpp hpp \
-        cs fs rb php lua pl scala dart zig ex exs erl hs ml clj r jl sh bash zsh fish ps1 bat cmd \
+        cs fs rb php lua pl scala dart zig ex exs erl hs ml clj r jl \
         sql html css scss sass less vue svelte graphql proto";
     KINDS.split_whitespace().any(|kind| kind == extension)
 }

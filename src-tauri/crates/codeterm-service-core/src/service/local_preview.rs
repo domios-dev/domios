@@ -192,11 +192,16 @@ pub fn read(
     path: &str,
     kind: &str,
 ) -> Result<LocalPreviewFile, String> {
-    read_with(
-        viewer_policy(svc, tab_id, own_files, configured, &[path.to_owned()]),
-        path,
-        kind,
-    )
+    let paths = [path.to_owned()];
+    // Whether the chat names the file decides here, so the reference index is needed.
+    let needs_reference =
+        kind == "document" && html_preview::is_text_media(std::path::Path::new(path));
+    let policy = if needs_reference {
+        tab_policy(svc, tab_id, own_files, configured, &paths)
+    } else {
+        viewer_policy(svc, tab_id, own_files, configured, &paths)
+    };
+    read_with(policy, path, kind)
 }
 
 pub fn read_owner_share(
@@ -297,7 +302,8 @@ fn read_with(
     kind: &str,
 ) -> Result<LocalPreviewFile, String> {
     let result = policy.and_then(|policy| {
-        let path = policy.location(path);
+        let named = path;
+        let path = policy.location(named);
         let path = path.as_str();
         if kind == "image-original" {
             return html_preview::read_original_image_file(
@@ -323,7 +329,11 @@ fn read_with(
             });
         }
         read_local_preview_file_guarded(path, kind, |path, canonical| {
-            policy.authorize(path, canonical)
+            if kind == "document" {
+                policy.authorize_document(named, path, canonical)
+            } else {
+                policy.authorize(path, canonical)
+            }
         })
     });
     if let Err(error) = &result {

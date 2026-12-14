@@ -1,4 +1,4 @@
-use super::is_sensitive;
+use super::{is_sensitive, SecretFolder};
 
 #[test]
 fn ordinary_project_files_open_whatever_words_they_contain() {
@@ -11,6 +11,10 @@ fn ordinary_project_files_open_whatever_words_they_contain() {
         "src/credential_stamp.rs",
         "public_key.ts",
         "primary_key.rs",
+        "src/password/form.tsx",
+        "src/passwords/list.ts",
+        "api/credential/store.py",
+        "crates/secret/lib.rs",
         "auth.ts",
         "auth-flow.md",
         "docs/password-policy.md",
@@ -28,7 +32,7 @@ fn ordinary_project_files_open_whatever_words_they_contain() {
         "Makefile",
         "notes.txt~",
     ] {
-        assert!(!is_sensitive(path, false), "{path}");
+        assert!(!is_sensitive(path, None), "{path}");
     }
 }
 
@@ -87,16 +91,25 @@ fn files_made_to_hold_secrets_need_a_reference() {
         "secrets/prod.sh",
         "secrets/shot.png",
         "config/credentials/load.rs",
+        "src/password/reset.sh",
+        "src/password/.env.ts",
+        "src/password/prod.yaml",
+        "src/password/shot.png",
+        ".secret/load.rs",
+        "private_keys/load.rs",
+        "src/password/secrets/load.rs",
         ".ssh/config",
         ".aws/config",
     ] {
-        assert!(is_sensitive(path, false), "{path}");
+        assert!(is_sensitive(path, None), "{path}");
     }
 }
 
 #[test]
 fn every_file_of_a_secret_folder_needs_a_reference() {
-    assert!(is_sensitive("prod.yaml", true));
-    assert!(is_sensitive("shot.png", true));
-    assert!(is_sensitive("load.rs", true));
+    for path in ["prod.yaml", "shot.png", "load.rs", "password/load.rs"] {
+        assert!(is_sensitive(path, Some(SecretFolder::Closed)), "{path}");
+    }
+    assert!(is_sensitive("prod.yaml", Some(SecretFolder::Feature)));
+    assert!(!is_sensitive("form.tsx", Some(SecretFolder::Feature)));
 }

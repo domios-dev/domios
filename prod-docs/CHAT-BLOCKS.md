@@ -332,8 +332,9 @@ Files in your own pad and working directory always preview in your own chat.
 Key and sign-in files (such as `.env*`, `id_rsa*`), anything in a folder such as
 `secrets` or `credentials`, data or config files named after a secret, and paths
 through a link inside the folder need the chat to name them. A word such as
-`token` in the name of a picture, media or source file does not matter. A
-picture or media file never opens as a document. A working directory that is a local drive
+`token` in the name of a picture, media or source file does not matter, and
+program code in a folder such as `src/password` opens too. A picture or media
+file never opens as a document, except an SVG or glTF file the chat names. A working directory that is a local drive
 root, the home folder, or a private folder of it (such as `~/.ssh`, `~/.config`),
 or is inside `.git` or Domios data, gives no such right; name the file in the
 chat instead. `<ds-compare>` images have no byte limit; `<ds-image>` accepts PNG and
@@ -488,4 +489,4 @@ collapsed "Embed action" chip in the owner bubble) or `window.domios.openApp(...
 an app is stopped or unavailable, the block shows a calm fallback card with a **Launch & load** or
 **Open** action rather than auto-launching app backends while scrolling.
 
-<!-- revision: 36 -->
+<!-- revision: 37 -->

@@ -5,7 +5,7 @@ use super::{below, denial_key, is_domios_instance_dir, within};
 use crate::html_preview::checked_path;
 
 mod names;
-use names::{is_secret_folder, is_sensitive, PRIVATE_HOME_FOLDERS};
+use names::{is_sensitive, secret_folder, SecretFolder, PRIVATE_HOME_FOLDERS};
 
 /// A folder whose files open without a chat reference.
 pub(super) struct OwnFolder {
@@ -14,7 +14,7 @@ pub(super) struct OwnFolder {
     /// Other spellings a request may use, so foreign paths never reach the disk.
     spelled: Vec<String>,
     denied: Vec<String>,
-    holds_secrets: bool,
+    secret: Option<SecretFolder>,
 }
 
 impl OwnFolder {
@@ -26,7 +26,7 @@ impl OwnFolder {
                 .filter_map(|path| checked_path(&path.to_string_lossy()).ok())
                 .map(|path| denial_key(&path))
                 .collect(),
-            holds_secrets: root_key.split('/').any(is_secret_folder),
+            secret: secret_folder(&root_key),
             root,
             root_key,
             denied,
@@ -38,7 +38,7 @@ impl OwnFolder {
         let named_inside = std::iter::once(&self.root_key)
             .chain(&self.spelled)
             .filter_map(|root| below(&key, root))
-            .any(|relative| !is_sensitive(relative, self.holds_secrets));
+            .any(|relative| !is_sensitive(relative, self.secret));
         if !named_inside || self.is_denied(&key) {
             return false;
         }
@@ -70,8 +70,7 @@ impl OwnFolder {
 
     fn holds(&self, resolved: &Path) -> bool {
         let key = denial_key(resolved);
-        below(&key, &self.root_key)
-            .is_some_and(|relative| !is_sensitive(relative, self.holds_secrets))
+        below(&key, &self.root_key).is_some_and(|relative| !is_sensitive(relative, self.secret))
             && !self.is_denied(&key)
     }
 
