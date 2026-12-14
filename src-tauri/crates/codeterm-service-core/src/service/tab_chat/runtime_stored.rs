@@ -174,6 +174,25 @@ fn store_environment(
     .or_else(|| session_store::default_overlay_for_provider(svc, provider_id))
 }
 
+/// Size of the file that holds only `session`; `None` when the provider keeps no such file.
+pub(crate) fn stored_bytes(svc: &ServiceContext, tab_id: &str, session: &str) -> Option<u64> {
+    let tab = svc.mux.read().get_tab(tab_id).cloned()?;
+    let provider = svc
+        .agent_registry
+        .provider_arc(tab.agent_type.as_deref()?)?;
+    let cwd = tab.cwd.as_deref().unwrap_or_default();
+    let store_env = store_environment(svc, &tab, provider.id());
+    codeterm_plugin::provider_account::with_context(None, || {
+        codeterm_plugin::provider_account::with_store_environment(store_env, || {
+            if !provider.runtime_stored_history_available(cwd, session) {
+                return None;
+            }
+            let path = provider.session_file_path_checked(cwd, session).ok()??;
+            std::fs::metadata(path).ok().map(|file| file.len())
+        })
+    })
+}
+
 /// Whether a chat attach of this tab can page `session` from disk. A bounded live cache
 /// relies on it: rows the cache leaves out stay reachable only through those pages.
 pub(crate) fn readable(

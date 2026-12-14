@@ -194,11 +194,15 @@ async fn run_tracked(
     handed_off: &AtomicBool,
     authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
+    let limit = match &operation {
+        RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
+        _ => std::time::Duration::from_secs(60),
+    };
     let mut guard = OperationZeroizeGuard(operation);
     let invocation = session.invocation.lock().clone();
     let result = codeterm_plugin::provider_account::scope(invocation, async {
         tokio::time::timeout(
-            std::time::Duration::from_secs(60),
+            limit,
             run_inner(svc, session, process, &mut guard.0, handed_off, authority),
         )
         .await
@@ -760,7 +764,14 @@ async fn run_inner(
                     }
                     return outcome;
                 }
-                let reply = process.client.request_guarded(call, Some(guard)).await;
+                let limit = match &*operation {
+                    RuntimeOperation::ResumeThread { .. } => session.recovery.opening_limit(),
+                    _ => rpc::REPLY_LIMIT,
+                };
+                let reply = process
+                    .client
+                    .request_within(call, Some(guard), limit)
+                    .await;
                 if let (Err(err), Some(claim)) = (&reply, &armed_native_suggestion_claim) {
                     if !matches!(err, RuntimeFailure::WrittenAwaitingEvidence) {
                         svc.disarm_native_prompt_suggestion_claim(&context.tab_id, claim);

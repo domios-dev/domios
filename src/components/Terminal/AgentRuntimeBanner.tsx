@@ -65,7 +65,7 @@ export function AgentRuntimeBanner({ state, onRetry, tabId, startupOwned = false
           testId="runtime-chat-notice"
           busy={retrying || fresh.startingNewSession}
           title={retrying ? "Retrying session restore…" : "Session recovery failed"}
-          detail={fresh.actionError ? "A new session didn't start. Try again." : null}
+          detail={fresh.actionError ? "A new session didn't start. Try again." : "Your chat is not lost. Retry to open it again."}
           details={[fresh.actionError, `Recovery stopped after ${restore.attempts} of ${restore.limit} attempts.`, restore.reason].filter(Boolean).join("\n\n")}
           primary={{ label: "Retry", ariaLabel: "Retry session restore", loading: retrying, run: () => { void retry().catch(() => {}); } }}
           secondary={tabId ? freshSessionAction(fresh) : undefined}

@@ -493,7 +493,7 @@ async fn ensure_scoped(
             .map_err(RuntimeFailure::Refused)?;
     }
     let cancellation = session.recovery.observe();
-    let permit = tokio::time::timeout(Duration::from_secs(60), session.gate.acquire())
+    let permit = tokio::time::timeout(session.recovery.opening_limit(), session.gate.acquire())
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
         .map_err(|_| RuntimeFailure::Superseded)?;

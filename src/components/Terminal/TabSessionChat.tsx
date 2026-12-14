@@ -971,7 +971,7 @@ function TabSessionChatBody({
     composerProviderName, identityLabel, showChatComposer, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
 
   const questionOpen = effectiveChatBackend && composerActivity.kind === "waiting-on-user";
-  const toolbarOnStop = canInterrupt && (questionOpen || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
+  const toolbarOnStop = canInterrupt && (questionOpen || runtime.state?.openingLarge || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
   const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
   const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;
   const composerUnavailableReason = remoteChat.sendUnavailableReason ?? ptyComposerPlaceholder ?? authBlockedSummary?.composerReason ?? (accessRecovery && composerError?.access?.kind === "signIn" ? "Sign in to send messages." : null);
@@ -1110,7 +1110,7 @@ function TabSessionChatBody({
           asks={asks}
           deliverySends={deliverySends}
           claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
-          agentActivityKind={agentActivity.kind}
+          agentActivityKind={agentActivity.kind} openingLargeChat={runtime.state?.openingLarge}
           agentActive={agentActivity.active}
           selected={messageSelection.selected}
           selecting={messageSelection.active}

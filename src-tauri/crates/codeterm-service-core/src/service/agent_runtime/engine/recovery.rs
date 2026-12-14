@@ -10,6 +10,9 @@ pub(crate) struct TestProcessFactory(
 const ATTEMPT_LIMIT: u8 = 2;
 const RECOVERY_WINDOW: Duration = Duration::from_secs(60);
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Above this much stored history an agent may need minutes to load the chat.
+const LARGE_CHAT_BYTES: u64 = 200 * 1024 * 1024;
+const LARGE_CHAT_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 struct Budget {
@@ -52,16 +55,30 @@ pub(in crate::service::agent_runtime) struct Control {
     terminal: Mutex<Option<RuntimeFailure>>,
     exhausted: Mutex<Option<(u32, u32)>>,
     recovering: Mutex<Option<model::RuntimeRestoreState>>,
+    opening_large: AtomicBool,
 }
 
 impl Control {
+    pub(in crate::service::agent_runtime) fn opening_large(&self) -> bool {
+        self.opening_large.load(Ordering::Acquire)
+    }
+
+    /// How long this start may take to bring the stored chat back.
+    pub(in crate::service::agent_runtime) fn opening_limit(&self) -> Duration {
+        if self.opening_large() {
+            LARGE_CHAT_TIMEOUT
+        } else {
+            ATTEMPT_TIMEOUT
+        }
+    }
+
     pub(in crate::service::agent_runtime) fn cancel(&self) {
         self.cancelled.send_replace(false);
     }
 
     pub(in crate::service::agent_runtime) fn cancel_for_stop(&self) -> bool {
         self.cancelled.send_replace(true);
-        self.active()
+        self.active() || self.opening_large()
     }
 
     pub(super) fn active(&self) -> bool {
@@ -91,6 +108,18 @@ pub(super) fn overlay_snapshot(session: &Session, snapshot: &mut model::RuntimeS
     if snapshot.state == "loading" && snapshot.restore_state.is_none() {
         snapshot.restore_state = session.recovery.recovering_state();
     }
+    snapshot.opening_large = snapshot.state == "loading" && session.recovery.opening_large();
+}
+
+async fn large_chat(svc: &ServiceContext, tab: &str, thread: &str) -> bool {
+    let (svc, tab, thread) = (svc.clone(), tab.to_owned(), thread.to_owned());
+    codeterm_plugin::js_runtime::spawn_blocking(move || {
+        crate::service::tab_chat::runtime_stored::stored_bytes(&svc, &tab, &thread)
+    })
+    .await
+    .ok()
+    .flatten()
+    .is_some_and(|bytes| bytes > LARGE_CHAT_BYTES)
 }
 
 pub(super) fn apply_degraded(session: &Session, epoch: u64, reason: &RuntimeFailure) {
@@ -110,6 +139,7 @@ struct Active<'a>(&'a Control);
 impl Drop for Active<'_> {
     fn drop(&mut self) {
         self.0.active.store(false, Ordering::Release);
+        self.0.opening_large.store(false, Ordering::Release);
         self.0.recovering.lock().take();
     }
 }
@@ -190,7 +220,23 @@ pub(super) async fn ensure(
         .flatten();
     let mut budget = Budget::default();
     let _active = Active(&session.recovery);
-    let mut deadline = Instant::now() + ATTEMPT_TIMEOUT;
+    let alive = session
+        .process
+        .lock()
+        .as_ref()
+        .is_some_and(|process| process.ended.borrow().is_none());
+    let loaded = initial_failure.is_none()
+        && alive
+        && matches!(session.state.lock().phase, RuntimePhase::Ready);
+    let large = match resume.as_ref().filter(|_| !loaded) {
+        Some(resume) => large_chat(svc, tab, &resume.thread).await,
+        None => false,
+    };
+    session
+        .recovery
+        .opening_large
+        .store(large, Ordering::Release);
+    let mut deadline = Instant::now() + session.recovery.opening_limit();
     let trigger = if initial_failure.is_some() {
         "provider_restart"
     } else {
@@ -250,7 +296,11 @@ pub(super) async fn ensure(
                 publish(svc, tab, session);
             }
             retrying = true;
-            deadline = next_deadline;
+            deadline = if large {
+                Instant::now() + LARGE_CHAT_TIMEOUT
+            } else {
+                next_deadline
+            };
         }
         let attempt = async {
             let old = session.process.lock().clone();
@@ -278,7 +328,7 @@ pub(super) async fn ensure(
             ensure_locked(svc, tab, &session.provider, config, session, fork, exact).await
         };
         let bounded = tokio::time::timeout_at(deadline, attempt);
-        let result = if retrying {
+        let result = if retrying || large {
             tokio::select! {
                 biased;
                 _ = cancelled.changed() => {
@@ -303,6 +353,16 @@ pub(super) async fn ensure(
             Ok(()) => {
                 session.recovery.reset();
                 return Ok(());
+            }
+            // Another attempt would load the whole chat from the start; only the person asks for that.
+            Err(reason)
+                if large
+                    && transient(&reason)
+                    && !matches!(reason, RuntimeFailure::OwnedCleanupPending(_)) =>
+            {
+                *session.recovery.terminal.lock() = Some(reason.clone());
+                *session.recovery.exhausted.lock() = Some((1, 1));
+                return Err(reason);
             }
             Err(reason) => failure = Some(reason),
         }

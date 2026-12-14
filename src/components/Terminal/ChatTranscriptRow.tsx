@@ -74,6 +74,8 @@ export interface ChatTranscriptRowProps {
   deliverySend?: DeliverySend;
   deliveryView?: DeliveryState;
   deliveryBehindTurn?: boolean;
+  /** The first message waiting while the agent loads a very large chat. */
+  waitsForLargeChat?: boolean;
   /** Set on the next message waiting for the agent: draws the queue line over it and the fold under it. */
   queueHead?: ChatQueueHead;
   /** Set on the queue's last visible message: the head while folded, the newest while open. Renders the fold link under it. */
@@ -147,7 +149,7 @@ function sameRowProps(left: ChatTranscriptRowProps, right: ChatTranscriptRowProp
 
 /** One transcript row; it renders again only when its own message, rails, delivery or selection change. */
 export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySeparator, originProps, reports, asks, liveActivityLabel,
-  deliverySend, deliveryView, deliveryBehindTurn, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
+  deliverySend, deliveryView, deliveryBehindTurn, waitsForLargeChat, queueHead, queueTail, queueFolded, queueFresh, queuePending, sourceOrdinal, selected, joinNext, selecting, cursor, streaming, latestFailedToolCall,
   canContinueTurn, forkable, revertible, ariaLabel, context }: ChatTranscriptRowProps) {
   const { msg, item, origin } = entry;
   const guideQuestion = msg.type === "user" && !origin && !originProps?.origin && !msg.inboundKind && !msg.attachments?.length
@@ -212,6 +214,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userFooter={deliverySend ? <>
               {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
+              {waitsForLargeChat && <p role="status" className="text-xs text-[var(--ct-muted-fg)]">Opening a large chat, this can take a few minutes</p>}
               <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
               <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />

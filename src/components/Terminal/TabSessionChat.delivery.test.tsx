@@ -828,6 +828,23 @@ test("a held send stays one Queued bubble across a degraded runtime and a reload
   }
 });
 
+test("a message waiting for a large chat says so once, offers Stop, and stops saying so when the chat is open", async () => {
+  const tabId = "held-while-opening";
+  const repository = new MemoryChatSendRepository();
+  const held = await heldSendBeforeDegrade(tabId, repository);
+  const { host, root, dispatch } = await renderChat(tabId, { state: "loading", epoch: 2, openingLarge: true }, undefined, undefined, { statuses: [held] });
+  const opening = () => Array.from(host.querySelectorAll('[role="status"]')).filter((line) => line.textContent?.includes("Opening a large chat"));
+  try {
+    assert(opening().length === 1 && heldBubble(host)?.contains(opening()[0]), "the line stands beside the waiting message");
+    assert(host.querySelector('button[aria-label^="Stop"]'), "Stop is offered while the chat opens");
+    await act(async () => dispatch("agent-runtime-state", { tab_id: tabId, session_binding_nonce: "nonce-1", state: { state: "loaded", epoch: 2 } }));
+    assert(opening().length === 0, "the line leaves once the chat is open");
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+    __setChatSendRepositoryForTest(null);
+  }
+});
+
 test("a never-written send settled by a degrade offers Retry across a reload and leaves when dismissed", async () => {
   const tabId = "failed-across-reload";
   const repository = new MemoryChatSendRepository();

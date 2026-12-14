@@ -336,6 +336,13 @@ pub struct RuntimeSnapshot {
         skip_serializing_if = "Option::is_none"
     )]
     pub restore_state: Option<RuntimeRestoreState>,
+    /// The agent is loading a chat big enough to take minutes.
+    #[serde(
+        default,
+        rename = "openingLarge",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub opening_large: bool,
     pub state: String,
     pub epoch: u64,
     #[serde(
@@ -505,6 +512,7 @@ impl RuntimeState {
             } else {
                 self.restore_state.clone()
             },
+            opening_large: false,
             binary_version: self.binary_version.clone(),
             agent_name: self.agent_name.clone(),
             icon_svg: self.icon_svg.clone(),

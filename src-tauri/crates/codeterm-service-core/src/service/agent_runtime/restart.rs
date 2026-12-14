@@ -379,7 +379,15 @@ async fn restart_inner(
         Some(session) => Some(
             tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
                 .await
-                .map_err(|_| RuntimeFailure::Deadline)?
+                .map_err(|_| {
+                    if session.recovery.opening_large() {
+                        RuntimeFailure::Refused(
+                            "This large chat is still opening. Wait until it is open, or stop it first.".into(),
+                        )
+                    } else {
+                        RuntimeFailure::Deadline
+                    }
+                })?
                 .map_err(|_| RuntimeFailure::Superseded)?,
         ),
         None => None,

@@ -100,6 +100,24 @@ fn cancellation_retires_only_the_observed_generation() {
 }
 
 #[test]
+fn a_large_chat_opens_with_its_own_limit_and_stop_reaches_it() {
+    let control = Control::default();
+    assert_eq!(control.opening_limit(), ATTEMPT_TIMEOUT);
+    assert!(!control.cancel_for_stop());
+
+    let pending = control.observe();
+    {
+        let _active = Active(&control);
+        control.opening_large.store(true, Ordering::Release);
+        assert_eq!(control.opening_limit(), LARGE_CHAT_TIMEOUT);
+        assert!(control.cancel_for_stop());
+        assert!(*pending.borrow());
+        assert!(!control.active(), "a first start is not a recovery");
+    }
+    assert!(!control.opening_large());
+}
+
+#[test]
 fn exact_session_recovers_and_resets_budget_after_ready() {
     let source = RUNTIME_FIXTURE_SOURCE.replace(
         "if (op.kind === 'resumeThread') return",
