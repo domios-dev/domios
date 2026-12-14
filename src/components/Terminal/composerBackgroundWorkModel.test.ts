@@ -25,6 +25,24 @@ test("provider background commands keep their task kind and own-session identity
   assert.equal(noOwnCommand.command, undefined);
   assert.equal(withProviderBackgroundWork([], roster({ shell: "" }), "own-session", messages)[0].kind, "unknown");
 });
+test("observed processes join the provider's commands instead of adding to the count", () => {
+  const observed = (pid: number, command: string) => ({ threadId: "own", processId: `os:${pid}:1`, itemId: `os-bg:${pid}:1`, command, cwd: "/w", osPid: pid });
+  const work = (processes: ReturnType<typeof observed>[], running: Record<string, string>, unknown: Record<string, string> = {}) =>
+    withProviderBackgroundWork(composerBackgroundWorkItems([], processes, now), roster(running, { a: "shell", b: "shell", lost: "shell" }, unknown), "own");
+
+  const one = work([observed(1, "sleep 600"), observed(2, "node child.js")], { a: "sleep 600" });
+  assert.deepEqual(one.map(item => [item.rawId, item.processes?.map(member => member.osPid)]), [["a", [1, 2]]]);
+  assert.equal(one[0].helperCount, 1);
+
+  // With several commands only a match decides; an unplaced process is neither counted nor misattributed.
+  const two = work([observed(1, "npm run dev"), observed(2, "node child.js")], { a: "sleep 600", b: "npm run dev" });
+  assert.deepEqual(two.map(item => [item.rawId, item.processes?.map(member => member.osPid)]), [["a", undefined], ["b", [1]]]);
+
+  const withUnknown = composerBackgroundWorkBubble(work([], { a: "sleep 600" }, { lost: "make" }));
+  assert.deepEqual([withUnknown?.commandCount, withUnknown?.unknownCommandCount], [1, 1]);
+  assert.equal(work([observed(1, "node detached.js")], {}).length, 1, "without a known command the process stays visible");
+});
+
 test("PTY background roster remains visible without runtime agent_activity rows and drains on completion", () => {
   const items = withProviderBackgroundWork([], roster({ child: "Inspect source" }, { child: "subagent" }), "own-session");
   assert.equal(composerBackgroundWorkBubble(items)?.count, 1);
@@ -78,6 +96,7 @@ test("maps running terminals and capable-provider subagents into one counted bub
     commandCount: 1,
     subagentCount: 1,
     unknownCount: 0,
+    unknownCommandCount: 0,
     unknownOnly: false,
     items,
   });
@@ -565,7 +584,7 @@ test("reconcileEligibleBackgroundWork enforces 5s per-run delay, resists churn/r
   const mkRun = (id: string, startedAtMs?: number, status = "running", progress?: string) => ({
     id,
     runKey: `root:${id}`,
-    kind: "shell" as const,
+    kind: "terminal" as "terminal" | "shell",
     name: id,
     threadId: "root",
     elapsed: "",
@@ -576,6 +595,8 @@ test("reconcileEligibleBackgroundWork enforces 5s per-run delay, resists churn/r
 
   // 4.9s hidden, 5.0s visible (using trusted start timestamp).
   const t0 = 100_000;
+  const reported = reconcileEligibleBackgroundWork([{ ...mkRun("reported", t0), kind: "shell" }], new Map(), t0);
+  assert.equal(reported.visibleItems.length, 1, "a command the agent put in the background shows at once");
   const at4900 = reconcileEligibleBackgroundWork([mkRun("long", t0)], firstObserved, t0 + 4_900, BACKGROUND_WORK_SHOW_DELAY_MS, revealed);
   assert.equal(at4900.visibleItems.length, 0);
   assert.equal(at4900.nextRevealInMs, 100);

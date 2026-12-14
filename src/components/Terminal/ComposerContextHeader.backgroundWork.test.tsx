@@ -95,7 +95,7 @@ it("views provider process output and asks the bound agent to stop it until comp
   try {
     await act(async () => view.render());
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · fixture.mjs"]');
+    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background command · fixture.mjs"]');
     expect(chip).not.toBeNull();
     await act(async () => chip!.click());
     // Preview and details stay detached until the row is explicitly expanded.
@@ -126,7 +126,7 @@ it("views provider process output and asks the bound agent to stop it until comp
       running: {}, ended: { "opaque-shell": "" }, kinds: { "opaque-shell": "shell" },
       overflow: false, history_incomplete: false, history_initialized: true,
     }));
-    expect(view.host.querySelector('button[aria-label="Background process · fixture.mjs"]')).toBeNull();
+    expect(view.host.querySelector('button[aria-label="Background command · fixture.mjs"]')).toBeNull();
   } finally {
     await act(async () => view.root.unmount());
     __setInvokeForTest(null);
@@ -165,7 +165,7 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
     await act(async () => { await Promise.resolve(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     const linked = view.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
-    const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · build.mjs"]');
+    const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background command · build.mjs"]');
     expect(linked).not.toBeNull();
     expect(bubble?.closest('[role="group"][aria-label="Linked to this tab"]')).toBe(linked);
     await act(async () => { bubble?.click(); });
@@ -194,7 +194,7 @@ it.each(["stopped", "degraded"] as const)("stops a terminal once and renders the
     expect(stopCalls).toHaveLength(1);
     expect(stopCalls[0]).toMatchObject({ tabId: "tab-a", request: { ...authority, threadId: "root", processId: "process-1" } });
     await act(async () => view.setProcesses([]));
-    expect(view.host.querySelector('button[aria-label="Background process · build.mjs"]')).toBeNull();
+    expect(view.host.querySelector('button[aria-label="Background command · build.mjs"]')).toBeNull();
     const result = view.host.querySelector('[role="alert"][aria-label="Background stop unconfirmed"]');
     if (status === "degraded") {
       expect(result?.textContent).toContain("Could not identify the OS processes for build.mjs.");
@@ -215,7 +215,7 @@ it("omits a short-lived terminal chip and reveals one that remains in the roster
   setAgentDescriptors([{ id: "codex", agent_runtime: { backgroundProcesses: true } }] as ProviderDescriptor[]);
   const process = { threadId: "root", processId: "burst", itemId: "terminal", command: "echo fixture", cwd: "C:/work", osPid: null };
   const view = harness([], vi.fn(), undefined, [process]);
-  const chip = () => view.host.querySelector('button[aria-label^="Background process"]');
+  const chip = () => view.host.querySelector('button[aria-label^="Background command"]');
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     await act(async () => view.render());
@@ -305,9 +305,9 @@ it("keeps mixed background work distinct from provider sub-agents", async () => 
   try {
     await act(async () => { view.render(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · mixed.mjs"]');
+    const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background command · mixed.mjs"]');
     expect(bubble).not.toBeNull();
-    expect(bubble!.title).toContain("Background process · mixed.mjs");
+    expect(bubble!.title).toContain("Background command · mixed.mjs");
     await act(async () => { bubble!.click(); });
     const panel = view.host.querySelector('[role="group"][aria-label="Background work"]');
     expect(panel?.querySelector('button[aria-label="Details for mixed.mjs"]')).not.toBeNull();
@@ -393,7 +393,7 @@ it("surfaces OS-observed runtime background commands above the composer on an id
     await act(async () => view.render());
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     const linked = view.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
-    const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label^="Background process ·"]');
+    const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label^="Background command ·"]');
     expect(bubble).not.toBeNull();
     await act(async () => bubble!.click());
     const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]');
@@ -403,7 +403,7 @@ it("surfaces OS-observed runtime background commands above the composer on an id
     await act(async () => details!.click());
     expect(panel?.querySelector("code")?.textContent).toBe(process.command);
     await act(async () => view.setProcesses([]));
-    expect(view.host.querySelector('button[aria-label^="Background process ·"]')).toBeNull();
+    expect(view.host.querySelector('button[aria-label^="Background command ·"]')).toBeNull();
   } finally {
     await act(async () => view.root.unmount());
   }
@@ -437,7 +437,7 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
   try {
     await act(async () => view.render());
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process · build.sh check"]');
+    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background command · build.sh check"]');
     expect(chip).not.toBeNull();
     await act(async () => chip!.click());
     let panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
@@ -466,7 +466,7 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     await act(async () => { resolveStop({ status: "stopped", snapshot: snapshot([]) }); });
     await act(async () => view.setProcesses([]));
 
-    // >6 processes caps the visible list at 6 rows plus a "+2 more" overflow row, and 2 groups show "2 background processes".
+    // >6 processes caps the visible list at 6 rows plus a "+2 more" overflow row, and 2 groups show "2 background commands".
     const manyHelpers = {
       ...grouped,
       children: Array.from({ length: 7 }, (_, index) => ({ command: `rustc --crate-${index}`, osPid: 42000 + index })),
@@ -481,7 +481,7 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     };
     await act(async () => view.setProcesses([manyHelpers, secondGroup]));
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    expect(view.host.querySelector('button[aria-label="2 background processes"]')).not.toBeNull();
+    expect(view.host.querySelector('button[aria-label="2 background commands"]')).not.toBeNull();
     panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     const replacementDetails = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for build.sh check"]');
     expect(replacementDetails).not.toBeNull();
@@ -513,7 +513,7 @@ it("labels provider shell cards from roster commands and uses a neutral label in
   try {
     await act(async () => view.render());
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="2 background processes"]')!;
+    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="2 background commands"]')!;
     expect(chip).not.toBeNull();
     await act(async () => chip.click());
     let panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
@@ -536,10 +536,10 @@ it("labels provider shell cards from roster commands and uses a neutral label in
     }));
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
-    const neutralChip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background process"]');
+    const neutralChip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background command"]');
     expect(neutralChip).not.toBeNull();
     expect(view.host.textContent).not.toContain("opaque-raw-unlabelled");
-    expect(panel.querySelector(".ct-bg-row__name")?.textContent).toBe("Background process");
+    expect(panel.querySelector(".ct-bg-row__name")?.textContent).toBe("Background command");
   } finally {
     await act(async () => view.root.unmount());
   }
@@ -592,26 +592,26 @@ it("keeps short churn hidden next to an eligible job, reconciles elapsed time on
     // Delayed chip renders immediately in the plan row even while background work is under 5s.
     expect(host.querySelector('button[aria-label="1 delayed message"]')).not.toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(4_900); });
-    expect(host.querySelector('button[aria-label^="Background process"]')).toBeNull();
+    expect(host.querySelector('button[aria-label^="Background command"]')).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-    expect(host.querySelector('button[aria-label="Background process · long.mjs"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Background command · long.mjs"]')).not.toBeNull();
 
     // Short sibling churning for 4.5s beside an eligible job never counts or flashes.
     await act(async () => setProcs([shortProc, longProc]));
     await act(async () => { await vi.advanceTimersByTimeAsync(4_500); });
-    expect(host.querySelector('button[aria-label="Background process · long.mjs"]')).not.toBeNull();
-    expect(host.querySelector('button[aria-label="2 background processes"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Background command · long.mjs"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="2 background commands"]')).toBeNull();
     await act(async () => setProcs([longProc]));
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
-    expect(host.querySelector('button[aria-label="Background process · long.mjs"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="Background command · long.mjs"]')).not.toBeNull();
 
     // Returning to the tab reconciles elapsed time against Date.now() immediately via visibilitychange.
     await act(async () => setProcs([longProc, returnProc]));
-    expect(host.querySelector('button[aria-label="2 background processes"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="2 background commands"]')).toBeNull();
     vi.setSystemTime(Date.now() + 6_000);
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
-    expect(host.querySelector('button[aria-label="2 background processes"]')).not.toBeNull();
+    expect(host.querySelector('button[aria-label="2 background commands"]')).not.toBeNull();
     expect(host.querySelector('button[aria-label="1 delayed message"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -883,7 +883,7 @@ it("isolates ExpandedOutputPreview across same-id replacement and replaces longe
 
   try {
     await act(async () => renderWith([makeShellMsg("bg_host1_2_A")]));
-    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Background process · watch.mjs"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Background command · watch.mjs"]')!.click());
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Details for watch.mjs"]')!.click());
     expect(outputCalls).toEqual([{ runToken: "bg_host1_2_A" }]);
 
