@@ -134,3 +134,23 @@ fn exact_old_binding_and_explicit_fresh_authority_gate_thread_replacement() {
     attempt.retired_at = Some(2);
     assert!(!permits_rebind(&request, &attempt));
 }
+
+#[test]
+fn a_replaced_thread_carries_the_attempt_only_within_the_same_launch() {
+    let request = RuntimeRestartBinding {
+        mode: RuntimeRestartMode::ThreadReplaced,
+        new_thread: "next".into(),
+        new_nonce: "old".into(),
+        ..request()
+    };
+    let after = resolve_runtime_restart_attempt(&request, &attempt(), "tab", "old")
+        .expect("the live agent keeps its attempt in the new conversation");
+    assert_eq!(after.session_id.as_deref(), Some("next"));
+    assert_eq!(after.session_binding_nonce.as_deref(), Some("old"));
+
+    let relaunched = RuntimeRestartBinding {
+        new_nonce: "new".into(),
+        ..request
+    };
+    assert!(resolve_runtime_restart_attempt(&relaunched, &attempt(), "tab", "new").is_none());
+}

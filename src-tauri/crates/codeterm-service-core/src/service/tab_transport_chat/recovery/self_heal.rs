@@ -142,7 +142,7 @@ impl ServiceContext {
             Ok(_) => {
                 return Err("Automatic restart did not confirm the same resumed session".into())
             }
-            Err(error) => return Err(format!("Automatic restart failed: {error:?}")),
+            Err(error) => return Err(format!("Automatic restart failed: {error}")),
         }
         if let Some(tab) = self.mux.write().get_tab_mut(tab_id).filter(|tab| {
             tab.agent_session_id.as_deref() == Some(expected)

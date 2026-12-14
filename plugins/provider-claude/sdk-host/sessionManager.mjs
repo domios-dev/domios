@@ -57,6 +57,7 @@ import {
   settleStoppedTasks,
   syncBackgroundHandleGeneration,
 } from "./backgroundTasks.mjs";
+import { createConversationReset, isResetCommand } from "./conversationReset.mjs";
 import {
   createSessionRecord,
   createTurnStreamState,
@@ -762,7 +763,7 @@ export class ClaudeSdkSessionManager {
     }
 
     return {
-      threadId: this.session.sessionId,
+      threadId: outcome.threadId ?? this.session.sessionId,
       turnId,
       sendId,
       status: outcome.status,
@@ -793,7 +794,7 @@ export class ClaudeSdkSessionManager {
     reusable.activeToolHandler = this.#buildCanUseTool(turnId, options.controller);
     reusable.midTurnCapability ??= createMidTurnCapability();
     const turn = {
-      turnId, controller: options.controller, query: reusable.queryHandle,
+      turnId, controller: options.controller, query: reusable.queryHandle, userText: options.userText,
       midTurn: createMidTurnInput({ capability: reusable.midTurnCapability }),
       push: (message) => reusable.channel.push(message),
       releasePrompt: () => { void reusable.close("cancelled"); },
@@ -854,6 +855,22 @@ export class ClaudeSdkSessionManager {
     turn.toolsById = streamState.toolsById;
     const handleGeneration = this.liveHandleMeta.get(reusable.queryHandle)?.generation || 0;
     const ctx = this.#streamContext((obs) => reusable.noteObservedState(obs), handleGeneration);
+    const reset = createConversationReset({
+      session: this.session, emit: this.emit, turnId, endsWithTurn: isResetCommand(userText),
+    });
+    ctx.emit = reset.emit;
+    const reportTurnEnd = (status, error) => {
+      if (reset.finish({ status, ...(error ? { error } : {}) })) {
+        this.#emitSessionUpdated();
+        return;
+      }
+      this.emit(makeRpcNotification("turn/completed", {
+        threadId: this.session?.sessionId || "",
+        turnId,
+        status,
+        ...(error ? { error } : {}),
+      }));
+    };
     const reportUnavailableSuggestion = (outcome) => {
       if (!requestedPromptSuggestions) return;
       emitSuggestionDiagnostic(this.emit, true, {
@@ -900,6 +917,7 @@ export class ClaudeSdkSessionManager {
               settle();
               return;
             }
+            reset.observe(msg);
             const guard = validateAndBindRootSession(this.session, msg, {
               onSessionUpdated: () => this.#emitSessionUpdated(),
             });
@@ -937,7 +955,7 @@ export class ClaudeSdkSessionManager {
           streamState.sawUserAccepted = true;
           this.session.persisted = true;
           this.session.identityPinned = true;
-          this.emit(makeRpcNotification("user/delivered", {
+          reset.emit(makeRpcNotification("user/delivered", {
             threadId: this.session.sessionId,
             turnId,
             sendId: sendId || null,
@@ -964,14 +982,7 @@ export class ClaudeSdkSessionManager {
         settleStoppedTasks(this.session, this.emit, this.session?.sessionId, turnId);
       }
 
-      if (!this.closed && emittedTurnStarted) {
-        this.emit(makeRpcNotification("turn/completed", {
-          threadId: this.session?.sessionId || "",
-          turnId,
-          status,
-          ...(error ? { error } : {}),
-        }));
-      }
+      if (!this.closed && emittedTurnStarted) reportTurnEnd(status, error);
       const completedOwnerTurn = retainLiveQuery && !this.closed
         && status === "completed"
         && (streamState.sawUserAccepted || cliStarted)
@@ -980,7 +991,7 @@ export class ClaudeSdkSessionManager {
       // A turn the CLI itself stopped leaves its background commands running in the same process.
       const stoppedInPlace = retainLiveQuery && !this.closed && status === "interrupted" && streamState.sawResult;
       keepAlive = (completedOwnerTurn || stoppedInPlace) && !streamEndOutcome && !reusable.isDead();
-      if (completedOwnerTurn && promptSuggestionsEnabled) {
+      if (completedOwnerTurn && promptSuggestionsEnabled && reset.previousId() === null) {
         armSuggestion = { threadId: this.session.sessionId, turnId, diagnosticsEnabled: suggestionDiagnosticsEnabled };
       } else {
         const unavailable = controller.signal.aborted || this.closed
@@ -988,21 +999,14 @@ export class ClaudeSdkSessionManager {
           : streamEndOutcome || "not_started_status";
         reportUnavailableSuggestion(promptSuggestionsEnabled ? unavailable : "disabled_provider");
       }
-      return { status, error, userAccepted: streamState.sawUserAccepted };
+      return { status, error, userAccepted: streamState.sawUserAccepted, threadId: reset.previousId() };
     } catch (error) {
       const status = controller.signal.aborted ? "interrupted" : "failed";
       const reported = redactText(error instanceof Error ? error.message : String(error), this.secrets);
       const message = status === "failed" ? reusable.stderrTail.describe(reported, this.secrets) : reported;
-      if (!this.closed && emittedTurnStarted) {
-        this.emit(makeRpcNotification("turn/completed", {
-          threadId: this.session?.sessionId || "",
-          turnId,
-          status,
-          error: message,
-        }));
-      }
+      if (!this.closed && emittedTurnStarted) reportTurnEnd(status, message);
       reportUnavailableSuggestion(status === "interrupted" ? "cancelled" : "error");
-      return { status, error: message, userAccepted: streamState.sawUserAccepted };
+      return { status, error: message, userAccepted: streamState.sawUserAccepted, threadId: reset.previousId() };
     } finally {
       this.#cancelPendingControls("Turn ended before decision");
       if (this.activeTurn?.turnId === turnId) {

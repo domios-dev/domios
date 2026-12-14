@@ -718,7 +718,7 @@ fn completed_oneshot_reports_and_keeps_history() {
     assert_eq!(delivered[0].0, "report-tab");
     assert_eq!(
         delivered[0].1,
-        "<domios from=\"system\" context=\"cron:settle:success\">Cron run settle-run completed with status Success. Summary: settle-summary-token</domios>"
+        "<domios from=\"system\" context=\"cron:settle:success\">Cron run settle-run completed with status success. Summary: settle-summary-token</domios>"
     );
     let store = cron.lock();
     assert!(store.get(&job_id).is_none());

@@ -63,8 +63,10 @@ impl ServiceContext {
             return "no report target".into();
         };
         let report = format!(
-            "Cron run {} completed with status {:?}. Summary: {}",
-            end.run_id, end.status, end.summary
+            "Cron run {} completed with status {}. Summary: {}",
+            end.run_id,
+            cron_status_slug(&end.status).replace('_', " "),
+            end.summary
         );
         let envelope =
             MessageEnvelope::codeterm_reminder(cron_end_context(&plan.name, &end.status));

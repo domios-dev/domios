@@ -1,6 +1,7 @@
 use super::super::engine::{self, Session};
 use super::super::events::{self, RuntimeEvent};
 use super::super::model::{RuntimeFailure, RuntimePhase};
+use super::super::thread_replace;
 use crate::service::tab_chat::runtime_stored::bootstrap_origin;
 use crate::service::MuxEmitCause;
 use crate::service::ServiceContext;
@@ -24,7 +25,17 @@ pub(in crate::service::agent_runtime) async fn publish_live_events(
     events: Vec<AgentRuntimeEvent>,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
-    publish_with_origin(svc, session, epoch, events, at, true).await
+    let (events, next) = thread_replace::split(events);
+    let Some(next) = next else {
+        return publish_with_origin(svc, session, epoch, events, at, true).await;
+    };
+    let hold = thread_replace::Hold::new(session);
+    let published = publish_with_origin(svc, session, epoch, events, at, true).await;
+    let replaced = thread_replace::commit(svc, session, epoch, &next).await;
+    drop(hold);
+    let tab = session.context.lock().tab_id.clone();
+    svc.wake_user_owner_on_state_change(&tab);
+    replaced.and(published)
 }
 
 /// Input the agent gave back unread: it failed for good, so only the person sends it again.

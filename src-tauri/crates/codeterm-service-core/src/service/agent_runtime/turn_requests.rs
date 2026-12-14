@@ -971,11 +971,21 @@ pub(super) fn waiting(session: &Session, epoch: u64) -> bool {
     })
 }
 
+/// The thread these requests were written to is gone, so none of them keeps the next submit waiting.
+pub(super) fn retire_replaced_thread(session: &Session) {
+    for pending in session.turn_requests.lock().values() {
+        pending.settled.store(true, Ordering::Release);
+    }
+}
+
 pub(crate) const ACTIVE_TURN_HOLD: &str = "held_active_turn";
 
 /// A declared turn-scoped submit owns its turn until its reply, so another submit while a turn
 /// is outstanding would be a concurrent prompt the runtime never declared it accepts.
 pub(crate) fn holds_new_submit(session: &Session) -> bool {
+    if session.maps.lock().replacing_thread() {
+        return true;
+    }
     if !submit_owns_turn(session) {
         return false;
     }

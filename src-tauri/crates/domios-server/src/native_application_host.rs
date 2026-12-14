@@ -71,7 +71,10 @@ impl ApplicationHost for NativeApplicationHost {
                 let result = match completion {
                     NativeHostCompletion::Completed(NativeHostResult::NativeUpdateApply(result)) => result,
                     NativeHostCompletion::Rejected(reason) => { withdraw = sequence == 0; return Err(admission_error(reason)); },
-                    NativeHostCompletion::Uncertain(reason) => return Err(format!("native update outcome uncertain; execution will not be replayed: {reason:?}")),
+                    NativeHostCompletion::Uncertain(reason) => {
+                        log::warn!("[native-update] outcome uncertain: {reason:?}");
+                        return Err("native update outcome uncertain; execution will not be replayed".into());
+                    }
                     _ => return Err("invalid native updater reply".into()),
                 };
                 if result.operation_id != operation_id || result.connection != connection || result.sequence <= sequence {
@@ -140,7 +143,14 @@ fn admission_error(reason: codeterm_types::native_host::NativeHostRejection) -> 
         codeterm_types::native_host::NativeHostRejection::UpdateAdmission { reason } => {
             reason.error()
         }
-        other => format!("native update refused: {other:?}"),
+        // The install failure classifier reads this phrase and offers a relaunch.
+        codeterm_types::native_host::NativeHostRejection::NotAttached => {
+            "the native host is unavailable".into()
+        }
+        other => {
+            log::warn!("[native-update] refused by the host: {other:?}");
+            "The update was not started. Restart Domios, then update again.".into()
+        }
     }
 }
 

@@ -3,6 +3,9 @@ import type { NormalizedChatMessage } from "./types";
 
 const COMMAND_TAG = /<command-(name|message|args)>([\s\S]*?)<\/command-\1>/g;
 const ECHO_WINDOW_MS = 60_000;
+/** A CLI records a command under its main name, whichever alias was typed. */
+const COMMAND_ALIASES: Readonly<Record<string, string>> = { cost: "usage", stats: "usage", new: "clear", reset: "clear" };
+const mainCommand = (text: string) => text.replace(/^\/([\w-]+)/, (typed, name: string) => COMMAND_ALIASES[name] ? `/${COMMAND_ALIASES[name]}` : typed);
 
 /** The text the user typed, when `content` is nothing but the tagged record a CLI writes for a slash command. */
 export function typedCommandText(content: string): string | null {
@@ -27,7 +30,7 @@ export function withoutRepeatedCommands(rows: NormalizedChatMessage[]): Normaliz
     const sentAt = timestampMs(row.timestamp);
     const record = typed.findIndex((command, at) => {
       const recordedAt = timestampMs(rows[at].timestamp);
-      return command === text && !hidden.has(at) && rows[at].sourceSessionId === row.sourceSessionId
+      return command !== null && mainCommand(command) === mainCommand(text) && !hidden.has(at) && rows[at].sourceSessionId === row.sourceSessionId
         && sentAt != null && recordedAt != null && Math.abs(recordedAt - sentAt) <= ECHO_WINDOW_MS;
     });
     if (record >= 0) hidden.add(record);

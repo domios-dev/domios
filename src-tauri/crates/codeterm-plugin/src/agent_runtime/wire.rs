@@ -314,7 +314,7 @@ impl RuntimeFailure {
 
 impl std::fmt::Display for RuntimeFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.message)
+        f.write_str(&self.message)
     }
 }
 impl std::error::Error for RuntimeFailure {}
@@ -910,6 +910,11 @@ pub enum AgentRuntimeEvent {
     },
     ThreadReverted {
         thread_id: String,
+    },
+    /// The agent left this thread by its own command and goes on in a new one. Last in its batch.
+    ThreadReplaced {
+        thread_id: String,
+        new_thread_id: String,
     },
     SessionTitle {
         thread_id: String,

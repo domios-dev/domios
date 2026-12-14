@@ -211,6 +211,11 @@ pub(crate) fn render_human(value: &serde_json::Value) -> String {
     if let Some(detail) = detail {
         lines.push(format!("detail: {detail}"));
     }
+    if let Some(next) = value.get("retriedAs").and_then(|v| v.as_str()) {
+        lines.push(format!(
+            "The owner is trying again; poll `domios secret status {next}`."
+        ));
+    }
     if status == "pending" {
         lines.push("Ask the owner to fill the masked Secure Input card in Domios; poll with `domios secret status`.".into());
     }

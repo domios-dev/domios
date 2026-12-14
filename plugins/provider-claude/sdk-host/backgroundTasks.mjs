@@ -292,6 +292,11 @@ function emitFullSnapshot(emit, session, threadId, turnId, reason) {
   }));
 }
 
+/** Work that outlived the conversation belongs to the new thread's list. */
+export function emitReplacedSessionTasks(emit, session) {
+  if (hasLiveBackgroundTasks(session)) emitFullSnapshot(emit, session, session.sessionId, null, "session_replaced");
+}
+
 function appendRecentStep(task, stepText) {
   if (!stepText) return;
   task.recentSteps ??= [];

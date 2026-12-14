@@ -364,12 +364,7 @@ impl ServiceContext {
                         .lifecycle_port()
                         .agent_restart(id, false, super::agent_lifecycle::DEFAULT_GRACE_SECS)
                         .map(|_| ())
-                        .map_err(|reason| match reason {
-                            super::agent_lifecycle::AgentRestartError::NotFound(reason)
-                            | super::agent_lifecycle::AgentRestartError::BadRequest(reason)
-                            | super::agent_lifecycle::AgentRestartError::Internal(reason) => reason,
-                            other => format!("{other:?}"),
-                        });
+                        .map_err(|error| error.to_string());
                 }
                 if self.tab_chat_backing(id).is_some() {
                     self.chatbackend_reopen_if_restored(id).map(|_| ())

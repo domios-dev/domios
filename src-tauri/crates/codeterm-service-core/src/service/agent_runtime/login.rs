@@ -515,8 +515,6 @@ fn run_failure_reason(failure: &RuntimeFailure) -> String {
     let RuntimeFailure::Refused(reason) = failure else {
         return format!("Sign-in failed: {failure}");
     };
-    let tag = format!("{:?}: ", RuntimeFailureCode::ProviderRefused);
-    let reason = reason.strip_prefix(&tag).unwrap_or(reason);
     if reason.starts_with("Sign-in") {
         reason.to_owned()
     } else {
