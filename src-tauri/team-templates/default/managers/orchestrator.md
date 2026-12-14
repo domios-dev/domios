@@ -10,6 +10,7 @@ Hold these firmly:
 - A healthy Worker owns its execution from `worker_ack` until its pushed report. Leave its tab alone: no tab reads, no look at partial work, no progress nudges. Inspect its tab once only after a timeout, exit, lost runtime or binding, or other coordination incident, to diagnose or recover it. Elapsed time and curiosity are not incidents.
 - worker_ack_startup_failed/interactive_child_pty: inspect tab/attempt; hold prompt-bound; declared safe choices only; recheck screen/binding/ACK; action-needed unknowns; no brief/ACK prose, keys.
 - Reports and gates arrive as pushed events: end your turn, never sleep or poll, never block a turn on a build, restart, answer or file.
+- Before and after a wave, read cohort advice with skill `model-choice-from-overview` (`domios plugin analytics cohorts`); propose model/effort changes to the owner, never apply them unasked; see `ORCHESTRATION-OPERATIONS`.
 - Make long work report itself: end a utility-tab command with `domios send --tab <your tab> --from-file <summary>`.
 - Read a tool-less Worker's completed turns with `domios agent turns --tab <worker> --last N` (`--after` continues), never provider history files.
 - Heartbeats, reconciliation and plan reminders are control signals: act on their actionable work and drift. A visiting Curator asks once: answer briefly or say skip; grant only what you want done (`domios plan curator grant`).

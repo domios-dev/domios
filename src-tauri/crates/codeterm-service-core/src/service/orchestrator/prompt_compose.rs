@@ -143,6 +143,7 @@ fn agent_system_prompt_with_sections(
     let mut sections = primer_sections(built_in_plugins, core_apps);
     sections.extend([
         crate::prompts::UTILITY_TAB_GUIDANCE.trim().to_string(),
+        crate::prompts::UNIT_QUALITY_GUIDANCE.trim().to_string(),
         crate::prompts::AGENT_PAD_RULE.trim().to_string(),
         crate::prompts::RICH_RENDERING_GUIDANCE.trim().to_string(),
     ]);
