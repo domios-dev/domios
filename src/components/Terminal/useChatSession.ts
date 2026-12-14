@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 import { invoke, listen, type UnlistenFn } from "../../lib/bridge";
-import { SOURCE_END, transcriptBackfillCursor, transcriptRows, transcriptOffsetKind } from "@codeterm/chat-core";
+import { SOURCE_END, transcriptBackfillCursor, transcriptOffsetKind } from "@codeterm/chat-core";
 import type {
   NormalizedChatMessage as ChatMessage,
   TranscriptBatch,
@@ -134,6 +134,8 @@ export function useChatSession({
   showLiveTools = false,
   activityKind,
   mountedRangeKeysRef,
+  userScrollingRef,
+  beforeRevealRef,
 }: {
   tabId: string;
   cwd?: string | null;
@@ -160,6 +162,8 @@ export function useChatSession({
   /** The tab's agent activity; a turn ending re-reads held system sends once. */
   activityKind?: TabActivity["kind"];
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
+  userScrollingRef?: MutableRefObject<boolean>;
+  beforeRevealRef?: MutableRefObject<(() => void) | null>;
 }) {
   const activatedRef = useRef(false);
   if (active) activatedRef.current = true;
@@ -487,13 +491,13 @@ export function useChatSession({
         cursor: res.start_offset,
         consumedBytes: offsetKind === "items" ? 0 : Math.min(beforeOffset, res.end_offset) - res.start_offset,
         rows: page.length,
-        messages: transcriptRows(readTranscriptWindow(windowKeyRef.current).transcript, transcriptOrder),
+        messages: page,
       } : null;
     } catch (e) {
       if (isCurrentOlderRead(generationAtRequest, signal)) onErrorRef.current?.(e instanceof Error ? e.message : String(e));
       return null;
     }
-  }, [commitBatch, isCurrentOlderRead, tabId, transcriptOrder]);
+  }, [commitBatch, isCurrentOlderRead, tabId]);
 
   const loadHistoryPage = useCallback(async (message: ChatMessage, signal: AbortSignal) => {
     const marker = message.timelineMarker;
@@ -527,6 +531,8 @@ export function useChatSession({
     transcriptOrder,
     liveToolsScope: showLiveTools ? `${windowKey}|${sessionBindingNonce ?? ""}` : null,
     mountedRangeKeysRef,
+    userScrollingRef,
+    beforeRevealRef,
     cwd,
     queueSendsBehindTurn,
     localAttempt,

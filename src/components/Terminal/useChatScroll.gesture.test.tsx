@@ -264,23 +264,24 @@ async function main() {
     await act(async () => fire("scrollend"));
     assert.equal(hook.gestureOwned, false, "keyboard scroll settles on scrollend");
 
-    // 3. Manual Load earlier ("top" prepend): keeps scrollTop at 0 and suppresses newer-row bounce past the 300-row cap.
+    // 3. Manual Load earlier from the newest message: leaves it, stays in place and never bounces back past the 300-row cap.
     nativeTop = height - 400;
     newerCount = 0;
     newerReveals = 0;
-    await act(async () => hook.prepareForHistoryPrepend("top"));
+    const readingAt = nativeTop;
+    await act(async () => hook.prepareForHistoryPrepend(true));
     newerCount = 100;
     height += 1200;
     await act(async () => root.render(<Fixture active revision={15} firstId="older-1" />));
-    assert.equal(nativeTop, 0, "manual Load earlier keeps the focused top control in view");
+    assert.equal(nativeTop, readingAt + 1200, "manual Load earlier keeps the row being read in place");
     assert.equal(newerReveals, 0, "sliding the window older never bounces back via revealNewer");
     assert.equal(followTail.current, false);
 
     // Repeating past the reading cap continues sliding older without bouncing.
-    await act(async () => hook.prepareForHistoryPrepend("top"));
+    await act(async () => hook.prepareForHistoryPrepend(true));
     newerCount = 200;
     await act(async () => root.render(<Fixture active revision={16} firstId="older-2" />));
-    assert.equal(nativeTop, 0);
+    assert.equal(nativeTop, readingAt + 1200);
     assert.equal(newerReveals, 0);
 
     // 4. Keyboard PageDown from mid-history: blocks writes and newer-page reveal until after scrollend completes.

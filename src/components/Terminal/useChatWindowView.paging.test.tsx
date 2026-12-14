@@ -45,7 +45,7 @@ async function mount(start: number, end: number, loadedRows = rows(start, end),
         const messages = rows(from, cursor);
         setTranscript(current => reduceTranscript(current, { kind: "backfill", authority,
           range: { start: from, end: cursor, unit: "items" }, rows: messages }).state);
-        return { cursor: from, consumedBytes: 0, rows: messages.length, messages: [...messages, ...loadedRows] };
+        return { cursor: from, consumedBytes: 0, rows: messages.length, messages };
       },
     });
     return <><button onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
@@ -225,7 +225,7 @@ it("a leading archive gap uses only the top paging control and disappears when e
 it("a scan-limited initial window reveals exactly one batch without filling unused capacity", async () => {
   const mounted = await mount(300, 367, rows(300, 367), undefined, true);
   expect(mounted.view().enrichedMessages).toHaveLength(67);
-  expect(mounted.view().backfillNotice).toBeNull();
+  expect(mounted.view().backfillNotice).toBe("limit");
   const previous = mounted.view().enrichedMessages.map(entry => entry.msg.id);
   await act(async () => mounted.host.querySelector("button")!.click());
   expect(mounted.view().enrichedMessages).toHaveLength(167);
@@ -235,7 +235,7 @@ it("a scan-limited initial window reveals exactly one batch without filling unus
 
 it("a top paging action crosses multiple byte-bounded scans until an older visible page is filled", async () => {
   const mounted = await mount(300, 367, rows(300, 367), undefined, 12);
-  expect(mounted.view().backfillNotice).toBeNull();
+  expect(mounted.view().backfillNotice).toBe("limit");
   await act(async () => mounted.host.querySelector("button")!.click());
   expect(mounted.requests()).toBe(13);
   expect(mounted.view().enrichedMessages).toHaveLength(167);

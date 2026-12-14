@@ -1,8 +1,9 @@
 import { act, useRef, type MutableRefObject } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it } from "vitest";
-import { transcriptRowCount, transcriptRows, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
+import { transcriptRowCount, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
 import { timelineSourceIds } from "./chatPagingModel";
+import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
 import { useChatWindowView } from "./useChatWindowView";
 
@@ -36,12 +37,15 @@ async function mount(pages: number, pageAt = storedPage) {
     const rows = pageAt(start / MB);
     const outcome = commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before }, rows }, !followTail.current);
     return outcome === "adopted"
-      ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: transcriptRows(readTranscriptWindow(KEY).transcript) } : null;
+      ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: rows } : null;
   };
+  const userScrolling = { current: false };
+  const mountedRange: MutableRefObject<MountedEnrichRange | null> = { current: null };
   function Harness() {
     followTail = useRef(true);
     const { anchorKey, transcript } = useTranscriptWindow(KEY);
-    view = useChatWindowView({ tabId: "huge", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage });
+    view = useChatWindowView({ tabId: "huge", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage,
+      userScrollingRef: userScrolling, mountedRangeKeysRef: mountedRange });
     return null;
   }
   root = createRoot(document.createElement("div"));
@@ -51,7 +55,8 @@ async function mount(pages: number, pageAt = storedPage) {
     await act(async () => { await run(); });
     return reads;
   };
-  return { view: () => view, step };
+  const commit = () => act(async () => root!.render(<Harness />));
+  return { view: () => view, step, commit, userScrolling, mountedRange };
 }
 
 const shownIds = (view: ReturnType<typeof useChatWindowView>) => view.enrichedMessages.map(entry => entry.msg.id);
@@ -95,7 +100,30 @@ it("stops after one bounded step over silent history and continues from the curs
     reads.push(await chat.step(() => chat.view().loadOlder()));
     rested ||= chat.view().backfillNotice === "limit";
   }
-  expect(Math.max(...reads)).toBeLessThanOrEqual(8);
+  // A few pages with rows, then at most eight without any.
+  expect(Math.max(...reads)).toBeLessThanOrEqual(16);
   expect(rested).toBe(true);
   expect(sources(chat.view()).has("p9-10")).toBe(true);
+});
+
+it("reads on during a scroll gesture but shows the rows only once it ends", async () => {
+  const chat = await mount(30);
+  const before = shownIds(chat.view());
+  chat.userScrolling.current = true;
+  expect(await chat.step(() => chat.view().loadOlder())).toBeGreaterThan(0);
+  expect(shownIds(chat.view())).toEqual(before);
+  chat.userScrolling.current = false;
+  await chat.commit();
+  expect(shownIds(chat.view()).length).toBe(before.length + 100);
+  expect(shownIds(chat.view()).slice(-before.length)).toEqual(before);
+});
+
+it("stops reading and leaves the window alone once the reader has scrolled away from the top", async () => {
+  const chat = await mount(60);
+  await chat.step(() => chat.view().loadOlder());
+  const shown = shownIds(chat.view());
+  const far = [...timelineSourceIds([chat.view().enrichedMessages[150].item as TimelineItem])][0];
+  chat.mountedRange.current = { key: KEY, startKey: far, endKey: null, atTail: false };
+  expect(await chat.step(() => chat.view().loadOlder())).toBe(1);
+  expect(shownIds(chat.view())).toEqual(shown);
 });

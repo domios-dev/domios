@@ -1,4 +1,5 @@
-export const HISTORY_SENTINEL_ROOT_MARGIN = "120px 0px 0px 0px";
+/** Older rows are asked for while the top of the loaded ones is still two screens above the reader. */
+export const HISTORY_SENTINEL_ROOT_MARGIN = "200% 0px 0px 0px";
 
 export interface ChatHistorySentinelState {
   intersecting: boolean;
@@ -150,11 +151,11 @@ export function createHistorySentinelController({
   return {
     update(nextConfig) {
       if (disposed) return;
+      const loaded = current.loading && !nextConfig.loading;
       current = nextConfig;
-      if (!current.active || !current.hasMore) {
-        detach();
-        return;
-      }
+      // A finished load moved the rows: a new observer reports where the top is now, and the next step follows if it is still near.
+      if (!current.active || !current.hasMore || loaded) detach();
+      if (!current.active || !current.hasMore) return;
       if (!observer) {
         attach();
         return;

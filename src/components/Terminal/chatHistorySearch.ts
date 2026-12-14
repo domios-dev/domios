@@ -1,12 +1,15 @@
 import type { NormalizedChatMessage } from "@codeterm/chat-core";
-import { olderChatAction, type OlderChatAction } from "./chatWindow";
 
-export const CHAT_HISTORY_PAGE_BYTES = 1024 * 1024;
-const CHAT_HISTORY_SCAN_BYTES = 2 * CHAT_HISTORY_PAGE_BYTES;
-// One step must cross image results and silent records before counting conversation rows, and no more than this:
-// the next step continues from the cursor whatever the size of the file.
-export const CHAT_HISTORY_STEP_PAGES = 8;
-export const CHAT_HISTORY_STEP_BYTES = CHAT_HISTORY_STEP_PAGES * CHAT_HISTORY_PAGE_BYTES;
+const MB = 1024 * 1024;
+export const CHAT_HISTORY_PAGE_BYTES = MB;
+/** Pages read back at once on the way down to newer messages. */
+export const NEWER_STEP_PAGES = 8;
+/** How far a step reads on without finding a single new conversation row. */
+const SILENT_PAGES = 8;
+const SILENT_BYTES = SILENT_PAGES * MB;
+/** The most one step reads, however thinly its rows are spread. */
+const STEP_PAGES = 64;
+const STEP_BYTES = STEP_PAGES * MB;
 
 export interface OlderChatPage {
   cursor: number;
@@ -15,26 +18,36 @@ export interface OlderChatPage {
   messages?: NormalizedChatMessage[];
 }
 
-export async function searchOlderChatHistory(
-  beforeOffset: number,
-  loadPage: (cursor: number, maxBytes: number) => Promise<OlderChatPage | null>,
-  byteBudget = CHAT_HISTORY_SCAN_BYTES,
-  enough: (page: OlderChatPage) => boolean = page => page.rows > 0,
-): Promise<OlderChatAction> {
-  let action: OlderChatAction = { kind: "backfill", beforeOffset };
-  let pages = 0;
-  let consumedBytes = 0;
-  let foundRows = false;
-  while (action.kind === "backfill") {
-    const previousCursor = action.beforeOffset;
-    const page = await loadPage(previousCursor, Math.min(CHAT_HISTORY_PAGE_BYTES, byteBudget - consumedBytes));
-    if (!page) return { kind: "none" };
-    foundRows ||= page.rows > 0;
-    pages++;
-    consumedBytes += page.consumedBytes;
-    action = olderChatAction([], null, true, page.cursor, false, {
-      previousCursor, pages, consumedBytes, byteBudget, rows: enough(page) || (page.cursor === 0 && foundRows) ? 1 : 0,
-    });
+/** `beginning`: the first message is loaded; `silent`: a long stretch held nothing to show; `paused`: more is there for
+ *  the next step; `stalled`: the source did not move back; `dropped`: the page no longer belongs to this chat. */
+export type OlderChatStepEnd = "enough" | "beginning" | "silent" | "paused" | "stalled" | "dropped";
+
+/** One step into older history, the same for every provider: page by page, until `onPage` has enough rows.
+ *  `onPage` gets each page as it arrives and answers how many conversation rows the step has gained. */
+export async function readOlderChatStep({ before, wanted, loadPage, onPage, readerAway = () => false }: {
+  before: number;
+  wanted: number;
+  loadPage: (before: number) => Promise<OlderChatPage | null>;
+  onPage: (page: OlderChatPage) => number;
+  readerAway?: () => boolean;
+}): Promise<OlderChatStepEnd> {
+  let cursor = before;
+  let gained = 0;
+  let pages = 0, bytes = 0, silentPages = 0, silentBytes = 0;
+  for (;;) {
+    const page = await loadPage(cursor);
+    if (!page) return "dropped";
+    if (page.cursor < 0 || page.cursor >= cursor) return "stalled";
+    cursor = page.cursor;
+    const total = onPage(page);
+    if (cursor === 0) return "beginning";
+    if (total >= wanted) return "enough";
+    silentPages = total > gained ? 0 : silentPages + 1;
+    silentBytes = total > gained ? 0 : silentBytes + page.consumedBytes;
+    gained = Math.max(gained, total);
+    pages += 1;
+    bytes += page.consumedBytes;
+    if (silentPages >= SILENT_PAGES || silentBytes >= SILENT_BYTES) return "silent";
+    if (pages >= STEP_PAGES || bytes >= STEP_BYTES || readerAway()) return "paused";
   }
-  return action;
 }

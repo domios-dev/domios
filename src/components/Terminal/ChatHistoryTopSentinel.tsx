@@ -20,10 +20,11 @@ export interface ChatHistoryTopSentinelProps {
   railsVisible: boolean;
   hasMore: boolean;
   loading: boolean;
-  paused: boolean;
   stalled: boolean;
-  /** The last step found nothing to show; the reader decides whether to look further. */
+  /** The last step found nothing to show or failed; the reader decides whether to look further. */
   resting?: boolean;
+  /** The reader paged all the way back to the first message. */
+  beginning?: boolean;
   olderMessageLabel: string;
   progressLabel?: string;
   sessionKey: string;
@@ -85,9 +86,9 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   railsVisible,
   hasMore,
   loading,
-  paused,
   stalled,
   resting = false,
+  beginning = false,
   olderMessageLabel,
   progressLabel = "Loading earlier messages",
   sessionKey,
@@ -103,7 +104,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     active: active && railsVisible,
     hasMore,
     loading,
-    paused,
+    paused: resting,
     focusSuspended: buttonFocused,
     stalled,
   };
@@ -134,6 +135,9 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
     target.focus({ preventScroll: true });
   }, [scrollRef, showHistoryRail]);
 
+  if (railsVisible && !hasMore && beginning) {
+    return <p className="py-2 text-center text-[11px] text-[var(--ct-muted-fg)]" data-testid="chat-history-beginning">Beginning of the conversation</p>;
+  }
   if (!showHistoryRail && !stalled) return null;
 
   const focusedLoading = loading && buttonFocused;

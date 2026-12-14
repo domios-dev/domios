@@ -3,7 +3,6 @@ import type { TimelineItem } from "@codeterm/chat-core";
 
 /** Logical history projection; the mounted viewport is bounded independently. */
 export const CHAT_WINDOW_SIZE = 220;
-export const CHAT_WINDOW_STEP = 160;
 
 export function timelineItemKey(item: TimelineItem): string {
   return item.kind === "message" ? item.message.id : item.event.message.id;
@@ -101,20 +100,6 @@ export function rekeyedChatWindowAnchor(
   return null;
 }
 
-/** Slide the window toward older items by up to `step`, returning the new
- *  anchor key (unchanged when nothing older is loaded locally). */
-export function slideChatWindowOlder(
-  items: readonly TimelineItem[],
-  anchorKey: string | null,
-  size: number = CHAT_WINDOW_SIZE,
-  step: number = CHAT_WINDOW_STEP,
-): string | null {
-  const { start, end } = chatWindowRange(items, anchorKey, size);
-  if (start <= 0) return anchorKey;
-  const newEnd = Math.max(1, end - Math.min(step, start));
-  return timelineItemKey(items[newEnd - 1]);
-}
-
 export function resolveChatWindowAnchors({
   items,
   anchorKey,
@@ -138,40 +123,4 @@ export function resolveChatWindowAnchors({
   }
   const startAnchorKey = startIdentity ? rekeyedChatWindowAnchor(items, startIdentity) : null;
   return { endAnchorKey: null, startAnchorKey };
-}
-
-export type OlderChatAction = { kind: "reveal"; anchorKey: string | null }
-  | { kind: "backfill"; beforeOffset: number }
-  | { kind: "stop"; reason: "exhausted" | "limit" }
-  | { kind: "error"; reason: "stalled_cursor" }
-  | { kind: "none" };
-
-export interface OlderChatScan {
-  previousCursor: number;
-  pages: number;
-  consumedBytes: number;
-  byteBudget: number;
-  rows: number;
-}
-
-export function olderChatAction(
-  items: readonly TimelineItem[],
-  anchorKey: string | null,
-  anchorLoaded: boolean,
-  cursor: number | null,
-  inFlight: boolean,
-  scan?: OlderChatScan,
-): OlderChatAction {
-  if (inFlight) return { kind: "none" };
-  if (scan) {
-    if (cursor == null || cursor < 0 || cursor >= scan.previousCursor) return { kind: "error", reason: "stalled_cursor" };
-    if (scan.rows > 0) return { kind: "reveal", anchorKey: slideChatWindowOlder(items, anchorKey) };
-    if (cursor === 0) return { kind: "stop", reason: "exhausted" };
-    if (scan.pages >= 8 || scan.consumedBytes >= scan.byteBudget) return { kind: "stop", reason: "limit" };
-    return { kind: "backfill", beforeOffset: cursor };
-  }
-  if (anchorLoaded && chatWindowRange(items, anchorKey).start > 0) {
-    return { kind: "reveal", anchorKey: slideChatWindowOlder(items, anchorKey) };
-  }
-  return cursor != null && cursor > 0 ? { kind: "backfill", beforeOffset: cursor } : { kind: "none" };
 }

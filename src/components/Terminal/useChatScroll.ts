@@ -41,7 +41,6 @@ const SHOW_SCROLL_DOWN_THRESHOLD_PX = 240;
 interface PendingPrependSnapshot extends ChatPrependSnapshot {
   version: unknown;
   anchor: ChatContentAnchor | null;
-  preserveTop: boolean;
 }
 
 function capturePrependAnchor(el: HTMLDivElement): Pick<PendingPrependSnapshot, "anchor"> {
@@ -82,7 +81,8 @@ export interface UseChatScrollResult {
   gestureOwned: boolean;
   scrollToBottom: () => void;
   followSend: () => void;
-  prepareForHistoryPrepend: (mode?: "anchor" | "top") => void;
+  /** Holds the row being read while older rows appear above it; `detach` first leaves the newest message. */
+  prepareForHistoryPrepend: (detach?: boolean) => void;
   handleScroll: (event: React.UIEvent<HTMLDivElement>) => void;
   handleContentLayout: () => void;
   /** Scrolls to the row whose `data-source-message-id` equals this id exactly; false when no such row is rendered. */
@@ -294,16 +294,15 @@ export function useChatScroll({
     if (active && modeRef.current === "pinned") pinToBottom();
   }, [active, loading, pinToBottom]);
 
-  const prepareForHistoryPrepend = useCallback((mode: "anchor" | "top" = "anchor") => {
+  const prepareForHistoryPrepend = useCallback((detach = false) => {
     const el = scrollRef.current;
     if (!el) return;
-    if (mode === "top" && modeRef.current !== "detached") setMode("detached", el, "scroll");
+    if (detach && modeRef.current !== "detached") setMode("detached", el, "scroll");
     if (modeRef.current !== "detached") return;
     prependSnapshotRef.current = {
       scrollHeight: el.scrollHeight,
       scrollTop: el.scrollTop,
       version: prependVersionRef.current,
-      preserveTop: mode === "top",
       ...capturePrependAnchor(el),
     };
   }, [setMode]);
@@ -437,12 +436,6 @@ export function useChatScroll({
     ) {
       prependSnapshotRef.current = null;
       if (newerRef.current.count > 0) suppressNewerRevealRef.current = true;
-      if (prependSnapshot.preserveTop) {
-        writeScrollTop(el, 0);
-        contentAnchorRef.current = captureChatContentAnchor(el);
-        persist(el);
-        return;
-      }
       const anchor = contentAnchorRef.current;
       const anchoredTop = anchor ? chatScrollTopForAnchor(el, anchor) : null;
       writeScrollTop(
