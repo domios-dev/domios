@@ -1,37 +1,45 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::{below, denial_key, is_domios_instance_dir, secret_component, within};
+use super::{below, denial_key, is_domios_instance_dir, within};
 use crate::html_preview::checked_path;
+
+mod names;
+use names::{is_secret_folder, is_sensitive, PRIVATE_HOME_FOLDERS};
 
 /// A folder whose files open without a chat reference.
 pub(super) struct OwnFolder {
     root: PathBuf,
-    /// Every spelling a request may use for the folder, so foreign paths never reach the disk.
-    keys: Vec<String>,
+    root_key: String,
+    /// Other spellings a request may use, so foreign paths never reach the disk.
+    spelled: Vec<String>,
     denied: Vec<String>,
+    holds_secrets: bool,
 }
 
 impl OwnFolder {
     pub fn new(root: PathBuf, spellings: &[&Path], denied: Vec<String>) -> Self {
-        let mut keys = vec![denial_key(&root)];
-        keys.extend(
-            spellings
+        let root_key = denial_key(&root);
+        Self {
+            spelled: spellings
                 .iter()
                 .filter_map(|path| checked_path(&path.to_string_lossy()).ok())
-                .map(|path| denial_key(&path)),
-        );
-        Self { root, keys, denied }
+                .map(|path| denial_key(&path))
+                .collect(),
+            holds_secrets: root_key.split('/').any(is_secret_folder),
+            root,
+            root_key,
+            denied,
+        }
     }
 
     pub fn admits(&self, requested: &Path, canonical: Option<&Path>) -> bool {
         let key = denial_key(requested);
-        let named_inside = self
-            .keys
-            .iter()
+        let named_inside = std::iter::once(&self.root_key)
+            .chain(&self.spelled)
             .filter_map(|root| below(&key, root))
-            .any(|relative| !relative.split('/').any(sensitive_name));
-        if !named_inside || self.denied.iter().any(|root| within(&key, root)) {
+            .any(|relative| !is_sensitive(relative, self.holds_secrets));
+        if !named_inside || self.is_denied(&key) {
             return false;
         }
         if let Some(path) = canonical {
@@ -43,11 +51,32 @@ impl OwnFolder {
         }
     }
 
+    /// The same file under the resolved folder, so a link above the folder is not taken for a link
+    /// inside it. A network folder keeps the drive letter, the only local name it has.
+    pub fn locate(&self, requested: &Path) -> Option<PathBuf> {
+        let key = denial_key(requested);
+        if is_network(&self.root) || below(&key, &self.root_key).is_some() {
+            return None;
+        }
+        let relative = self.spelled.iter().find_map(|root| below(&key, root))?;
+        let depth = relative.split('/').filter(|part| !part.is_empty()).count();
+        let mut names: Vec<_> = requested.components().rev().take(depth).collect();
+        names.reverse();
+        let root = self.root.to_string_lossy();
+        let mut located = PathBuf::from(root.strip_prefix(r"\\?\").unwrap_or(&root));
+        located.extend(names);
+        Some(located)
+    }
+
     fn holds(&self, resolved: &Path) -> bool {
         let key = denial_key(resolved);
-        below(&key, &denial_key(&self.root))
-            .is_some_and(|relative| !relative.split('/').any(sensitive_name))
-            && !self.denied.iter().any(|root| within(&key, root))
+        below(&key, &self.root_key)
+            .is_some_and(|relative| !is_sensitive(relative, self.holds_secrets))
+            && !self.is_denied(&key)
+    }
+
+    fn is_denied(&self, key: &str) -> bool {
+        self.denied.iter().any(|root| within(key, root))
     }
 
     /// Lets the open report a missing file, but only where its absence reveals nothing private.
@@ -58,12 +87,11 @@ impl OwnFolder {
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 Err(_) => return false,
             };
+            let Ok(rest) = requested.strip_prefix(ancestor) else {
+                return false;
+            };
             // `SECRET~1` would tell whether a long secret name exists.
-            let short_name = requested.strip_prefix(ancestor).is_ok_and(|rest| {
-                rest.components()
-                    .any(|part| part.as_os_str().to_string_lossy().contains('~'))
-            });
-            return !short_name && (resolved == self.root || self.holds(&resolved));
+            return !rest.to_string_lossy().contains('~') && self.holds(&resolved.join(rest));
         }
         false
     }
@@ -77,7 +105,8 @@ pub(super) fn is_grantable(
     private: &[String],
     homes: &[(String, String)],
 ) -> bool {
-    root.parent().is_some()
+    let places = private_places(homes);
+    !is_volume_root(root)
         && [root, spelled].iter().all(|path| {
             let key = denial_key(path);
             !homes
@@ -86,8 +115,32 @@ pub(super) fn is_grantable(
                 && private.iter().all(|root| {
                     !within(&key, root) || below(&key, root).is_some_and(in_provisioned_workspace)
                 })
-                && !is_private_folder(&key)
+                && places
+                    .iter()
+                    .all(|place| !within(&key, place) || is_agent_checkout(&key, place))
+                && !is_private_anywhere(&key)
         })
+}
+
+/// A share mapped to a drive letter is an ordinary project root; a local volume is not, nor is the
+/// administrative share (`C$`) of a whole remote disk.
+fn is_volume_root(root: &Path) -> bool {
+    let key = denial_key(root);
+    let share = key.trim_end_matches('/').rsplit('/').next();
+    root.parent().is_none()
+        && (!is_network(root) || share.is_some_and(|name| name.len() == 2 && name.ends_with('$')))
+}
+
+#[cfg(windows)]
+fn is_network(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    matches!(path.components().next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::UNC(..) | Prefix::VerbatimUNC(..)))
+}
+
+#[cfg(not(windows))]
+fn is_network(_: &Path) -> bool {
+    false
 }
 
 fn in_provisioned_workspace(relative: &str) -> bool {
@@ -96,109 +149,41 @@ fn in_provisioned_workspace(relative: &str) -> bool {
         .is_some_and(|workspace| !workspace.is_empty())
 }
 
-fn is_private_folder(key: &str) -> bool {
-    let names: Vec<_> = key.split('/').map(str::to_ascii_lowercase).collect();
+/// Agents keep ordinary project checkouts under their own private homes.
+fn is_agent_checkout(key: &str, place: &str) -> bool {
+    (place.ends_with("/.claude") || place.ends_with("/.codex"))
+        && below(key, place)
+            .and_then(|relative| relative.strip_prefix("worktrees/"))
+            .is_some_and(|checkout| !checkout.is_empty())
+}
+
+pub(super) fn private_places(homes: &[(String, String)]) -> Vec<String> {
+    homes
+        .iter()
+        .flat_map(|(home, canonical)| [home, canonical])
+        .flat_map(|home| {
+            PRIVATE_HOME_FOLDERS.iter().map(move |folder| {
+                denial_key(Path::new(&format!(
+                    "{}/{folder}",
+                    home.trim_end_matches('/')
+                )))
+            })
+        })
+        .collect()
+}
+
+/// Git and Domios folders hold credentials and state wherever they are.
+fn is_private_anywhere(key: &str) -> bool {
+    let names: Vec<_> = key.split('/').collect();
     names.iter().enumerate().any(|(index, name)| {
-        let holds_checkouts = |container: &str| {
-            names.get(index + 1).is_some_and(|next| next == container)
-                && names.get(index + 2).is_some_and(|next| !next.is_empty())
-        };
-        if is_domios_instance_dir(name) {
-            return !holds_checkouts("provisioned-workspaces");
+        if !is_domios_instance_dir(name) {
+            return name.eq_ignore_ascii_case(".git");
         }
-        // Agents keep ordinary project checkouts under these two.
-        if matches!(name.as_str(), ".claude" | ".codex") {
-            return !holds_checkouts("worktrees");
-        }
-        // Looser than file names: a project called `token-service` is an ordinary folder.
-        private_home(name)
-            || matches!(
-                name.as_str(),
-                ".ssh" | ".aws" | ".azure" | ".gnupg" | ".kube" | ".docker"
-            )
-            || matches!(
-                name.as_str(),
-                "secret" | "credential" | "token" | "tokens" | "password"
-            )
-            || name
-                .split(['.', '-', '_'])
-                .any(|part| matches!(part, "secrets" | "credentials" | "passwords"))
+        let workspace = names.get(index + 1) == Some(&"provisioned-workspaces")
+            && names.get(index + 2).is_some_and(|name| !name.is_empty());
+        !workspace
     })
 }
 
-fn private_home(name: &str) -> bool {
-    matches!(
-        name,
-        ".git"
-            | ".config"
-            | ".gemini"
-            | ".cursor"
-            | ".copilot"
-            | ".opencode"
-            | ".qwen"
-            | ".grok"
-            | ".anthropic"
-            | ".openai"
-            | ".password-store"
-            | ".vault"
-            | ".oci"
-            | ".gcloud"
-            | "gcloud"
-            | ".terraform.d"
-            | ".mozilla"
-            | ".thunderbird"
-    )
-}
-
-/// Stricter than `secret_component`, for files nobody named; a chat reference still opens them.
-fn sensitive_name(component: &str) -> bool {
-    let name = component.to_ascii_lowercase();
-    let mut parts = name.split('.');
-    let stem = parts.next().unwrap_or_default();
-    let extension = parts.next_back().unwrap_or_default();
-    let auth_file = matches!(stem, "auth" | "oauth" | "oauth2" | "authentication")
-        && matches!(
-            extension,
-            "json" | "yaml" | "yml" | "toml" | "ini" | "conf" | "cfg" | "txt" | "xml"
-        );
-    secret_component(&name)
-        || private_home(&name)
-        || auth_file
-        || name.starts_with(".env")
-        || name.ends_with(".env")
-        || name.contains(".env.")
-        || name.starts_with("ssh_host_")
-        || name.ends_with("_key")
-        || (name.starts_with('.') && name.ends_with("_history"))
-        || [
-            "secret",
-            "passwd",
-            "apikey",
-            "api_key",
-            "api-key",
-            "private_key",
-            "private-key",
-            ".pem",
-            ".key.",
-            ".key~",
-        ]
-        .iter()
-        .any(|marker| name.contains(marker))
-        || matches!(
-            extension,
-            "ppk" | "asc" | "age" | "gpg" | "p8" | "p12" | "pfx" | "jks" | "keystore" | "kdbx"
-        )
-        || matches!(
-            name.as_str(),
-            ".gitconfig"
-                | ".pgpass"
-                | "pgpass.conf"
-                | ".my.cnf"
-                | ".mylogin.cnf"
-                | "_netrc"
-                | ".boto"
-                | ".s3cfg"
-                | "kubeconfig"
-                | "hosts.yml"
-        )
-}
+#[cfg(test)]
+mod tests;

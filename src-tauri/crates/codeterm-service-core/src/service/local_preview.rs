@@ -233,7 +233,8 @@ fn canvas_policy(
     canvas: &str,
 ) -> Result<PreviewPolicy, String> {
     tab_policy(svc, tab_id, own_files, configured, &[canvas.to_owned()]).and_then(|policy| {
-        let file = read_local_preview_file_guarded(canvas, "canvas", |path, canonical| {
+        let board = policy.location(canvas);
+        let file = read_local_preview_file_guarded(&board, "canvas", |path, canonical| {
             policy.authorize(path, canonical)
         })?;
         let items = codeterm_local_preview::artifact_directive::canvas_file_paths(&file.data)
@@ -257,7 +258,7 @@ pub fn open_passive_media(
     path: &str,
 ) -> Result<html_preview::PassiveMediaSource, String> {
     let policy = viewer_policy(svc, tab_id, own_files, configured, &[path.to_owned()])?;
-    html_preview::open_passive_media_file(path, &policy)
+    html_preview::open_passive_media_file(&policy.location(path), &policy)
 }
 
 pub fn open_canvas_passive_media(
@@ -269,7 +270,7 @@ pub fn open_canvas_passive_media(
     path: &str,
 ) -> Result<html_preview::PassiveMediaSource, String> {
     let policy = canvas_policy(svc, tab_id, own_files, configured, canvas)?;
-    html_preview::open_passive_media_file(path, &policy)
+    html_preview::open_passive_media_file(&policy.location(path), &policy)
 }
 
 pub fn open_owner_share_passive_media(
@@ -296,6 +297,8 @@ fn read_with(
     kind: &str,
 ) -> Result<LocalPreviewFile, String> {
     let result = policy.and_then(|policy| {
+        let path = policy.location(path);
+        let path = path.as_str();
         if kind == "image-original" {
             return html_preview::read_original_image_file(
                 path,
@@ -348,9 +351,17 @@ pub fn check(
     let policy = viewer_policy(svc, tab_id, own_files, configured, &paths)?;
     let count = paths.len();
     let started = std::time::Instant::now();
-    let result = check_local_preview_files_guarded(paths, |path, canonical| {
+    let located: Vec<_> = paths.iter().map(|path| policy.location(path)).collect();
+    let mut result = check_local_preview_files_guarded(located.clone(), |path, canonical| {
         policy.authorize(path, canonical)
     });
+    let readable: std::collections::HashSet<_> = result.paths.drain(..).collect();
+    result.paths = paths
+        .into_iter()
+        .zip(located)
+        .filter(|(_, located)| readable.contains(located))
+        .map(|(path, _)| path)
+        .collect();
     log::debug!(
         "[preview.files] tab={} count={} elapsed_us={}",
         tab_id,

@@ -106,3 +106,21 @@ fn an_opened_handle_is_compared_with_the_path_that_was_checked() {
     assert!(opened_at(&file, &checked.canonicalize().unwrap()).unwrap());
     assert!(!opened_at(&file, &swapped.canonicalize().unwrap()).unwrap());
 }
+
+#[cfg(windows)]
+#[test]
+fn only_sync_client_tags_are_not_links() {
+    for cloud in [
+        0x9000_001A,
+        0x9000_101A,
+        0x9000_601A,
+        0x9000_F01A,
+        0x8000_0021,
+    ] {
+        assert!(is_cloud_tag(cloud), "{cloud:#x}");
+    }
+    // Symlink, junction, WSL link, app alias.
+    for link in [0xA000_000C, 0xA000_0003, 0xA000_001D, 0x8000_001B] {
+        assert!(!is_cloud_tag(link), "{link:#x}");
+    }
+}

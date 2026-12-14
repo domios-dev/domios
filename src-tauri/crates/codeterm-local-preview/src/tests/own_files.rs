@@ -89,8 +89,8 @@ fn own_files_never_cover_secrets_private_roots_foreign_pads_or_escapes() {
     let layout = Layout::new();
     let policy = layout.policy(&[]).with_own_files();
     for path in [
-        layout.own_pad.join("api-token.png"),
-        layout.own_pad.join("secrets/shot.png"),
+        layout.own_pad.join("api-token.json"),
+        layout.own_pad.join("secrets/prod.yaml"),
         layout.workspace.join(".env"),
         layout.workspace.join("credentials.json"),
         layout.configured.join("shot.png"),
@@ -159,8 +159,6 @@ fn working_directories_that_are_private_or_hold_everything_grant_nothing() {
         ".domios-dev/runtime/agent-pads",
         ".codeterm",
         "repo/.git",
-        "repo/client_secrets",
-        "repo/credentials",
     ] {
         let path = layout.write(layout.home.join(folder).join("note.md"));
         let policy = layout
@@ -215,6 +213,9 @@ fn ordinary_checkouts_open_even_under_agent_homes_and_with_sensitive_sounding_na
         "repo/.claude/worktrees/fix",
         "token-service",
         "password-manager",
+        "worktrees/fix-secrets",
+        "repo/.claude/skills",
+        "repo/services/gcloud",
     ] {
         let path = layout.write(layout.home.join(folder).join("shots/before.png"));
         let root = path.parent().unwrap().parent().unwrap();
@@ -248,7 +249,11 @@ fn sensitive_names_need_a_reference_and_then_open_as_before() {
         "oauth2.json",
         ".pgpass",
         ".my.cnf",
-        ".gemini/settings.json",
+        "auth_prod.json",
+        "prod.tfvars",
+        "office.ovpn",
+        ".yarnrc.yml",
+        ".curlrc",
     ] {
         let path = layout.write(layout.workspace.join(name));
         assert!(read(&own, &path).is_err(), "{name}");
@@ -261,6 +266,9 @@ fn sensitive_names_need_a_reference_and_then_open_as_before() {
         "auth-flow.png",
         "environment.md",
         "monkey.md",
+        "design-tokens.png",
+        "credential_stamp.rs",
+        ".config/nextest.toml",
     ] {
         let path = layout.write(layout.workspace.join(name));
         assert!(read(&own, &path).is_ok(), "{name}");
@@ -271,13 +279,13 @@ fn sensitive_names_need_a_reference_and_then_open_as_before() {
 fn foreign_and_short_names_never_learn_whether_a_file_exists() {
     let layout = Layout::new();
     let policy = layout.policy(&[]).with_own_files();
-    layout.write(layout.workspace.join("client_secrets/present.md"));
+    layout.write(layout.workspace.join("client_secrets/present.txt"));
     for path in [
-        layout.workspace.join("client_secrets/present.md"),
-        layout.workspace.join("client_secrets/absent.md"),
-        layout.workspace.join("CLIENT~1/present.md"),
-        layout.workspace.join("CLIENT~1/absent.md"),
-        layout.workspace.join("CLIENT~9/absent.md"),
+        layout.workspace.join("client_secrets/present.txt"),
+        layout.workspace.join("client_secrets/absent.txt"),
+        layout.workspace.join("CLIENT~1/present.txt"),
+        layout.workspace.join("CLIENT~1/absent.txt"),
+        layout.workspace.join("CLIENT~9/absent.txt"),
         layout.home.join("elsewhere/absent.md"),
     ] {
         assert_eq!(
@@ -309,4 +317,60 @@ fn links_inside_own_folders_stay_refused() {
     let hard = layout.workspace.join("hard.md");
     std::fs::hard_link(&target, &hard).unwrap();
     assert!(read(&policy, &hard).is_err());
+}
+
+#[test]
+fn a_shell_inside_a_secret_folder_opens_pictures_but_not_its_data() {
+    let layout = Layout::new();
+    let folder = layout.workspace.join("client_secrets");
+    let picture = layout.write(folder.join("shot.png"));
+    let data = layout.write(folder.join("prod.yaml"));
+    let policy = layout.policy_in(&folder, &[]).with_own_files();
+    assert!(read(&policy, &picture).is_ok());
+    assert!(read(&policy, &data).is_err());
+}
+
+fn link(target: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let native = |path: &Path| path.to_string_lossy().replace('/', "\\");
+        let made = std::process::Command::new("cmd")
+            .args(["/D", "/C", "mklink", "/J", &native(link), &native(target)])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+#[test]
+fn a_link_above_the_project_opens_and_links_inside_it_stay_refused() {
+    let layout = Layout::new();
+    let project = layout.home.join("real/project");
+    layout.write(project.join("Shots/Before.png"));
+    let outside = layout.write(layout.home.join("elsewhere/after.png"));
+    link(&layout.home.join("real"), &layout.home.join("linked"));
+    link(outside.parent().unwrap(), &project.join("out"));
+    let spelled = layout.home.join("linked/project");
+    let policy = layout.policy_in(&spelled, &[]).with_own_files();
+
+    for picture in [&spelled, &project].map(|root| root.join("Shots/Before.png")) {
+        let located = PathBuf::from(policy.location(picture.to_str().unwrap()));
+        assert_eq!(located, project.join("Shots/Before.png"));
+        assert!(read(&policy, &located).is_ok(), "{}", picture.display());
+        assert!(html_preview::open_passive_media_file(located.to_str().unwrap(), &policy).is_ok());
+    }
+    for escape in [&spelled, &project].map(|root| root.join("out/after.png")) {
+        let located = PathBuf::from(policy.location(escape.to_str().unwrap()));
+        assert!(read(&policy, &located).is_err(), "{}", escape.display());
+    }
+    // Without the own-files right nothing is moved, so the link is refused as before.
+    let picture = spelled.join("Shots/Before.png");
+    let named = layout.policy_in(&spelled, &[&picture]);
+    assert_eq!(
+        named.location(picture.to_str().unwrap()),
+        picture.to_str().unwrap()
+    );
+    assert!(read(&named, &picture).is_err());
 }

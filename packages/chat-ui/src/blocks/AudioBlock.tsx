@@ -87,10 +87,13 @@ export function AudioBlock({ src, label, meta, bare = false, onOpen }: AudioBloc
         }}
         onPause={() => setPlaying(false)}
         onEnded={() => setPlaying(false)}
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)}
+        onLoadedMetadata={(event) => {
+          lease.loaded();
+          setDuration(event.currentTarget.duration || 0);
+        }}
         onDurationChange={(event) => setDuration(event.currentTarget.duration || 0)}
         onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime || 0)}
-        onError={() => setPlaybackError("Audio playback failed.")}
+        onError={() => { if (!lease.renew()) setPlaybackError("Audio playback failed."); }}
       />
       <div className="ct-media-audio__body">
         <button

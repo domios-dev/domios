@@ -26,8 +26,11 @@ use crate::{
 };
 
 const LEASE_TTL: Duration = Duration::from_secs(1800);
-const MAX_LEASES: usize = 512;
-const MAX_LEASES_PER_TAB: usize = 64;
+const MAX_LEASES: usize = 4096;
+// Above the 256 addresses one chat client remembers, so a remembered address stays valid.
+const MAX_LEASES_PER_TAB: usize = 512;
+// One message may compare a hundred pictures, and a lease only opens a file and remembers it.
+const LEASES_PER_WINDOW: usize = 600;
 
 struct LeaseEntry {
     tab_id: String,
@@ -338,7 +341,10 @@ pub(crate) fn router() -> Router<AppState> {
     Router::new()
         .route(
             "/api/tabs/{id}/media/lease",
-            local_preview_routes::bounded(post(lease), &local_preview_routes::admission()),
+            local_preview_routes::bounded(
+                post(lease),
+                &Arc::new(Admission::default().with_limit(LEASES_PER_WINDOW)),
+            ),
         )
         .route("/api/tabs/{id}/media/{lease}", get(stream))
 }

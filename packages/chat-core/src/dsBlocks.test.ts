@@ -64,6 +64,9 @@ test("dsBlocks end and cancellation never repair a missing terminator", () => {
 test("dsBlocks enforces file, gallery, label and HTML bounds", () => {
   const source = Array.from({ length: 33 }, () => '<ds-page src="/a.html" />').join("\n");
   assert.equal(blocks(parseDsBlocks(source)).length, 32);
+  const pairs = Array.from({ length: 129 }, (_, index) => `<ds-compare before="/a${index}.png" after="/b${index}.png" />`).join("\n");
+  assert.equal(blocks(parseDsBlocks(pairs)).length, 128);
+  assert.equal(blocks(parseDsBlocks(`${source.split("\n").slice(1).join("\n")}\n${pairs}`)).length, 32 + 128);
   const gallery: DsBlock = { kind: "image", sources: Array.from({ length: 33 }, (_, index) => `/${index}.png`) };
   assert.equal(blocks(parseDsBlocks(serializeDsBlock(gallery))).length, 0);
   for (const options of [["Yes", "x".repeat(81)], Array.from({ length: 9 }, (_, index) => String(index))]) {

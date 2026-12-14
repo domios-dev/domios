@@ -534,7 +534,7 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
             write(fixture.pad(&fixture.sibling).join("shots/a.png"), 1024),
             "preview_outside",
         ),
-        (write(pad.join("api-token.png"), 1024), "preview_outside"),
+        (write(pad.join(".git/shot.png"), 1024), "preview_outside"),
         (pad.join("shots/gone.png"), "preview_missing"),
     ] {
         let response = fixture.request_lease(&fixture.owner, &path, auth).await;
@@ -546,17 +546,45 @@ async fn several_large_own_pad_pairs_lease_together_before_the_chat_names_them()
 }
 
 #[tokio::test]
-async fn leases_share_the_preview_request_limit() {
+async fn a_hundred_and_twenty_pictures_lease_at_once_and_every_address_stays_valid() {
     let fixture = MediaFixture::new();
-    let path = fixture.root.join("unnamed.png");
-    let auth = Some("Bearer media-test-token");
-    let mut last = StatusCode::OK;
-    // One more than the limit; a window renewal mid-run would need a full minute.
-    for _ in 0..121 {
-        last = fixture
-            .request_lease(&fixture.owner, &path, auth)
-            .await
-            .status();
+    std::fs::create_dir_all(fixture.pad(&fixture.owner)).unwrap();
+    let pad = codeterm_service_core::service::local_preview::html_preview::preview_test_root(
+        &fixture.pad(&fixture.owner),
+    );
+    let images: Vec<_> = (0..120).map(|n| pad.join(format!("{n}.png"))).collect();
+    for path in &images {
+        std::fs::write(path, png_bytes()).unwrap();
     }
-    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    let auth = Some("Bearer media-test-token");
+    let leases = futures_util::future::join_all(
+        images
+            .iter()
+            .map(|path| fixture.request_lease(&fixture.owner, path, auth)),
+    )
+    .await;
+    let mut urls = Vec::new();
+    for lease in leases {
+        assert_eq!(lease.status(), StatusCode::OK);
+        let lease: serde_json::Value =
+            serde_json::from_slice(&to_bytes(lease.into_body(), 4096).await.unwrap()).unwrap();
+        urls.push(lease["url"].as_str().unwrap().to_owned());
+    }
+    for url in urls {
+        let request = Request::builder()
+            .uri(url)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let picture = fixture.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(picture.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn leases_still_have_a_request_limit() {
+    let admission = Admission::default().with_limit(2);
+    for _ in 0..2 {
+        drop(admission.enter().await.unwrap());
+    }
+    assert!(admission.enter().await.unwrap_err() > Duration::from_secs(1));
 }

@@ -9,6 +9,7 @@ export type MediaLeaseLoader = (
 
 const LEASE_TTL_MS = 10 * 60 * 1000;
 const LEASE_CACHE_LIMIT = 256;
+const LOADS_AT_ONCE = 4;
 
 interface CacheEntry {
   url: string;
@@ -32,6 +33,48 @@ function join(pending: PendingLease, signal: AbortSignal | undefined): Promise<s
   return pending.request;
 }
 
+interface LoadQueue {
+  active: number;
+  waiting: Set<() => void>;
+}
+
+/** Per tab, so a slow remote tab never holds up another one. */
+const queues = new Map<string | undefined, LoadQueue>();
+
+/** Starts a load once fewer than `LOADS_AT_ONCE` run; an abandoned one gives up its place. */
+function inTurn(tabId: string | undefined, signal: AbortSignal | undefined, load: () => Promise<string>): Promise<string> {
+  let queue = queues.get(tabId);
+  if (!queue) queues.set(tabId, queue = { active: 0, waiting: new Set() });
+  const { waiting } = queue;
+  const turns = queue;
+  return new Promise((resolve, reject) => {
+    const start = () => {
+      waiting.delete(start);
+      turns.active += 1;
+      let running = true;
+      const release = () => {
+        if (!running) return;
+        running = false;
+        signal?.removeEventListener("abort", release);
+        turns.active -= 1;
+        const next = waiting.values().next().value;
+        if (next) next();
+        else if (turns.active === 0 && queues.get(tabId) === turns) queues.delete(tabId);
+      };
+      signal?.addEventListener("abort", release, { once: true });
+      void new Promise<string>(settle => settle(load())).then(resolve, reject).finally(release);
+    };
+    if (turns.active < LOADS_AT_ONCE) {
+      start();
+      return;
+    }
+    waiting.add(start);
+    signal?.addEventListener("abort", () => {
+      if (waiting.delete(start)) reject(signal.reason);
+    }, { once: true });
+  });
+}
+
 let configuredLoader: MediaLeaseLoader | null = null;
 const leaseCache = new Map<string, CacheEntry>();
 const inFlight = new Map<string, PendingLease>();
@@ -43,11 +86,13 @@ export function configureMediaLeaseLoader(next: MediaLeaseLoader | null): void {
   configuredLoader = next;
   leaseCache.clear();
   inFlight.clear();
+  queues.clear();
 }
 
 export function clearMediaLeaseCache(): void {
   leaseCache.clear();
   inFlight.clear();
+  queues.clear();
 }
 
 function cacheKey(tabId: string | undefined, path: string): string {
@@ -62,7 +107,7 @@ export async function leaseLocalMedia(
 ): Promise<string> {
   const loader = loaderOverride ?? configuredLoader;
   if (!loader) throw new Error("Media streaming is unavailable");
-  if (loaderOverride) return loader(tabId, path, signal);
+  if (loaderOverride) return inTurn(tabId, signal, () => loader(tabId, path, signal));
 
   const key = cacheKey(tabId, path);
   const now = Date.now();
@@ -74,7 +119,7 @@ export async function leaseLocalMedia(
   if (existing && !existing.controller.signal.aborted) return join(existing, signal);
 
   const controller = new AbortController();
-  const request = loader(tabId, path, controller.signal)
+  const request = inTurn(tabId, controller.signal, () => loader(tabId, path, controller.signal))
     .then((url) => {
       leaseCache.set(key, { url, expiresAt: Date.now() + LEASE_TTL_MS });
       if (leaseCache.size > LEASE_CACHE_LIMIT) {
@@ -100,12 +145,21 @@ export type MediaLeaseState =
 const IDLE: MediaLeaseState = { status: "idle", url: null, error: "" };
 const LOADING: MediaLeaseState = { status: "loading", url: null, error: "" };
 
-export function useMediaLease(path: string | undefined, enabled = true): MediaLeaseState & { retry: () => void } {
+export interface MediaLeaseControls {
+  retry: () => void;
+  /** The element could not load its address: leases a new one, or returns false if that was tried already. */
+  renew: () => boolean;
+  /** The element loaded its address, so a later failure may renew again. */
+  loaded: () => void;
+}
+
+export function useMediaLease(path: string | undefined, enabled = true): MediaLeaseState & MediaLeaseControls {
   const tabId = useLocalArtifactTabId();
   const contextLoader = useContext(MediaLeaseContext);
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<MediaLeaseState>(() => (path && enabled ? LOADING : IDLE));
   const generation = useRef(0);
+  const renewedPath = useRef<string | null>(null);
 
   useEffect(() => {
     if (!path || !enabled) {
@@ -141,8 +195,20 @@ export function useMediaLease(path: string | undefined, enabled = true): MediaLe
   return {
     ...state,
     retry: () => {
+      renewedPath.current = null;
       if (path) leaseCache.delete(cacheKey(tabId, path));
       setAttempt((value) => value + 1);
     },
+    renew: () => {
+      if (!path || renewedPath.current === path) return false;
+      renewedPath.current = path;
+      // Another card may have renewed the same file already.
+      const key = cacheKey(tabId, path);
+      if (leaseCache.get(key)?.url === state.url) leaseCache.delete(key);
+      setState(LOADING);
+      setAttempt((value) => value + 1);
+      return true;
+    },
+    loaded: () => { renewedPath.current = null; },
   };
 }

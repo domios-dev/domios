@@ -147,12 +147,12 @@ export function CompareBlock({
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         >
-          <img className="ct-media-compare__img" src={afterLease.url} alt={`After: ${title}`} draggable={false} onError={() => setBrokenUrl(afterLease.url)} />
+          <img className="ct-media-compare__img" src={afterLease.url} alt={`After: ${title}`} draggable={false} onLoad={afterLease.loaded} onError={() => { if (!afterLease.renew()) setBrokenUrl(afterLease.url); }} />
           <div
             className="ct-media-compare__before"
             style={{ clipPath: `inset(0 ${100 - percent}% 0 0)` }}
           >
-            <img className="ct-media-compare__img" src={beforeLease.url} alt={`Before: ${title}`} draggable={false} onError={() => setBrokenUrl(beforeLease.url)} />
+            <img className="ct-media-compare__img" src={beforeLease.url} alt={`Before: ${title}`} draggable={false} onLoad={beforeLease.loaded} onError={() => { if (!beforeLease.renew()) setBrokenUrl(beforeLease.url); }} />
           </div>
           <span className="ct-media-compare__badge ct-media-compare__badge--before">Before</span>
           <span className="ct-media-compare__badge ct-media-compare__badge--after">After</span>

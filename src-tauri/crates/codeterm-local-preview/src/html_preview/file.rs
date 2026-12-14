@@ -215,6 +215,7 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ, FILE_SHARE_WRITE,
     };
+    let mut in_cloud = false;
     let mut current = PathBuf::new();
     let mut parents = Vec::new();
     for part in path.components() {
@@ -228,18 +229,61 @@ pub(super) fn secure_open(path: &Path) -> std::io::Result<PreviewSource> {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&current)?;
-        if handle.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        in_cloud = handle.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        if in_cloud && !is_cloud_tag(reparse_tag(&handle)?) {
             return Err(std::io::Error::other("Reparse points are forbidden"));
         }
         parents.push(handle);
     }
-    let file = parents.pop().ok_or(std::io::ErrorKind::InvalidInput)?;
+    let mut file = parents.pop().ok_or(std::io::ErrorKind::InvalidInput)?;
+    if in_cloud {
+        // Only a normal open makes the sync client fetch the content of an online-only file.
+        let content = File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)?;
+        if identity(&content)? != identity(&file)? {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        parents.push(std::mem::replace(&mut file, content));
+    }
     Ok(PreviewSource {
         path: path.into(),
         size: 0,
         file,
         _parents: parents,
     })
+}
+
+/// OneDrive and other sync clients mark files with these tags; they never lead to another path.
+#[cfg(windows)]
+fn is_cloud_tag(tag: u32) -> bool {
+    const IO_REPARSE_TAG_CLOUD: u32 = 0x9000_001A;
+    const CLOUD_VARIANT_MASK: u32 = 0x0000_F000;
+    const IO_REPARSE_TAG_ONEDRIVE: u32 = 0x8000_0021;
+    (tag & !CLOUD_VARIANT_MASK) == IO_REPARSE_TAG_CLOUD || tag == IO_REPARSE_TAG_ONEDRIVE
+}
+
+#[cfg(windows)]
+fn reparse_tag(file: &File) -> std::io::Result<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_TAG_INFO,
+    };
+    let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+    let read = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            std::ptr::from_mut(&mut info).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    if read == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(info.ReparseTag)
 }
 
 #[cfg(windows)]

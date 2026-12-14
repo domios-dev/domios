@@ -469,7 +469,8 @@ async fn admission_queues_a_burst_and_still_bounds_requests() {
         "a queued read is admitted once a permit frees"
     );
     drop(permits);
-    for _ in 6..REQUESTS_PER_WINDOW {
+    // Four permits and the queued read count; the read that timed out does not.
+    for _ in 5..REQUESTS_PER_WINDOW {
         drop(admission.admit(now).await.unwrap());
     }
     assert_eq!(

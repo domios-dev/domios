@@ -9,7 +9,7 @@ use axum::{
     routing::MethodRouter,
     Extension, Json,
 };
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use serde::Deserialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -32,6 +32,7 @@ pub(super) struct Admission {
     window: Mutex<(Instant, usize)>,
     active: Arc<Semaphore>,
     clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    per_window: usize,
 }
 
 impl Default for Admission {
@@ -46,25 +47,35 @@ impl Admission {
             window: Mutex::new((clock(), 0)),
             active: Arc::new(Semaphore::new(4)),
             clock,
+            per_window: REQUESTS_PER_WINDOW,
         }
     }
 
-    fn count(&self, now: Instant) -> Result<(), StatusCode> {
+    pub(super) fn with_limit(mut self, per_window: usize) -> Self {
+        self.per_window = per_window;
+        self
+    }
+
+    fn room(&self, now: Instant) -> Result<MutexGuard<'_, (Instant, usize)>, StatusCode> {
         let mut window = self.window.lock();
         if now.saturating_duration_since(window.0) >= WINDOW {
             *window = (now, 0);
         }
-        if window.1 >= REQUESTS_PER_WINDOW {
+        if window.1 >= self.per_window {
             return Err(StatusCode::TOO_MANY_REQUESTS);
         }
-        window.1 += 1;
+        Ok(window)
+    }
+
+    fn count(&self, now: Instant) -> Result<(), StatusCode> {
+        self.room(now)?.1 += 1;
         Ok(())
     }
 
     /// When a full window renews; otherwise only a permit was missing and a short wait suffices.
     fn retry_after(&self) -> Duration {
         let window = self.window.lock();
-        if window.1 >= REQUESTS_PER_WINDOW {
+        if window.1 >= self.per_window {
             WINDOW.saturating_sub((self.clock)().saturating_duration_since(window.0))
         } else {
             Duration::from_secs(1)
@@ -76,11 +87,14 @@ impl Admission {
         now: Instant,
         deadline: Duration,
     ) -> Result<OwnedSemaphorePermit, StatusCode> {
-        self.count(now)?;
-        tokio::time::timeout(deadline, self.active.clone().acquire_owned())
+        drop(self.room(now)?);
+        let permit = tokio::time::timeout(deadline, self.active.clone().acquire_owned())
             .await
             .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?
-            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)
+            .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+        // A request turned away while queueing must not use up the window.
+        self.count(now)?;
+        Ok(permit)
     }
 
     async fn admit(&self, now: Instant) -> Result<OwnedSemaphorePermit, StatusCode> {

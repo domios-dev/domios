@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { configureHtmlFileLoader, configureLocalArtifactLoader, configureLocalArtifactOpener, LocalArtifactScope, RichMarkdown } from "@codeterm/chat-ui";
-import { clearMediaLeaseCache, configureMediaLeaseLoader } from "../../packages/chat-ui/src/blocks/mediaLease";
+import { clearMediaLeaseCache, configureMediaLeaseLoader, leaseLocalMedia } from "../../packages/chat-ui/src/blocks/mediaLease";
 import { configureMediaInspector } from "../../packages/chat-ui/src/blocks/mediaInspector";
 import { __setListenForTest } from "./bridge";
 import { configureLocalPreviews, previewFailureMessage } from "./configureLocalPreviews";
@@ -141,10 +141,67 @@ it("drops the shared request once every card that shows the file is gone", async
   expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
 });
 
+async function failFirstImage() {
+  await act(async () => host.querySelector("img")!.dispatchEvent(new Event("error")));
+  await act(settleDaemon);
+}
+
+it("shows all 120 pictures of 60 comparisons while loading only a few at once", async () => {
+  let running = 0;
+  let most = 0;
+  serve(async (_path, body) => {
+    running += 1;
+    most = Math.max(most, running);
+    await Promise.resolve();
+    running -= 1;
+    return Response.json({ lease: body.path!.slice(7, -4) });
+  });
+  const message = Array.from({ length: 60 }, (_, n) => `<ds-compare before="C:/pad/a${n}.png" after="C:/pad/b${n}.png" />`);
+  await show(message.join("\n\n"));
+  // Each round settles at least one more group, so this ends without a clock.
+  for (let round = 0; round < 120 && host.querySelectorAll("img").length < 120; round += 1) await act(settleDaemon);
+  expect(host.querySelectorAll('[data-testid="chat-ds-compare"] img')).toHaveLength(120);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(new Set([...host.querySelectorAll("img")].map(image => image.src)).size).toBe(120);
+  expect(most).toBeLessThanOrEqual(4);
+});
+
+it("gives an abandoned queued picture's place to the next one", async () => {
+  const asked: string[] = [];
+  configureMediaLeaseLoader((_tab, path) => {
+    asked.push(path);
+    return new Promise(() => {});
+  });
+  const cards = [1, 2, 3, 4, 5, 6].map(() => new AbortController());
+  const leases = cards.map((card, n) => leaseLocalMedia("own-tab", `${n}.png`, card.signal).catch(() => "gone"));
+  expect(asked).toEqual(["0.png", "1.png", "2.png", "3.png"]);
+  cards[4].abort();
+  expect(await leases[4]).toBe("gone");
+  cards[0].abort();
+  await settleDaemon();
+  expect(asked).toEqual(["0.png", "1.png", "2.png", "3.png", "5.png"]);
+});
+
+it("leases a picture again by itself each time its address stops working", async () => {
+  let leases = 0;
+  serve(path => Response.json(path.endsWith("/media/lease") ? { lease: `lease-${leases += 1}` } : {}));
+  await show(pairs.split("\n\n")[0]);
+  const first = host.querySelector("img")!.src;
+  await failFirstImage();
+  const second = host.querySelector("img")!.src;
+  await act(async () => host.querySelector("img")!.dispatchEvent(new Event("load")));
+  await failFirstImage();
+  expect(new Set([first, second, host.querySelector("img")!.src]).size).toBe(3);
+  expect(leases).toBe(4);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("shows Retry when a comparison image cannot be decoded", async () => {
   serve(() => Response.json({ lease: "broken" }));
   await show(pairs.split("\n\n")[0]);
-  await act(async () => host.querySelector("img")!.dispatchEvent(new Event("error")));
+  await failFirstImage();
+  expect(host.querySelectorAll("img")).toHaveLength(2);
+  await failFirstImage();
   expect(host.querySelector('button[aria-label="Retry loading media"]')).not.toBeNull();
 });
 

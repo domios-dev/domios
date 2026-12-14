@@ -5,7 +5,7 @@ use super::references::path_key;
 use crate::html_preview::{checked_path, extension, passive_media_mime};
 
 mod own_files;
-use own_files::{is_grantable, OwnFolder};
+use own_files::{is_grantable, private_places, OwnFolder};
 
 pub struct PreviewPolicy {
     references: std::sync::Arc<HashSet<String>>,
@@ -54,7 +54,7 @@ impl PreviewPolicy {
             policy = policy.with_uploads(&uploads, &roots.configured)?;
         }
         if let Some(root) = &roots.agent_pads {
-            let root = checked_path(&root.to_string_lossy())?;
+            let root = known_root(root)?;
             if let Ok(canonical) = root.canonicalize() {
                 policy.agent_pads = Some((root, canonical));
             }
@@ -77,7 +77,7 @@ impl PreviewPolicy {
     pub fn new(references: HashSet<String>, denied: &[PathBuf]) -> Result<Self, String> {
         let mut roots = Vec::new();
         for path in denied {
-            let validated = checked_path(&path.to_string_lossy())?;
+            let validated = known_root(path)?;
             roots.push(denial_key(&validated));
             if let Ok(canonical) = validated.canonicalize() {
                 roots.push(denial_key(&canonical));
@@ -132,6 +132,22 @@ impl PreviewPolicy {
                 .own_folders
                 .iter()
                 .any(|folder| folder.admits(requested, canonical))
+    }
+
+    /// Where to open `raw`: an own file reached through a link above its folder is opened under the
+    /// resolved folder, and every other path stays as requested.
+    pub fn location(&self, raw: &str) -> String {
+        let located = checked_path(raw).ok().and_then(|path| {
+            let owned = self.own_files && self.exact_pad_read.is_none();
+            self.own_folders
+                .iter()
+                .filter(|folder| owned && folder.admits(&path, None))
+                .find_map(|folder| folder.locate(&path))
+        });
+        located.map_or_else(
+            || raw.to_owned(),
+            |path| path.to_string_lossy().into_owned(),
+        )
     }
 
     fn own_roots(&self) -> [(&Option<PathBuf>, &Vec<String>); 2] {
@@ -264,11 +280,14 @@ impl PreviewPolicy {
         let mut workspace_denied = Self::new(HashSet::new(), denied)?.denied;
         workspace_denied.extend(private.into_iter().filter(|root| !within(&key, root)));
         if grantable {
-            self.own_folders.push(OwnFolder::new(
-                canonical.clone(),
-                &[root],
-                workspace_denied.clone(),
-            ));
+            let mut own_denied = workspace_denied.clone();
+            own_denied.extend(
+                private_places(&self.provisioned_homes)
+                    .into_iter()
+                    .filter(|place| !within(&key, place)),
+            );
+            self.own_folders
+                .push(OwnFolder::new(canonical.clone(), &[root], own_denied));
         }
         self.workspace = Some(canonical);
         self.workspace_denied = workspace_denied;
@@ -451,13 +470,9 @@ impl PreviewPolicy {
                     == Some(uploads)
                     && canonical.is_none_or(|path| path.parent() == Some(uploads.as_path()));
                 let denied = self.referenced_upload_denied.iter().any(|root| {
-                    std::iter::once(requested).chain(canonical).any(|path| {
-                        let key = denial_key(path);
-                        key == *root
-                            || key
-                                .strip_prefix(root.as_str())
-                                .is_some_and(|rest| rest.starts_with('/'))
-                    })
+                    std::iter::once(requested)
+                        .chain(canonical)
+                        .any(|path| within(&denial_key(path), root))
                 });
                 let secret = std::iter::once(requested)
                     .chain(canonical)
@@ -476,13 +491,9 @@ impl PreviewPolicy {
                 == Some(uploads)
                 && canonical.is_none_or(|path| path.parent() == Some(uploads.as_path()))
                 && !self.upload_denied.iter().any(|root| {
-                    std::iter::once(requested).chain(canonical).any(|path| {
-                        let key = denial_key(path);
-                        key == *root
-                            || key
-                                .strip_prefix(root.as_str())
-                                .is_some_and(|rest| rest.starts_with('/'))
-                    })
+                    std::iter::once(requested)
+                        .chain(canonical)
+                        .any(|path| within(&denial_key(path), root))
                 })
             {
                 return Ok(());
@@ -496,18 +507,30 @@ impl PreviewPolicy {
         }
         for path in std::iter::once(requested).chain(canonical) {
             let key = denial_key(path);
-            let denied_root = self.denied.iter().any(|root| {
-                key == *root
-                    || key
-                        .strip_prefix(root.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            });
+            let denied_root = self.denied.iter().any(|root| within(&key, root));
             if denied_root || key.split('/').any(secret_component) {
                 return Err("Preview path is private".into());
             }
         }
         Ok(())
     }
+}
+
+/// A root the host itself supplies; unlike a requested path it may be on the network, such as a
+/// roaming home.
+fn known_root(path: &Path) -> Result<PathBuf, String> {
+    let text = path.to_string_lossy();
+    checked_path(&text).or_else(|error| {
+        let network = cfg!(windows) && path.is_absolute() && text.starts_with(r"\\");
+        let climbs = path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir);
+        if network && !climbs {
+            Ok(path.to_path_buf())
+        } else {
+            Err(error)
+        }
+    })
 }
 
 fn is_passive_image(path: &Path) -> bool {
@@ -541,7 +564,7 @@ fn provisioned_homes(private: &[PathBuf], ssh: Option<&Path>) -> Vec<(String, St
     }
     let mut homes = Vec::new();
     for candidate in candidates {
-        let Ok(root) = checked_path(&candidate.to_string_lossy()) else {
+        let Ok(root) = known_root(&candidate) else {
             continue;
         };
         let Ok(canonical) = root.canonicalize() else {
@@ -584,7 +607,7 @@ fn provisioned_workspace_id<'a>(key: &'a str, home: &str) -> Option<(&'a str, &'
 }
 
 fn within(key: &str, root: &str) -> bool {
-    key == root || below(key, root).is_some()
+    key.trim_end_matches('/') == root.trim_end_matches('/') || below(key, root).is_some()
 }
 
 /// The part of `key` under `root`, which keeps its slash when it is a volume root.
