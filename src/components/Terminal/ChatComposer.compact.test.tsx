@@ -283,6 +283,7 @@ describe("ChatComposer /compact routing", () => {
       expect(controls.map((c) => c.args?.request)).toEqual([{ action: "clear", threadId: "ses_123" }]);
       expect(mounted.calls.filter((c) => c.command === "chat_send_text")).toHaveLength(0);
       expect(mounted.optimisticCount()).toBe(0);
+      expect(mounted.el.value).toBe("");
     } finally {
       await mounted.unmount();
     }
