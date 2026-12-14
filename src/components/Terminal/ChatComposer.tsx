@@ -80,6 +80,7 @@ import { PromptSuggestionOverlay } from "./PromptSuggestionOverlay";
 import { useTabSecureInput } from "../SecureInput/SecureInputContext";
 import { useComposerAutoFocus } from "./useComposerAutoFocus";
 import { useComposerPrewriteRefusal } from "./useComposerPrewriteRefusal";
+import { OpenQuestionContext, useComposerQuestion } from "./useComposerQuestion";
 const VOICE_TRANSCRIBE_ERROR = "Voice transcription failed";
 
 declare global {
@@ -438,7 +439,7 @@ function ChatComposerImpl({
     return restored;
   }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
-
+  const openQuestion = useComposerQuestion({ tabId, input, textareaRef, restore: restoreRefusedDraft, prepend: setInput, onWillSendMessage, addOptimistic, observeChatSendStatus, showComposerError });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
   const hasDraftContent = input.length > 0
@@ -614,6 +615,9 @@ function ChatComposerImpl({
     if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
     if (!draft) return;
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
+    if (openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null)) {
+      setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; recall.remember(text); refocusComposer();
+      return; }
     const target = { expectedRecipient: sendPolicy.recipient };
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
@@ -1076,7 +1080,7 @@ function ChatComposerImpl({
             ?? (promptSuggestion.offered
               ? ""
               : pendingPrompt
-                ? "Answer the request above to continue."
+                ? openQuestion.placeholder ?? "Answer the request above to continue."
                 : idlePlaceholder ?? composerHint(commands.length > 0, composerDevice === "phone"))}
           enterKeyHint={composerDevice === "phone" ? "enter" : "send"}
           style={{
@@ -1147,7 +1151,7 @@ function ChatComposerImpl({
       {!compact && <ProviderCapabilityBadge tabId={tabId} />}
       </div>
       {secureInput.dock}
-      {promptDock}
+      <OpenQuestionContext.Provider value={openQuestion.provide}>{promptDock}</OpenQuestionContext.Provider>
       <div data-testid="composer-row" className="relative">
         {(composerLayout.scrolls || composerLayout.editorPx >= COMPOSER_MAX_HEIGHT) &&
           <ComposerExpandHandle onExpand={() => { setPickerOpen(false); setExpandedEditor(true); }} />}

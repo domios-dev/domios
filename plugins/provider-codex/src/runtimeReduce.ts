@@ -9,9 +9,9 @@ import {outputLimit} from "../../provider-shared/outputLimit";
 import { loginCompleted } from "./runtimeLogin";
 import { notificationAuth } from "./runtimeAuth";
 import { runtimeQuestions } from "./runtimeQuestions";
-import { runtimePrompt } from "./runtimePrompts";
+import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
-import { TOOL_REQUEST, toolRequest } from "./runtimeToolRequests";
+import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
 import { recordAgentAction, reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
@@ -190,6 +190,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       if (id && parent && (parent === ctx.threadId || Object.prototype.hasOwnProperty.call(state.parents,parent))) state.parents[id]=parent;
       continue;
     }
+    if (frame.kind === "notification" && frame.method === AUTO_REVIEW && ctx.threadId && (params.threadId === ctx.threadId
+      || typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents,params.threadId))) {
+      const row = autoReviewRow(params,state.seq+1);
+      if (row) events.push({kind:"chatItem",threadId:ctx.threadId,item:stamp(state,row,params.threadId === ctx.threadId ? params : {completedAtMs:params.completedAtMs,turnId:state.activeTurnId})});
+      continue;
+    }
     if (frame.kind === "notification" && params.threadId !== ctx.threadId && typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents,params.threadId) && frame.method !== "serverRequest/resolved") {
       if ((frame.method === "item/started" || frame.method === "item/completed") && ctx.threadId) {
         const edit = object(params.item), editId = text(edit.id);
@@ -236,11 +242,10 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       const prompt = runtimePrompt(frame.method,params,frame.requestId,edited);
       const turnId = descendant ? ctx.activeTurnId : text(params.turnId);
       const detail = requestDetail(frame.method);
-      const toolForm = frame.method === TOOL_REQUEST ? toolRequest(params).elicitation : undefined;
+      const elicitation = runtimeElicitation(frame.method,params);
       if (prompt) {
         events.push({
-          kind:"prompt",threadId:ctx.threadId,requestId:frame.requestId,prompt,
-          ...(toolForm ? {elicitation:toolForm} : {}),
+          kind:"prompt",threadId:ctx.threadId,requestId:frame.requestId,prompt,...(elicitation ? {elicitation} : {}),
           ...(list(edited?.fileDiffs).length ? {fileDiffs:list(json(edited!.fileDiffs)) as JsonValue[]} : {}),
           ...(detail === "awaitingApproval" ? {permission:{action:"other",options:[]}} : {}),
         },{kind:"turnState",threadId:ctx.threadId,state:"needs_input",detail,...(turnId ? {turnId} : {})});
@@ -341,6 +346,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         }
         break;
       }
+      case AUTO_WARNING: {
+        const warned = turnId ?? state.activeTurnId;
+        const row = autoWarningRow(params,warned,state.seq+1);
+        if (row) events.push({kind:"chatItem",threadId,item:stamp(state,row,{...params,turnId:warned})});
+        break;
+      }
       case "error": {
         if (turnId) events.push({kind:"chatItem",threadId,item:stamp(state,turnError(state,turnId,params.error,params.willRetry === true,ctx.settings.model),params)});
         break;
@@ -366,6 +377,9 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           state.questions ??= [];
           if (itemId && !state.questions.includes(itemId)) {
             state.questions.push(itemId);
+            const said = text(rawItem.text)?.trim() ? mapItem(state,frame.method,{...params,item:{...rawItem,questions:[]}}) : undefined;
+            if (said) events.push({kind:"chatItem",threadId,item:said});
+            markClosed(state,itemId);
             events.push({kind:"question",threadId,itemId,questions:runtimeQuestions(rawItem.questions),response:"message"});
           }
           continue;

@@ -1,0 +1,104 @@
+import "./ChatComposer.composition.harness";
+import { act, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it } from "vitest";
+import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
+import { TransportError } from "../../lib/transportClient";
+import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
+import { MuxStateStoreContext } from "../../store/multiplexer/context";
+import type { ExtendedState } from "../../store/multiplexer/tree";
+import type { PromptElicitation, Tab } from "../../lib/types";
+import { ChatComposer } from "./ChatComposer";
+import { QuestionElicitationDock, type RespondPrompt } from "./QuestionElicitationDock";
+
+type Questions = Extract<PromptElicitation, { mode: "questions" }>;
+const color: Questions = { mode: "questions", message: "Which color?", questions: [
+  { id: "q", header: "Color", question: "Which color?", options: [{ label: "Red" }, { label: "Blue" }] }] };
+const two: Questions = { ...color, questions: [...color.questions, { id: "r", header: "Size", question: "Which size?", options: [{ label: "S" }] }] };
+
+let cleanup: (() => Promise<void>) | null = null;
+afterEach(async () => { await cleanup?.(); cleanup = null; });
+
+const flush = () => act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+
+async function mount(elicitation: Questions, onRespond: RespondPrompt) {
+  const sent: string[] = [];
+  __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
+    if (command === "chat_send_text") sent.push(String((args?.request as { text?: string } | undefined)?.text ?? args?.text));
+    return command.endsWith("_list") || command === "list_agent_providers" ? [] : {};
+  }) as never);
+  __setListenForTest((async () => () => {}) as never);
+  const tab = { id: "tab-q", pty_id: null, tab_type: "Terminal", title: "Q", cwd: "/w", agent_type: null } as unknown as Tab;
+  const state = { workspaces: [], tabs: { [tab.id]: tab }, teams: [], active_workspace_id: null, focused_tab_id: tab.id,
+    notifications: [], tabStatuses: {}, toasts: [], activeTabIds: {}, generation: 1, pendingCloses: [] } as unknown as ExtendedState;
+  const store = createMuxStateStore(() => state);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let close = () => {};
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    close = () => setOpen(false);
+    return <MuxStateStoreContext.Provider value={store}>
+      <ChatComposer tabId={tab.id} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}} removeAttachment={() => {}}
+        clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "o"} updateOptimistic={() => {}}
+        observeChatSendStatus={() => {}} showComposerError={() => {}}
+        promptDock={open ? <QuestionElicitationDock elicitation={elicitation} tabId={tab.id} onRespond={onRespond} /> : null} />
+    </MuxStateStoreContext.Provider>;
+  }
+  await act(async () => root.render(<Harness />));
+  await flush();
+  cleanup = async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    __setInvokeForTest(null);
+    __setListenForTest(null);
+  };
+  const el = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+  const type = async (text: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })); });
+    await flush();
+  };
+  return { el, host, sent, type, close: () => act(async () => close()) };
+}
+
+it("sends typed text as the answer to the open question, and as a message once it closed", async () => {
+  const answers: string[] = [];
+  const chat = await mount(color, async (value) => { answers.push(value); });
+  await chat.type("Green");
+  expect(answers).toEqual([JSON.stringify({ action: "answer", answers: { q: "Green" } })]);
+  expect(chat.el.value).toBe("");
+  expect(chat.sent).toEqual([]);
+  await chat.close();
+  await chat.type("One more thing");
+  expect(answers).toHaveLength(1);
+  expect(chat.sent).toEqual(["One more thing"]);
+});
+
+it("turns text that lost the race into an ordinary message", async () => {
+  const chat = await mount(color, async () => { throw new TransportError(409, "/", JSON.stringify({ ok: false, reason: "stale_prompt" })); });
+  await chat.type("Green");
+  expect(chat.sent).toEqual(["Green"]);
+  expect(chat.el.value).toBe("");
+});
+
+it("returns the text to the composer when the answer could not be sent", async () => {
+  const chat = await mount(color, async () => { throw new Error("offline"); });
+  await chat.type("Green");
+  expect(chat.el.value).toBe("Green");
+  expect(chat.sent).toEqual([]);
+});
+
+it("keeps typed text in the first open question until every question has an answer", async () => {
+  const answers: string[] = [];
+  const chat = await mount(two, async (value) => { answers.push(value); });
+  await chat.type("Green");
+  expect(answers).toEqual([]);
+  expect(chat.host.querySelector('[aria-label="Question"]')?.textContent).toContain("Green");
+  await chat.type("XL");
+  expect(answers).toEqual([JSON.stringify({ action: "answer", answers: { q: "Green", r: "XL" } })]);
+});

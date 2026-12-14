@@ -7,7 +7,7 @@ import { Button } from "../shared/Button";
 import { useApprovalAnswer } from "./useApprovalAnswer";
 import { approvalActions, permissionDetail, permissionHeaderTitle } from "./composerModels";
 import { PromptDocumentView } from "./PromptDocumentView";
-import { QuestionElicitationDock } from "./QuestionElicitationDock";
+import { QuestionElicitationDock, type RespondPrompt } from "./QuestionElicitationDock";
 
 function shortFileName(path: string): string {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -306,7 +306,7 @@ function UrlElicitationDock({
   );
 }
 
-export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { prompt: PendingPrompt; tabId: string; active: boolean; onRespond: (value: string) => Promise<unknown> }) {
+export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { prompt: PendingPrompt; tabId: string; active: boolean; onRespond: RespondPrompt }) {
   const { answer, busy } = useApprovalAnswer(prompt, tabId, active, onRespond);
   const [overflow, setOverflow] = useState(false);
 
@@ -323,7 +323,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
   if (prompt.elicitation?.mode === "questions") {
     return <>
       {prompt.elicitation.document && <PromptDocumentView document={prompt.elicitation.document} />}
-      <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />
+      <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} onRespond={onRespond} />
     </>;
   }
 
