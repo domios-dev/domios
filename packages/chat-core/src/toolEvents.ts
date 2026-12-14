@@ -1,5 +1,6 @@
 import { agentActivityOf, buildAgentTree, isAgentActivityMessage, type AgentActivityTree, type AgentNode } from "./agentActivity";
 import { groupCommandBatches } from "./commandBatches";
+import { isStoredOpenCall } from "./merge";
 import { groupEditRuns, isTurnDiff, reconcileTurnDiffs } from "./editRuns";
 import { groupToolRuns, type ToolRunGroup } from "./toolRuns";
 import { wellFormedFileDiffs } from "./fileDiffs";
@@ -102,6 +103,7 @@ function eventStatus(message: NormalizedChatMessage, phase: ToolEvent["phase"]):
   if (message.toolStatus === "running") return "pending";
   if (message.toolStatus === "abandoned" || message.toolStatus === "interrupted") return "interrupted";
   if (message.toolStatus === "failed" || hasNonzeroExit(message)) return "error";
+  if (isStoredOpenCall(message)) return "unresolved";
   if (message.toolStatus === "completed") return "success";
   if (message.toolError === true) return "error";
   if (message.toolInterrupted === true) return "interrupted";

@@ -298,6 +298,7 @@ pub(in crate::secure_input_routes) async fn initiate_assisted_login(
             status: SecureInputStatus::Delivered,
             reason_detail: Some(ALREADY_AUTHENTICATED_DETAIL.to_owned()),
             refusal_code: None,
+            retried_as: None,
             plugin_input: None,
             browser_action: None,
             requester_tab_id: caller_tab,

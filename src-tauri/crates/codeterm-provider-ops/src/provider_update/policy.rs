@@ -56,10 +56,14 @@ pub fn compatible_command_for_target(
     compatibility: Option<&CompatibilityManifest>,
 ) -> Result<String, String> {
     let decision = may_update_now(true, false, compatibility, target, updater);
-    if decision != UpdateDecision::Ready {
-        return Err(format!("CLI update target was withheld: {decision:?}"));
-    }
-    command_for_target(updater, target)
+    let refusal = match decision {
+        UpdateDecision::Ready => return command_for_target(updater, target),
+        UpdateDecision::Deferred => "the agent is busy",
+        UpdateDecision::Disabled => "updates are turned off",
+        UpdateDecision::Incompatible => "this version does not work with this version of Domios",
+        UpdateDecision::UnboundedUpdater => "the updater cannot install one exact version",
+    };
+    Err(format!("The update to {target} was not started: {refusal}"))
 }
 
 #[cfg(test)]

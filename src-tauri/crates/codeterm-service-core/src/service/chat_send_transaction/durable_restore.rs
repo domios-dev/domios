@@ -143,15 +143,26 @@ impl ChatSendLedger {
 
     pub(crate) fn restore_user_receipt(&self, receipt: &UserSendReceipt) {
         let mut state = self.state.lock();
+        let receipt_reason = restored_reason(
+            receipt.reason.as_deref(),
+            state.rpc_by_id.contains_key(&receipt.send_id),
+        );
         if let Some(current) = state.by_id.get(&receipt.send_id) {
             if receipt.state == ReceiptState::Delivered {
                 Self::mark_sent(&mut state, &receipt.send_id);
                 return;
             }
-            if let Some(reason) = receipt
-                .reason
+            // A receipt written before the ledger moved on must not bring "not read yet" back.
+            let outdated = receipt_reason
+                .as_ref()
+                .is_some_and(|reason| reason.starts_with(super::RPC_KEPT_BY_AGENT))
+                && current
+                    .error
+                    .as_ref()
+                    .is_some_and(|error| error.starts_with(super::RPC_MAY_HAVE_READ));
+            if let Some(reason) = receipt_reason
                 .clone()
-                .filter(|_| current.state == ChatSendState::Unknown)
+                .filter(|_| current.state == ChatSendState::Unknown && !outdated)
             {
                 let failed = receipt.state == ReceiptState::Failed;
                 if let Some(status) = state.by_id.get_mut(&receipt.send_id) {
@@ -180,7 +191,7 @@ impl ChatSendLedger {
             {
                 if let Some(status) = state.by_id.get_mut(&receipt.send_id) {
                     status.state = ChatSendState::Unknown;
-                    status.error = receipt.reason.clone();
+                    status.error = receipt_reason;
                     status.pending_reason = None;
                 }
                 state.written_deadlines.remove(&receipt.send_id);
@@ -215,7 +226,7 @@ impl ChatSendLedger {
                         .unwrap_or_else(|| receipt_failure_reason(receipt.state).into()),
                 ),
             ),
-            ReceiptState::Uncertain => (ChatSendState::Unknown, receipt.reason.clone()),
+            ReceiptState::Uncertain => (ChatSendState::Unknown, receipt_reason),
             ReceiptState::Delivered => (ChatSendState::Sent, None),
         };
         let status = ChatSendStatus {
@@ -265,6 +276,18 @@ impl ChatSendLedger {
         state.by_id.insert(receipt.send_id.clone(), status);
         Self::prune_terminal(&mut state);
     }
+}
+
+/// Without this launch's own handoff the agent process that held the message is gone.
+fn restored_reason(reason: Option<&str>, handed_off_here: bool) -> Option<String> {
+    let reason = reason?;
+    Some(
+        if !handed_off_here && reason.starts_with(super::RPC_KEPT_BY_AGENT) {
+            format!("{}: {}", super::RPC_MAY_HAVE_READ, super::RPC_PROCESS_ENDED)
+        } else {
+            reason.to_owned()
+        },
+    )
 }
 
 fn neighbor_message_id(token: &str) -> Option<&str> {

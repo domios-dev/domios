@@ -63,18 +63,42 @@ impl ApplicationHost for NativeApplicationHost {
         .map_err(|e| e.to_string())??;
         let mut withdraw = false;
         let outcome = async {
-            let mut completion = endpoint.request_update_on_connection(&connection, NativeHostOperation::NativeUpdate {
-                request, apply: Some(NativeUpdateApplyOptions { channel: options.channel, manifest_url: options.manifest_url, initiating_tab_id: options.initiating_tab_id }),
-            }).await;
+            let mut completion = endpoint
+                .request_update_on_connection(
+                    &connection,
+                    NativeHostOperation::NativeUpdate {
+                        request,
+                        apply: Some(NativeUpdateApplyOptions {
+                            channel: options.channel,
+                            manifest_url: options.manifest_url,
+                            initiating_tab_id: options.initiating_tab_id,
+                        }),
+                    },
+                )
+                .await;
             let mut sequence = 0;
             loop {
                 let result = match completion {
-                    NativeHostCompletion::Completed(NativeHostResult::NativeUpdateApply(result)) => result,
-                    NativeHostCompletion::Rejected(reason) => { withdraw = sequence == 0; return Err(admission_error(reason)); },
-                    NativeHostCompletion::Uncertain(reason) => return Err(format!("native update outcome uncertain; execution will not be replayed: {reason:?}")),
+                    NativeHostCompletion::Completed(NativeHostResult::NativeUpdateApply(
+                        result,
+                    )) => result,
+                    NativeHostCompletion::Rejected(reason) => {
+                        withdraw = sequence == 0;
+                        return Err(admission_error(reason));
+                    }
+                    NativeHostCompletion::Uncertain(reason) => {
+                        log::warn!("[native-update] outcome uncertain: {reason:?}");
+                        return Err(
+                            "native update outcome uncertain; execution will not be replayed"
+                                .into(),
+                        );
+                    }
                     _ => return Err("invalid native updater reply".into()),
                 };
-                if result.operation_id != operation_id || result.connection != connection || result.sequence <= sequence {
+                if result.operation_id != operation_id
+                    || result.connection != connection
+                    || result.sequence <= sequence
+                {
                     return Err("invalid native updater operation or sequence".into());
                 }
                 sequence = result.sequence;
@@ -84,13 +108,24 @@ impl ApplicationHost for NativeApplicationHost {
                 }
                 match result.phase {
                     Phase::Admitted => self.update_state.lock().set_phase(UpdatePhase::Checking),
-                    Phase::Downloading => self.update_state.lock().set_phase(UpdatePhase::Downloading),
+                    Phase::Downloading => {
+                        self.update_state.lock().set_phase(UpdatePhase::Downloading)
+                    }
                     Phase::Applying => self.update_state.lock().set_phase(UpdatePhase::Applying),
                     _ => {}
                 }
-                completion = endpoint.request_update_on_connection(&connection, NativeHostOperation::ObserveNativeUpdate { operation_id, after_sequence: sequence }).await;
+                completion = endpoint
+                    .request_update_on_connection(
+                        &connection,
+                        NativeHostOperation::ObserveNativeUpdate {
+                            operation_id,
+                            after_sequence: sequence,
+                        },
+                    )
+                    .await;
             }
-        }.await;
+        }
+        .await;
         if withdraw {
             let service = self.service.clone();
             tokio::task::spawn_blocking(move || {
@@ -140,7 +175,14 @@ fn admission_error(reason: codeterm_types::native_host::NativeHostRejection) -> 
         codeterm_types::native_host::NativeHostRejection::UpdateAdmission { reason } => {
             reason.error()
         }
-        other => format!("native update refused: {other:?}"),
+        // The install failure classifier reads this phrase and offers a relaunch.
+        codeterm_types::native_host::NativeHostRejection::NotAttached => {
+            "the native host is unavailable".into()
+        }
+        other => {
+            log::warn!("[native-update] refused by the host: {other:?}");
+            "The update was not started. Restart Domios, then update again.".into()
+        }
     }
 }
 

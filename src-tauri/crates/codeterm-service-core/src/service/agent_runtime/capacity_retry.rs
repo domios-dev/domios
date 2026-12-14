@@ -6,8 +6,11 @@ use codeterm_plugin::agent_runtime::{
 };
 
 mod access;
+mod cause;
 pub(super) mod notice;
 pub(crate) mod transcript;
+
+pub(crate) use cause::StopCause;
 
 const MAX_ATTEMPTS: u8 = 10;
 const DELAY_MS: u64 = 10_000;
@@ -35,7 +38,7 @@ pub(super) struct RetryState {
     authority_blocked_turn: Option<String>,
     output_continued: bool,
     stopped: bool,
-    reason: Option<String>,
+    cause: Option<StopCause>,
     last_failure: Option<String>,
     refused_turn: Option<String>,
 }
@@ -64,7 +67,7 @@ impl RetryState {
         self.error = None;
         self.unavailable_turn = None;
         self.authority_blocked_turn = None;
-        self.reason = None;
+        self.cause = None;
         self.last_failure = None;
     }
 
@@ -109,7 +112,7 @@ impl RetryState {
         }
         self.last_failure = Some(turn.into());
         if signal.retryable_kind == Some(RuntimeRetryableErrorKind::OutputLimit) {
-            self.reason.get_or_insert_with(|| "output limit".into());
+            self.cause.get_or_insert(StopCause::OutputLimit);
         }
         let at = match (signal.retryable_kind, signal.retry_at_ms) {
             (Some(RuntimeRetryableErrorKind::OutputLimit), _) if !self.output_continued => {
@@ -285,9 +288,13 @@ pub(super) async fn observe(
                     if item.system_subtype.as_deref() == Some("provider_retry") {
                         signal.retryable = true;
                     }
+                    let named = item.tool_input.as_ref().and_then(|value| {
+                        let kind = value.get("apiError").or_else(|| value.get("class"))?;
+                        serde_json::from_value(kind.clone()).ok()
+                    });
                     let mut retry = session.capacity_retry.lock();
+                    retry.cause = Some(StopCause::of(named, Some(&signal)));
                     retry.error = Some((turn.into(), signal));
-                    retry.reason = Some(item.content.clone());
                 }
             }
         }
@@ -307,6 +314,7 @@ pub(super) async fn observe(
         {
             let service = svc.clone();
             let owned_session = session.clone();
+            let ended = turn.clone();
             let turn = turn.clone();
             let detail = *detail;
             let tab = context.tab_id.clone();
@@ -349,10 +357,10 @@ pub(super) async fn observe(
             .map_err(RuntimeFailure::HookFailed)?;
             crate::delayed_send::emit_changed(svc, &tab);
             if let Some(line) = line {
-                if line.stopped() {
-                    notice::stopped(svc, &tab, &nonce, &line.content());
+                if let RecoveryLine::Stopped { cause } = &line {
+                    notice::stopped(svc, &tab, &nonce, *cause);
                 }
-                publish_line(svc, session, &line, at);
+                publish_line(svc, session, line.chat_item(&ended, at), at);
             }
         }
         _ => {}
@@ -365,11 +373,10 @@ pub(super) async fn observe(
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum RecoveryLine {
     Retrying { attempt: u8 },
-    Stopped { reason: String },
+    Stopped { cause: StopCause },
 }
 
 pub(crate) const RECOVERY_STOPPED_SUBTYPE: &str = "recovery_stopped";
-const UNREPORTED_FAILURE: &str = "turn failed";
 
 impl RecoveryLine {
     pub(crate) fn content(&self) -> String {
@@ -377,31 +384,29 @@ impl RecoveryLine {
             Self::Retrying { attempt } => {
                 format!("Automatic retry: attempt {attempt}/{MAX_ATTEMPTS}")
             }
-            Self::Stopped { reason } => format!("Automatic recovery stopped: {reason}."),
+            Self::Stopped { cause } => format!("The agent stopped: {}.", cause.reason()),
         }
     }
 
-    /// The line for a runtime whose error row is already in Chat: that row keeps the reason.
-    fn chat_item_after_error_row(&self) -> codeterm_types::agent::chat_types::ChatMsg {
-        let mut item = self.chat_item();
-        if matches!(self, Self::Stopped { reason } if reason != UNREPORTED_FAILURE) {
-            item.content = "Automatic recovery stopped.".into();
-        }
-        item
-    }
-
-    pub(crate) fn stopped(&self) -> bool {
-        matches!(self, Self::Stopped { .. })
-    }
-
-    pub(crate) fn chat_item(&self) -> codeterm_types::agent::chat_types::ChatMsg {
-        let continuation = self.stopped();
+    /// `failure` names the failed turn or record, so one failure is always the same row.
+    /// It carries its time because Chat keeps an untimed row below everything that follows it.
+    pub(crate) fn chat_item(
+        &self,
+        failure: &str,
+        at: u64,
+    ) -> codeterm_types::agent::chat_types::ChatMsg {
+        let next_step = match self {
+            Self::Stopped { cause } => Some(cause.next_step()),
+            Self::Retrying { .. } => None,
+        };
         codeterm_types::agent::chat_types::ChatMsg {
-            id: format!("capacity-retry:{}", uuid::Uuid::new_v4().simple()),
+            id: format!("capacity-retry:{failure}"),
             kind: "system".into(),
             content: self.content(),
-            system_subtype: continuation.then(|| RECOVERY_STOPPED_SUBTYPE.into()),
-            tool_input: continuation.then(|| serde_json::json!({"continuation":"retry"})),
+            timestamp: chrono::DateTime::from_timestamp_millis(at as i64).map(|at| at.to_rfc3339()),
+            system_subtype: next_step.map(|_| RECOVERY_STOPPED_SUBTYPE.into()),
+            tool_input: next_step
+                .map(|step| serde_json::json!({"continuation":"retry","nextStep":step})),
             ..Default::default()
         }
     }
@@ -416,14 +421,19 @@ fn apply_decision(
 ) -> Result<Option<RecoveryLine>, String> {
     match decision {
         Decision::Ignore => Ok(None),
-        Decision::Reset | Decision::ModelUnavailable(_) | Decision::AuthorityBlocked => {
+        Decision::Reset => {
+            notice::settled(svc, tab);
+            remove_pending(svc, tab, retry)?;
+            Ok(None)
+        }
+        Decision::ModelUnavailable(_) | Decision::AuthorityBlocked => {
             remove_pending(svc, tab, retry)?;
             Ok(None)
         }
         Decision::Stopped => {
             remove_pending(svc, tab, retry)?;
             Ok(Some(RecoveryLine::Stopped {
-                reason: retry.reason.as_deref().unwrap_or(UNREPORTED_FAILURE).into(),
+                cause: retry.cause.unwrap_or(StopCause::Unreported),
             }))
         }
         Decision::Schedule { attempt, at } => {
@@ -442,12 +452,14 @@ fn apply_decision(
     }
 }
 
-fn publish_line(svc: &ServiceContext, session: &engine::Session, line: &RecoveryLine, at: u64) {
+fn publish_line(
+    svc: &ServiceContext,
+    session: &engine::Session,
+    line: codeterm_types::agent::chat_types::ChatMsg,
+    at: u64,
+) {
     let context = session.context.lock().clone();
-    let item = session
-        .cache
-        .lock()
-        .reconcile_live(line.chat_item_after_error_row(), at);
+    let item = session.cache.lock().reconcile_live(line, at);
     crate::service::tab_chat::structured_sink::emit_chat_msgs(
         svc.ui.as_ref(),
         &context.tab_id,

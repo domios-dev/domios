@@ -23,6 +23,25 @@ export function requestBelongsToTab(
   return false;
 }
 
+/** A refused request that nobody refused: the value was entered and its delivery failed. */
+export function isFailedSecureInputDelivery(request: SecureInputRequestView): boolean {
+  return (
+    request.status === "refused" &&
+    request.refusalCode !== "owner_refused" &&
+    request.refusalCode !== "requester_cancelled"
+  );
+}
+
+/** Mirrors the host: a sign-in step or a name that already exists needs a new agent request. */
+export function canRetrySecureInput(request: SecureInputRequestView): boolean {
+  return (
+    isFailedSecureInputDelivery(request) &&
+    !request.retriedAs &&
+    request.consumer.type !== "provider_login" &&
+    request.refusalCode !== "already_exists"
+  );
+}
+
 export function isVisibleSecureInputRequest(
   request: SecureInputRequestView,
   dismissedIds: ReadonlySet<string>,
@@ -31,7 +50,9 @@ export function isVisibleSecureInputRequest(
     request.status === "pending" ||
     request.status === "submitting" ||
     (!dismissedIds.has(request.requestId) &&
-      (request.status === "delivered" || request.status === "uncertain"))
+      (request.status === "delivered" ||
+        request.status === "uncertain" ||
+        (isFailedSecureInputDelivery(request) && !request.retriedAs)))
   );
 }
 

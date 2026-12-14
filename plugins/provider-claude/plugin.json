@@ -554,6 +554,7 @@
       "notificationMethods": [
         "account/updated",
         "session/updated",
+        "session/replaced",
         "turn/started",
         "user/delivered",
         "user/withdrawn",
@@ -571,6 +572,7 @@
         "rateLimits/updated",
         "request/resolved",
         "prompt/suggestion",
+        "api/retry",
         "error"
       ],
       "runtimeModes": [

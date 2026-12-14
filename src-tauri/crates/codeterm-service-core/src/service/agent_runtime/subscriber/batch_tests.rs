@@ -484,3 +484,57 @@ fn native_first_request_starts_provider_turn_before_approval_and_commits() {
         .unwrap();
     });
 }
+
+/// The frame that names the new thread and the first row of that thread can arrive together.
+#[test]
+fn a_replaced_thread_moves_the_tab_and_the_frames_behind_it() {
+    crate::async_runtime::block_on(async {
+        let mut scene = fixtures::scene();
+        let frame = |event: Value| RuntimeFrame::Notification {
+            method: "fixture/compacted".into(),
+            params: json!({ "event": event }),
+        };
+        let row = |thread: &str| {
+            frame(json!({"kind":"chatItem","threadId":thread,"item":{
+                "id":format!("{thread}:row"),"seq":1,"type":"assistant","content":thread}}))
+        };
+        run(
+            &mut scene,
+            vec![
+                row("thread"),
+                frame(json!({"kind":"threadReplaced","threadId":"thread","newThreadId":"next"})),
+                row("next"),
+            ],
+            false,
+            false,
+        )
+        .await;
+
+        let context = scene.session.context.lock().clone();
+        assert_eq!(context.thread_id.as_deref(), Some("next"));
+        assert_eq!(
+            scene.session.state.lock().thread_id.as_deref(),
+            Some("next")
+        );
+        let mux = scene.fixture.service.mux.read();
+        let tab = mux.get_tab(&context.tab_id).unwrap();
+        assert_eq!(tab.agent_session_id.as_deref(), Some("next"));
+        assert_eq!(tab.session_binding_nonce.as_deref(), Some("nonce"));
+        assert_eq!(
+            tab.agent_runtime_config.as_ref().unwrap()["unusedThreadId"],
+            "next"
+        );
+        let archived: Vec<_> = tab
+            .context_epoch_archives
+            .iter()
+            .map(|archive| archive.session_id.as_str())
+            .collect();
+        assert_eq!(archived, ["thread"]);
+        let rows = scene.session.cache.lock().snapshot();
+        let contents: Vec<_> = rows.iter().map(|row| row.content.as_str()).collect();
+        assert_eq!(contents, ["next"]);
+        assert!(!super::super::turn_requests::holds_new_submit(
+            &scene.session
+        ));
+    });
+}

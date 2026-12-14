@@ -56,6 +56,7 @@ pub(crate) mod sdk_runtime_preflight;
 pub mod session_list;
 pub mod session_store;
 pub mod thread_history;
+mod thread_replace;
 pub(crate) mod transcript;
 mod turn_end;
 pub(crate) mod update;

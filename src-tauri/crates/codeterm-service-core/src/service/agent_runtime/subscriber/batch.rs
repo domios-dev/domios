@@ -155,6 +155,11 @@ pub(super) async fn handle(
                     failed = Some(bookkeeping::Reason::Publish);
                 }
             }
+            Outcome::Split => {
+                let middle = range.start + group.len() / 2;
+                work.push(middle..range.end);
+                work.push(range.start..middle);
+            }
             Outcome::Rejected { .. } if group.len() > 1 && !spent => {
                 isolate_until.get_or_insert_with(|| Instant::now() + ISOLATION_BUDGET);
                 let middle = range.start + group.len() / 2;

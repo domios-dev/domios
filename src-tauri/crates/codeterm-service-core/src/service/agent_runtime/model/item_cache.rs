@@ -57,6 +57,15 @@ impl ItemCache {
         self.cached_bytes = self.items.iter().map(Self::row_bytes).sum();
         self.evict();
     }
+    /// Starts empty for a thread that took this one's place in the same runtime.
+    pub fn replace_thread(&mut self) {
+        *self = Self {
+            rereadable: self.rereadable,
+            archive_tracking: self.archive_tracking,
+            backfill_generation: self.backfill_generation + 1,
+            ..Self::default()
+        };
+    }
     pub fn retained(&self) -> (usize, usize) {
         (self.items.len(), self.cached_bytes)
     }

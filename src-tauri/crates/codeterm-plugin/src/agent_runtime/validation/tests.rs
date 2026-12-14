@@ -246,3 +246,33 @@ fn append_events_preserve_item_and_thread_authority() {
     }
     assert!(validate_runtime_reduction(&context, &reduction("foreign", "item")).is_err());
 }
+
+#[test]
+fn a_replaced_thread_must_name_another_thread_and_end_its_batch() {
+    let context = RuntimeContext {
+        thread_id: Some("own".into()),
+        ..Default::default()
+    };
+    let valid = |raw: Vec<serde_json::Value>| {
+        let events = raw
+            .into_iter()
+            .map(|event| serde_json::from_value(event).unwrap())
+            .collect();
+        validate_runtime_reduction(
+            &context,
+            &RuntimeReduction {
+                state: json!(null),
+                events,
+            },
+        )
+        .is_ok()
+    };
+    let replaced =
+        |from: &str, to: &str| json!({"kind":"threadReplaced","threadId":from,"newThreadId":to});
+    let usage = json!({"kind":"context","threadId":"own","used_tokens":1,"window_tokens":2});
+    assert!(valid(vec![usage.clone(), replaced("own", "next")]));
+    assert!(!valid(vec![replaced("own", "next"), usage]));
+    assert!(!valid(vec![replaced("own", "own")]));
+    assert!(!valid(vec![replaced("own", "")]));
+    assert!(!valid(vec![replaced("foreign", "next")]));
+}
