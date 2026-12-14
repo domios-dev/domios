@@ -102,6 +102,75 @@ impl Drop for SignedOutRuntimeGuard {
     }
 }
 
+pub struct StoppedRuntimeGuard(String);
+
+impl Drop for StoppedRuntimeGuard {
+    fn drop(&mut self) {
+        stop_test(&self.0);
+    }
+}
+
+/// Inserts a session stopped by the person before an adapter was ever bound,
+/// matching a cold start interrupted by Stop.
+pub fn stopped_unloaded_runtime(tab: &Tab) -> StoppedRuntimeGuard {
+    let session = Arc::new(Session {
+        account: TimedMutex::new("session.account", "default".into()),
+        invocation: Mutex::new(None),
+        recovery: Default::default(),
+        update_generation: std::sync::atomic::AtomicU64::new(0),
+        update_recovery_available: std::sync::atomic::AtomicBool::new(false),
+        provider: tab.agent_type.clone().unwrap(),
+        adapter: Mutex::new(None),
+        context: TimedMutex::new(
+            "session.context",
+            RuntimeContext {
+                restricted_cli: None,
+                host_owned: Default::default(),
+                epoch: 0,
+                tab_id: tab.id.clone(),
+                binding_nonce: tab.session_binding_nonce.clone().unwrap(),
+                thread_id: tab.agent_session_id.clone(),
+                cwd: tab.cwd.clone().unwrap_or_default(),
+                host_version: codeterm_build_info::version().into(),
+                ..Default::default()
+            },
+        ),
+        controls_confirmation: Mutex::new(None),
+        control_changes: tokio::sync::watch::channel(()).0,
+        reverted_thread: Mutex::new(None),
+        completions: Mutex::new(Default::default()),
+        state: TimedMutex::new(
+            "session.state",
+            RuntimeState::unloaded(tab.agent_session_id.clone()),
+        ),
+        cache: Mutex::new(Default::default()),
+        auth: Mutex::new(RuntimeAuthState::Unknown),
+        login: TimedMutex::new("session.login", Default::default()),
+        credential_stamp: Mutex::new(None),
+        thread_loaded: std::sync::atomic::AtomicBool::new(false),
+        stream_progress: tokio::sync::watch::channel(0).0,
+        turn_requests: Mutex::new(HashMap::new()),
+        hook_state: Mutex::new(Value::Null),
+        maps: Mutex::new(super::super::events::RuntimeMaps::default()),
+        bookkeeping: Default::default(),
+        transcript_io: Default::default(),
+        prompts: Mutex::new(HashMap::new()),
+        prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
+        process: crate::service::agent_runtime::process_slot::ProcessSlot::new(None),
+        gate: tokio::sync::Semaphore::new(1),
+        initialization: Default::default(),
+        compaction: Mutex::new(Default::default()),
+        abort_note: Mutex::new(None),
+        history_retry: Mutex::new(None),
+        older_history: Default::default(),
+        pending_store_binding: Mutex::new(None),
+        capacity_retry: Mutex::new(Default::default()),
+    });
+    session.recovery.mark_quiet_stop_if_current();
+    SESSIONS.lock().insert(tab.id.clone(), session);
+    StoppedRuntimeGuard(tab.id.clone())
+}
+
 pub fn signed_out_runtime(
     tab: &Tab,
     adapter: Arc<dyn crate::agent::provider::AgentProvider>,

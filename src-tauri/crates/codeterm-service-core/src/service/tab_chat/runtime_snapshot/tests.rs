@@ -876,3 +876,51 @@ fn degraded_provider_held_runtime_serves_domios_fallback_mirror_rows() {
     assert_eq!(attached.messages.len(), 2);
     assert_eq!(attached.thread_id.as_deref(), Some("own-thread"));
 }
+
+#[test]
+fn stopped_unloaded_stored_history_tab_reads_bounded_output_without_starting_runtime() {
+    let (fixture, cwd, _provider, tab_id) = fixture(true);
+    let stored = serde_json::json!({
+        "session": "own-thread",
+        "messages": [
+            { "id": "m1", "type": "user", "content": "first kept line" },
+            { "id": "m2", "type": "assistant", "content": "latest kept reply" }
+        ]
+    });
+    std::fs::write(cwd.path().join("own-thread.runtime"), format!("{stored}\n")).unwrap();
+    let tab = fixture.service.mux.read().get_tab(&tab_id).unwrap().clone();
+    let _stopped = test_support::stopped_unloaded_runtime(&tab);
+    assert!(engine::person_stopped(&tab_id));
+
+    let full = fixture
+        .service
+        .tab_transport(&tab_id)
+        .unwrap()
+        .read_output(None, None, false, false)
+        .expect("stopped tab with stored history must serve kept output");
+    let text = full["output"].as_str().unwrap();
+    assert!(text.contains("first kept line"));
+    assert!(text.contains("latest kept reply"));
+    assert_eq!(full["offset"].as_u64(), Some(text.len() as u64));
+
+    let bounded = fixture
+        .service
+        .tab_transport(&tab_id)
+        .unwrap()
+        .read_output(None, Some(17), false, false)
+        .expect("bounded read_output must succeed");
+    assert_eq!(bounded["output"].as_str(), Some("latest kept reply"));
+    assert_eq!(bounded["offset"].as_u64(), Some(text.len() as u64));
+
+    assert!(
+        engine::person_stopped(&tab_id),
+        "reading output must not clear person stop or start the runtime"
+    );
+    assert!(
+        !engine::for_tab(&tab_id)
+            .unwrap()
+            .thread_loaded
+            .load(Ordering::Acquire),
+        "reading output must not load the runtime"
+    );
+}
