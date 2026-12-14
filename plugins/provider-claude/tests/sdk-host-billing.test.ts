@@ -20,12 +20,14 @@ async function failedTurn(kind: string, message: string, parent: string | null =
     settings: {}, activeTurns: [], claimedSends: [], threadParents: [],
   } as RuntimeContext;
   const { events } = runtimeReduce(ctx, null, [{ kind: "notification", method: "error", params }] as RuntimeFrame[]) as { events: any[] };
+  const assistantEchoes = t.events.filter((event) => event.method === "item/completed" && event.params?.item?.type === "assistant");
   await t.mgr.close();
-  return { params, row: events.find((event) => event.kind === "chatItem").item };
+  return { params, row: events.find((event) => event.kind === "chatItem").item, assistantEchoes };
 }
 
 try {
   const pastDue = await failedTurn(refusal.error, text);
+  assert.equal(pastDue.assistantEchoes.length, 0, "synthetic error assistant frame must not duplicate the api_error card");
   assert.equal(pastDue.params.errorKind, refusal.error);
   assert.equal(pastDue.row.systemSubtype, "api_error");
   const { remediation, ...named } = pastDue.row.toolInput;
@@ -40,6 +42,40 @@ try {
   assert.deepEqual((await failedTurn(refusal.error, "Your organization has disabled access")).row.toolInput, { class: "authentication" });
   assert.deepEqual((await failedTurn("rate_limit", "opaque")).row.toolInput, { class: "rate_limit" });
   assert.equal((await failedTurn("billing_error", "opaque", "call-agent")).params.errorKind, undefined);
+
+  // Synthetic error followed by a normal answer and success result: error text stays visible once, in order.
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    const removedNotice = "API Error: an image in the conversation could not be processed and was removed.";
+    t.live.emit({ type: "assistant", error: "invalid_request", message: { id: "m-err", model: "<synthetic>", content: [{ type: "text", text: removedNotice }] } });
+    t.live.emit({ type: "assistant", message: { id: "m-ok", model: "claude-haiku-4-5", content: [{ type: "text", text: "Continuing without the image." }] } });
+    t.ownResult();
+    const outcome = await t.turn;
+    assert.equal(outcome.error, null);
+    assert.equal(outcome.value?.status, "completed");
+    const texts = t.events
+      .filter((event) => event.method === "item/completed" && event.params?.item?.type === "assistant")
+      .map((event) => event.params.item.content);
+    assert.deepEqual(texts, [removedNotice, "Continuing without the image."]);
+    assert.equal(t.events.filter((event) => event.method === "error").length, 0);
+    await t.mgr.close();
+  }
+
+  // Synthetic error followed by stream EOF without a result: held error text is flushed before turn/completed.
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    const orphanNotice = "API Error: connection dropped before result.";
+    t.live.emit({ type: "assistant", error: "server_error", message: { id: "m-eof", model: "<synthetic>", content: [{ type: "text", text: orphanNotice }] } });
+    t.live.end();
+    await t.turn;
+    const itemIdx = t.events.findIndex((event) => event.method === "item/completed" && event.params?.item?.content === orphanNotice);
+    const doneIdx = t.events.findIndex((event) => event.method === "turn/completed");
+    assert.ok(itemIdx >= 0 && doneIdx > itemIdx, "held synthetic error must flush before turn/completed when stream ends without a result");
+    await t.mgr.close();
+  }
+
   console.log("sdk host billing refusal: passed");
 } finally {
   await cleanup();

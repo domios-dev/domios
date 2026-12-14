@@ -51,8 +51,7 @@ export async function changeSettings(params, host) {
   const wanted = requestedSettings(session, params);
   if (!wanted.ok) host.fail(RPC_ERROR.INVALID_PARAMS, wanted.reason);
 
-  // An answer that started without Full access never gets it on the way.
-  const told = session.nextMode === FULL_ACCESS;
+  // Claude's running process keeps its launch permission mode until the next message; Domios answers open requests in the meantime.
   const leaves = session.permissionMode === FULL_ACCESS && wanted.mode !== FULL_ACCESS;
   const waits = Boolean(activeTurn) && wanted.mode === FULL_ACCESS && session.permissionMode !== FULL_ACCESS;
   const liveForm = (mode) => ({
@@ -84,7 +83,6 @@ export async function changeSettings(params, host) {
   commitSettings(session, { ...wanted, mode: now }, emit, mode);
   if (waits) {
     session.nextMode = FULL_ACCESS;
-    if (!told) notify(emit, session, "Full access starts with your next message. The answer Claude is writing now still asks.");
   }
   host.onChanged();
   return shownSettings(session);

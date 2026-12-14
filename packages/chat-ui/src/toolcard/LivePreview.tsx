@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import type { ToolEvent } from "@codeterm/chat-core";
+import { askedQuestions, type ToolEvent } from "@codeterm/chat-core";
 import { scanStreamingArgs, streamingEditLine, type ArgsScan } from "./streamingArgs";
 
 /** True while a call is actually running (not merely pending approval or queued). */
@@ -73,6 +73,8 @@ export function liveLine(event: ToolEvent, memo?: LiveLineMemo): { text: string;
     return last ? { text: last.text.trim(), mark: last.mark } : streamingArgsLine(running, memo);
   }
   if (running.kind === "generic" || running.kind === "codeterm") {
+    if (askedQuestions(running)) return { text: "Asking a question" };
+    if (running.message.toolName === "AskUserQuestion") return null;
     const args = compactPayload(running.message.toolInput);
     return args && args !== "{}" ? { text: args } : null;
   }

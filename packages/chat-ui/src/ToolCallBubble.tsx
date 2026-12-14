@@ -88,7 +88,9 @@ function ToolCallBubbleContent({
   if (event.fileDiffs?.length) return <FileDiffCards event={event} initiallyExpanded={openDiffs} />;
 
   const questions = askedQuestions(event);
-  if (questions) return <QuestionCard event={event} questions={questions} expanded={expanded} onToggle={() => onToggle(!expanded)} />;
+  if (questions || (event.status === "pending" && event.message.toolName === "AskUserQuestion")) {
+    return <QuestionCard event={event} questions={questions ?? []} expanded={expanded} onToggle={() => onToggle(!expanded)} />;
+  }
   const steps = planSteps(event);
   if (steps) return <PlanCard event={event} steps={steps} expanded={expanded} onToggle={() => onToggle(!expanded)} />;
 

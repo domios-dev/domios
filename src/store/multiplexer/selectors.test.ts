@@ -133,3 +133,58 @@ promptState.notifications = [{ id: "notice", tab_id: "prompt", workspace_id: nul
 assert.equal(selectTabAsks(promptState, "prompt").length, 1);
 assert.equal(selectTabAsks({ ...promptState, notifications: [{ ...promptState.notifications[0], resolved: true }] }, "prompt").length, 0);
 assert.equal(selectTabAsks({ ...promptState, tabs: { prompt: { ...promptTab, agent_type: "codex", pending_prompt: null, pending_prompt_kind: null } } }, "prompt").length, 0);
+const turnErrorState = sampleState({ prompt: sampleTab("prompt") });
+turnErrorState.notifications = [{
+  id: "turn-err", tab_id: "prompt", workspace_id: null, title: "Agent stopped",
+  body: "The agent stopped: the model service reported an error. Press Retry to continue.",
+  severity: "Error", level: "failure", timestamp: 2, read: false,
+  condition: "provider_turn_error",
+  answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+  actions: [{ type: "answer", label: "Retry" }],
+}];
+assert.equal(selectTabAsks(turnErrorState, "prompt").length, 0);
+const billingState = sampleState({ prompt: sampleTab("prompt") });
+billingState.notifications = [{
+  id: "billing-err", tab_id: "prompt", workspace_id: null, title: "Provider stopped: billing problem",
+  body: "Payment problem. Check billing, then try again.",
+  severity: "Error", level: "action_needed", timestamp: 3, read: false,
+  condition: "provider_access_lost",
+  answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+  actions: [{ type: "answer", label: "Try again" }],
+}];
+assert.equal(selectTabAsks(billingState, "prompt").length, 0);
+const runtimeQuestionState = sampleState({ prompt: sampleTab("prompt") });
+runtimeQuestionState.notifications = [
+  {
+    id: "rt-perm-open", tab_id: "prompt", workspace_id: null, title: "Agent needs permission",
+    body: "Change this file?", severity: "Warning", level: "action_needed", timestamp: 4, read: false,
+    condition: "agent_question",
+    answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+    actions: [{ type: "url", label: "Open tab", value: "domios://tab/prompt" }],
+  },
+  {
+    id: "rt-perm-resolved", tab_id: "prompt", workspace_id: null, title: "Agent needs permission",
+    body: "Change this file?", severity: "Warning", level: "action_needed", timestamp: 5, read: true,
+    condition: "agent_question", resolved: true,
+    answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+    actions: [],
+  },
+  {
+    id: "pty-prompt-resolved", tab_id: "prompt", workspace_id: null, title: "Agent needs input",
+    body: "Continue?", severity: "Warning", level: "action_needed", timestamp: 6, read: true,
+    condition: "pending_prompt", resolved: true,
+    answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+    actions: [],
+  },
+  {
+    id: "explicit-agent-ask", tab_id: "prompt", workspace_id: null, title: "Need your decision",
+    body: "Ship now?", severity: "Info", level: "action_needed", timestamp: 7, read: false,
+    answer: { asked_from_tab: "prompt", answered: null, delivered: false },
+    actions: [{ type: "answer", label: "Yes" }],
+  },
+];
+assert.deepEqual(
+  selectTabAsks(runtimeQuestionState, "prompt").map((n) => n.id),
+  ["explicit-agent-ask"],
+  "runtime permission/question notices stay out of the asking chat while explicit agent asks remain",
+);

@@ -455,6 +455,7 @@ impl Client {
         self.0.ended.send_replace(Some(reason));
     }
 
+    #[cfg(test)]
     pub(crate) async fn request_guarded(
         &self,
         call: &RpcCall,

@@ -177,7 +177,7 @@ export function ChatAskCard({ notification, onAnswer, fontScale }: Props) {
             className="border-t px-3 py-2 text-[11px]"
             style={{ ...edge, color: "var(--ct-muted-fg)" }}
           >
-            Resolved in tab.
+            Answered
           </div>
         ) : state.phase === "answered" ? (
           <div

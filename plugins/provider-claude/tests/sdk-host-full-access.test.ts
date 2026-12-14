@@ -85,11 +85,11 @@ test("a permission suggestion never offers Full access", async () => {
   await t.mgr.close();
 });
 
-test("planning and any other choice drop a waiting Full access, and it is told once", async () => {
+test("planning and any other choice drop a waiting Full access without emitting a notice", async () => {
   const t = await settingsTurn();
   await t.set({ mode: "full-access" });
   await t.set({ mode: "full-access" });
-  assert.equal(t.notices().length, 1);
+  assert.deepEqual(t.notices(), []);
   t.live.emit({ type: "system", subtype: "status", status: null, permissionMode: "plan" });
   await tick();
   assert.equal(t.session().nextMode, null);
@@ -144,12 +144,12 @@ test("Claude cannot answer a change with Full access nobody chose", async () => 
   await t.mgr.close();
 });
 
-test("Full access chosen during an answer starts with the next message", async () => {
+test("Full access chosen during an answer emits no false still-asks notice and starts the next message in Full access", async () => {
   const t = await settingsTurn();
   const set = await t.set({ mode: "full-access", effort: "high" });
   assert.equal(set.mode, "full-access");
   assert.deepEqual(t.calls, [["applyFlagSettings", { effortLevel: "high" }]]);
-  assert.match(t.notices().at(-1), /next message/);
+  assert.deepEqual(t.notices(), []);
   t.live.emit({ type: "system", subtype: "status", status: "requesting", permissionMode: "default" });
   await tick();
   assert.equal(await t.asks(t.live), true, "the running answer still asks");

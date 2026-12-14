@@ -969,7 +969,7 @@ function TabSessionChatBody({
   ), [tab, composerActivity, activeComposerTool, runtime.state, sendFeedback.unsettled, showComposerActivity, channelLoadingLabel,
     composerProviderName, identityLabel, showChatComposer, workingModelBadge, statusOnStop, statusOnCancel, statusOnOpenTerminal, renderComposerIdentity]);
 
-  const questionOpen = effectiveChatBackend && composerActivity.kind === "waiting-on-user";
+  const questionOpen = effectiveChatBackend && composerActivity.kind === "waiting-on-user" && Boolean(pendingPrompt);
   const toolbarOnStop = canInterrupt && (questionOpen || runtime.state?.openingLarge || (composerActivity.canStop && !composerActivity.quiet && composerActivity.kind !== "waiting-on-user")) ? handleStopAgent : undefined;
   const toolbarLabel = identityLabel ?? agentIdentity(composerProviderName, workingModelBadge, tab?.reasoning_effort_identity);
   const composerPluginError = !remoteChat.peerId && !runtimeUnavailable && effectiveChatBackend ? error : null;

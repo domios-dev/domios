@@ -90,7 +90,15 @@ export function createTurnStreamState({
     expectedUserUuid, sendId, userText, attachments, midTurn,
     sawUserAccepted: false, sawSubstantiveOutput: false, sawResult: false,
     preResultSuggestionCount: 0, resultOutcome: null, resultError: null, errorKind: null,
+    heldErrorItems: [],
   };
+}
+
+export function flushHeldErrorItems(emit, streamState) {
+  if (!streamState?.heldErrorItems?.length) return;
+  for (const held of streamState.heldErrorItems.splice(0)) {
+    emit(held.notification);
+  }
 }
 
 function isLocalCommandEcho(msg) {
@@ -367,15 +375,20 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
   }
 
   if (isSubagentMessage) return;
+  const syntheticError = typeof msg.error === "string"
+    && (inner.model === "<synthetic>" || msg.isApiErrorMessage === true || !inner.model);
   if (typeof msg.error === "string") streamState.errorKind = msg.error;
+  if (!syntheticError) flushHeldErrorItems(emit, streamState);
   const cursorInfo = resolveLiveAssistantForkCursor(msg, threadId, streamState);
+  const deliverText = (item) => {
+    const notification = makeRpcNotification("item/completed", { threadId, turnId, item });
+    if (syntheticError) streamState.heldErrorItems.push({ notification, text: item.content });
+    else emit(notification);
+  };
 
   if (typeof inner.content === "string") {
     if (inner.content) {
-      emit(makeRpcNotification("item/completed", {
-        threadId, turnId,
-        item: { id: `${msgId}:text:0`, type: "assistant", content: inner.content, ...(cursorInfo ? { forkCursor: cursorInfo.uuid } : {}) },
-      }));
+      deliverText({ id: `${msgId}:text:0`, type: "assistant", content: inner.content, ...(cursorInfo ? { forkCursor: cursorInfo.uuid } : {}) });
     }
     return;
   }
@@ -407,11 +420,7 @@ function handleAssistantMessage(ctx, threadId, turnId, msg, streamState) {
       }));
     } else if (block.type === "text" && typeof block.text === "string" && block.text) {
       const forkCursor = cursorInfo && cursorInfo.lastTextBlockIndex === i ? cursorInfo.uuid : undefined;
-      emit(makeRpcNotification("item/completed", {
-        threadId,
-        turnId,
-        item: { id: `${msgId}:text:${blockIdx}`, type: "assistant", content: block.text, ...(forkCursor ? { forkCursor } : {}) },
-      }));
+      deliverText({ id: `${msgId}:text:${blockIdx}`, type: "assistant", content: block.text, ...(forkCursor ? { forkCursor } : {}) });
     } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
       const inputObj = block.input && typeof block.input === "object" ? block.input : {};
       recordObservedToolCall(session, block.id, block.name, inputObj);
@@ -702,6 +711,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
     // A sub-agent has its own model, context and text; its work reaches the chat through its task card.
     if (msg.parent_tool_use_id) return;
+    flushHeldErrorItems(emit, streamState);
     streamState.sawSubstantiveOutput = true;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
     if (msg.event?.type === "message_start") reportPromptCache(ctx, threadId, msg);
@@ -714,6 +724,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     return;
   }
   if (msg?.type === "user") {
+    flushHeldErrorItems(emit, streamState);
     handleUserMessage(ctx, threadId, turnId, msg, streamState);
     return;
   }
@@ -768,10 +779,20 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
       streamState.resultOutcome = "failed";
       streamState.resultError = redacted;
       if (!streamState.interrupted) {
+        const trimmedDetail = detail.trim();
+        const trimmedRedacted = redacted.trim();
+        for (const held of streamState.heldErrorItems.splice(0)) {
+          const heldText = held.text.trim();
+          const sameAsResult = heldText === trimmedDetail || redactText(heldText, secrets).trim() === trimmedRedacted;
+          if (!sameAsResult) emit(held.notification);
+        }
         const { errorKind } = streamState;
         emit(makeRpcNotification("error", { threadId, turnId, message: redacted, ...(errorKind ? { errorKind } : {}) }));
+      } else {
+        flushHeldErrorItems(emit, streamState);
       }
     } else {
+      flushHeldErrorItems(emit, streamState);
       streamState.resultOutcome = "success";
       streamState.resultError = null;
     }

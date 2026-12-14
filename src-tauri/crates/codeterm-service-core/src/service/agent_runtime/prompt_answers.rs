@@ -52,7 +52,8 @@ fn has_token(entry: &Entry, token: &str) -> bool {
     entry.prompt.request_id.as_deref() == Some(token)
 }
 
-pub(super) fn is_open(tab: &str, token: &str) -> bool {
+#[cfg(test)]
+fn is_open(tab: &str, token: &str) -> bool {
     PROMPTS
         .lock()
         .get(tab)
