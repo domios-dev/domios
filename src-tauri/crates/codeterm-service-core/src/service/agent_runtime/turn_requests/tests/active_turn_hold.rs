@@ -199,6 +199,13 @@ fn held_behind_a_turn_with_no_prompt(
         now(),
     ))
     .unwrap();
+    hold_a_send(svc, tab)
+}
+
+pub(super) fn admit_a_send(
+    svc: &ServiceContext,
+    tab: &str,
+) -> crate::service::pending_delivery_payloads::user_sends::UserSendRecord {
     let store = &svc.pending_delivery_payloads.user_sends;
     let reservation = store
         .reserve(svc.user_send_authority(tab).unwrap(), None, || {
@@ -215,6 +222,14 @@ fn held_behind_a_turn_with_no_prompt(
         .unwrap();
     drop(reservation);
     svc.chat_send_ledger.admit_user(&record);
+    record
+}
+
+pub(super) fn hold_a_send(
+    svc: &ServiceContext,
+    tab: &str,
+) -> crate::service::pending_delivery_payloads::user_sends::UserSendRecord {
+    let record = admit_a_send(svc, tab);
     assert!(matches!(
         crate::service::agent_runtime::user_delivery::drain(svc, tab).unwrap(),
         UserDrain::Idle
@@ -439,7 +454,7 @@ fn a_user_send_during_an_active_turn_scoped_prompt_is_held_then_written_once_whe
     );
 }
 
-fn source_with_send_ids() -> String {
+pub(super) fn source_with_send_ids() -> String {
     SOURCE.replace("turnId:'turn'", "turnId:op.sendId").replace(
         "params:{threadId:op.threadId}",
         "params:{threadId:op.threadId,sendId:op.sendId}",

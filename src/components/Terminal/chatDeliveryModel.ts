@@ -28,6 +28,8 @@ export interface ChatSendTarget {
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
   wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
   writtenAtMs?: number;
+  /** Host ids of failed attempts this send was retried from; their rows never reached the agent. */
+  retiredSendIds?: readonly string[];
   /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
   restored?: boolean };
 
@@ -371,6 +373,8 @@ export function canEditChatSend(send: DeliverySend): boolean {
 export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
+  const retired = new Set(sends.flatMap((send) => send.retiredSendIds ?? []));
+  if (retired.size > 0) rows = rows.filter((row) => !retired.has(row.id));
   if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;
   return rows.flatMap((row) => {

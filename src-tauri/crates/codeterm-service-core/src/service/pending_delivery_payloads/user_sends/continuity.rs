@@ -20,6 +20,9 @@ pub(crate) struct UserSendReceipt {
     pub(crate) client_token: Option<String>,
     pub(crate) ledger_sequence: u64,
     pub(crate) state: ReceiptState,
+    /// Why a written send failed or stayed unconfirmed, so a restart still says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) queue_edit: Option<queue::QueuedSendEdit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -62,6 +65,7 @@ pub(super) fn retain_receipt(index: &mut UserIndex, record: &UserSendRecord, sta
         client_token: record.client_token.clone(),
         ledger_sequence: record.ledger_sequence,
         state,
+        reason: None,
         queue_edit: record.edit.as_ref().map(|edit| edit.view.clone()),
         provider_id: Some(record.authority.provider_id.clone()),
         session_id: record
@@ -72,6 +76,33 @@ pub(super) fn retain_receipt(index: &mut UserIndex, record: &UserSendRecord, sta
     if index.receipts.len() > MAX_RECEIPTS {
         index.receipts.drain(..index.receipts.len() - MAX_RECEIPTS);
     }
+}
+
+/// Carries a settled send's reason into its receipt. Delivery never passes through here.
+pub(super) fn explain_receipt(
+    index: &mut UserIndex,
+    status: &crate::service::chat_send_transaction::ChatSendStatus,
+) -> bool {
+    use crate::service::chat_send_transaction::ChatSendState;
+    let state = match status.state {
+        ChatSendState::Failed => ReceiptState::Failed,
+        ChatSendState::Unknown => ReceiptState::Uncertain,
+        _ => return false,
+    };
+    let Some(reason) = &status.error else {
+        return false;
+    };
+    let Some(receipt) = index.receipts.iter_mut().find(|receipt| {
+        receipt.send_id == status.send_id && receipt.state == ReceiptState::Uncertain
+    }) else {
+        return false;
+    };
+    if receipt.state == state && receipt.reason.as_ref() == Some(reason) {
+        return false;
+    }
+    receipt.state = state;
+    receipt.reason = Some(reason.clone());
+    true
 }
 
 pub(super) fn validate_receipts(index: &UserIndex, tab_id: &str) -> Result<(), String> {
@@ -335,6 +366,7 @@ impl UserSendStore {
         for receipt in &mut next.receipts {
             if receipt.state == ReceiptState::Uncertain && send_ids.contains(&receipt.send_id) {
                 receipt.state = ReceiptState::Delivered;
+                receipt.reason = None;
                 changed = true;
             }
         }

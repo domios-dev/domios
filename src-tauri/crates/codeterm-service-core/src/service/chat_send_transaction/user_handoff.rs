@@ -209,11 +209,12 @@ impl ChatSendLedger {
     }
 
     pub(crate) fn user_payload_may_have_been_written(&self, send_id: &str) -> bool {
-        self.state.lock().by_id.get(send_id).is_some_and(|status| {
+        let state = self.state.lock();
+        state.by_id.get(send_id).is_some_and(|status| {
             matches!(
                 status.state,
                 ChatSendState::Written | ChatSendState::Unknown | ChatSendState::Sent
-            )
+            ) || status.state == ChatSendState::Failed && state.rpc_by_id.contains_key(send_id)
         })
     }
 }

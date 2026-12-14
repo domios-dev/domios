@@ -358,6 +358,7 @@ export function mergeChatSendRecord(
       requestHadResponse: next.requestHadResponse,
       admissionSettled: next.admissionSettled,
       queueEdit: next.queueEdit,
+      retiredSendIds: next.retiredSendIds,
     };
   }
   const patch = <K extends keyof DeliverySend>(key: K) => {

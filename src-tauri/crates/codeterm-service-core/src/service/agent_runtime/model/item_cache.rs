@@ -372,6 +372,29 @@ impl ItemCache {
         }
         true
     }
+    /// Drops a row shown for a message that turned out never to have reached the agent.
+    pub fn withdraw(&mut self, id: &str) {
+        let Some(index) = self.index(id) else {
+            return;
+        };
+        let Some(row) = self.items.remove(index) else {
+            return;
+        };
+        self.positions.remove(id);
+        for (offset, later) in self.items.iter().enumerate().skip(index) {
+            self.positions
+                .insert(later.id.clone(), self.head + offset as i64);
+        }
+        if let Some(source) = Self::user_source_id(&row) {
+            self.user_source_ids.remove(source);
+        }
+        self.history_origin.remove(id);
+        self.live_during_backfill.remove(id);
+        self.archive_dirty.remove(id);
+        if self.rereadable {
+            self.cached_bytes = self.cached_bytes.saturating_sub(Self::row_bytes(&row));
+        }
+    }
     pub fn last_message_id(&self) -> Option<&str> {
         self.items.back().map(|row| row.id.as_str())
     }

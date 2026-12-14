@@ -345,6 +345,10 @@ fn turn_scoped_requests_require_a_declared_submit_operation() {
             .turn_scoped_requests,
         vec!["submitTurn"]
     );
+    raw["capabilities"]["agentRuntime"]["unwrittenRefusalCodes"] = json!([-32096]);
+    assert!(PluginManifest::from_json_str(&raw.to_string()).is_ok());
+    raw["capabilities"]["agentRuntime"]["turnScopedRequests"] = json!([]);
+    assert!(PluginManifest::from_json_str(&raw.to_string()).is_err());
 }
 
 #[test]

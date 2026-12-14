@@ -393,6 +393,7 @@ impl AgentRuntimeCapability {
                 .get("backgroundProcesses")
                 .is_none_or(|methods| methods.is_empty()))
             || has_duplicates(&self.turn_scoped_requests)
+            || self.turn_scoped_requests.is_empty() && !self.unwritten_refusal_codes.is_empty()
             || self.turn_scoped_requests.iter().any(|kind| {
                 kind != "submitTurn"
                     || self
