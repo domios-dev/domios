@@ -154,6 +154,9 @@ struct ChatSendLedgerState {
     claimed_first_turn_by_tab: HashMap<String, (String, String)>,
     live_evidence_progress_by_tab: HashMap<String, LiveEvidenceProgress>,
     consumed_turn_by_tab: HashMap<String, ConsumedTurnWatermark>,
+    /// Sends whose target process (runtime launch or PTY) ended in this run, so that process can
+    /// no longer act on an `Unknown` send; the record stays `Unknown` (never deleted or retryable).
+    process_ended_by_id: HashSet<String>,
 }
 
 impl ChatSendLedgerState {
@@ -217,6 +220,7 @@ impl Default for ChatSendLedgerState {
             claimed_first_turn_by_tab: HashMap::new(),
             live_evidence_progress_by_tab: HashMap::new(),
             consumed_turn_by_tab: HashMap::new(),
+            process_ended_by_id: HashSet::new(),
         }
     }
 }
@@ -231,13 +235,43 @@ pub struct ChatSendLedger {
 }
 
 impl ChatSendLedger {
+    fn live_submit_claim_ids(&self) -> HashSet<String> {
+        self.submit_claims
+            .lock()
+            .iter()
+            .filter(|(_, claim)| !claim.provider_exited())
+            .map(|(send_id, _)| send_id.clone())
+            .collect()
+    }
+
+    /// An `Unknown` send blocks only while the process it was written to still lives in this run
+    /// and may still act on it (active RPC/PTY binding, active owned handoff, or submit recovery).
+    fn unknown_may_still_act(
+        state: &ChatSendLedgerState,
+        send_id: &str,
+        live_submit_claims: &HashSet<String>,
+    ) -> bool {
+        if state.process_ended_by_id.contains(send_id) {
+            return false;
+        }
+        state.rpc_by_id.contains_key(send_id)
+            || state.live_binding_by_id.contains_key(send_id)
+            || state.owned.get(send_id).is_some_and(|(_, active)| *active)
+            || live_submit_claims.contains(send_id)
+    }
+
     pub(crate) fn has_unsettled_update_input(&self, tab_id: &str) -> bool {
-        self.state.lock().by_id.values().any(|send| {
+        let live_submit_claims = self.live_submit_claim_ids();
+        let state = self.state.lock();
+        state.by_id.values().any(|send| {
             send.tab_id == tab_id
-                && matches!(
-                    send.state,
-                    ChatSendState::Pending | ChatSendState::Written | ChatSendState::Unknown
-                )
+                && match send.state {
+                    ChatSendState::Pending | ChatSendState::Written => true,
+                    ChatSendState::Unknown => {
+                        Self::unknown_may_still_act(&state, &send.send_id, &live_submit_claims)
+                    }
+                    ChatSendState::Sent | ChatSendState::Failed => false,
+                }
         })
     }
 
@@ -450,6 +484,7 @@ impl ChatSendLedger {
             state.by_id.remove(send_id);
             state.order.retain(|id| id != send_id);
             state.terminal_failures.remove(send_id);
+            state.process_ended_by_id.remove(send_id);
             state.payload_by_id.remove(send_id);
             if state.latest_by_tab.get(tab_id).map(String::as_str) == Some(send_id) {
                 state.latest_by_tab.remove(tab_id);
@@ -507,6 +542,7 @@ impl ChatSendLedger {
             .latest_by_tab
             .insert(tab_id.to_string(), status.send_id.clone());
         state.order.push_back(status.send_id.clone());
+        state.process_ended_by_id.remove(&status.send_id);
         state.by_id.insert(status.send_id.clone(), status.clone());
         state
             .payload_by_id
@@ -720,6 +756,7 @@ impl ChatSendLedger {
         state.written_deadlines.remove(send_id);
         state.sessionless_first_turn_by_id.remove(send_id);
         state.deferred_first_turn_by_id.remove(send_id);
+        state.process_ended_by_id.remove(send_id);
         state.owned.remove(send_id);
         let status = state.by_id.get(send_id).cloned();
         if let Some(status) = status.as_ref() {
@@ -1026,6 +1063,7 @@ impl ChatSendLedger {
             state.sessionless_first_turn_by_id.remove(&expired);
             state.deferred_first_turn_by_id.remove(&expired);
             state.terminal_failures.remove(&expired);
+            state.process_ended_by_id.remove(&expired);
             state.held_before_readiness_by_id.remove(&expired);
             state.latest_by_tab.retain(|_, send_id| send_id != &expired);
             state

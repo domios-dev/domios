@@ -187,6 +187,8 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             })
             .await;
             if let Err(reason) = cleanup {
+                svc.chat_send_ledger
+                    .mark_rpc_launch_ended(&expired.tab_id, Some(&expired.binding_nonce));
                 session.state.lock().degrade(epoch, &reason);
                 engine::publish(&svc, &expired.tab_id, &session);
                 svc.emit_state_changed(MuxEmitCause::RuntimeSignal);

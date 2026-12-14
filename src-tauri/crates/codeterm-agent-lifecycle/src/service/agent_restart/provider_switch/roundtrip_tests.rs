@@ -357,6 +357,7 @@ fn source_retirement_failure_rolls_back_main_cleanly_without_leaving_half_retire
             end_digest: None,
             source_identity: Some("structured:stored-session-1".into()),
         }),
+        empty: false,
     };
     let foreign_intervening = ContextEpochArchive {
         provider: "foreign-provider".into(),
@@ -380,6 +381,7 @@ fn source_retirement_failure_rolls_back_main_cleanly_without_leaving_half_retire
             end_digest: None,
             source_identity: Some("identity".into()),
         }),
+        empty: false,
     };
     {
         let tab = mux.get_tab_mut(&id).unwrap();

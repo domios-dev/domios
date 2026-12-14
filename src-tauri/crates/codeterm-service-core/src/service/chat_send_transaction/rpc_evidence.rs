@@ -247,6 +247,12 @@ impl ChatSendLedger {
     /// The agent ended with this prompt unproven: it holds nothing any more.
     pub(crate) fn note_rpc_unproven(&self, send_id: &str) -> Option<ChatSendStatus> {
         let marked = self.mark_rpc_uncertain(send_id);
+        {
+            let mut state = self.state.lock();
+            if state.rpc_by_id.contains_key(send_id) {
+                state.process_ended_by_id.insert(send_id.to_owned());
+            }
+        }
         self.note_rpc_uncertain(send_id, format!("{RPC_MAY_HAVE_READ}: {RPC_PROCESS_ENDED}"))
             .or(marked)
     }
@@ -324,14 +330,33 @@ impl ChatSendLedger {
         Some(status)
     }
 
+    pub(crate) fn mark_rpc_launch_ended(&self, tab: &str, nonce: Option<&str>) {
+        let mut state = self.state.lock();
+        let ids: Vec<String> = state
+            .rpc_by_id
+            .iter()
+            .filter(|(id, binding)| {
+                binding.binding_nonce.as_deref() == nonce
+                    && state
+                        .by_id
+                        .get(*id)
+                        .is_some_and(|status| status.tab_id == tab)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            state.process_ended_by_id.insert(id);
+        }
+    }
+
     pub(crate) fn rpc_uncertain_for_launch(
         &self,
         tab: &str,
         nonce: Option<&str>,
     ) -> Vec<ChatSendStatus> {
         let ids = {
-            let state = self.state.lock();
-            state
+            let mut state = self.state.lock();
+            let ids = state
                 .rpc_by_id
                 .iter()
                 .filter(|(id, binding)| {
@@ -342,7 +367,11 @@ impl ChatSendLedger {
                             .is_some_and(|status| status.tab_id == tab)
                 })
                 .map(|(id, _)| id.clone())
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            for id in &ids {
+                state.process_ended_by_id.insert(id.clone());
+            }
+            ids
         };
         ids.iter()
             .filter_map(|id| {
@@ -353,14 +382,18 @@ impl ChatSendLedger {
     }
 
     pub(crate) fn runtime_write_unsettled(&self, tab: &str, thread: Option<&str>) -> bool {
+        let live_submit_claims = self.live_submit_claim_ids();
         let state = self.state.lock();
         state.by_id.values().any(|status| {
             status.tab_id == tab
-                && (matches!(
-                    status.state,
-                    ChatSendState::Written | ChatSendState::Unknown
-                ) || (status.state == ChatSendState::Pending
-                    && state.rpc_by_id.contains_key(&status.send_id)))
+                && match status.state {
+                    ChatSendState::Written => true,
+                    ChatSendState::Pending => state.rpc_by_id.contains_key(&status.send_id),
+                    ChatSendState::Unknown => {
+                        Self::unknown_may_still_act(&state, &status.send_id, &live_submit_claims)
+                    }
+                    ChatSendState::Sent | ChatSendState::Failed => false,
+                }
                 && state
                     .live_binding_by_id
                     .get(&status.send_id)

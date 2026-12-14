@@ -161,10 +161,14 @@ pub(super) fn dispatch(
                     TabSleepError::NotFound(_) => "not_found",
                     _ => error.code(),
                 };
+                let mut data = serde_json::json!({ "code": data_code });
+                if let Some(reason) = error.reason_code() {
+                    data["reason"] = serde_json::Value::String(reason.to_string());
+                }
                 JsonRpcError {
                     code,
                     message: error.to_string(),
-                    data: Some(serde_json::json!({ "code": data_code })),
+                    data: Some(data),
                 }
             })?;
             Ok(serde_json::json!({
@@ -448,10 +452,11 @@ pub(super) fn dispatch(
                 )
             {
                 let result = codeterm_service_core::async_runtime::block_on(
-                    codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
+                    codeterm_service_core::service::agent_runtime::compact::operate_current_runtime_typed(
                         svc.as_ref(),
                         &resolved_target,
                         source_tab.as_deref(),
+                        true,
                     ),
                 );
                 return Ok(match result {
@@ -461,16 +466,22 @@ pub(super) fn dispatch(
                         "action": "compact",
                         "status": value.get("status").cloned().unwrap_or_else(|| serde_json::json!("requested")),
                     }),
-                    Err(detail) => local_send_response(
-                        Err(
-                            codeterm_service_core::service::delivery_error::DeliveryError::TabBusyRefused {
-                                tab: resolved_target,
-                                detail,
-                            },
-                        ),
-                        false,
-                        None,
-                    ),
+                    Err(refusal) => {
+                        let mut response = local_send_response(
+                            Err(
+                                codeterm_service_core::service::delivery_error::DeliveryError::TabBusyRefused {
+                                    tab: resolved_target,
+                                    detail: refusal.message,
+                                },
+                            ),
+                            false,
+                            None,
+                        );
+                        if let Some(code) = refusal.code {
+                            response["error"]["reason"] = serde_json::json!(code);
+                        }
+                        response
+                    }
                 });
             }
             let target_has_agent = mux

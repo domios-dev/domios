@@ -384,18 +384,36 @@ it("capability-driven composer /compact routes to runtime control, advertises sl
   expect(resolveComposerCompactCommand(native, descriptor, { text: "explain /compact", hasAttachments: false, hasReply: false })).toEqual({ kind: "none" });
   expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: true, hasReply: false })).toEqual({ kind: "none" });
   expect(resolveComposerCompactCommand(native, descriptor, { text: "/compact", hasAttachments: false, hasReply: true })).toEqual({ kind: "none" });
-  // Already compacting or unloaded/unsupported runtimes refuse truthfully rather than falling through to chat text.
+  // Already compacting or unloaded/unsupported runtimes refuse truthfully with typed codes rather than falling through to chat text.
   expect(resolveComposerCompactCommand({ ...native, agent_state: { state: "working", phase: "compacting" } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
     kind: "refused",
+    code: "compact_already_running",
     reason: "Context compaction is already in progress.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_state: { state: "working" } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    code: "compact_agent_working",
+    reason: "The agent is working. Stop it or wait, then compact.",
+  });
+  expect(resolveComposerCompactCommand({ ...native, agent_state: { state: "question" } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    code: "compact_waiting_for_answer",
+    reason: "Answer the question first, then compact.",
   });
   expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loading", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
     kind: "refused",
+    code: "compact_not_ready",
     reason: "Runtime session is not ready for compaction.",
   });
   expect(resolveComposerCompactCommand({ ...native, agent_runtime_state: { state: "loaded", epoch: 7 } }, descriptor, { text: "/compact", hasAttachments: false, hasReply: false })).toEqual({
     kind: "refused",
+    code: "compact_unsupported",
     reason: "Native context compaction is unsupported by this runtime.",
+  });
+  expect(resolveComposerCompactCommand(native, { ...descriptor, agent_runtime: { requestMethods: { openThread: [] } } } as ProviderDescriptor, { text: "/clear", hasAttachments: false, hasReply: false })).toEqual({
+    kind: "refused",
+    code: "clear_unsupported",
+    reason: "This agent can't clear its context here. Open a new chat instead.",
   });
   // PTY tabs keep sending /compact through PTY input.
   const ptyTab = tab({ agent_session_id: "own", session_binding_nonce: "nonce", reported_session_binding_nonce: "nonce" });

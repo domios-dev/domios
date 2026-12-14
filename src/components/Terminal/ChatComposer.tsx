@@ -594,7 +594,7 @@ function ChatComposerImpl({
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
     if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
-    if (command.kind === "refused") { flagComposerError(command.reason); return; }
+    if (command.kind === "refused") { flagComposerError(command.code ? JSON.stringify({ ok: false, error: { code: command.code, message: command.reason } }) : authoredCause(command.reason)); return; }
     if (command.kind === "run") {
       await runComposerCommand({ tabId, text, running: pendingDraftsRef.current, textareaRef, run: command.run,
         accepted: () => recall.remember(capsules.toPortable(text)), fail: flagComposerError, refocus: refocusComposer,

@@ -1097,6 +1097,7 @@ export class ClaudeSdkSessionManager {
       streamContext: this.#streamContext(),
       isClosed: () => this.closed,
       fail: (code, message) => this.#fail(code, message),
+      typed: params?.typed === true,
     });
   }
 

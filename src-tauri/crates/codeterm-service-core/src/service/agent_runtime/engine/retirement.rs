@@ -264,6 +264,9 @@ async fn stop_session_scoped(
             reason: Some("Runtime stopped".into()),
         };
     }
+    let nonce = session.context.lock().binding_nonce.clone();
+    svc.chat_send_ledger
+        .mark_rpc_launch_ended(tab, Some(&nonce));
     session.control_changes.send_replace(());
     session.process.close();
     cli_cleanup

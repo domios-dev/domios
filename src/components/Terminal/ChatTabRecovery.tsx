@@ -141,7 +141,8 @@ function AccountAccessNotice({ tabId, providerName, issue, target, dismiss }: {
   if (phase === "waiting") return <RecoveryNotice cause="composer" severity="grey" title="Couldn't check your account"
     detail="Domios keeps trying. Your message is still here; check the internet connection."
     primary={{ label: "Try again", run: () => { setStartedAt(performance.now()); setChecking(true); setPhase("temporary"); } }} onDismiss={finish} />;
-  if (phase === "ready") return <RecoveryNotice cause="composer" severity="grey" title={`${providerName} is available again`}
+  const availableProviderName = providerName.split(" · ")[0].trim() || "The agent";
+  if (phase === "ready") return <RecoveryNotice cause="composer" severity="grey" title={`${availableProviderName} is available again`}
     detail="Press Enter to send your message." onDismiss={finish} />;
   return <RecoveryNotice cause="composer" severity="grey" title="This account can't be used here"
     detail="Your message is still here. Choose another account, then send it again."

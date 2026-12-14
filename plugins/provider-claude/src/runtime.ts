@@ -489,7 +489,12 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         return rpcRequest("account/read", op.value && typeof op.value === "object" ? op.value as Record<string, unknown> : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
-        return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });
+        const typed = Boolean(op.value && typeof op.value === "object" && (op.value as Record<string, unknown>).typed === true);
+        return rpcRequest(
+          "session/compact",
+          { threadId: op.threadId ?? ctx.threadId, ...(typed ? { typed: true } : {}) },
+          { stage: "compact" },
+        );
       }
       if (op.action === "commands") {
         return rpcRequest("commands/list", {}, { stage: "commands" });
