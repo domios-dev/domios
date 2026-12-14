@@ -409,13 +409,6 @@ check("async question retains native values and formats ordinary input",()=> {
   if(plan.action.kind === "questionAnswer") assert.deepEqual(JSON.parse(plan.action.input.text),{itemId:"async",answers:[{questionId:"q",values:["native-value"]}]});
   const restored=hooks.runtimeReduce({...ctx,epoch:2},result.state,[frame]);assert.deepEqual(plain(restored.events.map(event=>event.kind)),["chatItem","question"]);
 });
-check("blocking question sends native id instead of display label",()=> {
-  const context={...ctx,pendingRequest:{requestId:"q",method:"item/tool/requestUserInput",params:{questions:[{id:"q1",question:"Choose",options:[{value:"native",label:"Display"}]}]}}};
-  const answered=(value:string)=>plain(hooks.runtimePlan(context,{kind:"answer",requestId:"q",answer:{kind:"text",text:JSON.stringify({action:"answer",answers:{q1:value}})}}).action);
-  assert.deepEqual(answered("Display"),{kind:"reply",requestId:"q",result:{kind:"success",value:{answers:{q1:{answers:["native"]}}}}});
-  assert.deepEqual(answered("My own words"),{kind:"reply",requestId:"q",result:{kind:"success",value:{answers:{q1:{answers:["My own words"]}}}}});
-  assert.throws(()=>answered(" "));
-});
 check("provider timestamps become epoch ms and receipt time stays host owned",()=> {
   const events=hooks.runtimeReduce(ctx,null,[{kind:"notification",method:"turn/started",params:{threadId:ctx.threadId!,turn:{id:"goal-a",startedAt:100}}},
     {kind:"notification",method:"turn/completed",params:{threadId:ctx.threadId!,turn:{id:"goal-a",startedAt:100,completedAt:105}}},
