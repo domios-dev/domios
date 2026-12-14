@@ -298,15 +298,14 @@ fn resolve_sdk_runtime(
             profile_name.to_owned(),
         );
     }
-    let (account_id, billing_method, subscription_scope) = {
+    let (account_id, billing_answer, subscription_scope) = {
         let mux = svc.mux.read();
         mux.get_tab(tab)
             .map(|target| {
                 let account =
                     crate::service::provider_accounts::selected_account(target).to_owned();
-                let billing = crate::service::provider_accounts::selected_billing_method(
+                let billing = crate::service::provider_accounts::selected_billing_answer(
                     svc,
-                    target,
                     adapter.id(),
                     &account,
                     selected.profile.as_deref(),
@@ -321,10 +320,13 @@ fn resolve_sdk_runtime(
             .env
             .insert("DOMIOS_RUNTIME_ACCOUNT_ID".into(), account_id);
     }
-    if let Some(method) = billing_method {
+    if let Some(answer) = billing_answer {
         selected
             .env
-            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
+            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), answer.method);
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_BILLING_BINDING".into(), answer.binding);
     }
     // The subscription scope is host-owned and derived from live tab and capability state.
     selected.env.insert(

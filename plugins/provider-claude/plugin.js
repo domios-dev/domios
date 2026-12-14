@@ -1328,14 +1328,18 @@ var EXTERNAL_PROVIDERS = {
   anthropicGoogleCloud: "Claude on Google Cloud",
   mantle: "Mantle"
 };
+function externalProvider(record3) {
+  return typeof record3?.apiProvider === "string" ? EXTERNAL_PROVIDERS[record3.apiProvider] : void 0;
+}
 function accountIdentity(value) {
   const record3 = object4(value);
-  const external = typeof record3?.apiProvider === "string" ? EXTERNAL_PROVIDERS[record3.apiProvider] : void 0;
-  if (record3?.loggedIn === true && external) return { subject: String(record3.apiProvider), label: external };
-  const email = record3?.email;
-  if (record3?.loggedIn !== true || typeof email !== "string" || !email.includes("@") || email.length > 320 || !/^[\u0021-\u007e]+$/u.test(email)) return null;
-  return { subject: email, label: email };
+  if (record3?.loggedIn !== true) return null;
+  const email = record3.email;
+  if (typeof email === "string" && email.includes("@") && email.length <= 320 && /^[\u0021-\u007e]+$/u.test(email)) return { subject: email, label: email };
+  const external = externalProvider(record3);
+  return external ? { subject: String(record3.apiProvider), label: external } : null;
 }
+var AUTH_METHODS = { api_key_helper: "api_key", oauth_token: "oauth" };
 function parseAuthStatus(value) {
   const record3 = object4(value);
   if (!record3 || typeof record3.loggedIn !== "boolean") return null;
@@ -1345,6 +1349,8 @@ function parseAuthStatus(value) {
     if (field !== void 0 && field !== null && (typeof field !== "string" || field.length > 4096)) return null;
     result[key] = field ?? null;
   }
+  if (record3.loggedIn && externalProvider(record3)) result.authMethod = "api";
+  else if (typeof result.authMethod === "string") result.authMethod = AUTH_METHODS[result.authMethod] ?? result.authMethod;
   return result;
 }
 function billingRefusal(record3) {
@@ -1415,6 +1421,11 @@ function extractAuthAuthority(value) {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
+    organization: asText(src.organization),
+    credentialFingerprint: asText(src.credentialFingerprint),
+    billingSubject: asText(src.billingSubject),
+    declinableKey: asText(src.declinableKey),
+    signInBillingMode: asText(src.signInBillingMode),
     billingMode,
     apiProvider: asText(src.apiProvider),
     confirmedBillingMethod,
@@ -1434,6 +1445,11 @@ function structuredAuthAuthorityDetail(authority) {
     targetInstallationId: authority.targetInstallationId,
     targetAccount: authority.targetAccountId,
     accountLabel: authority.accountLabel,
+    organization: authority.organization,
+    credentialFingerprint: authority.credentialFingerprint,
+    billingSubject: authority.billingSubject,
+    declinableKey: authority.declinableKey,
+    signInBillingMode: authority.signInBillingMode,
     billingMode: authority.billingMode,
     apiProvider: authority.apiProvider,
     confirmedBillingMethod: authority.confirmedBillingMethod,
@@ -3482,7 +3498,7 @@ function runtimePlan(ctx, op) {
       fail2("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
-        return rpcRequest("account/read", {}, { stage: "auth" });
+        return rpcRequest("account/read", op.value && typeof op.value === "object" ? { sharedCheck: op.value } : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
         return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });

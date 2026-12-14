@@ -156,12 +156,7 @@ fn materialize(tab: &mut Tab, runtime_declared: bool) -> bool {
             .and_then(serde_json::Value::as_object_mut)
         {
             state.remove("authAuthority");
-            if let Some(account) = state
-                .get_mut("accountInUse")
-                .and_then(serde_json::Value::as_object_mut)
-            {
-                account.remove("change");
-            }
+            state.remove("accountInUse");
         }
     }
     if tab.agent_runtime_state.as_ref().is_some_and(|state| {

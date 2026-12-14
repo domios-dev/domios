@@ -20,6 +20,9 @@ import { recoverTemporaryAccess, type AccountAccessIssue, type AccountAccessKind
 
 type AccountRecovery = { providerId: string; state: AgentRuntimeState; active: boolean };
 
+/** Between checks while an account cannot be read, after the quick attempts ran out. */
+const WAITING_RECHECK_MS = 30_000;
+
 /** The chat tab's problems that no other surface owns. */
 export const ChatTabRecovery = memo(function ChatTabRecovery({ tabId, tab, activity, restartable, composerError, onDismissError, accountRecovery, bindingSessionId, canRepair, heldElsewhere, messages, providerName, onResend }: {
   tabId: string;
@@ -81,35 +84,46 @@ function AccountAccessNotice({ tabId, issue, target, dismiss }: {
   const sawChange = useRef(false);
   const finish = useLatestCallback(() => dismiss(issue), [issue]);
   const check = useLatestCallback(async (): Promise<AccountAccessResult> => {
-    if (!target?.active || !target.state.loginBinding) return "stopped";
+    if (!target?.state.loginBinding) return "stopped";
     const result = await invoke<{ access: AccountAccessResult }>("agent_runtime_login", { tabId, request: {
       action: "recheck_send_access", providerId: target.providerId, binding: target.state.loginBinding,
     } });
     return result.access;
   }, [tabId]);
   const settle = useLatestCallback((result: AccountAccessResult) => {
-    if (result === "ready" || result === "stopped") finish();
+    if (result === "ready" || result === "stopped") {
+      finish();
+      // After a sign-in the person decides; a check that only failed for a while asks for nothing.
+      if (result === "ready" && phase !== "signIn") issue.resume?.();
+    }
     else setPhase(result === "temporary" ? "waiting" : result);
   }, [finish]);
   useEffect(() => {
     if (phase !== "temporary") return;
-    if (!active) { finish(); return; }
     if (signedOut) { setPhase("signIn"); return; }
     const controller = new AbortController();
     void recoverTemporaryAccess(startedAt, controller.signal, check, () => setChecking(true)).then(result => {
       if (!controller.signal.aborted) settle(result);
     });
     return () => controller.abort();
-  }, [active, check, finish, phase, settle, signedOut, startedAt]);
+  }, [check, phase, settle, signedOut, startedAt]);
   const login = target?.state.login;
   useEffect(() => {
     if (phase === "signIn" && login?.status === "completed" && login.loginId !== previousLogin.current
       && target?.state.auth === "signedIn") finish();
   }, [finish, login, phase, target?.state.auth]);
+  const recheck = useLatestCallback(() => {
+    void check().then(result => { if (result !== "stopped" && result !== "temporary") settle(result); }, () => {});
+  }, [check]);
   // Coming back from the terminal or the internet connection is enough; nothing has to be pressed here.
   useReturnToWindow((phase === "signIn" || phase === "waiting") && active && login?.status !== "pending", () => {
-    void check().then(result => { if (result !== "stopped" && result !== "temporary") settle(result); }, () => {});
+    recheck();
   });
+  useEffect(() => {
+    if (phase !== "waiting") return;
+    const timer = setInterval(recheck, WAITING_RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [phase, recheck]);
   useEffect(() => {
     if (phase !== "account") return;
     if (change) sawChange.current = true;
@@ -122,9 +136,10 @@ function AccountAccessNotice({ tabId, issue, target, dismiss }: {
     state={{ ...target.state, state: "loginPending", auth: "signedOut", authAuthority: undefined,
       login: login?.status === "completed" && login.loginId === previousLogin.current ? undefined : login }} />;
   if (phase === "temporary") return checking ? <RecoveryNotice cause="composer" severity="grey"
-    title="Checking your account" busy primary={{ label: "Cancel", run: finish }} /> : null;
+    title="Checking your account" detail={issue.resume ? "Your message goes out by itself when the check is done." : undefined} busy primary={{ label: "Cancel", run: finish }} /> : null;
   if (phase === "waiting") return <RecoveryNotice cause="composer" severity="grey" title="Couldn't check your account"
-    detail="Your message is still here. Check the internet connection, then try again."
+    detail={issue.resume ? "Domios keeps trying. Your message goes out by itself as soon as it works; check the internet connection."
+      : "Domios keeps trying. Your message is still here; check the internet connection."}
     primary={{ label: "Try again", run: () => { setStartedAt(performance.now()); setChecking(true); setPhase("temporary"); } }} onDismiss={finish} />;
   return <RecoveryNotice cause="composer" severity="grey" title="This account can't be used here"
     detail="Your message is still here. Choose another account, then send it again."

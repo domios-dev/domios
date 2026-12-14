@@ -1062,6 +1062,9 @@ async fn perform_relay_unredacted(
                 )
             });
     let svc = state.svc.clone();
+    let limited = admitted_grant.as_ref().is_some_and(|grant| {
+        !codeterm_service_core::api_support::access_policy::allows_full_dispatch(grant.access())
+    });
     let reply = tokio::task::spawn_blocking(move || {
         let mut data = if is_json {
             match serde_json::from_slice(&bytes) {
@@ -1072,6 +1075,9 @@ async fn perform_relay_unredacted(
             relay_response_data(&bytes)
         };
         crate::peer_redaction::redact_for_peer(&mut data);
+        if limited {
+            crate::peer_redaction::redact_account(&mut data);
+        }
         let emitted = send_activity.map(|(sender_id, sender_name, target_tab, preview)| {
             let writer = codeterm_service_core::service::activity::ActivityWriter::new(
                 svc.services_store.conn(),

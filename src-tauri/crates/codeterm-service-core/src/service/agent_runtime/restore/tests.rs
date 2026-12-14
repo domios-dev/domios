@@ -623,13 +623,10 @@ fn materialize_strips_stale_auth_authority_from_restored_tab_without_live_sessio
             "allowedForInference": false,
             "skipLogin": true
         },
-        "accountInUse": {"accepted": {"accountLabel": "opaque"}, "change": {"from": "a", "to": "b"}}
+        "accountInUse": {"change": {"from": "a", "to": "b", "id": "c"}}
     }));
     assert!(super::materialize(tab, true));
-    assert_eq!(
-        tab.agent_runtime_state.as_ref().unwrap()["accountInUse"],
-        serde_json::json!({"accepted": {"accountLabel": "opaque"}})
-    );
+    assert!(tab.agent_runtime_state.as_ref().unwrap()["accountInUse"].is_null());
     assert!(tab
         .agent_runtime_state
         .as_ref()

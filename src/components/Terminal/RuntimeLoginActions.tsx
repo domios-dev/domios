@@ -3,7 +3,7 @@ import { useEffect,useRef,useState, type ReactNode } from "react";
 import { Check, Copy, KeyRound, Monitor, SquareTerminal } from "lucide-react";
 import { useRuntimeLogin, type RuntimeLoginReply } from "./useRuntimeLogin";
 import { nativeBridge } from "../../lib/nativeBridge";
-import { runtimeAccountChange, runtimeAccountMode, runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, runtimeSubscriptionNowPaid, type AgentRuntimeState } from "../../lib/agentRuntimeState";
+import { runtimeAccountChange, runtimeAccountMode, runtimeAuthBlockedAfterSignIn, runtimeAuthBlockedSummary, runtimeBillingChanged, type AgentRuntimeState } from "../../lib/agentRuntimeState";
 import { spawnAiHelper, withAiHelperContext } from "../../lib/aiHelperSpawn";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { useAiHelperLaunch } from "../../lib/useAiHelperLaunch";
@@ -83,12 +83,15 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
   const { busy, error, operate } = useRuntimeLogin(tabId, providerId, state, onLoginReply);
   const canRecheck = Boolean(providerId || state.loginChoices?.length || onCheck);
   const mode = runtimeAccountMode(authority);
+  const changedTo = authority ? runtimeBillingChanged(authority) : null;
   const profile = authority?.targetAccount && authority.targetAccount !== "default" ? authority.targetAccount : null;
   const choices = change || !authority ? []
     : authority.billingConfirmationRequired
-      ? [{ id: "subscription", label: "Use subscription" }, { id: "console", label: "Use API key" }]
-      : runtimeSubscriptionNowPaid(authority)
-        ? [{ id: authority.billingMode === "sso" ? "sso" : "console", label: `Use ${mode}` }]
+      ? [(authority.signInBillingMode ?? "subscription") === "subscription"
+        ? { id: "subscription", label: "Use subscription" } : { id: "account", label: "Use my sign-in" },
+      { id: "console", label: "Use API key" }]
+      : changedTo
+        ? [{ id: changedTo === "api" ? "console" : changedTo, label: `Use ${mode}` }]
         : [];
   const decision = Boolean(change) || choices.length > 0;
   const openPanel = (panel: string) => {
@@ -110,13 +113,14 @@ function RuntimeAuthenticatedAuthorityCard({ tabId, providerId, state, isGeneral
       {!change && (authority?.accountLabel || profile || mode) && (
         <div className="flex flex-wrap gap-x-3 gap-y-1">
           {authority?.accountLabel && <span>Account: {authority.accountLabel}</span>}
+          {authority?.organization && <span>Organization: {authority.organization}</span>}
           {profile && <span>Profile: {profile}</span>}
           {mode && !authority?.billingConfirmationRequired && <span>Paid with: {mode}</span>}
         </div>
       )}
       <div className="mt-1 flex flex-wrap items-center gap-2">
         {change && !remote && <button type="button" className={primary} disabled={busy}
-          onClick={() => { void operate({ action: "accept_account", account: change.to, ownerConfirmed: true }); }}>
+          onClick={() => { void operate({ action: "accept_account", account: change.id, ownerConfirmed: true }); }}>
           Continue with {change.to}
         </button>}
         {choices.map(choice => <button key={choice.id} type="button" className={primary} disabled={busy}

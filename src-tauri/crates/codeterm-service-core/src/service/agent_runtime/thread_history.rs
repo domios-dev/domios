@@ -629,6 +629,7 @@ async fn fork(
         source_launch_profile: source_launch_profile.clone(),
         source_session_store: source_session_store.clone(),
         source_installation_id: source_installation_id.clone(),
+        source_conversation_account: source_tab.restorable_launch.conversation_account.clone(),
     };
     let spawned = tokio::task::spawn_blocking(move || {
         owner.spawn_agent_sync_for_runtime_fork(params, runtime_fork)

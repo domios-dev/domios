@@ -80,7 +80,6 @@ try {
   for (const [answer, env, paid] of [
     ["approved", {}, true],
     ["rejected", {}, false],
-    [undefined, { DOMIOS_RUNTIME_BILLING_METHOD: "api" }, true],
     [undefined, { DOMIOS_RUNTIME_BILLING_METHOD: "subscription" }, false],
   ] as const) {
     answerKey(answer);

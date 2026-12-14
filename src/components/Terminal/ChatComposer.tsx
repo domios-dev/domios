@@ -190,7 +190,7 @@ function ChatComposerImpl({
   updateOptimistic,
   observeChatSendStatus,
   showComposerError,
-  accountRecheckKey,
+  accountRecheckKey, onSendAccepted,
   promptDock,
   idlePlaceholder,
   awaitingFirstRunChoice = false,
@@ -221,6 +221,7 @@ function ChatComposerImpl({
   addOptimistic: (content: string) => string;
   updateOptimistic: (id: string, content: string) => void;
   observeChatSendStatus: (status: ChatSendStatus) => void;
+  onSendAccepted?: () => void;
   showComposerError: (message: string, access?: import("./prewriteAuthRefusal").AccountAccessIssue) => void;
   accountRecheckKey?: string;
   promptDock?: ReactNode;
@@ -437,7 +438,8 @@ function ChatComposerImpl({
     refocusComposer();
     return restored;
   }, []);
-  const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
+  const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError,
+    resend: () => { void send(); } });
 
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
@@ -669,7 +671,7 @@ function ChatComposerImpl({
         ? remoteOptimisticContent(text, registry, allAttachments, quoted, keepReplyInline)
         : portable || allAttachments.join(" ") || replyPreview;
     const optimisticId = addOptimistic(initialOptimistic);
-    prewriteRefusal.trackSend(optimisticId, portable);
+    prewriteRefusal.trackSend(optimisticId, portable, !allAttachments.length && !recordedVoiceAttachments.length && !quoted);
     const releaseAdmission = holdChatSendAdmission(tabId, optimisticId);
     const deliveryDraft = { text, attachments: allAttachments, recordedVoiceAttachments,
       ...(recordedVoiceAttachments.length ? { voiceTranscribing: true } : {}),
@@ -710,6 +712,7 @@ function ChatComposerImpl({
       const status = await sendTrackedChatMessage(tabId, optimisticId, composed, target);
       if (status.send_id) prewriteRefusal.bindSendId(optimisticId, status.send_id);
       observeChatSendStatus(status);
+      if (status.state !== "failed") onSendAccepted?.();
       recall.remember(portable);
     } catch (e) {
       if (!prewriteRefusal.handleRequestError(optimisticId, e)) {

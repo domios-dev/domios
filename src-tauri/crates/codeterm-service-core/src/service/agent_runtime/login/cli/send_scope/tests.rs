@@ -5,7 +5,9 @@ use crate::{
     service::{
         agent_runtime::{capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON, transport},
         delivery_error::DeliveryError,
-        provider_accounts::{confirm_billing_selection, BillingConfirmationRequest},
+        provider_accounts::{
+            confirm_billing_selection, confirmed_billing_method, BillingConfirmationRequest,
+        },
         test_fixture::ServiceFixture,
     },
 };
@@ -339,6 +341,30 @@ fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_confi
         conflict_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
         "{conflict_err}"
     );
+}
+
+#[test]
+fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_the_owner() {
+    let (fixture, tab, _provider) = setup_local_general_fixture();
+    let svc = &fixture.service;
+    let unread = json!({"cliAuth": "unknown", "sdkAuth": "missing", "allowedForInference": false});
+    let refused = account_refusal(&unread, "default", None, None, None).unwrap();
+    assert!(refused.starts_with("access_temporary:"), "{refused}");
+    for (mode, refused) in [("subscription", false), ("api", true), ("sso", true)] {
+        svc.mux
+            .write()
+            .get_tab_mut(&tab)
+            .unwrap()
+            .agent_runtime_state = Some(json!({"authAuthority": {
+            "billingMode": mode, "cliAuth": "authenticated", "sdkAuth": "authorized",
+            "allowedForInference": true,
+        }}));
+        assert_eq!(
+            refuse_unconfirmed_paid_access(svc, &tab).is_err(),
+            refused,
+            "{mode}"
+        );
+    }
 }
 
 #[test]

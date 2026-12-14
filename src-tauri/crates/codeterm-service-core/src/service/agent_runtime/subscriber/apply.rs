@@ -508,6 +508,7 @@ fn apply(
                 login.auth_authority = authority;
                 changed
             };
+            super::super::login::bind_sign_in_answer(svc, session);
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
             if matches!(state, RuntimeAuthState::SignedIn)
                 && matches!(previous, RuntimeAuthState::SignedOut)

@@ -189,10 +189,17 @@ pub(super) fn classify_billing_mode(obs: &CliAuthObservation) -> &'static str {
 
 /// The billing the running agent offered with this choice. The CLI status cannot name an API key
 /// that sits next to a subscription, and the subscription side never costs extra.
-pub(super) fn offered_billing_mode(live: Option<&Value>, choice: &str) -> Option<&'static str> {
+pub(super) fn offered_billing_mode(
+    live: Option<&Value>,
+    keep_sign_in: bool,
+) -> Option<&'static str> {
     let live = live.filter(|auth| auth["cliAuth"] == "authenticated")?;
-    if choice == "subscription" && live["billingConfirmationRequired"] == true {
-        return Some("subscription");
+    if keep_sign_in {
+        return Some(
+            parse_strict_billing_mode(live["signInBillingMode"].as_str(), None)
+                .filter(|mode| *mode != "unknown")
+                .unwrap_or("subscription"),
+        );
     }
     if live["apiProvider"].is_string() {
         return Some("api");
@@ -209,26 +216,28 @@ pub(super) async fn confirm_billing_async(
     selected_method: String,
     observed_mode: &'static str,
     expected_generation: u64,
+    answered_about: Option<String>,
 ) -> Result<String, String> {
     let svc = svc.clone();
     tokio::task::spawn_blocking(move || {
-        crate::service::provider_accounts::confirm_billing_selection(
-            &svc,
-            crate::service::provider_accounts::BillingConfirmationRequest {
-                installation_id: installation_id.as_deref(),
-                provider: &provider,
-                account: &account,
-                profile: profile.as_deref(),
-                selected_method: &selected_method,
-                observed_mode,
-                expected_generation,
-            },
-        )
+        use crate::service::provider_accounts as accounts;
+        let request = accounts::BillingConfirmationRequest {
+            installation_id: installation_id.as_deref(),
+            provider: &provider,
+            account: &account,
+            profile: profile.as_deref(),
+            selected_method: &selected_method,
+            observed_mode,
+            expected_generation,
+        };
+        match answered_about {
+            Some(binding) => accounts::confirm_bound_billing_selection(&svc, request, binding),
+            None => accounts::confirm_billing_selection(&svc, request),
+        }
     })
     .await
     .map_err(|err| format!("Billing confirmation task failed: {err}"))?
 }
-
 pub(super) async fn clear_billing_async(
     svc: &crate::service::ServiceContext,
     installation_id: Option<String>,
@@ -300,6 +309,7 @@ pub(super) fn classify_auth_authority_for_scope(
         local_owner_subscription_eligible,
         false,
         false,
+        false,
     )
 }
 
@@ -307,6 +317,8 @@ const CHOICE_REQUIRED: &str =
     "A subscription and an API key are both set up on this computer. Choose which one to use.";
 const SUBSCRIPTION_NOW_PAID: &str =
     "You chose your subscription, but the sign-in on this computer is now paid for separately.";
+const BILLING_CHANGED: &str =
+    "The sign-in on this computer is now paid for in another way than you chose. Choose which one to use.";
 
 /// Follows the sign-in the installed CLI uses. Blocks only where money or another person's work
 /// would move without the owner's choice; the plugin can restrict this, never grant it.
@@ -324,15 +336,25 @@ fn build_host_auth_authority(
     owner_tab: bool,
     choice_reported: bool,
     plugin_reported_blocked: bool,
+    from_running_agent: bool,
 ) -> Value {
-    let separately_paid = matches!(billing_mode, "api" | "sso") || api_provider.is_some();
+    let paid_as = if api_provider.is_some() {
+        "api"
+    } else {
+        billing_mode
+    };
     let foreign = logged_in
         && !owner_tab
         && (billing_mode == "subscription" || confirmed_billing_method != Some(billing_mode));
     let choice_required =
         logged_in && owner_tab && choice_reported && confirmed_billing_method.is_none();
-    let now_paid = logged_in && separately_paid && confirmed_billing_method == Some("subscription");
-    let blocked = foreign || choice_required || now_paid || plugin_reported_blocked;
+    // A CLI status read cannot see a key in the environment, so only the agent proves a lost key.
+    let changed = logged_in
+        && paid_as != "unknown"
+        && confirmed_billing_method.is_some_and(|chosen| {
+            chosen != paid_as && (from_running_agent || chosen == "subscription")
+        });
+    let blocked = foreign || choice_required || changed || plugin_reported_blocked;
     let ready = logged_in && sdk_auth == "authorized";
     let entitlement = if blocked {
         "blocked_unverified"
@@ -355,8 +377,12 @@ fn build_host_auth_authority(
         Some("This tab works for a Neighbor, so it cannot use the owner's account.")
     } else if choice_required {
         Some(CHOICE_REQUIRED)
-    } else if now_paid {
-        Some(SUBSCRIPTION_NOW_PAID)
+    } else if changed {
+        Some(if confirmed_billing_method == Some("subscription") {
+            SUBSCRIPTION_NOW_PAID
+        } else {
+            BILLING_CHANGED
+        })
     } else if blocked {
         Some("This account can't be used here. Choose another one in Account settings.")
     } else if !ready {
@@ -393,6 +419,16 @@ struct UntrustedAuthAuthorityDetail {
     #[serde(default)]
     account_label: Option<String>,
     #[serde(default)]
+    organization: Option<String>,
+    #[serde(default)]
+    credential_fingerprint: Option<String>,
+    #[serde(default)]
+    billing_subject: Option<String>,
+    #[serde(default)]
+    declinable_key: Option<String>,
+    #[serde(default)]
+    sign_in_billing_mode: Option<String>,
+    #[serde(default)]
     billing_mode: Option<String>,
     #[serde(default)]
     api_provider: Option<String>,
@@ -424,6 +460,25 @@ fn sanitize_account_label(raw: Option<&str>) -> Option<String> {
         return None;
     }
     Some(trimmed.to_owned())
+}
+
+fn sanitize_organization(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    (!trimmed.is_empty()
+        && trimmed.len() <= 256
+        && !trimmed
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '<' | '>')))
+    .then(|| trimmed.to_owned())
+}
+
+/// `None` marks a value that is not a fingerprint, so nothing readable can pass as one.
+fn parse_fingerprint(raw: Option<String>) -> Option<Option<String>> {
+    match raw {
+        None => Some(None),
+        Some(raw) => (raw.len() == 32 && raw.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then_some(Some(raw)),
+    }
 }
 
 fn parse_strict_billing_mode(
@@ -585,26 +640,43 @@ fn validate_untrusted_auth_authority(
     } else {
         "missing"
     };
-    let confirmed_billing = crate::service::provider_accounts::confirmed_billing_method(
+    let answer = crate::service::provider_accounts::billing_answer(
         svc,
         installation_id.as_deref(),
         &session.provider,
         &account,
         profile.as_deref(),
     );
+    let sign_in_billing_mode =
+        parse_strict_billing_mode(parsed.sign_in_billing_mode.as_deref(), None)
+            .filter(|mode| *mode != "unknown");
+    let identity = json!({
+        "organization": sanitize_organization(parsed.organization.as_deref()),
+        "credentialFingerprint": parse_fingerprint(parsed.credential_fingerprint)?,
+        "billingSubject": parse_fingerprint(parsed.billing_subject)?,
+        "declinableKey": parse_fingerprint(parsed.declinable_key)?,
+        "signInBillingMode": sign_in_billing_mode,
+    });
+    let confirmed_billing = answer
+        .as_ref()
+        .filter(|answer| answer.applies_to(&identity))
+        .map(|answer| answer.method.clone());
     let account_label = sanitize_account_label(parsed.account_label.as_deref());
     // Fail closed if the runtime reported a restriction or stale/mismatched billing confirmation;
     // never allow a plugin to grant approval or override host-owned billing confirmation.
-    let stale_plugin_confirmation = parsed
-        .confirmed_billing_method
-        .as_deref()
-        .is_some_and(|reported| Some(reported) != confirmed_billing.as_deref());
+    let stale_plugin_confirmation =
+        parsed
+            .confirmed_billing_method
+            .as_deref()
+            .is_some_and(|reported| {
+                Some(reported) != answer.as_ref().map(|answer| answer.method.as_str())
+            });
     let choice_reported = parsed.billing_confirmation_required == Some(true);
     let plugin_reported_blocked = parsed.allowed_for_inference == Some(false)
         || parsed.entitlement.as_deref() == Some("blocked_unverified")
         || choice_reported
         || stale_plugin_confirmation;
-    Some(build_host_auth_authority(
+    let mut authority = build_host_auth_authority(
         logged_in,
         account_label.as_deref(),
         billing_mode,
@@ -617,7 +689,12 @@ fn validate_untrusted_auth_authority(
         local_owner_subscription_eligible,
         choice_reported,
         plugin_reported_blocked,
-    ))
+        true,
+    );
+    if let (Some(authority), Value::Object(identity)) = (authority.as_object_mut(), identity) {
+        authority.extend(identity);
+    }
+    Some(authority)
 }
 
 pub(in crate::service::agent_runtime) fn auth_authority_blocks_inference(
@@ -672,7 +749,9 @@ pub(in crate::service::agent_runtime) fn classify_prewrite_auth_refusal(
         None,
         error.data.as_ref(),
     )?;
-    if !auth_authority_blocks_inference(Some(&authority)) {
+    let blocked = auth_authority_blocks_inference(Some(&authority));
+    let unchecked = authority["cliAuth"] != "authenticated";
+    if !blocked && !unchecked {
         return None;
     }
     let tab_id = session.context.lock().tab_id.clone();
@@ -682,12 +761,14 @@ pub(in crate::service::agent_runtime) fn classify_prewrite_auth_refusal(
         login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
     }
     crate::service::agent_runtime::engine::publish(svc, &tab_id, session);
-    Some(
+    Some(if blocked {
         crate::service::agent_runtime::model::RuntimeFailure::PrewriteRefused(
             crate::service::agent_runtime::capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON
                 .into(),
-        ),
-    )
+        )
+    } else {
+        super::send_scope::unchecked_refusal()
+    })
 }
 
 #[derive(Clone, Copy)]

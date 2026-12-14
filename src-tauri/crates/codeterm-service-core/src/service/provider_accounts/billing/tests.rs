@@ -529,3 +529,48 @@ fn provider_alias_normalization_refuses_canonical_override_paid_aliases_and_conf
         None
     );
 }
+
+#[test]
+fn an_answer_saved_for_one_key_is_not_an_answer_about_another() {
+    let (fixture, _, _, provider_id, _) = setup_service();
+    let svc = &fixture.service;
+    let reported = |subject: Option<&str>, key: Option<&str>| serde_json::json!({"billingSubject": subject, "declinableKey": key});
+    let first = reported(Some("person+one"), Some("one"));
+    let request = |generation| BillingConfirmationRequest {
+        installation_id: None,
+        provider: &provider_id,
+        account: "default",
+        profile: None,
+        selected_method: "api",
+        observed_mode: "api",
+        expected_generation: generation,
+    };
+    let generation = current_scope_generation(svc, None, &provider_id, "default", None);
+    confirm_bound_billing_selection(svc, request(generation), binding_for(&first, false)).unwrap();
+    let answer = || billing_answer(svc, None, &provider_id, "default", None).unwrap();
+    assert!(answer().applies_to(&first));
+    assert!(!answer().applies_to(&reported(Some("person+two"), Some("two"))));
+
+    // An answer given by signing in is named once, and never over a newer answer.
+    let stale = answer();
+    let generation = current_scope_generation(svc, None, &provider_id, "default", None);
+    confirm_billing_selection(svc, request(generation)).unwrap();
+    let given = answer();
+    assert!(given.unnamed());
+    let bind = |given: &BillingAnswer, binding: &str| {
+        bind_billing_answer(
+            svc,
+            None,
+            &provider_id,
+            "default",
+            None,
+            given,
+            binding.into(),
+        )
+        .unwrap()
+    };
+    bind(&stale, "other");
+    assert!(answer().unnamed());
+    bind(&given, "person+two");
+    assert_eq!(answer().binding, "person+two");
+}

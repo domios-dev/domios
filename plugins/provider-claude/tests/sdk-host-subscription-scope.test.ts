@@ -47,7 +47,7 @@ try {
         CLAUDE_CODE_OAUTH_TOKEN: "oauth-setup",
         DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE: OWNER_SUBSCRIPTION_SCOPE,
       },
-      { selectedBillingMethod: "subscription", isolatedAccount: false },
+      { useSubscription: true, isolatedAccount: false },
     );
     assert.equal(scopedEnv.HOME, "/home/owner");
     assert.equal(scopedEnv.ANTHROPIC_API_KEY, undefined);

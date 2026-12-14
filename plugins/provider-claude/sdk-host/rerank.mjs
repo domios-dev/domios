@@ -16,6 +16,7 @@ import {
   validateScopedConfigDir,
 } from "./environment.mjs";
 import { collectSecrets, redactText } from "./protocol.mjs";
+import { resolveAccountChoice } from "./accountChoice.mjs";
 import { defaultSdkLoader } from "./runtimeResolution.mjs";
 import { validateRequestedModel } from "./controls.mjs";
 
@@ -180,8 +181,9 @@ export async function runIsolatedRerank({
     isolatedAccount: accountId !== "default",
     allowInheritedApiKey: false,
     selectedBillingMethod,
+    billingBinding: env.DOMIOS_RUNTIME_BILLING_BINDING || null,
     // Background ranking never spends on a key nobody confirmed.
-    useSubscription: !selectedBillingMethod,
+    useSubscription: selectedBillingMethod !== "api",
     preserveTabIdentity: false,
   };
   const scopedEnv = buildScopedSdkEnv(env, scope);
@@ -191,19 +193,21 @@ export async function runIsolatedRerank({
     Math.min(MAX_TIMEOUT_MS, Number.isFinite(Number(timeoutMs)) ? Number(timeoutMs) : DEFAULT_TIMEOUT_MS),
   );
 
-  let info = null;
-  let probeVerified = false;
+  let choice = null;
   try {
-    info = await probeAccount(sdk, {
-      cwd: isolatedCwd,
-      executablePath: execCheck.path,
-      env: scopedEnv,
-      timeoutMs: boundedTimeout,
+    choice = await resolveAccountChoice({
+      env,
+      scope,
+      fsPort,
+      probe: (useSubscription) => probeAccount(sdk, {
+        cwd: isolatedCwd,
+        executablePath: execCheck.path,
+        env: buildScopedSdkEnv(env, { ...scope, useSubscription: useSubscription || scope.useSubscription }),
+        timeoutMs: boundedTimeout,
+      }),
     });
-    probeVerified = Boolean(info && typeof info === "object");
   } catch {
-    info = null;
-    probeVerified = false;
+    choice = null;
   }
 
   const {
@@ -212,14 +216,14 @@ export async function runIsolatedRerank({
     accountLabel,
     cliStatus,
     sdkStatus,
-  } = classifyAccountProbe(info, probeVerified);
+  } = choice ?? classifyAccountProbe(null, false);
 
   const auth = evaluateAuthAndEntitlement({
     cliAuth: { status: cliStatus },
     sdkAuth: { status: sdkStatus },
     billingMode,
     apiProvider,
-    selectedBillingMethod,
+    selectedBillingMethod: choice?.selectedBillingMethod ?? null,
     subscriptionScope,
     configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
     targetInstallationId: installationId,
@@ -227,7 +231,13 @@ export async function runIsolatedRerank({
     accountLabel,
   });
 
-  if (!auth.allowedForInference || (!selectedBillingMethod && billingMode !== "subscription")) {
+  // Ranking runs without asking anyone, so only the exact access the owner confirmed may serve it.
+  const confirmed = apiProvider
+    ? null
+    : billingMode === "subscription" ? selectedBillingMethod ?? "subscription" : choice?.selectedBillingMethod;
+  // Text goes to a custom address only when the person's chats were confirmed on that same address.
+  const trustedAddress = endpoint === null || (choice?.billingSubject ?? null) === scope.billingBinding;
+  if (!auth.allowedForInference || confirmed !== billingMode || !trustedAddress) {
     return fail(
       auth.recoveryAction || "Isolated Claude SDK rerank blocked until billing and entitlement authority are verified",
       { billingMode: auth.billingMode, entitlement: auth.entitlement },

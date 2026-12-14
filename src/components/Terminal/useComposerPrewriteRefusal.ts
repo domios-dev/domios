@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { authoredCause } from "../../lib/describeError";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { removeChatSend, subscribePrewriteAuthRefusal } from "./chatSendStore";
 import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, type AccountAccessIssue } from "./prewriteAuthRefusal";
@@ -10,6 +11,8 @@ export interface TrackedDraftEntry {
   editSeq: number;
   accountRecheckKey?: string;
   startedAt?: number;
+  /** The text is the entire message, so sending it again loses nothing. */
+  whole?: boolean;
 }
 
 export function shouldRestoreRefusedDraft(
@@ -75,6 +78,7 @@ export function trackPrewriteSend(
   portable: string,
   submittedInput: string,
   accountRecheckKey?: string,
+  whole = false,
 ): void {
   // Record the pending submit clear immediately so fast refusals arriving before
   // React commits `setInput("")` still see an empty, unedited composer.
@@ -84,7 +88,7 @@ export function trackPrewriteSend(
   state.restoringValue = null;
   state.pending.delete(sendKey);
   state.latestSend = sendKey;
-  state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey, startedAt: performance.now() });
+  state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey, startedAt: performance.now(), whole });
   while (state.pending.size > MAX_TRACKED_SENDS) {
     const oldest = state.pending.keys().next().value;
     if (oldest == null) break;
@@ -142,12 +146,24 @@ export function markPrewriteDraftRestored(
   state.restoringValue = restoredInput;
 }
 
+/** One chance to send a restored draft, spent only while the composer still holds exactly that draft. */
+export function resumeRestoredDraft(state: PrewriteDraftTrackerState, sendKey: string, resend: () => void): () => void {
+  const { input, editSeq } = state;
+  let spent = false;
+  return () => {
+    if (spent || state.pendingClear || state.latestSend !== sendKey || state.input !== input || state.editSeq !== editSeq) return;
+    spent = true;
+    resend();
+  };
+}
+
 interface UseComposerPrewriteRefusalOptions {
   tabId: string;
   input: string;
   restoreDraft: (portable: string) => string | void;
   accountRecheckKey?: string;
   onRefusal: (message: string, access?: AccountAccessIssue) => void;
+  resend: () => void;
 }
 
 /**
@@ -161,6 +177,7 @@ export function useComposerPrewriteRefusal({
   restoreDraft,
   accountRecheckKey,
   onRefusal,
+  resend,
 }: UseComposerPrewriteRefusalOptions) {
   const trackerRef = useRef<PrewriteDraftTrackerState | null>(null);
   if (!trackerRef.current) {
@@ -179,23 +196,26 @@ export function useComposerPrewriteRefusal({
     tracker.latestSend = undefined;
   }, [tabId]);
 
+  const sendAgain = useLatestCallback(resend, []);
   const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
     const tracker = trackerRef.current!;
     const refusal = resolvePrewriteRefusalDraft(tracker, sendKey, serverSendId);
     const { resolvedKey, restorePortable } = refusal;
+    let resume: (() => void) | undefined;
     if (restorePortable !== null) {
       const restored = restoreDraft(restorePortable);
       markPrewriteDraftRestored(tracker, typeof restored === "string" ? restored : restorePortable);
+      if (refusal.entry?.whole) resume = resumeRestoredDraft(tracker, resolvedKey, sendAgain);
     }
     removeChatSend(tabId, resolvedKey);
     if (serverSendId && serverSendId !== resolvedKey) {
       removeChatSend(tabId, serverSendId);
     }
     const kind = accountAccessKind(reason);
-    if (!kind) {
-      onRefusal(formatPrewriteAuthRefusal(reason));
-    } else if (resolvedKey === tracker.latestSend && refusal.entry?.accountRecheckKey && refusal.entry.startedAt !== undefined) {
-      onRefusal("", { kind, key: refusal.entry.accountRecheckKey, startedAt: refusal.entry.startedAt });
+    if (!kind || !refusal.entry?.accountRecheckKey) {
+      onRefusal(authoredCause(formatPrewriteAuthRefusal(reason)));
+    } else if (resolvedKey === tracker.latestSend && refusal.entry.startedAt !== undefined) {
+      onRefusal("", { kind, key: refusal.entry.accountRecheckKey, startedAt: refusal.entry.startedAt, ...(resume ? { resume } : {}) });
     }
   }, [tabId, restoreDraft, onRefusal]);
 
@@ -203,8 +223,8 @@ export function useComposerPrewriteRefusal({
     applyRefusal(status.correlationId ?? status.send_id, status.error, status.send_id);
   }), [tabId, applyRefusal]);
 
-  const trackSend = useLatestCallback((sendKey: string, portable: string) => {
-    trackPrewriteSend(trackerRef.current!, sendKey, portable, input, accountRecheckKey);
+  const trackSend = useLatestCallback((sendKey: string, portable: string, whole = false) => {
+    trackPrewriteSend(trackerRef.current!, sendKey, portable, input, accountRecheckKey, whole);
   }, [input, accountRecheckKey]);
 
   const bindSendId = useLatestCallback((sendKey: string, serverSendId: string) => {

@@ -1,16 +1,38 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { classifyAccountProbe } from "./environment.mjs";
+import { classifyAccountProbe, normalizeBillingMethod } from "./environment.mjs";
 
 const API_KEY_ENV = "ANTHROPIC_API_KEY";
+const AUTH_TOKEN_ENV = "ANTHROPIC_AUTH_TOKEN";
+const SETUP_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
+const BASE_URL_ENV = "ANTHROPIC_BASE_URL";
+const PAID_ENVS = [API_KEY_ENV, "CLAUDE_API_KEY", AUTH_TOKEN_ENV];
 const STORED_KEY_TAIL = 20;
+
+/** An answer given by signing in inside Domios, not yet tied to an account. */
+const SIGN_IN_BINDING = "sign-in";
+/** An answer that keeps the sign-in and leaves this exact key unused. */
+const DECLINED_PREFIX = "nokey:";
 
 function envValue(env, name) {
   for (const [key, value] of Object.entries(env || {})) {
     if (key.toUpperCase() === name && typeof value === "string" && value.trim()) return value.trim();
   }
   return null;
+}
+
+function homeDir(env) {
+  return envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") || os.homedir();
+}
+
+function readJson(fsPort, file) {
+  try {
+    return JSON.parse(fsPort.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -20,43 +42,143 @@ function envValue(env, name) {
 export function readKeyAnswer({ env = {}, configDir = null, fsPort = fs } = {}) {
   const key = envValue(env, API_KEY_ENV);
   if (!key) return null;
-  const home = configDir || envValue(env, process.platform === "win32" ? "USERPROFILE" : "HOME") || os.homedir();
-  try {
-    const answers = JSON.parse(fsPort.readFileSync(path.join(home, ".claude.json"), "utf8"))?.customApiKeyResponses;
-    const tail = key.slice(-STORED_KEY_TAIL);
-    if (Array.isArray(answers?.rejected) && answers.rejected.includes(tail)) return "rejected";
-    if (Array.isArray(answers?.approved) && answers.approved.includes(tail)) return "approved";
-  } catch {
-    // No readable answer leaves the choice open.
-  }
+  const answers = readJson(fsPort, path.join(configDir || homeDir(env), ".claude.json"))?.customApiKeyResponses;
+  const tail = key.slice(-STORED_KEY_TAIL);
+  if (Array.isArray(answers?.rejected) && answers.rejected.includes(tail)) return "rejected";
+  if (Array.isArray(answers?.approved) && answers.approved.includes(tail)) return "approved";
   return null;
 }
 
+/** One-way and tied to this installation, so it can be stored and compared but never reversed. */
+function fingerprint(scope, parts) {
+  if (parts.every((part) => !part)) return null;
+  return createHmac("sha256", `domios-account:${scope.installationId || ""}`)
+    .update(JSON.stringify(parts.map((part) => part || "")))
+    .digest("hex")
+    .slice(0, 32);
+}
+
+function keysFingerprint(env, scope) {
+  return scope.isolatedAccount ? null : fingerprint(scope, PAID_ENVS.map((name) => envValue(env, name)));
+}
+
+/** Tells apart access the CLI reports without a name: raw keys, setup tokens and custom endpoints. */
+function credentialFingerprint({ env, scope, fsPort, info, useSubscription }) {
+  const settings = readJson(fsPort, path.join(scope.configDir || path.join(homeDir(env), ".claude"), "settings.json"))?.env;
+  const effective = { ...env, ...(settings && typeof settings === "object" ? settings : {}) };
+  const { billingMode, accountLabel } = classifyAccountProbe(info, true);
+  const source = [info?.apiKeySource, info?.tokenSource].map((field) => String(field ?? "").trim().toUpperCase());
+  let secret = null;
+  if (!accountLabel) {
+    const named = [API_KEY_ENV, AUTH_TOKEN_ENV, SETUP_TOKEN_ENV].find((name) => source.includes(name));
+    if (named) secret = envValue(effective, named);
+    else if (billingMode === "unknown" && !useSubscription) secret = envValue(effective, AUTH_TOKEN_ENV) || envValue(effective, API_KEY_ENV);
+  }
+  return fingerprint(scope, [secret, envValue(effective, BASE_URL_ENV)]);
+}
+
 /**
- * Follows the sign-in the installed CLI would use. Only a subscription next to an API key the person
- * never answered for stays open, because using that key would start costing money unasked.
+ * Follows the sign-in the installed CLI would use. Only a sign-in next to an API key the person never
+ * answered for stays open, because using that key would start costing money unasked.
  */
-export async function resolveAccountChoice({ env, scope, fsPort, probe }) {
-  const keyIsOpen = !scope.isolatedAccount && !scope.selectedBillingMethod && envValue(env, API_KEY_ENV) !== null;
-  if (!keyIsOpen) return { info: await probe(false), useSubscription: false, choiceRequired: false };
+export async function resolveAccountChoice({ env, scope, fsPort = fs, probe }) {
+  const declinableKey = keysFingerprint(env, scope);
+  const selected = normalizeBillingMethod(scope.selectedBillingMethod);
+  const binding = scope.billingBinding || SIGN_IN_BINDING;
+  const askable = !scope.isolatedAccount && envValue(env, API_KEY_ENV) !== null && envValue(env, AUTH_TOKEN_ENV) === null;
+  const answer = askable ? readKeyAnswer({ env, configDir: scope.configDir, fsPort }) : null;
+  const keepsSignIn = (Boolean(selected) && declinableKey !== null && binding === `${DECLINED_PREFIX}${declinableKey}`)
+    || (selected === "subscription" && binding === SIGN_IN_BINDING);
+  const declined = answer === "rejected" || keepsSignIn;
 
-  const answer = readKeyAnswer({ env, configDir: scope.configDir, fsPort });
-  if (answer === "rejected") return { info: await probe(true), useSubscription: true, choiceRequired: false };
+  const settle = (info, signIn, useSubscription, choiceRequired = false) => {
+    const account = classifyAccountProbe(info, Boolean(info));
+    const behind = classifyAccountProbe(signIn, Boolean(signIn));
+    // Without a subject an answer can only mean "leave the key unused", so it cannot start using it.
+    const billingSubject = signIn && !(declined && declinableKey)
+      ? fingerprint(scope, [declinableKey, envValue(env, BASE_URL_ENV), behind.apiProvider, behind.accountLabel, behind.organization, "subject"])
+      : null;
+    const applies = keepsSignIn || binding === billingSubject
+      || (binding === SIGN_IN_BINDING && declinableKey === null);
+    return {
+      info,
+      useSubscription,
+      choiceRequired,
+      ...account,
+      selectedBillingMethod: applies ? selected : null,
+      billingSubject,
+      declinableKey,
+      signInBillingMode: choiceRequired ? (behind.billingMode === "unknown" ? "subscription" : behind.billingMode) : null,
+      credentialFingerprint: info ? credentialFingerprint({ env, scope, fsPort, info, useSubscription }) : null,
+    };
+  };
 
-  const info = await probe(false);
-  if (!info) return { info, useSubscription: false, choiceRequired: false };
-  const source = String(info?.apiKeySource ?? "").trim().toUpperCase();
-  const { billingMode, apiProvider } = classifyAccountProbe(info, true);
-  const token = String(info?.tokenSource ?? "").trim().toUpperCase();
-  const namedElsewhere = token === "ANTHROPIC_AUTH_TOKEN" || token === "APIKEYHELPER";
-  const usesEnvironmentKey = billingMode !== "subscription" && !apiProvider && !namedElsewhere
+  if (declined) {
+    const info = await probe(true);
+    return settle(info, info, true);
+  }
+  if (!askable) {
+    const info = await probe(false);
+    return settle(info, info, false);
+  }
+  const signIn = await probe(true);
+  const info = signIn ? await probe(false) : null;
+  if (!info) return settle(null, null, false);
+  const settled = settle(info, signIn, false);
+  const source = String(info.apiKeySource ?? "").trim().toUpperCase();
+  const usesEnvironmentKey = settled.billingMode !== "subscription" && !settled.apiProvider
+    && String(info.tokenSource ?? "").trim().toUpperCase() !== "APIKEYHELPER"
     && ["", "UNKNOWN", API_KEY_ENV].includes(source);
-  if (answer === "approved" || !usesEnvironmentKey) return { info, useSubscription: false, choiceRequired: false };
+  if (answer === "approved" || settled.selectedBillingMethod || !usesEnvironmentKey) return settled;
+  // A key set in Claude's own settings is still reported here; that is not another sign-in.
+  const signedIn = classifyAccountProbe(signIn, true).cliStatus === "authenticated"
+    && String(signIn.apiKeySource ?? "").trim().toUpperCase() !== API_KEY_ENV;
+  return signedIn ? settle(info, signIn, false, true) : settled;
+}
 
-  const withoutKey = classifyAccountProbe(await probe(true), true);
+/**
+ * Takes over the answer of a check another tab of the same account just finished. `undefined` means
+ * this process has other credentials and must check for itself; `null` means that check failed.
+ */
+export function adoptSharedCheck({ env, scope, shared }) {
+  if (!shared || typeof shared !== "object") return undefined;
+  if (shared.failed === true) return null;
+  const declinableKey = keysFingerprint(env, scope);
+  if ((shared.declinableKey ?? null) !== declinableKey) return undefined;
   return {
-    info,
-    useSubscription: false,
-    choiceRequired: withoutKey.cliStatus === "authenticated" && withoutKey.billingMode === "subscription",
+    info: null,
+    useSubscription: declinableKey !== null && !shared.billingSubject,
+    choiceRequired: shared.billingConfirmationRequired === true,
+    billingMode: shared.billingMode ?? "unknown",
+    apiProvider: shared.apiProvider ?? null,
+    accountLabel: shared.accountLabel ?? null,
+    organization: shared.organization ?? null,
+    cliStatus: shared.cliAuth,
+    sdkStatus: shared.sdkAuth,
+    selectedBillingMethod: normalizeBillingMethod(shared.confirmedBillingMethod),
+    billingSubject: shared.billingSubject ?? null,
+    declinableKey,
+    signInBillingMode: shared.signInBillingMode ?? null,
+    credentialFingerprint: shared.credentialFingerprint ?? null,
+  };
+}
+
+/** The check another tab finished while this process was about to start. */
+export function sharedCheckFromEnv(env) {
+  try {
+    return JSON.parse(env.DOMIOS_RUNTIME_ACCOUNT_CHECK);
+  } catch {
+    return null;
+  }
+}
+
+/** The account as the host reports it, without anything that could reveal a credential. */
+export function accountIdentityFields(choice) {
+  return {
+    organization: choice?.organization ?? null,
+    credentialFingerprint: choice?.credentialFingerprint ?? null,
+    billingSubject: choice?.billingSubject ?? null,
+    declinableKey: choice?.declinableKey ?? null,
+    signInBillingMode: choice?.signInBillingMode ?? null,
   };
 }

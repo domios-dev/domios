@@ -1,5 +1,6 @@
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { accountRecheckBinding } from "./prewriteAuthRefusal";
+import { useAccountRecheck } from "./useAccountRecheck";
 import { DEV_BUILD } from "../../lib/devBuild";
 import { useProviderPromptLifecycle } from "./useProviderPromptLifecycle";
 import { tabActivity } from "../../lib/tabActivity";
@@ -322,7 +323,7 @@ function TabSessionChatBody({
   useEffect(() => {
     if (staleRecheck) composerErrorNotice.dismiss();
     else if (attachmentState === "attached" && !recovering && !error) composerErrorNotice.recover();
-  }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId, staleRecheck]);
+  }, [composerErrorNotice, attachmentState, recovering, error, transcriptTailId, staleRecheck, runtime.state?.auth]);
   const retryChatDelivery = useLatestCallback(async (id: string) => {
     if (recoveryBlocksSend()) return;
     const send = beginChatSendRetry(tabId, id);
@@ -386,7 +387,7 @@ function TabSessionChatBody({
   const signInState = !showRemoteState && !accessRecovery && runtimeSignInRequired(runtime.state) ? runtime.state : null;
   const authBlockedState = !showRemoteState && !accessRecovery && !signInState && runtimeAuthBlockedAfterSignIn(runtime.state) ? runtime.state : null;
   const authBlockedSummary = runtimeAuthBlockedSummary(authBlockedState);
-  const accountRecheckKey = !readOnly && !remoteChat.peerId && recheckBinding?.eligible && runtime.state?.state === "loaded" && runtime.state.authAuthority?.billingMode === "subscription" ? recheckBinding.key : undefined;
+  const accountRecheckKey = useAccountRecheck({ tabId, tab, state: runtime.state, usable: !readOnly && !remoteChat.peerId, active: isActive });
   const launchedFailure = dockedTabFailure(tab && { ...tab, agent_runtime_state: runtime.state ?? undefined });
   const runtimeFailed = runtime.state?.state === "unloaded" || runtime.state?.state === "degraded";
   const remoteChatReconnecting = remoteChat.connectionState === "reconnecting";
@@ -1005,7 +1006,7 @@ function TabSessionChatBody({
                 handlePasteEvent={pasteIntoComposer} inlineAttachmentSink={inlineSinkRef} pluginError={composerPluginError} sessionIntent={sessionIntent}
                 contextSlot={contextSlot} queueItems={sendFeedback.items} queueEditable={queueEditable} onWillSendMessage={willSendMessage}
                 addOptimistic={addOptimistic} updateOptimistic={updateOptimistic} observeChatSendStatus={observeChatSendStatus}
-                showComposerError={showComposerError} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} />
+                showComposerError={showComposerError} onSendAccepted={composerErrorNotice.sent} accountRecheckKey={accountRecheckKey} sendUnavailableReason={composerUnavailableReason} />
             </ComposerToolbarProvider>}
           </>
         )}
@@ -1015,7 +1016,7 @@ function TabSessionChatBody({
     handleStopAgent, inputStatus, pendingThreadRevertTurn, runThreadHistory, conciergeHint, toolbarLabel, toolbarOnStop, questionOpen, queuedSendCount,
     ptyComposerPlaceholder, signInState, isActive, pendingPrompt, awaitingFirstRunChoice, dockPrompt, readOnly, handleRespondPrompt, attachments, addAttachments,
     removeAttachment, clearAttachments, pasteIntoComposer, inlineSinkRef, composerPluginError, sessionIntent, contextSlot, willSendMessage,
-    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, accountRecheckKey, composerUnavailableReason]);
+    addOptimistic, updateOptimistic, observeChatSendStatus, showComposerError, composerErrorNotice, accountRecheckKey, composerUnavailableReason]);
   return (
     <ChatHighlightBudgetProvider>
     <ChildTranscriptScope tabId={tabId} authority={childTranscriptAuthority}>

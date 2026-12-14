@@ -219,6 +219,17 @@ fn access_detail(fields: Value) -> String {
     detail.to_string()
 }
 
+async fn answer_account(peer: &mut BufReader<DuplexStream>, fields: Value) {
+    let probe = read(peer).await;
+    assert_eq!(probe["method"], "fixture/control");
+    reply(
+        peer,
+        &probe,
+        json!({"events":[{"kind":"auth", "state":"signedIn", "detail":access_detail(fields)}]}),
+    )
+    .await;
+}
+
 async fn sign_in(fixture: &ServiceFixture, session: &Arc<Session>, fields: Value) {
     let epoch = session.context.lock().epoch;
     subscriber::publish_events(
@@ -260,8 +271,9 @@ async fn every_sign_in_kind_serves_the_owner_and_never_moves_to_another_account_
             json!({"billingMode":"subscription","accountLabel":"other@example.test"}),
         ),
     ] {
-        let (fixture, tab, _peer, _cleanup) =
+        let (fixture, tab, peer, _cleanup) =
             engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+        let mut peer = BufReader::new(peer);
         let svc = &fixture.service;
         let session = engine::for_tab(&tab).unwrap();
         sign_in(&fixture, &session, first.clone()).await;
@@ -276,7 +288,7 @@ async fn every_sign_in_kind_serves_the_owner_and_never_moves_to_another_account_
 
         sign_in(&fixture, &session, next.clone()).await;
         let binding = session_login_binding(svc, &tab, &session);
-        let shown = identity::change(&session.login.lock()).unwrap().1;
+        let shown = identity::change(&session.login.lock()).unwrap().id;
         let accept = |account: &str| {
             accept_account(
                 svc,
@@ -288,12 +300,114 @@ async fn every_sign_in_kind_serves_the_owner_and_never_moves_to_another_account_
                 .unwrap(),
             )
         };
-        assert!(accept("an account that was not shown").is_err());
+        let (wrong, ()) = tokio::join!(
+            accept("an account that was not shown"),
+            answer_account(&mut peer, next.clone()),
+        );
+        assert!(wrong.is_err());
         assert!(!allowed(true));
-        accept(&shown).unwrap();
+        let (accepted, ()) = tokio::join!(accept(&shown), answer_account(&mut peer, next.clone()));
+        accepted.unwrap();
         assert!(allowed(true), "{next}");
         assert!(!allowed(false), "{next}");
     }
+}
+
+#[tokio::test]
+async fn the_conversation_remembers_its_account_for_the_next_agent() {
+    use crate::service::agent_runtime::login::account_before_restart;
+    let (fixture, tab, _peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let svc = &fixture.service;
+    let session = engine::for_tab(&tab).unwrap();
+    let mine = json!({"billingMode":"subscription","accountLabel":OWNER});
+    sign_in(&fixture, &session, mine).await;
+    sign_in(
+        &fixture,
+        &session,
+        json!({"billingMode":"subscription","accountLabel":"other@example.test"}),
+    )
+    .await;
+    // Sleep and a degraded restart drop the state, never the conversation's account.
+    svc.mux
+        .write()
+        .get_tab_mut(&tab)
+        .unwrap()
+        .agent_runtime_state = None;
+    let remembered = account_before_restart(svc, &tab).unwrap();
+    assert_eq!(remembered["accountLabel"], OWNER);
+}
+
+#[tokio::test]
+async fn a_sign_in_file_written_during_the_check_is_not_a_sign_out() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    let path = prepare(&fixture, &session).await;
+    std::fs::write(&path, "half").unwrap();
+    let context = session.context.lock().clone();
+    let (result, ()) = tokio::join!(
+        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        async {
+            let request = read(&mut peer).await;
+            std::fs::write(&path, "the complete synthetic login").unwrap();
+            let detail = access_detail(json!({
+                "billingMode":"subscription", "cliAuth":"signed_out", "sdkAuth":"missing", "allowedForInference":false,
+            }));
+            reply(
+                &mut peer,
+                &request,
+                json!({"events":[{"kind":"auth", "state":"signedOut", "detail":detail}]}),
+            )
+            .await;
+        },
+    );
+    assert!(matches!(result, Err(error) if access_result(&error) == "temporary"));
+    assert!(session.login.lock().lost_subscription_scope.is_none());
+    let (result, ()) = tokio::join!(
+        verify_send_auth_authority(&fixture.service, &session, &process, &context, true),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    assert!(result.unwrap().is_some());
+    assert_no_write(&mut peer);
+}
+
+#[tokio::test]
+async fn coming_back_to_domios_makes_the_next_idle_send_read_the_account_once() {
+    let (fixture, tab, peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let mut peer = BufReader::new(peer);
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    prepare(&fixture, &session).await;
+    let context = session.context.lock().clone();
+    let binding = session_login_binding(&fixture.service, &tab, &session);
+    let returned = || {
+        let request = serde_json::from_value(json!({
+            "action": "returned", "providerId": binding.provider_id, "binding": binding,
+        }))
+        .unwrap();
+        recheck_send_access(&fixture.service, &tab, request)
+    };
+    let (reply, ()) = tokio::join!(returned(), answer_probe(&mut peer, Some(OWNER)));
+    assert_eq!(reply.unwrap()["access"], "ready");
+    let send = || verify_send_auth_authority(&fixture.service, &session, &process, &context, true);
+    assert!(send().await.unwrap().is_some());
+    assert_no_write(&mut peer);
+
+    // A working agent is left alone, and catches up with its next idle send.
+    session.context.lock().active_turn_id = Some("turn".into());
+    assert_eq!(returned().await.unwrap()["access"], "stopped");
+    assert!(session.login.lock().temporary_subscription_scope.is_none());
+    assert_no_write(&mut peer);
+    session.context.lock().active_turn_id = None;
+    let (result, ()) = tokio::join!(send(), answer_probe(&mut peer, Some(OWNER)));
+    assert!(result.unwrap().is_some());
+    assert!(send().await.unwrap().is_some());
+    assert_no_write(&mut peer);
 }
 
 #[tokio::test]
@@ -413,15 +527,17 @@ async fn missing_credentials_require_original_subscription_sign_in_without_sendi
         .try_start(&tab, INPUT, None)
         .unwrap();
     let permit = session.gate.acquire().await.unwrap();
-    let err = transport::submit_loaded(
-        &fixture.service,
-        &session,
-        &process,
-        &pending.send_id,
-        AgentInput::Human(HumanInput::local_owner_composer(INPUT)),
-    )
-    .await
-    .unwrap_err();
+    let (outcome, ()) = tokio::join!(
+        transport::submit_loaded(
+            &fixture.service,
+            &session,
+            &process,
+            &pending.send_id,
+            AgentInput::Human(HumanInput::local_owner_composer(INPUT)),
+        ),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    let err = outcome.unwrap_err();
     assert!(
         matches!(err, crate::service::delivery_error::DeliveryError::TabBusyRefused { detail, .. }
         if detail.starts_with("runtime_auth_refused: access_sign_in:"))
@@ -440,10 +556,11 @@ async fn missing_credentials_require_original_subscription_sign_in_without_sendi
         }))
         .unwrap()
     };
-    let response = crate::service::agent_runtime::login::operate(&fixture.service, &tab, request())
-        .await
-        .unwrap();
-    assert_eq!(response["access"], "signIn");
+    let (response, ()) = tokio::join!(
+        crate::service::agent_runtime::login::operate(&fixture.service, &tab, request()),
+        answer_probe(&mut peer, Some(OWNER)),
+    );
+    assert_eq!(response.unwrap()["access"], "signIn");
     assert_no_write(&mut peer);
 
     let login_request = serde_json::from_value(json!({

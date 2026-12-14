@@ -21,6 +21,7 @@ use std::{
     time::Duration,
 };
 
+mod account_check;
 mod accounts;
 mod credential_stamp;
 pub(super) use credential_stamp::changed as credentials_changed;
@@ -610,6 +611,7 @@ pub async fn ensure_locked(
         .await
         .map_err(RuntimeFailure::Refused)?;
     let (process, initialized_ms) = loop {
+        let mut account_check = None;
         let old = session.process.lock().clone();
         let live = !force_respawn
             && session.adapter.lock().is_some()
@@ -662,9 +664,12 @@ pub async fn ensure_locked(
                 let mut login = session.login.lock();
                 let loss = login.lost_subscription_scope.take();
                 let authority = login.initial_auth_authority.take().or(before_restart);
+                let chosen = login.chosen_billing.take();
                 *login = Default::default();
+                login.chosen_billing = chosen;
                 login.lost_subscription_scope = loss;
                 login.initial_auth_authority = authority;
+                login.account_moment = super::login::account_moment(svc);
             }
             *session.auth.lock() = RuntimeAuthState::Unknown;
             *session.credential_stamp.lock() = None;
@@ -700,6 +705,14 @@ pub async fn ensure_locked(
             let scoped_reply = neighbor_reply.clone();
             let switch_launch =
                 crate::service::messenger::switch_handoff::launch_authority(svc, tab);
+            let shared_check = match account_check::enter(svc, session, true).await {
+                Some(account_check::Entry::Shared(answer)) => Some(answer),
+                Some(account_check::Entry::Lead(lead)) => {
+                    account_check = Some(lead);
+                    None
+                }
+                None => None,
+            };
             let (process, host_mcp, declared_bridges, stamp, pending_store) =
                 codeterm_plugin::js_runtime::spawn_blocking(move || {
                     #[cfg(test)]
@@ -759,6 +772,9 @@ pub async fn ensure_locked(
                     )
                     .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
                     store.apply_to_env(&mut env);
+                    if let Some(answer) = shared_check {
+                        env.insert("DOMIOS_RUNTIME_ACCOUNT_CHECK".into(), answer.to_string());
+                    }
                     if !super::authority::verifies(&owner, &target, &provider_id, &nonce)
                         || !launch.verifies(&owner, &target)
                     {
@@ -858,6 +874,9 @@ pub async fn ensure_locked(
                 Ok(())
             })
             .await?;
+        if let Some(lead) = account_check {
+            lead.finish(session.login.lock().auth_authority.as_ref());
+        }
         crate::startup::boot_timing::mark(tab, None, "runtime_initialized");
         let initialized_ms = started.elapsed().as_millis();
         super::login::account::settle_lost(&mut session.login.lock());

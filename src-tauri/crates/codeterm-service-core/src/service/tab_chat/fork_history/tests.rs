@@ -854,6 +854,7 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
             source_launch_profile: Some("work".into()),
             source_session_store: Some(store_a.clone()),
             source_installation_id: None,
+            source_conversation_account: Some(serde_json::json!({"accountLabel": "opaque"})),
         };
         let (handle, _launch) = with_runtime_fork_scope(Some(fork_scope), || {
             fixture.service.stage_chatbackend_spawn(spec, false)
@@ -882,6 +883,10 @@ fn production_fork_staging_two_account_cursor_prefix_store_isolation_and_reload(
         );
         assert_eq!(tab.restorable_launch.account_id.as_deref(), Some("acct-a"));
         assert_eq!(tab.restorable_launch.session_store.as_ref(), Some(&store_a));
+        assert_eq!(
+            tab.restorable_launch.conversation_account,
+            Some(serde_json::json!({"accountLabel": "opaque"}))
+        );
         assert!(tab_fork_cursor(tab).is_none());
     }
     let (whole_rows, whole_total) =

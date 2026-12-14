@@ -441,6 +441,7 @@ try {
     // Rebind to a successor session with valid auth and live handle.
     mgr.authState = {
       billingMode: "api",
+      confirmedBillingMethod: "api",
       cliAuth: "authenticated",
       sdkAuth: "authorized",
       entitlement: "api_key_authorized",

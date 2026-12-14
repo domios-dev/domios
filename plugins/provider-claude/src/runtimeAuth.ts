@@ -9,6 +9,13 @@ export interface ClaudeAuthAuthorityView {
   targetInstallationId: string | null;
   targetAccountId: string | null;
   accountLabel: string | null;
+  organization: string | null;
+  /** One-way; tells raw keys, setup tokens and custom endpoints apart. */
+  credentialFingerprint: string | null;
+  /** The accounts and keys a billing answer is about. */
+  billingSubject: string | null;
+  declinableKey: string | null;
+  signInBillingMode: string | null;
   billingMode: ClaudeBillingMode;
   /** Cloud or gateway the CLI sends to instead of Anthropic. */
   apiProvider: string | null;
@@ -109,6 +116,11 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
+    organization: asText(src.organization),
+    credentialFingerprint: asText(src.credentialFingerprint),
+    billingSubject: asText(src.billingSubject),
+    declinableKey: asText(src.declinableKey),
+    signInBillingMode: asText(src.signInBillingMode),
     billingMode,
     apiProvider: asText(src.apiProvider),
     confirmedBillingMethod,
@@ -129,6 +141,11 @@ function structuredAuthAuthorityDetail(authority: ClaudeAuthAuthorityView): stri
     targetInstallationId: authority.targetInstallationId,
     targetAccount: authority.targetAccountId,
     accountLabel: authority.accountLabel,
+    organization: authority.organization,
+    credentialFingerprint: authority.credentialFingerprint,
+    billingSubject: authority.billingSubject,
+    declinableKey: authority.declinableKey,
+    signInBillingMode: authority.signInBillingMode,
     billingMode: authority.billingMode,
     apiProvider: authority.apiProvider,
     confirmedBillingMethod: authority.confirmedBillingMethod,

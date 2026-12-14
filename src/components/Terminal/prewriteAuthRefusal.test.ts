@@ -12,6 +12,7 @@ import {
   createPrewriteDraftTracker,
   markPrewriteDraftRestored,
   resolvePrewriteRefusalDraft,
+  resumeRestoredDraft,
   shouldRestoreRefusedDraft,
   syncPrewriteDraftInput,
   trackPrewriteSend,
@@ -88,8 +89,8 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("renders quiet transient access, an actionable exhaustion, and cancels inactive chat recovery", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  it("renders quiet transient access, then keeps trying by itself, also in a hidden tab, and sends the waiting message once", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
     const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
     reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
     const host = document.createElement("div");
@@ -107,9 +108,10 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       return { access: response } as T;
     });
     const onDismissError = vi.fn();
+    const resume = vi.fn();
     const render = (key: string, active = true) => act(async () => root.render(createElement(ChatTabRecovery, {
       tabId: "own", tab: null, activity: tabActivity(null), restartable: false, onDismissError,
-      composerError: { title: "", detail: "", raw: "", access: { key, kind: "temporary", startedAt: performance.now() } },
+      composerError: { title: "", detail: "", raw: "", access: { key, kind: "temporary", startedAt: performance.now(), resume } },
       accountRecovery: { active, providerId: "fixture", state },
       bindingSessionId: null, canRepair: false, heldElsewhere: 0, messages: [], providerName: "Fixture",
     })));
@@ -120,6 +122,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       await act(async () => vi.advanceTimersByTimeAsync(250));
       expect(calls).toHaveLength(1);
       expect(onDismissError).toHaveBeenCalledTimes(1);
+      expect(resume).toHaveBeenCalledTimes(1);
 
       response = "temporary";
       await render("exhausted");
@@ -134,13 +137,16 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       await act(async () => { window.dispatchEvent(new Event("focus")); });
       expect(calls).toHaveLength(16);
       expect(onDismissError).toHaveBeenCalledTimes(2);
+      expect(resume).toHaveBeenCalledTimes(2);
       response = "temporary";
 
-      await render("inactive");
-      await render("inactive", false);
+      await render("hidden", false);
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
-      expect(calls).toHaveLength(16);
-      expect(host.textContent).toBe("");
+      expect(calls).toHaveLength(30);
+      response = "ready";
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(calls).toHaveLength(31);
+      expect(resume).toHaveBeenCalledTimes(3);
     } finally {
       await act(async () => root.unmount());
       __setInvokeForTest(null);
@@ -155,7 +161,7 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(isProvenPrewriteAuthRefusal("admission_unknown: runtime_auth_refused: ambiguous")).toBe(false);
     expect(isProvenAdmissionRefusal("runtime_auth_refused: scope changed")).toBe(true);
     expect(formatPrewriteAuthRefusal("runtime_auth_refused: Scope changed")).toBe("Scope changed");
-    expect(formatPrewriteAuthRefusal("auth_authority_blocked")).toContain("account access is currently blocked");
+    expect(formatPrewriteAuthRefusal("auth_authority_blocked")).toContain("wasn't sent");
   });
 
   it("removes optimistic bubble and notifies composer on late prewrite refusal without leaving a retry bubble", () => {
@@ -213,6 +219,44 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
     expect(readChatSends(tabId)).toHaveLength(0);
     expect(onRefusal).toHaveBeenCalledTimes(1);
     unsub();
+  });
+
+  it("shows one plain sentence, never codes or pieces of a transport reply", () => {
+    for (const reason of [
+      'HTTP 409: {"ok":false,"error":{"message":"runtime_auth_refused: {\\"cliAuth\\":\\"unknown',
+      "runtime_auth_refused: blocked_unverified",
+      'HTTP 409: {"error":{"message":"runtime_auth_refused: access_temporary: Plain sentence. Next step."}}',
+    ]) expect(formatPrewriteAuthRefusal(reason)).not.toMatch(/[{}"\\]|\w_\w/);
+    expect(formatPrewriteAuthRefusal('HTTP 409: {"error":{"message":"runtime_auth_refused: access_temporary: Plain sentence. Next step."}}'))
+      .toBe("Plain sentence. Next step.");
+  });
+
+  it("sends a restored draft again once, and only while the person left it alone", () => {
+    const restored = () => {
+      const tracker = createPrewriteDraftTracker("hello");
+      trackPrewriteSend(tracker, "first", "hello", "hello", "key", true);
+      syncPrewriteDraftInput(tracker, "");
+      resolvePrewriteRefusalDraft(tracker, "first");
+      markPrewriteDraftRestored(tracker, "hello");
+      syncPrewriteDraftInput(tracker, "hello");
+      const resend = vi.fn();
+      return { tracker, resend, resume: resumeRestoredDraft(tracker, "first", resend) };
+    };
+    const untouched = restored();
+    untouched.resume(); untouched.resume();
+    expect(untouched.resend).toHaveBeenCalledTimes(1);
+
+    const edited = restored();
+    syncPrewriteDraftInput(edited.tracker, "hello there");
+    syncPrewriteDraftInput(edited.tracker, "hello");
+    edited.resume();
+    const cleared = restored();
+    syncPrewriteDraftInput(cleared.tracker, "");
+    cleared.resume();
+    const sentByHand = restored();
+    trackPrewriteSend(sentByHand.tracker, "second", "hello", "hello", "key", true);
+    sentByHand.resume();
+    for (const attempt of [edited, cleared, sentByHand]) expect(attempt.resend).not.toHaveBeenCalled();
   });
 
   it("restores refused draft only when the composer stayed empty and unedited, preserving newer edits", () => {

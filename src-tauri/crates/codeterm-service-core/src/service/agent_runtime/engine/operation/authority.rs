@@ -15,7 +15,14 @@ pub(in crate::service::agent_runtime) async fn run_auth_probe(
     session: &Arc<Session>,
     process: &Arc<Process>,
     thread_id: Option<String>,
+    shared: bool,
 ) -> Result<Option<Value>, RuntimeFailure> {
+    use super::super::account_check::{enter, Entry};
+    let (answer, lead) = match enter(svc, session, shared).await {
+        Some(Entry::Shared(answer)) => (answer, None),
+        Some(Entry::Lead(lead)) => (Value::Null, Some(lead)),
+        None => (Value::Null, None),
+    };
     let mut reply = None;
     run_tracked(
         svc,
@@ -24,7 +31,7 @@ pub(in crate::service::agent_runtime) async fn run_auth_probe(
         RuntimeOperation::Control {
             thread_id,
             action: "auth".into(),
-            value: Value::Null,
+            value: answer,
         },
         &AtomicBool::new(false),
         OperationAuthority {
@@ -33,5 +40,8 @@ pub(in crate::service::agent_runtime) async fn run_auth_probe(
         },
     )
     .await?;
+    if let Some(lead) = lead {
+        lead.finish(reply.as_ref());
+    }
     Ok(reply)
 }

@@ -35,6 +35,8 @@ export function createChatErrorNotice(tabId: string, ports: NoticePorts & { dism
       if (expected && expected !== accessIssue) return;
       lastError = null; accessIssue = undefined; ports.report(null);
     },
+    /** A later message was accepted, so nothing the last one ran into is true any more. */
+    sent() { lastError = null; accessIssue = undefined; recovered = true; ports.dismissToast(id); ports.report(null); },
     cancelTemporaryAccess() { if (accessIssue?.kind === "temporary") { accessIssue = undefined; ports.report(null); } },
     recover() { if (accessIssue || recovered) return; recovered = true; lastError = null; ports.dismissToast(id); ports.report(null); },
   };

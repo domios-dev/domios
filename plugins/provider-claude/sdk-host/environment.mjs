@@ -196,11 +196,13 @@ export function externalApiProvider(accountInfo = null) {
 export function classifyAccountProbe(info, probeVerified) {
   const verified = Boolean(probeVerified && info && typeof info === "object");
   if (!verified) {
-    return { billingMode: "unknown", apiProvider: null, accountLabel: null, hasAccountProof: false, cliStatus: "unknown", sdkStatus: "missing" };
+    return { billingMode: "unknown", apiProvider: null, accountLabel: null, organization: null, hasAccountProof: false, cliStatus: "unknown", sdkStatus: "missing" };
   }
   const apiProvider = externalApiProvider(info);
   const billingMode = apiProvider ? "unknown" : classifyBillingMode(info);
-  const accountLabel = !apiProvider && typeof info.email === "string" && info.email.trim().includes("@")
+  const ownsFields = !apiProvider || apiProvider === "gateway";
+  const organization = ownsFields ? normalizeAccountField(info.organization) || null : null;
+  const accountLabel = ownsFields && typeof info.email === "string" && info.email.trim().includes("@")
     ? info.email.trim()
     : null;
   const reported = [info.email, info.organization, info.subscriptionType, info.tokenSource, info.apiKeySource, info.authMethod]
@@ -210,6 +212,7 @@ export function classifyAccountProbe(info, probeVerified) {
     billingMode,
     apiProvider,
     accountLabel,
+    organization,
     hasAccountProof,
     cliStatus: hasAccountProof ? "authenticated" : "signed_out",
     sdkStatus: hasAccountProof ? "authorized" : "missing",
@@ -315,9 +318,8 @@ export function applySdkPromptSuggestionsEnv(scopedEnv, promptSuggestionsEnabled
 
 export function buildScopedSdkEnv(hostEnv = process.env, scope = {}) {
   const out = {};
-  const selectedMethod = normalizeBillingMethod(scope.selectedBillingMethod);
-  const effectiveMethod = normalizeBillingMethod(scope.effectiveBillingMethod) ?? selectedMethod;
-  const stripApiKeys = scope.useSubscription === true || effectiveMethod === "subscription";
+  const stripApiKeys = scope.useSubscription === true
+    || normalizeBillingMethod(scope.effectiveBillingMethod) === "subscription";
   for (const [key, value] of Object.entries(hostEnv || {})) {
     if (typeof value !== "string") continue;
     const upper = key.toUpperCase();
@@ -403,6 +405,8 @@ export const ACCOUNT_CHECK_FAILED = "Couldn't check your Claude account. Domios 
 export const ACCOUNT_SIGNED_OUT = "You're signed out of Claude. Sign in here or in your terminal.";
 export const SUBSCRIPTION_NOW_PAID =
   "Domios was set to use your Claude subscription, but Claude now uses separately paid access.";
+export const BILLING_CHANGED =
+  "Claude is now paid for in another way than you chose. Choose which one Domios should use.";
 export const NOT_OWNER_SCOPE = "This tab doesn't work for you, so it can't use your Claude account.";
 
 /** Follows the CLI's own sign-in; blocks only where a person would be charged or crossed without choosing. */
@@ -418,15 +422,17 @@ export function evaluateAuthAndEntitlement({
   targetInstallationId = null,
   targetAccountId = "default",
   accountLabel = null,
+  identity = {},
 } = {}) {
   const signedIn = cliAuth.status === "authenticated";
   const selected = normalizeBillingMethod(selectedBillingMethod);
   const ownerScope = normalizeSubscriptionScope(subscriptionScope) === OWNER_SUBSCRIPTION_SCOPE;
-  const separatelyPaid = billingMode === "api" || billingMode === "sso" || Boolean(apiProvider);
+  const paidAs = apiProvider ? "api" : billingMode;
   const base = {
     targetInstallationId,
     targetAccountId,
     accountLabel,
+    ...identity,
     billingMode,
     apiProvider,
     confirmedBillingMethod: selected,
@@ -445,7 +451,9 @@ export function evaluateAuthAndEntitlement({
   }
   if (!ownerScope && (billingMode === "subscription" || selected !== billingMode)) return blocked(NOT_OWNER_SCOPE);
   if (choiceRequired && !selected) return blocked(ACCOUNT_CHOICE_REQUIRED, { billingConfirmationRequired: true });
-  if (selected === "subscription" && separatelyPaid) return blocked(SUBSCRIPTION_NOW_PAID);
+  if (selected && paidAs !== "unknown" && paidAs !== selected) {
+    return blocked(selected === "subscription" ? SUBSCRIPTION_NOW_PAID : BILLING_CHANGED);
+  }
   return {
     ...base,
     entitlement: billingMode === "api" ? "api_key_authorized" : billingMode === "sso" ? "verified" : "not_required",
@@ -461,6 +469,11 @@ export function buildAuthAuthorityErrorData(auth, blockedOverride = false) {
     targetInstallationId: auth.targetInstallationId ?? null,
     targetAccount: auth.targetAccountId ?? null,
     accountLabel: auth.accountLabel ?? null,
+    organization: auth.organization ?? null,
+    credentialFingerprint: auth.credentialFingerprint ?? null,
+    billingSubject: auth.billingSubject ?? null,
+    declinableKey: auth.declinableKey ?? null,
+    signInBillingMode: auth.signInBillingMode ?? null,
     billingMode: auth.billingMode,
     apiProvider: auth.apiProvider ?? null,
     confirmedBillingMethod: auth.confirmedBillingMethod ?? null,
@@ -517,6 +530,8 @@ export function validateTurnScopeAndAuthority({
     }
     const expected = params.expectedScope;
     for (const key of EXPECTED_SCOPE_KEYS) {
+      // The daemon sends no method when its stored answer is about another account or key.
+      if (key === "selectedBillingMethod" && (expected[key] ?? null) === null) continue;
       if (Object.prototype.hasOwnProperty.call(expected, key) && (expected[key] ?? null) !== (launchScope[key] ?? null)) {
         return {
           ok: false,
@@ -536,7 +551,7 @@ export function validateTurnScopeAndAuthority({
     };
   }
   // Work from someone else may only use access the owner explicitly confirmed, and never a subscription.
-  const confirmedForOthers = auth.billingMode !== "subscription" && launchScope.selectedBillingMethod === auth.billingMode;
+  const confirmedForOthers = auth.billingMode !== "subscription" && auth.confirmedBillingMethod === auth.billingMode;
   if (!confirmedForOthers && (launchScope.subscriptionScope !== OWNER_SUBSCRIPTION_SCOPE || !isOwnerOrigin(params.hostTurnOrigin))) {
     return {
       ok: false,

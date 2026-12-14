@@ -17,7 +17,20 @@ use crate::service::{
 };
 use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeAuthState, RuntimeContext};
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc,
+};
+
+/// How often the person may have signed in elsewhere: they left Domios, or used a terminal in it.
+#[derive(Default)]
+struct AccountMoments(AtomicU64);
+
+pub(in crate::service::agent_runtime) fn account_moment(svc: &ServiceContext) -> u64 {
+    svc.ext_or_init::<AccountMoments>(Default::default)
+        .0
+        .load(Ordering::Acquire)
+}
 
 pub(in crate::service::agent_runtime) fn subscription_login_required() -> RuntimeFailure {
     refusal("access_sign_in: You're signed out. Sign in here or in your terminal.")
@@ -34,10 +47,10 @@ fn settings_required() -> RuntimeFailure {
 
 /// The refusal for a sign-in that now belongs to another account than this conversation used.
 pub(super) fn account_changed(session: &Session) -> Option<RuntimeFailure> {
-    let (from, to) = identity::change(&session.login.lock())?;
-    Some(refusal(&format!(
-        "access_account: This tab used {from}. You're now signed in with {to}."
-    )))
+    identity::change(&session.login.lock())?;
+    Some(refusal(
+        "access_account: This tab used another account. Choose which one to continue with.",
+    ))
 }
 
 fn refusal(detail: &str) -> RuntimeFailure {
@@ -168,8 +181,12 @@ async fn observe(stamp: CredentialStamp) -> Result<CredentialStamp, RuntimeFailu
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
-    Send { owner_work: bool },
+    Send {
+        owner_work: bool,
+    },
     Retry,
+    /// The owner is choosing an account, so only a check started now counts.
+    Choice,
     Login,
 }
 
@@ -199,6 +216,8 @@ async fn prepare_send_authority(
 ) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
     let finishing_login = check == Check::Login;
     let owner_work = check != (Check::Send { owner_work: false });
+    let idle = context.active_turn_id.is_none() && session.turn_requests.lock().is_empty();
+    let moment = account_moment(svc);
     let (accepted, current, unsettled) = {
         let login = session.login.lock();
         (
@@ -209,7 +228,8 @@ async fn prepare_send_authority(
             login.auth_authority.clone(),
             login.lost_subscription_scope.is_some()
                 || login.temporary_subscription_scope.is_some()
-                || identity::change(&login).is_some(),
+                || identity::change(&login).is_some()
+                || (idle && login.account_moment != moment),
         )
     };
     let accepted_stamp = session.credential_stamp.lock().clone();
@@ -224,6 +244,13 @@ async fn prepare_send_authority(
         || signed_out
         || moved
         || current.as_ref().is_some_and(needs_check);
+    if !owner_work && idle && current.as_ref().is_some_and(unread) {
+        verify_probe_target(svc, session, process, context, finishing_login)?;
+        // Without an answer the refusal below says that the account could not be checked.
+        let _ =
+            engine::run_auth_probe(svc, session, process, context.thread_id.clone(), true).await;
+        verify_probe_target(svc, session, process, context, finishing_login)?;
+    }
     if !refresh || !owner_work {
         let scope = verify_send_auth_authority_sync(svc, session, owner_work)?;
         let (Some(scope), Some(observed)) = (scope, observed) else {
@@ -236,7 +263,7 @@ async fn prepare_send_authority(
         }
         let authority = SendAuthority {
             scope,
-            account: current,
+            account: session.login.lock().auth_authority.clone(),
             owner_work,
         };
         return Ok(Some(guard(svc, session, authority, observed, None)));
@@ -258,16 +285,34 @@ async fn prepare_send_authority(
         return Err(temporary(session, &scope));
     }
     verify_probe_target(svc, session, process, context, finishing_login)?;
-    if let (Some(before), Some(now)) = (accepted_stamp.as_ref(), observed.as_ref()) {
-        if accepted.as_ref().is_some_and(lives_in_file) && before.lost_required_file(now) {
+    if observed
+        .as_ref()
+        .is_some_and(CredentialStamp::temporarily_unavailable)
+    {
+        return Err(temporary(session, &scope));
+    }
+    let shared = matches!(check, Check::Send { .. } | Check::Retry);
+    let reply =
+        engine::run_auth_probe(svc, session, process, context.thread_id.clone(), shared).await;
+    let after = match observed.as_ref() {
+        Some(observed) => Some(observe(observed.clone()).await?),
+        None => None,
+    };
+    verify_probe_target(svc, session, process, context, finishing_login)?;
+    // A sign-in file read while it was being written proves nothing, not even a sign-out.
+    if observed != after {
+        return Err(temporary(session, &scope));
+    }
+    // The running agent may still hold a sign-in whose file is gone for good.
+    let from_file = match &reply {
+        Ok(Some(fresh)) if !needs_check(fresh) => lives_in_file(fresh),
+        _ => accepted.as_ref().is_some_and(lives_in_file),
+    };
+    if let (Some(before), Some(now)) = (accepted_stamp.as_ref(), after.as_ref()) {
+        if from_file && before.lost_required_file(now) {
             return Err(require_login(session, &scope));
         }
-        if now.temporarily_unavailable() {
-            return Err(temporary(session, &scope));
-        }
     }
-    let reply = engine::run_auth_probe(svc, session, process, context.thread_id.clone()).await;
-    verify_probe_target(svc, session, process, context, finishing_login)?;
     let fresh = match reply {
         Ok(Some(fresh)) if identity::text(&fresh, "cliAuth") == Some("signed_out") => {
             return Err(require_login(session, &scope))
@@ -277,16 +322,7 @@ async fn prepare_send_authority(
         Err(RuntimeFailure::Superseded) => return Err(RuntimeFailure::Superseded),
         _ => return Err(temporary(session, &scope)),
     };
-    if let Some(observed) = observed.as_ref() {
-        let now = observe(observed.clone()).await?;
-        if lives_in_file(&fresh) && observed.lost_required_file(&now) {
-            return Err(require_login(session, &scope));
-        }
-        if &now != observed {
-            return Err(temporary(session, &scope));
-        }
-    }
-    verify_probe_target(svc, session, process, context, finishing_login)?;
+    session.login.lock().account_moment = moment;
     let scope = verify_send_auth_scope(svc, session, true, None)?.ok_or_else(settings_required)?;
     let authority = SendAuthority {
         scope,
@@ -308,9 +344,13 @@ async fn prepare_send_authority(
     Ok(observed.map(|observed| guard(svc, session, authority, observed, Some(context.clone()))))
 }
 
+fn unread(authority: &Value) -> bool {
+    identity::text(authority, "cliAuth") == Some("unknown")
+}
+
 /// The account in use can prove the scope only under the billing choice it was accepted with.
 fn same_choice(svc: &ServiceContext, session: &Session, accepted: &Value) -> bool {
-    super::host_scope(svc, session).is_ok_and(|scope| {
+    super::host_scope(svc, session, Some(accepted)).is_ok_and(|scope| {
         identity::text(&scope, "selectedBillingMethod")
             == identity::text(accepted, "confirmedBillingMethod")
     })
@@ -321,7 +361,8 @@ fn unchecked_owner_scope(
     svc: &ServiceContext,
     session: &Session,
 ) -> Result<Option<Value>, RuntimeFailure> {
-    let scope = super::host_scope(svc, session)?;
+    let current = session.login.lock().auth_authority.clone();
+    let scope = super::host_scope(svc, session, current.as_ref())?;
     if scope["subscriptionScope"] != super::OWNER_SUBSCRIPTION_SCOPE {
         return Err(settings_required());
     }
@@ -351,19 +392,14 @@ fn guard(
         }
         let current = tokio::task::block_in_place(|| observed.current());
         if !observed.matches_usable(&current) {
-            let in_file = authority.account.as_ref().is_some_and(lives_in_file);
-            return Err(if in_file && observed.lost_required_file(&current) {
-                require_login(&runtime, &authority.scope)
-            } else {
-                temporary(&runtime, &authority.scope)
-            });
+            return Err(temporary(&runtime, &authority.scope));
         }
         Ok(())
     })
 }
 
 /// Continues this conversation on the account that is signed in now, exactly as shown to the owner.
-pub(in crate::service::agent_runtime) fn accept_account(
+pub(in crate::service::agent_runtime) async fn accept_account(
     svc: &ServiceContext,
     tab: &str,
     request: LoginRequest,
@@ -376,15 +412,20 @@ pub(in crate::service::agent_runtime) fn accept_account(
     {
         return Err("Choosing an account needs only your confirmation.".into());
     }
-    let (session, _) = exact_request(svc, tab, &request)
+    let (session, binding) = exact_request(svc, tab, &request)
         .ok_or("The agent restarted. Choose the account again.")?;
+    match check_without_send(svc, tab, &session, &binding, Check::Choice).await {
+        Ok(()) => return Ok(serde_json::json!({ "access": "ready" })),
+        Err(error) if access_result(&error) == "account" => {}
+        Err(_) => return Err("Couldn't check the account. Try again in a moment.".into()),
+    }
     let _permit = session
         .gate
         .try_acquire()
         .map_err(|_| "The agent is busy. Wait for it to finish, then choose again.")?;
     {
         let mut login = session.login.lock();
-        let shown = identity::change(&login).map(|(_, to)| to);
+        let shown = identity::change(&login).map(|change| change.id);
         if shown.is_none() || shown != request.account {
             return Err("The sign-in changed again. Check which account is shown now.".into());
         }
@@ -410,7 +451,19 @@ pub(in crate::service::agent_runtime) async fn recheck_send_access(
     {
         return Err("Account access recheck only accepts the current session binding.".into());
     }
-    let result = if let Some((session, binding)) = exact_request(svc, tab, &request) {
+    if request.action.as_deref() == Some("returned") {
+        svc.ext_or_init::<AccountMoments>(Default::default)
+            .0
+            .fetch_add(1, Ordering::AcqRel);
+    }
+    // A working agent keeps the account it works with; its next idle send checks again.
+    let returned_to_work = request.action.as_deref() == Some("returned")
+        && engine::for_tab(tab).is_some_and(|session| {
+            session.context.lock().active_turn_id.is_some()
+                || !session.turn_requests.lock().is_empty()
+        });
+    let current = exact_request(svc, tab, &request).filter(|_| !returned_to_work);
+    let result = if let Some((session, binding)) = current {
         match check_without_send(svc, tab, &session, &binding, Check::Retry).await {
             Ok(()) => "ready",
             Err(error) => access_result(&error),
@@ -550,7 +603,7 @@ pub(in crate::service::agent_runtime::login::cli) async fn finish_credential_log
         login.initial_auth_authority.as_ref().is_some_and(|auth| {
             let label = identity::text(auth, "accountLabel");
             (label.is_none() || observation.account_label.as_deref() == label)
-                && (observed == "unknown" || Some(observed) == identity::text(auth, "billingMode"))
+                && (observed == "unknown" || Some(observed) == identity::paid_as(auth))
         })
     };
     if !observation.logged_in || !same_subject {

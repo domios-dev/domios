@@ -46,11 +46,14 @@ export interface RuntimeAuthAuthority {
   targetInstallationId?: string | null;
   targetAccount?: string | null;
   accountLabel?: string | null;
+  organization?: string | null;
   billingMode?: "subscription" | "api" | "sso" | "unknown";
   /** Cloud or gateway used instead of the provider's own service. */
   apiProvider?: string | null;
   confirmedBillingMethod?: "subscription" | "api" | "sso" | null;
   billingConfirmationRequired?: boolean;
+  /** How the sign-in is paid for while a key beside it waits for an answer. */
+  signInBillingMode?: "subscription" | "api" | "sso" | null;
   cliAuth: "authenticated" | "signed_out" | "unknown";
   sdkAuth: "authorized" | "missing" | "unknown";
   entitlement: "verified" | "blocked_unverified" | "api_key_authorized" | "not_required" | "unknown";
@@ -59,7 +62,8 @@ export interface RuntimeAuthAuthority {
   recoveryAction?: string | null;
 }
 
-export interface RuntimeAccountChange { from: string; to: string }
+/** `id` names the account signed in now, so a click can only accept the one that was shown. */
+export interface RuntimeAccountChange { from: string; to: string; id: string }
 
 const API_PROVIDER_NAMES: Record<string, string> = {
   bedrock: "Amazon Bedrock",
@@ -93,10 +97,11 @@ export function runtimeAuthBlockedAfterSignIn(state: AgentRuntimeState | null | 
   return Boolean(authority.billingConfirmationRequired || authority.entitlement === "blocked_unverified");
 }
 
-/** The subscription was chosen, but the sign-in on this computer is now paid for separately. */
-export function runtimeSubscriptionNowPaid(authority: RuntimeAuthAuthority): boolean {
-  return authority.confirmedBillingMethod === "subscription"
-    && (Boolean(authority.apiProvider) || authority.billingMode === "api" || authority.billingMode === "sso");
+/** What this computer uses now, when the person chose another way to pay. */
+export function runtimeBillingChanged(authority: RuntimeAuthAuthority): "subscription" | "api" | "sso" | null {
+  const now = authority.apiProvider ? "api" : authority.billingMode;
+  const chosen = authority.confirmedBillingMethod;
+  return chosen && now && now !== "unknown" && now !== chosen ? now : null;
 }
 
 export interface RuntimeAuthBlockedSummary {
@@ -119,16 +124,20 @@ export function runtimeAuthBlockedSummary(
   }
   const authority = state!.authAuthority!;
   if (authority.billingConfirmationRequired) {
+    const signIn = (authority.signInBillingMode ?? "subscription") === "subscription" ? "subscription" : "sign-in";
     return {
-      title: "Use your subscription or your API key?",
+      title: `Use your ${signIn} or your API key?`,
       detail: "Both are set up on this computer. An API key is paid for separately. Domios remembers your choice.",
-      composerReason: "Choose your subscription or your API key to send messages.",
+      composerReason: `Choose your ${signIn} or your API key to send messages.`,
     };
   }
-  if (runtimeSubscriptionNowPaid(authority)) {
+  const changedTo = runtimeBillingChanged(authority);
+  if (changedTo) {
+    const chosen = runtimeAccountMode({ ...authority, apiProvider: null, billingMode: authority.confirmedBillingMethod! });
+    const now = runtimeAccountMode(authority);
     return {
-      title: "Your subscription isn't signed in now",
-      detail: `You chose your subscription, but this computer now uses ${runtimeAccountMode(authority)}, which is paid for separately. Sign in to the subscription in your terminal, or use ${runtimeAccountMode(authority)}.`,
+      title: `You chose ${chosen}, but this computer now uses ${now}`,
+      detail: `${changedTo === "subscription" ? "" : `${now} is paid for separately. `}Continue with ${now}, or set up ${chosen} again in your terminal.`,
       composerReason: "Choose how to pay before sending messages.",
     };
   }
@@ -168,8 +177,8 @@ export interface AgentRuntimeState {
   };
   auth?: "signedIn"|"signedOut"|"unknown";
   authAuthority?: RuntimeAuthAuthority | null;
-  /** The account this conversation uses, and the one signed in now when it differs. */
-  accountInUse?: { accepted?: RuntimeAuthAuthority | null; change?: RuntimeAccountChange | null } | null;
+  /** Set when the account signed in now is not the one this conversation uses. */
+  accountInUse?: { change?: RuntimeAccountChange | null } | null;
   loginCodeInput?: boolean;
   codeSubmission?: {
     status: "submitted" | "accepted" | "completed" | "uncertain" | "failed";

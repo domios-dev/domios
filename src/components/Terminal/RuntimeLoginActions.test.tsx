@@ -655,7 +655,7 @@ it("continues with another account only after one click on the account it names"
     loginBinding: { tabId: "owned", providerId: "claude", account: "default", sessionId: "s", nonce: "n", epoch: 5 },
     authAuthority: { billingMode: "subscription", accountLabel: "b@example.test", cliAuth: "authenticated", sdkAuth: "authorized",
       entitlement: "not_required", skipLogin: true, allowedForInference: true },
-    accountInUse: { change: { from: "a@example.test", to: "b@example.test" } },
+    accountInUse: { change: { from: "a@example.test", to: "b@example.test", id: "opaque-id" } },
   };
   try {
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={state} />));
@@ -665,7 +665,7 @@ it("continues with another account only after one click on the account it names"
     await act(async () => { go!.click(); });
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
     expect(bridge.invoke).toHaveBeenCalledWith("agent_runtime_login", { tabId: "owned",
-      request: expect.objectContaining({ action: "accept_account", account: "b@example.test", ownerConfirmed: true, binding: state.loginBinding }) });
+      request: expect.objectContaining({ action: "accept_account", account: "opaque-id", ownerConfirmed: true, binding: state.loginBinding }) });
     await act(async () => root.render(<RuntimeLoginActions tabId="owned" providerId="claude" state={{ ...state, accountInUse: { change: null } }} />));
     expect(host.innerHTML).toBe("");
   } finally {

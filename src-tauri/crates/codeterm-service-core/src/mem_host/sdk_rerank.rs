@@ -189,7 +189,7 @@ pub(super) fn resolve_sdk_rerank(
     };
 
     let installation_id = crate::service::agent_runtime::login::local_installation_id(svc);
-    let Some(billing_method) = crate::service::provider_accounts::confirmed_billing_method(
+    let Some(billing) = crate::service::provider_accounts::billing_answer(
         svc,
         installation_id.as_deref(),
         provider.id(),
@@ -232,7 +232,7 @@ pub(super) fn resolve_sdk_rerank(
     let scoped_env = compose_scoped_env(
         &runtime,
         account_cap.as_ref(),
-        &billing_method,
+        &billing.method,
         default_overlay.as_deref(),
         invocation.as_deref(),
         None,
@@ -392,7 +392,8 @@ pub(super) fn resolve_sdk_rerank(
         scoped_env,
         account_id: Some(account_id),
         installation_id,
-        billing_method: Some(billing_method),
+        billing_method: Some(billing.method),
+        billing_binding: Some(billing.binding),
         subscription_scope: sdk
             .native_local_owner_subscription
             .then(|| crate::service::agent_runtime::login::OWNER_SUBSCRIPTION_SCOPE.into()),

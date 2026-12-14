@@ -22,6 +22,16 @@ pub use admissions::chat_send_admissions;
 mod queue;
 pub use queue::{chat_send_queue, chat_send_queue_change};
 
+/// A peer without full access never spends on the owner's paid access before the owner confirmed it.
+fn limited_peer_access(state: &AppState, tab_id: &str, limited_peer: bool) -> Result<(), String> {
+    if !limited_peer {
+        return Ok(());
+    }
+    codeterm_service_core::service::agent_runtime::login::refuse_unconfirmed_paid_access(
+        &state.svc, tab_id,
+    )
+}
+
 fn chat_admission_rejection(tab_id: &str, detail: String) -> SendRejection {
     if detail.starts_with("admission_unknown:") {
         SendRejection {
@@ -102,6 +112,7 @@ pub async fn chat_send_text(
     let replay_only = body.replay_only;
     let expected = body.expected_recipient;
     let check_text = body.text.clone();
+    let limited_peer = crate::auth::is_limited_peer(&state, &headers);
     let (run_stages, reservation) = tokio::task::spawn_blocking(move || {
         let state = owner;
         let tab_id = target;
@@ -118,6 +129,7 @@ pub async fn chat_send_text(
             &state.svc,
             &tab_id,
         )
+        .and_then(|()| limited_peer_access(&state, &tab_id, limited_peer))
         .map_err(|detail| chat_admission_rejection(&tab_id, detail))?;
         if check_text.as_deref().is_some_and(|text| {
             codeterm_service_core::service::agent_runtime::compact::matches_command(
@@ -615,6 +627,7 @@ pub async fn send_text(
     let source_peer = body.source_peer.clone();
     let payload_bytes = route_payload_bytes(body.text.as_deref(), body.batch.as_deref());
     let has_service_token = svc_token_match.is_some();
+    let limited_peer = crate::auth::is_limited_peer(&state, &headers);
     let system_context = body
         .system_context
         .clone()
@@ -634,10 +647,12 @@ pub async fn send_text(
                 .svc
                 .require_managed_send_allowed(&tab_id, source_tab.as_deref()),
         };
-        admission.map_err(|detail| DeliveryError::TabBusyRefused {
-            tab: tab_id.clone(),
-            detail,
-        })?;
+        admission
+            .and_then(|()| limited_peer_access(&state, &tab_id, limited_peer))
+            .map_err(|detail| DeliveryError::TabBusyRefused {
+                tab: tab_id.clone(),
+                detail,
+            })?;
 
         // Refuse over-bound programmatic payloads (16MB bound) before any delivery
         // machinery runs; user-origin sends keep today's behavior.

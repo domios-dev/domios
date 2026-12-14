@@ -21,7 +21,7 @@ import {
   validateScopedConfigDir,
   validateTurnScopeAndAuthority,
 } from "./environment.mjs";
-import { resolveAccountChoice } from "./accountChoice.mjs";
+import { accountIdentityFields, adoptSharedCheck, resolveAccountChoice, sharedCheckFromEnv } from "./accountChoice.mjs";
 import { defaultSdkLoader } from "./runtimeResolution.mjs";
 import {
   RPC_ERROR,
@@ -198,7 +198,7 @@ export class ClaudeSdkSessionManager {
     }
     switch (method) {
       case "initialize": return this.initialize(params);
-      case "account/read": return this.readAccount();
+      case "account/read": return this.readAccount(params?.sharedCheck);
       case "commands/list": return this.listCommands();
       case "session/start": return this.startSession(params);
       case "session/resume": return this.resumeSession(params);
@@ -287,12 +287,13 @@ export class ClaudeSdkSessionManager {
       isolatedAccount,
       allowInheritedApiKey: false,
       selectedBillingMethod,
+      billingBinding: this.env.DOMIOS_RUNTIME_BILLING_BINDING || null,
       subscriptionScope,
       useSubscription: false,
     };
     this.initialized = true;
 
-    const account = await this.readAccount();
+    const account = await this.readAccount(sharedCheckFromEnv(this.env));
     return {
       agentName: "Claude Code",
       binaryVersion: this.sdkVersion,
@@ -329,31 +330,35 @@ export class ClaudeSdkSessionManager {
     });
   }
 
-  async readAccount() {
+  async readAccount(sharedCheck = null) {
     this.#requireInitialized();
     const sessionBefore = this.session;
     const reusableBefore = this.reusableQuery;
-    let info = null;
-    let choiceRequired = false;
+    let choice = null;
     try {
       if (this.activeTurn) {
-        info = await this.#probeQueryAccountAndCommands();
+        const info = await this.#probeQueryAccountAndCommands();
+        choice = info ? { ...this.accountChoice, ...classifyAccountProbe(info, true) } : null;
       } else {
-        const choice = await resolveAccountChoice({
+        const shared = adoptSharedCheck({ env: this.env, scope: this.launchScope, shared: sharedCheck });
+        // The shared check skipped this process's own start, which also lists the slash commands.
+        if (shared && this.cachedCommands.length === 0) this.#loadCommands(shared.useSubscription);
+        choice = shared !== undefined ? shared : await resolveAccountChoice({
           env: this.env, scope: this.launchScope, fsPort: this.fsPort,
           probe: (useSubscription) => this.#probeQueryAccountAndCommands(useSubscription),
         });
-        ({ info, choiceRequired } = choice);
-        this.launchScope.useSubscription = choice.useSubscription;
+        if (choice) this.accountChoice = choice;
+        if (choice) this.launchScope.useSubscription = choice.useSubscription;
       }
     } catch {
-      info = null;
+      choice = null;
     }
 
-    const { billingMode, apiProvider, accountLabel, cliStatus, sdkStatus } = classifyAccountProbe(info, Boolean(info));
+    const { billingMode, apiProvider, accountLabel, cliStatus, sdkStatus } = choice ?? classifyAccountProbe(null, false);
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus }, sdkAuth: { status: sdkStatus },
-      billingMode, apiProvider, choiceRequired, selectedBillingMethod: this.launchScope.selectedBillingMethod,
+      billingMode, apiProvider, choiceRequired: choice?.choiceRequired === true,
+      selectedBillingMethod: choice?.selectedBillingMethod ?? null, identity: accountIdentityFields(choice),
       subscriptionScope: this.launchScope.subscriptionScope,
       configDirConflict: this.launchScope.configDirConflict,
       targetInstallationId: this.launchScope.installationId,
@@ -370,6 +375,10 @@ export class ClaudeSdkSessionManager {
   // A failed or timed-out probe proves nothing about access, so it blocks the next turn, not the running one.
   #keepsTurnWhileAccountUnknown() {
     return Boolean(this.activeTurn) && this.authState?.cliAuth === "unknown";
+  }
+
+  #loadCommands(useSubscription) {
+    this.#probeQueryAccountAndCommands(useSubscription).then(() => this.#emitSessionUpdated(), () => {});
   }
 
   async listCommands() {

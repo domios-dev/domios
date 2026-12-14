@@ -3,10 +3,12 @@
 use crate::service::agent_runtime::login::LoginState;
 use serde_json::{json, Value};
 
-const IDENTITY_FIELDS: [&str; 5] = [
+const IDENTITY_FIELDS: [&str; 7] = [
     "targetInstallationId",
     "targetAccount",
     "accountLabel",
+    "organization",
+    "credentialFingerprint",
     "billingMode",
     "apiProvider",
 ];
@@ -30,10 +32,28 @@ pub(super) fn same_account(left: &Value, right: &Value) -> bool {
         .all(|field| text(left, field) == text(right, field))
 }
 
+/// How this access is paid for; a cloud or gateway counts as separately paid use.
+pub(super) fn paid_as(authority: &Value) -> Option<&str> {
+    if text(authority, "apiProvider").is_some() {
+        return Some("api");
+    }
+    text(authority, "billingMode").filter(|mode| *mode != "unknown")
+}
+
 /// Paid for outside a subscription, so reaching it without a choice would cost money.
 pub(super) fn separately_paid(authority: &Value) -> bool {
-    matches!(text(authority, "billingMode"), Some("api" | "sso"))
-        || text(authority, "apiProvider").is_some()
+    matches!(paid_as(authority), Some("api" | "sso"))
+}
+
+/// Names one exact account without revealing it, so a choice cannot land on another one.
+pub(super) fn id(authority: &Value) -> String {
+    use sha2::Digest;
+    let fields = IDENTITY_FIELDS.map(|field| text(authority, field));
+    let digest = sha2::Sha256::digest(json!(fields).to_string().as_bytes());
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub(super) fn name(authority: &Value) -> String {
@@ -59,31 +79,61 @@ pub(super) fn name(authority: &Value) -> String {
     }
 }
 
-/// The account in use and the one signed in now, when they differ.
-pub(super) fn change(login: &LoginState) -> Option<(String, String)> {
-    let accepted = login.initial_auth_authority.as_ref()?;
-    let current = login.auth_authority.as_ref()?;
-    (usable(accepted) && usable(current) && !same_account(accepted, current))
-        .then(|| (name(accepted), name(current)))
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(super) struct Change {
+    pub from: String,
+    pub to: String,
+    /// The account signed in now.
+    pub id: String,
 }
 
-/// `before_restart` stands in until the new agent names an account, so a restart cannot lose it.
-pub(in crate::service::agent_runtime) fn project(
-    login: &LoginState,
-    before_restart: Option<Value>,
-) -> Value {
-    json!({
-        "accepted": login.initial_auth_authority.clone().or(before_restart),
-        "change": change(login).map(|(from, to)| json!({"from": from, "to": to})),
+/// The account in use and the one signed in now, when they differ.
+pub(super) fn change(login: &LoginState) -> Option<Change> {
+    let accepted = login.initial_auth_authority.as_ref()?;
+    let current = login.auth_authority.as_ref()?;
+    if !usable(accepted) || !usable(current) || same_account(accepted, current) {
+        return None;
+    }
+    let (mut from, mut to) = (name(accepted), name(current));
+    if from == to {
+        for (shown, authority) in [(&mut from, accepted), (&mut to, current)] {
+            if let Some(organization) = text(authority, "organization") {
+                *shown = format!("{shown} in {organization}");
+            }
+        }
+    }
+    if from == to {
+        to = match text(current, "accountLabel") {
+            Some(_) => format!("{to} with other access"),
+            None => format!("another one ({to})"),
+        };
+    }
+    Some(Change {
+        from,
+        to,
+        id: id(current),
     })
 }
 
-/// Keeps the first account a conversation used. Only a choice made in Domios replaces it: another
-/// account slot, or a billing method the owner confirmed.
+pub(in crate::service::agent_runtime) fn project(login: &LoginState) -> Value {
+    json!({ "change": change(login) })
+}
+
+/// The account to remember with the conversation, so sleep, a fork or a restart keeps it.
+pub(in crate::service::agent_runtime) fn remembered(login: &LoginState) -> Option<Value> {
+    login.initial_auth_authority.clone().filter(usable)
+}
+
+/// Keeps the first account a conversation used. Only a choice made in this tab replaces it: another
+/// account slot, or the billing answer the owner just gave here.
 pub(in crate::service::agent_runtime) fn observe(login: &mut LoginState, authority: &Value) {
     if !usable(authority) {
         return;
     }
+    let chosen = login
+        .chosen_billing
+        .take_if(|chosen| text(authority, "confirmedBillingMethod") == Some(chosen.as_str()))
+        .is_some_and(|chosen| paid_as(authority) == Some(chosen.as_str()));
     let replace = login
         .initial_auth_authority
         .as_ref()
@@ -91,25 +141,24 @@ pub(in crate::service::agent_runtime) fn observe(login: &mut LoginState, authori
             !usable(accepted)
                 || text(accepted, "targetAccount") != text(authority, "targetAccount")
                 || text(accepted, "targetInstallationId") != text(authority, "targetInstallationId")
-                || chose_billing(accepted, authority)
+                || (chosen && same_person(accepted, authority))
         });
     if replace {
         login.initial_auth_authority = Some(authority.clone());
     }
 }
 
-fn chose_billing(accepted: &Value, authority: &Value) -> bool {
-    let confirmed = text(authority, "confirmedBillingMethod");
-    let paid_for_as = if text(authority, "apiProvider").is_some() {
-        Some("api")
-    } else {
-        text(authority, "billingMode")
-    };
-    confirmed.is_some()
-        && confirmed != text(accepted, "confirmedBillingMethod")
-        && confirmed == paid_for_as
-        && (text(accepted, "billingMode") != text(authority, "billingMode")
-            || text(accepted, "apiProvider") != text(authority, "apiProvider"))
+/// A billing answer says how to pay, not that another person's account is fine.
+fn same_person(accepted: &Value, authority: &Value) -> bool {
+    match (
+        text(accepted, "accountLabel"),
+        text(authority, "accountLabel"),
+    ) {
+        (Some(before), Some(now)) => {
+            before == now && text(accepted, "organization") == text(authority, "organization")
+        }
+        _ => true,
+    }
 }
 
 /// Ends a lost sign-in once the same account is back.

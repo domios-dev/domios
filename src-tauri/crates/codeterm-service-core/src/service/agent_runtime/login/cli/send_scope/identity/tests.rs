@@ -45,8 +45,15 @@ fn every_sign_in_kind_keeps_its_account_until_the_owner_chooses_another() {
             );
         }
     }
+    // Only an answer given in this tab moves its conversation to the key.
     let chosen = account(None, "api", None, Some("api"));
-    assert!(change(&after(&mine, &chosen)).is_none());
+    assert!(change(&after(&mine, &chosen)).is_some());
+    let mut answered_here = after(&mine, &mine);
+    answered_here.chosen_billing = Some("api".into());
+    observe(&mut answered_here, &chosen);
+    answered_here.auth_authority = Some(chosen);
+    assert!(change(&answered_here).is_none());
+    assert!(answered_here.chosen_billing.is_none());
     let stranger = account(
         Some("b@example.test"),
         "subscription",
@@ -54,6 +61,23 @@ fn every_sign_in_kind_keeps_its_account_until_the_owner_chooses_another() {
         Some("subscription"),
     );
     assert!(change(&after(&mine, &stranger)).is_some());
+}
+
+#[test]
+fn organization_and_key_are_part_of_the_account() {
+    let with = |field: &str, value: &str| {
+        let mut authority = account(Some("a@example.test"), "api", None, None);
+        authority[field] = value.into();
+        authority
+    };
+    for field in ["organization", "credentialFingerprint"] {
+        let (first, next) = (with(field, "one"), with(field, "two"));
+        let shown = change(&after(&first, &next)).unwrap();
+        assert_ne!(shown.from, shown.to, "{field}");
+        assert_eq!(shown.id, id(&next));
+        assert_ne!(shown.id, id(&first));
+        assert!(change(&after(&first, &first)).is_none());
+    }
 }
 
 #[test]

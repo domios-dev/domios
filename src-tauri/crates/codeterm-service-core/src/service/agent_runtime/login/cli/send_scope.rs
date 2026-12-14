@@ -8,20 +8,23 @@ use crate::{
             login::local_installation_id,
             model::RuntimeFailure,
         },
-        provider_accounts::{confirmed_billing_method, selected_account},
+        provider_accounts::{billing_answer, selected_account},
         ServiceContext,
     },
 };
+use billing_choice::confirmed_for;
 use serde_json::{json, Value};
 
 pub(crate) const OWNER_SUBSCRIPTION_SCOPE: &str = "owner";
 pub(crate) const NO_SUBSCRIPTION_SCOPE: &str = "none";
 pub(crate) const AUTH_REFUSED_BEFORE_WRITE: &str = "runtime_auth_refused: ";
 
+pub(in crate::service::agent_runtime) mod billing_choice;
 pub(in crate::service::agent_runtime) mod identity;
 mod refresh;
 pub(in crate::service::agent_runtime) use refresh::{
-    accept_account, probe_reply_authority, recheck_send_access, verify_send_auth_authority,
+    accept_account, account_moment, probe_reply_authority, recheck_send_access,
+    verify_send_auth_authority,
 };
 pub(super) use refresh::{
     commit_credential_login, credential_login_start, finish_credential_login,
@@ -96,6 +99,14 @@ fn refusal_before_write(reason: impl AsRef<str>) -> String {
     format!("{AUTH_REFUSED_BEFORE_WRITE}{}", reason.as_ref())
 }
 
+const COULD_NOT_CHECK: &str =
+    "access_temporary: Couldn't check the account. Domios tries again by itself.";
+
+/// The agent could not read the account, which says nothing about the account itself.
+pub(super) fn unchecked_refusal() -> RuntimeFailure {
+    RuntimeFailure::PrewriteRefused(refusal_before_write(COULD_NOT_CHECK))
+}
+
 /// Why this account may not serve the work now. `not_owner` is set when the work is not the owner's;
 /// such work may use only access the owner confirmed, and never a subscription.
 fn account_refusal(
@@ -112,6 +123,10 @@ fn account_refusal(
         return Some("The account for this tab changed. Check the account again.".into());
     }
     let billing_mode = identity::text(auth, "billingMode");
+    let unchecked = identity::text(auth, "cliAuth") == Some("unknown");
+    if unchecked && (not_owner.is_none() || matches!(confirmed, Some("api" | "sso"))) {
+        return Some(COULD_NOT_CHECK.into());
+    }
     if let Some(reason) = not_owner {
         if billing_mode == Some("subscription") || confirmed.is_none() || confirmed != billing_mode
         {
@@ -123,8 +138,9 @@ fn account_refusal(
             "The billing choice for this account changed. Check the account again.".into(),
         );
     }
-    let now_paid = confirmed == Some("subscription") && identity::separately_paid(auth);
-    (now_paid || auth_authority_blocks_inference(Some(auth)) || !identity::usable(auth))
+    let paid_as = identity::paid_as(auth);
+    let changed = confirmed.is_some() && paid_as.is_some() && confirmed != paid_as;
+    (changed || auth_authority_blocks_inference(Some(auth)) || !identity::usable(auth))
         .then(|| auth_refusal_message(auth))
 }
 
@@ -134,48 +150,72 @@ fn needs_check(auth: &Value) -> bool {
         || identity::text(auth, "sdkAuth") != Some("authorized")
 }
 
-/// Whether the owner chose another billing method after this idle agent started.
-pub(in crate::service::agent_runtime) fn billing_choice_changed(
-    svc: &ServiceContext,
-    session: &Session,
-) -> bool {
-    if !provider_uses_sdk_runtime(svc, &session.provider)
-        || session.context.lock().active_turn_id.is_some()
-        || !session.turn_requests.lock().is_empty()
-    {
-        return false;
-    }
-    let Some(started_with) = session.login.lock().auth_authority.clone() else {
+const UNCONFIRMED_PAID: &str = "This work comes from another computer with limited access. The owner must first confirm that it may use separately paid access.";
+
+fn unconfirmed_paid(auth: &Value, confirmed: Option<&str>) -> bool {
+    identity::separately_paid(auth) && confirmed != identity::paid_as(auth)
+}
+
+/// Whether a computer without full access started this tab.
+fn started_by_limited_peer(svc: &ServiceContext, tab_id: &str) -> bool {
+    let Some(peer) = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .and_then(|tab| tab.ownership.as_ref())
+        .map(|owner| owner.peer_id.clone())
+        .filter(|peer| !peer.is_empty())
+    else {
         return false;
     };
-    host_scope(svc, session).is_ok_and(|scope| {
-        identity::text(&scope, "selectedBillingMethod")
-            != identity::text(&started_with, "confirmedBillingMethod")
+    svc.try_ext::<crate::MeshStateHandle>().is_some_and(|mesh| {
+        !mesh.lock().paired_peers.get(&peer).is_some_and(|peer| {
+            crate::api_support::access_policy::allows_full_dispatch(&peer.access_level)
+        })
     })
 }
 
-/// Other tabs on the same account pick up a billing choice without asking again.
-pub(in crate::service::agent_runtime) fn share_billing_choice(
-    svc: &ServiceContext,
-    chosen_in: &str,
-    provider: &str,
-    account: &str,
-) {
-    for (tab, session) in engine::all_sessions() {
-        if tab == chosen_in
-            || session.provider != provider
-            || *session.account.lock() != account
-            || !billing_choice_changed(svc, &session)
-        {
-            continue;
-        }
-        let owner = svc.clone();
-        crate::async_runtime::spawn(async move {
-            if let Err(error) = engine::ensure(&owner, &tab).await {
-                log::debug!("[account] tab={tab} did not pick up the billing choice: {error}");
-            }
-        });
+/// Work from a peer without full access may cost money only after the owner confirmed that access.
+pub fn refuse_unconfirmed_paid_access(svc: &ServiceContext, tab_id: &str) -> Result<(), String> {
+    let (provider_id, account, profile, auth) = {
+        let mux = svc.mux.read();
+        let Some((tab, provider)) = mux
+            .get_tab(tab_id)
+            .and_then(|tab| Some((tab, tab.agent_type.clone()?)))
+        else {
+            return Ok(());
+        };
+        let Some(auth) = tab
+            .agent_runtime_state
+            .as_ref()
+            .and_then(|state| state.get("authAuthority"))
+            .cloned()
+        else {
+            return Ok(());
+        };
+        (
+            provider,
+            selected_account(tab).to_owned(),
+            launch_profile::of_tab(tab),
+            auth,
+        )
+    };
+    let answer = billing_answer(
+        svc,
+        local_installation_id(svc).as_deref(),
+        &provider_id,
+        &account,
+        profile.as_deref(),
+    );
+    if provider_uses_sdk_runtime(svc, &provider_id)
+        && unconfirmed_paid(
+            &auth,
+            confirmed_for(answer.as_ref(), Some(&auth)).as_deref(),
+        )
+    {
+        return Err(refusal_before_write(UNCONFIRMED_PAID));
     }
+    Ok(())
 }
 
 /// Host preflight before admitting a `/api/tabs/{id}/chat-send` turn.
@@ -220,13 +260,14 @@ pub fn preflight_chat_send_auth_authority(
         return Ok(());
     }
     let installation_id = local_installation_id(svc);
-    let confirmed = confirmed_billing_method(
+    let answer = billing_answer(
         svc,
         installation_id.as_deref(),
         &provider_id,
         &account,
         profile.as_deref(),
     );
+    let confirmed = confirmed_for(answer.as_ref(), authority.as_ref());
     if let Some(auth) = authority.as_ref() {
         // The running agent checks these again before anything is written.
         let chosen_since =
@@ -302,26 +343,34 @@ fn verify_send_auth_scope(
         )
     };
     let installation_id = local_installation_id(svc);
-    let confirmed = confirmed_billing_method(
+    let answer = billing_answer(
         svc,
         installation_id.as_deref(),
         &session.provider,
         &account,
         profile.as_deref(),
     );
+    let confirmed = confirmed_for(answer.as_ref(), authority.as_ref());
     let not_owner = if !eligible {
         Some(NOT_OWNER_TAB)
     } else {
         (!owner_work).then_some(NOT_OWNER_WORK)
     };
     if let Some(auth) = authority.as_ref() {
+        let limited = || {
+            (unconfirmed_paid(auth, confirmed.as_deref())
+                && started_by_limited_peer(svc, &context.tab_id))
+            .then(|| UNCONFIRMED_PAID.to_owned())
+        };
         if let Some(reason) = account_refusal(
             auth,
             &account,
             installation_id.as_deref(),
             confirmed.as_deref(),
             not_owner,
-        ) {
+        )
+        .or_else(limited)
+        {
             return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
                 reason,
             )));
@@ -335,11 +384,15 @@ fn verify_send_auth_scope(
             )));
         }
     }
-    host_scope(svc, session).map(Some)
+    host_scope(svc, session, authority.as_ref()).map(Some)
 }
 
-/// The scope the host stamps on a turn, read from the tab and the owner's stored choice.
-fn host_scope(svc: &ServiceContext, session: &Session) -> Result<Value, RuntimeFailure> {
+/// The scope the host stamps on a turn: the tab, and the owner's answer if it is about this account.
+fn host_scope(
+    svc: &ServiceContext,
+    session: &Session,
+    authority: Option<&Value>,
+) -> Result<Value, RuntimeFailure> {
     let tab = session.context.lock().tab_id.clone();
     let account = session.account.lock().clone();
     let (profile, scope) = {
@@ -351,13 +404,14 @@ fn host_scope(svc: &ServiceContext, session: &Session) -> Result<Value, RuntimeF
         )
     };
     let installation_id = local_installation_id(svc);
-    let confirmed = confirmed_billing_method(
+    let answer = billing_answer(
         svc,
         installation_id.as_deref(),
         &session.provider,
         &account,
         profile.as_deref(),
     );
+    let confirmed = confirmed_for(answer.as_ref(), authority);
     Ok(json!({
         "installationId": installation_id,
         "accountId": account,

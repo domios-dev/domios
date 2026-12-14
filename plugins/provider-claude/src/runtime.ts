@@ -478,7 +478,7 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
       fail("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
-        return rpcRequest("account/read", {}, { stage: "auth" });
+        return rpcRequest("account/read", op.value && typeof op.value === "object" ? { sharedCheck: op.value } : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
         return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });

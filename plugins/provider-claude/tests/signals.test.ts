@@ -15,6 +15,7 @@ const status = {loggedIn:true,authMethod:"oauth",subscriptionType:"max",configDi
 check(() => assert.deepEqual(parseAuthStatus(status), status));
 check(() => assert.equal(parseAuthStatus({loggedIn:"true"}), null));
 check(() => assert.equal(parseAuthStatus({loggedIn:true,authMethod:8}), null));
+for (const [record, method] of [[{apiProvider:"vertex"},"api"],[{authMethod:"api_key_helper"},"api_key"],[{authMethod:"oauth_token"},"oauth"],[{authMethod:"claude.ai",apiProvider:"firstParty"},"claude.ai"]] as const) check(() => assert.equal(parseAuthStatus({loggedIn:true,...record})?.authMethod, method));
 check(() => assert.deepEqual(parseAuthStatus({loggedIn:false}), {loggedIn:false,authMethod:null,subscriptionType:null,configDirectory:null}));
 check(() => assert.deepEqual(parseSessionObservations({isApiErrorMessage:true,error:"rate_limit"}), {api_error:"rate_limit",permission_mode:null,clears_api_error:false}));
 check(() => assert.equal(parseSessionObservations({error:"authentication_error"}), null));
