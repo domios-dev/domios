@@ -38,10 +38,10 @@ import { defaultSpawnProviderId, getAgentDescriptor } from "../../lib/agentDescr
 import {atomicSpawnPreset} from "../../lib/remoteExecution";
 import { TitleLevel } from "../../lib/types";
 import { adoptStoredActions } from "../../lib/notificationActions";
+import { adoptNotificationPayload } from "../../lib/notificationPayload";
 import type {
   MultiplexerState,
   Notification,
-  NotificationAnswer,
   TabStatus,
   AtomicSpawn,
   OrchestrationPairInput,
@@ -417,35 +417,11 @@ export function MultiplexerProvider({ children, pairedCacheAccount }: { children
         severity: "Info" });
     }).then(unlisten => unlisteners.push(unlisten));
 
-    listen<{
-      id: string;
-      tab_id: string | null;
-      workspace_id: string | null;
-      title: string;
-      body: string | null;
-      severity: "Info" | "Warning" | "Error";
-      level?: "verbose" | "action_needed" | "failure";
-      actions?: unknown;
-      answer?: NotificationAnswer;
-      sticky?: boolean; condition?: Notification["condition"];
-    }>("notification-created", (event) => {
-      dispatch({
-        type: "ADD_NOTIFICATION",
-        notification: {
-          id: event.payload.id,
-          tab_id: event.payload.tab_id,
-          workspace_id: event.payload.workspace_id,
-          title: event.payload.title,
-          body: event.payload.body,
-          severity: event.payload.severity,
-          level: event.payload.level,
-          timestamp: Date.now(),
-          read: false,
-          actions: adoptStoredActions(event.payload.actions),
-          answer: event.payload.answer,
-          sticky: event.payload.sticky, condition: event.payload.condition,
-        },
-      });
+    listen<unknown>("notification-created", (event) => {
+      const notification = adoptNotificationPayload(event.payload);
+      if (notification) {
+        dispatch({ type: "ADD_NOTIFICATION", notification });
+      }
     }).then((unlisten) => unlisteners.push(unlisten));
 
     listen<{ id: string; title: string; body: string }>("notification-updated", (event) => {

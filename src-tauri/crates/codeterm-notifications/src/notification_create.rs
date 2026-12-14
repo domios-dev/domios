@@ -194,7 +194,6 @@ pub fn create_notification_with_delivery(
         }
         return uuid::Uuid::new_v4().to_string();
     }
-    let actions = ask.actions.clone();
     let provenance = resolve_origin(&origin, resolve_tab);
     // A remote peer never names a local tab, so it cannot name one to jump to either.
     let target = if origin.peer_name.is_some() {
@@ -322,51 +321,18 @@ pub fn create_notification_with_delivery(
     }
     let stored = store.lock().notification(&id).cloned();
 
-    // The answer slot the store just built, so every surface renders the same
-    // capture rather than deriving its own.
-    let answer = store.lock().answer_slot(&id).cloned();
-    // Read back off the record rather than reusing `surfaces.declared`: the
-    // payload must always agree with what was actually stored.
-    let level = store.lock().level(&id);
-    let mut payload = serde_json::json!({
-        "id": id,
-        "title": stored.as_ref().map(|record| record.title.clone()).unwrap_or(title),
-        "body": stored.as_ref().and_then(|record| record.body.clone()).or(body),
-        "severity": severity_str,
-        "tab_id": provenance.tab_id.clone(),
-        "workspace_id": provenance.workspace_id.clone(),
-        "tab_title": provenance.tab_title.clone(),
-        "peer_name": provenance.peer_name.clone(),
-    });
-    if let Some(record) = stored.as_ref() {
-        if let Some(tab_id) = &record.target_tab_id {
-            payload["target_tab_id"] = serde_json::json!(tab_id);
-        }
-        if let Some(message_id) = &record.chat_message_id {
-            payload["chat_message_id"] = serde_json::json!(message_id);
-        }
-        if let Some(condition) = record.condition {
-            if let Ok(value) = serde_json::to_value(condition) {
-                payload["condition"] = value;
-            }
-        }
-    }
-    let emitted_actions = stored
-        .as_ref()
-        .and_then(|record| record.actions.clone())
-        .or(actions);
-    if let Some(ref acts) = emitted_actions {
-        payload["actions"] = serde_json::to_value(acts).unwrap_or_default();
-    }
-    if let Some(ref slot) = answer {
-        payload["answer"] = serde_json::to_value(slot).unwrap_or_default();
-    }
-    if let Some(level) = level {
-        payload["level"] = serde_json::json!(level.as_str());
-    }
-    if let Some(s) = sticky {
-        payload["sticky"] = serde_json::json!(s);
-    }
+    // Emit the stored record directly so live events share the exact shape of list_notifications.
+    let payload = match stored.as_ref() {
+        Some(record) => serde_json::to_value(record).unwrap_or_default(),
+        None => serde_json::json!({
+            "id": id,
+            "title": title,
+            "body": body,
+            "severity": severity_str,
+            "tab_id": provenance.tab_id.clone(),
+            "workspace_id": provenance.workspace_id.clone(),
+        }),
+    };
     // Dedupe already decided this message is new; the gates decide where it may
     // go. Unlevelled keeps its record and its panel arrival, and stops.
     if let Some(pass) = desktop::admit(surfaces.declared, &surfaces.desktop).pass() {

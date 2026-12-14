@@ -339,18 +339,26 @@ describe("remote notification source", () => {
     source.dispose();
   });
 
-  it("preserves valid tab conditions on remote notification payloads and projections", () => {
+  it("preserves valid tab conditions and shared notification fields on remote payloads and projections", () => {
     const projected = projectRemoteNotification("install-a", "Peer", {
       ...notification("Question"),
+      tab_title: "QaMt",
+      target_tab_id: "main",
+      chat_message_id: "msg-42",
       condition: "agent_question",
     });
     expect(projected.condition).toBe("agent_question");
+    expect(projected.tab_title).toBe("QaMt");
+    expect(projected.target_tab_id).toBe("mesh:install-a/main");
+    expect(projected.chat_message_id).toBe("msg-42");
 
     const fromLivePayload = remoteNotificationFromPayload("install-a", "Peer", {
       ...notification("Stopped"),
+      chat_message_id: "msg-99",
       condition: "provider_turn_error",
     });
     expect(fromLivePayload?.condition).toBe("provider_turn_error");
+    expect(fromLivePayload?.chat_message_id).toBe("msg-99");
 
     const invalidCondition = remoteNotificationFromPayload("install-a", "Peer", {
       ...notification("Bogus"),

@@ -2,9 +2,9 @@ import { cleanMachineName } from "./machineIdentity";
 import { invoke } from "./bridge";
 import type { Notification } from "./types";
 import type { AnswerResult } from "./notificationAnswerSend";
-import type { NotificationAnswer, RemoteNotificationOrigin } from "./notificationTypes";
+import type { RemoteNotificationOrigin } from "./notificationTypes";
+import { adoptNotificationPayload } from "./notificationPayload";
 import { parseCompositeTabId } from "./remoteTabTransport";
-import { adoptStoredActions } from "./notificationActions";
 
 export type RemoteNotificationAction = "read" | "delete" | "resolve" | "answer";
 
@@ -30,25 +30,15 @@ export function remoteNotificationRoute(notification: Pick<Notification, "id" | 
 export function projectRemoteNotification(peerId: string, peerName: string, source: Notification): Notification {
   requireRoutePart(peerId, "installation");
   const sourceId = requireRoutePart(source.id, "notification");
-  const answer = adoptAnswer(source.answer);
+  const adopted = adoptNotificationPayload(source);
+  if (!adopted) throw new Error("Remote notification payload is invalid");
   const machine = cleanMachineName(peerName, peerId) ?? "Machine";
   return {
+    ...adopted,
     id: remoteNotificationId(peerId, sourceId),
     tab_id: compositeTabId(peerId, source.tab_id),
     workspace_id: null,
     target_tab_id: compositeTabId(peerId, source.target_tab_id),
-    ...(typeof source.tab_title === "string" ? { tab_title: source.tab_title } : {}),
-    title: source.title,
-    body: source.body,
-    severity: source.severity,
-    ...(isNotifyLevel(source.level) ? { level: source.level } : {}),
-    timestamp: source.timestamp,
-    read: source.read,
-    actions: adoptStoredActions(source.actions),
-    ...(answer ? { answer } : {}),
-    ...(typeof source.resolved === "boolean" ? { resolved: source.resolved } : {}),
-    ...(typeof source.sticky === "boolean" ? { sticky: source.sticky } : {}),
-    ...(isTabCondition(source.condition) ? { condition: source.condition } : {}),
     peer_name: machine,
     remote_origin: { peerId, sourceId, peerName: machine },
   };
@@ -77,29 +67,10 @@ export function answerRemoteNotification(notification: Notification, label: stri
 }
 
 export function remoteNotificationFromPayload(peerId: string, peerName: string, value: unknown): Notification | null {
-  if (typeof value !== "object" || value === null) return null;
-  const source = value as Partial<Notification>;
-  if (typeof source.id !== "string" || typeof source.title !== "string"
-    || (source.severity !== "Info" && source.severity !== "Warning" && source.severity !== "Error")) return null;
+  const adopted = adoptNotificationPayload(value);
+  if (!adopted) return null;
   try {
-    return projectRemoteNotification(peerId, peerName, {
-      id: source.id,
-      title: source.title,
-      severity: source.severity,
-      body: typeof source.body === "string" ? source.body : null,
-      timestamp: typeof source.timestamp === "number" && Number.isFinite(source.timestamp) ? source.timestamp : Date.now(),
-      read: source.read === true,
-      tab_id: typeof source.tab_id === "string" ? source.tab_id : null,
-      workspace_id: typeof source.workspace_id === "string" ? source.workspace_id : null,
-      target_tab_id: typeof source.target_tab_id === "string" ? source.target_tab_id : null,
-      actions: source.actions,
-      answer: adoptAnswer(source.answer),
-      level: source.level,
-      resolved: source.resolved === true,
-      tab_title: typeof source.tab_title === "string" ? source.tab_title : undefined,
-      sticky: source.sticky === true,
-      condition: isTabCondition(source.condition) ? source.condition : undefined,
-    } as Notification);
+    return projectRemoteNotification(peerId, peerName, adopted);
   } catch {
     return null;
   }
@@ -132,18 +103,6 @@ function requireRoutePart(value: string, label: string): string {
   return value;
 }
 
-function isNotifyLevel(value: unknown): value is Notification["level"] {
-  return value === "verbose" || value === "action_needed" || value === "failure";
-}
-
-function isTabCondition(value: unknown): value is NonNullable<Notification["condition"]> {
-  return value === "agent_exited"
-    || value === "pending_prompt"
-    || value === "agent_question"
-    || value === "provider_access_lost"
-    || value === "provider_turn_error";
-}
-
 function tryRemoteNotificationId(peerId: string, sourceId: string): string | null {
   try {
     return remoteNotificationId(peerId, sourceId);
@@ -158,21 +117,4 @@ function isRemoteOrigin(value: unknown): value is RemoteNotificationOrigin {
   return typeof origin.peerId === "string"
     && typeof origin.sourceId === "string"
     && typeof origin.peerName === "string";
-}
-
-function adoptAnswer(value: unknown): NotificationAnswer | undefined {
-  if (typeof value !== "object" || value === null) return undefined;
-  const candidate = value as Record<string, unknown>;
-  if (!(candidate.asked_from_tab === null || typeof candidate.asked_from_tab === "string")
-    || !(candidate.answered === null || typeof candidate.answered === "string")
-    || !(candidate.answered_via === null || typeof candidate.answered_via === "string")
-    || typeof candidate.delivered !== "boolean") return undefined;
-  return {
-    asked_from_tab: candidate.asked_from_tab,
-    answered: candidate.answered,
-    answered_via: candidate.answered_via,
-    delivered: candidate.delivered,
-    ...(typeof candidate.answered_by === "string" ? { answered_by: candidate.answered_by } : {}),
-    ...(typeof candidate.daemon_request === "string" ? { daemon_request: candidate.daemon_request } : {}),
-  };
 }

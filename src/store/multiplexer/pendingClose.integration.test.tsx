@@ -223,20 +223,30 @@ test("live notification-created preserves condition so answered runtime question
     return {} as T;
   });
   try {
+    const storedTimestamp = Date.now() - 5000;
     await h.act(async () => {
       h.emit("notification-created", {
         id: "q-live",
         title: "QaMt has a question",
         body: "Which option?",
         tab_id: "tab-ask",
+        tab_title: "QaMt",
+        target_tab_id: "tab-ask",
+        chat_message_id: "msg-live-1",
         workspace_id: "w1",
         severity: "Info",
         level: "action_needed",
+        timestamp: storedTimestamp,
         condition: "agent_question",
         answer: { asked_from_tab: "tab-ask", answered: null, answered_via: null, delivered: false },
       });
     });
-    assert(h.state().notifications[0]?.condition === "agent_question", "live notification keeps condition");
+    const live = h.state().notifications[0];
+    assert(live?.condition === "agent_question", "live notification keeps condition");
+    assert(live?.tab_title === "QaMt", "live notification keeps tab_title");
+    assert(live?.target_tab_id === "tab-ask", "live notification keeps target_tab_id");
+    assert(live?.chat_message_id === "msg-live-1", "live notification keeps chat_message_id");
+    assert(live?.timestamp === storedTimestamp, "live notification keeps stored timestamp");
     assert(selectTabAsks(h.state(), "tab-ask").length === 0, "live runtime question renders no duplicate chat ask card");
     await h.act(async () => {
       h.emit("notification-resolved", { id: "q-live" });
