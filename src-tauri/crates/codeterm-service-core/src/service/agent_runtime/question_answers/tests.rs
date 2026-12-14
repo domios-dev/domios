@@ -37,21 +37,16 @@ fn only_question_requests_are_read_as_questions() {
     .is_none());
 }
 
-/// Each plugin's own test proves that it produces its file.
+/// Each plugin's own test proves that it produces its shape in this file.
 #[test]
 fn every_provider_question_gets_buttons_numbers_and_a_report() {
-    for fixture in [
-        include_str!(
-            "../../../../../../../plugins/provider-claude/tests/fixtures/question-elicitation.json"
-        ),
-        include_str!(
-            "../../../../../../../plugins/provider-codex/tests/fixtures/question-elicitation.json"
-        ),
-        include_str!(
-            "../../../../../../../plugins/provider-acp/tests/fixtures/question-elicitation.json"
-        ),
-    ] {
-        let fixture: Value = serde_json::from_str(fixture).unwrap();
+    let shapes: Value = serde_json::from_str(include_str!(
+        "../../../../../../../tests/fixtures/question-elicitation.json"
+    ))
+    .unwrap();
+    let shapes = shapes.as_object().unwrap();
+    assert!(!shapes.is_empty());
+    for fixture in shapes.values() {
         let detail = json!({ "elicitation": fixture["elicitation"] });
         let asked = asked(Some(&detail)).expect("a provider question is readable");
         let taps = tap_answers(&asked).expect("its options are buttons");
