@@ -132,7 +132,8 @@ export function restoreStageView(tab: Partial<Tab>, wake?: Partial<WakeRequestVi
     label: waiting ? "Waiting to start…" : phase === "sleeping" ? "Sleeping" : phase === "failed" ? "Could not restore" : phase === "ready" ? "Ready"
       : phase === "attention" ? "Needs your input" : "Restoring…",
     detail,
-    hint: deadlinePending ? "Taking longer than usual; the current runtime response is still pending." : null,
+    hint: deadlinePending ? "Taking longer than usual; the current runtime response is still pending."
+      : phase === "restoring" ? runtime?.startupNote ?? null : null,
     current,
     steps: definitions.map((step, index) => ({ ...step,
       state: phase === "ready" || index < current ? "complete"

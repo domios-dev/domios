@@ -189,10 +189,8 @@ fn missing_runtime_binary_reports_provider_not_installed_with_install_hint() {
         PluginVm::from_source("missing-runtime-fixture", "module.exports = {};".into()).unwrap();
     let adapter = JsProvider::new(manifest, std::sync::Arc::new(vm));
 
-    let cap = adapter.agent_runtime().unwrap();
     let failure = runtime_binary_failure(
         &adapter,
-        &cap,
         "domios-missing-runtime-fixture-bin",
         codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable,
     );
@@ -235,59 +233,6 @@ fn billing_method_normalization_maps_approved_modes_and_rejects_unknown() {
     assert_eq!(normalize_billing_method("api_key"), Some("api"));
     assert_eq!(normalize_billing_method("sso"), Some("sso"));
     assert_eq!(normalize_billing_method("unknown"), None);
-}
-
-#[test]
-fn sdk_runtime_missing_host_binary_reports_node_prerequisite_without_cli_installer() {
-    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
-
-    let platform = crate::agent::provider::current_platform_tag();
-    let manifest_json = json!({
-        "id": "sdk-missing-host-fixture",
-        "version": "1.15.0",
-        "displayName": "SDK Runtime Fixture",
-        "binaryName": "fixture-cli",
-        "cliBinary": "fixture-cli",
-        "installer": { platform: "opaque-fixture-cli-installer" },
-        "capabilities": {
-            "agentProvider": true,
-            "chatBackend": { "spawnable": true, "sessionConfig": true, "agentTasks": false },
-            "agentRuntime": {
-                "runtime": "stdio-jsonrpc",
-                "command": { "binary": "node", "args": [] },
-                "sdkRuntime": {
-                    "bundleScript": "sdk-host/index.mjs",
-                    "sdkPackage": "@fixture/runtime-sdk",
-                    "sdkVersion": "0.3.321",
-                    "minHostRuntimeVersion": "18.14.0",
-                    "executableEnv": "DOMIOS_FIXTURE_EXECUTABLE",
-                    "requiredCliBinary": "fixture-cli"
-                },
-                "requestMethods": { "initialize": ["initialize"] },
-                "notificationMethods": []
-            }
-        },
-        "permissions": { "subprocess": { "allow": ["node", "fixture-cli"] } }
-    })
-    .to_string();
-    let manifest = PluginManifest::from_json_str(&manifest_json).unwrap();
-    let vm =
-        PluginVm::from_source("sdk-missing-host-fixture", "module.exports = {};".into()).unwrap();
-    let adapter = JsProvider::new(manifest, std::sync::Arc::new(vm));
-    let cap = adapter.agent_runtime().unwrap();
-
-    let failure = runtime_binary_failure(
-        &adapter,
-        &cap,
-        "node",
-        codeterm_plugin::js_runtime::manifest::RuntimeManifestError::BinaryUnavailable,
-    );
-    let RuntimeFailure::SpawnFailed { reason } = failure else {
-        panic!("expected SpawnFailed, got {failure:?}");
-    };
-    assert!(reason.contains("Node.js >= 18.14.0"), "{reason}");
-    assert!(!reason.contains("opaque-fixture-cli-installer"), "{reason}");
-    assert!(reason.contains("does not download runtimes"), "{reason}");
 }
 
 #[test]

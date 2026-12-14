@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { authoredCause, describeError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
+import { authoredCause, describeError, describeRuntimeConnectionError, isPendingRuntimeDeadline, type ErrorAction } from "./describeError";
 import { reorderFailureToast } from "../store/multiplexer/reorderFailure";
 
 test("reorder failures retain their reason through transport and notification serialization", () => {
@@ -243,5 +243,17 @@ test("classifies stalled interactive-prompt startups by structured kind, state, 
     assert.notEqual(view.title, "Waiting for an answer in the terminal");
     assert.notEqual(view.title, "Sign-in needed in the terminal");
     assert.equal(view.actions.includes("open-terminal"), false);
+  }
+});
+
+test("a start without Node.js names the agent and the next step, never the download's raw error", () => {
+  const raw = "Runtime could not start: Opaque Agent needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again. (opaque spawn ENOENT)";
+  for (const view of [describeError(raw, { operation: "starting this tab" }), describeRuntimeConnectionError(raw)]) {
+    const shown = `${view.title} ${view.cause}`;
+    assert.match(shown, /^(?:Node\.js|Opaque Agent)/);
+    assert.match(shown, /Opaque Agent/);
+    assert.doesNotMatch(shown, /ENOENT|Runtime could not start/);
+    assert.deepEqual(view.actions, ["retry"]);
+    assert.equal(view.raw, raw);
   }
 });

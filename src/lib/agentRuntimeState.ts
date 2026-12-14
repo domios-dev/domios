@@ -121,6 +121,8 @@ export interface AgentRuntimeState {
   backgroundProcesses?: import("./backgroundProcesses").BackgroundProcessSnapshot;
   controls?: import("@codeterm/plugin-sdk").RuntimeSettings;
   authentication?: import("@codeterm/plugin-sdk").RuntimeAuthentication;
+  /** What a runtime that has not started yet is waiting for, such as a download. */
+  startupNote?: string | null;
   notice?: string | null;
   accessFailure?: string | null;
   requiredSecrets?: string[];

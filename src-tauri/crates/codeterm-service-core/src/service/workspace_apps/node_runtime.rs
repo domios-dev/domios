@@ -45,20 +45,23 @@ fn managed_node(root: &std::path::Path, executable: &str) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
+/// Where Domios keeps its own Node.js versions, and the executable's path inside one of them.
+pub(crate) fn managed_location() -> Option<(PathBuf, &'static str)> {
+    let (root, executable) = if cfg!(windows) {
+        (".domios/node-fnm/node-versions", "installation/node.exe")
+    } else {
+        (".domios/node-nvm/versions/node", "bin/node")
+    };
+    Some((dirs::home_dir()?.join(root), executable))
+}
+
+pub(crate) fn managed() -> Option<PathBuf> {
+    let (root, executable) = managed_location()?;
+    managed_node(&root, executable)
+}
+
 pub fn resolved_node() -> Result<Option<PathBuf>, String> {
-    #[cfg(unix)]
-    if let Some(path) = dirs::home_dir()
-        .and_then(|home| managed_node(&home.join(".domios/node-nvm/versions/node"), "bin/node"))
-    {
-        return Ok(Some(path));
-    }
-    #[cfg(windows)]
-    if let Some(path) = dirs::home_dir().and_then(|home| {
-        managed_node(
-            &home.join(".domios/node-fnm/node-versions"),
-            "installation/node.exe",
-        )
-    }) {
+    if let Some(path) = managed() {
         return Ok(Some(path));
     }
     forget_resolved_bin("node");

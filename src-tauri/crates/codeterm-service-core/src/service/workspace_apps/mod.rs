@@ -13,6 +13,7 @@ pub mod drop_inbox;
 pub mod fork;
 pub mod inspect;
 pub mod mem_index;
+pub(crate) mod node_install;
 pub mod node_runtime;
 pub mod paths;
 pub mod placement;

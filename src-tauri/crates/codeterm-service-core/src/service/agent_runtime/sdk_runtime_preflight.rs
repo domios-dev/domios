@@ -89,26 +89,9 @@ pub(crate) fn verify_plugin_trust(adapter: &dyn AgentProvider) -> Result<(), Str
     Ok(())
 }
 
-pub(crate) fn missing_host_runtime_diagnostic(
-    adapter: &dyn AgentProvider,
-    binary: &str,
-    min_version: &str,
-    searched: &[PathBuf],
-) -> String {
-    let searched_list = if searched.is_empty() {
-        "(none)".to_string()
-    } else {
-        searched
-            .iter()
-            .take(8)
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!(
-        "{} requires host runtime '{binary}' >= {min_version}, which was not found (searched: {searched_list}). Install Node.js >= {min_version} (LTS 22+ recommended) from https://nodejs.org or your OS package manager, then relaunch. Domios does not download runtimes at launch or fall back to raw CLI/PTY.",
-        adapter.display_name(),
-    )
+/// The interface recognises this sentence, see `describeError.ts`.
+pub(crate) fn missing_host_runtime_diagnostic(agent: &str) -> String {
+    format!("{agent} needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again.")
 }
 
 pub(crate) fn verify_min_runtime_version(

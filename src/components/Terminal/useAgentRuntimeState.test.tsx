@@ -57,7 +57,7 @@ const DETAILS: Record<string, NonNullable<AgentRuntimeState["pendingPromptDetail
 const FULL: Required<Omit<AgentRuntimeState, "reason" | "restoreState" | "storeMismatch">> = {
   autoRestart: { attempt: 1, limit: 3 }, agentName: "Agent", iconSvg: "<svg/>", binaryVersion: "1.2.3",
   backgroundProcesses: { rootThreadId: "t", bindingNonce: "n", epoch: 1, processes: [] } as never,
-  controls: { models: [] } as never, authentication: {} as never, notice: "note", accessFailure: "blocked", requiredSecrets: ["KEY"],
+  controls: { models: [] } as never, authentication: {} as never, startupNote: "getting", notice: "note", accessFailure: "blocked", requiredSecrets: ["KEY"],
   apiKeyMethods: ["key"], loginBinding: { nonce: "n", epoch: 1 }, auth: "signedIn",
   authAuthority: { cliAuth: "authenticated", sdkAuth: "authorized", entitlement: "verified", skipLogin: true },
   loginCodeInput: true, codeSubmission: { status: "accepted", loginId: "l" }, preferredLoginMethod: { apiKey: false },

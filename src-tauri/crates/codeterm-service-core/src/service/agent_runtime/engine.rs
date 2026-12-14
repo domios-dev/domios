@@ -493,21 +493,27 @@ async fn ensure_scoped(
             .map_err(RuntimeFailure::Refused)?;
     }
     let cancellation = session.recovery.observe();
+    let prepared = super::host_runtime::prepare(svc, tab, &session).await;
     let permit = tokio::time::timeout(Duration::from_secs(60), session.gate.acquire())
         .await
         .map_err(|_| RuntimeFailure::Deadline)?
         .map_err(|_| RuntimeFailure::Superseded)?;
     check_expected_nonce(svc, tab, Some(&nonce))?;
-    let result = recovery::ensure(
-        svc,
-        tab,
-        &config,
-        &session,
-        fork.as_ref(),
-        cancellation,
-        None,
-    )
-    .await
+    let result = match prepared {
+        Ok(()) => {
+            recovery::ensure(
+                svc,
+                tab,
+                &config,
+                &session,
+                fork.as_ref(),
+                cancellation,
+                None,
+            )
+            .await
+        }
+        Err(reason) => Err(reason),
+    }
     .map_err(|reason| super::restore::refusal(svc, &session, saved_state.as_ref(), reason));
     if let Err(reason) = result {
         if !matches!(reason, RuntimeFailure::Superseded) {

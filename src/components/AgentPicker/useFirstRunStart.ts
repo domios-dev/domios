@@ -1,6 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { recordProductEvent } from "../../lib/productAnalytics";
 import { invoke, listen } from "../../lib/bridge";
+import type { AgentRuntimeStateEvent } from "../../lib/agentRuntimeState";
 import type { MultiplexerState, TabBootStageEvent } from "../../lib/types";
 import { firstRunGeneralTarget } from "./firstRunNavigation";
 import { installAndWait, ProviderInstallError } from "../../lib/firstRunInstall";
@@ -64,11 +65,24 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
         attempt.current = null;
       }
     };
+    const expectReady = () => {
+      clearTimeout(current.deadline);
+      current.deadline = setTimeout(() => fail("Timed out waiting for the General agent to become ready."), 300_000);
+    };
     try {
-      current.stop = await listen<TabBootStageEvent>("tab-boot-stage", ({ payload }) => {
+      const stopStages = await listen<TabBootStageEvent>("tab-boot-stage", ({ payload }) => {
         stages.set(payload.tab_id, payload);
         settle(payload);
       });
+      current.stop = stopStages;
+      const stopNotes = await listen<AgentRuntimeStateEvent>("agent-runtime-state", ({ payload }) => {
+        const note = payload.state?.startupNote;
+        if (!note || attempt.current !== current || payload.tab_id !== target?.tabId) return;
+        // A download reports its progress, so it is never mistaken for a start that hangs.
+        setProgress(note);
+        expectReady();
+      });
+      current.stop = () => { stopStages(); stopNotes(); };
       if (attempt.current !== current) { current.stop(); return; }
       if (install) {
         await installAndWait(providerId, current.controller.signal);
@@ -77,7 +91,7 @@ export function useFirstRunStart(show: (target: TabRef) => Promise<void> | void)
         transition("installed");
         setProgress("Starting General agent…");
       }
-      current.deadline = setTimeout(() => fail("Timed out waiting for the General agent to become ready."), 300_000);
+      expectReady();
       await invoke("complete_general_agent_first_run", {
         providerId,
         ...(consent ? { consent } : {}),

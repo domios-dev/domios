@@ -37,6 +37,9 @@ export function isSessionStoreUnavailable(input: unknown): boolean {
   return code === "session_store_unavailable" || code === "sessionStoreUnavailable" || /(?:^|:\s)Session store unavailable \(/.test(raw);
 }
 
+/** The daemon's words for a start without Node.js, see `missing_host_runtime_diagnostic`. */
+const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could not download its own copy\./;
+
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
 
 const runtimeFailures: readonly (readonly [RegExp, string, string])[] = [
@@ -161,6 +164,8 @@ function unpack(input: unknown): UnpackedError {
 
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
   const {raw, code, reported: message} = unpack(input);
+  const agent = raw.match(NODE_NOT_DOWNLOADED)?.[1];
+  if (agent) return { title: `${agent} needs Node.js, and it could not be downloaded. Check your internet connection, then try again.`, cause: "", actions: ["retry"], raw };
   const summaries: Record<string, string> = {
     provider_refused: "The agent refused this operation.",
     authentication_required: "Sign in to continue.",
@@ -199,6 +204,8 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
     return result("This action could not be sent yet.", "", ["retry"], true);
   }
+  const withoutNode = raw.match(NODE_NOT_DOWNLOADED)?.[1];
+  if (withoutNode) return result("Node.js could not be downloaded", `${withoutNode} needs it to run. Check your internet connection, then try again.`, ["retry"]);
   const refusal = parseAccountRefusal(input);
   if (refusal) {
     const name = refusal.providerName;

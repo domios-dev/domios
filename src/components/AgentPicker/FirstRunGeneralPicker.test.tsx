@@ -189,6 +189,33 @@ it("bounds pending first-run readiness and releases its event listener on timeou
   }
 });
 
+it("shows what a start is downloading and does not time out while it reports progress", async () => {
+  vi.useFakeTimers();
+  const state = snapshot();
+  state.tabs.general.boot_stage = "launch_binding_unconfirmed";
+  vi.mocked(invoke).mockImplementation(async command => command === "mux_get_state" ? state : undefined);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<FirstRunGeneralPicker providers={[provider("fixture", "pty")]} />));
+    const confirm = host.querySelector<HTMLButtonElement>("[data-testid=agent-picker-confirm]")!;
+    await act(async () => confirm.click());
+    for (const startupNote of ["opaque step one", "opaque step two"]) {
+      await act(async () => vi.advanceTimersByTime(200_000));
+      await act(async () => emit("agent-runtime-state", { payload: { tab_id: "general", session_binding_nonce: null, state: { state: "loading", epoch: 0, startupNote } } }));
+      expect(host.textContent).toContain(startupNote);
+    }
+    expect(confirm.disabled).toBe(true);
+    await act(async () => vi.runOnlyPendingTimers());
+    expect(host.textContent).toContain("Timed out waiting for the General agent");
+    expect(events.has("agent-runtime-state")).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
 it("observes readiness from the accepted snapshot when the ready event has already passed", async () => {
   const ready = snapshot();
   ready.tabs.general.boot_stage = "agent_ready";

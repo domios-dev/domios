@@ -312,40 +312,23 @@ pub(super) fn resolve_sdk_rerank(
             }
         };
 
-    let node_probe = provider.probe_cli_binary(&runtime.command.binary);
-    let node_binary = match node_probe.resolution {
-        codeterm_plugin::js_runtime::BinResolution::Found(path) => path,
-        _ => {
-            log::warn!(
-                "[mem.rerank] {} — preserving local order",
-                crate::service::agent_runtime::sdk_runtime_preflight::missing_host_runtime_diagnostic(
-                    provider.as_ref(),
-                    &runtime.command.binary,
-                    &sdk.min_host_runtime_version,
-                    &node_probe.searched,
-                )
-            );
-            return SdkRerankResolution::Unavailable;
-        }
+    let found = match provider
+        .probe_cli_binary(&runtime.command.binary)
+        .resolution
+    {
+        codeterm_plugin::js_runtime::BinResolution::Found(path) => Some(path),
+        _ => None,
     };
-    if let Err(err) = crate::service::agent_runtime::sdk_runtime_preflight::verify_executable_binary(
-        &node_binary,
-        "Host runtime",
-    ) {
-        log::warn!("[mem.rerank] {err} — preserving local order");
-        return SdkRerankResolution::Unavailable;
-    }
-    let host_runtime_version =
-        match crate::service::agent_runtime::sdk_runtime_preflight::probe_host_runtime_version(
-            &node_binary,
+    let Some((node_binary, host_runtime_version)) =
+        crate::service::agent_runtime::host_runtime::select(
+            found,
+            &runtime.command.binary,
             &sdk.min_host_runtime_version,
-        ) {
-            Ok(version) => version,
-            Err(err) => {
-                log::warn!("[mem.rerank] {err} — preserving local order");
-                return SdkRerankResolution::Unavailable;
-            }
-        };
+        )
+    else {
+        log::warn!("[mem.rerank] no usable Node.js — preserving local order");
+        return SdkRerankResolution::Unavailable;
+    };
 
     let Some(cli_name) = sdk
         .required_cli_binary
