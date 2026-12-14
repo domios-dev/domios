@@ -43,7 +43,8 @@ interface ReduceState {
   reasoning?:Record<string,{summary:string[]; content:string[]}>;
   agents?:RuntimeAgents;
   compacting?:string;
-  compactionTurn?:string;
+  /** Compactions told in one form only: items count up, the older notification counts down. */
+  compactions?:{turnId?:string;unpaired:number;older:number};
   review?:{turnId:string;id:string;findings:string};
   configWarnings?:{words:string[]; shown:number};
   open?:string[];
@@ -59,6 +60,7 @@ function copyReducerState(state: ReduceState): ReduceState {
   }
   if (state.parents) copy.parents = Object.assign(Object.create(null),state.parents);
   if (state.childEdits) copy.childEdits = {...state.childEdits};
+  if (state.compactions) copy.compactions = {...state.compactions};
   if (state.review) copy.review = {...state.review};
   if (state.childActive) copy.childActive = {...state.childActive};
   if (state.configWarnings) copy.configWarnings = {...state.configWarnings,words:[...state.configWarnings.words]};
@@ -377,13 +379,8 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         if (row) events.push({kind:"chatItem",threadId,item:stamp(state,row,params)}); break;
       }
       case "thread/compacted": {
-        // Older Codex also announces the same compaction as an item; that one carries its own id.
-        if (turnId && state.compactionTurn === turnId) break;
-        const itemId = text(params.itemId) ?? `${turnId ?? "thread"}:compacted`;
-        if (!state.compacted.includes(itemId)) {
-          state.compacted.push(itemId);
-          events.push({kind:"contextCompacted",threadId,itemId});
-        }
+        if (newCompaction(state,turnId,-1))
+          events.push({kind:"contextCompacted",threadId,itemId:`${turnId ?? "thread"}:compacted:${++state.compactions!.older}`});
         break;
       }
       case "hook/completed": {
@@ -446,7 +443,6 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           else if (state.review?.turnId === turnId && !missingFindings(state,saidStart(rawItem))) delete state.review;
         }
         const compactionId = rawItem.type === "contextCompaction" ? text(rawItem.id) : undefined;
-        if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
           if (state.compacting === compactionId || state.compacted.includes(compactionId)) continue;
           state.compacting = compactionId;
@@ -489,7 +485,8 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           }
           const item = object(params.item); const id = text(item.id);
           if (frame.method === "item/completed" && item.type === "contextCompaction" && id && !state.compacted.includes(id)) {
-            state.compacted.push(id); events.push({kind:"contextCompacted",threadId,itemId:id});
+            state.compacted.push(id);
+            if (newCompaction(state,turnId,1)) events.push({kind:"contextCompacted",threadId,itemId:id});
           }
         }
       }
@@ -497,6 +494,16 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
   }
   compactState(state);
   return budgetReduction(state,events);
+}
+
+/** Older Codex tells one compaction twice, in either order: as an item and as a notification without an id. */
+function newCompaction(state: ReduceState, turnId: string | undefined, form: 1 | -1): boolean {
+  const seen = state.compactions ??= {unpaired:0,older:0};
+  if (turnId && seen.turnId && seen.turnId !== turnId) seen.unpaired = 0;
+  if (turnId) seen.turnId = turnId;
+  const twin = seen.unpaired * form < 0;
+  seen.unpaired += form;
+  return !twin;
 }
 
 function missingFindings(state: ReduceState, next?: string): RuntimeItem | undefined {

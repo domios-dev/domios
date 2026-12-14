@@ -5083,6 +5083,7 @@ function copyReducerState(state) {
   }
   if (state.parents) copy.parents = Object.assign(/* @__PURE__ */ Object.create(null), state.parents);
   if (state.childEdits) copy.childEdits = { ...state.childEdits };
+  if (state.compactions) copy.compactions = { ...state.compactions };
   if (state.review) copy.review = { ...state.review };
   if (state.childActive) copy.childActive = { ...state.childActive };
   if (state.configWarnings) copy.configWarnings = { ...state.configWarnings, words: [...state.configWarnings.words] };
@@ -5430,12 +5431,8 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "thread/compacted": {
-        if (turnId && state.compactionTurn === turnId) break;
-        const itemId = text2(params.itemId) ?? `${turnId ?? "thread"}:compacted`;
-        if (!state.compacted.includes(itemId)) {
-          state.compacted.push(itemId);
-          events.push({ kind: "contextCompacted", threadId, itemId });
-        }
+        if (newCompaction(state, turnId, -1))
+          events.push({ kind: "contextCompacted", threadId, itemId: `${turnId ?? "thread"}:compacted:${++state.compactions.older}` });
         break;
       }
       case "hook/completed": {
@@ -5496,7 +5493,6 @@ function runtimeReduce(ctx, raw, frames) {
           else if (state.review?.turnId === turnId && !missingFindings(state, saidStart(rawItem))) delete state.review;
         }
         const compactionId = rawItem.type === "contextCompaction" ? text2(rawItem.id) : void 0;
-        if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
           if (state.compacting === compactionId || state.compacted.includes(compactionId)) continue;
           state.compacting = compactionId;
@@ -5543,7 +5539,7 @@ function runtimeReduce(ctx, raw, frames) {
           const id = text2(item.id);
           if (frame.method === "item/completed" && item.type === "contextCompaction" && id && !state.compacted.includes(id)) {
             state.compacted.push(id);
-            events.push({ kind: "contextCompacted", threadId, itemId: id });
+            if (newCompaction(state, turnId, 1)) events.push({ kind: "contextCompacted", threadId, itemId: id });
           }
         }
       }
@@ -5551,6 +5547,14 @@ function runtimeReduce(ctx, raw, frames) {
   }
   compactState(state);
   return budgetReduction(state, events);
+}
+function newCompaction(state, turnId, form) {
+  const seen = state.compactions ?? (state.compactions = { unpaired: 0, older: 0 });
+  if (turnId && seen.turnId && seen.turnId !== turnId) seen.unpaired = 0;
+  if (turnId) seen.turnId = turnId;
+  const twin = seen.unpaired * form < 0;
+  seen.unpaired += form;
+  return !twin;
 }
 function missingFindings(state, next) {
   return state.review && findingsRow({ type: "exitedReviewMode", id: state.review.id, review: state.review.findings }, state.seq + 1, next);

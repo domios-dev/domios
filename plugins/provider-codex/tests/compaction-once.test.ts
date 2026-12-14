@@ -37,7 +37,17 @@ for (const active of [turnId,undefined]) {
   assert.equal(restores(active,[[...announced,legacy]]),1);
   assert.equal(restores(active,[announced,[legacy]]),1);
   assert.equal(restores(active,[[announced[0]],[legacy],[announced[1]]]),1);
-  assert.equal(restores(active,[[legacy],[legacy]]),1);
-  assert.equal(restores(active,[item("first"),[legacy],item("second"),[legacy]]),2);
+  // Either kind may come first, with or without a turn, and alone.
+  for (const old of [legacy,{...legacy,params:{threadId}} as RuntimeFrame]) {
+    assert.equal(restores(active,[[old],announced]),1);
+    assert.equal(restores(active,[[old],[old]]),2);
+    assert.equal(restores(active,[item("first"),[old],item("second"),[old]]),2);
+    assert.equal(restores(active,[[old],item("first"),[old],item("second")]),2);
+    assert.equal(restores(active,[item("first"),item("second"),[old],[old]]),2);
+  }
+  assert.equal(restores(active,[item("first"),item("second")]),2);
+  assert.equal(restores(active,[item("first"),item("first")]),1);
+  // A compaction without its twin says nothing about one in a later turn.
+  assert.equal(restores(active,[item("first"),[{...legacy,params:{threadId,turnId:"later"}}]]),2);
 }
 console.log("one compaction restores context once: passed");
