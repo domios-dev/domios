@@ -7,7 +7,7 @@ export const tick = () => new Promise((resolve) => setImmediate(resolve));
 export async function settingsTurn({ background = false } = {}) {
   const t = await liveTurn();
   const calls: any[] = [];
-  const answer: Record<string, (value: any) => any> = {};
+  const answer: Record<string, (value: any) => any> = { setPermissionMode: (mode) => ({ mode }) };
   const listen = (handle: any) => {
     for (const name of ["setModel", "applyFlagSettings", "setPermissionMode"]) {
       handle.query[name] = async (value: any) => { calls.push([name, value]); return answer[name]?.(value); };

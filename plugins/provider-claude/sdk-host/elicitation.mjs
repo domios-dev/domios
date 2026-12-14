@@ -41,7 +41,7 @@ export function createElicitationHandler(ports) {
         ...(request?.mode === "url" ? { url: request.url } : { requestedSchema: request?.requestedSchema }),
       },
       signal: options?.signal,
-      outlivesTurn: () => fromBackground && hasLiveBackgroundTasks(getSession()),
+      stillWorks: fromBackground ? () => hasLiveBackgroundTasks(getSession()) : null,
       parseReply: parseElicitationReply,
       refused: () => ({ action: "cancel" }),
     });

@@ -57,7 +57,7 @@ async function idleWithWork({ background = true } = {}) {
   t.refuse.setPermissionMode = "Auto mode is not available";
   const before = { ...(t.mgr as any).session };
   await assert.rejects(t.mgr.handle("session/setSettings", { model: "sonnet", mode: "auto" }), /Auto mode is not available/);
-  assert.deepEqual(t.calls.map(([name]) => name), ["setModel", "setPermissionMode", "setModel"]);
+  assert.deepEqual(t.calls.map(([name]) => name), ["setModel", "setPermissionMode"]);
   const { model, permissionMode } = (t.mgr as any).session;
   assert.deepEqual([model, permissionMode], [before.model, before.permissionMode]);
   assert.equal(t.live.closed, false);

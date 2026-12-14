@@ -29,13 +29,63 @@ async function inFullAccess() {
   return { t, turn };
 }
 
-test("Claude that stays in Full access is shown in Full access", async () => {
+const noProof: Record<string, () => any> = {
+  "stays in it": () => ({ mode: "bypassPermissions" }),
+  "names no mode": () => undefined,
+  "refuses": () => { throw new Error("no"); },
+  "does not answer": () => new Promise(() => {}),
+};
+for (const [how, answer] of Object.entries(noProof)) {
+  test(`Claude that ${how} when the person leaves Full access is stopped`, async () => {
+    const { t, turn } = await inFullAccess();
+    (t.mgr as any).settingsTimeoutMs = 20;
+    t.answer.setPermissionMode = answer;
+    const leaving = t.set({ mode: "approval-required" });
+    await tick();
+    if (how === "does not answer") assert.equal(await t.asks(turn.live), true, "Domios allows nothing by itself while it waits");
+    assert.equal((await leaving).mode, "approval-required");
+    assert.equal(turn.live.closed, true);
+    assert.match(t.notices().at(-1), /Full access/);
+    await t.mgr.close();
+  });
+}
+
+test("a message that leaves Full access gets a new process when Claude does not confirm it", async () => {
   const { t, turn } = await inFullAccess();
   await turn.end();
-  t.answer.setPermissionMode = () => ({ mode: "bypassPermissions" });
-  const set = await t.set({ mode: "approval-required" });
-  assert.equal(set.mode, "full-access");
-  assert.match(t.notices().at(-1), /Full access/);
+  t.answer.setPermissionMode = () => undefined;
+  const next = await t.begin({ mode: "approval-required" });
+  assert.notEqual(next.live, turn.live);
+  assert.equal(next.live.options.permissionMode, "default");
+  await next.end();
+  await t.mgr.close();
+});
+
+test("a permission suggestion never offers Full access", async () => {
+  const t = await settingsTurn();
+  const asking = t.live.options.canUseTool("Bash", { command: "ls" }, { toolUseID: "u1", signal: new AbortController().signal,
+    suggestions: [{ type: "setMode", mode: "bypassPermissions", destination: "session" }] });
+  await tick();
+  const ask = t.events.find((e) => e.method === "permission/request");
+  assert.equal(ask.params.allowAlways, false);
+  t.mgr.handleClientResponse(ask.id, { decision: "allow_always" });
+  assert.equal((await asking).updatedPermissions, undefined);
+  assert.equal(t.session().permissionMode, "default");
+  await t.mgr.close();
+});
+
+test("planning and any other choice drop a waiting Full access, and it is told once", async () => {
+  const t = await settingsTurn();
+  await t.set({ mode: "full-access" });
+  await t.set({ mode: "full-access" });
+  assert.equal(t.notices().length, 1);
+  t.live.emit({ type: "system", subtype: "status", status: null, permissionMode: "plan" });
+  await tick();
+  assert.equal(t.session().nextMode, null);
+  assert.equal(t.session().allowDangerouslySkipPermissions, false);
+  await t.endFirst();
+  const next = await t.begin();
+  assert.equal(next.live, t.live);
   await t.mgr.close();
 });
 

@@ -13,13 +13,12 @@ test("settings Claude refuses with a message change nothing", async () => {
   t.answer.setPermissionMode = () => { throw new Error("Auto mode is not available"); };
   await assert.rejects(t.mgr.handle("turn/start", { prompt: "x", turnId: "t9", sendId: "s9", hostTurnOrigin: "owner", model: "sonnet", mode: "auto" }), /Auto mode is not available/);
   assert.deepEqual(settings(t), before);
-  assert.deepEqual(t.calls.map(([name]) => name), ["setModel", "setPermissionMode", "setModel"]);
-  delete t.answer.setPermissionMode;
-  t.calls.length = 0;
+  assert.deepEqual(t.calls.map(([name]) => name), ["setModel", "setPermissionMode"]);
+  // Half of the change reached the old process, so the next message gets a new one with the stored settings.
   const next = await t.begin();
-  assert.deepEqual(t.calls, [], "the running process is where the session says it is");
+  assert.equal(next.live.options.model, before[0] || undefined);
   await next.end();
-  assert.equal(t.queries.length, 1);
+  assert.equal(t.queries.length, 2);
   await t.mgr.close();
 });
 
@@ -70,6 +69,19 @@ test("Claude that does not answer a change holds nothing up", async () => {
   const next = await t.begin();
   await next.end();
   assert.equal(t.queries.length, 2);
+  await t.mgr.close();
+});
+
+test("all steps of one change share one time limit, and nothing is sent after it", async () => {
+  const t = await settingsTurn();
+  await t.endFirst();
+  (t.mgr as any).settingsTimeoutMs = 60;
+  let late = () => {};
+  t.answer.setModel = () => new Promise<void>((resolve) => { late = resolve; });
+  await assert.rejects(t.set({ model: "sonnet", mode: "auto" }), /not made/);
+  late();
+  await tick();
+  assert.deepEqual(t.calls, [["setModel", "sonnet"]]);
   await t.mgr.close();
 });
 

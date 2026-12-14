@@ -22,8 +22,8 @@ async function running() {
 
 test("no secret reaches a notice or command output", async () => {
   const t = await running();
-  const secrets = ["ghp_abcdefghijklmnop1234", "AKIAABCDEFGHIJKLMNOP", "hunter2hunter2"];
-  const text = `token ${secrets[0]} key ${secrets[1]} password=${secrets[2]}`;
+  const secrets = ["ghp_abcdefghijklmnop1234", "AKIAABCDEFGHIJKLMNOP", "hunter2hunter2", "npm_abcdefghijklmnop1234", "svc:pa55word"];
+  const text = `token ${secrets[0]} key ${secrets[1]} password=${secrets[2]} ${secrets[3]} postgres://${secrets[4]}@db.example/x`;
   t.system("informational", { level: "warning", content: text });
   t.system("local_command_output", { uuid: "o1", content: text });
   await tick();
@@ -32,6 +32,20 @@ test("no secret reaches a notice or command output", async () => {
     for (const secret of secrets) assert.ok(!shown.includes(secret), `${secret} is shown`);
   }
   await t.mgr.close();
+});
+
+test("a standing warning keeps its row after a restart", async () => {
+  const rows = [];
+  for (let start = 0; start < 2; start += 1) {
+    const t = await running();
+    t.system("informational", { level: "warning", content: "Setting x is not valid" });
+    await tick();
+    const frame = { kind: "notification", method: "session/notice", params: t.events.find((e) => e.method === "session/notice").params };
+    const { events } = runtimeReduce({ threadId: SID, epoch: start } as any, null, [frame] as any);
+    rows.push((events.find((e: any) => e.kind === "chatItem") as any).item.id);
+    await t.mgr.close();
+  }
+  assert.equal(rows[0], rows[1]);
 });
 
 test("a local path is named only where the person has to open the file", async () => {

@@ -181,9 +181,9 @@ export class ClaudeSdkSessionManager {
   }
 
   /** Ends every open question, except those of background work when only the answer ends. */
-  #cancelPendingControls(reason, { keepBackground = true } = {}) {
+  #cancelPendingControls(reason, ends = (pending) => !pending.stillWorks?.()) {
     for (const [requestId, pending] of [...this.pendingControls]) {
-      if (keepBackground && pending.outlivesTurn()) continue;
+      if (!ends(pending)) continue;
       this.pendingControls.delete(requestId);
       clearTimeout(pending.timer);
       pending.cancel(reason);
@@ -636,12 +636,12 @@ export class ClaudeSdkSessionManager {
     };
 
     const reuseCheck = retainLiveQuery
-      ? await reuseWithSettings(this.reusableQuery, fingerprint, this.settingsTimeoutMs)
+      ? await reuseWithSettings(this.reusableQuery, fingerprint, this.#settingsHost())
       : { ok: false, reason: "disabled" };
     if (reuseCheck.refused) this.#fail(RPC_ERROR.INVALID_PARAMS, redactText(reuseCheck.refused, this.secrets));
     this.#requireInitialized();
-    const revertSettings = commitSettings(this.session, wanted, this.emit, reuseCheck.mode);
     if (this.activeTurn) this.#fail(RPC_ERROR.BACKPRESSURE, "A turn is already active for this session");
+    const revertSettings = commitSettings(this.session, wanted, this.emit, reuseCheck.mode);
     let reusable = null;
     let queryReused = false;
     if (reuseCheck.ok) {
@@ -668,7 +668,7 @@ export class ClaudeSdkSessionManager {
         scopedEnv: queryEnv,
         abortController: queryController,
         keepsQuery: retainLiveQuery,
-        ...liveAnswerHandlers(() => reusable),
+        ...liveAnswerHandlers(() => reusable, () => this.session),
       });
       let queryHandle;
       try {
@@ -696,7 +696,10 @@ export class ClaudeSdkSessionManager {
         emit: this.emit, getSecrets: () => this.secrets,
         isCurrentSession: (ref) => this.session === ref, isClosed: () => this.closed,
         handleGeneration,
-        onIdleTaskMessage: (msg, idleThreadId, idleGen) => handleIdleMessage(this.#streamContext(reusable, idleGen), ownerSession, idleThreadId, msg, idleGen),
+        onIdleTaskMessage: (msg, idleThreadId, idleGen) => {
+          handleIdleMessage(this.#streamContext(reusable, idleGen), ownerSession, idleThreadId, msg, idleGen);
+          this.#endQuestionsOfEndedWork();
+        },
         onCliTurn: () => this.#startCliTurn(reusable),
         onStoppedInput: () => {
           if (this.activeTurn && !this.activeTurn.stopping) void this.interruptTurn().catch(() => {});
@@ -705,6 +708,7 @@ export class ClaudeSdkSessionManager {
         suggestionTimeoutMs: this.suggestionTailTimeoutMs, idleTtlMs: this.idleQueryTtlMs,
         onDead: () => {
           invalidateSessionBackgroundTasks(ownerSession, this.emit, ownerSession?.sessionId, "process_exited");
+          this.#endQuestionsOfEndedWork();
           if (this.reusableQuery === reusable) { this.reusableQuery = null; this.sessionGeneration += 1; }
         },
       });
@@ -873,6 +877,7 @@ export class ClaudeSdkSessionManager {
               this.emit(makeRpcNotification("turn/started", { threadId, turnId }));
             }
             processTurnMessage(ctx, threadId, turnId, msg, streamState);
+            this.#endQuestionsOfEndedWork();
             if (streamState.sawResult) endNativeTurn();
           },
           onEnded: (error) => {
@@ -987,6 +992,10 @@ export class ClaudeSdkSessionManager {
         });
       }
     }
+  }
+
+  #endQuestionsOfEndedWork() {
+    this.#cancelPendingControls("Background work ended", (pending) => pending.stillWorks?.() === false);
   }
 
   async interruptTurn() {
@@ -1138,7 +1147,7 @@ export class ClaudeSdkSessionManager {
     this.closed = true;
     this.sessionGeneration += 1;
     await this.#cancelSuggestionTail();
-    this.#cancelPendingControls("Session closed", { keepBackground: false });
+    this.#cancelPendingControls("Session closed", () => true);
     if (this.activeTurn) {
       this.activeTurn.controller.abort();
       if (typeof this.activeTurn.query?.interrupt === "function") {

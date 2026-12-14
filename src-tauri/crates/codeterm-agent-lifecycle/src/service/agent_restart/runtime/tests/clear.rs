@@ -51,8 +51,10 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
         assert_ne!(thread(), before);
     }
     let requests = fixture.requests();
-    let opened = requests.last().unwrap();
-    assert_eq!(opened["method"], "openThread");
+    let opened = requests
+        .iter()
+        .rfind(|request| request["method"] == "openThread")
+        .unwrap();
     assert_eq!(opened["params"]["settings"]["model"], "supplied-model");
     let mux = fixture.service.mux.read();
     assert_eq!(

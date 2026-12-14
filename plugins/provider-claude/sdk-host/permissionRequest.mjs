@@ -1,4 +1,5 @@
 import { computeToolDiffs, summarizeToolCall } from "./messages.mjs";
+import { FULL_ACCESS } from "./planMode.mjs";
 import { redactText } from "./protocol.mjs";
 
 const SUBJECT_LIMIT = 2000;
@@ -18,7 +19,6 @@ const MODE_NAMES = Object.freeze({
   acceptEdits: "Auto accept edits",
   auto: "Auto",
   plan: "Plan",
-  bypassPermissions: "Full access",
 });
 
 /** Text from a tool or a model, safe to show: no control characters, and a visible mark when it is shortened. */
@@ -88,7 +88,8 @@ function scopeOf(update) {
       return Array.isArray(update.directories) && update.directories.length
         ? `files in ${update.directories.map((item) => oneLine(item, 1024)).join(", ")}, ${saved}` : null;
     case "setMode":
-      return MODE_NAMES[update.mode] ? `everything the mode "${MODE_NAMES[update.mode]}" allows, ${saved}` : null;
+      // Only the person gives Full access, and not from a question about something else.
+      return update.mode !== FULL_ACCESS && MODE_NAMES[update.mode] ? `everything the mode "${MODE_NAMES[update.mode]}" allows, ${saved}` : null;
     default:
       return null;
   }

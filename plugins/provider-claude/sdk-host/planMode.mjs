@@ -54,6 +54,7 @@ export function setSessionMode(session, mode) {
   const fullAccess = grantsFullAccess(session, mode);
   if (mode === PLAN && session.permissionMode !== PLAN) session.modeBeforePlan = session.permissionMode;
   session.permissionMode = mode;
+  session.nextMode = null;
   session.allowDangerouslySkipPermissions = fullAccess;
 }
 
