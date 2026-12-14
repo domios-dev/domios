@@ -200,7 +200,7 @@ fn finish(svc: &ServiceContext, tab: &str, transition_id: &str, pending: Pending
                 }
                 return Err(reason);
             }
-            Err(error) => return Err(format!("Account restart failed: {error:?}")),
+            Err(error) => return Err(format!("Account restart failed: {error}")),
         };
         if !outcome.agent_ready
             || !outcome.binding_restored

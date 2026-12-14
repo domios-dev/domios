@@ -93,5 +93,35 @@ async function afterFirstTurn() {
   assert.deepEqual(runtimeReduce({ ...ctx, threadId: NEW }, reduced.state, [frame]).events, []);
 }
 
+// A retry line and an error of the old conversation end with it.
+{
+  const ctx = { tabId: "tab", epoch: 1, bindingNonce: "n", threadId: OLD, activeTurnId: "t2", claimedSends: [], threadParents: [], activeTurns: [] } as unknown as RuntimeContext;
+  const note = (method: string, params: object) => ({ kind: "notification", method, params: { threadId: OLD, turnId: "t2", ...params } }) as any;
+  const before = runtimeReduce(ctx, null, [note("error", { message: "old failure" }), note("api/retry", { attempt: 1, maxRetries: 3 })]);
+  const line = (before.events.at(-1) as any).item;
+  const after = runtimeReduce(ctx, before.state, [note("session/replaced", { newThreadId: NEW, status: "failed", error: "old failure" })]);
+  const rows = after.events.filter((e) => e.kind === "chatItem").map((e: any) => [e.threadId, e.item.id, e.item.content]);
+  assert.deepEqual(rows, [[OLD, line.id, ""]], "the retry line goes away and the failure is not told twice");
+  assert.equal(after.events.at(-1)!.kind, "threadReplaced");
+  const fresh: any = runtimeReduce({ ...ctx, threadId: NEW, activeTurnId: "t3" }, after.state, [
+    { kind: "notification", method: "error", params: { threadId: NEW, turnId: "t3", message: "old failure" } } as any,
+  ]);
+  assert.equal(fresh.events.length, 1, "the new conversation reports its own failure");
+  assert.deepEqual([fresh.state.retryRow, fresh.state.turnErrors.turnId], [undefined, "t3"]);
+}
+
+// Trouble after the switch is told with the turn's end on the old thread, never in the new one.
+{
+  const { t, turn, user } = await afterFirstTurn();
+  clear(t, user);
+  t.live.emit({ type: "system", subtype: "api_retry", session_id: NEW, attempt: 1, max_retries: 3, error: "overloaded" });
+  t.live.emit({ ...result(user.uuid), subtype: "error_during_execution", is_error: true, errors: ["clear failed"] });
+  await turn;
+  const end = t.events.find((e) => e.method === "session/replaced");
+  assert.deepEqual([end.params.status, end.params.error], ["failed", "clear failed"]);
+  assert.ok(!t.events.some((e) => e.method === "error" || e.method === "api/retry"));
+  await t.mgr.close();
+}
+
 cleanup();
 console.log("conversation reset: ok");

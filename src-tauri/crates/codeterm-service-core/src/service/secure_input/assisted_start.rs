@@ -31,10 +31,9 @@ impl SecureInputRegistry {
             ));
         }
         if entry.view.status != SecureInputStatus::Pending {
-            return Err(SecureInputError::Conflict(format!(
-                "Secure input request is already {:?}",
-                entry.view.status
-            )));
+            return Err(SecureInputError::Conflict(
+                "This secure input request is already closed".into(),
+            ));
         }
         if !entry.view.is_remote || !entry.view.awaiting_owner_start {
             return Err(SecureInputError::Conflict(

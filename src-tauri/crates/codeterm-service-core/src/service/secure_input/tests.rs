@@ -325,6 +325,101 @@ fn cancel_is_restricted_to_owner_or_requesting_tab() {
         .cancel(&req.request_id, Some("tab-owner-agent"), false, None, 1_100)
         .expect("requester can cancel");
     assert_eq!(cancelled.status, SecureInputStatus::Refused);
+    assert_eq!(
+        cancelled.refusal_code.as_deref(),
+        Some("requester_cancelled")
+    );
+}
+
+#[test]
+fn only_a_failed_delivery_can_be_tried_again_and_only_once_in_a_new_request() {
+    let registry = SecureInputRegistry::new();
+    let request = || {
+        registry
+            .create(
+                create_params(
+                    "inst-local",
+                    SecureInputConsumer::VaultSlot {
+                        name: "deploy-key".into(),
+                        overwrite: false,
+                    },
+                    Some("tab-agent"),
+                ),
+                1_000,
+            )
+            .expect("created")
+            .request_id
+    };
+    let settle = |id: &str, status: SecureInputStatus, code: Option<&str>| {
+        registry.settle_submission_with_code(
+            id,
+            status,
+            Some("The vault needs a folder".into()),
+            code.map(str::to_owned),
+        );
+    };
+
+    let failed = request();
+    assert!(registry.retry(&failed, 1_100).is_err(), "still pending");
+    settle(&failed, SecureInputStatus::Refused, None);
+    let next = registry
+        .retry(&failed, 2_000)
+        .expect("failed delivery retries");
+    assert_ne!(next.request_id, failed);
+    assert_eq!(next.status, SecureInputStatus::Pending);
+    assert_eq!(next.requester_tab_id.as_deref(), Some("tab-agent"));
+    assert_eq!(next.expires_at_ms, 122_000);
+    assert!(next.reason_detail.is_none());
+    assert_eq!(
+        registry.get(&failed, 2_000).unwrap().retried_as.as_deref(),
+        Some(next.request_id.as_str())
+    );
+    assert!(matches!(
+        registry.retry(&failed, 2_100),
+        Err(SecureInputError::Conflict(_))
+    ));
+
+    let refused = request();
+    let view = registry
+        .cancel(&refused, None, true, None, 1_100)
+        .expect("owner refuses");
+    assert_eq!(view.refusal_code.as_deref(), Some("owner_refused"));
+    assert!(registry.retry(&refused, 1_200).is_err());
+
+    let uncertain = request();
+    settle(&uncertain, SecureInputStatus::Uncertain, None);
+    assert!(registry.retry(&uncertain, 1_200).is_err());
+
+    let existing = request();
+    settle(
+        &existing,
+        SecureInputStatus::Refused,
+        Some("already_exists"),
+    );
+    assert!(registry.retry(&existing, 1_200).is_err());
+}
+
+#[test]
+fn failed_vault_save_passes_the_store_reason_on_without_the_value() {
+    use crate::secrets::SecretError;
+
+    let failed = |error| vault_delivery::save_failed("deploy-key", error, "s3cret-value");
+
+    let named = failed(SecretError::BadRequest {
+        message: "The vault needs a folder, got s3cret-value".into(),
+    });
+    assert_eq!(named.status, SecureInputStatus::Refused);
+    let reason = named.reason.unwrap();
+    assert!(reason.contains("The vault needs a folder"));
+    assert!(!reason.contains("s3cret-value"));
+
+    let existing = failed(SecretError::AlreadyExists);
+    assert_eq!(existing.refusal_code.as_deref(), Some("already_exists"));
+
+    let uncertain = failed(SecretError::WriteUncertain {
+        message: "no readback".into(),
+    });
+    assert_eq!(uncertain.status, SecureInputStatus::Uncertain);
 }
 
 #[test]

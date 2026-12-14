@@ -2,6 +2,8 @@ import { emitReplacedSessionTasks } from "./backgroundTasks.mjs";
 import { extractMsgSessionId } from "./messages.mjs";
 import { makeRpcNotification } from "./protocol.mjs";
 
+// A failure of the ending turn is told once, with its end on the old thread.
+const TURN_TROUBLE = new Set(["error", "api/retry"]);
 const RESET_COMMAND = /^\s*\/(?:clear|new|reset)(?:\s|$)/i;
 
 export function isResetCommand(text) {
@@ -55,7 +57,7 @@ export function createConversationReset({ session, emit, turnId, endsWithTurn })
       if (!deferred) emit(notification);
       else if (notification.method === "user/delivered") {
         emit({ ...notification, params: { ...notification.params, threadId: previousId } });
-      } else deferred.push(notification);
+      } else if (!TURN_TROUBLE.has(notification.method)) deferred.push(notification);
     },
     /** True when the replaced thread took the place of an ordinary turn end. */
     finish(outcome) {

@@ -574,7 +574,21 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
     return;
   }
 
-  if (subtype === "api_retry" || subtype === "api_error") {
+  if (subtype === "api_retry") {
+    // Claude tries again by itself here, so this is progress and not a failed turn.
+    emit(makeRpcNotification("api/retry", {
+      threadId,
+      turnId,
+      error: typeof msg.error === "string" ? redactText(msg.error, secrets) : null,
+      errorStatus: msg.error_status ?? null,
+      attempt: msg.attempt ?? null,
+      maxRetries: msg.max_retries ?? null,
+      retryDelayMs: msg.retry_delay_ms ?? null,
+    }));
+    return;
+  }
+
+  if (subtype === "api_error") {
     const rawErr = typeof msg.error === "string"
       ? msg.error
       : typeof msg.message === "string"

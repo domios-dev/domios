@@ -572,6 +572,7 @@
         "rateLimits/updated",
         "request/resolved",
         "prompt/suggestion",
+        "api/retry",
         "error"
       ],
       "runtimeModes": [

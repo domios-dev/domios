@@ -4,6 +4,10 @@
 
 use super::*;
 
+fn names(failure: &UpdateCommandFailure, stage: FailureStage) -> bool {
+    failure.reason.contains(&format!("{stage}: "))
+}
+
 #[test]
 fn provider_update_output_is_drained_with_a_bounded_tail() {
     let mut bytes = vec![b'x'; 65536];
@@ -43,7 +47,9 @@ fn provider_update_command_parent_zero_with_closed_stream_live_child_is_unconfir
         .recv_timeout(std::time::Duration::from_secs(10))
         .unwrap()
         .expect_err("parent exit zero is insufficient");
-    assert!(failure.reason.contains("CaptureDeadline") || failure.reason.contains("Boundary"));
+    assert!(
+        names(&failure, FailureStage::CaptureDeadline) || names(&failure, FailureStage::Boundary)
+    );
     #[cfg(unix)]
     assert!(!failure.child_stopped);
 }
@@ -59,7 +65,9 @@ fn provider_update_command_parent_zero_with_inherited_stream_live_child_is_uncon
         .recv_timeout(std::time::Duration::from_secs(10))
         .unwrap()
         .expect_err("remaining child was killed to manufacture success");
-    assert!(failure.reason.contains("CaptureDeadline") || failure.reason.contains("Boundary"));
+    assert!(
+        names(&failure, FailureStage::CaptureDeadline) || names(&failure, FailureStage::Boundary)
+    );
     #[cfg(unix)]
     assert!(!failure.child_stopped);
 }
@@ -88,7 +96,7 @@ fn provider_update_command_deadline_is_failure_after_native_cleanup() {
     let mut fixture = process_fixture::Fixture::start("deadline");
     fixture.expire();
     let failure = fixture.finish().err().unwrap();
-    assert!(failure.reason.contains("ExecutionDeadline"));
+    assert!(names(&failure, FailureStage::ExecutionDeadline));
     assert!(failure.child_stopped);
 }
 
@@ -166,11 +174,12 @@ fn provider_update_command_capture_and_setup_faults_invalidate_real_parent_succe
         invocation.controls.capture_read_error = kind == 1;
         invocation.controls.capture_disconnect = kind == 2;
         let failure = run_invocation(invocation).expect_err("capture failure returned success");
-        assert!(failure.reason.contains(match kind {
-            0 => "CaptureSetup",
-            1 => "CaptureRead",
-            _ => "CaptureDisconnect",
-        }));
+        let stage = match kind {
+            0 => FailureStage::CaptureSetup,
+            1 => FailureStage::CaptureRead,
+            _ => FailureStage::CaptureDisconnect,
+        };
+        assert!(names(&failure, stage));
     }
 }
 
@@ -316,7 +325,7 @@ fn provider_update_command_pre_spawn_refusal_has_no_running_child() {
         .err()
         .unwrap();
     assert!(failure.child_stopped);
-    assert!(failure.reason.starts_with("Resolve:"));
+    assert!(names(&failure, FailureStage::Resolve));
 }
 
 #[test]
@@ -411,7 +420,7 @@ fn provider_update_command_resolves_shebang_interpreter_and_child_tools_via_sear
         })
         .expect_err("stripped GUI PATH must fail to locate non-system interpreter/tools");
         assert!(
-            stripped_failure.reason.contains("ParentExit:"),
+            names(&stripped_failure, FailureStage::ParentExit),
             "{}",
             stripped_failure.reason
         );
