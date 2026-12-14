@@ -14,6 +14,7 @@ fn context() -> RuntimeContext {
             thread_id: "child".into(),
             turn_id: "child-turn".into(),
             parent_thread_id: Some("root".into()),
+            control_turn_id: None,
         }],
         thread_parents: vec![RuntimeThreadParent {
             thread_id: "child".into(),
@@ -56,6 +57,7 @@ fn captured_root_and_descendants_require_every_exact_completion() {
         thread_id: "child".into(),
         turn_id: "next-child-turn".into(),
         parent_thread_id: Some("root".into()),
+        control_turn_id: None,
     });
     assert_eq!(
         target.state(&retired, &RuntimePhase::Ready, |_, _| true),
@@ -111,6 +113,7 @@ fn captured_current_root_turn_replaces_a_stale_roster_entry() {
         thread_id: "root".into(),
         turn_id: "stale-root-turn".into(),
         parent_thread_id: None,
+        control_turn_id: None,
     });
     let target = InterruptTarget::capture(&context).unwrap();
     assert_eq!(
@@ -176,6 +179,7 @@ fn mock_runtime_interrupt_waits_for_events_and_deadline_degrades_without_idle() 
             thread_id: "child".into(),
             turn_id: "child-turn".into(),
             parent_thread_id: Some("own-thread".into()),
+            control_turn_id: None,
         });
         context.thread_parents.push(RuntimeThreadParent {
             thread_id: "child".into(),
@@ -232,6 +236,7 @@ fn mock_runtime_interrupt_waits_for_events_and_deadline_degrades_without_idle() 
             thread_id: "own-thread".into(),
             turn_id: "reply-turn".into(),
             parent_thread_id: None,
+            control_turn_id: None,
         });
     }
     super::interrupt(&fixture.service, &id).unwrap();
@@ -765,4 +770,85 @@ fn failed_tool_capture_never_settles_stop_as_stopped() {
     assert!(matches!(tool_settlement(failed(), true), Ok(None)));
     assert!(matches!(tool_settlement(Ok(Some(3u8)), false), Ok(Some(3))));
     assert!(matches!(tool_settlement(Ok(None::<u8>), false), Ok(None)));
+}
+
+#[test]
+fn control_turn_id_is_tracked_for_interrupt_addressing_while_completion_waits_for_outer_turn() {
+    use super::super::super::events::{observe, RuntimeEvent};
+    use codeterm_plugin::agent_runtime::RuntimeTurnState;
+
+    let mut ctx = RuntimeContext {
+        epoch: 7,
+        binding_nonce: "nonce".into(),
+        thread_id: Some("root".into()),
+        active_turn_id: Some("outer".into()),
+        active_turns: vec![RuntimeActiveTurn {
+            thread_id: "root".into(),
+            turn_id: "outer".into(),
+            parent_thread_id: None,
+            control_turn_id: None,
+        }],
+        ..Default::default()
+    };
+
+    // Inner sub-turn attaches control_turn_id without replacing outer turn_id.
+    observe(
+        &mut ctx,
+        &RuntimeEvent::ControlTurnUpdated {
+            thread_id: "root".into(),
+            turn_id: "outer".into(),
+            control_turn_id: Some("inner".into()),
+        },
+    );
+    assert_eq!(ctx.active_turn_id.as_deref(), Some("outer"));
+    assert_eq!(ctx.active_turns[0].turn_id, "outer");
+    assert_eq!(
+        ctx.active_turns[0].control_turn_id.as_deref(),
+        Some("inner")
+    );
+
+    // A status update on the same outer turn preserves control_turn_id.
+    observe(
+        &mut ctx,
+        &RuntimeEvent::TurnUpdated {
+            thread_id: "root".into(),
+            turn_id: Some("outer".into()),
+            state: RuntimeTurnState::Working,
+            detail: None,
+            status_line: Some("Reviewing".into()),
+            started_at: None,
+            completed_at: None,
+            parent_thread_id: None,
+        },
+    );
+    assert_eq!(
+        ctx.active_turns[0].control_turn_id.as_deref(),
+        Some("inner")
+    );
+
+    // InterruptTarget preserves control_turn_id for wire addressing while waiting on outer turn completion.
+    let target = InterruptTarget::capture(&ctx).unwrap();
+    assert_eq!(target.turns.len(), 1);
+    assert_eq!(target.turns[0].turn_id, "outer");
+    assert_eq!(
+        target.turns[0].control_turn_id.as_deref(),
+        Some("inner")
+    );
+    assert_eq!(
+        target.state(&ctx, &RuntimePhase::Ready, |_, turn| turn == "inner"),
+        CompletionState::Waiting
+    );
+
+    // Clearing control_turn_id drops the inner address while outer remains active.
+    observe(
+        &mut ctx,
+        &RuntimeEvent::ControlTurnUpdated {
+            thread_id: "root".into(),
+            turn_id: "outer".into(),
+            control_turn_id: None,
+        },
+    );
+    assert_eq!(ctx.active_turns[0].control_turn_id, None);
+    let after_clear = InterruptTarget::capture(&ctx).unwrap();
+    assert_eq!(after_clear.turns[0].control_turn_id, None);
 }

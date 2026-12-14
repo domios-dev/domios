@@ -56,10 +56,18 @@ impl InterruptTarget {
         let root = context
             .active_turn_id
             .as_ref()
-            .map(|turn_id| RuntimeActiveTurn {
-                thread_id: thread.clone(),
-                turn_id: turn_id.clone(),
-                parent_thread_id: None,
+            .map(|turn_id| {
+                let control_turn_id = context
+                    .active_turns
+                    .iter()
+                    .find(|turn| turn.thread_id == thread && &turn.turn_id == turn_id)
+                    .and_then(|turn| turn.control_turn_id.clone());
+                RuntimeActiveTurn {
+                    thread_id: thread.clone(),
+                    turn_id: turn_id.clone(),
+                    parent_thread_id: None,
+                    control_turn_id,
+                }
             })
             .or_else(|| {
                 context
@@ -211,6 +219,13 @@ impl Drop for InterruptClaim {
 }
 
 pub(super) fn interrupt(svc: &ServiceContext, tab: &str) -> Result<InterruptOutcome, String> {
+    interrupt_typed(svc, tab).map_err(|reason| reason.to_string())
+}
+
+pub(super) fn interrupt_typed(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<InterruptOutcome, RuntimeFailure> {
     let Some(_claim) = InterruptClaim::take(tab) else {
         return Ok(InterruptOutcome::Pending);
     };
@@ -221,9 +236,9 @@ fn interrupt_pressed(
     svc: &ServiceContext,
     tab: &str,
     press: Option<StopPress>,
-) -> Result<InterruptOutcome, String> {
+) -> Result<InterruptOutcome, RuntimeFailure> {
     svc.clear_prompt_suggestion(tab);
-    super::super::capacity_retry::cancel(svc, tab)?;
+    super::super::capacity_retry::cancel(svc, tab).map_err(RuntimeFailure::Refused)?;
     if engine::for_tab(tab).is_some_and(|session| {
         session.recovery.cancel_for_stop_session(&session)
             || (press.is_none() && !matches!(session.state.lock().phase, RuntimePhase::Ready))
@@ -415,7 +430,6 @@ fn interrupt_pressed(
         }
         interrupted.map(|()| outcome)
     })
-    .map_err(|reason: RuntimeFailure| reason.to_string())
 }
 
 async fn wait(

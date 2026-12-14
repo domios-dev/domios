@@ -104,10 +104,73 @@ async fn stop_chatbackend_turn(
     )
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StopTabError {
+    NotFound(String),
+    Refused {
+        code: &'static str,
+        message: String,
+    },
+    Internal(String),
+}
+
+impl StopTabError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::NotFound(message) | Self::Refused { message, .. } | Self::Internal(message) => {
+                message
+            }
+        }
+    }
+}
+
+fn map_runtime_stop_error(reason: super::agent_runtime::model::RuntimeFailure) -> StopTabError {
+    use super::agent_runtime::model::RuntimeFailure;
+    match reason {
+        RuntimeFailure::Refused(detail) => {
+            let message = if detail == "No active turn to interrupt" {
+                "There is nothing running to stop."
+            } else {
+                "The agent couldn't stop this turn. Try again in a moment."
+            };
+            StopTabError::Refused {
+                code: "stop_refused",
+                message: message.to_string(),
+            }
+        }
+        RuntimeFailure::Superseded => StopTabError::Refused {
+            code: "stop_superseded",
+            message: "The session restarted while stopping. Check the chat before trying again."
+                .to_string(),
+        },
+        RuntimeFailure::Deadline => StopTabError::Refused {
+            code: "stop_unconfirmed",
+            message: "The agent didn't confirm that it stopped. Wait a moment and try again."
+                .to_string(),
+        },
+        RuntimeFailure::PipeEof
+        | RuntimeFailure::ProcessExited { .. }
+        | RuntimeFailure::PipeFailure { .. } => StopTabError::Refused {
+            code: "stop_refused",
+            message: "The agent runtime closed before stopping finished.".to_string(),
+        },
+        other => StopTabError::Internal(other.to_string()),
+    }
+}
+
 pub async fn stop_agent_turn(
     svc: ServiceContext,
     tab_id: String,
 ) -> Result<serde_json::Value, String> {
+    stop_agent_turn_typed(svc, tab_id)
+        .await
+        .map_err(|error| error.message().to_string())
+}
+
+pub async fn stop_agent_turn_typed(
+    svc: ServiceContext,
+    tab_id: String,
+) -> Result<serde_json::Value, StopTabError> {
     log::info!("[tab-stop] attempt tab={}", tab_id);
     if let Some(runtime_tab) = super::agent_runtime::controls::routed_tab(&svc, &tab_id) {
         if super::agent_runtime::engine::cancel_recovery_for_stop(&runtime_tab) {
@@ -115,7 +178,7 @@ pub async fn stop_agent_turn(
                 serde_json::json!({"ok": true, "stopped": false, "reason": "recovery_cancelled", "route": "runtime"}),
             );
         }
-        let stop: tokio::task::JoinHandle<Result<serde_json::Value, String>> =
+        let stop: tokio::task::JoinHandle<Result<serde_json::Value, StopTabError>> =
             tokio::task::spawn_blocking(move || match svc.stop_decision(&runtime_tab) {
                 StopDecision::NoAgent => Ok(serde_json::json!({"ok": true, "stopped": false})),
                 StopDecision::NotWorking(status)
@@ -130,7 +193,9 @@ pub async fn stop_agent_turn(
                 }
                 StopDecision::Interrupt { .. } | StopDecision::NotWorking(_) => {
                     use super::agent_runtime::controls::{InterruptDropped, InterruptOutcome};
-                    match super::agent_runtime::controls::stop(&svc, &runtime_tab)? {
+                    match super::agent_runtime::controls::stop_typed(&svc, &runtime_tab)
+                        .map_err(map_runtime_stop_error)?
+                    {
                         InterruptOutcome::Dropped(InterruptDropped::TurnEnded) => Ok(
                             serde_json::json!({"ok": true, "stopped": false, "reason": "turn_ended", "route": "runtime"}),
                         ),
@@ -156,9 +221,8 @@ pub async fn stop_agent_turn(
             });
         // The detached interrupt keeps owning the provider's cancel grace; only the caller stops waiting.
         return match tokio::time::timeout(STOP_CONFIRMATION_TIMEOUT, stop).await {
-            Ok(joined) => {
-                joined.map_err(|error| format!("Runtime stop operation failed: {error}"))?
-            }
+            Ok(joined) => joined
+                .map_err(|error| StopTabError::Internal(format!("Runtime stop operation failed: {error}")))?,
             Err(_) => {
                 log::info!(
                     "[tab-stop] outcome tab={} stopped=false reason=interrupt_unconfirmed route=runtime",
@@ -169,14 +233,19 @@ pub async fn stop_agent_turn(
         };
     }
     if let Some((plugin_id, session_id)) = svc.tab_chat_backing(&tab_id) {
-        return stop_chatbackend_turn(svc, tab_id, plugin_id, session_id).await;
+        return stop_chatbackend_turn(svc, tab_id, plugin_id, session_id)
+            .await
+            .map_err(|message| StopTabError::Refused {
+                code: "stop_refused",
+                message,
+            });
     }
     let deadline = Instant::now() + STOP_CONFIRMATION_TIMEOUT;
     let decision_svc = svc.clone();
     let decided_tab = tab_id.clone();
     let decision = tokio::task::spawn_blocking(move || decision_svc.stop_decision(&decided_tab))
         .await
-        .map_err(|_| "Stop decision failed".to_string())?;
+        .map_err(|_| StopTabError::Internal("Stop decision failed".to_string()))?;
     match &decision {
         StopDecision::NoAgent => {
             log::info!(
@@ -324,7 +393,7 @@ pub async fn stop_agent_turn(
                     &crate::service::messenger::HumanKeys::new(key.as_bytes()),
                 ) {
                     log::warn!("[tab-stop] write_failed tab={} error={}", tab_id, error);
-                    return Err("Tab not found or has no PTY".to_string());
+                    return Err(StopTabError::NotFound("Tab not found or has no PTY".to_string()));
                 }
             }
             StopSequenceStep::ScreenChange => {
@@ -424,6 +493,37 @@ mod tests {
         assert_eq!(
             stop_sequence_steps(&keys, true),
             vec![StopSequenceStep::Key("\x1b")]
+        );
+    }
+
+    #[test]
+    fn provider_refused_stop_maps_to_plain_words_refusal_never_internal_error() {
+        use super::{map_runtime_stop_error, StopTabError};
+        use crate::service::agent_runtime::model::RuntimeFailure;
+
+        let mapped = map_runtime_stop_error(RuntimeFailure::Refused(
+            "expected active turn id 01a2768d-efa1-73c2-9d98-372dcceb69c0 but found 01a2768d-f00d-7063-b7dd-a3474a585181".into(),
+        ));
+        assert_eq!(
+            mapped,
+            StopTabError::Refused {
+                code: "stop_refused",
+                message: "The agent couldn't stop this turn. Try again in a moment.".into(),
+            }
+        );
+        assert_eq!(
+            map_runtime_stop_error(RuntimeFailure::Refused("No active turn to interrupt".into())),
+            StopTabError::Refused {
+                code: "stop_refused",
+                message: "There is nothing running to stop.".into(),
+            }
+        );
+        assert_eq!(
+            map_runtime_stop_error(RuntimeFailure::Superseded),
+            StopTabError::Refused {
+                code: "stop_superseded",
+                message: "The session restarted while stopping. Check the chat before trying again.".into(),
+            }
         );
     }
 }

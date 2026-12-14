@@ -1562,6 +1562,12 @@ function userThread(value, expected) {
 function steerRefused(error, turn) {
   return error.code === -32600 && error.data == null && (error.message === "no active turn to steer" || error.message.startsWith(`expected active turn id \`${turn}\` but found \``) && error.message.endsWith("`"));
 }
+function expectedActiveTurnMismatch(error, expectedTurn) {
+  if (error.code !== -32600) return void 0;
+  const match = /^expected active turn id `?([^`\s]+)`? but found `?([^`\s]+)`?$/i.exec(error.message.trim());
+  if (!match || match[1] !== expectedTurn || !match[2] || match[2] === expectedTurn) return void 0;
+  return match[2];
+}
 function archivedResume(message) {
   const words = message.toLowerCase().split(/\s+/).map((word) => word.replace(/^[`"']+|[`"'.:;,]+$/g, ""));
   return words.some((word, index) => word === "codex" && words[index + 1] === "unarchive" || word === "session" && !!words[index + 1] && words[index + 2] === "is" && words[index + 3] === "archived");
@@ -5561,9 +5567,18 @@ function runtimeReduce(ctx, raw, frames) {
     if (turnId && state.abandoned?.includes(turnId)) continue;
     switch (frame.method) {
       case "turn/started": {
-        if (!turnId || state.completed.includes(turnId) || isSubTurn(state, ctx, params, turnId)) break;
+        if (!turnId || state.completed.includes(turnId)) break;
+        const rootTurnId = subTurnRoot(state, ctx, params, turnId);
+        if (rootTurnId) {
+          if (!state.completed.includes(rootTurnId) && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId)) {
+            state.reviewInnerTurnId = turnId;
+            events.push({ kind: "controlTurn", threadId, turnId: rootTurnId, controlTurnId: turnId });
+          }
+          break;
+        }
         events.push(...abandonOpenTurn(state, threadId, turnId));
         if (state.reviewModeTurnId && state.reviewModeTurnId !== turnId) delete state.reviewModeTurnId;
+        delete state.reviewInnerTurnId;
         state.activeTurnId = turnId;
         delete state.compacting;
         const settings = codexReportedSettings({ ...params, ...object2(params.turn) }, ctx.settings);
@@ -5573,7 +5588,17 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "turn/completed": {
-        if (!turnId || state.completed.includes(turnId) || isSubTurn(state, ctx, params, turnId)) break;
+        if (!turnId || state.completed.includes(turnId)) break;
+        const rootTurnId = subTurnRoot(state, ctx, params, turnId);
+        if (rootTurnId) {
+          if (state.reviewInnerTurnId === turnId) {
+            delete state.reviewInnerTurnId;
+            if (!state.completed.includes(rootTurnId) && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId)) {
+              events.push({ kind: "controlTurn", threadId, turnId: rootTurnId });
+            }
+          }
+          break;
+        }
         state.completed.push(turnId);
         if (state.activeTurnId && state.activeTurnId !== turnId) break;
         events.push(...interruptPendingCalls(state, threadId, turnId));
@@ -5581,6 +5606,7 @@ function runtimeReduce(ctx, raw, frames) {
         if (found) events.push({ kind: "chatItem", threadId, item: stamp(state, found, { ...params, turnId }) });
         delete state.review;
         delete state.reviewModeTurnId;
+        delete state.reviewInnerTurnId;
         delete state.activeTurnId;
         delete state.compacting;
         const failure2 = outputLimit(params.turn) ? object2(params.turn) : object2(object2(params.turn).error);
@@ -5712,6 +5738,10 @@ function runtimeReduce(ctx, raw, frames) {
         }
         if (rawItem.type === "exitedReviewMode" && turnId && state.reviewModeTurnId === turnId) {
           delete state.reviewModeTurnId;
+          if (state.reviewInnerTurnId) {
+            delete state.reviewInnerTurnId;
+            events.push({ kind: "controlTurn", threadId, turnId });
+          }
         }
         if (turnId && state.reviewModeTurnId === turnId && (frame.method === "item/started" || frame.method === "item/completed") && (rawItem.type === "userMessage" && !text2(rawItem.clientId) || frame.method === "item/started" && rawItem.type === "agentMessage" && !text2(rawItem.text))) {
           continue;
@@ -5794,9 +5824,10 @@ function newCompaction(state, turnId, form) {
 function missingFindings(state, next) {
   return state.review && findingsRow({ type: "exitedReviewMode", id: state.review.id, review: state.review.findings }, state.seq + 1, next);
 }
-function isSubTurn(state, ctx, params, turnId) {
+function subTurnRoot(state, ctx, params, turnId) {
   const rootTurnId = text2(object2(params.turn).rootTurnId);
-  return !!rootTurnId && rootTurnId !== turnId && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId || state.completed.includes(rootTurnId));
+  if (!rootTurnId || rootTurnId === turnId) return void 0;
+  return rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId || state.completed.includes(rootTurnId) ? rootTurnId : void 0;
 }
 function pendingStatus(state, threadId) {
   const statusLine = runningCallStatus(state);
@@ -5812,8 +5843,20 @@ function modelsResult(read2) {
   return models.length ? { kind: "models", models } : { kind: "done" };
 }
 function request(method, params, state = { stage: method }) {
-  const target = method === "turn/interrupt" ? { threadId: String(object2(params).threadId), turnId: String(object2(params).turnId) } : void 0;
-  return { action: { kind: "request", call: { method, params: json(params), ...target ? { target } : {} } }, state: json(state) };
+  return { action: { kind: "request", call: { method, params: json(params) } }, state: json(state) };
+}
+function controlTurnIdFor(ctx, threadId, turnId) {
+  return ctx.activeTurns.find((turn) => turn.threadId === threadId && turn.turnId === turnId)?.controlTurnId ?? turnId;
+}
+function interruptRequest(target, remaining, wireTurnId = target.controlTurnId ?? target.turnId, retriedExpectedTurnId = false) {
+  return {
+    action: { kind: "request", call: {
+      method: "turn/interrupt",
+      params: json({ threadId: target.threadId, turnId: wireTurnId }),
+      target: { threadId: target.threadId, turnId: target.turnId }
+    } },
+    state: json({ stage: "interrupt", current: { threadId: target.threadId, turnId: target.turnId }, wireTurnId, retriedExpectedTurnId, remaining })
+  };
 }
 function settingsParams(ctx, settings, instructions, windowsSandbox) {
   instructions = codexNeighborReadInstructions(ctx, codexRestrictedCliInstructions(ctx, instructions));
@@ -5947,12 +5990,13 @@ function planOperation(ctx, op) {
     case "submitTurn": {
       const params = turnParams(ctx, op);
       if (!op.activeTurnId) return request("turn/start", params);
-      return request("turn/steer", { threadId: op.threadId, clientUserMessageId: op.sendId, input: params.input, expectedTurnId: op.activeTurnId });
+      const expectedTurnId = controlTurnIdFor(ctx, op.threadId, op.activeTurnId);
+      return request("turn/steer", { threadId: op.threadId, clientUserMessageId: op.sendId, input: params.input, expectedTurnId }, { stage: "turn/steer", expectedTurnId });
     }
     case "interrupt": {
       const turns = interruptTargets(ctx, op.threadId);
       if (!turns.length) fail3("provider_refused", "No active turn to interrupt");
-      return request("turn/interrupt", { threadId: turns[0].threadId, turnId: turns[0].turnId }, { stage: "interrupt", remaining: turns.slice(1) });
+      return interruptRequest(turns[0], turns.slice(1));
     }
     case "answerQuestion":
       return { action: { kind: "questionAnswer", input: questionAnswerInput(op.itemId, op.answers) }, state: null };
@@ -6061,13 +6105,23 @@ function respondOperation(ctx, op, raw, reply) {
     if (op.kind === "readHistory" && state.stage === "goal") return historyComplete(op, state);
     if (op.kind === "readHistory" && ["turns", "items"].includes(String(state.stage)) && reply.error.code === -32601)
       return historyComplete(op, { items: [], openItems: [] });
-    if (op.kind === "submitTurn" && state.stage === "turn/steer" && op.activeTurnId && steerRefused(reply.error, op.activeTurnId))
+    if (op.kind === "interrupt" && state.stage === "interrupt" && state.retriedExpectedTurnId !== true) {
+      const current = object2(state.current);
+      const currentThread = text2(current.threadId);
+      const currentTurn = text2(current.turnId);
+      const sentTurn = text2(state.wireTurnId) ?? currentTurn;
+      const actualTurn = currentThread && currentTurn && sentTurn ? expectedActiveTurnMismatch(reply.error, sentTurn) : void 0;
+      if (actualTurn && currentThread && currentTurn)
+        return continuation(interruptRequest({ threadId: currentThread, turnId: currentTurn }, list(state.remaining), actualTurn, true));
+    }
+    const steerExpectedTurn = text2(state.expectedTurnId) ?? (op.kind === "submitTurn" ? op.activeTurnId : void 0);
+    if (op.kind === "submitTurn" && state.stage === "turn/steer" && steerExpectedTurn && steerRefused(reply.error, steerExpectedTurn))
       return continuation(request("turn/start", turnParams(ctx, op)), true);
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive", { threadId: op.threadId }, { stage: "unarchive", ...state.windowsSandbox === "mxc" ? { windowsSandbox: "mxc" } : {} }));
     if (op.kind === "submitTurn" && isReviewTurn(reply.error))
       return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.", true);
-    return refused(reply.error.message, op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error, op.activeTurnId));
+    return refused(reply.error.message, op.kind === "submitTurn" && state.stage === "turn/steer" && !!steerExpectedTurn && steerRefused(reply.error, steerExpectedTurn));
   }
   const value = object2(reply.value);
   if (op.kind === "openThread" || op.kind === "resumeThread") {
@@ -6120,7 +6174,14 @@ function respondOperation(ctx, op, raw, reply) {
     }
     case "interrupt": {
       const turns = list(state.remaining).map(object2);
-      if (turns.length) return continuation(request("turn/interrupt", { threadId: turns[0].threadId, turnId: turns[0].turnId }, { stage: "interrupt", remaining: turns.slice(1) }));
+      if (turns.length) {
+        const nextTurn = {
+          threadId: String(turns[0].threadId),
+          turnId: String(turns[0].turnId),
+          ...text2(turns[0].controlTurnId) ? { controlTurnId: text2(turns[0].controlTurnId) } : {}
+        };
+        return continuation(interruptRequest(nextTurn, turns.slice(1)));
+      }
       return { kind: "complete", result: { kind: "done" } };
     }
     case "forkThread": {

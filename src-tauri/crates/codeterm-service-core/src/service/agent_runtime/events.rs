@@ -46,6 +46,11 @@ pub enum RuntimeEvent {
         completed_at: Option<u64>,
         parent_thread_id: Option<String>,
     },
+    ControlTurnUpdated {
+        thread_id: String,
+        turn_id: String,
+        control_turn_id: Option<String>,
+    },
     ItemUpdated {
         thread_id: String,
         item: ChatMsg,
@@ -547,6 +552,15 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
             completed_at: *completed_at,
             parent_thread_id: parent_thread_id.clone(),
         },
+        AgentRuntimeEvent::ControlTurn {
+            thread_id,
+            turn_id,
+            control_turn_id,
+        } => RuntimeEvent::ControlTurnUpdated {
+            thread_id: thread_id.clone(),
+            turn_id: turn_id.clone(),
+            control_turn_id: control_turn_id.clone(),
+        },
         AgentRuntimeEvent::SendEvidence {
             item_id,
             thread_id,
@@ -755,7 +769,8 @@ pub fn fold(maps: &mut RuntimeMaps, epoch: u64, event: &RuntimeEvent) {
             item.kind = "compaction".into();
             upsert_item(maps, thread_id, item);
         }
-        RuntimeEvent::ThreadReverted { .. }
+        RuntimeEvent::ControlTurnUpdated { .. }
+        | RuntimeEvent::ThreadReverted { .. }
         | RuntimeEvent::CommandsChanged { .. }
         | RuntimeEvent::SessionTitleUpdated { .. }
         | RuntimeEvent::PromptSuggestionOffered { .. }
@@ -821,6 +836,21 @@ pub fn observe(context: &mut RuntimeContext, event: &RuntimeEvent) {
             }
         }
     }
+    if let RuntimeEvent::ControlTurnUpdated {
+        thread_id,
+        turn_id,
+        control_turn_id,
+    } = event
+    {
+        if let Some(active) = context
+            .active_turns
+            .iter_mut()
+            .find(|turn| &turn.thread_id == thread_id && &turn.turn_id == turn_id)
+        {
+            active.control_turn_id = control_turn_id.clone();
+        }
+        return;
+    }
     use codeterm_plugin::agent_runtime::{RuntimeActiveTurn, RuntimeThreadParent};
     let RuntimeEvent::TurnUpdated {
         thread_id,
@@ -850,6 +880,11 @@ pub fn observe(context: &mut RuntimeContext, event: &RuntimeEvent) {
             turn.thread_id != *thread_id || turn_id.as_ref().is_some_and(|id| id != &turn.turn_id)
         });
     } else if let Some(turn_id) = turn_id {
+        let existing_control = context
+            .active_turns
+            .iter()
+            .find(|turn| &turn.thread_id == thread_id && &turn.turn_id == turn_id)
+            .and_then(|turn| turn.control_turn_id.clone());
         context
             .active_turns
             .retain(|turn| turn.thread_id != *thread_id);
@@ -862,6 +897,7 @@ pub fn observe(context: &mut RuntimeContext, event: &RuntimeEvent) {
             thread_id: thread_id.clone(),
             turn_id: turn_id.clone(),
             parent_thread_id: parent,
+            control_turn_id: existing_control,
         });
     }
 }

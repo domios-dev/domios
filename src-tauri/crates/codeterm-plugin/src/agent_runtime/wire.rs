@@ -860,6 +860,15 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         status_line: Option<String>,
     },
+    /// Sets or clears the inner protocol turn address (e.g. an inline review sub-turn)
+    /// used only when addressing interrupt/steer on an already-active outer turn.
+    ControlTurn {
+        thread_id: String,
+        turn_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        control_turn_id: Option<String>,
+    },
     SendEvidence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -1079,6 +1088,9 @@ pub struct RuntimeActiveTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent_thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub control_turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

@@ -941,6 +941,7 @@ pub fn validate_runtime_reduction(
                 thread_id
             }
             AgentRuntimeEvent::TurnState { thread_id, .. }
+            | AgentRuntimeEvent::ControlTurn { thread_id, .. }
             | AgentRuntimeEvent::Notice { thread_id, .. }
             | AgentRuntimeEvent::Usage { thread_id, .. }
             | AgentRuntimeEvent::Context { thread_id, .. }
@@ -1160,6 +1161,7 @@ pub fn validate_active_turns(ctx: &RuntimeContext) -> Result<(), RuntimeFailure>
     for turn in &ctx.active_turns {
         if !identifier(&turn.thread_id)
             || !identifier(&turn.turn_id)
+            || turn.control_turn_id.as_deref().is_some_and(|id| !identifier(id))
             || !threads.insert(&turn.thread_id)
         {
             return Err(invalid("invalid active turn roster"));

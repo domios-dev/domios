@@ -106,10 +106,101 @@ assert.equal(
   live(entered,exited("Reviewer failed to output a response."),answer("Review was interrupted."),ended("interrupted"),subTurnStarted).last,
   "idle",
 );
-// Sub-turn turn/started arriving while only ctx.activeTurnId knows about the review turn is also ignored.
+// Sub-turn turn/started arriving while only ctx.activeTurnId knows about the review turn records
+// the inner control turn address without opening a second visible turn.
 {
   const early = plain(hooks.runtimeReduce({...ctx,activeTurnId:"r"},null,[subTurnStarted]));
-  assert.deepEqual(early.events,[]);
+  assert.deepEqual(early.events,[{kind:"controlTurn",threadId:"root",turnId:"r",controlTurnId:"r-sub"}]);
+}
+// Stop before the inner turn started, during the inner turn, and after the inner turn ended
+// before the outer review turn completed.
+{
+  const interruptOp: Operation = {kind:"interrupt",threadId:"root",activeTurnId:"r"};
+  const subTurnCompleted: RuntimeFrame = {
+    kind:"notification",method:"turn/completed",
+    params:{threadId:"root",turn:{id:"r-sub",rootTurnId:"r",status:"completed",items:[],error:null}},
+  };
+  let state: JsonValue = null;
+  let activeTurns: {threadId:string;turnId:string;controlTurnId?:string}[] = [{threadId:"root",turnId:"r"}];
+  const applyControl = (events: readonly import("@codeterm/plugin-sdk").AgentEvent[]) => {
+    for (const event of events) {
+      if (event.kind === "controlTurn") {
+        activeTurns = activeTurns.map(turn =>
+          turn.threadId === event.threadId && turn.turnId === event.turnId
+            ? {threadId:turn.threadId,turnId:turn.turnId,...(event.controlTurnId ? {controlTurnId:event.controlTurnId} : {})}
+            : turn);
+      }
+    }
+  };
+  const stepReduce = (frame: RuntimeFrame) => {
+    const out = plain(hooks.runtimeReduce({...ctx,activeTurnId:"r",activeTurns},state,[frame]));
+    state = out.state;
+    applyControl(out.events);
+    return out.events;
+  };
+  // 1. Before inner turn starts: Stop targets outer turn id "r".
+  stepReduce(entered);
+  const beforePlan = plain(hooks.runtimePlan({...ctx,activeTurnId:"r",activeTurns},interruptOp));
+  assert.equal(beforePlan.action.kind,"request");
+  if (beforePlan.action.kind === "request") {
+    assert.deepEqual(beforePlan.action.call.params,{threadId:"root",turnId:"r"});
+    assert.deepEqual(beforePlan.action.call.target,{threadId:"root",turnId:"r"});
+  }
+  // 2. During inner turn: outer turn stays "r", Stop & steer address inner turn "r-sub".
+  const duringEvents = stepReduce(subTurnStarted);
+  assert.deepEqual(duringEvents,[{kind:"controlTurn",threadId:"root",turnId:"r",controlTurnId:"r-sub"}]);
+  const duringPlan = plain(hooks.runtimePlan({...ctx,activeTurnId:"r",activeTurns},interruptOp));
+  assert.equal(duringPlan.action.kind,"request");
+  if (duringPlan.action.kind === "request") {
+    assert.deepEqual(duringPlan.action.call.params,{threadId:"root",turnId:"r-sub"});
+    assert.deepEqual(duringPlan.action.call.target,{threadId:"root",turnId:"r"});
+  }
+  const steerDuring: Operation = {kind:"submitTurn",threadId:"root",sendId:"s-review",input:{text:"hi",attachments:[]},settings:{},activeTurnId:"r"};
+  const steerPlan = plain(hooks.runtimePlan({...ctx,activeTurnId:"r",activeTurns},steerDuring));
+  assert.equal(steerPlan.action.kind,"request");
+  if (steerPlan.action.kind === "request") {
+    assert.equal(steerPlan.action.call.method,"turn/steer");
+    assert.equal((steerPlan.action.call.params as Record<string,unknown>).expectedTurnId,"r-sub");
+  }
+  // 3a. After inner turn ends (via sub-turn turn/completed) before outer completes: inner id forgotten, Stop addresses outer "r".
+  const afterSubEnd = stepReduce(subTurnCompleted);
+  assert.deepEqual(afterSubEnd,[{kind:"controlTurn",threadId:"root",turnId:"r"}]);
+  const afterPlan = plain(hooks.runtimePlan({...ctx,activeTurnId:"r",activeTurns},interruptOp));
+  assert.equal(afterPlan.action.kind,"request");
+  if (afterPlan.action.kind === "request") {
+    assert.deepEqual(afterPlan.action.call.params,{threadId:"root",turnId:"r"});
+    assert.deepEqual(afterPlan.action.call.target,{threadId:"root",turnId:"r"});
+  }
+  // 3b. Exited review mode without a separate sub-turn turn/completed also forgets the inner id.
+  stepReduce(subTurnStarted);
+  assert.equal(activeTurns[0].controlTurnId,"r-sub");
+  const afterExit = stepReduce(exited(FINDINGS));
+  assert.ok(afterExit.some(event => event.kind === "controlTurn" && event.turnId === "r" && !event.controlTurnId));
+  assert.equal(activeTurns[0].controlTurnId,undefined);
+  // 4. Fallback: if Codex still answers "expected active turn id X but found Y" (with or without backticks),
+  // retry ONCE with Y and NEVER a second time.
+  for (const mismatchMessage of [
+    "expected active turn id r but found r-sub",
+    "expected active turn id `r` but found `r-sub`",
+  ]) {
+    const staleCtx: RuntimeContext = {...ctx,activeTurnId:"r",activeTurns:[{threadId:"root",turnId:"r"}]};
+    const first = plain(hooks.runtimePlan(staleCtx,interruptOp));
+    const retry = plain(hooks.runtimeResponse(staleCtx,interruptOp,first.state,{
+      kind:"error",error:{code:-32600,message:mismatchMessage},
+    }));
+    assert.equal(retry.kind,"continue");
+    if (retry.kind === "continue") {
+      assert.equal(retry.plan.action.kind,"request");
+      if (retry.plan.action.kind === "request") {
+        assert.deepEqual(retry.plan.action.call.params,{threadId:"root",turnId:"r-sub"});
+        assert.deepEqual(retry.plan.action.call.target,{threadId:"root",turnId:"r"});
+      }
+      const secondRefusal = plain(hooks.runtimeResponse(staleCtx,interruptOp,retry.plan.state,{
+        kind:"error",error:{code:-32600,message:"expected active turn id r-sub but found r-sub-2"},
+      }));
+      assert.equal(secondRefusal.kind,"refused");
+    }
+  }
 }
 // A genuinely new turn after the review finishes still opens and completes normally.
 {

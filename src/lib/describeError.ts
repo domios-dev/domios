@@ -465,6 +465,14 @@ function describeCommandRefusal(kind: string, providerName?: string, message?: s
         : "Context compaction could not finish. Try again in a moment.";
     }
     case "compact_unconfirmed": return "Compaction wasn't confirmed. Wait a moment before trying again.";
+    case "stop_refused": {
+      const clean = message?.trim();
+      return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(clean)
+        ? clean
+        : "The agent couldn't stop this turn. Try again in a moment.";
+    }
+    case "stop_superseded": return "The session restarted while stopping. Check the chat before trying again.";
+    case "stop_unconfirmed": return "The agent didn't confirm that it stopped. Wait a moment and try again.";
     default: return null;
   }
 }

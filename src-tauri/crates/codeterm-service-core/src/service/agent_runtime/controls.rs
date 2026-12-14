@@ -700,8 +700,11 @@ pub fn interrupt(svc: &ServiceContext, tab: &str) -> Result<bool, String> {
     })
 }
 
-pub(crate) fn stop(svc: &ServiceContext, tab: &str) -> Result<InterruptOutcome, String> {
-    interrupt::interrupt(svc, tab)
+pub(crate) fn stop_typed(
+    svc: &ServiceContext,
+    tab: &str,
+) -> Result<InterruptOutcome, RuntimeFailure> {
+    interrupt::interrupt_typed(svc, tab)
 }
 
 pub(super) fn observe_event(session: &engine::Session, event: &super::events::RuntimeEvent) {

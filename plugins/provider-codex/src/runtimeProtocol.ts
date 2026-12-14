@@ -27,6 +27,14 @@ export function steerRefused(error: {code: number; message: string; data?: unkno
     || (error.message.startsWith(`expected active turn id \`${turn}\` but found \``) && error.message.endsWith("`")));
 }
 
+/** Extracts the active turn id Codex names when a turn-addressed call sees a different active turn. */
+export function expectedActiveTurnMismatch(error: {code: number; message: string; data?: unknown}, expectedTurn: string): string | undefined {
+  if (error.code !== -32600) return undefined;
+  const match = /^expected active turn id `?([^`\s]+)`? but found `?([^`\s]+)`?$/i.exec(error.message.trim());
+  if (!match || match[1] !== expectedTurn || !match[2] || match[2] === expectedTurn) return undefined;
+  return match[2];
+}
+
 export function archivedResume(message: string): boolean {
   const words = message.toLowerCase().split(/\s+/).map(word => word.replace(/^[`"']+|[`"'.:;,]+$/g,""));
   return words.some((word,index) => (word === "codex" && words[index+1] === "unarchive")

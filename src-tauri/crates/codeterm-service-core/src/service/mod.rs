@@ -243,7 +243,10 @@ pub mod startup_lease;
 pub mod startup_nudge;
 pub mod status_reconciliation;
 pub mod stop_execution;
-pub use stop_execution::stop_agent_turn as stop_execution_stop_agent_turn;
+pub use stop_execution::{
+    stop_agent_turn as stop_execution_stop_agent_turn,
+    stop_agent_turn_typed as stop_execution_stop_agent_turn_typed, StopTabError,
+};
 mod tab_status_events;
 pub(crate) mod tab_stop;
 pub mod turn_resume;
