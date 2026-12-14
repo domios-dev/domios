@@ -162,10 +162,7 @@ impl ServiceContext {
     }
 
     fn tab_has_observed_background_work(&self, tab_id: &str) -> bool {
-        self.mux
-            .read()
-            .get_tab(tab_id)
-            .is_some_and(|tab| !tab.provider_signals.background.is_empty())
+        background_work::has_active(self, tab_id)
     }
 
     fn tab_has_active_agent_turn(&self, tab_id: &str) -> bool {

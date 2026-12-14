@@ -164,3 +164,20 @@ it("exposes a Details toggle on composer send failures that reveals the redacted
     host.remove();
   }
 });
+
+it("shows a refused Stop in plain words without HTTP 500, URLs, or raw JSON", () => {
+  const io = ports();
+  const notice = createChatErrorNotice("stop-refused-tab", io);
+  notice.show(`/api/tabs/151dc99e/stop -> HTTP 409: ${JSON.stringify({
+    ok: false,
+    error: {
+      code: "stop_refused",
+      message: "The agent couldn't stop this turn. Try again in a moment.",
+    },
+  })}`);
+  expect(io.report).toHaveBeenCalledWith({
+    title: "That didn't go through",
+    detail: "The agent couldn't stop this turn. Try again in a moment.",
+    raw: "",
+  });
+});

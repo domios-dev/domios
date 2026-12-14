@@ -161,9 +161,16 @@ pub(super) fn should_settle_tool(
     turn: Option<&str>,
     include_unscoped: bool,
 ) -> bool {
+    let backgrounded = row
+        .tool_input
+        .as_ref()
+        .and_then(|input| input.get("background_is_backgrounded"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
     row.tool_status.as_deref() == Some("running")
         && match (turn, row.tool_flow_id.as_deref()) {
             (None, _) => true,
+            (Some(_), _) if backgrounded => false,
             (Some(ended), Some(flow)) => flow == ended,
             (Some(_), None) => include_unscoped,
         }

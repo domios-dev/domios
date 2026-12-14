@@ -105,6 +105,7 @@ interface UnpackedError {
   cause?: string;
   detailRaw?: string;
   reported?: string;
+  errorText?: string;
   tabState?: string;
   promptQuestion?: string;
   promptKind?: string;
@@ -183,6 +184,7 @@ function unpack(input: unknown): UnpackedError {
     cause: typeof effectiveDetail?.cause === "string" ? effectiveDetail.cause : typeof detail?.cause === "string" ? detail.cause : undefined,
     detailRaw: typeof detail?.raw === "string" ? detail.raw : undefined,
     reported: typeof effectiveDetail?.message === "string" ? effectiveDetail.message : typeof detail?.message === "string" ? detail.message : undefined,
+    errorText: typeof errorField === "string" && !errorObject ? nonEmptyString(errorField) : undefined,
     tabState: nonEmptyString(object?.tab_state) ?? nonEmptyString(detail?.tab_state),
     promptQuestion: nonEmptyString(object?.prompt_question) ?? nonEmptyString(detail?.prompt_question)
       ?? nonEmptyString(object?.question) ?? nonEmptyString(detail?.question),
@@ -331,12 +333,19 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
   }
   if (kind === "tab_busy") {
-    const busyCause = ({
+    const reason = unpacked.reason?.toLowerCase() ?? "";
+    const reportedBackground = reason === "tab_busy_background_work" && unpacked.errorText
+      && unpacked.errorText.startsWith("Background work is running")
+      && unpacked.errorText.length <= 240
+      && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(unpacked.errorText)
+      ? unpacked.errorText
+      : undefined;
+    const busyCause = reportedBackground ?? ({
       tab_busy_working: "The agent is working.",
-      tab_busy_background_work: "Background work is running.",
+      tab_busy_background_work: "Background work is running. Stop it or wait for it to finish before sleeping this tab.",
       tab_busy_sending_message: "A message is being sent.",
       tab_busy_awaiting_answer: "It is waiting for your answer.",
-    } as Record<string, string>)[unpacked.reason?.toLowerCase() ?? ""] ?? "The agent is working.";
+    } as Record<string, string>)[reason] ?? "The agent is working.";
     return { title: "This tab can't sleep yet", cause: busyCause, actions: [], raw: "" };
   }
   if (kind === "protected_tab") return { title: "Pinned tabs stay awake", cause: "", actions: [], raw: "" };
@@ -446,6 +455,7 @@ function describeCommandRefusal(kind: string, providerName?: string, message?: s
   switch (kind) {
     case "clear_extra_input": return "/clear takes no text after it";
     case "clear_agent_working": return "The agent is working. Stop it or wait, then clear.";
+    case "clear_background_work": return "Background work is running. Stop it or wait, then clear.";
     case "clear_waiting_for_answer": return "Answer the question first, then clear.";
     case "clear_message_in_flight": return "A message is still being sent. Wait for it, then clear.";
     case "clear_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
@@ -465,6 +475,14 @@ function describeCommandRefusal(kind: string, providerName?: string, message?: s
         : "Context compaction could not finish. Try again in a moment.";
     }
     case "compact_unconfirmed": return "Compaction wasn't confirmed. Wait a moment before trying again.";
+    case "stop_refused": {
+      const clean = message?.trim();
+      return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/i.test(clean)
+        ? clean
+        : "The agent couldn't stop this turn. Try again in a moment.";
+    }
+    case "stop_superseded": return "The session restarted while stopping. Check the chat before trying again.";
+    case "stop_unconfirmed": return "The agent didn't confirm that it stopped. Wait a moment and try again.";
     default: return null;
   }
 }

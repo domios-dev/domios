@@ -4,6 +4,45 @@ use super::super::{
 };
 use super::*;
 
+static RETIRED_EPOCHS: LazyLock<Mutex<HashMap<String, (String, u64)>>> =
+    LazyLock::new(Default::default);
+
+fn remember_retired_epoch(svc: &ServiceContext, tab: &str, nonce: &str, epoch: u64) {
+    let tab_present = svc.mux.read().get_tab(tab).is_some();
+    let mut epochs = RETIRED_EPOCHS.lock();
+    if !tab_present || nonce.is_empty() || epoch == 0 {
+        if !tab_present {
+            epochs.remove(tab);
+        }
+        return;
+    }
+    let entry = epochs
+        .entry(tab.to_owned())
+        .or_insert_with(|| (nonce.to_owned(), 0));
+    if entry.0 == nonce {
+        entry.1 = entry.1.max(epoch);
+    } else {
+        *entry = (nonce.to_owned(), epoch);
+    }
+}
+
+pub(super) fn initial_state(
+    tab: &str,
+    nonce: &str,
+    thread: Option<String>,
+    saved_state: Option<&Value>,
+) -> RuntimeState {
+    let mut state = RuntimeState::unloaded(thread);
+    state.restore_timing(saved_state);
+    let floor = RETIRED_EPOCHS
+        .lock()
+        .get(tab)
+        .filter(|(saved_nonce, _)| saved_nonce == nonce)
+        .map_or(0, |(_, epoch)| *epoch);
+    state.epoch = state.epoch.max(floor);
+    state
+}
+
 struct SwitchRetirement {
     source: crate::service::messenger::switch_handoff::SwitchSourceAuthority,
     context: RuntimeContext,
@@ -257,17 +296,52 @@ async fn stop_session_scoped(
             .and_then(|result| result)
     };
     login::forget(&session);
-    {
+    let retired_epoch = {
         let mut state = session.state.lock();
         state.failure_code = None;
-        state.phase = RuntimePhase::Unloaded {
-            reason: Some("Runtime stopped".into()),
-        };
-    }
-    let nonce = session.context.lock().binding_nonce.clone();
+        state.phase = RuntimePhase::Unloaded { reason: None };
+        state.epoch
+    };
+    let (nonce, thread_id, context_epoch) = {
+        let context = session.context.lock();
+        (
+            context.binding_nonce.clone(),
+            context.thread_id.clone(),
+            context.epoch,
+        )
+    };
+    remember_retired_epoch(svc, tab, &nonce, retired_epoch.max(context_epoch));
     svc.chat_send_ledger
         .mark_rpc_launch_ended(tab, Some(&nonce));
+    crate::service::background_work::invalidate_runtime_session(
+        svc,
+        tab,
+        thread_id.as_deref(),
+        &nonce,
+    );
     session.control_changes.send_replace(());
     session.process.close();
     cli_cleanup
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::multiplexer::state::MultiplexerState;
+    use crate::service::test_fixture::ServiceFixture;
+
+    #[test]
+    fn retired_epoch_floor_keeps_sleep_wake_epochs_monotonic_for_same_binding() {
+        let (mux, tab) = MultiplexerState::new();
+        let fixture = ServiceFixture::new(mux);
+        remember_retired_epoch(&fixture.service, &tab, "nonce-a", 3);
+        let woken = initial_state(&tab, "nonce-a", Some("thread".into()), None);
+        assert_eq!(woken.epoch, 3);
+        let other_nonce = initial_state(&tab, "nonce-b", Some("thread".into()), None);
+        assert_eq!(other_nonce.epoch, 0);
+        fixture.service.mux.write().remove_tab(&tab);
+        remember_retired_epoch(&fixture.service, &tab, "nonce-a", 4);
+        let after_close = initial_state(&tab, "nonce-a", Some("thread".into()), None);
+        assert_eq!(after_close.epoch, 0);
+    }
 }

@@ -129,6 +129,13 @@ impl RuntimeRestartExt for ServiceContext {
         );
         if !clear {
             self.require_background_work_safe(tab_id, force)?;
+            if force {
+                crate::service::background_work::force_notice(
+                    self,
+                    tab_id,
+                    &crate::service::background_work::running(self, tab_id),
+                );
+            }
         }
         let tab = self
             .mux

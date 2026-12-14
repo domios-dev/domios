@@ -120,6 +120,42 @@ impl BackgroundRoster {
             self.completed.insert(id.clone());
         }
     }
+
+    /// Moves a live task that dropped out of runtime membership out of `running`
+    /// so a lost task cannot keep blocking guards forever.
+    pub fn mark_unknown(&mut self, id: &str, label: &str) {
+        if id.is_empty() || id.len() > 256 {
+            return;
+        }
+        let fallback: String = label.trim().chars().take(256).collect();
+        if let Some(existing) = self.running.remove(id) {
+            let resolved = if fallback.is_empty() {
+                existing
+            } else {
+                fallback
+            };
+            if self.unknown.len() >= LIMIT && !self.unknown.contains_key(id) {
+                if let Some((removed, _)) = self.unknown.pop_first() {
+                    self.prune_details(&removed);
+                }
+            }
+            self.unknown.insert(id.to_owned(), resolved);
+            if self.completed.len() >= LIMIT && !self.completed.contains(id) {
+                self.completed.pop_first();
+            }
+            self.completed.insert(id.to_owned());
+        } else if !self.ended.contains_key(id) {
+            if self.unknown.len() >= LIMIT && !self.unknown.contains_key(id) {
+                if let Some((removed, _)) = self.unknown.pop_first() {
+                    self.prune_details(&removed);
+                }
+            }
+            let entry = self.unknown.entry(id.to_owned()).or_default();
+            if !fallback.is_empty() {
+                *entry = fallback;
+            }
+        }
+    }
     pub fn observe(&mut self, observation: &BackgroundWorkObservation, label: &str) {
         if observation.state == BackgroundWorkState::SessionBoundary {
             self.invalidate();

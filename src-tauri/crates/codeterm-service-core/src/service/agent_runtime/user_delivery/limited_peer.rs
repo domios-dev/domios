@@ -25,7 +25,7 @@ pub(super) fn hold(svc: &ServiceContext, tab: &str, session: &Session) -> Option
         .mux
         .read()
         .get_tab(tab)
-        .is_some_and(|tab| !tab.provider_signals.background.running.is_empty());
+        .is_some_and(crate::service::background_work::has_active_for_tab);
     if works {
         return Some(BACKGROUND_HOLD);
     }

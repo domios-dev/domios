@@ -147,6 +147,16 @@ impl RuntimeFailure {
     pub(crate) fn retained_refusal(reason: &str) -> Self {
         Self::Refused(reason.trim_start_matches(REFUSED_PREFIX).to_owned())
     }
+
+    /// An exit Domios asked for (sleep, stop, shutdown, respawn) is never a failure.
+    pub(crate) fn is_requested_stop(&self) -> bool {
+        matches!(
+            self,
+            Self::ProcessExited {
+                requested: true, ..
+            } | Self::StoppedByPerson
+        )
+    }
 }
 
 impl std::fmt::Display for RuntimeFailure {
@@ -399,7 +409,9 @@ impl RuntimeFailure {
             Self::Deadline => Code::Deadline,
             Self::SpawnFailed { .. }
             | Self::OwnedCleanupPending(_)
-            | Self::ProcessExited { .. }
+            | Self::ProcessExited {
+                requested: false, ..
+            }
             | Self::PipeEof
             | Self::PipeFailure { .. }
             | Self::SseEventTooLarge { .. }
@@ -414,7 +426,10 @@ impl RuntimeFailure {
             Self::ModelUnavailable { .. } => Code::ModelUnavailable,
             Self::SessionLoadRefused(_) => Code::SessionLoadRefused,
             Self::SessionStoreUnavailable { .. } => Code::SessionStoreUnavailable,
-            Self::StoppedByPerson => return None,
+            Self::ProcessExited {
+                requested: true, ..
+            }
+            | Self::StoppedByPerson => return None,
             Self::Superseded => Code::BindingMismatch,
         })
     }
@@ -673,6 +688,13 @@ impl RuntimeState {
     pub fn unload(&mut self, epoch: u64, reason: &RuntimeFailure) -> bool {
         if self.epoch != epoch || matches!(self.phase, RuntimePhase::Unloaded { .. }) {
             return false;
+        }
+        if reason.is_requested_stop() {
+            self.failure_code = None;
+            self.store_mismatch = None;
+            self.restore_state = None;
+            self.phase = RuntimePhase::Unloaded { reason: None };
+            return true;
         }
         self.failure_code = reason.code();
         self.store_mismatch = store_mismatch_from(reason);

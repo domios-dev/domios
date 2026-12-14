@@ -572,6 +572,9 @@ fn apply(
                 });
             }
             if live {
+                if crate::service::background_work::observe_runtime_item(svc, &context, &item) {
+                    session.control_changes.send_replace(());
+                }
                 if let Some(outcome) =
                     crate::service::worker_ack::ack_failure::ack_tool_outcome(&item)
                 {

@@ -185,17 +185,21 @@ impl ServiceContext {
         let svc = self.clone();
         let tab_id = tab_id.to_string();
         crate::service::blocking::run(move || {
-            let tab_id = {
+            let (tab_id, is_worker) = {
                 let mux = svc.mux.read();
                 let id = mux.resolve_tab_id(&tab_id).unwrap_or(tab_id);
                 scope.check(&mux, &id)?;
-                id
+                let is_worker = mux
+                    .get_tab(&id)
+                    .is_some_and(|tab| tab.role == Some(AgentRole::Worker));
+                (id, is_worker)
             };
             if !confirmed
-                && !svc
+                && (!svc
                     .in_progress_assignments_for_tab(&tab_id)
                     .map_err(|error| error.to_string())?
                     .is_empty()
+                    || (!is_worker && crate::service::background_work::has_active(&svc, &tab_id)))
             {
                 return Ok(false);
             }
@@ -203,6 +207,28 @@ impl ServiceContext {
             Ok(true)
         })
         .await
+    }
+
+    pub fn tab_close_confirmation_message(&self, tab_id: &str) -> Option<&'static str> {
+        let (resolved, is_worker) = {
+            let mux = self.mux.read();
+            let resolved = mux
+                .resolve_tab_id(tab_id)
+                .unwrap_or_else(|| tab_id.to_string());
+            let is_worker = mux
+                .get_tab(&resolved)
+                .is_some_and(|tab| tab.role == Some(AgentRole::Worker));
+            (resolved, is_worker)
+        };
+        if is_worker {
+            return None;
+        }
+        let has_assignments = self
+            .in_progress_assignments_for_tab(&resolved)
+            .map(|items| !items.is_empty())
+            .unwrap_or(false);
+        (!has_assignments && crate::service::background_work::has_active(self, &resolved))
+            .then_some("Background work is running in this tab. Close anyway?")
     }
 
     pub(crate) fn close_tab_as_owner(&self, tab_id: &str) -> Result<(), String> {

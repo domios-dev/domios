@@ -262,7 +262,7 @@ test("tab sleep refusals map typed codes without tab ids or raw transport text",
   const tabId = "QaMt-98765432";
   const cases: Array<[string, string | undefined, string, string]> = [
     ["tab_busy", "tab_busy_working", "This tab can't sleep yet", "The agent is working."],
-    ["tab_busy", "tab_busy_background_work", "This tab can't sleep yet", "Background work is running."],
+    ["tab_busy", "tab_busy_background_work", "This tab can't sleep yet", "Background work is running. Stop it or wait for it to finish before sleeping this tab."],
     ["tab_busy", "tab_busy_sending_message", "This tab can't sleep yet", "A message is being sent."],
     ["tab_busy", "tab_busy_awaiting_answer", "This tab can't sleep yet", "It is waiting for your answer."],
     ["protected_tab", undefined, "Pinned tabs stay awake", ""],
@@ -283,6 +283,15 @@ test("tab sleep refusals map typed codes without tab ids or raw transport text",
     assert.equal(view.raw, "", `${code}/${reason} must not expose raw error or tab id`);
     assert.doesNotMatch(`${view.title} ${view.cause}`, new RegExp(`${tabId}|/api/|HTTP|opaque`, "i"));
   }
+  const namedBg = describeError(`/api/tabs/${tabId}/sleep → HTTP 409: ${JSON.stringify({
+    ok: false,
+    code: "tab_busy",
+    reason: "tab_busy_background_work",
+    error: "Background work is running (npm run dev). Stop it or wait for it to finish before sleeping this tab.",
+  })}`, { operation: "putting this tab to sleep" });
+  assert.equal(namedBg.title, "This tab can't sleep yet");
+  assert.equal(namedBg.cause, "Background work is running (npm run dev). Stop it or wait for it to finish before sleeping this tab.");
+  assert.equal(namedBg.raw, "");
 });
 
 test("a Node.js copy that did not start is tried again, not blamed on the connection or the system", () => {
@@ -311,6 +320,7 @@ test("refused /clear and /compact map typed codes to one plain line without gene
   const cases: Array<[string, string, string]> = [
     ["clear_extra_input", "Fixture", "/clear takes no text after it"],
     ["clear_agent_working", "Fixture", "The agent is working. Stop it or wait, then clear."],
+    ["clear_background_work", "Fixture", "Background work is running. Stop it or wait, then clear."],
     ["clear_waiting_for_answer", "Fixture", "Answer the question first, then clear."],
     ["clear_message_in_flight", "Fixture", "A message is still being sent. Wait for it, then clear."],
     ["clear_conversation_moved", "Fixture", "This chat already shows another conversation. Look at it, then try again."],

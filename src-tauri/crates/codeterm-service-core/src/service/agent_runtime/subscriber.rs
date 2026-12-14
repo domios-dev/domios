@@ -108,7 +108,11 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
         }
         if session.context.lock().epoch == epoch {
             let client_failure = ended.borrow().clone();
-            let observed = exited.borrow().clone().or_else(|| client_failure.clone());
+            let observed = observed_exit(
+                exited.borrow().clone(),
+                client_failure.clone(),
+                process.stop_requested(),
+            );
             let unexpected = unexpected_exit(observed.as_ref());
             let was_ready = matches!(session.state.lock().phase, RuntimePhase::Ready);
             let before_exit = session.context.lock().clone();
@@ -166,14 +170,23 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             if session.context.lock().epoch != epoch {
                 return;
             }
-            let reason = exited
-                .borrow()
-                .clone()
-                .or_else(|| ended.borrow().clone())
-                .unwrap_or(RuntimeFailure::PipeEof);
+            let reason = observed_exit(
+                exited.borrow().clone(),
+                ended.borrow().clone(),
+                process.stop_requested(),
+            )
+            .unwrap_or(RuntimeFailure::PipeEof);
             let expired = session.context.lock().clone();
             // Also after a wanted stop: nobody answers for its Workers until it runs again.
             super::agent_left(&svc, &expired.tab_id);
+            if crate::service::background_work::invalidate_runtime_session(
+                &svc,
+                &expired.tab_id,
+                expired.thread_id.as_deref(),
+                &expired.binding_nonce,
+            ) {
+                session.control_changes.send_replace(());
+            }
             let diagnostics = format!("epoch={epoch} thread={:?} turn={:?} after_compaction={} unexpected={unexpected} observed={observed:?} exit={reason:?} cleanup={cleanup:?}", expired.thread_id, expired.active_turn_id, session.compaction.lock().observed(epoch));
             let journal = svc.lifecycle_journal.clone();
             let tab = expired.tab_id.clone();
@@ -301,11 +314,31 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
     });
 }
 
+fn observed_exit(
+    exited: Option<RuntimeFailure>,
+    client_failure: Option<RuntimeFailure>,
+    stop_requested: bool,
+) -> Option<RuntimeFailure> {
+    exited.or_else(|| {
+        if stop_requested && matches!(client_failure, None | Some(RuntimeFailure::PipeEof)) {
+            Some(RuntimeFailure::ProcessExited {
+                code: None,
+                signal: None,
+                stderr: String::new(),
+                requested: true,
+            })
+        } else {
+            client_failure
+        }
+    })
+}
+
 fn unexpected_exit(reason: Option<&RuntimeFailure>) -> bool {
     !matches!(
         reason,
         Some(
             RuntimeFailure::Superseded
+                | RuntimeFailure::StoppedByPerson
                 | RuntimeFailure::ProcessExited {
                     requested: true,
                     ..
@@ -399,14 +432,26 @@ fn unload_retaining_degradation(
     epoch: u64,
     reason: &RuntimeFailure,
 ) -> bool {
-    let degraded = matches!(state.phase, RuntimePhase::Degraded { .. })
-        .then(|| (state.phase.clone(), state.failure_code));
+    let retained = matches!(
+        state.phase,
+        RuntimePhase::Degraded { .. } | RuntimePhase::LoginPending
+    )
+    .then(|| {
+        (
+            state.phase.clone(),
+            state.failure_code,
+            state.store_mismatch.clone(),
+            state.restore_state.clone(),
+        )
+    });
     if !state.unload(epoch, reason) {
         return false;
     }
-    if let Some((phase, failure_code)) = degraded {
+    if let Some((phase, failure_code, store_mismatch, restore_state)) = retained {
         state.phase = phase;
         state.failure_code = failure_code;
+        state.store_mismatch = store_mismatch;
+        state.restore_state = restore_state;
     }
     true
 }
@@ -430,6 +475,10 @@ mod fixtures;
 #[cfg(test)]
 #[path = "subscriber/turn_lifecycle_tests.rs"]
 mod turn_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "subscriber/background_work_tests.rs"]
+mod background_work_tests;
 
 #[cfg(test)]
 #[path = "subscriber/capacity_retry_tests.rs"]

@@ -36,7 +36,7 @@ export type RuntimeHostMcp = Omit<OptionalWireFields<import("./gen/RuntimeHostMc
   http?: RuntimeHostMcpHttp;
 };
 export type RuntimeStreamWindow = Omit<OptionalWireFields<import("./gen/RuntimeStreamWindow").RuntimeStreamWindow, "frameSequences" | "turnRequests">, "frameSequences" | "turnRequests"> & {frameSequences?: Readonly<import("./gen/RuntimeStreamWindow").RuntimeStreamWindow["frameSequences"]>; turnRequests?: readonly (import("./gen/RuntimeTurnRequestWitness").RuntimeTurnRequestWitness & {acceptedAfterSequence?: number})[]};
-export type RuntimeContext = Omit<OptionalWireFields<import("./gen/RuntimeContext").RuntimeContext, "restoredRowOrdinal" | "streamWindow" | "hostMcp" | "clientBridges" | "restrictedCli" | "hostOwned" | "threadId" | "activeTurnId" | "pendingRequest">, "settings" | "hostMcp" | "streamWindow"> & {settings: RuntimeSettings; hostMcp?: RuntimeHostMcp; streamWindow?: RuntimeStreamWindow};
+export type RuntimeContext = Omit<OptionalWireFields<import("./gen/RuntimeContext").RuntimeContext, "restoredRowOrdinal" | "streamWindow" | "hostMcp" | "clientBridges" | "restrictedCli" | "hostOwned" | "threadId" | "activeTurnId" | "pendingRequest">, "settings" | "hostMcp" | "streamWindow" | "activeTurns"> & {settings: RuntimeSettings; hostMcp?: RuntimeHostMcp; streamWindow?: RuntimeStreamWindow; activeTurns: readonly RuntimeActiveTurn[]};
 export type RestrictedCliPolicy = import("./gen/RestrictedCliPolicy").RestrictedCliPolicy;
 export type HistoryOrder = import("./gen/HistoryOrder").HistoryOrder;
 export type RuntimeBackgroundProcess = import("./gen/RuntimeBackgroundProcess").RuntimeBackgroundProcess;
@@ -54,6 +54,7 @@ export type RuntimeStep = (Omit<Extract<import("./gen/RuntimeStep").RuntimeStep,
 export type AgentEvent =
   | import("./midTurn").RuntimeSendWithdrawn
   | Exclude<RuntimeAuthoringView<import("./gen/AgentRuntimeEvent").AgentRuntimeEvent>, {kind: "prompt"} | {kind: "usage"}>
+  | {kind: "controlTurn"; threadId: string; turnId: string; controlTurnId?: string}
   | {kind: "usage"; threadId: string; usage: TokenUsage}
   | {kind: "commandsChanged"; threadId: string}
   | {kind: "promptSuggestion"; threadId: string; turnId: string; suggestion: string}
@@ -104,7 +105,7 @@ export type RuntimeQuestionAnswer = Omit<OptionalWireFields<import("./gen/Runtim
 /** working: compacting; needs_input: awaitingApproval | awaitingInput | systemError; idle: interrupted | failed. */
 export type RuntimeTurnDetail = import("./gen/RuntimeTurnDetail").RuntimeTurnDetail;
 
-export type RuntimeActiveTurn = OptionalWireFields<import("./gen/RuntimeActiveTurn").RuntimeActiveTurn, "parentThreadId">;
+export type RuntimeActiveTurn = OptionalWireFields<import("./gen/RuntimeActiveTurn").RuntimeActiveTurn, "parentThreadId"> & {controlTurnId?: string};
 
 export type RuntimeThreadParent = import("./gen/RuntimeThreadParent").RuntimeThreadParent;
 

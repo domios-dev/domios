@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 mod mcp;
+mod reset_credits;
 pub use mcp::*;
+pub use reset_credits::*;
 
 pub use codeterm_provider_signals::{
     RuntimeAccountLimit, RuntimeErrorSignal, RuntimeRetryableErrorKind,
@@ -868,6 +870,15 @@ pub enum AgentRuntimeEvent {
         #[ts(optional)]
         status_line: Option<String>,
     },
+    /// Sets or clears the inner protocol turn address (e.g. an inline review sub-turn)
+    /// used only when addressing interrupt/steer on an already-active outer turn.
+    ControlTurn {
+        thread_id: String,
+        turn_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        control_turn_id: Option<String>,
+    },
     SendEvidence {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -1087,6 +1098,9 @@ pub struct RuntimeActiveTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub parent_thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub control_turn_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -1149,43 +1163,6 @@ pub enum RuntimeLoginStatus {
     Completed,
     Failed,
     Canceled,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResetCredits {
-    pub available_count: u64,
-    pub next_expiry: Option<u64>,
-    pub credits: Option<Vec<ResetCredit>>,
-}
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResetCredit {
-    pub id: String,
-    pub status: ResetCreditStatus,
-    pub expires_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub description: Option<String>,
-}
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub enum ResetCreditStatus {
-    Available,
-    Redeeming,
-    Redeemed,
-    Unknown,
-}
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "camelCase")]
-pub enum ResetCreditOutcome {
-    Reset,
-    NothingToReset,
-    NoCredit,
-    AlreadyRedeemed,
 }
 
 #[cfg(test)]

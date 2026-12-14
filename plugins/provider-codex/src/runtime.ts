@@ -39,8 +39,20 @@ function modelsResult(read: unknown): OperationResult {
   return models.length ? {kind:"models",models} : {kind:"done"};
 }
 function request(method: string, params: unknown, state: unknown = {stage:method}): RuntimePlan {
-  const target = method === "turn/interrupt" ? {threadId:String(object(params).threadId),turnId:String(object(params).turnId)} : undefined;
-  return {action:{kind:"request",call:{method,params:json(params),...(target ? {target} : {})}},state:json(state)};
+  return {action:{kind:"request",call:{method,params:json(params)}},state:json(state)};
+}
+function controlTurnIdFor(ctx: RuntimeContext, threadId: string, turnId: string): string {
+  return ctx.activeTurns.find(turn => turn.threadId === threadId && turn.turnId === turnId)?.controlTurnId ?? turnId;
+}
+function interruptRequest(target: {threadId:string;turnId:string;controlTurnId?:string}, remaining: unknown[]): RuntimePlan {
+  return {
+    action:{kind:"request",call:{
+      method:"turn/interrupt",
+      params:json({threadId:target.threadId,turnId:target.controlTurnId ?? target.turnId}),
+      target:{threadId:target.threadId,turnId:target.turnId},
+    }},
+    state:json({stage:"interrupt",remaining}),
+  };
 }
 function settingsParams(ctx: RuntimeContext, settings: RuntimeSettings, instructions?: string, windowsSandbox?: "mxc"): Record<string,unknown> {
   instructions = codexNeighborReadInstructions(ctx,codexRestrictedCliInstructions(ctx,instructions));
@@ -147,12 +159,13 @@ function planOperation(ctx: RuntimeContext, op: Operation): RuntimePlan {
     case "submitTurn": {
       const params = turnParams(ctx,op);
       if (!op.activeTurnId) return request("turn/start",params);
-      return request("turn/steer",{threadId:op.threadId,clientUserMessageId:op.sendId,input:params.input,expectedTurnId:op.activeTurnId});
+      const expectedTurnId = controlTurnIdFor(ctx,op.threadId,op.activeTurnId);
+      return request("turn/steer",{threadId:op.threadId,clientUserMessageId:op.sendId,input:params.input,expectedTurnId},{stage:"turn/steer",expectedTurnId});
     }
     case "interrupt": {
       const turns = interruptTargets(ctx,op.threadId);
       if (!turns.length) fail("provider_refused","No active turn to interrupt");
-      return request("turn/interrupt",{threadId:turns[0].threadId,turnId:turns[0].turnId},{stage:"interrupt",remaining:turns.slice(1)});
+      return interruptRequest(turns[0],turns.slice(1));
     }
     case "answerQuestion": return {action:{kind:"questionAnswer",input:questionAnswerInput(op.itemId,op.answers)},state:null};
     case "answer": {
@@ -271,14 +284,15 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     if (op.kind === "readHistory" && state.stage === "goal") return historyComplete(op,state);
     if (op.kind === "readHistory" && ["turns","items"].includes(String(state.stage)) && reply.error.code === -32601)
       return historyComplete(op,{items:[],openItems:[]});
-    if (op.kind === "submitTurn" && state.stage === "turn/steer" && op.activeTurnId && steerRefused(reply.error,op.activeTurnId))
+    const steerExpectedTurn = text(state.expectedTurnId) ?? (op.kind === "submitTurn" ? op.activeTurnId : undefined);
+    if (op.kind === "submitTurn" && state.stage === "turn/steer" && steerExpectedTurn && steerRefused(reply.error,steerExpectedTurn))
       return continuation(request("turn/start",turnParams(ctx,op)),true);
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived
       && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive",{threadId:op.threadId},{stage:"unarchive",...(state.windowsSandbox === "mxc" ? {windowsSandbox:"mxc"} : {})}));
     if (op.kind === "submitTurn" && isReviewTurn(reply.error))
       return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.",true);
-    return refused(reply.error.message,op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error,op.activeTurnId));
+    return refused(reply.error.message,op.kind === "submitTurn" && state.stage === "turn/steer" && !!steerExpectedTurn && steerRefused(reply.error,steerExpectedTurn));
   }
   const value = object(reply.value);
   if (op.kind === "openThread" || op.kind === "resumeThread") {
@@ -329,7 +343,14 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     }
     case "interrupt": {
       const turns = list(state.remaining).map(object);
-      if (turns.length) return continuation(request("turn/interrupt",{threadId:turns[0].threadId,turnId:turns[0].turnId},{stage:"interrupt",remaining:turns.slice(1)}));
+      if (turns.length) {
+        const nextTurn = {
+          threadId:String(turns[0].threadId),
+          turnId:String(turns[0].turnId),
+          ...(text(turns[0].controlTurnId) ? {controlTurnId:text(turns[0].controlTurnId)} : {}),
+        };
+        return continuation(interruptRequest(nextTurn,turns.slice(1)));
+      }
       return {kind:"complete",result:{kind:"done"}};
     }
     case "forkThread": {

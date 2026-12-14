@@ -65,6 +65,18 @@ pub(super) fn validate(event: &AgentRuntimeEvent) -> Result<(), RuntimeFailure> 
             }
             Ok(())
         }
+        AgentRuntimeEvent::ControlTurn {
+            turn_id,
+            control_turn_id,
+            ..
+        } => {
+            if !identifier(turn_id)
+                || control_turn_id.as_deref().is_some_and(|id| !identifier(id))
+            {
+                return Err(invalid("invalid control turn identifiers"));
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

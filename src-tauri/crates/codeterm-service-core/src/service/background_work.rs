@@ -6,9 +6,15 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 
 mod actions;
+mod runtime_bridge;
 pub use actions::{
     ask_stop, ask_stop_with_origin, read_output, read_output_with_origin, BackgroundWorkTarget,
 };
+pub use runtime_bridge::{
+    active_items, active_items_for_tab, active_labels_for_tab, has_active, has_active_for_tab,
+    has_active_runtime_background_processes, runtime_background_process_items,
+};
+pub(crate) use runtime_bridge::{invalidate_runtime_session, observe_runtime_item};
 
 const TOOL_LABEL_LIMIT: usize = 256;
 
@@ -191,19 +197,26 @@ pub fn running(svc: &ServiceContext, tab_id: &str) -> Vec<String> {
                 .and_then(toml::Value::as_bool)
                 == Some(true)
         });
-    if !enabled
-        || !svc
-            .agent_registry
-            .with_provider(&provider, |provider| provider.tracks_background_work())
-            .unwrap_or(false)
-    {
+    if !enabled {
         return Vec::new();
     }
+    let tracks_history = svc
+        .agent_registry
+        .with_provider(&provider, |provider| provider.tracks_background_work())
+        .unwrap_or(false);
     svc.mux
         .read()
         .get_tab(tab_id)
         .filter(|tab| tab.agent_type.as_deref() == Some(&provider))
-        .map(|tab| tab.provider_signals.background.guarded_items())
+        .map(|tab| {
+            let mut items = if tracks_history && !tab.is_chat_backend() {
+                tab.provider_signals.background.guarded_items()
+            } else {
+                tab.provider_signals.background.items()
+            };
+            items.extend(runtime_background_process_items(tab));
+            items
+        })
         .unwrap_or_default()
 }
 

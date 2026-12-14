@@ -47,6 +47,7 @@ interface ReduceState {
   compactions?:{turnId?:string;unpaired:number;older:number};
   review?:{turnId:string;id:string;findings:string};
   reviewModeTurnId?: string;
+  reviewInnerTurnId?: string;
   configWarnings?:{words:string[]; shown:number};
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
@@ -298,9 +299,18 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
     if (turnId && state.abandoned?.includes(turnId)) continue;
     switch (frame.method) {
       case "turn/started": {
-        if (!turnId || state.completed.includes(turnId) || isSubTurn(state,ctx,params,turnId)) break;
+        if (!turnId || state.completed.includes(turnId)) break;
+        const rootTurnId = subTurnRoot(state,ctx,params,turnId);
+        if (rootTurnId) {
+          if (!state.completed.includes(rootTurnId) && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId)) {
+            state.reviewInnerTurnId = turnId;
+            events.push({kind:"controlTurn",threadId,turnId:rootTurnId,controlTurnId:turnId});
+          }
+          break;
+        }
         events.push(...abandonOpenTurn(state,threadId,turnId));
         if (state.reviewModeTurnId && state.reviewModeTurnId !== turnId) delete state.reviewModeTurnId;
+        delete state.reviewInnerTurnId;
         state.activeTurnId = turnId;
         delete state.compacting;
         const settings = codexReportedSettings({...params,...object(params.turn)},ctx.settings);
@@ -310,7 +320,17 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         break;
       }
       case "turn/completed": {
-        if (!turnId || state.completed.includes(turnId) || isSubTurn(state,ctx,params,turnId)) break;
+        if (!turnId || state.completed.includes(turnId)) break;
+        const rootTurnId = subTurnRoot(state,ctx,params,turnId);
+        if (rootTurnId) {
+          if (state.reviewInnerTurnId === turnId) {
+            delete state.reviewInnerTurnId;
+            if (!state.completed.includes(rootTurnId) && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId)) {
+              events.push({kind:"controlTurn",threadId,turnId:rootTurnId});
+            }
+          }
+          break;
+        }
         state.completed.push(turnId);
         if (state.activeTurnId && state.activeTurnId !== turnId) break;
         events.push(...interruptPendingCalls(state,threadId,turnId));
@@ -318,6 +338,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         if (found) events.push({kind:"chatItem",threadId,item:stamp(state,found,{...params,turnId})});
         delete state.review;
         delete state.reviewModeTurnId;
+        delete state.reviewInnerTurnId;
         delete state.activeTurnId;
         delete state.compacting;
         const failure = outputLimit(params.turn) ? object(params.turn) : object(object(params.turn).error);
@@ -444,6 +465,10 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         }
         if (rawItem.type === "exitedReviewMode" && turnId && state.reviewModeTurnId === turnId) {
           delete state.reviewModeTurnId;
+          if (state.reviewInnerTurnId) {
+            delete state.reviewInnerTurnId;
+            events.push({kind:"controlTurn",threadId,turnId});
+          }
         }
         // Inline review forwards the reviewer's internal prompt and empty placeholder message before exiting review mode.
         if (turnId && state.reviewModeTurnId === turnId && (frame.method === "item/started" || frame.method === "item/completed")
@@ -532,10 +557,11 @@ function missingFindings(state: ReduceState, next?: string): RuntimeItem | undef
   return state.review && findingsRow({type:"exitedReviewMode",id:state.review.id,review:state.review.findings},state.seq+1,next);
 }
 
-function isSubTurn(state: ReduceState, ctx: RuntimeContext, params: Record<string,unknown>, turnId: string): boolean {
+function subTurnRoot(state: ReduceState, ctx: RuntimeContext, params: Record<string,unknown>, turnId: string): string | undefined {
   const rootTurnId = text(object(params.turn).rootTurnId);
-  return !!rootTurnId && rootTurnId !== turnId
-    && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId || state.completed.includes(rootTurnId));
+  if (!rootTurnId || rootTurnId === turnId) return undefined;
+  return rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId || state.completed.includes(rootTurnId)
+    ? rootTurnId : undefined;
 }
 
 function pendingStatus(state: ReduceState, threadId: string): AgentEvent | undefined {
