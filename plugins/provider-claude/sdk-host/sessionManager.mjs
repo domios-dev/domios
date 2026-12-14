@@ -74,6 +74,7 @@ import {
   withTimeout,
 } from "./stream.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
+import { createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
 import { createPlanUsageReader } from "./planUsage.mjs";
 import { proveTranscriptAbsent } from "./transcriptStore.mjs";
 
@@ -206,6 +207,7 @@ export class ClaudeSdkSessionManager {
       case "session/fork": return this.forkSession(params);
       case "session/history": return this.readHistory(params);
       case "turn/start": return this.startTurn(params);
+      case "turn/steer": return this.steerTurn(params);
       case "turn/interrupt": return this.interruptTurn(params);
       case "session/setModel": return this.setModel(params);
       case "session/setSettings": return this.setSettings(params);
@@ -761,13 +763,15 @@ export class ClaudeSdkSessionManager {
     }
 
     reusable.activeToolHandler = this.#buildCanUseTool(turnId, turnController);
+    const midTurn = createMidTurnInput();
     this.activeTurn = {
-      turnId, controller: turnController, query: reusable.queryHandle,
+      turnId, controller: turnController, query: reusable.queryHandle, midTurn,
+      push: (message) => reusable.channel.push(message),
       releasePrompt: () => { void reusable.close("cancelled"); },
     };
     const outcome = await this.#drainTurn(turnId, reusable, {
       userMessage, expectedUserUuid: userMessageUuid, sendId, userText: promptText,
-      attachments: sanitizedAttachments, controller: turnController,
+      attachments: sanitizedAttachments, controller: turnController, midTurn,
       retainLiveQuery, promptSuggestionsEnabled,
       requestedPromptSuggestions,
       suggestionDiagnosticsEnabled, resumedHistory, queryReused,
@@ -788,6 +792,24 @@ export class ClaudeSdkSessionManager {
       status: outcome.status,
       ...(outcome.error ? { error: outcome.error } : {}),
     };
+  }
+
+  async steerTurn(params = {}) {
+    this.#requireInitialized();
+    const decline = (message) => this.#fail(RPC_ERROR.BACKPRESSURE, message);
+    if (this.#keepsTurnWhileAccountUnknown()) decline("Account access is being verified");
+    this.#assertTurnScopeAndAuthority(params, this.authState, "Mid-turn input requires verified account authority");
+    const session = this.session;
+    return steerRunningTurn({
+      params,
+      session,
+      getTurn: () => (!this.closed && this.session === session ? this.activeTurn : null),
+      buildMessage: (text, attachments, uuid) => buildTurnUserMessage(text, attachments, {
+        sessionId: session.sessionId, uuid, fsPort: this.fsPort,
+      }),
+      describeAttachments: sanitizeUserAttachmentsForHistory,
+      decline,
+    });
   }
 
   #streamContext(onObservedRuntimeState = null, handleGeneration = 0) {
@@ -823,7 +845,7 @@ export class ClaudeSdkSessionManager {
   }
 
   async #drainTurn(turnId, reusable, {
-    userMessage, expectedUserUuid, sendId, userText, attachments, controller,
+    userMessage, expectedUserUuid, sendId, userText, attachments, controller, midTurn,
     retainLiveQuery = false, promptSuggestionsEnabled = false, requestedPromptSuggestions = false,
     suggestionDiagnosticsEnabled = false, resumedHistory = false, queryReused = false,
     reuseReject = "none", isDeferredForkTurn = false, forkSourceId = null,
@@ -832,7 +854,7 @@ export class ClaudeSdkSessionManager {
     let streamEndOutcome = null;
     let keepAlive = false;
     let armSuggestion = null;
-    const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments });
+    const streamState = createTurnStreamState({ expectedUserUuid, sendId, userText, attachments, midTurn });
     const handleGeneration = this.liveHandleMeta.get(reusable.queryHandle)?.generation || 0;
     const ctx = this.#streamContext((obs) => reusable.noteObservedState(obs), handleGeneration);
     const reportUnavailableSuggestion = (outcome) => {
@@ -858,6 +880,7 @@ export class ClaudeSdkSessionManager {
         const settle = (err) => {
           if (settled) return;
           settled = true;
+          midTurn.close();
           reusable.detachCurrentTurn(streamState.preResultSuggestionCount);
           if (err) reject(err);
           else resolve();
@@ -883,6 +906,7 @@ export class ClaudeSdkSessionManager {
             }
             processTurnMessage(ctx, threadId, turnId, msg, streamState);
             if (streamState.sawResult) {
+              midTurn.close();
               if (retainLiveQuery) settle();
               else reusable.channel.close();
             }
@@ -999,10 +1023,12 @@ export class ClaudeSdkSessionManager {
       return { interrupted: false };
     }
     const active = this.activeTurn;
+    active.midTurn.close();
     active.controller.abort();
     if (typeof active.query?.interrupt === "function") {
       try {
-        await active.query.interrupt();
+        // A plain interrupt lets the CLI run a still unread message as a new turn.
+        await active.query.interrupt({ cancelQueued: active.midTurn.hasUnread() });
       } catch {
         // AbortController already signaled cancellation.
       }

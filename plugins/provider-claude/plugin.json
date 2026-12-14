@@ -524,7 +524,8 @@
           "session/history"
         ],
         "submitTurn": [
-          "turn/start"
+          "turn/start",
+          "turn/steer"
         ],
         "interrupt": [
           "turn/interrupt"

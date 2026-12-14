@@ -114,6 +114,30 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(turnPlan.action.kind, "request");
   assert.equal(turnPlan.action.call.method, "turn/start");
 
+  // Input for the running turn joins it; a queued reply names no turn, and a decline stays with the host.
+  {
+    const running = { ...boundCtx, activeTurnId: "turn-1" };
+    const op = {
+      kind: "submitTurn", threadId: "sess-1", activeTurnId: "turn-1", sendId: "send-1",
+      input: { text: "ping", attachments: [] }, settings: {},
+    } as const;
+    const plan = runtimePlan(running, op);
+    assert.equal(plan.action.kind, "request");
+    assert.equal(plan.action.call.method, "turn/steer");
+    assert.deepEqual(plan.action.call.target, { threadId: "sess-1", turnId: "turn-1" });
+    const reply = (value: any) => runtimeResponse(running, op, plan.state, { kind: "success", value });
+    const queued = reply({ threadId: "sess-1", sendId: "send-1", queued: true });
+    assert.equal(queued.kind, "complete");
+    assert.equal(queued.result.turnId, undefined);
+    assert.equal(queued.events, undefined);
+    const foreign = reply({ threadId: "sess-1", sendId: "other", queued: true });
+    assert.equal(foreign.kind, "refused");
+    assert.equal(foreign.beforeAcceptance, false);
+    const late = runtimeResponse(running, op, plan.state, { kind: "error", error: { code: -32096, message: "opaque" } });
+    assert.equal(late.kind, "refused");
+    assert.equal(late.beforeAcceptance, true);
+  }
+
   // Entitlement-blocked error refuses before acceptance.
   const blockedStep = runtimeResponse(boundCtx, {
     kind: "submitTurn",
