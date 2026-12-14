@@ -257,22 +257,31 @@ pub(crate) fn session_login_binding(
     tab_id: &str,
     session: &Session,
 ) -> LoginBinding {
-    let context = session.context.lock();
+    // Restore takes session locks under `mux.write()`, so none may be held while waiting for mux.
+    let (thread_id, nonce, epoch) = {
+        let context = session.context.lock();
+        (
+            context.thread_id.clone(),
+            context.binding_nonce.clone(),
+            context.epoch,
+        )
+    };
     let account = session.account.lock().clone();
+    #[cfg(any(test, feature = "test-support"))]
+    engine::expected_launch_commit(svc, "login_binding");
     let tab_session_id = svc
         .mux
         .read()
         .get_tab(tab_id)
         .and_then(|target| target.agent_session_id.clone());
-    let session_id = context.thread_id.as_deref().or(tab_session_id.as_deref());
     build_login_binding(
         svc,
         tab_id,
         &session.provider,
         Some(account.as_str()),
-        session_id,
-        &context.binding_nonce,
-        context.epoch,
+        thread_id.as_deref().or(tab_session_id.as_deref()),
+        &nonce,
+        epoch,
     )
 }
 
