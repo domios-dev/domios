@@ -1377,6 +1377,359 @@ function* abortAgentTask(runId) {
   }
 }
 
+// plugins/provider-codex/src/execWrapper.ts
+var MAX_SUMMARY_CHARS = 160;
+function quotedValue(source, key) {
+  const keyMatch = new RegExp("\\b" + key + "\\s*:\\s*").exec(source);
+  if (!keyMatch) return null;
+  const quoteIndex = keyMatch.index + keyMatch[0].length;
+  const quote = source[quoteIndex];
+  if (quote !== '"' && quote !== "'") return null;
+  let value = "";
+  for (let i = quoteIndex + 1; i < source.length; i++) {
+    const char = source[i];
+    if (char === quote) return decodeString(value, quote);
+    if (char === "\\" && i + 1 < source.length) {
+      value += char + source[++i];
+    } else {
+      value += char;
+    }
+  }
+  return null;
+}
+function decodeString(value, quote) {
+  return value.replace(/\\(.)/g, (_match, escaped) => {
+    if (escaped === "n") return "\n";
+    if (escaped === "r") return "\r";
+    if (escaped === "t") return "	";
+    if (escaped === "\\" || escaped === '"' || quote === "'" && escaped === "'") return escaped;
+    return "\\" + escaped;
+  });
+}
+function callObjectAt(source, start) {
+  const open = start < 0 ? -1 : source.indexOf("{", start);
+  if (open < 0) return null;
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < source.length; i++) {
+    const char = source[i];
+    if (quote) {
+      if (char === "\\") i++;
+      else if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "{") {
+      depth++;
+    } else if (char === "}" && --depth === 0) {
+      return source.substring(open + 1, i);
+    }
+  }
+  return null;
+}
+function callObjects(source, toolName) {
+  const objects = [];
+  const needle = `tools.${toolName}`;
+  let offset = 0;
+  while (offset < source.length) {
+    const start = source.indexOf(needle, offset);
+    if (start < 0) break;
+    const body = callObjectAt(source, start);
+    if (body) objects.push(body);
+    offset = start + needle.length;
+  }
+  return objects;
+}
+function scriptCommands(raw) {
+  const commandBodies = [
+    ...callObjects(raw, "exec_command"),
+    ...callObjects(raw, "shell_command")
+  ];
+  return commandBodies.map((body) => quotedValue(body, "cmd") || quotedValue(body, "command") || "").filter(Boolean);
+}
+function commandText(value) {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value) || value.length === 0 || !value.every((argument) => typeof argument === "string")) return "";
+  const argv = value;
+  if (!argv[0].trim()) return "";
+  return argv.map((argument) => argument === "" || /[\s\"]/.test(argument) ? JSON.stringify(argument) : argument).join(" ");
+}
+function unwrapCommandExecution(value) {
+  if (typeof value === "string") return value.trim() ? { command: value, detail: value } : null;
+  if (!Array.isArray(value) || value.length < 3 || !value.every((argument) => typeof argument === "string")) return null;
+  const argv = value;
+  for (let i = 1; i < argv.length - 1; i++) {
+    const option = argv[i].toLowerCase();
+    if (option !== "-command" && option !== "-c" && option !== "-lc" && option !== "/c") continue;
+    if (!argv[i + 1].trim()) return null;
+    return { command: argv[i + 1], detail: commandText(argv) };
+  }
+  return null;
+}
+function execScriptCommands(raw) {
+  return typeof raw === "string" ? scriptCommands(raw) : [];
+}
+function jsonCallObject(source) {
+  const match = /\btools\.shell_command\(\s*(\{[\s\S]*\})\s*\)\s*;/.exec(source);
+  if (!match) return null;
+  try {
+    const value = JSON.parse(match[1]);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch (_) {
+    return null;
+  }
+}
+function unwrapShellCommand(raw) {
+  if (typeof raw !== "string") return null;
+  try {
+    const value = jsonCallObject(raw);
+    if (value) {
+      const command2 = typeof value.command === "string" ? value.command : typeof value.cmd === "string" ? value.cmd : "";
+      if (!command2.trim()) return null;
+      const workdir2 = typeof value.workdir === "string" && value.workdir ? value.workdir : void 0;
+      const timeout_ms2 = typeof value.timeout_ms === "number" ? value.timeout_ms : void 0;
+      return { command: command2, ...workdir2 ? { workdir: workdir2 } : {}, ...timeout_ms2 !== void 0 ? { timeout_ms: timeout_ms2 } : {} };
+    }
+    const body = callObjects(raw, "shell_command")[0];
+    if (!body) return null;
+    const command = quotedValue(body, "command") || quotedValue(body, "cmd");
+    if (!command || !command.trim()) return null;
+    const workdir = quotedValue(body, "workdir") || void 0;
+    const timeoutText = /\btimeout_ms\s*:\s*(\d+)/.exec(body);
+    const timeout_ms = timeoutText ? Number(timeoutText[1]) : void 0;
+    return { command, ...workdir ? { workdir } : {}, ...timeout_ms !== void 0 ? { timeout_ms } : {} };
+  } catch (_) {
+    return null;
+  }
+}
+function compactCommand(command) {
+  return command.replace(/\s+/g, " ").trim();
+}
+function clipSummary(value, limit = MAX_SUMMARY_CHARS) {
+  if (value.length <= limit) return value;
+  return headUnits(value, Math.max(1, limit - 3)).trimEnd() + "...";
+}
+function commandSummary(commands) {
+  const compact2 = commands.map(compactCommand).filter(Boolean);
+  const first = compact2[0];
+  const suffix = compact2.length > 1 ? ` (+${compact2.length - 1} more)` : "";
+  const summary = clipSummary(first, MAX_SUMMARY_CHARS - suffix.length) + suffix;
+  return { kind: "command", summary, detail: commands.map((value) => value.trim()).join("\n\n") };
+}
+function readableToolName(name) {
+  const leaf = name.split("__").pop() || name;
+  return leaf.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
+}
+function fallbackSummary(raw) {
+  const nested = /\btools\.([A-Za-z_$][\w$]*)/.exec(raw);
+  const firstLine = raw.split(/\r\n?|\n/).map((line) => line.trim()).find(Boolean) || "Tool activity";
+  const summary = nested ? readableToolName(nested[1]) : firstLine;
+  return { kind: "generic", summary: clipSummary(summary), detail: raw.trim() };
+}
+function summarizeExecScript(raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const commands = scriptCommands(raw);
+  if (commands.length > 0) return commandSummary(commands);
+  const image = callObjects(raw, "view_image")[0];
+  if (image) {
+    const path = quotedValue(image, "path");
+    if (path) return { kind: "read", summary: clipSummary(path), detail: path };
+  }
+  const stdin = callObjects(raw, "write_stdin")[0];
+  if (stdin) {
+    const chars = quotedValue(stdin, "chars");
+    const summary = chars ? "Send input to running command" : "Wait for command output";
+    return { kind: "generic", summary, detail: summary };
+  }
+  return fallbackSummary(raw);
+}
+
+// plugins/provider-codex/src/runtimeProtocol.ts
+function object2(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function text2(value) {
+  return typeof value === "string" && value.length > 0 ? value : void 0;
+}
+function list(value) {
+  return Array.isArray(value) ? value : [];
+}
+function userThread(value, expected) {
+  const thread = object2(object2(value).thread);
+  const id = text2(thread.id);
+  if (!id || expected && expected !== id || thread.parentThreadId != null || object2(thread.source).subAgent != null || String(thread.threadSource ?? "").toLowerCase().startsWith("subagent")) return void 0;
+  return id;
+}
+function steerRefused(error, turn) {
+  return error.code === -32600 && error.data == null && (error.message === "no active turn to steer" || error.message.startsWith(`expected active turn id \`${turn}\` but found \``) && error.message.endsWith("`"));
+}
+function archivedResume(message) {
+  const words = message.toLowerCase().split(/\s+/).map((word) => word.replace(/^[`"']+|[`"'.:;,]+$/g, ""));
+  return words.some((word, index) => word === "codex" && words[index + 1] === "unarchive" || word === "session" && !!words[index + 1] && words[index + 2] === "is" && words[index + 3] === "archived");
+}
+function missingRollout(error, thread) {
+  return error.code === -32600 && error.data == null && error.message === `no rollout found for thread id ${thread}`;
+}
+var serverRequestMethods = [
+  "item/commandExecution/requestApproval",
+  "item/fileChange/requestApproval",
+  "item/permissions/requestApproval",
+  "item/tool/requestUserInput",
+  "mcpServer/elicitation/request"
+];
+
+// plugins/provider-codex/src/canonicalJson.ts
+function canonicalJson(value, indentation = 0) {
+  const normalized = JSON.parse(JSON.stringify(value ?? null));
+  const gap = " ".repeat(Math.max(0, Math.min(10, Math.trunc(indentation))));
+  const render = (node, depth) => {
+    if (node === null || typeof node !== "object") return JSON.stringify(node);
+    const parts = Array.isArray(node) ? node.map((entry) => render(entry, depth + 1)) : Object.keys(node).sort().map((key) => `${JSON.stringify(key)}:${gap ? " " : ""}${render(node[key], depth + 1)}`);
+    const [open, close] = Array.isArray(node) ? ["[", "]"] : ["{", "}"];
+    if (!parts.length) return open + close;
+    return gap ? `${open}
+${gap.repeat(depth + 1)}${parts.join(`,
+${gap.repeat(depth + 1)}`)}
+${gap.repeat(depth)}${close}` : open + parts.join(",") + close;
+  };
+  return render(normalized, 0);
+}
+
+// plugins/provider-codex/src/toolOutput.ts
+function codexToolOutputText(output) {
+  if (typeof output === "string") return output;
+  if (output == null) return "";
+  if (Array.isArray(output) && output.every((item) => item && typeof item === "object" && typeof item.text === "string")) {
+    return output.map((item) => item.text).join("");
+  }
+  return typeof output === "object" ? canonicalJson(output) : String(output);
+}
+
+// plugins/provider-codex/src/runtimeLegacyHistory.ts
+function isLegacyRecord(record6) {
+  return record6.ordinal === void 0;
+}
+var SHELL_TOOLS = /* @__PURE__ */ new Set(["exec_command", "shell", "shell_command", "container.exec", "local_shell"]);
+var ORCHESTRATION_TOOLS = /* @__PURE__ */ new Set(["send_message", "spawn_agent", "followup_task", "interrupt_agent", "list_agents"]);
+function isInternalOrchestrationCall(name) {
+  return ORCHESTRATION_TOOLS.has(name);
+}
+function callArguments(value) {
+  if (typeof value !== "string") return object2(value);
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? object2(parsed) : { raw: value };
+  } catch {
+    return { raw: value };
+  }
+}
+function commandItem(id, command) {
+  const line = Array.isArray(command) ? command.map(String).join(" ") : text2(command);
+  return line ? { type: "commandExecution", id, command: line } : void 0;
+}
+function callItem(payload) {
+  const id = text2(payload.call_id) ?? text2(payload.id), name = text2(payload.name) ?? "";
+  if (!id || isInternalOrchestrationCall(name)) return void 0;
+  const input = callArguments(payload.arguments ?? payload.input);
+  if (SHELL_TOOLS.has(name)) return commandItem(id, input.cmd ?? input.command) ?? { type: "commandExecution", id, command: name };
+  const script = name === "exec" && text2(input.raw) ? summarizeExecScript(String(input.raw)) : null;
+  if (script?.kind === "command") return commandItem(id, script.detail);
+  return { type: "dynamicToolCall", id, tool: name || "tool", arguments: input };
+}
+function userItem(payload, id) {
+  return { type: "userMessage", id, content: [
+    { type: "text", text: text2(payload.message) ?? "" },
+    ...list(payload.images).map((url) => ({ type: "image", url })),
+    ...list(payload.local_images).map((path) => ({ type: "localImage", path }))
+  ] };
+}
+function mcpItem(payload, id) {
+  const call = object2(payload.invocation), result = object2(payload.result);
+  return {
+    type: "mcpToolCall",
+    id,
+    server: call.server,
+    tool: call.tool,
+    arguments: call.arguments,
+    ..."Err" in result ? { error: result.Err } : { result: result.Ok ?? payload.result }
+  };
+}
+function legacyItem(record6) {
+  const payload = object2(record6.payload), call = text2(payload.call_id);
+  const id = (kind) => text2(payload.id) ?? `${kind}:${String(record6.timestamp)}`;
+  if (record6.type === "event_msg") switch (payload.type) {
+    // A live message is shown under its client id, so the stored copy joins it.
+    case "user_message":
+      return userItem(payload, text2(payload.client_id) ?? id("user"));
+    case "patch_apply_end":
+      return call ? {
+        type: "fileChange",
+        id: call,
+        changes: payload.changes,
+        status: payload.success === false ? "failed" : "completed"
+      } : void 0;
+    case "mcp_tool_call_end":
+      return call ? mcpItem(payload, call) : void 0;
+    case "web_search_end":
+      return call ? { type: "webSearch", id: call, query: payload.query, action: payload.action } : void 0;
+    case "image_generation_end":
+      return call ? {
+        type: "imageGeneration",
+        id: call,
+        status: payload.status,
+        revisedPrompt: payload.revised_prompt,
+        result: payload.result,
+        savedPath: payload.saved_path
+      } : void 0;
+    case "sub_agent_activity":
+      return {
+        type: "subAgentActivity",
+        id: text2(payload.event_id) ?? id("agent"),
+        kind: payload.kind,
+        agentThreadId: payload.agent_thread_id,
+        agentPath: payload.agent_path
+      };
+    case "context_compacted":
+      return { type: "contextCompaction", id: id("compaction") };
+    case "entered_review_mode":
+      return { type: "enteredReviewMode", id: id("review"), review: payload.user_facing_hint };
+    default:
+      return void 0;
+  }
+  if (record6.type === "response_item") switch (payload.type) {
+    case "message":
+      return payload.role === "assistant" ? { type: "agentMessage", id: id("assistant"), text: codexToolOutputText(payload.content) } : void 0;
+    case "reasoning": {
+      const summary = list(payload.summary).map((part) => text2(object2(part).text)).filter(Boolean);
+      return summary.length ? { type: "reasoning", id: id("reasoning"), summary } : void 0;
+    }
+    case "function_call":
+    case "custom_tool_call":
+      return callItem(payload);
+    case "local_shell_call":
+      return commandItem(call ?? id("shell"), object2(payload.action).command);
+    default:
+      return void 0;
+  }
+  return void 0;
+}
+function legacyOutputRow(record6) {
+  const payload = object2(record6.payload), call = text2(payload.call_id);
+  if (record6.type !== "response_item" || !call || payload.type !== "function_call_output" && payload.type !== "custom_tool_call_output") return void 0;
+  const raw = payload.historyTruncated === true ? "[content truncated: history item exceeds display budget]" : codexToolOutputText(payload.output);
+  const wrapped = raw.startsWith("{") ? callArguments(raw) : {};
+  const output = text2(wrapped.output) ?? raw;
+  const exitCode = object2(wrapped.metadata).exit_code ?? /^Process exited with code (-?\d+)$/m.exec(output)?.[1];
+  return {
+    id: `${call}:output`,
+    seq: 0,
+    type: "tool_result",
+    content: "",
+    toolId: call,
+    toolResult: output,
+    ...exitCode === void 0 ? {} : { toolExitCode: Number(exitCode), toolError: Number(exitCode) !== 0 }
+  };
+}
+
 // plugins/provider-codex/src/runtimeHistoryBounds.ts
 var HISTORY_CHUNK_BYTES = 512 * 1024;
 var ITEM_BYTES = 64 * 1024;
@@ -1441,57 +1794,6 @@ ${attachment.url}`;
   const bytes2 = serializedBytes(bounded2);
   return bytes2 <= ITEM_BYTES || !rows2.length ? bounded2 : [{ id: rows2[0].id, seq: rows2[0].seq, type: "system", content: `[history item omitted: ${bytes2} serialized bytes]` }];
 }
-
-// plugins/provider-codex/src/canonicalJson.ts
-function canonicalJson(value, indentation = 0) {
-  const normalized = JSON.parse(JSON.stringify(value ?? null));
-  const gap = " ".repeat(Math.max(0, Math.min(10, Math.trunc(indentation))));
-  const render = (node, depth) => {
-    if (node === null || typeof node !== "object") return JSON.stringify(node);
-    const parts = Array.isArray(node) ? node.map((entry) => render(entry, depth + 1)) : Object.keys(node).sort().map((key) => `${JSON.stringify(key)}:${gap ? " " : ""}${render(node[key], depth + 1)}`);
-    const [open, close] = Array.isArray(node) ? ["[", "]"] : ["{", "}"];
-    if (!parts.length) return open + close;
-    return gap ? `${open}
-${gap.repeat(depth + 1)}${parts.join(`,
-${gap.repeat(depth + 1)}`)}
-${gap.repeat(depth)}${close}` : open + parts.join(",") + close;
-  };
-  return render(normalized, 0);
-}
-
-// plugins/provider-codex/src/runtimeProtocol.ts
-function object2(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-function text2(value) {
-  return typeof value === "string" && value.length > 0 ? value : void 0;
-}
-function list(value) {
-  return Array.isArray(value) ? value : [];
-}
-function userThread(value, expected) {
-  const thread = object2(object2(value).thread);
-  const id = text2(thread.id);
-  if (!id || expected && expected !== id || thread.parentThreadId != null || object2(thread.source).subAgent != null || String(thread.threadSource ?? "").toLowerCase().startsWith("subagent")) return void 0;
-  return id;
-}
-function steerRefused(error, turn) {
-  return error.code === -32600 && error.data == null && (error.message === "no active turn to steer" || error.message.startsWith(`expected active turn id \`${turn}\` but found \``) && error.message.endsWith("`"));
-}
-function archivedResume(message) {
-  const words = message.toLowerCase().split(/\s+/).map((word) => word.replace(/^[`"']+|[`"'.:;,]+$/g, ""));
-  return words.some((word, index) => word === "codex" && words[index + 1] === "unarchive" || word === "session" && !!words[index + 1] && words[index + 2] === "is" && words[index + 3] === "archived");
-}
-function missingRollout(error, thread) {
-  return error.code === -32600 && error.data == null && error.message === `no rollout found for thread id ${thread}`;
-}
-var serverRequestMethods = [
-  "item/commandExecution/requestApproval",
-  "item/fileChange/requestApproval",
-  "item/permissions/requestApproval",
-  "item/tool/requestUserInput",
-  "mcpServer/elicitation/request"
-];
 
 // plugins/provider-codex/src/fileDiffs.ts
 var LINE_MARKERS = " +-\\";
@@ -2005,172 +2307,6 @@ function agentMessageRow(payload, ts, timestamp2) {
   return row2(text5(payload.id) ? `agent-message-${text5(payload.id)}` : "", [block], ts, timestamp2);
 }
 
-// plugins/provider-codex/src/execWrapper.ts
-var MAX_SUMMARY_CHARS = 160;
-function quotedValue(source, key) {
-  const keyMatch = new RegExp("\\b" + key + "\\s*:\\s*").exec(source);
-  if (!keyMatch) return null;
-  const quoteIndex = keyMatch.index + keyMatch[0].length;
-  const quote = source[quoteIndex];
-  if (quote !== '"' && quote !== "'") return null;
-  let value = "";
-  for (let i = quoteIndex + 1; i < source.length; i++) {
-    const char = source[i];
-    if (char === quote) return decodeString(value, quote);
-    if (char === "\\" && i + 1 < source.length) {
-      value += char + source[++i];
-    } else {
-      value += char;
-    }
-  }
-  return null;
-}
-function decodeString(value, quote) {
-  return value.replace(/\\(.)/g, (_match, escaped) => {
-    if (escaped === "n") return "\n";
-    if (escaped === "r") return "\r";
-    if (escaped === "t") return "	";
-    if (escaped === "\\" || escaped === '"' || quote === "'" && escaped === "'") return escaped;
-    return "\\" + escaped;
-  });
-}
-function callObjectAt(source, start) {
-  const open = start < 0 ? -1 : source.indexOf("{", start);
-  if (open < 0) return null;
-  let depth = 0;
-  let quote = "";
-  for (let i = open; i < source.length; i++) {
-    const char = source[i];
-    if (quote) {
-      if (char === "\\") i++;
-      else if (char === quote) quote = "";
-    } else if (char === '"' || char === "'") {
-      quote = char;
-    } else if (char === "{") {
-      depth++;
-    } else if (char === "}" && --depth === 0) {
-      return source.substring(open + 1, i);
-    }
-  }
-  return null;
-}
-function callObjects(source, toolName) {
-  const objects = [];
-  const needle = `tools.${toolName}`;
-  let offset = 0;
-  while (offset < source.length) {
-    const start = source.indexOf(needle, offset);
-    if (start < 0) break;
-    const body = callObjectAt(source, start);
-    if (body) objects.push(body);
-    offset = start + needle.length;
-  }
-  return objects;
-}
-function scriptCommands(raw) {
-  const commandBodies = [
-    ...callObjects(raw, "exec_command"),
-    ...callObjects(raw, "shell_command")
-  ];
-  return commandBodies.map((body) => quotedValue(body, "cmd") || quotedValue(body, "command") || "").filter(Boolean);
-}
-function commandText(value) {
-  if (typeof value === "string") return value;
-  if (!Array.isArray(value) || value.length === 0 || !value.every((argument) => typeof argument === "string")) return "";
-  const argv = value;
-  if (!argv[0].trim()) return "";
-  return argv.map((argument) => argument === "" || /[\s\"]/.test(argument) ? JSON.stringify(argument) : argument).join(" ");
-}
-function unwrapCommandExecution(value) {
-  if (typeof value === "string") return value.trim() ? { command: value, detail: value } : null;
-  if (!Array.isArray(value) || value.length < 3 || !value.every((argument) => typeof argument === "string")) return null;
-  const argv = value;
-  for (let i = 1; i < argv.length - 1; i++) {
-    const option = argv[i].toLowerCase();
-    if (option !== "-command" && option !== "-c" && option !== "-lc" && option !== "/c") continue;
-    if (!argv[i + 1].trim()) return null;
-    return { command: argv[i + 1], detail: commandText(argv) };
-  }
-  return null;
-}
-function execScriptCommands(raw) {
-  return typeof raw === "string" ? scriptCommands(raw) : [];
-}
-function jsonCallObject(source) {
-  const match = /\btools\.shell_command\(\s*(\{[\s\S]*\})\s*\)\s*;/.exec(source);
-  if (!match) return null;
-  try {
-    const value = JSON.parse(match[1]);
-    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
-  } catch (_) {
-    return null;
-  }
-}
-function unwrapShellCommand(raw) {
-  if (typeof raw !== "string") return null;
-  try {
-    const value = jsonCallObject(raw);
-    if (value) {
-      const command2 = typeof value.command === "string" ? value.command : typeof value.cmd === "string" ? value.cmd : "";
-      if (!command2.trim()) return null;
-      const workdir2 = typeof value.workdir === "string" && value.workdir ? value.workdir : void 0;
-      const timeout_ms2 = typeof value.timeout_ms === "number" ? value.timeout_ms : void 0;
-      return { command: command2, ...workdir2 ? { workdir: workdir2 } : {}, ...timeout_ms2 !== void 0 ? { timeout_ms: timeout_ms2 } : {} };
-    }
-    const body = callObjects(raw, "shell_command")[0];
-    if (!body) return null;
-    const command = quotedValue(body, "command") || quotedValue(body, "cmd");
-    if (!command || !command.trim()) return null;
-    const workdir = quotedValue(body, "workdir") || void 0;
-    const timeoutText = /\btimeout_ms\s*:\s*(\d+)/.exec(body);
-    const timeout_ms = timeoutText ? Number(timeoutText[1]) : void 0;
-    return { command, ...workdir ? { workdir } : {}, ...timeout_ms !== void 0 ? { timeout_ms } : {} };
-  } catch (_) {
-    return null;
-  }
-}
-function compactCommand(command) {
-  return command.replace(/\s+/g, " ").trim();
-}
-function clipSummary(value, limit = MAX_SUMMARY_CHARS) {
-  if (value.length <= limit) return value;
-  return headUnits(value, Math.max(1, limit - 3)).trimEnd() + "...";
-}
-function commandSummary(commands) {
-  const compact2 = commands.map(compactCommand).filter(Boolean);
-  const first = compact2[0];
-  const suffix = compact2.length > 1 ? ` (+${compact2.length - 1} more)` : "";
-  const summary = clipSummary(first, MAX_SUMMARY_CHARS - suffix.length) + suffix;
-  return { kind: "command", summary, detail: commands.map((value) => value.trim()).join("\n\n") };
-}
-function readableToolName(name) {
-  const leaf = name.split("__").pop() || name;
-  return leaf.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
-}
-function fallbackSummary(raw) {
-  const nested = /\btools\.([A-Za-z_$][\w$]*)/.exec(raw);
-  const firstLine = raw.split(/\r\n?|\n/).map((line) => line.trim()).find(Boolean) || "Tool activity";
-  const summary = nested ? readableToolName(nested[1]) : firstLine;
-  return { kind: "generic", summary: clipSummary(summary), detail: raw.trim() };
-}
-function summarizeExecScript(raw) {
-  if (typeof raw !== "string" || !raw.trim()) return null;
-  const commands = scriptCommands(raw);
-  if (commands.length > 0) return commandSummary(commands);
-  const image = callObjects(raw, "view_image")[0];
-  if (image) {
-    const path = quotedValue(image, "path");
-    if (path) return { kind: "read", summary: clipSummary(path), detail: path };
-  }
-  const stdin = callObjects(raw, "write_stdin")[0];
-  if (stdin) {
-    const chars = quotedValue(stdin, "chars");
-    const summary = chars ? "Send input to running command" : "Wait for command output";
-    return { kind: "generic", summary, detail: summary };
-  }
-  return fallbackSummary(raw);
-}
-
 // plugins/provider-codex/src/richResults.ts
 function text6(value) {
   return typeof value === "string" ? value : "";
@@ -2374,7 +2510,7 @@ function projectHistoryItem(raw, seq, turn, timestamp2, parent) {
       const input = object2(row3.toolInput);
       row3.toolInput = json({ ...input, agent_parent_thread_id: parent, agent_ordinal: input.agent_ordinal ?? 1 });
     }
-    row3.toolFlowId = turn;
+    if (turn) row3.toolFlowId = turn;
     if (typeof timestamp2 === "number" && Number.isFinite(timestamp2)) row3.timestamp = new Date(timestamp2).toISOString();
   }
   return rows2;
@@ -2414,13 +2550,13 @@ function storedRecordType(line) {
   return void 0;
 }
 function runtimeStoredHistory(sessionId, records) {
-  return projectStoredRecords(sessionId, textRecords(records));
+  return projectStoredRecords(sessionId, textRecords(records), true);
 }
 function* textRecords(records) {
   for (const line of records.split("\n")) {
     if (!line.trim()) continue;
     const type = storedRecordType(line);
-    if (type !== void 0 && type !== "event_msg" && type !== "session_meta") continue;
+    if (type !== void 0 && type !== "event_msg" && type !== "session_meta" && type !== "response_item") continue;
     yield JSON.parse(line);
   }
 }
@@ -2428,22 +2564,53 @@ function runtimeStoredRecords(sessionId, records) {
   return projectStoredRecords(sessionId, records.map((record6) => {
     if (!record6.oversized) return record6.value;
     const value = object2(record6.value), payload = object2(value.payload);
-    return { ...value, payload: { ...payload, item: { ...object2(payload.item), historyTruncated: true } } };
-  }));
+    return { ...value, payload: { ...payload, historyTruncated: true, item: { ...object2(payload.item), historyTruncated: true } } };
+  }), records[0]?.offset === 0);
 }
-function projectStoredRecords(sessionId, records) {
+function unreadableNotice(sessionId, turn) {
+  return {
+    id: `unreadable:${turn}`,
+    seq: 0,
+    type: "system",
+    content: `Some messages here were saved by Codex in a form Domios cannot show. They are still in the chat's file. To read them, run "codex resume ${sessionId}" in a terminal.`
+  };
+}
+function projectStoredRecords(sessionId, records, fromStart) {
   const rows2 = /* @__PURE__ */ new Map();
-  for (const raw of records) {
-    const record6 = object2(raw);
-    const payload = object2(record6.payload);
-    if (record6.type === "session_meta" && text2(payload.id) !== sessionId) throw new Error("Stored session identity differs");
-    if (record6.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
-    const turn = text2(payload.turn_id);
-    if (!turn || !text2(object2(payload.item).id)) throw new Error("Stored runtime item identity missing");
-    const projected = projectHistoryItem(recordedItem(payload.item), rows2.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+  let turn, started, unreadable = false, first = fromStart;
+  const add = (projected) => {
     for (const row3 of projected) {
       row3.seq = rows2.get(row3.id)?.seq ?? rows2.size;
       rows2.set(row3.id, row3);
+    }
+  };
+  for (const raw of records) {
+    const record6 = object2(raw), payload = object2(record6.payload), legacy = isLegacyRecord(record6);
+    if (record6.type === "session_meta" && (first || !legacy) && text2(payload.id) !== sessionId) throw new Error("Stored session identity differs");
+    first = false;
+    if (record6.type === "event_msg" && payload.type === "task_started") {
+      turn = text2(payload.turn_id);
+      started = turn ? { turn, rows: rows2.size } : void 0;
+    } else if (record6.type === "event_msg" && payload.type === "task_complete") {
+      if (started && started.turn === payload.turn_id && started.rows === rows2.size && !unreadable) {
+        unreadable = true;
+        add([unreadableNotice(sessionId, started.turn)]);
+      }
+      turn = started = void 0;
+    } else if (record6.type === "event_msg" && payload.type === "item_completed" && payload.thread_id === sessionId) {
+      const itemTurn = text2(payload.turn_id);
+      if (!itemTurn || !text2(object2(payload.item).id)) throw new Error("Stored runtime item identity missing");
+      add(projectHistoryItem(recordedItem(payload.item), rows2.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId));
+    } else if (legacy) {
+      const at = Date.parse(String(record6.timestamp)), output = legacyOutputRow(record6), item = legacyItem(record6);
+      if (output) add(boundHistoryRows([output]).map((row3) => ({ ...row3, ...turn ? { toolFlowId: turn } : {} })));
+      else if (item) add(projectHistoryItem(
+        { ...item, ...payload.historyTruncated === true ? { historyTruncated: true } : {} },
+        rows2.size,
+        turn,
+        at,
+        sessionId
+      ));
     }
   }
   return [...rows2.values()];
@@ -2548,6 +2715,9 @@ function pagedHistoryPlan(op) {
   const params = { threadId: op.threadId, sortDirection: "desc", cursor: state.cursor };
   const call = state.stage === "items" ? { method: "thread/items/list", params: { ...params, turnId: state.turn.id, limit: state.historyItemLimit } } : state.stage === "goal" ? { method: "thread/goal/get", params: { threadId: op.threadId } } : { method: "thread/turns/list", params: { ...params, itemsView: "notLoaded", limit: 1 } };
   return { action: { kind: "request", call: { ...call, params: call.params } }, state };
+}
+function pagedGoalPlan(op) {
+  return pagedHistoryPlan({ ...op, cursor: encode({ pager: 1, thread: op.threadId, stage: "goal", cursor: null }) });
 }
 function nextCursor(value, previous) {
   const next = text2(value.nextCursor) ?? null;
@@ -4192,8 +4362,10 @@ function respondOperation(ctx, op, raw, reply) {
     return { kind: "complete", result: { kind: "historyPage", threadId: op.threadId, items: [], openItems: [], ...op.order ? { order: op.order } : {} } };
   }
   if (op.kind === "readHistory" && state.pager === 1) {
-    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm && ["turns", "items"].includes(String(state.stage)))
-      return historyComplete(op, { items: [], openItems: [] });
+    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm) {
+      if (state.stage === "items") return continuation(pagedGoalPlan(op));
+      if (state.stage === "turns") return historyComplete(op, { items: [], openItems: [] });
+    }
     return pagedHistoryResponse(op, state, reply, ctx.activeTurnId);
   }
   if (reply.kind === "error") {
@@ -5201,16 +5373,6 @@ function* releaseCodexProfile(host2, tabId, instanceId) {
     if (contents === null || codexProfileInstanceId(contents) !== instanceId || !(yield* removeProfileAfterTrustCarry(host2, path, contents))) released = false;
   }
   return released;
-}
-
-// plugins/provider-codex/src/toolOutput.ts
-function codexToolOutputText(output) {
-  if (typeof output === "string") return output;
-  if (output == null) return "";
-  if (Array.isArray(output) && output.every((item) => item && typeof item === "object" && typeof item.text === "string")) {
-    return output.map((item) => item.text).join("");
-  }
-  return typeof output === "object" ? canonicalJson(output) : String(output);
 }
 
 // plugins/provider-codex/src/models.ts
@@ -7698,9 +7860,6 @@ function hasUsefulFunctionCall(name, input, args) {
   if (name) return true;
   if (typeof args === "string" && args.trim() && args.trim() !== "{}") return true;
   return Object.keys(input || {}).length > 0;
-}
-function isInternalOrchestrationCall(name) {
-  return name === "send_message" || name === "spawn_agent" || name === "followup_task" || name === "interrupt_agent" || name === "list_agents";
 }
 function classifyCodexSystemText(text8) {
   const trimmed = String(text8 || "").trim();
