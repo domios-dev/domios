@@ -462,6 +462,9 @@ impl ServiceContext {
             AnswerAdmission::Undeliverable => {
                 Err("The tab that asked this question is gone".to_string())
             }
+            AnswerAdmission::NotOffered if self.question_is_closed(id) => {
+                Err(QUESTION_CLOSED.to_string())
+            }
             AnswerAdmission::NotOffered => {
                 Err("That choice was not offered by this notification".to_string())
             }
@@ -498,9 +501,17 @@ impl ServiceContext {
         Some(match resolved {
             Some(label) => self
                 .answer_notification_as_owner(&tapped.notification_id, &label)
-                .map(|_| ()),
+                .and_then(|result| channel_refusal(&label, &result).map_or(Ok(()), Err)),
+            None if self.question_is_closed(&tapped.notification_id) => Err(QUESTION_CLOSED.into()),
             None => Err("That notification choice is no longer available".into()),
         })
+    }
+
+    fn question_is_closed(&self, id: &str) -> bool {
+        self.notif
+            .lock()
+            .notification(id)
+            .is_some_and(|record| record.resolved)
     }
 
     /// Apply whatever this record offered, and only when the tapped label is
@@ -637,12 +648,23 @@ impl ServiceContext {
         option_index: usize,
         answered_via: &str,
     ) -> Vec<String> {
-        let answered = self.notif.lock().answer_prompt_notifications(
-            tab_id,
-            identity,
-            option_index,
-            answered_via,
-        );
+        match identity.options.get(option_index) {
+            Some(option) => self.answer_prompt_value(tab_id, identity, &option.value, answered_via),
+            None => Vec::new(),
+        }
+    }
+
+    pub(crate) fn answer_prompt_value(
+        &self,
+        tab_id: &str,
+        identity: &codeterm_types::pty::PromptIdentity,
+        chosen: &str,
+        answered_via: &str,
+    ) -> Vec<String> {
+        let answered =
+            self.notif
+                .lock()
+                .answer_prompt_value(tab_id, identity, chosen, answered_via);
         for id in &answered {
             let spent = { self.notif.lock().spent_question(id) };
             if let Some(spent) = spent {
@@ -720,15 +742,23 @@ impl ServiceContext {
                 None
             }
             Ok(crate::service::tab::RespondPromptOutcome::StalePrompt) => {
-                Some(("stale_prompt", None))
+                Some(("stale_prompt", Some(QUESTION_CLOSED.to_string())))
             }
-            Ok(crate::service::tab::RespondPromptOutcome::PromptNotOnScreen) => {
-                Some(("prompt_not_on_screen", None))
-            }
-            Ok(crate::service::tab::RespondPromptOutcome::NoPty) => Some(("no_pty", None)),
-            Ok(crate::service::tab::RespondPromptOutcome::InvalidOption) => {
-                Some(("invalid_option", None))
-            }
+            Ok(crate::service::tab::RespondPromptOutcome::PromptNotOnScreen) => Some((
+                "prompt_not_on_screen",
+                Some(
+                    "The question is no longer on the agent's screen. Open the tab to check."
+                        .into(),
+                ),
+            )),
+            Ok(crate::service::tab::RespondPromptOutcome::NoPty) => Some((
+                "no_pty",
+                Some("The agent is not running. Open the tab to start it again.".into()),
+            )),
+            Ok(crate::service::tab::RespondPromptOutcome::InvalidOption) => Some((
+                "invalid_option",
+                Some("The agent did not accept this answer. Open the tab and answer there.".into()),
+            )),
             Err(detail) => Some(("response_failed", Some(detail))),
         };
         if refusal.is_some() {
@@ -766,6 +796,22 @@ impl ServiceContext {
             None => serde_json::json!({ "answered": standing, "delivered": true }),
         }
     }
+}
+
+const QUESTION_CLOSED: &str = "This question is already closed. Open the tab to see the answer.";
+
+/// What a channel must say when the tap did not answer the question.
+fn channel_refusal(label: &str, result: &serde_json::Value) -> Option<String> {
+    if let Some(refusal) = result.get("refusal").filter(|value| !value.is_null()) {
+        return Some(
+            refusal["detail"]
+                .as_str()
+                .unwrap_or("The answer did not reach the agent. Open the tab and answer there.")
+                .to_string(),
+        );
+    }
+    let standing = result["answered"].as_str()?;
+    (standing != label).then(|| format!("This question was already answered: {standing}"))
 }
 
 fn route_prompt_answer<T>(

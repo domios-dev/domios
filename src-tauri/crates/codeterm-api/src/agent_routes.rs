@@ -864,10 +864,14 @@ pub async fn respond_prompt(
         .to_string();
     let svc = state.svc.clone();
     let pid = tab_id.clone();
-    let outcome = svc
-        .respond_prompt_async(&pid, &value, identity.as_ref())
-        .await
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let outcome = match body.get("request").and_then(|v| v.as_str()) {
+        Some(request) => svc.respond_prompt_request(&pid, &value, request).await,
+        None => {
+            svc.respond_prompt_async(&pid, &value, identity.as_ref())
+                .await
+        }
+    }
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(respond_prompt_response(outcome))
 }
 

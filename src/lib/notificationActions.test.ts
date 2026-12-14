@@ -23,6 +23,14 @@ it("stored prompt options retain their value and prompt identity for the answer 
   );
 });
 
+it("a stored question keeps the id of its exact request", () => {
+  const action = {
+    type: "respond_prompt_option", label: "Blue", value: '{"action":"answer","answers":{"q":"Blue"}}',
+    identity: { kind: "structured", options: [], request_id: "[1,\"own\",7]" },
+  };
+  assert.deepEqual(adoptStoredActions([action]), [action]);
+});
+
 it("malformed prompt response actions are dropped", () => {
   assert.equal(
     adoptStoredActions([

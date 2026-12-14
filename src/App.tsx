@@ -506,7 +506,8 @@ function AppInner() {
       const tabId = detail?.tabId;
       if (!tabId) return;
       setExtensionsOpen(false);
-      if (detail.workspaceId) selectAiHelperTab(detail.workspaceId, tabId, setActiveTab, setFocusedTab);
+      const workspaceId = detail.workspaceId ?? stateRef.current.workspaces.find((ws) => ws.tabs.includes(tabId))?.id;
+      if (workspaceId) selectAiHelperTab(workspaceId, tabId, setActiveTab, setFocusedTab);
       else setFocusedTab(tabId);
     };
     window.addEventListener("codeterm:focus-tab", onFocusTab);

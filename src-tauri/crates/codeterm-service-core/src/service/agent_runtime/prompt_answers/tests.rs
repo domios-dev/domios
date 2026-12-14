@@ -55,6 +55,7 @@ fn exact_request_identity_rejects_epoch_binding_and_typed_id_changes() {
         kind: PromptKind::Structured,
         detail: None,
         claimed: false,
+        notice: None,
     };
     assert!(matching_entry(&entry, &context, &identity));
     assert!(!matching_entry(
@@ -267,6 +268,87 @@ fn pending_requests_cancelled_before_interrupt_and_prompts_resolved() {
         }
         assert!(ids.contains(&serde_json::json!(11)));
         assert!(ids.contains(&serde_json::json!("opaque-id")));
+    });
+}
+
+#[test]
+fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused() {
+    use codeterm_notification_core::contract::NotificationAction;
+    use codeterm_plugin::agent_runtime::PendingRuntimeRequest;
+    crate::async_runtime::block_on(async {
+        let source = r#"module.exports = {
+            runtimePlan(ctx, op) {
+                return {action:{kind:'reply',requestId:op.requestId,result:{kind:'success',value:{text:op.answer.text}}},state:null};
+            },
+            runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
+            runtimeReduce() { return {state:null,events:[]}; }
+        };"#;
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(source);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let request = RpcId::String("question-1".into());
+        let shown: PendingPrompt =
+            serde_json::from_value(serde_json::json!({"question":"Which?","options":[]})).unwrap();
+        session.prompts.lock().insert(
+            request.clone(),
+            engine::OutstandingRequest {
+                request: PendingRuntimeRequest {
+                    request_id: request.clone(),
+                    method: "question/request".into(),
+                    params: serde_json::json!({"threadId":"own-thread"}),
+                },
+                prompt: Some(shown.clone()),
+                permission: None,
+            },
+        );
+        publish_with_detail(
+            svc,
+            &session,
+            request,
+            shown,
+            PromptKind::Structured,
+            None,
+            Some(
+                serde_json::json!({"mode":"questions","message":"Which?","questions":[
+                {"id":"q","question":"Which?","options":[{"value":"a","label":"A"},{"value":"b","label":"B"}]}]}),
+            ),
+        );
+        let (notice, value, identity) = {
+            let store = svc.notif.lock();
+            let notice = store
+                .list(false)
+                .into_iter()
+                .find(|notice| notice.tab_id.as_deref() == Some(tab.as_str()))
+                .expect("the question reaches the person")
+                .clone();
+            let Some(NotificationAction::RespondPromptOption {
+                value, identity, ..
+            }) = notice.actions.as_ref().and_then(|actions| actions.get(1))
+            else {
+                panic!("the options are buttons: {:?}", notice.actions);
+            };
+            (notice.id.clone(), value.clone(), identity.clone())
+        };
+
+        let first = respond(svc, &tab, &value, Some(&identity))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(first, RespondPromptOutcome::Structured));
+        {
+            let store = svc.notif.lock();
+            let closed = store.notification(&notice).unwrap();
+            assert!(closed.resolved);
+            assert_eq!(
+                closed.answer.as_ref().unwrap().answered.as_deref(),
+                Some("B")
+            );
+        }
+        let late = respond(svc, &tab, "1", Some(&identity))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(late, RespondPromptOutcome::StalePrompt));
     });
 }
 

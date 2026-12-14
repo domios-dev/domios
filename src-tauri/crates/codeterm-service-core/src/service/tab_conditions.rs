@@ -331,11 +331,36 @@ impl ServiceContext {
             return None;
         }
 
-        let message = OutboundMessage {
-            target: target.clone(),
-            body: MessageBody::Text {
-                body: parent_prompt_report_body(tab_id, prompt),
+        let body = parent_prompt_report_body(tab_id, prompt);
+        let service = self.clone();
+        let reporter = tab_id.to_string();
+        let condition = TabCondition::PendingPrompt;
+        let reported_to = target.clone();
+        std::thread::spawn(
+            move || match service.report_prompt(&reporter, &reported_to, body) {
+                Ok(()) => log::info!(
+                    "[tab-condition] tab={reporter} condition={} reported to {reported_to}",
+                    condition.as_str()
+                ),
+                Err(error) => log::warn!(
+                    "[tab-condition] tab={reporter} condition={} report failed: {error}",
+                    condition.as_str()
+                ),
             },
+        );
+        Some(target)
+    }
+
+    /// Blocks until the owning agent's tab accepted the report; call it off the output path.
+    pub(crate) fn report_prompt(
+        &self,
+        tab_id: &str,
+        target: &str,
+        body: String,
+    ) -> Result<(), String> {
+        let message = OutboundMessage {
+            target: target.to_string(),
+            body: MessageBody::Text { body },
             envelope: Some(MessageEnvelope::report(
                 self.prompt_notice_subject(tab_id),
                 tab_id,
@@ -344,21 +369,10 @@ impl ServiceContext {
             origin: MessageOrigin::System,
             idempotency_key: None,
         };
-        let service = self.clone();
-        let reporter = tab_id.to_string();
-        let condition = TabCondition::PendingPrompt;
-        let reported_to = target.clone();
-        std::thread::spawn(move || match service.gateway.submit(&service, message) {
-            Ok(_) => log::info!(
-                "[tab-condition] tab={reporter} condition={} reported to {reported_to}",
-                condition.as_str()
-            ),
-            Err(error) => log::warn!(
-                "[tab-condition] tab={reporter} condition={} report failed: {error}",
-                condition.as_str()
-            ),
-        });
-        Some(target)
+        self.gateway
+            .submit(self, message)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     pub fn retire_closed_tab_notifications(&self, tab_id: &str) {

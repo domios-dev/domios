@@ -210,6 +210,21 @@ fn only_a_visible_user_audience_tab_is_owned_by_the_user() {
 }
 
 #[test]
+fn only_a_hidden_run_without_an_owner_has_nobody_to_ask() {
+    let (mut mux, owner, child) = two_tabs();
+    assert!(!super::nobody_to_ask(&mux, &child));
+
+    mux.get_tab_mut(&child).unwrap().audience = TabAudience::Automation;
+    assert!(!super::nobody_to_ask(&mux, &child), "a visible tab waits");
+
+    mux.get_tab_mut(&child).unwrap().hidden = true;
+    assert!(super::nobody_to_ask(&mux, &child));
+
+    mux.get_tab_mut(&child).unwrap().parent_tab_id = Some(owner);
+    assert!(!super::nobody_to_ask(&mux, &child), "its owner can answer");
+}
+
+#[test]
 fn non_user_facing_tab_routes_prompt_to_parent() {
     let (mut mux, owner, child) = two_tabs();
     {

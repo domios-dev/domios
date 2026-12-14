@@ -456,12 +456,16 @@ fn rest_request(cmd: &Commands) -> (String, String, Option<String>) {
                 let p = tab.as_deref().unwrap_or("general");
                 ("GET".into(), format!("/api/tabs/{}/status", p), None)
             }
-            crate::TabAction::Respond { option, tab } => {
+            crate::TabAction::Respond {
+                option,
+                request,
+                tab,
+            } => {
                 let p = tab.as_deref().unwrap_or("general");
                 (
                     "POST".into(),
                     format!("/api/tabs/{}/prompt/respond", p),
-                    Some(serde_json::json!({"value": option.to_string()}).to_string()),
+                    Some(crate::cmd::tab::respond_body(option, request.as_deref()).to_string()),
                 )
             }
             crate::TabAction::AutoConfirm { mode, tab } => {

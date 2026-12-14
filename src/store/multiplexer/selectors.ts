@@ -264,8 +264,10 @@ export function selectTabAsks(state: ExtendedState, tabId: string): Notification
     if (notification.answer?.asked_from_tab !== tabId) return false;
     const action = notification.actions?.find((item) => item.type === "respond_prompt_option");
     if (!action || action.type !== "respond_prompt_option") return true;
+    // A request with its own id is already shown above the composer.
+    if (action.identity.request_id) return false;
     return !notification.resolved && tab?.pending_prompt_kind === action.identity.kind
-      && (tab.pending_prompt?.request_id ?? null) === (action.identity.request_id ?? null)
+      && !tab.pending_prompt?.request_id
       && sameJson(tab.pending_prompt?.options, action.identity.options);
   });
 }

@@ -558,7 +558,8 @@ fn every_tab_action_rejects_malformed_remote_before_local_transport() {
         },
         TabAction::Status { tab: bad() },
         TabAction::Respond {
-            option: 1,
+            option: "1".into(),
+            request: None,
             tab: bad(),
         },
         TabAction::AutoConfirm {

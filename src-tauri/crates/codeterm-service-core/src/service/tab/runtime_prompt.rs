@@ -2,6 +2,19 @@ use super::{RespondPromptOutcome, ServiceContext};
 use codeterm_types::pty::PromptIdentity;
 
 impl ServiceContext {
+    /// The answer to the one request a report named; a closed request refuses it.
+    pub async fn respond_prompt_request(
+        &self,
+        tab: &str,
+        value: &str,
+        request: &str,
+    ) -> Result<RespondPromptOutcome, String> {
+        match crate::service::agent_runtime::prompt_answers::identity_for_key(tab, request) {
+            Some(identity) => self.respond_prompt_async(tab, value, Some(&identity)).await,
+            None => Ok(RespondPromptOutcome::StalePrompt),
+        }
+    }
+
     pub async fn respond_prompt_async(
         &self,
         tab: &str,

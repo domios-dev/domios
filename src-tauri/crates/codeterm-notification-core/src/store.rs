@@ -797,7 +797,7 @@ impl NotificationStore {
         }
     }
 
-    pub(crate) fn resolve_id(&mut self, id: &str) -> bool {
+    pub fn resolve_id(&mut self, id: &str) -> bool {
         let Some(notification) = self
             .notifications
             .iter_mut()
@@ -885,16 +885,14 @@ impl NotificationStore {
         resolved
     }
 
-    pub fn answer_prompt_notifications(
+    /// Records the offered choice whose value was sent from another surface.
+    pub fn answer_prompt_value(
         &mut self,
         tab_id: &str,
         identity: &PromptIdentity,
-        option_index: usize,
+        chosen: &str,
         answered_via: &str,
     ) -> Vec<String> {
-        let Some(option) = identity.options.get(option_index) else {
-            return Vec::new();
-        };
         let mut answered = Vec::new();
         for notification in &mut self.notifications {
             if notification.tab_id.as_deref() != Some(tab_id) || notification.resolved {
@@ -913,7 +911,7 @@ impl NotificationStore {
                 matches!(
                     action,
                     NotificationAction::RespondPromptOption { identity: offered, value, .. }
-                        if offered == identity && value == &option.value
+                        if offered == identity && value == chosen
                 )
             });
             let Some(action) = action else {

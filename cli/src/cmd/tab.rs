@@ -582,11 +582,16 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
                 }
             }
         }
-        TabAction::Respond { option, tab } => {
-            if option == 0 {
+        TabAction::Respond {
+            option,
+            request,
+            tab,
+        } => {
+            let body = respond_body(&option, request.as_deref());
+            if option.trim() == "0" || option.trim().is_empty() {
                 exit_with_cli_error(
                     json,
-                    &CliError::new("tab respond option must be at least 1"),
+                    &CliError::new("tab respond needs an option number from 1, or an answer"),
                 );
             }
             match tab.as_deref().map(classify_remote_tab_id) {
@@ -595,7 +600,7 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
                         "/api/tabs/{}/prompt/respond",
                         urlencoding::encode(&remote_tab)
                     );
-                    let body = serde_json::json!({"value": option.to_string()}).to_string();
+                    let body = body.to_string();
                     handle_result(json, Ok(relay_tab_json(&peer, "POST", &path, Some(&body))));
                     return;
                 }
@@ -617,7 +622,7 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
             };
             let result = api
                 .post(format!("{api_url}/api/tabs/{tab_id}/prompt/respond"))
-                .json(&serde_json::json!({"value": option.to_string()}))
+                .json(&body)
                 .send()
                 .map_err(|error| error.to_string())
                 .and_then(|response| {
@@ -625,6 +630,8 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
                     let body = response.text().unwrap_or_default();
                     if status.is_success() {
                         serde_json::from_str(&body).map_err(|error| error.to_string())
+                    } else if let Some(reason) = respond_refusal(&body) {
+                        Err(reason.to_string())
                     } else {
                         Err(format!("HTTP {}: {body}", status.as_u16()))
                     }
@@ -1074,6 +1081,31 @@ fn validate_user_tab_selectors(action: &TabAction) -> Result<(), String> {
     invalid_selector
         .map(|selector| Err(format!("{INVALID_REMOTE_TAB_ID}: {selector}")))
         .unwrap_or(Ok(()))
+}
+
+pub(crate) fn respond_body(answer: &str, request: Option<&str>) -> serde_json::Value {
+    let mut body = serde_json::json!({ "value": answer.trim() });
+    if let Some(request) = request {
+        body["request"] = request.into();
+    }
+    body
+}
+
+fn respond_refusal(body: &str) -> Option<&'static str> {
+    let body: serde_json::Value = serde_json::from_str(body).ok()?;
+    Some(match body["reason"].as_str()? {
+        "stale_prompt" => {
+            "stale_prompt: this request is already closed, so nothing was sent. Run `domios tab status` to see what the tab asks now."
+        }
+        "prompt_not_on_screen" => {
+            "prompt_not_on_screen: the prompt left the screen, so nothing was sent. Run `domios tab status` first."
+        }
+        "no_pty" => "no_pty: the agent in this tab is not running, so nothing was sent.",
+        "invalid_option" => {
+            "invalid_option: this request does not accept that answer. Run `domios tab status` to see its options; a secret can be typed only by the person in the tab."
+        }
+        _ => return None,
+    })
 }
 
 pub(crate) fn todo_list_rpc_method(target: &str, actor: Option<&str>) -> &'static str {

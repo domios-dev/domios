@@ -74,6 +74,9 @@ domios tab status --tab $WORKER --json
 
 # Answer one-based option 1 from the displayed prompt; refuses if it left the screen
 domios tab respond 1 --tab $WORKER
+# A Worker's question is reported to you with a request key: answer by number or in your own words.
+# With the key, an answer that comes too late is refused and never reaches a newer question.
+domios tab respond 'Use the second design' --tab $WORKER --request KEY
 
 # Repair a wrong live provider label from the tab's verified session, no restart
 domios tab repair --from-evidence
@@ -182,7 +185,7 @@ While a turn runs, a successful result from these tools can end with an `Inbound
 
 The host supplies the tab-scoped credential, API URL and matching tab binding in the descriptor environment; Domios does not log or persist credential values. The agent receives this tab’s credential in session parameters and may store its session configuration. Missing credentials or a changed tab or binding nonce refuses MCP startup. If session creation or restoration fails with MCP offered, the host retries that session method once without tools and shows a “Domios tools are unavailable” notice; a second failure remains visible. ACP v1 requires stdio MCP support; `mcpCapabilities` advertises optional HTTP/SSE transports and does not gate this stdio server. Without a host descriptor, the agent receives no server.
 
-<!-- revision: 44 -->
+<!-- revision: 45 -->
 
 Builtin Worker roles (`worker`, `qa`, `reviewer`, `release_manager`) remain available through `agent spawn --role` and `plan task dispatch --role` even when the Team omits them. Team registrations recommend specialists; unknown roles refuse. Respawn inherits the recorded role; override it with:
 

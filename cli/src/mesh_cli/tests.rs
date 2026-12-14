@@ -652,7 +652,8 @@ fn tab_list_defaults_to_all_workspaces_over_mesh() {
 fn tab_respond_maps_to_provider_prompt_route() {
     let command = Commands::Tab {
         action: TabAction::Respond {
-            option: 2,
+            option: "2".into(),
+            request: Some("k1".into()),
             tab: Some("child_7".into()),
         },
     };
@@ -663,6 +664,7 @@ fn tab_respond_maps_to_provider_prompt_route() {
     assert_eq!(method, "POST");
     assert_eq!(path, "/api/tabs/child_7/prompt/respond");
     assert_eq!(body["value"], "2");
+    assert_eq!(body["request"], "k1");
 }
 
 #[test]
