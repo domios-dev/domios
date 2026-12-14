@@ -1792,25 +1792,40 @@ function namedInputs(parts, message) {
 
 // plugins/provider-codex/src/runtimeReview.ts
 var NO_RESULT = "Reviewer failed to output a response.";
+var SAID_LIMIT = 200;
 var REVIEW_COMMAND = {
   name: "review",
   description: "Review your uncommitted changes, a branch or a commit",
   argumentHint: "[branch NAME | commit SHA | your own instructions]"
 };
 function reviewTarget(argument) {
-  const words = argument.trim();
-  if (!words) return { type: "uncommittedChanges" };
-  if (/^branch$/i.test(words)) return "Add the branch to compare with, for example /review branch main";
-  if (/^commit$/i.test(words)) return "Add the commit to review, for example /review commit 1a2b3c4";
-  const branch = /^branch\s+(\S+)$/i.exec(words)?.[1];
-  if (branch) return { type: "baseBranch", branch };
-  const sha = /^commit\s+([0-9a-f]{4,64}|HEAD(?:[~^]\d*)*)$/i.exec(words)?.[1];
-  return sha ? { type: "commit", sha, title: null } : { type: "custom", instructions: words };
+  const instructions = argument.trim();
+  if (!instructions) return { type: "uncommittedChanges" };
+  const [kind, name, ...more] = instructions.split(/\s+/);
+  if (/^branch$/i.test(kind)) return name && !more.length ? { type: "baseBranch", branch: name } : "To compare with a branch, send only its name, for example /review branch main";
+  const sha = !name || /^(?:[0-9a-f]{4,64}|HEAD(?:[~^]\d*)*)$/i.test(name);
+  if (/^commit$/i.test(kind) && sha) return name && !more.length ? { type: "commit", sha: name, title: null } : "To review one commit, send only its number, for example /review commit 1a2b3c4";
+  return { type: "custom", instructions };
+}
+function isReviewTurn(error) {
+  return error.message === "cannot steer a review turn" || object2(object2(object2(error.data).codexErrorInfo).activeTurnNotSteerable).turnKind === "review";
+}
+function findings(item) {
+  const said = text2(item.review)?.trim() || text2(object2(item.reviewOutput).overallExplanation ?? object2(item.reviewOutput).overall_explanation)?.trim();
+  return item.type === "exitedReviewMode" && said && said !== NO_RESULT ? said : void 0;
 }
 function reviewWords(item) {
-  const said = text2(item.review)?.trim() ?? "";
-  if (item.type === "enteredReviewMode") return said ? `Review started: ${oneLine(said, 300)}` : "Review started";
-  return said === NO_RESULT ? "The review ended without a result" : "Review finished";
+  if (item.type === "exitedReviewMode") return findings(item) || Object.keys(object2(item.reviewOutput)).length ? "Review finished" : "The review ended without a result";
+  const hint = oneLine(item.review ?? item.userFacingHint, 300);
+  return hint ? `Review started: ${hint}` : "Review started";
+}
+function saidStart(item) {
+  return item.type === "agentMessage" ? text2(item.text)?.trim().slice(0, SAID_LIMIT) : void 0;
+}
+function findingsRow(item, seq, next) {
+  const content = findings(item), id = text2(item.id);
+  if (!content || !id || next?.startsWith(content.slice(0, SAID_LIMIT).trim())) return void 0;
+  return { id: `${id}:findings`, seq, type: "assistant", content };
 }
 
 // plugins/provider-codex/src/runtimeToolWords.ts
@@ -2573,9 +2588,10 @@ function storedHistoryAvailable(sessionId, head) {
     return false;
   }
 }
-function projectHistoryItem(raw, seq, turn, timestamp2, parent) {
+function projectHistoryItem(raw, seq, turn, timestamp2, parent, next) {
   const source = object2(raw);
-  const rows2 = source.historyTruncated === true ? [{ id: String(source.id), seq, type: "system", content: "[content truncated: history item exceeds display budget]" }] : boundHistoryRows(runtimeItems(historyItem(raw), seq));
+  const found = findingsRow(source, seq, next);
+  const rows2 = source.historyTruncated === true ? [{ id: String(source.id), seq, type: "system", content: "[content truncated: history item exceeds display budget]" }] : boundHistoryRows([...runtimeItems(historyItem(raw), seq), ...found ? [found] : []]);
   for (const row3 of rows2) {
     const spawn = source.type === "collabAgentToolCall" && source.tool === "spawnAgent" && source.senderThreadId === parent;
     const started = source.type === "subAgentActivity" && source.kind === "started" && (source.senderThreadId == null || source.senderThreadId === parent);
@@ -2642,6 +2658,7 @@ function runtimeStoredRecords(sessionId, records) {
 }
 function projectStoredRecords(sessionId, records) {
   const rows2 = /* @__PURE__ */ new Map();
+  let review;
   for (const raw of records) {
     const record7 = object2(raw);
     const payload = object2(record7.payload);
@@ -2649,7 +2666,12 @@ function projectStoredRecords(sessionId, records) {
     if (record7.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
     const turn = text2(payload.turn_id);
     if (!turn || !text2(object2(payload.item).id)) throw new Error("Stored runtime item identity missing");
-    const projected = projectHistoryItem(recordedItem(payload.item), rows2.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+    const item = recordedItem(payload.item);
+    const projected = projectHistoryItem(item, rows2.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+    const said = saidStart(item);
+    const found = review && said && `${review.id}:findings`;
+    if (found && rows2.get(found)?.toolFlowId === turn && !findingsRow(review, 0, said)) rows2.delete(found);
+    review = item;
     for (const row3 of projected) {
       row3.seq = rows2.get(row3.id)?.seq ?? rows2.size;
       rows2.set(row3.id, row3);
@@ -2833,13 +2855,14 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.data.length) failure("History item offset is invalid");
   for (let index = offset; index < value.data.length; index++) {
     const record7 = object2(value.data[index]), item = record7.item ?? record7;
-    const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId);
+    const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId, state.next);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, item, questions);
     const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
     const opened = active ? rows2.map((item2) => ({ turnId: state.turn.id, item: item2 })) : [];
     const used = serializedBytes({ rows: rows2, opened, questions: nextQuestions });
     if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index }, state.ended);
     bytes2 += used;
+    state.next = saidStart(object2(item)) ?? "";
     items.unshift(...rows2);
     openItems.unshift(...opened);
     questions = nextQuestions;
@@ -5049,6 +5072,7 @@ function budgetReduction(state, updates) {
 }
 
 // plugins/provider-codex/src/runtimeReduce.ts
+var FINDINGS_CAP = 64 * 1024;
 function copyReducerState(state) {
   const items = /* @__PURE__ */ Object.create(null);
   for (const [id, row3] of Object.entries(state.items)) items[id] = { ...row3 };
@@ -5059,6 +5083,7 @@ function copyReducerState(state) {
   }
   if (state.parents) copy.parents = Object.assign(/* @__PURE__ */ Object.create(null), state.parents);
   if (state.childEdits) copy.childEdits = { ...state.childEdits };
+  if (state.review) copy.review = { ...state.review };
   if (state.childActive) copy.childActive = { ...state.childActive };
   if (state.configWarnings) copy.configWarnings = { ...state.configWarnings, words: [...state.configWarnings.words] };
   if (state.agents) copy.agents = { ...state.agents, rows: Object.assign(/* @__PURE__ */ Object.create(null), state.agents.rows) };
@@ -5332,6 +5357,9 @@ function runtimeReduce(ctx, raw, frames) {
         state.completed.push(turnId);
         if (state.activeTurnId && state.activeTurnId !== turnId) break;
         events.push(...interruptPendingCalls(state, threadId, turnId));
+        const found = state.review?.turnId === turnId ? missingFindings(state) : void 0;
+        if (found) events.push({ kind: "chatItem", threadId, item: stamp(state, found, { ...params, turnId }) });
+        delete state.review;
         delete state.activeTurnId;
         delete state.compacting;
         const failure2 = outputLimit(params.turn) ? object2(params.turn) : object2(object2(params.turn).error);
@@ -5462,6 +5490,11 @@ function runtimeReduce(ctx, raw, frames) {
           state.activeTurnId = turnId;
           events.push({ kind: "turnState", threadId, turnId, state: "working" });
         }
+        if (frame.method === "item/completed" && turnId) {
+          const found = findingsRow(rawItem, 0);
+          if (found) state.review = { turnId, id: String(rawItem.id), findings: found.content.slice(0, FINDINGS_CAP) };
+          else if (state.review?.turnId === turnId && !missingFindings(state, saidStart(rawItem))) delete state.review;
+        }
         const compactionId = rawItem.type === "contextCompaction" ? text2(rawItem.id) : void 0;
         if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
@@ -5518,6 +5551,9 @@ function runtimeReduce(ctx, raw, frames) {
   }
   compactState(state);
   return budgetReduction(state, events);
+}
+function missingFindings(state, next) {
+  return state.review && findingsRow({ type: "exitedReviewMode", id: state.review.id, review: state.review.findings }, state.seq + 1, next);
 }
 function pendingStatus(state, threadId) {
   const statusLine = runningCallStatus(state);
@@ -5784,8 +5820,8 @@ function respondOperation(ctx, op, raw, reply) {
       return continuation(request("turn/start", turnParams(ctx, op)), true);
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive", { threadId: op.threadId }, { stage: "unarchive", ...state.windowsSandbox === "mxc" ? { windowsSandbox: "mxc" } : {} }));
-    if (op.kind === "submitTurn" && reply.error.message === "cannot steer a review turn")
-      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.");
+    if (op.kind === "submitTurn" && isReviewTurn(reply.error))
+      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.", true);
     return refused(reply.error.message, op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error, op.activeTurnId));
   }
   const value = object2(reply.value);
@@ -5857,7 +5893,10 @@ function respondOperation(ctx, op, raw, reply) {
         }
         return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
       }
-      if (op.action === "review") return { kind: "complete", result: { kind: "done" } };
+      if (op.action === "review") {
+        const threadId = op.threadId ?? ctx.threadId, turnId = text2(object2(value.turn).id);
+        return { kind: "complete", result: { kind: "done" }, ...turnId ? { events: [{ kind: "turnState", threadId, turnId, state: "working" }] } : {} };
+      }
       if (op.action === "mcp") {
         const thread = op.threadId ?? ctx.threadId;
         const next = mcpNextCall(thread, state, value);
@@ -5933,7 +5972,8 @@ function collectHistoryItems(op, state, turn, entries) {
     const rawItem = historyItem(record7.item ?? record7);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, rawItem, questions);
     const timestamp2 = record7.startedAtMs ?? record7.completedAtMs;
-    const rows2 = projectHistoryItem(rawItem, seq + 1, String(turn.id), timestamp2, op.threadId);
+    const following = object2(entries[index + 1]);
+    const rows2 = projectHistoryItem(rawItem, seq + 1, String(turn.id), timestamp2, op.threadId, saidStart(object2(following.item ?? following)));
     const active = turn.status === "inProgress" && turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(rawItem).status));
     const opened = active ? rows2.map((item) => ({ turnId: String(turn.id), item })) : [];
     const rowBytes = serializedBytes(rows2) + serializedBytes(opened) + serializedBytes(nextQuestions);

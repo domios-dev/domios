@@ -987,7 +987,7 @@ async fn run_inner(
                 }
                 // Declined input never entered the turn, so it stays held for the next prompt.
                 if before_acceptance
-                    && super::super::turn_requests::submit_joins_turn(session, operation)
+                    && super::super::turn_requests::refusal_is_final(session, operation)
                 {
                     if reason.code == RuntimeFailureCode::AuthenticationRequired {
                         super::super::declared_controls::require_authentication(svc, session);

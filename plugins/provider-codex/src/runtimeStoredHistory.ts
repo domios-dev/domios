@@ -4,6 +4,7 @@ import { json, runtimeItems } from "./runtimeMessages";
 import { object, text } from "./runtimeProtocol";
 import { durationMilliseconds } from "./activity";
 import { commandText } from "./execWrapper";
+import { findingsRow, saidStart } from "./runtimeReview";
 
 export function storedHistoryAvailable(sessionId: string, head: string | null): boolean {
   if (!sessionId || !head) return false;
@@ -16,11 +17,12 @@ export function storedHistoryAvailable(sessionId: string, head: string | null): 
   }
 }
 
-export function projectHistoryItem(raw: unknown, seq: number, turn: string, timestamp: unknown, parent?: string): ChatMsg[] {
+export function projectHistoryItem(raw: unknown, seq: number, turn: string, timestamp: unknown, parent?: string, next?: string): ChatMsg[] {
   const source = object(raw);
+  const found = findingsRow(source,seq,next);
   const rows:ChatMsg[] = source.historyTruncated === true
     ? [{id:String(source.id),seq,type:"system",content:"[content truncated: history item exceeds display budget]"}]
-    : boundHistoryRows(runtimeItems(historyItem(raw), seq));
+    : boundHistoryRows([...runtimeItems(historyItem(raw), seq),...(found ? [found] : [])]);
   for (const row of rows) {
     const spawn = source.type === "collabAgentToolCall" && source.tool === "spawnAgent" && source.senderThreadId === parent;
     const started = source.type === "subAgentActivity" && source.kind === "started"
@@ -93,6 +95,7 @@ export function runtimeStoredRecords(sessionId: string, records: readonly Parsed
 
 function projectStoredRecords(sessionId: string, records: Iterable<unknown>): ChatMsg[] {
   const rows = new Map<string, ChatMsg>();
+  let review: Record<string, unknown> | undefined;
   for (const raw of records) {
     const record = object(raw);
     const payload = object(record.payload);
@@ -100,7 +103,12 @@ function projectStoredRecords(sessionId: string, records: Iterable<unknown>): Ch
     if (record.type !== "event_msg" || payload.type !== "item_completed" || payload.thread_id !== sessionId) continue;
     const turn = text(payload.turn_id);
     if (!turn || !text(object(payload.item).id)) throw new Error("Stored runtime item identity missing");
-    const projected = projectHistoryItem(recordedItem(payload.item), rows.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+    const item = recordedItem(payload.item);
+    const projected = projectHistoryItem(item, rows.size, turn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+    const said = saidStart(item);
+    const found = review && said && `${review.id}:findings`;
+    if (found && rows.get(found)?.toolFlowId === turn && !findingsRow(review!,0,said)) rows.delete(found);
+    review = item;
     for (const row of projected) {
       row.seq = rows.get(row.id)?.seq ?? rows.size;
       rows.set(row.id, row);

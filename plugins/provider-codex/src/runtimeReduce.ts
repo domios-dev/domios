@@ -1,4 +1,5 @@
 import { goalIntent } from "./runtimeGoal";
+import { findingsRow, saidStart } from "./runtimeReview";
 import type { RuntimeContext, JsonValue, RuntimeFrame, RuntimeReduction, AgentEvent, ChatMsg, TokenUsage } from "@codeterm/plugin-sdk";
 import { isSideLimit, rateLimitEvents, sideLimitEvents } from "./runtimeUsage";
 import { object, text, list, serverRequestMethods } from "./runtimeProtocol";
@@ -22,6 +23,7 @@ import { threadStatus, turnOutcome, requestDetail, withDetail } from "./runtimeT
 import { canExtend, compactState, markClosed, markOpen } from "./runtimeStateBudget";
 import { budgetReduction } from "./runtimeBatchBudget";
 
+const FINDINGS_CAP = 64 * 1024;
 interface ReduceState {
   epoch: number;
   bindingNonce: string;
@@ -42,6 +44,7 @@ interface ReduceState {
   agents?:RuntimeAgents;
   compacting?:string;
   compactionTurn?:string;
+  review?:{turnId:string;id:string;findings:string};
   configWarnings?:{words:string[]; shown:number};
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
@@ -56,6 +59,7 @@ function copyReducerState(state: ReduceState): ReduceState {
   }
   if (state.parents) copy.parents = Object.assign(Object.create(null),state.parents);
   if (state.childEdits) copy.childEdits = {...state.childEdits};
+  if (state.review) copy.review = {...state.review};
   if (state.childActive) copy.childActive = {...state.childActive};
   if (state.configWarnings) copy.configWarnings = {...state.configWarnings,words:[...state.configWarnings.words]};
   if (state.agents) copy.agents = {...state.agents,rows:Object.assign(Object.create(null),state.agents.rows)};
@@ -306,6 +310,9 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         state.completed.push(turnId);
         if (state.activeTurnId && state.activeTurnId !== turnId) break;
         events.push(...interruptPendingCalls(state,threadId,turnId));
+        const found = state.review?.turnId === turnId ? missingFindings(state) : undefined;
+        if (found) events.push({kind:"chatItem",threadId,item:stamp(state,found,{...params,turnId})});
+        delete state.review;
         delete state.activeTurnId;
         delete state.compacting;
         const failure = outputLimit(params.turn) ? object(params.turn) : object(object(params.turn).error);
@@ -432,6 +439,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           state.activeTurnId = turnId;
           events.push({kind:"turnState",threadId,turnId,state:"working"});
         }
+        // Codex repeats the findings as its own message; they are shown from here only when it does not.
+        if (frame.method === "item/completed" && turnId) {
+          const found = findingsRow(rawItem,0);
+          if (found) state.review = {turnId,id:String(rawItem.id),findings:found.content.slice(0,FINDINGS_CAP)};
+          else if (state.review?.turnId === turnId && !missingFindings(state,saidStart(rawItem))) delete state.review;
+        }
         const compactionId = rawItem.type === "contextCompaction" ? text(rawItem.id) : undefined;
         if (compactionId && turnId) state.compactionTurn = turnId;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
@@ -484,6 +497,10 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
   }
   compactState(state);
   return budgetReduction(state,events);
+}
+
+function missingFindings(state: ReduceState, next?: string): RuntimeItem | undefined {
+  return state.review && findingsRow({type:"exitedReviewMode",id:state.review.id,review:state.review.findings},state.seq+1,next);
 }
 
 function pendingStatus(state: ReduceState, threadId: string): AgentEvent | undefined {

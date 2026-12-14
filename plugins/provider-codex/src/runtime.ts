@@ -27,7 +27,7 @@ import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtim
 import { liveModels } from "./liveModels";
 import { skillCommands, skillInputs } from "./runtimeSkills";
 import { mcpCall, mcpNextCall, mcpResult } from "./runtimeMcp";
-import { REVIEW_COMMAND, reviewTarget } from "./runtimeReview";
+import { isReviewTurn, REVIEW_COMMAND, reviewTarget, saidStart } from "./runtimeReview";
 export { runtimeReduce } from "./runtimeReduce";
 
 function fail(code: RuntimeFailure["code"], message: string): never {
@@ -273,8 +273,8 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived
       && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive",{threadId:op.threadId},{stage:"unarchive",...(state.windowsSandbox === "mxc" ? {windowsSandbox:"mxc"} : {})}));
-    if (op.kind === "submitTurn" && reply.error.message === "cannot steer a review turn")
-      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.");
+    if (op.kind === "submitTurn" && isReviewTurn(reply.error))
+      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.",true);
     return refused(reply.error.message,op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error,op.activeTurnId));
   }
   const value = object(reply.value);
@@ -344,7 +344,10 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
         }
         return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
       }
-      if (op.action === "review") return {kind:"complete",result:{kind:"done"}};
+      if (op.action === "review") {
+        const threadId = op.threadId ?? ctx.threadId!, turnId = text(object(value.turn).id);
+        return {kind:"complete",result:{kind:"done"},...(turnId ? {events:[{kind:"turnState",threadId,turnId,state:"working"}]} : {})};
+      }
       if (op.action === "mcp") {
         const thread = op.threadId ?? ctx.threadId!;
         const next = mcpNextCall(thread,state,value);
@@ -415,7 +418,8 @@ function collectHistoryItems(op: Extract<Operation,{kind:"readHistory"}>, state:
     const record = object(entries[index]); const rawItem = historyItem(record.item ?? record);
     const nextQuestions = reconcileHistoryQuestions(op.threadId,rawItem,questions);
     const timestamp = record.startedAtMs ?? record.completedAtMs;
-    const rows = projectHistoryItem(rawItem,seq+1,String(turn.id),timestamp,op.threadId);
+    const following = object(entries[index+1]);
+    const rows = projectHistoryItem(rawItem,seq+1,String(turn.id),timestamp,op.threadId,saidStart(object(following.item ?? following)));
     const active = turn.status === "inProgress" && turn.startedAt != null && record.completedAtMs == null
       && !["completed","failed","interrupted","declined"].includes(String(object(rawItem).status));
     const opened = active ? rows.map(item=>({turnId:String(turn.id),item})) : [];

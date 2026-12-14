@@ -214,6 +214,28 @@ describe("ChatComposer /review routing", () => {
     const elsewhere = await enter(nativeRuntimeTab());
     expect([elsewhere.controls, elsewhere.bubbles]).toEqual([[], 1]);
   });
+
+  it("keeps the text until the host accepted it, sends it once, and spares what was typed meanwhile", async () => {
+    let answer: { resolve: () => void; reject: (reason: Error) => void } | undefined;
+    const mounted = await mountComposer(nativeRuntimeTab(), { descriptor: reviewer,
+      controlResult: () => new Promise((resolve, reject) => { answer = { resolve: () => resolve({ ok: true }), reject }; }) });
+    const type = (value: string) => act(async () => { setComposerValue(mounted.el, value); });
+    const send = () => act(async () => { pressEnter(mounted.el); });
+    const sent = () => mounted.calls.filter((c) => c.command === "agent_runtime_controls").length;
+    try {
+      await type("/review look for races"); await flush();
+      await send(); await send();
+      expect([sent(), mounted.el.value]).toEqual([1, "/review look for races"]);
+      await act(async () => { answer!.reject(new Error("opaque")); });
+      expect([mounted.errors, mounted.el.value]).toEqual([["opaque"], "/review look for races"]);
+      await send();
+      await type("next thought");
+      await act(async () => { answer!.resolve(); });
+      expect([sent(), mounted.el.value]).toEqual([2, "next thought"]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
 });
 
 describe("ChatComposer /compact routing", () => {

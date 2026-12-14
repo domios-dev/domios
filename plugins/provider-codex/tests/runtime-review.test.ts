@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
-import type { AgentRuntime, JsonValue, Operation, RuntimeContext, RuntimeFrame } from "@codeterm/plugin-sdk";
+import type { AgentRuntime, ChatMsg, JsonValue, Operation, RuntimeContext, RuntimeFrame } from "@codeterm/plugin-sdk";
+import { runtimeStoredHistory } from "../src/runtimeStoredHistory";
 
 const sandbox = vm.createContext({module:{exports:{}},exports:{}});
 sandbox.exports = sandbox.module.exports;
@@ -24,24 +25,86 @@ assert.deepEqual(target(""),{type:"uncommittedChanges"});
 assert.deepEqual(target("branch origin/main"),{type:"baseBranch",branch:"origin/main"});
 assert.deepEqual(target("commit 1a2b3c4"),{type:"commit",sha:"1a2b3c4",title:null});
 assert.deepEqual(target("commit HEAD~1"),{type:"commit",sha:"HEAD~1",title:null});
-for (const words of ["look for races","branch names are confusing","commit messages"]) assert.deepEqual(target(words),{type:"custom",instructions:words});
-for (const incomplete of ["branch","commit"]) assert.throws(() => hooks.runtimePlan(ctx,review(incomplete)));
+for (const words of ["look for races","commit messages are unclear"]) assert.deepEqual(target(words),{type:"custom",instructions:words});
+for (const unclear of ["branch","commit","branch main focus on auth","commit 1a2b3c4 check tests"]) assert.throws(() => hooks.runtimePlan(ctx,review(unclear)),undefined,unclear);
 assert.throws(() => hooks.runtimePlan({...ctx,activeTurnId:"busy"},review("")));
 
+// Stop needs the turn id before Codex says anything else about the review.
+const started = plain(hooks.runtimeResponse(ctx,review(""),hooks.runtimePlan(ctx,review("")).state,{kind:"success",value:{turn:{id:"r",status:"inProgress"},reviewThreadId:"root"}}));
+assert.ok(started.kind === "complete");
+assert.deepEqual(started.events,[{kind:"turnState",threadId:"root",turnId:"r",state:"working"}]);
+
+const FINDINGS = "Two findings";
 const item = (method: string, value: Record<string,JsonValue>): RuntimeFrame => ({kind:"notification",method,params:{threadId:"root",turnId:"r",item:value}});
-const events = plain(hooks.runtimeReduce(ctx,null,[
-  item("item/started",{type:"enteredReviewMode",id:"in",review:"changes against 'main'"}),
-  item("item/completed",{type:"enteredReviewMode",id:"in",review:"changes against 'main'"}),
-  item("item/completed",{type:"exitedReviewMode",id:"out",review:"Two findings"}),
-  item("item/completed",{type:"agentMessage",id:"answer",text:"Two findings"}),
-  {kind:"notification",method:"turn/completed",params:{threadId:"root",turn:{id:"r",status:"completed",items:[],error:null}}},
-]).events);
-const rows = new Map(events.flatMap(event => event.kind === "chatItem" ? [[event.item.id,event.item.content] as const] : []));
-assert.deepEqual([...rows.values()],["Review started: changes against 'main'","Review finished","Two findings"]);
-assert.deepEqual(events.flatMap(event => event.kind === "turnState" ? [`${event.state}:${event.turnId}`] : []).filter((state,index,all) => state !== all[index-1]),["working:r","idle:r"]);
+const entered = item("item/completed",{type:"enteredReviewMode",id:"in",review:"changes against 'main'"});
+const exited = (words: string) => item("item/completed",{type:"exitedReviewMode",id:"out",review:words});
+const answer = (words: string) => item("item/completed",{type:"agentMessage",id:"answer",text:words});
+const ended = (status: string): RuntimeFrame => ({kind:"notification",method:"turn/completed",params:{threadId:"root",turn:{id:"r",status,items:[],error:status === "failed" ? {message:"broke"} : null}}});
+/** One delivery per frame, so what matters must live in the carried state. */
+function live(...frames: RuntimeFrame[]): {rows: string[]; last: string | undefined} {
+  const rows = new Map<string,string>();
+  let state: JsonValue = null, last: string | undefined;
+  for (const frame of frames) {
+    const step = plain(hooks.runtimeReduce(ctx,state,[frame]));
+    state = step.state;
+    for (const event of step.events) {
+      if (event.kind === "chatItem") rows.set(event.item.id!,event.item.content);
+      if (event.kind === "turnState") last = event.state;
+    }
+  }
+  return {rows:[...rows.values()],last};
+}
+const shown = ["Review started: changes against 'main'","Review finished",FINDINGS];
+assert.deepEqual(live(entered,exited(FINDINGS),answer(FINDINGS),ended("completed")),{rows:shown,last:"idle"});
+assert.deepEqual(live(entered,exited(FINDINGS),ended("completed")),{rows:shown,last:"idle"});
+assert.equal(live(entered).last,"working");
+for (const status of ["failed","interrupted"]) assert.equal(live(entered,ended(status)).last,"idle");
+assert.deepEqual(live(entered,exited("Reviewer failed to output a response."),answer("Review was interrupted."),ended("interrupted")).rows,
+  [shown[0],"The review ended without a result","Review was interrupted."]);
+
+/** Reopening reads newest first, in pages that can split anywhere. */
+function reopened(records: Record<string,JsonValue>[], pageSize: number): string[] {
+  const rows: ChatMsg[] = [];
+  let cursor: string | undefined;
+  do {
+    const op: Operation = {kind:"readHistory",threadId:"root",order:"desc",...(cursor ? {cursor} : {})};
+    let plan = hooks.runtimePlan(ctx,op);
+    for (;;) {
+      assert.ok(plan.action.kind === "request");
+      const {method,params} = plan.action.call as {method:string;params:{cursor?:string|null}};
+      const start = Number(params.cursor ?? 0), page = [...records].reverse().slice(start,start+pageSize);
+      const value = method === "thread/turns/list" ? {data:[{id:"r",status:"completed"}],nextCursor:null}
+        : method === "thread/goal/get" ? {goal:null} : {data:page.map(entry => ({item:entry})),nextCursor:start + pageSize < records.length ? String(start + pageSize) : null};
+      const step = hooks.runtimeResponse(ctx,op,plan.state,{kind:"success",value:value as JsonValue});
+      if (step.kind === "continue") { plan = step.plan; continue; }
+      assert.ok(step.kind === "complete" && step.result.kind === "historyPage");
+      rows.unshift(...step.result.items);
+      cursor = step.result.nextCursor;
+      break;
+    }
+  } while (cursor);
+  return rows.map(row => row.content);
+}
+const saved = [{type:"enteredReviewMode",id:"in",review:"changes against 'main'"},{type:"exitedReviewMode",id:"out",review:FINDINGS}];
+for (const size of [16,1]) {
+  assert.deepEqual(reopened([...saved,{type:"agentMessage",id:"answer",text:FINDINGS}],size),shown);
+  assert.deepEqual(reopened(saved,size),shown);
+}
+
+// Codex's own file keeps the result as parts instead of one text.
+const line = (value: Record<string,JsonValue>) => JSON.stringify({type:"event_msg",payload:{type:"item_completed",thread_id:"root",turn_id:"r",item:value}});
+const file = [line({type:"EnteredReviewMode",id:"in",target:{type:"uncommittedChanges"},user_facing_hint:"changes against 'main'"}),
+  line({type:"ExitedReviewMode",id:"out",review_output:{overall_explanation:FINDINGS,findings:[]}})];
+assert.deepEqual(runtimeStoredHistory("root",file.join("\n")).map(row => row.content),shown);
+assert.deepEqual(runtimeStoredHistory("root",[...file,line({type:"AgentMessage",id:"answer",content:[{type:"Text",text:FINDINGS}]})].join("\n")).map(row => row.content),shown);
 
 const submit: Operation = {kind:"submitTurn",threadId:"root",sendId:"s",input:{text:"hi",attachments:[]},settings:{},activeTurnId:"r"};
 const busy: RuntimeContext = {...ctx,activeTurnId:"r"};
-const step = hooks.runtimeResponse(busy,submit,hooks.runtimePlan(busy,submit).state,{kind:"error",error:{code:-32600,message:"cannot steer a review turn",data:{}}});
-assert.ok(step.kind === "refused" && !step.beforeAcceptance && /reviewing code/.test(step.reason.message));
+for (const error of [{code:-32600,message:"cannot steer a review turn"},
+  {code:-32600,message:"reworded",data:{codexErrorInfo:{activeTurnNotSteerable:{turnKind:"review"}}}}]) {
+  const step = hooks.runtimeResponse(busy,submit,hooks.runtimePlan(busy,submit).state,{kind:"error",error});
+  assert.ok(step.kind === "refused" && step.beforeAcceptance && /reviewing code/.test(step.reason.message));
+}
+const other = hooks.runtimeResponse(busy,submit,hooks.runtimePlan(busy,submit).state,{kind:"error",error:{code:-32603,message:"internal"}});
+assert.ok(other.kind === "refused" && !other.beforeAcceptance);
 console.log("runtime review: passed");

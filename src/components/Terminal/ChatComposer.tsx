@@ -629,18 +629,17 @@ function ChatComposerImpl({
     });
     if (command.kind === "refused") { flagComposerError(command.reason); return; }
     if (command.kind === "run") {
-      const portable = capsules.toPortable(text);
-      setExpandedEditor(false);
-      setInput("");
-      if (textareaRef.current) textareaRef.current.value = "";
-      clearAttachments();
-      capsules.detach();
-      reply.clearIfSent(quoted);
-      setComposerInvalid(false);
-      recall.remember(portable);
+      const typed = textareaRef.current?.value;
+      if (pendingDraftsRef.current.has(text)) return;
+      pendingDraftsRef.current.add(text);
       try { await command.run(); }
-      catch (error) { flagComposerError(error instanceof Error ? error.message : String(error)); }
-      finally { refocusComposer(); }
+      catch (error) { flagComposerError(error instanceof Error ? error.message : String(error)); return; }
+      finally { pendingDraftsRef.current.delete(text); refocusComposer(); }
+      recall.remember(capsules.toPortable(text));
+      if (!textareaRef.current || textareaRef.current.value !== typed) return;
+      setExpandedEditor(false); setInput(""); textareaRef.current.value = "";
+      clearAttachments(); capsules.detach(); reply.clearIfSent(quoted);
+      setComposerInvalid(false);
       return;
     }
     const registry = capsules.registryRef.current;

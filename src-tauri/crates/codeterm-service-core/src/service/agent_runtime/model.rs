@@ -950,7 +950,7 @@ pub fn reply_may_report_turn(
 ) -> bool {
     use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeOperation, RuntimeTurnState};
     !matches!(operation, RuntimeOperation::Control { action, .. }
-        if !matches!(action.as_str(), "restoreContext" | "compact"))
+        if !matches!(action.as_str(), "restoreContext" | "compact" | "review"))
         || !matches!(
             event,
             AgentRuntimeEvent::TurnState {
