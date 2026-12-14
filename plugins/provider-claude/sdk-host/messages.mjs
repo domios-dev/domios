@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { RPC_ERROR, redactText } from "./protocol.mjs";
+import { storedNotice } from "./cliNotices.mjs";
 import { computeHistoryEligibleAssistantCursors } from "./forkCursor.mjs";
 
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -592,6 +593,11 @@ export function mapHistoryMessages(
         continue;
       }
 
+      const notice = storedNotice(raw, msg.content, baseId, timestamp);
+      if (notice.row) {
+        rows.push({ ...notice.row, seq: ++seq });
+        continue;
+      }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(msg.content)) continue;
         rows.push({
@@ -609,8 +615,8 @@ export function mapHistoryMessages(
       const attachments = [];
       let imageIndex = 0;
 
-      for (const block of msg.content) {
-        if (!block || typeof block !== "object") continue;
+      for (const [index, block] of msg.content.entries()) {
+        if (!block || typeof block !== "object" || index === notice.skipIndex) continue;
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
           const target = toolRowsById.get(block.tool_use_id);
           if (target) {
@@ -648,6 +654,7 @@ export function mapHistoryMessages(
           ...(timestamp ? { timestamp } : {}),
         });
       }
+      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;
     }
 
