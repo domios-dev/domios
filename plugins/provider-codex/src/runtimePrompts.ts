@@ -1,4 +1,4 @@
-import { canonicalJson } from "./canonicalJson";
+import { approvalAnswer, approvalPrompt, type EditedFiles } from "./runtimeApprovals";
 import type { PendingPrompt, PromptAnswer, RpcId, JsonValue, RuntimeFailure } from "@codeterm/plugin-sdk";
 import { object, list, text } from "./runtimeProtocol";
 import { json } from "./runtimeMessages";
@@ -7,14 +7,7 @@ import { nativeOption } from "./runtimeQuestions";
 function fail(message: string): never {
   throw {code:"provider_refused",message} satisfies RuntimeFailure;
 }
-function decisionOptions(data:Record<string,unknown>): {label:string;value:string}[] {
-  const decisions=list(data.availableDecisions);
-  const supported=decisions.length ? [...decisions] : ["accept","acceptForSession","decline","cancel"];
-  if (!supported.includes("decline")) supported.push("decline");
-  const labels:Record<string,string>={accept:"Approve",acceptForSession:"Approve for session",decline:"Decline",cancel:"Cancel"};
-  return supported.map(value=>({label:typeof value === "string" ? labels[value] ?? value : "Approve with the proposed rule",value:typeof value === "string" ? value : canonicalJson(value)}));
-}
-export function runtimePrompt(method: string, params: unknown, _id: RpcId): PendingPrompt | undefined {
+export function runtimePrompt(method: string, params: unknown, _id: RpcId, edited?: EditedFiles): PendingPrompt | undefined {
   const data = object(params);
   if (method === "item/tool/requestUserInput") {
     const questions = list(data.questions).map(object);
@@ -27,15 +20,11 @@ export function runtimePrompt(method: string, params: unknown, _id: RpcId): Pend
     };
   }
   switch (method) {
-    case "item/commandExecution/requestApproval": case "item/fileChange/requestApproval":
-      return {question:String(data.command ?? data.reason ?? "Approve this operation?"),options:decisionOptions(data)};
-    case "item/permissions/requestApproval":
-      return {question:`Grant permissions: ${canonicalJson(data.permissions)}`,options:[{label:"Grant for turn",value:"turn"},{label:"Grant for session",value:"session"},{label:"Deny",value:"deny"}]};
     case "mcpServer/elicitation/request":
       if (data.mode !== "form" || list(object(data.requestedSchema).required).length)
         return {question:String(data.message ?? "Unsupported tool request"),options:[{label:"Decline",value:"decline"},{label:"Cancel",value:"cancel"}]};
       return {question:String(data.message ?? "Respond to the tool request"),options:[{label:"Accept",value:"accept"},{label:"Decline",value:"decline"},{label:"Cancel",value:"cancel"}]};
-    default: return undefined;
+    default: return approvalPrompt(method,params,edited);
   }
 }
 export function runtimeAnswer(method: string, params: unknown, id: RpcId, answer: PromptAnswer): JsonValue {
@@ -61,10 +50,8 @@ export function runtimeAnswer(method: string, params: unknown, id: RpcId, answer
   if (answer.kind === "text" || (answer.kind === "choice" && values.length !== 1)) fail("Approval requires one declared option");
   const value = answer.kind === "cancel" ? "cancel" : values[0];
   switch (method) {
-    case "item/commandExecution/requestApproval": case "item/fileChange/requestApproval":
-      return {decision:value.startsWith("{") ? JSON.parse(value) : value};
-    case "item/permissions/requestApproval":
-      return json({permissions:value === "turn" || value === "session" ? data.permissions ?? {} : {},scope:value === "session" ? "session" : "turn"});
+    case "item/commandExecution/requestApproval": case "item/fileChange/requestApproval": case "item/permissions/requestApproval":
+      return approvalAnswer(method,params,value);
     case "mcpServer/elicitation/request":
       return json({action:value,...(value === "accept" ? {content:{}} : {})});
     default: return fail("Unsupported server request");

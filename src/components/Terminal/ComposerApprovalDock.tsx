@@ -5,7 +5,7 @@ import { invoke } from "../../lib/bridge";
 import type { PendingPrompt, PromptElicitation, PromptElicitationField } from "../../lib/types";
 import { Button } from "../shared/Button";
 import { useApprovalAnswer } from "./useApprovalAnswer";
-import { approvalActions, permissionHeaderTitle } from "./composerModels";
+import { approvalActions, permissionDetail, permissionHeaderTitle } from "./composerModels";
 import { QuestionElicitationDock } from "./QuestionElicitationDock";
 
 function shortFileName(path: string): string {
@@ -286,6 +286,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
 
   const diffs = prompt.file_diffs?.length ? prompt.file_diffs : undefined;
   const headerTitle = permissionHeaderTitle(prompt);
+  const detail = permissionDetail(prompt);
   const totalAdditions = diffs ? diffs.reduce((sum, item) => sum + item.additions, 0) : 0;
   const totalDeletions = diffs ? diffs.reduce((sum, item) => sum + item.deletions, 0) : 0;
 
@@ -317,7 +318,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
         )}
       </div>
 
-      {diffs ? (
+      {diffs && (
         <div className="my-2.5 flex flex-col gap-2">
           {diffs.map((item) => (
             <div key={item.path} className="flex flex-col gap-1">
@@ -334,11 +335,12 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
             </div>
           ))}
         </div>
-      ) : (
-        <pre className="my-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs" style={{ color: "var(--ct-muted-fg)" }}>
-          {prompt.question}
-        </pre>
       )}
+      {detail ? (
+        <pre className="my-2 max-h-32 overflow-auto whitespace-pre-wrap break-words font-mono text-xs" style={{ color: "var(--ct-muted-fg)" }}>
+          {detail}
+        </pre>
+      ) : !diffs && <div className="h-2" />}
 
       <div className="flex flex-wrap items-center gap-2">
         {primary.map((option) => (

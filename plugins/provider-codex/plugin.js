@@ -78,12 +78,12 @@ function recordedPatchDiff(path, patch, kind) {
   }
   if (hunks.some((h) => h.lines.filter((l) => /^[ -]/.test(l)).length !== h.oldLines || h.lines.filter((l) => /^[ +]/.test(l)).length !== h.newLines)) return [];
   if (!hunks.length && kind === "modify") return [];
-  const lines = hunks.flatMap((h) => h.lines);
+  const lines2 = hunks.flatMap((h) => h.lines);
   return [{
     path,
     kind,
-    additions: lines.filter((l) => l.startsWith("+")).length,
-    deletions: lines.filter((l) => l.startsWith("-")).length,
+    additions: lines2.filter((l) => l.startsWith("+")).length,
+    deletions: lines2.filter((l) => l.startsWith("-")).length,
     hunks
   }];
 }
@@ -479,9 +479,9 @@ function* sessionRecords(input, accepts) {
     for (const record6 of input) yield { row: record6.row, value: record6.value };
     return;
   }
-  const lines = String(input || "").split("\n");
-  for (let row3 = 0; row3 < lines.length; row3++) {
-    const line = lines[row3];
+  const lines2 = String(input || "").split("\n");
+  for (let row3 = 0; row3 < lines2.length; row3++) {
+    const line = lines2[row3];
     if (!line || accepts && !accepts(line)) continue;
     let value;
     try {
@@ -509,9 +509,9 @@ var sessionStoreOverrides = {
 var STATE_DB_NAME = /^state_(\d+)\.sqlite$/;
 function foldSessionIndex(contents) {
   const folded = /* @__PURE__ */ new Map();
-  const lines = String(contents || "").split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
+  const lines2 = String(contents || "").split("\n");
+  for (let i = 0; i < lines2.length; i++) {
+    const line = lines2[i].trim();
     if (!line) continue;
     let entry;
     try {
@@ -602,11 +602,11 @@ function* detectSessionReasoningEffort(_cwd, sessionId) {
   if (!path) return null;
   const contents = yield* host.io.fs.readFileTail(path, 4 * 1024 * 1024);
   if (typeof contents !== "string") return null;
-  const lines = contents.split("\n");
-  for (let index = lines.length - 1; index >= 0; index--) {
+  const lines2 = contents.split("\n");
+  for (let index = lines2.length - 1; index >= 0; index--) {
     let entry;
     try {
-      entry = JSON.parse(lines[index]);
+      entry = JSON.parse(lines2[index]);
     } catch (_) {
       continue;
     }
@@ -767,14 +767,14 @@ function* detectCodexLaunchSession(evidence) {
 function* rolloutCarriesMarker(path, id, marker) {
   const head = yield* host.io.fs.readFileHead(path, ROLLOUT_HEAD_BYTES);
   if (typeof head !== "string") return false;
-  const lines = head.split("\n");
+  const lines2 = head.split("\n");
   let records = 0;
-  for (let i = 0; i < lines.length && records < EARLY_RECORDS; i++) {
-    if (!lines[i].trim()) continue;
+  for (let i = 0; i < lines2.length && records < EARLY_RECORDS; i++) {
+    if (!lines2[i].trim()) continue;
     records++;
     let entry;
     try {
-      entry = JSON.parse(lines[i]);
+      entry = JSON.parse(lines2[i]);
     } catch (_) {
       if (records === 1) return false;
       continue;
@@ -1497,20 +1497,20 @@ var serverRequestMethods = [
 var LINE_MARKERS = " +-\\";
 var HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 function splitLines(text8) {
-  const lines = text8.split("\n");
-  if (lines[lines.length - 1] === "") lines.pop();
-  return lines;
+  const lines2 = text8.split("\n");
+  if (lines2[lines2.length - 1] === "") lines2.pop();
+  return lines2;
 }
 function contentHunks(content, marker) {
-  const lines = content ? splitLines(content) : [];
-  if (lines.length === 0) return [];
+  const lines2 = content ? splitLines(content) : [];
+  if (lines2.length === 0) return [];
   const added = marker === "+";
   return [{
     oldStart: added ? 0 : 1,
-    oldLines: added ? 0 : lines.length,
+    oldLines: added ? 0 : lines2.length,
     newStart: added ? 1 : 0,
-    newLines: added ? lines.length : 0,
-    lines: lines.map((line) => marker + line)
+    newLines: added ? lines2.length : 0,
+    lines: lines2.map((line) => marker + line)
   }];
 }
 function unifiedHunks(diff) {
@@ -1599,14 +1599,14 @@ function runtimeFileDiffs(changes) {
     let rows2;
     if (/^Binary files|^GIT binary patch/m.test(diff)) rows2 = [{ path, kind: selected, binary: true, additions: 0, deletions: 0, hunks: [] }];
     else if (selected === "add" || selected === "delete") {
-      const lines = diff.replace(/\n$/, "").split("\n");
+      const lines2 = diff.replace(/\n$/, "").split("\n");
       const add = selected === "add";
       rows2 = [{
         path,
         kind: selected,
-        additions: add ? lines.length : 0,
-        deletions: add ? 0 : lines.length,
-        hunks: [{ oldStart: add ? 0 : 1, oldLines: add ? 0 : lines.length, newStart: add ? 1 : 0, newLines: add ? lines.length : 0, lines: lines.map((line) => (add ? "+" : "-") + line) }]
+        additions: add ? lines2.length : 0,
+        deletions: add ? 0 : lines2.length,
+        hunks: [{ oldStart: add ? 0 : 1, oldLines: add ? 0 : lines2.length, newStart: add ? 1 : 0, newLines: add ? lines2.length : 0, lines: lines2.map((line) => (add ? "+" : "-") + line) }]
       }];
     } else rows2 = recordedPatchDiff(path, diff, "modify");
     const movePath = text2(kind.move_path);
@@ -2867,18 +2867,710 @@ function historyThread(ctx, value, expected) {
   return (declared !== void 0 || source !== void 0) && (declared === void 0 || declared === parent) && (source === void 0 || source === parent);
 }
 
+// packages/chat-core/src/shellLexer.ts
+var UnsupportedShell = class extends Error {
+};
+var POSIX_ESCAPABLE = /* @__PURE__ */ new Set([..." 	\"'\\$`|&;<>(){}#*?[]~!"]);
+var POSIX_DOUBLE_QUOTE_ESCAPABLE = /* @__PURE__ */ new Set(['"', "\\", "$", "`"]);
+var COMPOUND_KEYWORDS = /* @__PURE__ */ new Set([
+  "if",
+  "elif",
+  "else",
+  "fi",
+  "then",
+  "for",
+  "foreach",
+  "while",
+  "until",
+  "do",
+  "done",
+  "case",
+  "esac",
+  "function",
+  "select",
+  "switch",
+  "try",
+  "catch",
+  "finally",
+  "{",
+  "}"
+]);
+function unsupported() {
+  throw new UnsupportedShell();
+}
+function draft() {
+  return { argv: [], redirects: [], start: -1, end: -1, operator: null };
+}
+function isStrong(operator) {
+  return operator === "pipe" || operator === "and" || operator === "or";
+}
+var Lexer = class {
+  constructor(src, dialect, captureRaw, maxTokens) {
+    this.src = src;
+    this.dialect = dialect;
+    this.captureRaw = captureRaw;
+    this.maxTokens = maxTokens;
+    this.i = 0;
+    this.word = "";
+    this.inWord = false;
+    this.wordStart = -1;
+    this.wordEnd = -1;
+    this.tokens = 0;
+    this.target = null;
+    this.current = draft();
+    this.segments = [];
+    this.heredocs = [];
+  }
+  run() {
+    while (this.i < this.src.length) this.step();
+    this.close(null, false);
+    if (this.heredocs.length > 0) unsupported();
+    return this.segments;
+  }
+  get escape() {
+    return this.dialect === "posix" ? "\\" : this.dialect === "powershell" ? "`" : "^";
+  }
+  touch(from, to) {
+    if (this.current.start < 0) this.current.start = from;
+    this.current.end = Math.max(this.current.end, to);
+  }
+  append(text8, from, to) {
+    if (this.captureRaw) {
+      if (!this.inWord) this.wordStart = from;
+      this.wordEnd = to;
+    }
+    this.word += text8;
+    this.inWord = true;
+    this.touch(from, to);
+  }
+  endWord() {
+    var _a, _b;
+    if (!this.inWord) return;
+    if (++this.tokens > this.maxTokens) unsupported();
+    const value = this.word;
+    const raw = this.captureRaw ? this.src.slice(this.wordStart, this.wordEnd) : "";
+    this.word = "";
+    this.inWord = false;
+    const target = this.target;
+    this.target = null;
+    if (!target) {
+      this.current.argv.push(value);
+      if (this.captureRaw) ((_a = this.current).rawArgv ?? (_a.rawArgv = [])).push(raw);
+    } else if (target.kind === "redirect") {
+      this.current.redirects.push(target.op + value);
+      if (this.captureRaw) ((_b = this.current).redirectTargets ?? (_b.redirectTargets = [])).push({ operator: target.op, raw });
+    } else this.heredocs.push({ delimiter: value, stripTabs: target.stripTabs, segment: this.current });
+  }
+  close(operator, soft) {
+    this.endWord();
+    if (this.target) unsupported();
+    const segment = this.current;
+    const previous = this.segments[this.segments.length - 1];
+    if (segment.argv.length === 0) {
+      if (segment.redirects.length > 0) unsupported();
+      if (operator === null) {
+        if (isStrong(previous?.operator)) unsupported();
+        if (previous) previous.operator = null;
+        return;
+      }
+      if (operator === "then" && (soft || !isStrong(previous?.operator))) return;
+      unsupported();
+    }
+    if (COMPOUND_KEYWORDS.has(segment.argv[0].toLowerCase())) unsupported();
+    segment.operator = operator;
+    this.segments.push(segment);
+    this.current = draft();
+  }
+  step() {
+    const { src, dialect } = this;
+    const ch = src[this.i];
+    const next = src[this.i + 1];
+    if (ch === this.escape && (next === "\n" || next === "\r" && src[this.i + 2] === "\n")) {
+      this.i += next === "\n" ? 2 : 3;
+      return;
+    }
+    if (ch === " " || ch === "	" || ch === "\r" && next !== "\n") {
+      this.endWord();
+      this.i++;
+      return;
+    }
+    if (ch === "\r" || ch === "\n") {
+      const newline = ch === "\r" ? this.i + 1 : this.i;
+      this.endWord();
+      const resume = this.heredocs.length > 0 ? this.readHeredocs(newline + 1) : newline + 1;
+      this.close("then", true);
+      this.i = resume;
+      return;
+    }
+    if (ch === "#" && !this.inWord && dialect !== "cmd") {
+      while (this.i < src.length && src[this.i] !== "\n" && src[this.i] !== "\r") this.i++;
+      return;
+    }
+    if (ch === ";" && dialect !== "cmd") {
+      this.close("then", false);
+      this.i++;
+      return;
+    }
+    if (ch === "|") {
+      this.close(next === "|" ? "or" : "pipe", false);
+      this.i += next === "|" ? 2 : 1;
+      return;
+    }
+    if (ch === "&") {
+      if (next === "&") {
+        this.close("and", false);
+        this.i += 2;
+      } else if (next === ">" && dialect !== "cmd") {
+        this.endWord();
+        this.redirect("");
+      } else if (dialect === "cmd") {
+        this.close("then", false);
+        this.i++;
+      } else if (!this.inWord && this.current.argv.length === 0 && !this.target) {
+        this.i++;
+      } else {
+        unsupported();
+      }
+      return;
+    }
+    if (ch === ">" || ch === "<") {
+      this.angle(ch, next);
+      return;
+    }
+    if (ch === "'") {
+      if (dialect === "cmd") this.literal(ch);
+      else this.singleQuoted();
+      return;
+    }
+    if (ch === '"') {
+      this.doubleQuoted();
+      return;
+    }
+    if (ch === "`" && dialect !== "cmd") {
+      if (dialect === "powershell") this.escaped(1);
+      else this.backtickSubstitution(this.i);
+      return;
+    }
+    if ((ch === "$" || ch === "@") && dialect !== "cmd") {
+      if (next === "(" || next === "{") {
+        const end = this.balanced(this.i + 1);
+        this.append(src.slice(this.i, end), this.i, end);
+        this.i = end;
+        return;
+      }
+      if (ch === "@" && (next === "'" || next === '"') && this.hereStringStart(this.i + 2) >= 0) {
+        this.hereString(next);
+        return;
+      }
+      if (ch === "$" && next === "'" && dialect === "posix") {
+        this.i++;
+        this.singleQuoted(true);
+        return;
+      }
+    }
+    if (ch === "(" || ch === ")" || ch === "{" || ch === "}") {
+      if (dialect === "powershell" && (ch === "(" || ch === "{")) {
+        const end = this.balanced(this.i);
+        this.append(src.slice(this.i, end), this.i, end);
+        this.i = end;
+        return;
+      }
+      if (dialect !== "cmd" && (ch === "(" || ch === ")")) unsupported();
+      if (dialect === "powershell") unsupported();
+      this.literal(ch);
+      return;
+    }
+    if (ch === "\\" && dialect === "posix" && next !== void 0) {
+      if (POSIX_ESCAPABLE.has(next)) this.escaped(1);
+      else this.literal(ch);
+      return;
+    }
+    if (ch === "^" && dialect === "cmd" && next !== void 0) {
+      this.escaped(1);
+      return;
+    }
+    this.literal(ch);
+  }
+  literal(ch) {
+    this.append(ch, this.i, this.i + 1);
+    this.i++;
+  }
+  escaped(width) {
+    const at = this.i;
+    const value = this.src[at + width];
+    if (value === void 0) unsupported();
+    this.append(value, at, at + width + 1);
+    this.i = at + width + 1;
+  }
+  angle(ch, next) {
+    const { src, dialect } = this;
+    if (ch === "<" && next === "<") {
+      if (dialect !== "posix") unsupported();
+      this.endWord();
+      if (src[this.i + 2] === "<") {
+        this.redirect("");
+        return;
+      }
+      const stripTabs = src[this.i + 2] === "-";
+      this.i += stripTabs ? 3 : 2;
+      this.target = { kind: "heredoc", stripTabs };
+      this.skipBlanks();
+      return;
+    }
+    if (ch === "<" && (next === "(" || next === "#")) unsupported();
+    if (ch === ">" && next === "(") unsupported();
+    const prefix = this.inWord && /^(?:\d+|\*)$/.test(this.word) ? this.word : "";
+    if (prefix) {
+      this.word = "";
+      this.inWord = false;
+    } else {
+      this.endWord();
+    }
+    this.redirect(prefix);
+  }
+  redirect(prefix) {
+    if (this.target) unsupported();
+    const { src } = this;
+    const from = this.i;
+    let op = prefix;
+    while (src[this.i] === "&" || src[this.i] === ">" || src[this.i] === "<") {
+      op += src[this.i];
+      this.i++;
+      if (op.length > prefix.length + 3) unsupported();
+    }
+    this.touch(from, this.i);
+    const fd = /^(?:\d+|-)/.exec(src.slice(this.i));
+    if (op.endsWith("&") && fd) {
+      this.i += fd[0].length;
+      this.current.redirects.push(op + fd[0]);
+      this.touch(from, this.i);
+      return;
+    }
+    this.target = { kind: "redirect", op };
+    this.skipBlanks();
+  }
+  skipBlanks() {
+    while (this.src[this.i] === " " || this.src[this.i] === "	") this.i++;
+    const ch = this.src[this.i];
+    if (ch === void 0 || ch === "\n" || ch === "\r" || ch === "|" || ch === ";" || ch === "&") unsupported();
+  }
+  singleQuoted(ansi = false) {
+    const { src, dialect } = this;
+    const open = this.i;
+    let value = "";
+    for (let i = open + 1; i < src.length; i++) {
+      const ch = src[i];
+      if (ansi && ch === "\\" && i + 1 < src.length) {
+        value += src[++i];
+      } else if (ch === "'") {
+        if (dialect === "powershell" && src[i + 1] === "'") {
+          value += "'";
+          i++;
+          continue;
+        }
+        this.captureLiteral(open, i + 1);
+        this.append(value, open, i + 1);
+        this.i = i + 1;
+        return;
+      } else {
+        value += ch;
+      }
+    }
+    unsupported();
+  }
+  doubleQuoted() {
+    const { src, dialect } = this;
+    const open = this.i;
+    let value = "";
+    for (let i = open + 1; i < src.length; i++) {
+      const ch = src[i];
+      const next = src[i + 1];
+      if (ch === '"') {
+        if (dialect === "powershell" && next === '"') {
+          value += '"';
+          i++;
+          continue;
+        }
+        this.captureLiteral(open, i + 1);
+        this.append(value, open, i + 1);
+        this.i = i + 1;
+        return;
+      }
+      if (dialect === "posix" && ch === "\\" && next !== void 0) {
+        if (next === "\n") i++;
+        else if (POSIX_DOUBLE_QUOTE_ESCAPABLE.has(next)) value += src[++i];
+        else value += ch;
+      } else if (dialect === "powershell" && ch === "`" && next !== void 0) {
+        i++;
+        value += next === "n" ? "\n" : next === "t" ? "	" : next === "r" ? "\r" : next === "0" ? "\0" : next;
+      } else if (dialect !== "cmd" && ch === "$" && next === "(") {
+        const end = this.balanced(i + 1);
+        value += src.slice(i, end);
+        i = end - 1;
+      } else if (dialect === "posix" && ch === "`") {
+        const end = this.backtickEnd(i);
+        value += src.slice(i, end);
+        i = end - 1;
+      } else {
+        value += ch;
+      }
+    }
+    unsupported();
+  }
+  backtickEnd(open) {
+    for (let i = open + 1; i < this.src.length; i++) {
+      if (this.src[i] === "\\") i++;
+      else if (this.src[i] === "`") return i + 1;
+    }
+    return unsupported();
+  }
+  captureLiteral(start, end) {
+    var _a;
+    if (!this.captureRaw) return;
+    if (this.src[start] === '"' && this.src.slice(start + 1, end - 1).includes("$(")) return;
+    ((_a = this.current).literalRanges ?? (_a.literalRanges = [])).push({ start, end });
+  }
+  backtickSubstitution(open) {
+    const end = this.backtickEnd(open);
+    this.append(this.src.slice(open, end), open, end);
+    this.i = end;
+  }
+  /** Index after the pair closing the opener at `open`, skipping quoted text and nested pairs. */
+  balanced(open) {
+    const { src, dialect } = this;
+    const closers = [];
+    for (let i = open; i < src.length; i++) {
+      const ch = src[i];
+      if (ch === "(") closers.push(")");
+      else if (ch === "{") closers.push("}");
+      else if (ch === ")" || ch === "}") {
+        if (closers.pop() !== ch) unsupported();
+        if (closers.length === 0) return i + 1;
+      } else if (ch === "'" || ch === '"') {
+        const quote = ch;
+        const start = i;
+        for (i++; i < src.length; i++) {
+          if (src[i] === quote) {
+            if (dialect === "powershell" && src[i + 1] === quote) {
+              i++;
+              continue;
+            }
+            break;
+          }
+          if (quote === '"' && (dialect === "powershell" ? src[i] === "`" : src[i] === "\\" || src[i] === "`")) i++;
+        }
+        if (i >= src.length) unsupported();
+        this.captureLiteral(start, i + 1);
+      } else if (ch === this.escape && dialect !== "cmd") {
+        i++;
+      }
+    }
+    return unsupported();
+  }
+  /** Index where a here-string body starts, when the opener is followed only by a line break. */
+  hereStringStart(at) {
+    if (this.src[at] === "\n") return at + 1;
+    if (this.src[at] === "\r" && this.src[at + 1] === "\n") return at + 2;
+    return -1;
+  }
+  hereString(quote) {
+    const { src } = this;
+    const open = this.i;
+    const bodyStart = this.hereStringStart(open + 2);
+    const closer = new RegExp(`\\r?\\n${quote === "'" ? "'" : '"'}@`, "g");
+    closer.lastIndex = bodyStart - 1;
+    const match = closer.exec(src);
+    if (!match) unsupported();
+    const end = match.index + match[0].length;
+    this.append(src.slice(bodyStart, match.index), open, end);
+    this.i = end;
+  }
+  /** Consumes every pending heredoc body starting at `from`; returns the index after the last delimiter line. */
+  readHeredocs(from) {
+    const { src } = this;
+    let position = from;
+    for (const heredoc of this.heredocs.splice(0)) {
+      const lines2 = [];
+      for (; ; ) {
+        if (position > src.length) unsupported();
+        const newline = src.indexOf("\n", position);
+        const lineEnd = newline < 0 ? src.length : newline;
+        const line = src.slice(position, lineEnd).replace(/\r$/, "");
+        position = lineEnd + 1;
+        const candidate = heredoc.stripTabs ? line.replace(/^\t+/, "") : line;
+        if (candidate === heredoc.delimiter) break;
+        lines2.push(candidate);
+        if (newline < 0) unsupported();
+      }
+      heredoc.segment.heredoc = lines2.join("\n");
+    }
+    return Math.min(position, src.length);
+  }
+};
+function lexShell(src, dialect, captureRaw = false, maxTokens = Infinity) {
+  if (typeof src !== "string") return null;
+  try {
+    return new Lexer(src, dialect, captureRaw, maxTokens).run();
+  } catch {
+    return null;
+  }
+}
+
+// packages/chat-core/src/shellComposition.ts
+var MAX_LAUNCHER_DEPTH = 3;
+var POWERSHELL_VALUE_FLAGS = /* @__PURE__ */ new Set([
+  "-executionpolicy",
+  "-ex",
+  "-ep",
+  "-workingdirectory",
+  "-wd",
+  "-outputformat",
+  "-of",
+  "-inputformat",
+  "-if",
+  "-windowstyle",
+  "-w",
+  "-configurationname",
+  "-settingsfile"
+]);
+var POSIX_SHELLS2 = /* @__PURE__ */ new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+function commandBasename(token) {
+  const slash = Math.max(token.lastIndexOf("/"), token.lastIndexOf("\\"));
+  return (slash >= 0 ? token.slice(slash + 1) : token).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, "");
+}
+function commandArgvStart(argv) {
+  let i = 0;
+  while (i < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[i])) i++;
+  if (argv[i] !== "env") return i;
+  for (i++; i < argv.length; i++) {
+    const token = argv[i];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) continue;
+    if ((token === "-u" || token === "--unset") && argv[i + 1] != null) {
+      i++;
+      continue;
+    }
+    if (!token.startsWith("-")) break;
+  }
+  return i;
+}
+function launcherCommand(argv) {
+  let start = commandArgvStart(argv);
+  if (argv[start] === "command") start++;
+  const launcher = argv[start] == null ? "" : commandBasename(argv[start]);
+  if (launcher === "pwsh" || launcher === "powershell") {
+    for (let i = start + 1; i < argv.length; i++) {
+      const flag = argv[i].toLowerCase();
+      if (flag === "-command" || flag === "-c" || flag === "--command") {
+        return i + 1 < argv.length ? { command: argv.slice(i + 1).join(" "), dialect: "powershell", launcher } : null;
+      }
+      if (!flag.startsWith("-") || flag === "-file" || flag === "-f" || flag.startsWith("-e") && !POWERSHELL_VALUE_FLAGS.has(flag)) return null;
+      if (POWERSHELL_VALUE_FLAGS.has(flag)) i++;
+    }
+    return null;
+  }
+  if (POSIX_SHELLS2.has(launcher)) {
+    for (let i = start + 1; i < argv.length; i++) {
+      const flag = argv[i];
+      if (/^-[A-Za-z]*c[A-Za-z]*$/.test(flag)) {
+        return i + 1 < argv.length ? { command: argv[i + 1], dialect: "posix", launcher } : null;
+      }
+      if (!flag.startsWith("-") && !flag.startsWith("+")) return null;
+      if (flag === "-o" || flag === "+o" || flag === "-O" || flag === "+O" || flag === "--rcfile" || flag === "--init-file") i++;
+    }
+    return null;
+  }
+  if (launcher === "cmd") {
+    for (let i = start + 1; i < argv.length; i++) {
+      const flag = argv[i].toLowerCase();
+      if (flag === "/c" || flag === "/k") {
+        const command = argv.slice(i + 1).join(" ");
+        const unquoted = /^"[\s\S]*"$/.test(command) ? command.slice(1, -1) : command;
+        return unquoted.trim() ? { command: unquoted, dialect: "cmd", launcher } : null;
+      }
+      if (!flag.startsWith("/")) return null;
+    }
+  }
+  return null;
+}
+function singleArgv(command, dialect) {
+  const segments = lexShell(command, dialect);
+  return segments?.length === 1 && segments[0].redirects.length === 0 && !segments[0].heredoc ? segments[0].argv : null;
+}
+function unwrapShellLauncher(command, argv) {
+  let unwrapped = { command, dialect: "posix" };
+  let words = argv && argv.length > 0 ? argv : singleArgv(command, "posix");
+  for (let depth = 0; depth < MAX_LAUNCHER_DEPTH && words; depth++) {
+    const inner = launcherCommand(words);
+    if (!inner) break;
+    unwrapped = { ...inner, launcher: unwrapped.launcher ?? inner.launcher };
+    words = singleArgv(inner.command, inner.dialect);
+  }
+  return unwrapped;
+}
+
+// plugins/provider-codex/src/plainText.ts
+function readable(value, limit = 1024) {
+  if (typeof value !== "string") return "";
+  const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim();
+  if (clean.length <= limit) return clean;
+  const cut = /[\uD800-\uDBFF]/.test(clean[limit - 1]) ? limit - 1 : limit;
+  return `${clean.slice(0, cut)}\u2026 (${clean.length - cut} more characters)`;
+}
+function oneLine(value, limit = 200) {
+  return readable(typeof value === "string" ? value.replace(/\s+/g, " ") : value, limit);
+}
+
+// plugins/provider-codex/src/runtimeApprovals.ts
+var COMMAND_LIMIT = 8e3;
+function lines(...parts) {
+  return parts.filter(Boolean).join("\n");
+}
+function labelled(name, value) {
+  const shown = readable(value);
+  return shown ? `${name}: ${shown}` : void 0;
+}
+function specialPlace(value) {
+  const below = text2(value.subpath) ? ` (${value.subpath})` : "";
+  switch (value.kind) {
+    case "root":
+      return "the whole computer";
+    case "minimal":
+      return "basic system files";
+    case "project_roots":
+      return `the project folder${below}`;
+    case "tmpdir":
+    case "slash_tmp":
+      return "the temporary folder";
+    default:
+      return `${text2(value.path) ?? "a location Codex did not name"}${below}`;
+  }
+}
+function place(raw) {
+  const path = object2(raw);
+  if (path.type === "glob_pattern") return `files matching ${oneLine(path.pattern)}`;
+  return path.type === "special" ? specialPlace(object2(path.value)) : oneLine(path.path, 1024);
+}
+function accessLines(raw) {
+  const profile = object2(raw);
+  const files = object2(profile.fileSystem);
+  const entries = list(files.entries).map(object2);
+  const asked = entries.length ? entries.map((entry) => ({ access: entry.access, where: place(entry.path) })) : [
+    ...list(files.read).map((path) => ({ access: "read", where: oneLine(path, 1024) })),
+    ...list(files.write).map((path) => ({ access: "write", where: oneLine(path, 1024) }))
+  ];
+  const verbs = { read: "Read", write: "Read and change", deny: "No access to" };
+  return [
+    ...object2(profile.network).enabled === true ? ["Use the internet"] : [],
+    ...asked.filter((entry) => entry.where).map((entry) => `${verbs[String(entry.access)] ?? "Use"} ${entry.where}`)
+  ];
+}
+function quoted(value) {
+  return value.length > 32 ? `${value.slice(0, 31)}\u2026` : value;
+}
+function rulePrefix(decision) {
+  const prefix = list(object2(decision.acceptWithExecpolicyAmendment).execpolicy_amendment).map(String);
+  if (!prefix.length || prefix.some((part) => /[\r\n]/.test(part))) return void 0;
+  return activityCommand({ toolInput: { command: prefix } }) || prefix.join(" ");
+}
+function commandChoices(data, sessionScope) {
+  const offered = list(data.availableDecisions);
+  const decisions = offered.length ? [...offered] : ["accept", "acceptForSession", "decline", "cancel"];
+  if (!decisions.includes("decline")) decisions.push("decline");
+  const fixed = { accept: "Allow once", acceptForSession: "Allow for this session", decline: "Decline", cancel: "Decline and stop" };
+  const notes = [];
+  const options = decisions.flatMap((decision) => {
+    if (typeof decision === "string") {
+      if (decision === "acceptForSession") notes.push(`"Allow for this session" covers ${sessionScope}.`);
+      return fixed[decision] ? [{ label: fixed[decision], value: decision }] : [];
+    }
+    const value = canonicalJson(decision);
+    const prefix = rulePrefix(object2(decision));
+    if (prefix) {
+      const label2 = `Always allow ${quoted(prefix)}`;
+      notes.push(`"${label2}" also covers later sessions and every command that starts with: ${prefix}`);
+      return [{ label: label2, value }];
+    }
+    const rule = object2(object2(object2(decision).applyNetworkPolicyAmendment).network_policy_amendment);
+    const host2 = oneLine(rule.host);
+    if (!host2 || rule.action !== "allow" && rule.action !== "deny") return [];
+    const label = `Always ${rule.action === "allow" ? "allow" : "block"} ${quoted(host2)}`;
+    notes.push(`"${label}" also covers later sessions${label.endsWith("\u2026") ? `: ${host2}` : ""}.`);
+    return [{ label, value }];
+  });
+  return { options, notes };
+}
+function commandApproval(data) {
+  const network = object2(data.networkApprovalContext);
+  const host2 = oneLine(network.host);
+  const typed = data.kind === "writeStdin";
+  const access = accessLines(data.additionalPermissions);
+  const command = readable(unwrapShellLauncher(text2(data.command) ?? "").command, COMMAND_LIMIT);
+  const { options, notes } = commandChoices(data, host2 ? `${host2}` : access.length ? "this command and the access listed here" : typed ? "this input" : "this exact command");
+  return { options, question: lines(
+    host2 ? `Allow internet access to ${host2}?` : typed ? "Send this input to a running command?" : "Run this command?",
+    host2 && command ? `Command: ${command}` : command,
+    labelled("Folder", data.cwd),
+    labelled("Reason", data.reason),
+    ...access.length ? ["It also gets this access:", ...access.map((line) => `\u2022 ${line}`)] : [],
+    ...notes.map((note) => `Note: ${note}`)
+  ) };
+}
+function fileApproval(data, edited) {
+  const { options, notes } = commandChoices(data, "these files");
+  const root = oneLine(data.grantRoot, 1024);
+  const files = (edited?.toolSummary ?? "").split("\n").filter((path) => path && path !== "File change");
+  const shown = list(edited?.fileDiffs).length > 0;
+  return { options, question: lines(
+    "Change these files?",
+    ...shown ? [] : files.map((path) => `\u2022 ${path}`),
+    labelled("Reason", data.reason),
+    !shown && (files.length ? "Note: The change is too long to show here. Open it in the chat above." : "Note: Codex did not say which files it will change."),
+    root && `Note: Codex can then change anything in ${root} for the rest of this session.`,
+    ...notes.map((note) => `Note: ${note}`)
+  ) };
+}
+function accessApproval(data) {
+  const access = accessLines(data.permissions);
+  return {
+    question: lines(
+      "Give Codex more access?",
+      ...access.length ? access.map((line) => `\u2022 ${line}`) : ["Note: Codex did not say what access it needs."],
+      labelled("Folder", data.cwd),
+      labelled("Reason", data.reason)
+    ),
+    options: [{ label: "Allow for this turn", value: "turn" }, { label: "Allow for this session", value: "session" }, { label: "Decline", value: "deny" }]
+  };
+}
+function approvalPrompt(method, params, edited) {
+  const data = object2(params);
+  switch (method) {
+    case "item/commandExecution/requestApproval":
+      return commandApproval(data);
+    case "item/fileChange/requestApproval":
+      return fileApproval(data, edited);
+    case "item/permissions/requestApproval":
+      return accessApproval(data);
+    default:
+      return void 0;
+  }
+}
+function approvalAnswer(method, params, value) {
+  if (method !== "item/permissions/requestApproval") return { decision: value.startsWith("{") ? JSON.parse(value) : value };
+  const granted = value === "turn" || value === "session";
+  return { permissions: granted ? object2(params).permissions ?? {} : {}, scope: value === "session" ? "session" : "turn" };
+}
+var CHILD_EDITS = 4;
+var CHILD_EDIT_BYTES = 8 * 1024;
+function rememberChildEdit(edits, id, row3) {
+  const kept = JSON.stringify(row3.fileDiffs ?? []).length <= CHILD_EDIT_BYTES ? { fileDiffs: row3.fileDiffs, toolSummary: row3.toolSummary } : { toolSummary: oneLine(row3.toolSummary, CHILD_EDIT_BYTES) };
+  return Object.fromEntries([...Object.entries(edits ?? {}).filter(([key]) => key !== id), [id, kept]].slice(-CHILD_EDITS));
+}
+
 // plugins/provider-codex/src/runtimePrompts.ts
 function fail(message) {
   throw { code: "provider_refused", message };
 }
-function decisionOptions(data) {
-  const decisions = list(data.availableDecisions);
-  const supported = decisions.length ? [...decisions] : ["accept", "acceptForSession", "decline", "cancel"];
-  if (!supported.includes("decline")) supported.push("decline");
-  const labels = { accept: "Approve", acceptForSession: "Approve for session", decline: "Decline", cancel: "Cancel" };
-  return supported.map((value) => ({ label: typeof value === "string" ? labels[value] ?? value : "Approve with the proposed rule", value: typeof value === "string" ? value : canonicalJson(value) }));
-}
-function runtimePrompt(method, params, _id) {
+function runtimePrompt(method, params, _id, edited) {
   const data = object2(params);
   if (method === "item/tool/requestUserInput") {
     const questions = list(data.questions).map(object2);
@@ -2894,17 +3586,12 @@ function runtimePrompt(method, params, _id) {
     };
   }
   switch (method) {
-    case "item/commandExecution/requestApproval":
-    case "item/fileChange/requestApproval":
-      return { question: String(data.command ?? data.reason ?? "Approve this operation?"), options: decisionOptions(data) };
-    case "item/permissions/requestApproval":
-      return { question: `Grant permissions: ${canonicalJson(data.permissions)}`, options: [{ label: "Grant for turn", value: "turn" }, { label: "Grant for session", value: "session" }, { label: "Deny", value: "deny" }] };
     case "mcpServer/elicitation/request":
       if (data.mode !== "form" || list(object2(data.requestedSchema).required).length)
         return { question: String(data.message ?? "Unsupported tool request"), options: [{ label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] };
       return { question: String(data.message ?? "Respond to the tool request"), options: [{ label: "Accept", value: "accept" }, { label: "Decline", value: "decline" }, { label: "Cancel", value: "cancel" }] };
     default:
-      return void 0;
+      return approvalPrompt(method, params, edited);
   }
 }
 function runtimeAnswer(method, params, id, answer) {
@@ -2935,9 +3622,8 @@ function runtimeAnswer(method, params, id, answer) {
   switch (method) {
     case "item/commandExecution/requestApproval":
     case "item/fileChange/requestApproval":
-      return { decision: value.startsWith("{") ? JSON.parse(value) : value };
     case "item/permissions/requestApproval":
-      return json({ permissions: value === "turn" || value === "session" ? data.permissions ?? {} : {}, scope: value === "session" ? "session" : "turn" });
+      return approvalAnswer(method, params, value);
     case "mcpServer/elicitation/request":
       return json({ action: value, ...value === "accept" ? { content: {} } : {} });
     default:
@@ -3331,8 +4017,8 @@ function clip3(value, limit) {
   return clipCodePoints(line, limit);
 }
 function firstLines(value) {
-  const lines = (value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  return lines.length ? lines[0] + (lines.length > 1 ? ` +${lines.length - 1}` : "") : "";
+  const lines2 = (value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return lines2.length ? lines2[0] + (lines2.length > 1 ? ` +${lines2.length - 1}` : "") : "";
 }
 function recordAgentAction(state, items, thread, raw, method) {
   const owner = state.rows[thread];
@@ -3578,6 +4264,7 @@ function copyReducerState(state) {
     if (values) copy[key] = [...values];
   }
   if (state.parents) copy.parents = Object.assign(/* @__PURE__ */ Object.create(null), state.parents);
+  if (state.childEdits) copy.childEdits = { ...state.childEdits };
   if (state.childActive) copy.childActive = { ...state.childActive };
   if (state.agents) copy.agents = { ...state.agents, rows: Object.assign(/* @__PURE__ */ Object.create(null), state.agents.rows) };
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning).map(([id, parts]) => [id, { summary: [...parts.summary], content: [...parts.content] }]));
@@ -3738,6 +4425,12 @@ function runtimeReduce(ctx, raw, frames) {
     }
     if (frame.kind === "notification" && params.threadId !== ctx.threadId && typeof params.threadId === "string" && Object.prototype.hasOwnProperty.call(state.parents, params.threadId) && frame.method !== "serverRequest/resolved") {
       if ((frame.method === "item/started" || frame.method === "item/completed") && ctx.threadId) {
+        const edit = object2(params.item), editId = text2(edit.id);
+        if (edit.type === "fileChange" && editId) {
+          const edited = frame.method === "item/started" ? runtimeItem(edit, 0) : void 0;
+          if (edited) state.childEdits = rememberChildEdit(state.childEdits, editId, edited);
+          else if (state.childEdits) delete state.childEdits[editId];
+        }
         state.agents ?? (state.agents = { rows: /* @__PURE__ */ Object.create(null), ordinal: 0 });
         const agents = reduceRuntimeAgents(state.agents, state.items, state.parents, params.threadId, params.item, state.seq + 1);
         if (agents) for (const activity of agents) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, activity, params) });
@@ -3773,7 +4466,9 @@ function runtimeReduce(ctx, raw, frames) {
     const descendant = typeof params.threadId === "string" && ctx.threadParents.some((parent) => parent.threadId === params.threadId);
     if (ctx.threadId && (params.threadId === ctx.threadId || descendant) && frame.kind === "request") {
       if (!serverRequestMethods.includes(frame.method)) continue;
-      const prompt = runtimePrompt(frame.method, params, frame.requestId);
+      const itemId = frame.method === "item/fileChange/requestApproval" ? text2(params.itemId) : void 0;
+      const edited = itemId ? state.items[itemId] ?? state.childEdits?.[itemId] : void 0;
+      const prompt = runtimePrompt(frame.method, params, frame.requestId, edited);
       const turnId2 = descendant ? ctx.activeTurnId : text2(params.turnId);
       const detail = requestDetail(frame.method);
       if (prompt) {
@@ -3782,6 +4477,7 @@ function runtimeReduce(ctx, raw, frames) {
           threadId: ctx.threadId,
           requestId: frame.requestId,
           prompt,
+          ...list(edited?.fileDiffs).length ? { fileDiffs: list(json(edited.fileDiffs)) } : {},
           ...detail === "awaitingApproval" ? { permission: { action: "other", options: [] } } : {}
         }, { kind: "turnState", threadId: ctx.threadId, state: "needs_input", detail, ...turnId2 ? { turnId: turnId2 } : {} });
       }
@@ -4647,7 +5343,7 @@ function projectTablePath(parts) {
   return parts?.length === 2 && parts[0] === "projects" ? parts[1] : null;
 }
 function collectProfileEntries(profile) {
-  const lines = profile.split(/\r?\n/);
+  const lines2 = profile.split(/\r?\n/);
   const entries = /* @__PURE__ */ new Map();
   const seenProjectPaths = /* @__PURE__ */ new Set();
   let activePath = null;
@@ -4663,7 +5359,7 @@ function collectProfileEntries(profile) {
     }
     return true;
   };
-  for (const line of lines) {
+  for (const line of lines2) {
     const parts = headerParts(line);
     if (parts) {
       if (!flush()) return null;
@@ -4783,7 +5479,7 @@ function inlineTableKeys(value) {
   return keys;
 }
 function collectExistingPaths(config) {
-  const lines = config.split(/\r?\n/);
+  const lines2 = config.split(/\r?\n/);
   const paths = /* @__PURE__ */ new Set();
   const directTables = /* @__PURE__ */ new Set();
   const nestedTables = /* @__PURE__ */ new Set();
@@ -4793,7 +5489,7 @@ function collectExistingPaths(config) {
   let rootInline = null;
   let projectsTableSeen = false;
   let invalid3 = false;
-  for (const line of lines) {
+  for (const line of lines2) {
     const parts = headerParts(line);
     if (parts) {
       currentTable = parts;
@@ -4971,8 +5667,8 @@ function isAbsolutePath(host2, path) {
   return host2.platform() === "windows" ? /^[A-Za-z]:[\\/]/.test(path) || /^\\\\/.test(path) : path.startsWith("/");
 }
 function projectRootMarkers(config) {
-  const lines = config.split(/\r?\n/);
-  const assignments = lines.filter((line) => /^\s*project_root_markers\s*=/.test(line));
+  const lines2 = config.split(/\r?\n/);
+  const assignments = lines2.filter((line) => /^\s*project_root_markers\s*=/.test(line));
   if (assignments.length === 0) return [".git"];
   if (assignments.length !== 1) return null;
   const value = assignments[0].slice(assignments[0].indexOf("=") + 1).trim();
@@ -5342,20 +6038,20 @@ function classifyCodexFolderTrustPrompt(screen) {
   };
 }
 function hasConfirmFooter(screen, lastOptionLine) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   let footerLine = -1;
-  for (let i = lastOptionLine + 1; i < Math.min(lines.length, lastOptionLine + 5); i++) {
-    if (/\benter\b.{0,24}\b(?:confirm|continue|select)\b/i.test(lines[i])) {
+  for (let i = lastOptionLine + 1; i < Math.min(lines2.length, lastOptionLine + 5); i++) {
+    if (/\benter\b.{0,24}\b(?:confirm|continue|select)\b/i.test(lines2[i])) {
       footerLine = i;
       break;
     }
   }
-  return footerLine >= 0 && lastMeaningfulLineIndex(lines) === footerLine;
+  return footerLine >= 0 && lastMeaningfulLineIndex(lines2) === footerLine;
 }
 function hasDirectoryContextLine(screen, firstOptionLine) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const start = Math.max(0, firstOptionLine - 12);
-  const context = lines.slice(start, firstOptionLine).map((line) => line.trim()).filter(Boolean).join(" ");
+  const context = lines2.slice(start, firstOptionLine).map((line) => line.trim()).filter(Boolean).join(" ");
   const questionEnds = [];
   const questionPattern = /\?/g;
   let questionMatch;
@@ -5400,17 +6096,17 @@ function responseKeysForIndex(optionIndex, screen) {
   return steps;
 }
 function parseMenuOptions(screen) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const options = [];
-  for (let i = 0; i < lines.length; i++) {
-    const m = MENU_OPTION_RE.exec(lines[i]);
+  for (let i = 0; i < lines2.length; i++) {
+    const m = MENU_OPTION_RE.exec(lines2[i]);
     if (!m) continue;
-    const indent = leadingIndent(lines[i]);
+    const indent = leadingIndent(lines2[i]);
     const wrapped = [];
-    for (let j = i + 1; j < lines.length; j++) {
-      if (!lines[j].trim() || MENU_OPTION_RE.test(lines[j]) || isPromptFooter(lines[j])) break;
-      if (leadingIndent(lines[j]) <= indent) break;
-      wrapped.push(lines[j]);
+    for (let j = i + 1; j < lines2.length; j++) {
+      if (!lines2[j].trim() || MENU_OPTION_RE.test(lines2[j]) || isPromptFooter(lines2[j])) break;
+      if (leadingIndent(lines2[j]) <= indent) break;
+      wrapped.push(lines2[j]);
     }
     options.push({
       highlighted: !!m[1],
@@ -5427,41 +6123,41 @@ function joinWrappedLabel(label, row3) {
   return `${label}${pathBoundary ? "" : " "}${continuation2}`;
 }
 function parseActiveTerminalChoice(screen) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const options = activeMenuOptions(screen);
   if (options.length < 2 || options.filter((option) => option.highlighted).length !== 1) return null;
   const lastOptionLine = options[options.length - 1].line;
   let footerLine = -1;
-  for (let i = lastOptionLine + 1; i < Math.min(lines.length, lastOptionLine + 5); i++) {
-    if (isActiveChoiceFooter(lines[i])) {
+  for (let i = lastOptionLine + 1; i < Math.min(lines2.length, lastOptionLine + 5); i++) {
+    if (isActiveChoiceFooter(lines2[i])) {
       footerLine = i;
       break;
     }
   }
-  if (footerLine === -1 || lastMeaningfulLineIndex(lines) > footerLine) return null;
-  return { question: questionForMenu(lines, options[0].line), options };
+  if (footerLine === -1 || lastMeaningfulLineIndex(lines2) > footerLine) return null;
+  return { question: questionForMenu(lines2, options[0].line), options };
 }
 function menuPreamble(screen, firstOptionLine) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   let i = firstOptionLine - 1;
-  while (i >= 0 && !lines[i].trim()) i--;
+  while (i >= 0 && !lines2[i].trim()) i--;
   const parts = [];
-  while (i >= 0 && lines[i].trim()) {
-    parts.unshift(lines[i].trim());
+  while (i >= 0 && lines2[i].trim()) {
+    parts.unshift(lines2[i].trim());
     i--;
   }
   return parts.join(" ");
 }
 function activeMenuOptions(screen) {
-  const lines = normalizeLines(screen);
+  const lines2 = normalizeLines(screen);
   const all = parseMenuOptions(screen);
   if (all.length < 2) return [];
   const cluster = [];
   let prev = all[all.length - 1].line;
   for (let i = all.length - 1; i >= 0; i--) {
-    const between = lines.slice(all[i].line + 1, prev);
+    const between = lines2.slice(all[i].line + 1, prev);
     const wrapsPreviousOption = between.every(
-      (line) => line.trim().length > 0 && leadingIndent(line) > leadingIndent(lines[all[i].line])
+      (line) => line.trim().length > 0 && leadingIndent(line) > leadingIndent(lines2[all[i].line])
     );
     if (wrapsPreviousOption || cluster.length === 0) {
       cluster.unshift(all[i]);
@@ -5488,13 +6184,13 @@ function isActiveChoiceFooter(line) {
 function isActiveChoiceEnterFooter(line) {
   return /^(?:\S+[ \t]+)?enter[ \t]+\S.*$/i.test(line.trim());
 }
-function questionForMenu(lines, firstLine) {
+function questionForMenu(lines2, firstLine) {
   for (let i = firstLine - 1; i >= 0 && firstLine - i <= 16; i--) {
-    const t = lines[i].trim();
+    const t = lines2[i].trim();
     if (t.length > 3 && t.charAt(t.length - 1) === "?") return t;
   }
   for (let i = firstLine - 1; i >= 0 && firstLine - i <= 3; i--) {
-    const t = lines[i].trim();
+    const t = lines2[i].trim();
     if (t.length > 3) return t;
   }
   return "Permission required";
@@ -5502,9 +6198,9 @@ function questionForMenu(lines, firstLine) {
 function normalizeLines(text8) {
   return String(text8 || "").replace(/\r*\n|\r/g, "\n").split("\n");
 }
-function lastMeaningfulLineIndex(lines) {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim();
+function lastMeaningfulLineIndex(lines2) {
+  for (let i = lines2.length - 1; i >= 0; i--) {
+    const line = lines2[i].trim();
     if (!line || /^[-─━═]{8,}$/.test(line.replace(/\s/g, ""))) continue;
     return i;
   }
@@ -5572,8 +6268,8 @@ function parseCodexUsage(rawText, nowMs) {
     };
   }
   const text8 = raw.split("\r").join("").split("\u2588").join(" ").split("\u2591").join(" ");
-  const lines = text8.split("\n");
-  const limits = parseCodexLimits(lines, nowMs);
+  const lines2 = text8.split("\n");
+  const limits = parseCodexLimits(lines2, nowMs);
   const session = limits.find((line) => line.family === "general") ?? limits.find((line) => line.family === "legacy-session");
   const weekly = limits.find((line) => line.family === "weekly");
   if (session === void 0 && weekly === void 0) return null;
@@ -5627,11 +6323,11 @@ function isCodexSectionHeader(line) {
   if (!line || line.indexOf("%") !== -1) return false;
   return CODEX_HEADER_RE.test(line);
 }
-function parseCodexLimits(lines, nowMs) {
+function parseCodexLimits(lines2, nowMs) {
   const out = [];
   let sectionHeader = null;
-  for (let i = 0; i < lines.length; i++) {
-    const line = stripCodexBorder(lines[i]);
+  for (let i = 0; i < lines2.length; i++) {
+    const line = stripCodexBorder(lines2[i]);
     if (!line) continue;
     if (isCodexSectionHeader(line)) {
       sectionHeader = line;
@@ -5639,7 +6335,7 @@ function parseCodexLimits(lines, nowMs) {
     }
     let context = line;
     for (let j = i - 1; j >= 0; j--) {
-      const prev = stripCodexBorder(lines[j]);
+      const prev = stripCodexBorder(lines2[j]);
       if (prev) {
         context = `${prev} ${line}`;
         break;
@@ -5904,12 +6600,12 @@ function editFingerprint(edits) {
   const files = /* @__PURE__ */ new Map();
   for (const edit of edits) {
     if (!edit.path || typeof edit.old !== "string" || typeof edit.new !== "string") return "";
-    const lines = files.get(edit.path) ?? { old: [], new: [] };
-    if (edit.old) lines.old.push(edit.old);
-    if (edit.new) lines.new.push(edit.new);
-    files.set(edit.path, lines);
+    const lines2 = files.get(edit.path) ?? { old: [], new: [] };
+    if (edit.old) lines2.old.push(edit.old);
+    if (edit.new) lines2.new.push(edit.new);
+    files.set(edit.path, lines2);
   }
-  return JSON.stringify([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, lines]) => [path, lines.old.join("\n"), lines.new.join("\n")]));
+  return JSON.stringify([...files].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, lines2]) => [path, lines2.old.join("\n"), lines2.new.join("\n")]));
 }
 function pairFileChange(activity, turnId, pending) {
   if (!activity || typeof turnId !== "string" || !turnId) return activity;
@@ -6424,17 +7120,17 @@ function trustTableKey(line) {
   return null;
 }
 function recordedTrustedHash(config, key) {
-  const lines = config.split("\n");
+  const lines2 = config.split("\n");
   const normalizedKey = slashNormalize(key);
-  for (let i = 0; i < lines.length; i++) {
-    const tableKey = trustTableKey(lines[i]);
+  for (let i = 0; i < lines2.length; i++) {
+    const tableKey = trustTableKey(lines2[i]);
     const normalizedTableKey = tableKey === null ? null : slashNormalize(tableKey);
     const sameKey = host.platform() === "windows" ? normalizedTableKey?.toLowerCase() === normalizedKey.toLowerCase() : normalizedTableKey === normalizedKey;
     if (!sameKey) continue;
-    for (let j = i + 1; j < lines.length; j++) {
-      const trimmed = lines[j].trim();
+    for (let j = i + 1; j < lines2.length; j++) {
+      const trimmed = lines2[j].trim();
       if (trimmed.startsWith("[") && trimmed.endsWith("]")) break;
-      const match = /^trusted_hash\s*=\s*(['"])([^'"\r\n]+)\1\s*(?:#.*)?\r?$/.exec(lines[j]);
+      const match = /^trusted_hash\s*=\s*(['"])([^'"\r\n]+)\1\s*(?:#.*)?\r?$/.exec(lines2[j]);
       if (match) return match[2];
     }
     return null;
@@ -7007,19 +7703,19 @@ function* codexHookTrustContext(hooksPath) {
 function hookTrustConfigSections(config) {
   const sections = [];
   let active = false;
-  let lines = [];
+  let lines2 = [];
   for (const line of config.split(/\r?\n/)) {
     const value = line.trim();
     const header = value.startsWith("[") && value.endsWith("]");
     if (header) {
-      if (active) sections.push(lines.join("\n"));
+      if (active) sections.push(lines2.join("\n"));
       active = /^\[hooks\.state(?:\.|\])/.test(value);
-      lines = active ? [line] : [];
+      lines2 = active ? [line] : [];
     } else if (active) {
-      lines.push(line);
+      lines2.push(line);
     }
   }
-  if (active) sections.push(lines.join("\n"));
+  if (active) sections.push(lines2.join("\n"));
   return sections.join(String.fromCharCode(0));
 }
 function* cacheCodexHookTrust(hooksPath, verdict, reason) {
@@ -7126,24 +7822,24 @@ function findCodexHookTrustBlock(text8, hooksPath) {
   return span ? text8.substring(span.start, span.end) : null;
 }
 function findCodexHookTrustBlockSpan(text8, hooksPath) {
-  const lines = text8.split("\n");
+  const lines2 = text8.split("\n");
   const marker = normalizeCodexHookKey(hooksPath + ":session_start:");
   let offset = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+  for (let i = 0; i < lines2.length; i++) {
+    const line = lines2[i];
     const trimmed = line.trim();
     const rawKey = hookTrustKeyFromHeader(trimmed);
     if (rawKey !== null && normalizeCodexHookKey(rawKey).startsWith(marker)) {
       const start = offset;
       let end = text8.length;
       let scanOffset = offset + line.length + 1;
-      for (let j = i + 1; j < lines.length; j++) {
-        const t = lines[j].trim();
+      for (let j = i + 1; j < lines2.length; j++) {
+        const t = lines2[j].trim();
         if (t.charAt(0) === "[" && t.charAt(t.length - 1) === "]") {
           end = scanOffset;
           break;
         }
-        scanOffset += lines[j].length + 1;
+        scanOffset += lines2[j].length + 1;
       }
       return { start, end };
     }
