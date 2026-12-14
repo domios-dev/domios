@@ -1,3 +1,4 @@
+import { tabProviderPlainName } from "../../lib/tabProvider";
 import { createChatErrorNotice, type ChatErrorIssue } from "./chatErrorNotice";
 import { accountRecheckBinding } from "./prewriteAuthRefusal";
 import { DEV_BUILD } from "../../lib/devBuild";
@@ -264,8 +265,11 @@ function TabSessionChatBody({
   const transcriptMounted = sessionActive ?? isActive;
   const resolvePeerName = useMeshPeerNameResolver(isActive);
   const resolvePluginName = usePluginDisplayNameResolver();
+  const plainProviderName = tabProviderPlainName(tab, provider);
+  const plainProviderNameRef = useRef(plainProviderName);
+  plainProviderNameRef.current = plainProviderName;
   const [composerError, setComposerError] = useState<ChatErrorIssue | null>(null);
-  const composerErrorNotice = useMemo(() => createChatErrorNotice(tabId, { upsertToast, dismissToast, report: setComposerError }), [tabId, upsertToast, dismissToast]);
+  const composerErrorNotice = useMemo(() => createChatErrorNotice(tabId, { upsertToast, dismissToast, report: setComposerError, providerName: () => plainProviderNameRef.current }), [tabId, upsertToast, dismissToast]);
   const showComposerError = composerErrorNotice.show;
   const recheckBinding = accountRecheckBinding(tabId, tab, runtime.state);
   const staleRecheck = Boolean(composerError?.access && composerError.access.key !== recheckBinding?.key);
@@ -1174,7 +1178,7 @@ function TabSessionChatBody({
       <ChatTabRecovery tabId={tabId} tab={tab} activity={composerActivity} restartable={!showRemoteState && (!readOnly || isConciergeTab(tab)) && !launchedFailure}
         composerError={staleRecheck ? null : composerError} onDismissError={composerErrorNotice.dismiss} canRepair={sessionBindingSurface.showRecoveryAction}
         accountRecovery={accessRecovery && tabProvider && runtime.state ? { providerId: tabProvider, state: runtime.state, active: isActive } : undefined}
-        bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={provider?.displayName ?? "The agent"}
+        bindingSessionId={sessionBindingSurface.rebindSessionId} heldElsewhere={unownedHeld} messages={allMessages} providerName={tabProviderPlainName(tab, provider)}
         onResend={readOnly ? undefined : resendRecovery} />
       {uploadStatus}
       <RecoveryDock />

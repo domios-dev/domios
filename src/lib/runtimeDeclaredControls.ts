@@ -36,6 +36,16 @@ function isRuntimeChat(tab: Tab, descriptor: ProviderDescriptor | null | undefin
   return tab.backing?.kind === "chat_backend" && Boolean(tab.agent_runtime_state || descriptor?.agent_runtime);
 }
 
+function supportsRuntimeClear(tab: Tab, descriptor: ProviderDescriptor | null | undefined): boolean {
+  if (!isRuntimeChat(tab, descriptor)) return false;
+  const openThread = (descriptor?.agent_runtime?.requestMethods as Record<string, readonly string[]> | undefined)?.openThread;
+  return openThread === undefined || openThread.length > 0;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** Names the conversation to leave, so a second window cannot clear the one that follows it. */
 export function clearConversation(tabId: string, threadId: string | null): Promise<unknown> {
   return invoke("agent_runtime_controls", { tabId, request: { action: "clear", threadId } });
@@ -55,8 +65,20 @@ export function compactTarget(tab: Tab, descriptor: ProviderDescriptor | null | 
   return descriptor?.compact_command?.trim() ? { threadId, bindingNonce } : null;
 }
 
-export function compactRuntime(tabId: string, target: CompactTarget): Promise<unknown> {
-  return invoke("agent_runtime_controls", { tabId, request: { action: "compact", ...target, operationId: crypto.randomUUID() } });
+export function compactRuntime(
+  tabId: string,
+  target: CompactTarget,
+  options?: { typed?: boolean },
+): Promise<unknown> {
+  return invoke("agent_runtime_controls", {
+    tabId,
+    request: {
+      action: "compact",
+      ...target,
+      ...(options?.typed ? { typed: true } : {}),
+      operationId: crypto.randomUUID(),
+    },
+  });
 }
 
 /** Allows once the blocked action in row `messageId`, as the host recorded it; `retry` says that no turn is left to try it again. */
@@ -88,7 +110,7 @@ export function runtimeSlashCommands(
   descriptor: ProviderDescriptor | null | undefined,
   base: SlashCommandSuggestion[],
 ): SlashCommandSuggestion[] {
-  if (tab && isRuntimeChat(tab, descriptor) && !base.some((entry) => entry.name.toLowerCase() === "/clear")) {
+  if (tab && supportsRuntimeClear(tab, descriptor) && !base.some((entry) => entry.name.toLowerCase() === "/clear")) {
     base = [...base, { name: "/clear", description: "Start a fresh conversation" }];
   }
   if (!tab || tab.backing?.kind !== "chat_backend" || !compactTarget(tab, descriptor)) return base;
@@ -101,22 +123,43 @@ export type ComposerCompactResolution =
   | { kind: "none" }
   | { kind: "clear"; threadId: string | null }
   | { kind: "compact"; target: CompactTarget }
-  | { kind: "refused"; reason: string };
+  | { kind: "refused"; reason: string; code?: string };
 
 export function resolveComposerCompactCommand(
   tab: Tab | null | undefined,
   descriptor: ProviderDescriptor | null | undefined,
   draft: { text: string; hasAttachments: boolean; hasReply: boolean },
 ): ComposerCompactResolution {
-  if (tab && isRuntimeChat(tab, descriptor) && /^\s*\/clear(?:\s|$)/i.test(draft.text)) {
+  if (tab && tab.backing?.kind === "chat_backend" && /^\s*\/clear(?:\s|$)/i.test(draft.text)) {
+    if (!supportsRuntimeClear(tab, descriptor)) {
+      return { kind: "refused", code: "clear_unsupported", reason: "This agent can't clear its context here. Open a new chat instead." };
+    }
     const alone = !draft.hasAttachments && !draft.hasReply && draft.text.trim().length === "/clear".length;
-    return alone ? { kind: "clear", threadId: tab.agent_session_id ?? null } : { kind: "refused", reason: "Use /clear alone. Your text is still here." };
+    if (!alone) return { kind: "refused", code: "clear_extra_input", reason: "/clear takes no text after it" };
+    if (tab.agent_state?.state === "question") {
+      return { kind: "refused", code: "clear_waiting_for_answer", reason: "Answer the question first, then clear." };
+    }
+    if (tab.agent_state?.state === "working") {
+      return { kind: "refused", code: "clear_agent_working", reason: "The agent is working. Stop it or wait, then clear." };
+    }
+    return { kind: "clear", threadId: tab.agent_session_id ?? null };
   }
   if (draft.hasAttachments || draft.hasReply) return { kind: "none" };
   const command = runtimeCompactCommand(tab, descriptor);
-  if (!command || draft.text.trim().toLowerCase() !== command.toLowerCase()) return { kind: "none" };
+  if (!command) return { kind: "none" };
+  const startsWithCompact = new RegExp(`^\\s*${escapeRegExp(command)}(?:\\s|$)`, "i").test(draft.text);
+  if (!startsWithCompact) return { kind: "none" };
+  if (draft.text.trim().toLowerCase() !== command.toLowerCase()) {
+    return { kind: "refused", code: "compact_extra_input", reason: `${command} takes no text after it` };
+  }
   if (tab?.agent_state?.phase === "compacting") {
-    return { kind: "refused", reason: "Context compaction is already in progress." };
+    return { kind: "refused", code: "compact_already_running", reason: "Context compaction is already in progress." };
+  }
+  if (tab?.agent_state?.state === "question") {
+    return { kind: "refused", code: "compact_waiting_for_answer", reason: "Answer the question first, then compact." };
+  }
+  if (tab?.agent_state?.state === "working") {
+    return { kind: "refused", code: "compact_agent_working", reason: "The agent is working. Stop it or wait, then compact." };
   }
   const target = tab ? compactTarget(tab, descriptor) : null;
   if (target) return { kind: "compact", target };
@@ -128,6 +171,7 @@ export function resolveComposerCompactCommand(
   );
   return {
     kind: "refused",
+    code: ready ? "compact_unsupported" : "compact_not_ready",
     reason: ready
       ? "Native context compaction is unsupported by this runtime."
       : "Runtime session is not ready for compaction.",
@@ -137,7 +181,7 @@ export function resolveComposerCompactCommand(
 export type ComposerCommandResolution =
   | { kind: "none" }
   | { kind: "run"; run: () => Promise<unknown> }
-  | { kind: "refused"; reason: string };
+  | { kind: "refused"; reason: string; code?: string };
 
 /** A draft the host carries out itself instead of sending it as a message. */
 export function resolveComposerCommand(
@@ -148,7 +192,7 @@ export function resolveComposerCommand(
   const compact = resolveComposerCompactCommand(tab, descriptor, draft);
   if (compact.kind === "refused") return compact;
   if (compact.kind === "clear") return { kind: "run", run: () => clearConversation(tab!.id, compact.threadId) };
-  if (compact.kind === "compact") return { kind: "run", run: () => compactRuntime(tab!.id, compact.target) };
+  if (compact.kind === "compact") return { kind: "run", run: () => compactRuntime(tab!.id, compact.target, { typed: true }) };
   const review = /^\s*\/review(?:\s+([\s\S]*))?$/i.exec(draft.text);
   const methods = descriptor?.agent_runtime?.requestMethods as Record<string, readonly string[]> | undefined;
   if (!tab || !review || tab.backing?.kind !== "chat_backend" || !methods?.control?.includes("review/start")) return { kind: "none" };

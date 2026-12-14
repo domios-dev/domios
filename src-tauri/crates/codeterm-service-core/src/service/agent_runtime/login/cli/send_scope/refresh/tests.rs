@@ -715,3 +715,30 @@ async fn work_from_a_limited_peer_first_reads_an_account_nobody_has_read_yet() {
         assert_no_write(&mut peer);
     }
 }
+
+#[tokio::test]
+async fn recheck_returns_temporary_while_hanging_check_holds_gate_on_same_binding() {
+    let (fixture, tab, _peer, _cleanup) =
+        engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
+    let session = engine::for_tab(&tab).unwrap();
+    let binding = session_login_binding(&fixture.service, &tab, &session);
+    let request = || {
+        serde_json::from_value(json!({
+            "action": "recheck_send_access",
+            "providerId": binding.provider_id,
+            "binding": binding,
+        }))
+        .unwrap()
+    };
+    let permit = session.gate.acquire().await.unwrap();
+    let busy = crate::service::agent_runtime::login::operate(&fixture.service, &tab, request())
+        .await
+        .unwrap();
+    assert_eq!(busy["access"], "temporary");
+    session.context.lock().epoch += 1;
+    let stale = crate::service::agent_runtime::login::operate(&fixture.service, &tab, request())
+        .await
+        .unwrap();
+    assert_eq!(stale["access"], "stopped");
+    drop(permit);
+}

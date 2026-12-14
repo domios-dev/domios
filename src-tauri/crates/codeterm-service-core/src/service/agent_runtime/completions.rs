@@ -20,6 +20,14 @@ impl Completions {
             .iter()
             .any(|(known_thread, known_turn)| known_thread == thread && known_turn == turn)
     }
+    pub fn has_thread(&self, thread: &str) -> bool {
+        self.turns
+            .iter()
+            .any(|(known_thread, _)| known_thread == thread)
+            || self
+                .transcript_count(thread)
+                .is_some_and(|count| count > 0)
+    }
     pub fn latest_is(&self, thread: &str, turn: &str) -> bool {
         self.turns
             .back()

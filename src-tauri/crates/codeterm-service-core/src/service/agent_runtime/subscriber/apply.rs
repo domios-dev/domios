@@ -916,6 +916,16 @@ fn apply(
         RuntimeEvent::CompactionUpdated { thread_id, item_id } if owned(&thread_id) => {
             svc.clear_prompt_suggestion(&context.tab_id);
             super::super::idle_compaction::reset(session);
+            if session.compaction.lock().is_untyped_request(epoch) {
+                let provider = session.provider.clone();
+                let thread = thread_id.clone();
+                let item = item_id.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::service::tab_chat::runtime_stored::compact_origin::record(
+                        &provider, &thread, &item,
+                    );
+                });
+            }
             let _ = super::compaction::schedule(svc, session, epoch, &thread_id, &item_id);
         }
         RuntimeEvent::PromptCacheUpdated {

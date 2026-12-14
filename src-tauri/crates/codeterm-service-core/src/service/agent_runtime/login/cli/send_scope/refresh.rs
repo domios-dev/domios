@@ -448,6 +448,16 @@ pub(in crate::service::agent_runtime) async fn recheck_send_access(
     let result = if let Some((session, binding)) = exact_request(svc, tab, &request) {
         match check_without_send(svc, tab, &session, &binding, Check::Retry).await {
             Ok(()) => "ready",
+            Err(RuntimeFailure::Superseded)
+                if session_login_binding(svc, tab, &session) == binding
+                    && session
+                        .process
+                        .lock()
+                        .as_ref()
+                        .is_some_and(|process| process.ended.borrow().is_none()) =>
+            {
+                "temporary"
+            }
             Err(error) => access_result(&error),
         }
     } else {

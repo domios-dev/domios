@@ -510,11 +510,18 @@ async fn restart_inner(
         )
         .await;
     }
-    let old_thread = svc
-        .mux
-        .read()
-        .get_tab(tab)
-        .and_then(|target| target.agent_session_id.clone());
+    let (old_thread, tab_cwd, tab_restored_from_snapshot) = {
+        let mux = svc.mux.read();
+        mux.get_tab(tab)
+            .map(|target| {
+                (
+                    target.agent_session_id.clone(),
+                    target.cwd.clone().unwrap_or_default(),
+                    target.restored_from_snapshot,
+                )
+            })
+            .unwrap_or((None, String::new(), false))
+    };
     let rebound = session
         .as_ref()
         .is_some_and(|session| session.context.lock().thread_id != old_thread);
@@ -562,6 +569,7 @@ async fn restart_inner(
         .map_err(RuntimeFailure::Refused)?;
     svc.stage_runtime_restart_binding(tab, binding);
     let mut bridge_retired = Ok(());
+    let mut old_thread_empty = false;
     if let Some(session) = &session {
         session.recovery.reset();
         // The client bridge is found by the old epoch and nonce, so it retires (its pending
@@ -575,6 +583,19 @@ async fn restart_inner(
             super::subscriber::settle_replaced_session(svc, session);
             if !session.cache.lock().tail(1).is_empty() {
                 super::transcript::persist(session).await;
+            }
+            if let Some(thread) = old_thread.as_deref() {
+                let live_empty = !rebound
+                    && !tab_restored_from_snapshot
+                    && session.thread_loaded.load(Ordering::Acquire)
+                    && session.history_retry.lock().is_none()
+                    && session.cache.lock().tail(1).is_empty()
+                    && !session.completions.lock().has_thread(thread)
+                    && session.context.lock().active_turn_id.is_none();
+                old_thread_empty = live_empty
+                    && crate::service::tab_chat::runtime_stored::session_is_absent_or_empty(
+                        svc, provider, &tab_cwd, thread,
+                    );
             }
         }
         let context = session.context.lock().clone();
@@ -631,7 +652,11 @@ async fn restart_inner(
         }
         if fresh {
             if let Some(thread) = &old_thread {
-                target.archive_context_epoch(provider, thread);
+                if old_thread_empty {
+                    target.archive_empty_context_epoch(provider, thread);
+                } else {
+                    target.archive_context_epoch(provider, thread);
+                }
             }
             target.agent_session_id = None;
             target.agent_session_name = None;

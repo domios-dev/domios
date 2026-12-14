@@ -470,7 +470,17 @@ fn handle_pty_death_with_cause(
         return PtyDeathOutcome::StaleEof;
     }
     crate::service::orchestrator::record_reader_termination(svc, pty_id);
-    let tab_id = svc.mux.read().tab_id_for_pty(pty_id);
+    let (tab_id, nonce) = {
+        let mux = svc.mux.read();
+        let tab_id = mux.tab_id_for_pty(pty_id);
+        let nonce = tab_id
+            .as_deref()
+            .and_then(|id| mux.get_tab(id))
+            .and_then(|tab| tab.session_binding_nonce.clone());
+        (tab_id, nonce)
+    };
+    svc.chat_send_ledger
+        .mark_pty_process_ended(pty_id, tab_id.as_deref(), nonce.as_deref());
     let raw_prev = {
         let mut tracker = svc.agent_tracker.lock();
         let prev = tracker.get_status(pty_id);

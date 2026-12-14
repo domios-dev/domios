@@ -504,12 +504,12 @@ async fn controls(
     };
     let request = match request {
         ControlRequest::Compact(request) => {
-            return codeterm_service_core::service::agent_runtime::compact::operate(
+            return codeterm_service_core::service::agent_runtime::compact::operate_typed(
                 &state.svc, &tab, request,
             )
             .await
             .map(Json)
-            .map_err(|reason| (StatusCode::CONFLICT, reason));
+            .map_err(|reason| (StatusCode::CONFLICT, reason.to_http_json()));
         }
         ControlRequest::Clear(request) => {
             require_permission_authority(&state, &headers)?;
@@ -520,7 +520,12 @@ async fn controls(
             .await
             .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
             .map(|()| Json(serde_json::json!({"ok": true})))
-            .map_err(|reason| (StatusCode::CONFLICT, reason));
+            .map_err(|reason| {
+                (
+                    StatusCode::CONFLICT,
+                    codeterm_service_core::service::agent_runtime::clear::refusal_json(&reason),
+                )
+            });
         }
         ControlRequest::ApproveDenied(request) => {
             require_permission_authority(&state, &headers)?;

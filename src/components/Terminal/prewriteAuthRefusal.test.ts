@@ -16,6 +16,7 @@ import {
   shouldRestoreRefusedDraft,
   syncPrewriteDraftInput,
   trackPrewriteSend,
+  useComposerPrewriteRefusal,
 } from "./useComposerPrewriteRefusal";
 import { isProvenAdmissionRefusal } from "./chatSendStatus";
 import {
@@ -341,5 +342,108 @@ describe("prewrite auth refusal and local-owner subscription readiness", () => {
       },
     };
     expect(runtimeAuthBlockedAfterSignIn(blocked)).toBe(true);
+  });
+
+  it("starts temporary access recovery when a hanging account check finishes after a send started before loginBinding loaded", async () => {
+    const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const tabId = "hang-tab";
+    const onRefusal = vi.fn();
+    let api!: ReturnType<typeof useComposerPrewriteRefusal>;
+    let currentInput = "Reply with HANG_OK";
+    function Harness({ accountRecheckKey }: { accountRecheckKey?: string }) {
+      api = useComposerPrewriteRefusal({
+        tabId,
+        input: currentInput,
+        restoreDraft: (portable) => { currentInput = portable; return portable; },
+        held: () => ({ attachments: [], reply: null }),
+        accountRecheckKey,
+        onRefusal,
+      });
+      return null;
+    }
+    try {
+      // User presses Enter while runtime is still loading (hanging startup check -> no accountRecheckKey yet).
+      await act(async () => root.render(createElement(Harness, { accountRecheckKey: undefined })));
+      api.trackSend("opt-hang", "Reply with HANG_OK");
+      currentInput = "";
+      await act(async () => root.render(createElement(Harness, { accountRecheckKey: "recheck-key-1" })));
+
+      // Hanging account check finally times out with access_temporary after runtime loaded.
+      await act(async () => {
+        observeDeliveryStatus({
+          send_id: "srv-hang",
+          tab_id: tabId,
+          state: "failed",
+          error: "tab_busy_refused: Tab hang-tab refused write: runtime_auth_refused: access_temporary: Couldn't check the account. Domios tries again by itself.",
+          ledger_id: "ledger-1",
+          sequence: 1,
+          retained_from: 0,
+          correlationId: "opt-hang",
+        });
+      });
+
+      expect(currentInput).toBe("Reply with HANG_OK");
+      expect(onRefusal).toHaveBeenCalledWith("", expect.objectContaining({
+        kind: "temporary",
+        key: "recheck-key-1",
+      }));
+
+      // Even if the refusal arrives a tick before accountRecheckKey updates, recovery starts once the binding arrives.
+      onRefusal.mockClear();
+      await act(async () => root.render(createElement(Harness, { accountRecheckKey: undefined })));
+      api.trackSend("opt-hang-2", "Reply with HANG_OK_2");
+      currentInput = "";
+      await act(async () => {
+        observeDeliveryStatus({
+          send_id: "srv-hang-2",
+          tab_id: tabId,
+          state: "failed",
+          error: "runtime_auth_refused: access_temporary: Couldn't check the account. Domios tries again by itself.",
+          ledger_id: "ledger-1",
+          sequence: 2,
+          retained_from: 0,
+          correlationId: "opt-hang-2",
+        });
+      });
+      await act(async () => root.render(createElement(Harness, { accountRecheckKey: "recheck-key-2" })));
+      expect(onRefusal).toHaveBeenLastCalledWith("", expect.objectContaining({
+        kind: "temporary",
+        key: "recheck-key-2",
+      }));
+    } finally {
+      await act(async () => root.unmount());
+      delete reactEnv.IS_REACT_ACT_ENVIRONMENT;
+    }
+  });
+
+  it("omits runtime version suffixes from the available-again recovery notice", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    const reactEnv = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    reactEnv.IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    const binding = { tabId: "own", providerId: "fixture", account: "default", sessionId: "thread", nonce: "nonce", epoch: 1 };
+    const state: AgentRuntimeState = { state: "loaded", epoch: 1, auth: "signedIn", loginBinding: binding };
+    __setInvokeForTest(async <T,>() => ({ access: "ready" }) as T);
+    try {
+      await act(async () => root.render(createElement(ChatTabRecovery, {
+        tabId: "own", tab: null, activity: tabActivity(null), restartable: false, onDismissError: vi.fn(),
+        composerError: { title: "", detail: "", raw: "", access: { key: "k", kind: "temporary", startedAt: performance.now() } },
+        accountRecovery: { active: true, providerId: "fixture", state },
+        bindingSessionId: null, canRepair: false, heldElsewhere: 0, messages: [],
+        providerName: "Fixture Agent · 0.3.346",
+      })));
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(host.textContent).toContain("Fixture Agent is available again");
+      expect(host.textContent).not.toContain("0.3.346");
+    } finally {
+      await act(async () => root.unmount());
+      __setInvokeForTest(null);
+      delete reactEnv.IS_REACT_ACT_ENVIRONMENT;
+      vi.useRealTimers();
+    }
   });
 });

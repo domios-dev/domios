@@ -8,6 +8,7 @@ import { createMuxStateStore } from "../../store/multiplexer/selectorStore";
 import { MuxStateStoreContext } from "../../store/multiplexer/context";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import type { Tab } from "../../lib/types";
+import { describeError } from "../../lib/describeError";
 import { ChatComposer } from "./ChatComposer";
 
 async function flush(): Promise<void> {
@@ -264,6 +265,7 @@ describe("ChatComposer /compact routing", () => {
         threadId: "ses_123",
         bindingNonce: "nonce-1",
         epoch: 4,
+        typed: true,
         operationId: "op",
       });
       expect(typeof req.operationId).toBe("string");
@@ -298,9 +300,37 @@ describe("ChatComposer /compact routing", () => {
       await flush();
       expect(mounted.calls.filter((c) => ["agent_runtime_controls", "chat_send_text"].includes(c.command))).toHaveLength(0);
       expect(mounted.el.value).toBe("/clear now fix the login");
-      expect(mounted.errors).toEqual(["Use /clear alone. Your text is still here."]);
+      expect(mounted.errors).toHaveLength(1);
+      expect(describeError(mounted.errors[0], { providerName: "Fixture Runtime" }).title).toBe("/clear takes no text after it");
     } finally {
       await mounted.unmount();
+    }
+  });
+
+  it("shows one plain reason for refused /clear and /compact by capability and state while keeping the typed command", async () => {
+    const cases: Array<[string, Tab, Record<string, unknown> | undefined, string]> = [
+      ["/clear ", nativeRuntimeTab({ agent_state: { state: "working" } as Tab["agent_state"] }), undefined, "The agent is working. Stop it or wait, then clear."],
+      ["/clear ", nativeRuntimeTab({ agent_state: { state: "question" } as Tab["agent_state"] }), undefined, "Answer the question first, then clear."],
+      ["/clear ", nativeRuntimeTab(), { agent_runtime: { requestMethods: { openThread: [] } } }, "Fixture Runtime can't clear its context here. Open a new chat instead."],
+      ["/compact ", nativeRuntimeTab({ agent_runtime_state: { state: "loaded", epoch: 4, sessionCapabilities: { compactCommand: "compact" } } }), { compact_command: undefined }, "Fixture Runtime can't compact its context here. Open a new chat instead."],
+      ["/compact now", nativeRuntimeTab(), undefined, "/compact takes no text after it"],
+    ];
+    for (const [text, tab, descriptor, expected] of cases) {
+      const mounted = await mountComposer(tab, { descriptor });
+      try {
+        await act(async () => { setComposerValue(mounted.el, text); });
+        await flush();
+        await act(async () => { pressEnter(mounted.el); });
+        await flush();
+        expect(mounted.el.value).toBe(text);
+        expect(mounted.errors).toHaveLength(1);
+        const described = describeError(mounted.errors[0], { providerName: "Fixture Runtime" });
+        expect(described.title).toBe(expected);
+        expect(described.raw).toBe("");
+        expect(`${described.title} ${described.cause}`).not.toContain("The operation could not finish");
+      } finally {
+        await mounted.unmount();
+      }
     }
   });
 
@@ -348,7 +378,8 @@ describe("ChatComposer /compact routing", () => {
       expect(mounted.calls.filter((c) => c.command === "agent_runtime_controls")).toHaveLength(0);
       expect(mounted.calls.filter((c) => c.command === "chat_send_text")).toHaveLength(0);
       expect(mounted.optimisticCount()).toBe(0);
-      expect(mounted.errors).toEqual(["Runtime session is not ready for compaction."]);
+      expect(mounted.errors).toHaveLength(1);
+      expect(describeError(mounted.errors[0], { providerName: "Fixture Runtime" }).title).toBe("The agent is still starting. Try /compact again in a moment.");
     } finally {
       await mounted.unmount();
     }

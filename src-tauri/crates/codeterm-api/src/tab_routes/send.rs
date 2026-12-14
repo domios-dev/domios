@@ -1074,17 +1074,22 @@ pub async fn send_text(
         )
     {
         let result =
-            codeterm_service_core::service::agent_runtime::compact::operate_current_runtime(
+            codeterm_service_core::service::agent_runtime::compact::operate_current_runtime_typed(
                 &state.svc,
                 &tab_id,
                 body.source_tab.as_deref(),
+                true,
             )
             .await
-            .map_err(|detail| {
-                SendRejection::from(DeliveryError::TabBusyRefused {
+            .map_err(|refusal| {
+                let mut rejection = SendRejection::from(DeliveryError::TabBusyRefused {
                     tab: tab_id.clone(),
-                    detail,
-                })
+                    detail: refusal.message,
+                });
+                if let Some(code) = refusal.code {
+                    rejection.body["error"]["reason"] = serde_json::json!(code);
+                }
+                rejection
             })?;
         record_push_activity(&state, &svc_token_match, &tab_id, &raw_text);
         return Ok(Json(serde_json::json!({

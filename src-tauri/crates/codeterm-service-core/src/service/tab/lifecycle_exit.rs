@@ -73,12 +73,14 @@ pub(crate) struct ClearedAgentIdentity {
     browsers_removed: bool,
     prompt_identity: Option<codeterm_types::pty::PromptIdentity>,
     pty_id: Option<String>,
+    binding_nonce: Option<String>,
 }
 
 fn clear_agent_identity_with_prompt(
     tab: &mut crate::multiplexer::types::Tab,
 ) -> ClearedAgentIdentity {
     let pty_id = tab.pty_id.clone();
+    let binding_nonce = tab.session_binding_nonce.clone();
     let identity = crate::service::prompt_resolution::clear_tab_prompt(Some(tab));
     let cleared = clear_agent_identity_after_prompt_clear(tab, identity.is_some());
     ClearedAgentIdentity {
@@ -86,6 +88,7 @@ fn clear_agent_identity_with_prompt(
         browsers_removed: false,
         prompt_identity: identity.filter(|_| cleared),
         pty_id: pty_id.filter(|_| cleared),
+        binding_nonce: binding_nonce.filter(|_| cleared),
     }
 }
 
@@ -240,6 +243,8 @@ impl ServiceContext {
                 },
             );
             crate::service::pty_io::submit_transaction::notify_submit_cycle_provider_exit(pty);
+            self.chat_send_ledger
+                .mark_pty_process_ended(pty, Some(&expected.id), Some(nonce));
         }
         if let (Some(epoch), Some(operation)) =
             (expected.lifecycle_epoch, &expected.lifecycle_operation_id)
@@ -646,8 +651,13 @@ impl ServiceContext {
             self.schedule_session_persist_debounced();
         }
         self.emit_state_changed(MuxEmitCause::AgentIdentity);
-        if matches!(source, "pty-exit" | "lifecycle-clear" | "finished-marker") {
-            if let Some(pty_id) = identity.pty_id.as_deref() {
+        if let Some(pty_id) = identity.pty_id.as_deref() {
+            self.chat_send_ledger.mark_pty_process_ended(
+                pty_id,
+                Some(tab_id),
+                identity.binding_nonce.as_deref(),
+            );
+            if matches!(source, "pty-exit" | "lifecycle-clear" | "finished-marker") {
                 crate::service::pty_io::submit_transaction::notify_submit_cycle_provider_exit(
                     pty_id,
                 );

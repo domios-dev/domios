@@ -83,3 +83,27 @@ test("a paged window cannot move a historical marker into an unrelated older pag
   const old: NormalizedChatMessage[] = [{ id: "old", type: "assistant", content: "old", timestamp: String(start.at - 10000) }];
   assert.deepEqual(projectCompactionRows(old, history), old);
 });
+
+test("reconciled provider compaction keeps /compact before the marker and preserves its expandable summary", () => {
+  const started = observeCompaction(emptyCompactionHistory, start);
+  const messages: NormalizedChatMessage[] = [
+    rows[0],
+    { id: "compact-cmd", type: "user", content: "/compact", timestamp: String(start.at + 10) },
+    {
+      id: "provider-cmp",
+      type: "system",
+      systemSubtype: "compact_boundary",
+      timelineMarker: { kind: "context_compaction" },
+      content: "Summary carried by provider.",
+      isCompactSummary: true,
+      collapsed: true,
+      timestamp: String(start.at + 20),
+    },
+  ];
+  const completed = reconcileCompactionRows(started, messages, start.at + 50);
+  const projected = projectCompactionRows(messages, completed);
+  assert.deepEqual(projected.map((row) => row.id), ["a", "compact-cmd", "compact-1"]);
+  assert.equal(projected[2].isCompactSummary, true);
+  assert.equal(projected[2].collapsed, true);
+  assert.equal(projected[2].content, "Summary carried by provider.");
+});

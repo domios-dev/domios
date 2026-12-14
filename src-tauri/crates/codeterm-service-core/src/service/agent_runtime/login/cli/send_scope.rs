@@ -123,7 +123,7 @@ fn account_refusal(
         return Some("The account for this tab changed. Check the account again.".into());
     }
     let billing_mode = identity::text(auth, "billingMode");
-    let unchecked = identity::text(auth, "cliAuth") == Some("unknown");
+    let unchecked = identity::text(auth, "cliAuth").is_none_or(|state| state == "unknown");
     if unchecked && (not_owner.is_none() || matches!(confirmed, Some("api" | "sso"))) {
         return Some(COULD_NOT_CHECK.into());
     }

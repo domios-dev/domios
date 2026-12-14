@@ -93,6 +93,7 @@ async fn sleep_route_refuses_busy_non_agent_protected_and_missing_tabs() {
     let (status, body) = post_sleep(&router, &busy_id).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["code"], "tab_busy");
+    assert_eq!(body["reason"], "tab_busy_working");
 
     let (status, body) = post_sleep(&router, "missing-tab").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

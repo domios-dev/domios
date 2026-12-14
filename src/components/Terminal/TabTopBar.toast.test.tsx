@@ -9,10 +9,11 @@ import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import type { AccountMeshSnapshot } from "../MeshPanel/accountMeshClient";
 import { rememberAccountMachineNames, rememberMachineIdentities } from "../../lib/useMeshMachineIdentities";
 
-const fakes = vi.hoisted(() => ({ reconnect: vi.fn(async () => {}) }));
+const fakes = vi.hoisted(() => ({ reconnect: vi.fn(async () => {}), sleep: vi.fn(async () => {}) }));
 vi.mock("./tabSessionActions", async (importOriginal) => ({
   ...await importOriginal<typeof import("./tabSessionActions")>(),
   reconnectTabSession: fakes.reconnect,
+  sleepTabSession: fakes.sleep,
 }));
 vi.mock("../Sidebar/ProviderSwitchDialog", () => ({ useProviderSwitchDialog: () => ({ openProviderSwitch: vi.fn(), providerSwitchDialog: null }) }));
 vi.mock("./useTelegramThreadMenu", () => ({ useTelegramThreadMenu: () => ({ state: null, refresh: vi.fn() }) }));
@@ -516,6 +517,58 @@ it("keeps reconnect in the tab menu and shortcut with no separate refresh button
     await act(async () => window.dispatchEvent(locked));
     expect(locked.defaultPrevented).toBe(false);
     expect(fakes.reconnect).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount()); host.remove();
+  }
+});
+
+it("shows typed tab sleep refusals in plain words without tab ids or raw details", async () => {
+  const { TransportError } = await import("../../lib/transportClient");
+  const tabId = "tab-QaMt-secret";
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const SleepHarness = () => {
+    const [toasts, setToasts] = useState<Notification[]>([]);
+    const actions = {
+      upsertToast: (toast: Omit<Notification, "timestamp" | "read">) => setToasts((current) => [
+        ...current.filter((item) => item.id !== toast.id), { ...toast, timestamp: 1, read: false },
+      ]),
+    } as unknown as MultiplexerActionsContextType;
+    const tab = {
+      id: tabId, title: "QaMt", tab_type: "Terminal", agent_type: "fixture", agent_session_id: "session-a",
+      session_binding_nonce: "nonce-a", reported_session_binding_nonce: "nonce-a",
+      boot_stage: "agent_ready", frozen: false, protected: false,
+      backing: { kind: "chat_backend", plugin_id: "fixture", session_id: "session-a" },
+    } as Tab;
+    const tabMenu: HeaderTabMenu = {
+      tab,
+      context: { status: "Idle", descriptor: null, descriptors: [], activity: null, orchestrators: [] },
+    };
+    return <MultiplexerActionsContext.Provider value={actions}>
+      <TabTopBar tabId={tabId} cwd={null} showSwitch={false} workspaceId="workspace-a" tabMenu={tabMenu} isActive />
+      <NotificationToastContainer toasts={toasts} onDismiss={(id) => setToasts((current) => current.filter((toast) => toast.id !== id))} />
+    </MultiplexerActionsContext.Provider>;
+  };
+  try {
+    await act(async () => root.render(<SleepHarness />));
+    const sleepButton = () => Array.from(host.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent === "Sleep");
+    expect(sleepButton()).toBeDefined();
+
+    for (const [body, expectedTitle, expectedCause] of [
+      [{ ok: false, code: "tab_busy", reason: "tab_busy_sending_message", error: `Tab ${tabId} has a message delivery in progress` }, "This tab can't sleep yet", "A message is being sent."],
+      [{ ok: false, code: "protected_tab", error: `Protected tab ${tabId}` }, "Pinned tabs stay awake", ""],
+    ] as const) {
+      fakes.sleep.mockReset().mockRejectedValueOnce(new TransportError(409, `/api/tabs/${tabId}/sleep`, JSON.stringify(body)));
+      await act(async () => sleepButton()!.click());
+      const toast = host.querySelector<HTMLElement>('[data-testid="notification-toast"]');
+      expect(toast).not.toBeNull();
+      expect(toast!.textContent).toContain(expectedTitle);
+      if (expectedCause) expect(toast!.textContent).toContain(expectedCause);
+      expect(toast!.textContent).not.toContain("Something went wrong");
+      expect(toast!.textContent).not.toContain(tabId);
+      expect(toast!.textContent).not.toMatch(/\/api\/|HTTP \d{3}|\{"ok"/);
+      expect(Array.from(toast!.querySelectorAll("button")).find(button => button.textContent === "Copy details")).toBeUndefined();
+    }
   } finally {
     await act(async () => root.unmount()); host.remove();
   }

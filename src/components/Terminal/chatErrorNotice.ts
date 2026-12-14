@@ -6,7 +6,11 @@ import type { AccountAccessIssue } from "./prewriteAuthRefusal";
 export interface ChatErrorIssue { title: string; detail: string; raw: string; access?: AccountAccessIssue }
 
 /** A pending deadline stays a passing toast; a real failure is reported to the tab's recovery dock until it recovers or is dismissed. */
-export function createChatErrorNotice(tabId: string, ports: NoticePorts & { dismissToast: (id: string) => void; report: (issue: ChatErrorIssue | null) => void }) {
+export function createChatErrorNotice(tabId: string, ports: NoticePorts & {
+  dismissToast: (id: string) => void;
+  report: (issue: ChatErrorIssue | null) => void;
+  providerName?: () => string | undefined;
+}) {
   const id = `chat-error:${tabId}`;
   let lastError: string | null = null;
   let accessIssue: AccountAccessIssue | undefined;
@@ -20,7 +24,7 @@ export function createChatErrorNotice(tabId: string, ports: NoticePorts & { dism
       }
       if (accessIssue || message === lastError) return;
       lastError = message; recovered = false;
-      const description = describeError(message);
+      const description = describeError(message, { providerName: ports.providerName?.() });
       if (description.pending) {
         createNoticePublisher(ports)({ kind: "toast", tabId, workspaceId: null, id,
           title: description.title, detail: description.cause, severity: "Info", lifetimeMs: CHAT_ERROR_TOAST_LIFETIME_MS });

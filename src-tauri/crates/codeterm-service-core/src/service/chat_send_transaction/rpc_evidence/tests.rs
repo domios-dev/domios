@@ -580,3 +580,182 @@ fn a_withdrawn_send_fails_for_good_and_never_undoes_a_delivery() {
         .withdraw_rpc_send("tab-a", "thread-a", "nonce-a", &send.send_id)
         .is_none());
 }
+
+#[test]
+fn restored_unknown_records_do_not_block_updates_or_recovery_and_stay_unconfirmed() {
+    use crate::service::pending_delivery_payloads::user_sends::{
+        continuity::{ReceiptState, UserSendReceipt},
+        UserSendAuthority, UserSendState, UserSendStore,
+    };
+
+    let ledger = ChatSendLedger::default();
+    let temp = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(temp.path()).unwrap();
+    let authority = UserSendAuthority {
+        tab_id: "tab-a".into(),
+        pty_id: None,
+        binding_nonce: "old-nonce".into(),
+        pty_session_generation: None,
+        provider_id: "fixture".into(),
+        session_id: Some("thread-a".into()),
+        observed_session_id: Some("thread-a".into()),
+        prelaunch: false,
+    };
+    let reservation = store
+        .reserve(authority, Some("tok-restored".into()), || {
+            ledger.reserve_identity()
+        })
+        .unwrap();
+    let mut record = store
+        .admit(&reservation, "restored payload", "restored payload", None)
+        .unwrap();
+    drop(reservation);
+    record.state = UserSendState::Uncertain;
+    ledger.restore_user_record(&record);
+
+    ledger.restore_user_receipt(&UserSendReceipt {
+        send_id: "restored-receipt".into(),
+        tab_id: "tab-a".into(),
+        client_token: Some("tok-receipt".into()),
+        ledger_sequence: 10,
+        state: ReceiptState::Uncertain,
+        reason: None,
+        queue_edit: None,
+        provider_id: Some("fixture".into()),
+        session_id: Some("thread-a".into()),
+    });
+
+    ledger.track_retired_agent_delivery(
+        "tab-a",
+        "retired-delivery",
+        11,
+        "retired payload",
+        super::super::SendEvidenceAnchor {
+            provider_id: "fixture".into(),
+            cwd: "/work".into(),
+            session_id: "thread-a".into(),
+            window: super::super::EvidenceWindow::Jsonl {
+                transcript_offset: 0,
+            },
+            turn_normalization: Default::default(),
+        },
+    );
+
+    assert!(!ledger.has_unsettled_update_input("tab-a"));
+    assert!(!ledger.runtime_write_unsettled("tab-a", Some("thread-a")));
+    assert!(!ledger.runtime_write_unsettled("tab-a", Some("other-thread")));
+    for id in [record.send_id.as_str(), "restored-receipt", "retired-delivery"] {
+        assert_eq!(ledger.status(id).unwrap().state, ChatSendState::Unknown);
+        assert!(ledger.user_payload_may_have_been_written(id));
+    }
+    assert!(ledger.may_have_written_to_conversation("tab-a", "fixture", "thread-a"));
+}
+
+#[test]
+fn live_sdk_timed_out_unknown_blocks_until_its_process_ends_without_replaying() {
+    let ledger = ChatSendLedger::default();
+    let send = started(&ledger, "nonce-live");
+    ledger.mark_rpc_accepted(&send.send_id).unwrap();
+    // Reply timed out while the SDK process still lives (no RPC_KEPT_BY_AGENT error text).
+    let uncertain = ledger.mark_rpc_uncertain(&send.send_id).unwrap();
+    assert_eq!(uncertain.state, ChatSendState::Unknown);
+    assert_eq!(uncertain.error, None);
+
+    assert!(ledger.has_unsettled_update_input("tab-a"));
+    assert!(ledger.runtime_write_unsettled("tab-a", Some("thread-a")));
+    assert!(!ledger.runtime_write_unsettled("tab-a", Some("other-thread")));
+
+    // Ending that launch stops blocking without altering, deleting, or allowing replay of the send.
+    ledger.rpc_uncertain_for_launch("tab-a", Some("nonce-live"));
+    assert!(!ledger.has_unsettled_update_input("tab-a"));
+    assert!(!ledger.runtime_write_unsettled("tab-a", Some("thread-a")));
+    assert_eq!(
+        ledger.status(&send.send_id).unwrap().state,
+        ChatSendState::Unknown
+    );
+    assert!(ledger.user_payload_may_have_been_written(&send.send_id));
+    assert!(ledger
+        .start_runtime_claim("tab-a", "same payload", &send.send_id)
+        .is_err());
+    assert!(!ledger.bind_rpc_send(
+        &send.send_id,
+        SendLiveBinding {
+            session_id: Some("thread-a".into()),
+            binding_nonce: Some("nonce-next".into()),
+        },
+    ));
+}
+
+#[test]
+fn pty_unknown_with_submit_recovery_or_live_binding_blocks_until_pty_ends_without_second_write() {
+    use crate::service::pending_delivery_payloads::user_sends::{UserSendAuthority, UserSendStore};
+    use crate::service::pty_io::submit_transaction::{
+        claim_submit_cycle, notify_submit_cycle_provider_exit,
+    };
+
+    let ledger = ChatSendLedger::default();
+    let temp = tempfile::tempdir().unwrap();
+    let store = UserSendStore::open(temp.path()).unwrap();
+    let authority = UserSendAuthority {
+        tab_id: "tab-pty".into(),
+        pty_id: Some("pty-live".into()),
+        binding_nonce: "nonce-pty".into(),
+        pty_session_generation: Some(1),
+        provider_id: "fixture".into(),
+        session_id: Some("session-pty".into()),
+        observed_session_id: Some("session-pty".into()),
+        prelaunch: false,
+    };
+    let reservation = store
+        .reserve(authority, Some("tok-pty".into()), || {
+            ledger.reserve_identity()
+        })
+        .unwrap();
+    let record = store
+        .admit(&reservation, "pty payload", "pty payload", None)
+        .unwrap();
+    drop(reservation);
+    ledger.admit_user(&record);
+    assert!(store.claim(&record, Some("session-pty")).unwrap());
+    assert!(ledger.begin_user_handoff(&record, "pty payload", Default::default()));
+    ledger.mark_user_written(&record.send_id).unwrap();
+    ledger.store_user_submit_claim(&record.send_id, claim_submit_cycle("pty-live"));
+    store.finish_handoff(&record, false).unwrap();
+    assert_eq!(
+        ledger
+            .finish(&record.send_id, Err("submit_unconfirmed: timeout".into()))
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
+    );
+
+    // Live PTY with active submit recovery blocks.
+    assert!(ledger.has_unsettled_update_input("tab-pty"));
+
+    // PTY exit unblocks while keeping the record Unknown and refusing any second write.
+    notify_submit_cycle_provider_exit("pty-live");
+    ledger.mark_pty_process_ended("pty-live", Some("tab-pty"), Some("nonce-pty"));
+    assert!(!ledger.has_unsettled_update_input("tab-pty"));
+    assert_eq!(
+        ledger.status(&record.send_id).unwrap().state,
+        ChatSendState::Unknown
+    );
+    assert!(ledger.user_payload_may_have_been_written(&record.send_id));
+    assert!(store.queued("tab-pty").unwrap().is_empty());
+    assert!(!store.claim(&record, Some("session-pty")).unwrap());
+
+    // Even without live_binding or owned authority, an active submit recovery claim alone blocks.
+    let unbound = ledger.try_start("tab-pty-claim", "unbound pty payload", None).unwrap();
+    assert_eq!(
+        ledger
+            .finish(&unbound.send_id, Err("submit_unconfirmed: key recovery".into()))
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
+    );
+    assert!(!ledger.has_unsettled_update_input("tab-pty-claim"));
+    ledger.store_user_submit_claim(&unbound.send_id, claim_submit_cycle("pty-unbound"));
+    assert!(ledger.has_unsettled_update_input("tab-pty-claim"));
+    ledger.mark_pty_process_ended("pty-unbound", Some("tab-pty-claim"), None);
+    assert!(!ledger.has_unsettled_update_input("tab-pty-claim"));
+}

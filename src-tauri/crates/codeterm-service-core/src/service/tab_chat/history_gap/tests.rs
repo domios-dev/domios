@@ -203,6 +203,7 @@ fn repeated_provider_visits_page_within_their_own_boundaries() {
             end_digest: Some(end_digest),
             source_identity: Some(incarnation.clone()),
         }),
+        empty: false,
     };
     mux.get_tab_mut(&tab_id).unwrap().context_epoch_archives = vec![
         visit("one", None, record(199), None, digest(199)),
@@ -366,6 +367,7 @@ fn an_archived_session_past_the_window_starts_with_a_gap_that_pages_to_its_start
         transport: ContextEpochTransport::AgentProvider,
         boundary: ContextEpochBoundary::ContextReset,
         visit: None,
+        empty: false,
     });
     let fixture = ServiceFixture::new(mux);
     fixture
@@ -539,6 +541,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
             end_digest: None,
             source_identity: Some("identity".into()),
         }),
+        empty: false,
     };
     let retained_archive = ContextEpochArchive {
         provider: profile_provider.clone(),
@@ -547,6 +550,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
         transport: ContextEpochTransport::ChatBackend,
         boundary: ContextEpochBoundary::ProviderHandoff,
         visit: None,
+        empty: false,
     };
     let empty_archive = ContextEpochArchive {
         provider: profile_provider.clone(),
@@ -555,6 +559,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
         transport: ContextEpochTransport::ChatBackend,
         boundary: ContextEpochBoundary::ProviderHandoff,
         visit: None,
+        empty: false,
     };
     let archives = vec![target_archive.clone(), retained_archive, empty_archive];
     {
@@ -658,6 +663,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
             transport: ContextEpochTransport::AgentProvider,
             boundary: ContextEpochBoundary::ProviderHandoff,
             visit: None,
+            empty: false,
         },
     ];
     assert!(super::super::session_segments::incremental_handoff(
@@ -694,6 +700,7 @@ fn incremental_handoff_accepts_host_retained_runtime_visit_and_still_refuses_for
                 end_digest: None,
                 source_identity: Some("identity".into()),
             }),
+            empty: false,
         },
     ];
     assert!(super::super::session_segments::incremental_handoff(

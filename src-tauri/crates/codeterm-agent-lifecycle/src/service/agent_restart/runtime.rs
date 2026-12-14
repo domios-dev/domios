@@ -342,7 +342,30 @@ impl RuntimeRestartExt for ServiceContext {
             .transition_worker_is_task_bound_projection(tab_id)
             .map_err(|error| error.to_string())?;
         if task_bound {
-            return Err("This chat works on a task and needs its history. Open a new chat.".into());
+            return Err(agent_runtime::clear::TASK_BOUND.into());
+        }
+        let supports_clear = {
+            let mux = self.mux.read();
+            let Some(tab) = mux.get_tab(tab_id) else {
+                return Err(AgentRestartError::NotFound(format!("Tab {tab_id} not found")).to_string());
+            };
+            tab.agent_type.as_deref().is_some_and(|provider| {
+                restart_route(agent_runtime::engine::requested(self, provider), &tab.backing)
+                    == RestartRoute::Runtime
+                    && self
+                        .agent_registry
+                        .with_provider(provider, |p| {
+                            p.agent_runtime().is_some_and(|cap| {
+                                cap.request_methods
+                                    .get("openThread")
+                                    .is_some_and(|methods| !methods.is_empty())
+                            })
+                        })
+                        .unwrap_or(false)
+            })
+        };
+        if !supports_clear {
+            return Err(agent_runtime::clear::UNSUPPORTED.into());
         }
         self.thaw_tab_for_restart(tab_id)?;
         self.restart_runtime_agent_with_selection(

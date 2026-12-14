@@ -97,6 +97,7 @@ function serialize(input: unknown): string {
 interface UnpackedError {
   raw: string;
   code: string;
+  reason?: string;
   className?: string;
   path?: string;
   status: unknown;
@@ -174,6 +175,7 @@ function unpack(input: unknown): UnpackedError {
   const recovery = record(object?.recovery) ?? record(effectiveDetail?.recovery) ?? record(detail?.recovery);
   return { raw,
     code: String(outerCode ?? effectiveDetail?.code ?? effectiveDetail?.kind ?? detail?.code ?? detail?.kind ?? ""),
+    reason: nonEmptyString(object?.reason) ?? nonEmptyString(effectiveDetail?.reason) ?? nonEmptyString(detail?.reason),
     className: nonEmptyString(object?.class) ?? nonEmptyString(effectiveDetail?.class) ?? nonEmptyString(detail?.class),
     path: nonEmptyString(object?.path) ?? nonEmptyString(effectiveDetail?.path) ?? nonEmptyString(detail?.path),
     status: detail?.status ?? object?.status,
@@ -249,6 +251,9 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   const result = (title: string, causeText: string, actions: ErrorAction[], pending = false): ErrorDescription => ({ title, cause: causeText, actions, raw: details, ...(pending ? { pending: true } : {}) });
   const kind = code.toLowerCase();
   if (kind === AUTHORED_CAUSE && message.trim()) return { title: message.trim(), cause: "", actions: [], raw: detailRaw ?? "" };
+  const commandRefusal = describeCommandRefusal(kind, context.providerName, message)
+    ?? describeCommandRefusal((unpacked.reason ?? "").toLowerCase(), context.providerName, message);
+  if (commandRefusal) return { title: commandRefusal, cause: "", actions: [], raw: "" };
   if (kind === "client_capacity" || /client_capacity:|Mux client capacity reached before dispatch/.test(raw)) {
     return result("This action could not be sent yet.", "", ["retry"], true);
   }
@@ -324,6 +329,21 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
       );
     }
     return result("The provider could not be switched", "Try again, or check the details if it keeps happening.", ["retry"]);
+  }
+  if (kind === "tab_busy") {
+    const busyCause = ({
+      tab_busy_working: "The agent is working.",
+      tab_busy_background_work: "Background work is running.",
+      tab_busy_sending_message: "A message is being sent.",
+      tab_busy_awaiting_answer: "It is waiting for your answer.",
+    } as Record<string, string>)[unpacked.reason?.toLowerCase() ?? ""] ?? "The agent is working.";
+    return { title: "This tab can't sleep yet", cause: busyCause, actions: [], raw: "" };
+  }
+  if (kind === "protected_tab") return { title: "Pinned tabs stay awake", cause: "", actions: [], raw: "" };
+  if (kind === "already_asleep") return { title: "This tab is already asleep", cause: "", actions: [], raw: "" };
+  if (kind === "not_agent_tab") return { title: "This tab can't sleep", cause: "Only agent tabs can sleep.", actions: [], raw: "" };
+  if (kind === "lifecycle_conflict" && context.operation === "putting this tab to sleep") {
+    return { title: "This tab can't sleep yet", cause: "The tab is changing state.", actions: [], raw: "" };
   }
   if (kind === "reorder_failed") return result("Could not save the new order", message || "Refresh the workspace and try again.", ["retry"]);
   if (kind === "tab_rename_failed") return result("Could not rename the tab", message || "The previous name was restored. Try again.", ["retry"]);
@@ -419,4 +439,32 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   return result(`Something went wrong while ${context.operation ?? "completing this operation"}`,
     "The operation could not finish. Review the details before trying again.", ["retry"]);
+}
+
+function describeCommandRefusal(kind: string, providerName?: string, message?: string): string | null {
+  const agent = providerName?.split(" · ")[0].trim() || "This agent";
+  switch (kind) {
+    case "clear_extra_input": return "/clear takes no text after it";
+    case "clear_agent_working": return "The agent is working. Stop it or wait, then clear.";
+    case "clear_waiting_for_answer": return "Answer the question first, then clear.";
+    case "clear_message_in_flight": return "A message is still being sent. Wait for it, then clear.";
+    case "clear_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
+    case "clear_task_bound": return "This chat works on a task and needs its history. Open a new chat.";
+    case "clear_unsupported": return `${agent} can't clear its context here. Open a new chat instead.`;
+    case "compact_extra_input": return "/compact takes no text after it";
+    case "compact_agent_working": return "The agent is working. Stop it or wait, then compact.";
+    case "compact_waiting_for_answer": return "Answer the question first, then compact.";
+    case "compact_unsupported": return `${agent} can't compact its context here. Open a new chat instead.`;
+    case "compact_not_ready": return "The agent is still starting. Try /compact again in a moment.";
+    case "compact_already_running": return "Context compaction is already in progress.";
+    case "compact_conversation_moved": return "This chat already shows another conversation. Look at it, then try again.";
+    case "compact_refused": {
+      const clean = message?.trim();
+      return clean && !/https?:\/\/|\/api\/|\bHTTP\s+\d{3}\b/.test(clean)
+        ? clean
+        : "Context compaction could not finish. Try again in a moment.";
+    }
+    case "compact_unconfirmed": return "Compaction wasn't confirmed. Wait a moment before trying again.";
+    default: return null;
+  }
 }

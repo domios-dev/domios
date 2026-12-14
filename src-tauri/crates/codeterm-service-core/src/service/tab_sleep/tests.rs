@@ -324,10 +324,9 @@ fn sleep_tab_refuses_runtime_background_processes_questions_login_and_pending_de
             "processes": [{ "processId": "proc-1" }]
         }
     }));
-    assert!(matches!(
-        fixture.service.sleep_tab(&id),
-        Err(TabSleepError::Busy(_))
-    ));
+    let err = fixture.service.sleep_tab(&id).unwrap_err();
+    assert!(matches!(err, TabSleepError::Busy(_)));
+    assert_eq!(err.reason_code(), Some("tab_busy_background_work"));
 
     // loginPending -> Busy
     fixture
@@ -361,10 +360,9 @@ fn sleep_tab_refuses_runtime_background_processes_questions_login_and_pending_de
             .get_tab_mut(&id)
             .unwrap()
             .agent_runtime_questions = Some(questions);
-        assert!(matches!(
-            fixture.service.sleep_tab(&id),
-            Err(TabSleepError::Busy(_))
-        ));
+        let err = fixture.service.sleep_tab(&id).unwrap_err();
+        assert!(matches!(err, TabSleepError::Busy(_)));
+        assert_eq!(err.reason_code(), Some("tab_busy_awaiting_answer"));
     }
 
     // Resolved runtime questions do not block sleep once pending_delivery is absent
@@ -387,10 +385,9 @@ fn sleep_tab_refuses_runtime_background_processes_questions_login_and_pending_de
         "digest-1".into(),
         PendingDeliveryChannel::InteractiveInput,
     ));
-    assert!(matches!(
-        fixture.service.sleep_tab(&id),
-        Err(TabSleepError::Busy(_))
-    ));
+    let err = fixture.service.sleep_tab(&id).unwrap_err();
+    assert!(matches!(err, TabSleepError::Busy(_)));
+    assert_eq!(err.reason_code(), Some("tab_busy_sending_message"));
 
     // Clearing pending_delivery with stale/mismatched backgroundProcesses allows sleep
     {
@@ -499,5 +496,74 @@ async fn sleep_tab_async_freezes_chatbackend_tab_and_preserves_session() {
             plugin_id: "runtime-provider".into(),
             session_id: "thread-42".into(),
         }
+    );
+}
+
+#[test]
+fn sleep_tab_ignores_restored_unknown_sends_but_blocks_live_unknown_sends() {
+    use crate::service::chat_send_transaction::{ChatSendState, SendLiveBinding};
+    use crate::service::pending_delivery_payloads::user_sends::continuity::{
+        ReceiptState, UserSendReceipt,
+    };
+
+    let (fixture, id) = idle_worker_fixture();
+    fixture
+        .service
+        .chat_send_ledger
+        .restore_user_receipt(&UserSendReceipt {
+            send_id: "restored-unknown-1".into(),
+            tab_id: id.clone(),
+            client_token: Some("tok-1".into()),
+            ledger_sequence: 1,
+            state: ReceiptState::Uncertain,
+            reason: None,
+            queue_edit: None,
+            provider_id: Some("fixture".into()),
+            session_id: Some("own-session".into()),
+        });
+
+    let live = fixture
+        .service
+        .chat_send_ledger
+        .try_start(&id, "timed out in live process", None)
+        .unwrap();
+    assert!(fixture.service.chat_send_ledger.bind_rpc_send(
+        &live.send_id,
+        SendLiveBinding {
+            session_id: Some("own-session".into()),
+            binding_nonce: Some("own-nonce".into()),
+        },
+    ));
+    fixture
+        .service
+        .chat_send_ledger
+        .mark_rpc_uncertain(&live.send_id)
+        .unwrap();
+    let err = fixture.service.sleep_tab(&id).unwrap_err();
+    assert!(matches!(err, TabSleepError::Busy(_)));
+    assert_eq!(err.reason_code(), Some("tab_busy_sending_message"));
+
+    fixture
+        .service
+        .chat_send_ledger
+        .rpc_uncertain_for_launch(&id, Some("own-nonce"));
+    assert!(fixture.service.sleep_tab(&id).unwrap().frozen);
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status("restored-unknown-1")
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
+    );
+    assert_eq!(
+        fixture
+            .service
+            .chat_send_ledger
+            .status(&live.send_id)
+            .unwrap()
+            .state,
+        ChatSendState::Unknown
     );
 }

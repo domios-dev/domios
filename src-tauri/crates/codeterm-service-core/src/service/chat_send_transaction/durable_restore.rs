@@ -105,6 +105,7 @@ impl ChatSendLedger {
         state.sessionless_first_turn_by_id.remove(&status.send_id);
         state.deferred_first_turn_by_id.remove(&status.send_id);
         state.terminal_failures.remove(&status.send_id);
+        state.process_ended_by_id.remove(&status.send_id);
         state.payload_by_id.remove(&status.send_id);
         state.by_id.insert(status.send_id.clone(), status.clone());
         if let Some(message) = record

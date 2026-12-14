@@ -207,6 +207,44 @@ describe("timeline markers", () => {
     }
   });
 
+  it("opens the compaction summary behind the one Context compacted divider when clicked", async () => {
+    const messages: NormalizedChatMessage[] = [
+      { id: "cmd", type: "user", content: "/compact", seq: 0 },
+      {
+        id: "cmp",
+        type: "system",
+        systemSubtype: "compact_boundary",
+        timelineMarker: { kind: "context_compaction" },
+        content: "Continued from previous summary details.",
+        isCompactSummary: true,
+        collapsed: true,
+        seq: 1,
+      },
+    ];
+    const { host, root } = await mountMessages(messages);
+    try {
+      expect(host.querySelectorAll('[data-testid="chat-context-compacted-divider"]').length).toBe(1);
+      const toggle = host.querySelector<HTMLButtonElement>('[data-testid="chat-context-compacted-divider"] button');
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(host.textContent).not.toContain("Continued from previous summary details.");
+
+      await act(async () => {
+        toggle?.click();
+      });
+      expect(toggle?.getAttribute("aria-expanded")).toBe("true");
+      expect(host.textContent).toContain("Continued from previous summary details.");
+
+      await act(async () => {
+        toggle?.click();
+      });
+      expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+      expect(host.textContent).not.toContain("Continued from previous summary details.");
+    } finally {
+      unmount(host, root);
+    }
+  });
+
   it("preserves the last valid title and goal and ignores arbitrary prose", async () => {
     const messages: NormalizedChatMessage[] = [
       { id: "prose", type: "assistant", content: "arbitrary prose that is not a goal" },

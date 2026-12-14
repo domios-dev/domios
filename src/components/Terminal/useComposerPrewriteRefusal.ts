@@ -3,7 +3,7 @@ import { authoredCause } from "../../lib/describeError";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { removeChatSend, subscribePrewriteAuthRefusal } from "./chatSendStore";
 import { sameComposerReply, type ComposerReply } from "./composerReply";
-import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, type AccountAccessIssue } from "./prewriteAuthRefusal";
+import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, type AccountAccessIssue, type AccountAccessKind } from "./prewriteAuthRefusal";
 
 const MAX_TRACKED_SENDS = 8;
 
@@ -36,6 +36,7 @@ export interface PrewriteDraftTrackerState {
   submittedInput: string | null;
   restoringValue: string | null;
   latestSend?: string;
+  pendingAccess?: { kind: AccountAccessKind; sendKey: string; startedAt: number };
 }
 
 export function createPrewriteDraftTracker(initialInput = ""): PrewriteDraftTrackerState {
@@ -92,6 +93,7 @@ export function trackPrewriteSend(
   state.restoringValue = null;
   state.pending.delete(sendKey);
   state.latestSend = sendKey;
+  state.pendingAccess = undefined;
   state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey, startedAt: performance.now(), extras });
   while (state.pending.size > MAX_TRACKED_SENDS) {
     const oldest = state.pending.keys().next().value;
@@ -194,7 +196,16 @@ export function useComposerPrewriteRefusal({
     tracker.submittedInput = null;
     tracker.restoringValue = null;
     tracker.latestSend = undefined;
+    tracker.pendingAccess = undefined;
   }, [tabId]);
+
+  useEffect(() => {
+    const tracker = trackerRef.current!;
+    const pending = tracker.pendingAccess;
+    if (!accountRecheckKey || !pending || pending.sendKey !== tracker.latestSend) return;
+    tracker.pendingAccess = undefined;
+    onRefusal("", { kind: pending.kind, key: accountRecheckKey, startedAt: pending.startedAt });
+  }, [accountRecheckKey, onRefusal]);
 
   const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
     const tracker = trackerRef.current!;
@@ -209,12 +220,18 @@ export function useComposerPrewriteRefusal({
       if (serverSendId && serverSendId !== resolvedKey) removeChatSend(tabId, serverSendId);
     }
     const kind = accountAccessKind(reason);
-    if (!kind || !refusal.entry?.accountRecheckKey) {
+    const recheckKey = accountRecheckKey ?? refusal.entry?.accountRecheckKey;
+    const startedAt = refusal.entry?.startedAt ?? performance.now();
+    if (!kind || !recheckKey) {
+      if (kind && resolvedKey === tracker.latestSend) {
+        tracker.pendingAccess = { kind, sendKey: resolvedKey, startedAt };
+      }
       onRefusal(authoredCause(formatPrewriteAuthRefusal(reason)));
-    } else if (resolvedKey === tracker.latestSend && refusal.entry.startedAt !== undefined) {
-      onRefusal("", { kind, key: refusal.entry.accountRecheckKey, startedAt: refusal.entry.startedAt });
+    } else if (resolvedKey === tracker.latestSend) {
+      tracker.pendingAccess = undefined;
+      onRefusal("", { kind, key: recheckKey, startedAt });
     }
-  }, [tabId, restoreDraft, held, onRefusal]);
+  }, [tabId, restoreDraft, held, onRefusal, accountRecheckKey]);
 
   useEffect(() => subscribePrewriteAuthRefusal(tabId, (status) => {
     applyRefusal(status.correlationId ?? status.send_id, status.error, status.send_id);
