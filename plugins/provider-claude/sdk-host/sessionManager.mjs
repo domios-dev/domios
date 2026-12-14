@@ -78,7 +78,7 @@ import { executeForkSession } from "./forkCursor.mjs";
 import { createMidTurnCapability, createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
 import { createPlanUsageReader } from "./planUsage.mjs";
 import { proveTranscriptAbsent } from "./transcriptStore.mjs";
-import { StaleHistoryCursor, holdsConversation, holdsUserMessage, readHistoryPage } from "./transcriptWindow.mjs";
+import { StaleHistoryCursor, holdsConversation, holdsUserMessage, markTranscript, readHistoryPage, userMessagesSince } from "./transcriptWindow.mjs";
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
 const INTERRUPT_SETTLE_TIMEOUT_MS = 5_000;
@@ -795,6 +795,7 @@ export class ClaudeSdkSessionManager {
         sessionId: session.sessionId, uuid, fsPort: this.fsPort,
       }),
       describeAttachments: sanitizeUserAttachmentsForHistory,
+      markTranscript: () => markTranscript(this.env, session),
       decline,
     });
   }
@@ -808,10 +809,11 @@ export class ClaudeSdkSessionManager {
       if (!(await active.midTurn.accounted())) return;
       const unread = active.midTurn.cancelledUnread(cancelled);
       if (unread.length === 0) return;
-      const { sessionId, cwd } = this.session;
-      const messages = await this.sdk.getSessionMessages(sessionId, { dir: cwd });
-      if (!Array.isArray(messages) || messages.length === 0 || this.closed) return;
-      const recorded = new Set(messages.map((entry) => entry?.uuid));
+      const { sessionId } = this.session;
+      // Messages are written in order, so the first one's mark covers them all.
+      const { mark } = unread[0];
+      const recorded = mark && await userMessagesSince(this.env, this.session, mark, unread.map(({ uuid }) => uuid));
+      if (!recorded || this.closed) return;
       for (const { uuid, sendId } of unread) {
         if (recorded.has(uuid)) continue;
         this.emit(makeRpcNotification("user/withdrawn", { threadId: sessionId, turnId: active.turnId, sendId }));
