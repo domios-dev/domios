@@ -200,15 +200,22 @@ async fn changed_or_unproven_subscription_refuses_before_prompt_write() {
         assert_no_write(&mut peer);
         if label.is_some() {
             let context = session.context.lock().clone();
-            assert!(verify_send_auth_authority(
-                &fixture.service,
-                &session,
-                &process,
-                &context,
-                WorkOrigin::Owner
-            )
-            .await
-            .is_err());
+            let sync_err =
+                verify_send_auth_authority_sync(&fixture.service, &session, WorkOrigin::Owner)
+                    .unwrap_err();
+            assert_eq!(access_result(&sync_err), "account");
+            assert_no_write(&mut peer);
+            let (rechecked, ()) = tokio::join!(
+                verify_send_auth_authority(
+                    &fixture.service,
+                    &session,
+                    &process,
+                    &context,
+                    WorkOrigin::Owner,
+                ),
+                answer_probe(&mut peer, label),
+            );
+            assert!(matches!(rechecked, Err(ref err) if access_result(err) == "account"));
             assert_no_write(&mut peer);
         }
     }
@@ -698,6 +705,14 @@ async fn work_from_a_limited_peer_first_reads_an_account_nobody_has_read_yet() {
             engine::sync_fixture::sdk_subscription_general_fixture(&provider_source());
         let mut peer = BufReader::new(peer);
         let session = engine::for_tab(&tab).unwrap();
+        session.login.lock().auth_authority = None;
+        fixture
+            .service
+            .mux
+            .write()
+            .get_tab_mut(&tab)
+            .unwrap()
+            .agent_runtime_state = None;
         assert!(session.login.lock().auth_authority.is_none());
         let gate = super::super::refuse_unconfirmed_paid_access(&fixture.service, &tab);
         let (result, ()) = tokio::join!(gate, async {
@@ -711,7 +726,12 @@ async fn work_from_a_limited_peer_first_reads_an_account_nobody_has_read_yet() {
             });
             reply(&mut peer, &probe, json!({ "events": [event] })).await;
         });
-        assert_eq!(result.is_ok(), allowed, "{mode}");
+        if allowed {
+            result.expect(mode);
+        } else {
+            let err = result.unwrap_err();
+            assert!(err.contains(super::super::UNCONFIRMED_PAID), "{mode}: {err}");
+        }
         assert_no_write(&mut peer);
     }
 }

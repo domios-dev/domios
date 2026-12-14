@@ -45,7 +45,12 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
 
     let session = agent_runtime::engine::for_tab(&fixture.tab).unwrap();
     session.context.lock().active_turn_id = Some("turn".into());
-    assert_eq!(refused(thread()), agent_runtime::clear::WORKING);
+    let working = refused(thread());
+    assert_eq!(working, agent_runtime::clear::WORKING);
+    assert_eq!(
+        agent_runtime::clear::refusal_code(&working),
+        Some("clear_agent_working")
+    );
     session.context.lock().active_turn_id = None;
     with_tab(&|tab| {
         let background = &mut tab.provider_signals.background;
@@ -63,14 +68,24 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
         assert_ne!(thread(), before);
         // A second window still shows the conversation that was just left.
         with_tab(&|tab| tab.close_restore = Some(Default::default()));
-        refused(before);
+        let moved = refused(before);
+        assert_eq!(moved, agent_runtime::clear::MOVED);
+        assert_eq!(
+            agent_runtime::clear::refusal_code(&moved),
+            Some("clear_conversation_moved")
+        );
     }
     fixture
         .service
         .chat_send_ledger
         .try_start(&fixture.tab, "opaque input", None)
         .unwrap();
-    assert_ne!(refused(thread()), agent_runtime::clear::WORKING);
+    let in_flight = refused(thread());
+    assert_eq!(in_flight, agent_runtime::clear::MESSAGE);
+    assert_eq!(
+        agent_runtime::clear::refusal_code(&in_flight),
+        Some("clear_message_in_flight")
+    );
     let requests = fixture.requests();
     let opened = requests
         .iter()

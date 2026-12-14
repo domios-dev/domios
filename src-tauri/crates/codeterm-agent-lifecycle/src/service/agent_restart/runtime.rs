@@ -328,11 +328,22 @@ impl RuntimeRestartExt for ServiceContext {
                 }
                 Ok(outcome)
             }
-            Err(reason) => Err(RestartAttemptError::Failed {
-                outcome,
-                timed_out: matches!(reason, agent_runtime::model::RuntimeFailure::Deadline),
-                reason: reason.to_string(),
-            }),
+            Err(reason) => {
+                let timed_out = matches!(reason, agent_runtime::model::RuntimeFailure::Deadline);
+                let reason = match reason {
+                    agent_runtime::model::RuntimeFailure::Refused(message)
+                        if clear && agent_runtime::clear::refusal_code(&message).is_some() =>
+                    {
+                        message
+                    }
+                    other => other.to_string(),
+                };
+                Err(RestartAttemptError::Failed {
+                    outcome,
+                    timed_out,
+                    reason,
+                })
+            }
         }
     }
 
