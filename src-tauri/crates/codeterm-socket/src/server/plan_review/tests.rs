@@ -74,6 +74,44 @@ fn review_bounce_finish_success_and_delivery_failure_keep_distinct_results() {
 }
 
 #[test]
+fn a_bounce_note_that_may_have_arrived_is_never_claimed_again() {
+    for code in ["submit_unconfirmed", "delivery_uncertain"] {
+        let delivery = Err(format!("{code}: opaque"));
+        assert!(!closes_round(&delivery, true), "a gone Worker is reopened");
+        let delivered = closes_round(&delivery, false);
+
+        let (_dir, store, plan_id, task_id, attempt_id) = continuation_store();
+        store
+            .bounce_review(
+                &plan_id,
+                &task_id,
+                "repair",
+                true,
+                true,
+                AgentRef::from_tab("reviewer"),
+                5,
+            )
+            .unwrap();
+        store
+            .claim_review_continuation_delivery(&plan_id, &task_id, &attempt_id, 1, 6)
+            .unwrap();
+        let finished = store
+            .finish_review_continuation(&plan_id, &task_id, &attempt_id, 1, delivered, 7)
+            .unwrap();
+        assert!(store
+            .claim_review_continuation_delivery(&plan_id, &task_id, &attempt_id, 1, 8)
+            .is_err());
+
+        let error =
+            finish_continuation_result(finished, delivery, &plan_id, &task_id, &attempt_id, 1)
+                .expect_err("the reviewer must hear that the note may be missing");
+        assert_eq!(error.data.unwrap()["type"], "bounce_delivery_uncertain");
+    }
+    let unwritten = Err("tab_busy_refused: opaque".into());
+    assert!(!closes_round(&unwritten, false));
+}
+
+#[test]
 fn review_bounce_reopens_exact_acknowledged_attempt_and_continues_once() {
     let (_dir, store, plan_id, task_id, attempt_id) = continuation_store();
     let before = store.inspect_task_for_test(&task_id).unwrap().task;
