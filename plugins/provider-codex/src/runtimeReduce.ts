@@ -46,6 +46,7 @@ interface ReduceState {
   /** Compactions told in one form only: items count up, the older notification counts down. */
   compactions?:{turnId?:string;unpaired:number;older:number};
   review?:{turnId:string;id:string;findings:string};
+  reviewModeTurnId?: string;
   configWarnings?:{words:string[]; shown:number};
   open?:string[];
   childEdits?:Record<string,EditedFiles>;
@@ -297,8 +298,9 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
     if (turnId && state.abandoned?.includes(turnId)) continue;
     switch (frame.method) {
       case "turn/started": {
-        if (!turnId || state.completed.includes(turnId)) break;
+        if (!turnId || state.completed.includes(turnId) || isSubTurn(state,ctx,params,turnId)) break;
         events.push(...abandonOpenTurn(state,threadId,turnId));
+        if (state.reviewModeTurnId && state.reviewModeTurnId !== turnId) delete state.reviewModeTurnId;
         state.activeTurnId = turnId;
         delete state.compacting;
         const settings = codexReportedSettings({...params,...object(params.turn)},ctx.settings);
@@ -308,13 +310,14 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         break;
       }
       case "turn/completed": {
-        if (!turnId || state.completed.includes(turnId)) break;
+        if (!turnId || state.completed.includes(turnId) || isSubTurn(state,ctx,params,turnId)) break;
         state.completed.push(turnId);
         if (state.activeTurnId && state.activeTurnId !== turnId) break;
         events.push(...interruptPendingCalls(state,threadId,turnId));
         const found = state.review?.turnId === turnId ? missingFindings(state) : undefined;
         if (found) events.push({kind:"chatItem",threadId,item:stamp(state,found,{...params,turnId})});
         delete state.review;
+        delete state.reviewModeTurnId;
         delete state.activeTurnId;
         delete state.compacting;
         const failure = outputLimit(params.turn) ? object(params.turn) : object(object(params.turn).error);
@@ -432,9 +435,21 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           continue;
         }
         // A review opens with this item, because Codex may not announce its turn.
-        if (rawItem.type === "enteredReviewMode" && turnId && !state.activeTurnId && !state.completed.includes(turnId)) {
-          state.activeTurnId = turnId;
-          events.push({kind:"turnState",threadId,turnId,state:"working"});
+        if (rawItem.type === "enteredReviewMode" && turnId && !state.completed.includes(turnId)) {
+          state.reviewModeTurnId = turnId;
+          if (!state.activeTurnId) {
+            state.activeTurnId = turnId;
+            events.push({kind:"turnState",threadId,turnId,state:"working"});
+          }
+        }
+        if (rawItem.type === "exitedReviewMode" && turnId && state.reviewModeTurnId === turnId) {
+          delete state.reviewModeTurnId;
+        }
+        // Inline review forwards the reviewer's internal prompt and empty placeholder message before exiting review mode.
+        if (turnId && state.reviewModeTurnId === turnId && (frame.method === "item/started" || frame.method === "item/completed")
+          && (rawItem.type === "userMessage" && !text(rawItem.clientId)
+            || frame.method === "item/started" && rawItem.type === "agentMessage" && !text(rawItem.text))) {
+          continue;
         }
         // Codex repeats the findings as its own message; they are shown from here only when it does not.
         if (frame.method === "item/completed" && turnId) {
@@ -515,6 +530,12 @@ function newCompaction(state: ReduceState, turnId: string | undefined, form: 1 |
 
 function missingFindings(state: ReduceState, next?: string): RuntimeItem | undefined {
   return state.review && findingsRow({type:"exitedReviewMode",id:state.review.id,review:state.review.findings},state.seq+1,next);
+}
+
+function isSubTurn(state: ReduceState, ctx: RuntimeContext, params: Record<string,unknown>, turnId: string): boolean {
+  const rootTurnId = text(object(params.turn).rootTurnId);
+  return !!rootTurnId && rootTurnId !== turnId
+    && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId || state.completed.includes(rootTurnId));
 }
 
 function pendingStatus(state: ReduceState, threadId: string): AgentEvent | undefined {

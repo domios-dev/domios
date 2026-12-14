@@ -5561,8 +5561,9 @@ function runtimeReduce(ctx, raw, frames) {
     if (turnId && state.abandoned?.includes(turnId)) continue;
     switch (frame.method) {
       case "turn/started": {
-        if (!turnId || state.completed.includes(turnId)) break;
+        if (!turnId || state.completed.includes(turnId) || isSubTurn(state, ctx, params, turnId)) break;
         events.push(...abandonOpenTurn(state, threadId, turnId));
+        if (state.reviewModeTurnId && state.reviewModeTurnId !== turnId) delete state.reviewModeTurnId;
         state.activeTurnId = turnId;
         delete state.compacting;
         const settings = codexReportedSettings({ ...params, ...object2(params.turn) }, ctx.settings);
@@ -5572,13 +5573,14 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "turn/completed": {
-        if (!turnId || state.completed.includes(turnId)) break;
+        if (!turnId || state.completed.includes(turnId) || isSubTurn(state, ctx, params, turnId)) break;
         state.completed.push(turnId);
         if (state.activeTurnId && state.activeTurnId !== turnId) break;
         events.push(...interruptPendingCalls(state, threadId, turnId));
         const found = state.review?.turnId === turnId ? missingFindings(state) : void 0;
         if (found) events.push({ kind: "chatItem", threadId, item: stamp(state, found, { ...params, turnId }) });
         delete state.review;
+        delete state.reviewModeTurnId;
         delete state.activeTurnId;
         delete state.compacting;
         const failure2 = outputLimit(params.turn) ? object2(params.turn) : object2(object2(params.turn).error);
@@ -5701,9 +5703,18 @@ function runtimeReduce(ctx, raw, frames) {
           }
           continue;
         }
-        if (rawItem.type === "enteredReviewMode" && turnId && !state.activeTurnId && !state.completed.includes(turnId)) {
-          state.activeTurnId = turnId;
-          events.push({ kind: "turnState", threadId, turnId, state: "working" });
+        if (rawItem.type === "enteredReviewMode" && turnId && !state.completed.includes(turnId)) {
+          state.reviewModeTurnId = turnId;
+          if (!state.activeTurnId) {
+            state.activeTurnId = turnId;
+            events.push({ kind: "turnState", threadId, turnId, state: "working" });
+          }
+        }
+        if (rawItem.type === "exitedReviewMode" && turnId && state.reviewModeTurnId === turnId) {
+          delete state.reviewModeTurnId;
+        }
+        if (turnId && state.reviewModeTurnId === turnId && (frame.method === "item/started" || frame.method === "item/completed") && (rawItem.type === "userMessage" && !text2(rawItem.clientId) || frame.method === "item/started" && rawItem.type === "agentMessage" && !text2(rawItem.text))) {
+          continue;
         }
         if (frame.method === "item/completed" && turnId) {
           const found = findingsRow(rawItem, 0);
@@ -5782,6 +5793,10 @@ function newCompaction(state, turnId, form) {
 }
 function missingFindings(state, next) {
   return state.review && findingsRow({ type: "exitedReviewMode", id: state.review.id, review: state.review.findings }, state.seq + 1, next);
+}
+function isSubTurn(state, ctx, params, turnId) {
+  const rootTurnId = text2(object2(params.turn).rootTurnId);
+  return !!rootTurnId && rootTurnId !== turnId && (rootTurnId === state.activeTurnId || rootTurnId === ctx.activeTurnId || state.completed.includes(rootTurnId));
 }
 function pendingStatus(state, threadId) {
   const statusLine = runningCallStatus(state);
