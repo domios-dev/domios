@@ -128,13 +128,14 @@ fn refused_session_load_retains_binding_and_never_opens_even_an_unused_thread() 
 fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() {
     for evidence in [
         "unused",
+        "released-brief",
         "used",
         "unknown",
         "foreign",
         "pending-input",
         "archived",
     ] {
-        let never_used = evidence == "unused";
+        let never_used = matches!(evidence, "unused" | "released-brief");
         let (fixture, tab, peer, _cleanup) = runtime_fixture_with(PROVIDER);
         let session = for_tab(&tab).unwrap();
         crate::async_runtime::block_on(async {
@@ -142,6 +143,13 @@ fn missing_rollout_replaces_only_a_proven_unused_thread_without_sending_input() 
             let mut startup_env = None;
             if never_used {
                 bind(svc, &session, "own-thread", true).unwrap();
+                if evidence == "released-brief" {
+                    svc.mux.write().get_tab_mut(&tab).unwrap().pending_delivery =
+                        Some(crate::multiplexer::types::PendingDeliveryRecord::new(
+                            "digest".into(),
+                            crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
+                        ));
+                }
                 let context = session.context.lock().clone();
                 let old = svc
                     .mint_tab_credential(&tab, &context.binding_nonce)

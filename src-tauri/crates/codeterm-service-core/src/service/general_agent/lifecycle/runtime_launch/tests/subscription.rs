@@ -1,10 +1,8 @@
 use crate::multiplexer::types::{PendingDeliveryChannel, TabBacking};
-use crate::service::ServiceContext;
 
 #[tokio::test]
-async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn() {
-    use crate::service::agent_runtime::{engine, transport};
-    use crate::service::messenger::{AgentInput, HumanInput};
+async fn subscription_general_submits_its_bootstrap_once_for_the_owner() {
+    use crate::service::agent_runtime::engine;
     use serde_json::{json, Value};
     use std::pin::Pin;
     use std::sync::atomic::Ordering;
@@ -12,7 +10,7 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
     use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, ReadBuf};
 
     const INSTRUCTIONS: &str = "opaque instructions";
-    const OWNER_INPUT: &str = "opaque owner input";
+    const BOOTSTRAP: &str = "opaque bootstrap";
     let source = engine::sync_fixture::RUNTIME_FIXTURE_SOURCE
         .replace("initialize:'fixture/initialize'", "initialize:'fixture/initialize',openThread:'fixture/open'")
         .replace(
@@ -49,24 +47,10 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
         .create_pending_delivery_with_send_id(
             &tab,
             PendingDeliveryChannel::InteractiveInput,
-            &ServiceContext::general_startup_reminder(),
+            BOOTSTRAP,
             Some(&bootstrap_id),
         )
         .unwrap();
-    let pending = fixture
-        .service
-        .mux
-        .read()
-        .get_tab(&tab)
-        .unwrap()
-        .pending_delivery
-        .clone()
-        .unwrap();
-    let pending_path = fixture
-        .service
-        .pending_delivery_payloads
-        .path_for_test(&pending);
-    assert!(pending_path.exists());
     let mut peer = BufReader::new(peer);
     let config = json!({ "systemPrompt": INSTRUCTIONS });
     let (result, ()) = tokio::join!(
@@ -80,43 +64,47 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
             false,
         ),
         async {
-            for (method, result) in [
-                ("fixture/initialize", json!({})),
-                ("fixture/open", json!({"threadId":"fresh-thread"})),
-                ("fixture/history", json!({})),
-            ] {
+            // History backfill runs beside the first turn, so only the set of calls is fixed.
+            let mut methods = Vec::new();
+            for _ in 0..4 {
                 let request = read_request(&mut peer).await;
-                assert_eq!(request["method"], method);
-                if method == "fixture/open" {
-                    assert_eq!(request["params"]["instructions"], INSTRUCTIONS);
-                }
+                let method = request["method"].as_str().unwrap().to_owned();
+                let result = match method.as_str() {
+                    "fixture/open" => {
+                        assert_eq!(request["params"]["instructions"], INSTRUCTIONS);
+                        json!({"threadId":"fresh-thread"})
+                    }
+                    "fixture/submit" => {
+                        assert_eq!(request["params"]["threadId"], "fresh-thread");
+                        assert_eq!(request["params"]["input"]["text"], BOOTSTRAP);
+                        assert_eq!(request["params"]["sendId"], bootstrap_id);
+                        assert_eq!(request["params"]["hostTurnOrigin"], "owner");
+                        json!({"turnId":"bootstrap-turn"})
+                    }
+                    _ => json!({}),
+                };
                 reply(&mut peer, &request, result).await;
+                methods.push(method);
             }
+            methods.sort();
+            assert_eq!(
+                methods,
+                [
+                    "fixture/history",
+                    "fixture/initialize",
+                    "fixture/open",
+                    "fixture/submit"
+                ]
+            );
         },
     );
     result.unwrap();
     assert!(session.thread_loaded.load(Ordering::Acquire));
-    assert_eq!(session.state.lock().snapshot().state, "loaded");
-    assert!(session.context.lock().active_turn_id.is_none());
     engine::validate_binding(&fixture.service, &session).unwrap();
     assert_eq!(
         session.context.lock().thread_id.as_deref(),
         Some("fresh-thread")
     );
-    assert!(fixture
-        .service
-        .mux
-        .read()
-        .get_tab(&tab)
-        .unwrap()
-        .pending_delivery
-        .is_none());
-    assert!(fixture
-        .service
-        .chat_send_ledger
-        .status(&bootstrap_id)
-        .is_none());
-    assert!(!pending_path.exists());
     assert_no_request(&mut peer);
 
     engine::ensure_locked(
@@ -130,33 +118,6 @@ async fn subscription_general_loads_without_bootstrap_and_accepts_one_owner_turn
     )
     .await
     .unwrap();
-    assert_no_request(&mut peer);
-
-    let process = session.process.lock().clone().unwrap();
-    let send = fixture
-        .service
-        .chat_send_ledger
-        .try_start(&tab, OWNER_INPUT, None)
-        .unwrap();
-    let (result, ()) = tokio::join!(
-        transport::submit_loaded(
-            &fixture.service,
-            &session,
-            &process,
-            &send.send_id,
-            AgentInput::Human(HumanInput::local_owner_composer(OWNER_INPUT)),
-        ),
-        async {
-            let request = read_request(&mut peer).await;
-            assert_eq!(request["method"], "fixture/submit");
-            assert_eq!(request["params"]["threadId"], "fresh-thread");
-            assert_eq!(request["params"]["input"]["text"], OWNER_INPUT);
-            assert_eq!(request["params"]["sendId"], send.send_id);
-            assert_eq!(request["params"]["hostTurnOrigin"], "direct_local_owner");
-            reply(&mut peer, &request, json!({"turnId":"owner-turn"})).await;
-        },
-    );
-    result.unwrap();
     assert_no_request(&mut peer);
 
     async fn read_request(peer: &mut BufReader<tokio::io::DuplexStream>) -> Value {

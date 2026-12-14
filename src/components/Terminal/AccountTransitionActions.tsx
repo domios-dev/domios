@@ -58,6 +58,6 @@ function AccountTransition({tab,displayName}:{tab:Tab;displayName:string}) {
   const exhausted=all?accounts.snapshot?.accounts.map(account=>`${account.name ?? account.identity ?? displayName}${account.resetsAtMs?` — ${new Date(account.resetsAtMs).toLocaleTimeString()}`:""}`).join("\n"):"";
   return <RecoveryNotice cause="account" severity="yellow" testId="account-transition" title={title} detail={failure?"Couldn't switch accounts. Try again.":hint}
     details={[failure && String(failure),transition.reason,exhausted].filter(Boolean).join("\n")}
-    primary={all || !next ? {label:"Add account",run:()=>{window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}));}}
+    primary={all || !next ? {label:limit?"Add account":"Open accounts",run:()=>{window.dispatchEvent(new CustomEvent("codeterm:open-panel",{detail:{panel:`settings:accounts:${tab.agent_type}`}}));}}
       : {label:supported?`Continue on ${nextIdentity}`:`Start a new tab on ${nextIdentity}`,loading:busy,disabled:locked,run:()=>{void act();}}}/>;
 }

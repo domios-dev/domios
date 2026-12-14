@@ -289,7 +289,7 @@ test("provider-claude metadata, SDK dependency pin, and pnpm platform exclusions
   assert.equal(pluginManifest.version, pkg.version);
   assert.equal(pluginManifest.version, entry.version);
   assert.equal(pluginManifest.minCodeterm, entry.minCodeterm);
-  assert.equal(pluginManifest.minCodeterm, "1.24.5");
+  assert.equal(pluginManifest.minCodeterm, "1.24.6");
 
   const sdk = pluginManifest.capabilities.agentRuntime.sdkRuntime;
   assert.equal(pkg.dependencies[sdk.sdkPackage], sdk.sdkVersion);

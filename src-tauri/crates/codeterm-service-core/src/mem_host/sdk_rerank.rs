@@ -174,6 +174,7 @@ pub(super) fn resolve_sdk_rerank(
         provider.id(),
         None,
         None,
+        crate::service::provider_accounts::WhenSignedOut::RefuseWithoutWaiting,
     ) {
         Ok(Some(account)) if !account.trim().is_empty() => account,
         Ok(None) => IMPLICIT_ACCOUNT.to_owned(),
@@ -392,7 +393,9 @@ pub(super) fn resolve_sdk_rerank(
         account_id: Some(account_id),
         installation_id,
         billing_method: Some(billing_method),
-        subscriber_approval: Some("unverified".into()),
+        subscription_scope: sdk
+            .native_local_owner_subscription
+            .then(|| crate::service::agent_runtime::login::OWNER_SUBSCRIPTION_SCOPE.into()),
         timeout_ms: 20_000,
     })
 }

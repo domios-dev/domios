@@ -121,12 +121,17 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
   return { ok: true, path: normalized };
 }
 
-export const LOCAL_OWNER_GENERAL_SCOPE = "local_owner_general";
+export const OWNER_SUBSCRIPTION_SCOPE = "owner";
 export const DIRECT_LOCAL_OWNER_ORIGIN = "direct_local_owner";
+export const OWNER_ORIGIN = "owner";
+
+export function isOwnerOrigin(origin) {
+  return origin === DIRECT_LOCAL_OWNER_ORIGIN || origin === OWNER_ORIGIN;
+}
 
 export function normalizeSubscriptionScope(raw) {
-  return typeof raw === "string" && raw.trim() === LOCAL_OWNER_GENERAL_SCOPE
-    ? LOCAL_OWNER_GENERAL_SCOPE
+  return typeof raw === "string" && raw.trim() === OWNER_SUBSCRIPTION_SCOPE
+    ? OWNER_SUBSCRIPTION_SCOPE
     : "none";
 }
 
@@ -480,7 +485,6 @@ export function evaluateAuthAndEntitlement({
   sdkAuth = { status: "unknown" },
   billingMode = "unknown",
   selectedBillingMethod = null,
-  subscriberApproval = "unverified",
   subscriptionScope = "none",
   configDirConflict = null,
   endpointConflict = null,
@@ -584,26 +588,7 @@ export function evaluateAuthAndEntitlement({
         recoveryAction: endpointConflict,
       };
     }
-    if (subscriberApproval === "approved_verified") {
-      const sdkReady = sdkAuth.status === "authorized";
-      return {
-        targetInstallationId,
-        targetAccountId,
-        accountLabel,
-        billingMode,
-        confirmedBillingMethod: normalizedSelection,
-        billingConfirmationRequired: false,
-        cliAuth: cliAuth.status,
-        sdkAuth: sdkAuth.status,
-        entitlement: sdkReady ? "verified" : "unknown",
-        allowedForInference: sdkReady,
-        skipLogin,
-        recoveryAction: sdkReady
-          ? null
-          : "CLI is authenticated, but Claude SDK runtime access is absent. Verify the pinned Claude Agent SDK installation without re-running sign-in.",
-      };
-    }
-    if (normalizedScope === LOCAL_OWNER_GENERAL_SCOPE) {
+    if (normalizedScope === OWNER_SUBSCRIPTION_SCOPE) {
       if (!normalizedSelection && ambientSecretConflict) {
         return {
           targetInstallationId,
@@ -651,9 +636,7 @@ export function evaluateAuthAndEntitlement({
       entitlement: "blocked_unverified",
       allowedForInference: false,
       skipLogin,
-      recoveryAction: cliAuthenticated
-        ? "CLI is already signed in; subscriber SDK use is blocked outside direct local owner General scope pending affirmative Anthropic authorization. Existing subscriber account is preserved without switching to paid API billing."
-        : "Sign in with an approved method; subscriber SDK turns remain blocked outside direct local owner General scope until affirmative Anthropic authorization is verified.",
+      recoveryAction: "This tab does not work for the owner, so it cannot use the owner's Claude subscription.",
     };
   }
 
@@ -755,7 +738,6 @@ const SESSION_SCOPE_KEYS = [
   "ambientSecretConflict",
   "selectedBillingMethod",
   "subscriptionScope",
-  "subscriberApproval",
 ];
 
 const EXPECTED_SCOPE_KEYS = [
@@ -810,11 +792,11 @@ export function validateTurnScopeAndAuthority({
       data: buildAuthAuthorityErrorData(auth, false),
     };
   }
-  if (auth.billingMode === "subscription" && launchScope.subscriberApproval !== "approved_verified") {
+  if (auth.billingMode === "subscription") {
     const billingAllowed =
       launchScope.selectedBillingMethod === null || launchScope.selectedBillingMethod === "subscription";
     if (
-      launchScope.subscriptionScope !== LOCAL_OWNER_GENERAL_SCOPE
+      launchScope.subscriptionScope !== OWNER_SUBSCRIPTION_SCOPE
       || !billingAllowed
       || (launchScope.selectedBillingMethod === null && launchScope.ambientSecretConflict)
       || launchScope.configDirConflict
@@ -822,12 +804,12 @@ export function validateTurnScopeAndAuthority({
       || auth.cliAuth !== "authenticated"
       || auth.sdkAuth !== "authorized"
       || auth.entitlement !== "not_required"
-      || params.hostTurnOrigin !== DIRECT_LOCAL_OWNER_ORIGIN
+      || !isOwnerOrigin(params.hostTurnOrigin)
     ) {
       return {
         ok: false,
         emitAccountUpdate: false,
-        message: "Native Claude subscription turns require direct local owner General scope.",
+        message: "The Claude subscription only runs work that comes from its owner.",
         data: buildAuthAuthorityErrorData(auth, true),
       };
     }

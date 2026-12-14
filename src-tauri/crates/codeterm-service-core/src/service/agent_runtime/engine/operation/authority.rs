@@ -1,10 +1,11 @@
 use super::{rpc, run_tracked, Process, RuntimeFailure, RuntimeOperation, ServiceContext, Session};
+use crate::service::messenger::WorkOrigin;
 use serde_json::Value;
 use std::sync::{atomic::AtomicBool, Arc};
 
 #[derive(Default)]
 pub(super) struct OperationAuthority<'a> {
-    pub(super) direct_local_owner: bool,
+    pub(super) origin: WorkOrigin,
     pub(super) guard: Option<rpc::PrewriteGuard>,
     pub(super) auth_reply: Option<&'a mut Option<Value>>,
 }

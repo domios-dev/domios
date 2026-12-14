@@ -1,94 +1,75 @@
 use super::*;
 
 #[tokio::test]
-async fn resolved_api_and_sso_general_leave_bootstrap_for_existing_delivery() {
-    for mode in ["api", "sso"] {
-        let (fixture, tab, _peer, _cleanup) =
-            engine::sync_fixture::sdk_subscription_general_fixture(
-                engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
-            );
-        fixture
-            .service
-            .mux
-            .write()
-            .get_tab_mut(&tab)
-            .unwrap()
-            .protected = true;
-        let session = engine::for_tab(&tab).unwrap();
-        session.login.lock().auth_authority.as_mut().unwrap()["billingMode"] =
-            serde_json::json!(mode);
-        assert!(!retire_owner_only_general(&fixture.service, &session).await);
-    }
-}
+async fn account_refusal_keeps_the_brief_and_a_later_start_sends_it_once() {
+    use serde_json::{json, Value};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-#[tokio::test]
-async fn owner_only_general_keeps_attempted_claimed_and_other_pending_input() {
-    let reminder = ServiceContext::general_startup_reminder();
-    for (payload, attempted, claimed) in [
-        (reminder.as_str(), true, false),
-        (reminder.as_str(), false, true),
-        ("opaque other input", false, false),
-    ] {
-        let (fixture, tab, _peer, _cleanup) =
-            engine::sync_fixture::sdk_subscription_general_fixture(
-                engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
-            );
-        let service = &fixture.service;
-        service.mux.write().get_tab_mut(&tab).unwrap().protected = true;
-        fixture.install_seeded_storage_desk();
-        let session = engine::for_tab(&tab).unwrap();
-        let send_id = uuid::Uuid::new_v4().to_string();
+    const BRIEF: &str = "opaque launch brief";
+    let (fixture, tab, peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
+        engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+    );
+    let service = &fixture.service;
+    fixture.install_seeded_storage_desk();
+    let session = engine::for_tab(&tab).unwrap();
+    let process = session.process.lock().clone().unwrap();
+    let _permit = session.gate.acquire().await.unwrap();
+    let send_id = uuid::Uuid::new_v4().to_string();
+    service
+        .create_pending_delivery_with_send_id(
+            &tab,
+            crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
+            BRIEF,
+            Some(&send_id),
+        )
+        .unwrap();
+    let pending = || {
         service
-            .create_pending_delivery_with_send_id(
-                &tab,
-                PendingDeliveryChannel::InteractiveInput,
-                payload,
-                Some(&send_id),
-            )
+            .mux
+            .read()
+            .get_tab(&tab)
+            .unwrap()
+            .pending_delivery
+            .clone()
+            .unwrap()
+    };
+
+    let allowed = session.login.lock().auth_authority.clone().unwrap();
+    let mut blocked = allowed.clone();
+    blocked["allowedForInference"] = json!(false);
+    session.login.lock().auth_authority = Some(blocked);
+    assert!(matches!(
+        submit(service, &session, &process).await,
+        Err(RuntimeFailure::Refused(reason)) if reason.contains("runtime_auth_refused:")
+    ));
+    assert!(claimable(&pending()));
+
+    session.login.lock().auth_authority = Some(allowed);
+    let mut peer = BufReader::new(peer);
+    let (sent, request) = tokio::join!(submit(service, &session, &process), async {
+        let mut line = String::new();
+        peer.read_line(&mut line).await.unwrap();
+        let request: Value = serde_json::from_str(&line).unwrap();
+        let reply = json!({"jsonrpc":"2.0","id":request["id"],"result":{"turnId":"brief-turn"}});
+        peer.get_mut()
+            .write_all(format!("{reply}\n").as_bytes())
+            .await
             .unwrap();
-        let retained = {
-            let mut mux = service.mux.write();
-            let record = mux
-                .get_tab_mut(&tab)
-                .unwrap()
-                .pending_delivery
-                .as_mut()
-                .unwrap();
-            if attempted {
-                record
-                    .begin_attempt(crate::service::launch_delivery::next_attempt())
-                    .unwrap();
-                record.mark_unconfirmed();
-            }
-            record.clone()
-        };
-        if claimed {
-            service
-                .chat_send_ledger
-                .start_runtime_claim(&tab, payload, &send_id)
-                .unwrap();
-        }
-        assert!(retire_owner_only_general(service, &session).await);
-        let mux = service.mux.read();
-        assert_eq!(
-            mux.get_tab(&tab).unwrap().pending_delivery.as_ref(),
-            Some(&retained)
-        );
-        assert_eq!(
-            service
-                .pending_delivery_payloads
-                .resolve(&retained)
-                .unwrap(),
-            payload
-        );
-    }
+        request
+    });
+    sent.unwrap();
+    assert_eq!(request["method"], "fixture/submit");
+    assert_eq!(request["params"]["sendId"], send_id);
+    assert_eq!(request["params"]["input"]["text"], BRIEF);
+    assert_eq!(request["params"]["hostTurnOrigin"], "owner");
+    assert!(!claimable(&pending()));
 }
 
 #[test]
 fn startup_uses_the_existing_claim_and_never_replays_an_attempt_after_resume() {
     let mut record = PendingDeliveryRecord::new(
         "opaque-digest".into(),
-        PendingDeliveryChannel::InteractiveInput,
+        crate::multiplexer::types::PendingDeliveryChannel::InteractiveInput,
     )
     .with_send_id("own-send".into());
     assert!(claimable(&record));

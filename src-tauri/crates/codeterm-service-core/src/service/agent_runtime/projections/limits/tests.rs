@@ -27,6 +27,7 @@ fn partial_windows_and_credit_only_updates_preserve_known_resets() {
     assert_eq!(partial.value[0].resets_at, Some(500));
     assert_eq!(partial.value[1].resets_at, Some(900));
     let credits = merge(Some(partial), vec![], 300);
+    assert_eq!(credits.captured_at, 200);
     assert_eq!(credits.value.len(), 2);
     assert_eq!(credits.value[0].resets_at, Some(500));
 }
@@ -48,17 +49,15 @@ fn authoritative_reset_replaces_only_its_window_and_old_events_cannot_revert_it(
 }
 
 #[test]
-fn expired_resets_clear_without_inventing_a_new_cycle() {
+fn expired_windows_are_dropped_without_inventing_a_new_cycle() {
     let first = merge(
         None,
         vec![window("primary", Some(500)), window("secondary", None)],
         100,
     );
     let expired = merge(Some(first), vec![], 500);
-    assert!(expired
-        .value
-        .iter()
-        .all(|window| window.resets_at.is_none()));
+    assert_eq!(expired.value.len(), 1);
+    assert_eq!(expired.value[0].window, "secondary");
     let first = merge(None, vec![window("primary", Some(900))], 100);
     let replaced = merge(Some(first), vec![window("primary", Some(200))], 300);
     let partial = merge(Some(replaced), vec![window("primary", None)], 400);
@@ -69,7 +68,7 @@ fn expired_resets_clear_without_inventing_a_new_cycle() {
 fn accumulated_windows_keep_the_runtime_resource_bound() {
     let first = merge(
         None,
-        (0..4)
+        (0..8)
             .map(|index| window(&index.to_string(), Some(900)))
             .collect(),
         100,

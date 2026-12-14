@@ -89,7 +89,7 @@ export function runtimeAuthBlockedSummary(
   if (authority.billingMode === "subscription" && authority.entitlement === "blocked_unverified") {
     return {
       title: "Subscription access is unavailable here",
-      detail: "You are already signed in with a subscription account, which is not authorized for SDK chat here yet. Choose an eligible account in Account settings, or change the agent in Agent settings, then recheck access.",
+      detail: "You are already signed in, but this subscription account could not be used in this tab. Check the account and billing method in Account settings, then recheck access.",
       composerReason: "Subscription access is unavailable here. Update account access and recheck.",
     };
   }

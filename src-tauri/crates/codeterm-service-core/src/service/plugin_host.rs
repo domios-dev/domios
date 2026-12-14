@@ -889,7 +889,9 @@ fn enqueue_agent_turn(
                 worker_id_blocking,
                 spawned_by,
             );
-            svc_blocking.spawn_tab(spec)
+            svc_blocking
+                .spawn_tab(spec)
+                .map_err(crate::service::provider_accounts::refusal::readable)
         })
         .await;
 

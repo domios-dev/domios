@@ -14,9 +14,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 
-pub(crate) const LOCAL_OWNER_GENERAL_SCOPE: &str = "local_owner_general";
+pub(crate) const OWNER_SUBSCRIPTION_SCOPE: &str = "owner";
 pub(crate) const NO_SUBSCRIPTION_SCOPE: &str = "none";
-pub(crate) const DIRECT_LOCAL_OWNER_ORIGIN: &str = "direct_local_owner";
 pub(crate) const AUTH_REFUSED_BEFORE_WRITE: &str = "runtime_auth_refused: ";
 
 mod refresh;
@@ -27,7 +26,10 @@ pub(in crate::service::agent_runtime) use refresh::{
     probe_reply_authority, recheck_send_access, verify_send_auth_authority,
 };
 
-const SIGN_IN_CONTEXT_DESCRIPTION: &str = "domios:provider-account-sign-in";
+const NOT_OWNER_TAB: &str =
+    "This tab works for a Neighbor, so it cannot use the owner's subscription.";
+const NOT_OWNER_WORK: &str =
+    "This message comes from a Neighbor, so it cannot use the owner's subscription.";
 
 pub(crate) fn provider_supports_local_owner_subscription(
     svc: &ServiceContext,
@@ -54,25 +56,13 @@ fn provider_uses_sdk_runtime(svc: &ServiceContext, provider_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Only the local owner's own General tab on a capability-declaring SDK runtime
-/// may run native CLI subscription readiness without a separate distribution approval.
+/// Every tab that works for the owner may run on the owner's native CLI sign-in; a Neighbor's may not.
 pub(crate) fn tab_supports_local_owner_subscription(svc: &ServiceContext, tab: &Tab) -> bool {
-    let Some(provider_id) = tab.agent_type.as_deref() else {
-        return false;
-    };
-    provider_supports_local_owner_subscription(svc, provider_id)
-        && crate::service::general_agent::is_general_agent(tab)
-        && !tab.id.starts_with("mesh:")
-        && tab.team_id.is_none()
-        && tab.parent_tab_id.is_none()
-        && tab.ownership.is_none()
-        && tab.remote_origin_peer_id.is_none()
-        && tab.neighbor_authority.is_none()
-        && tab.watcher.is_none()
-        && tab.managed.is_none()
-        && tab.worker_id.is_none()
-        && !tab.hidden
-        && tab.description.as_deref() != Some(SIGN_IN_CONTEXT_DESCRIPTION)
+    tab.neighbor_authority.is_none()
+        && tab
+            .agent_type
+            .as_deref()
+            .is_some_and(|provider| provider_supports_local_owner_subscription(svc, provider))
 }
 
 pub(crate) fn tab_id_supports_local_owner_subscription(svc: &ServiceContext, tab_id: &str) -> bool {
@@ -84,42 +74,10 @@ pub(crate) fn tab_id_supports_local_owner_subscription(svc: &ServiceContext, tab
 
 pub(crate) fn subscription_scope_for_tab(svc: &ServiceContext, tab: &Tab) -> &'static str {
     if tab_supports_local_owner_subscription(svc, tab) {
-        LOCAL_OWNER_GENERAL_SCOPE
+        OWNER_SUBSCRIPTION_SCOPE
     } else {
         NO_SUBSCRIPTION_SCOPE
     }
-}
-
-pub(crate) fn session_requires_direct_local_owner(svc: &ServiceContext, session: &Session) -> bool {
-    if !provider_supports_local_owner_subscription(svc, &session.provider) {
-        return false;
-    }
-    let authority = session.login.lock().auth_authority.clone();
-    if authority
-        .as_ref()
-        .and_then(|auth| auth.get("billingMode"))
-        .and_then(Value::as_str)
-        == Some("subscription")
-    {
-        return true;
-    }
-    let tab_id = session.context.lock().tab_id.clone();
-    let account = session.account.lock().clone();
-    let profile = svc
-        .mux
-        .read()
-        .get_tab(&tab_id)
-        .and_then(launch_profile::of_tab);
-    let installation_id = local_installation_id(svc);
-    confirmed_billing_method(
-        svc,
-        installation_id.as_deref(),
-        &session.provider,
-        &account,
-        profile.as_deref(),
-    )
-    .as_deref()
-        == Some("subscription")
 }
 
 pub(crate) fn auth_refusal_message(authority: &Value) -> String {
@@ -149,11 +107,10 @@ fn refusal_before_write(reason: impl AsRef<str>) -> String {
 }
 
 /// Host preflight before admitting a `/api/tabs/{id}/chat-send` turn.
-/// Rejects blocked, stale, mismatched, or non-owner subscription sends before reservation.
+/// Rejects blocked, stale or mismatched account access before reservation.
 pub fn preflight_chat_send_auth_authority(
     svc: &ServiceContext,
     tab_id: &str,
-    direct_local_owner: bool,
 ) -> Result<(), String> {
     let snapshot = {
         let mux = svc.mux.read();
@@ -219,14 +176,7 @@ pub fn preflight_chat_send_auth_authority(
         let auth_confirmed = auth.get("confirmedBillingMethod").and_then(Value::as_str);
         if billing_mode == Some("subscription") {
             if !eligible {
-                return Err(refusal_before_write(
-                    "Native subscription turns are only permitted in a direct local General tab.",
-                ));
-            }
-            if !direct_local_owner {
-                return Err(refusal_before_write(
-                    "Native subscription turns require a direct local owner send from General.",
-                ));
+                return Err(refusal_before_write(NOT_OWNER_TAB));
             }
             if !matches!(confirmed.as_deref(), None | Some("subscription")) {
                 return Err(refusal_before_write(
@@ -261,17 +211,9 @@ pub fn preflight_chat_send_auth_authority(
         }
     } else if provider_supports_local_owner_subscription(svc, &provider_id)
         && confirmed.as_deref() == Some("subscription")
+        && !eligible
     {
-        if !eligible {
-            return Err(refusal_before_write(
-                "Native subscription turns are only permitted in a direct local General tab.",
-            ));
-        }
-        if !direct_local_owner {
-            return Err(refusal_before_write(
-                "Native subscription turns require a direct local owner send from General.",
-            ));
-        }
+        return Err(refusal_before_write(NOT_OWNER_TAB));
     }
     Ok(())
 }
@@ -281,18 +223,18 @@ pub fn preflight_chat_send_auth_authority(
 pub(in crate::service::agent_runtime) fn verify_send_auth_authority_sync(
     svc: &ServiceContext,
     session: &Session,
-    direct_local_owner: bool,
+    owner_work: bool,
 ) -> Result<Option<Value>, RuntimeFailure> {
     if session.login.lock().lost_subscription_scope.is_some() {
         return Err(refresh::subscription_login_required());
     }
-    verify_send_auth_scope(svc, session, direct_local_owner, None)
+    verify_send_auth_scope(svc, session, owner_work, None)
 }
 
 fn verify_send_auth_scope(
     svc: &ServiceContext,
     session: &Session,
-    direct_local_owner: bool,
+    owner_work: bool,
     original: Option<&Value>,
 ) -> Result<Option<Value>, RuntimeFailure> {
     if !provider_uses_sdk_runtime(svc, &session.provider) {
@@ -330,9 +272,14 @@ fn verify_send_auth_scope(
         profile.as_deref(),
     );
     let scope = if eligible {
-        LOCAL_OWNER_GENERAL_SCOPE
+        OWNER_SUBSCRIPTION_SCOPE
     } else {
         NO_SUBSCRIPTION_SCOPE
+    };
+    let not_owner = if !eligible {
+        Some(NOT_OWNER_TAB)
+    } else {
+        (!owner_work).then_some(NOT_OWNER_WORK)
     };
     if let Some(auth) = authority.as_ref() {
         if auth_authority_blocks_inference(Some(auth)) {
@@ -356,13 +303,13 @@ fn verify_send_auth_scope(
         let billing_mode = auth.get("billingMode").and_then(Value::as_str);
         let auth_confirmed = auth.get("confirmedBillingMethod").and_then(Value::as_str);
         if billing_mode == Some("subscription") {
-            if !eligible || !direct_local_owner {
+            if let Some(reason) = not_owner {
                 #[cfg(debug_assertions)]
                 log::debug!(
-                    "[sub-origin] stage=verify_send_auth_sync refused=origin_or_tab eligible={eligible} direct_local_owner={direct_local_owner}"
+                    "[sub-origin] stage=verify_send_auth_sync refused=origin_or_tab eligible={eligible} owner_work={owner_work}"
                 );
                 return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-                    "Native subscription turns require a direct local owner send in General.",
+                    reason,
                 )));
             }
             if !matches!(confirmed.as_deref(), None | Some("subscription")) {
@@ -400,11 +347,12 @@ fn verify_send_auth_scope(
         }
     } else if provider_supports_local_owner_subscription(svc, &session.provider)
         && confirmed.as_deref() == Some("subscription")
-        && (!eligible || !direct_local_owner)
     {
-        return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
-            "Native subscription turns require a direct local owner send in General.",
-        )));
+        if let Some(reason) = not_owner {
+            return Err(RuntimeFailure::PrewriteRefused(refusal_before_write(
+                reason,
+            )));
+        }
     }
     Ok(Some(json!({
         "installationId": installation_id,

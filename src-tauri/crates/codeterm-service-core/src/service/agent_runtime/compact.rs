@@ -1,6 +1,6 @@
 use super::engine;
 use crate::multiplexer::types::TabBacking;
-use crate::service::ServiceContext;
+use crate::service::{messenger::WorkOrigin, ServiceContext};
 use codeterm_plugin::agent_runtime::{RuntimeOperation, RuntimeResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -134,6 +134,18 @@ pub async fn operate(svc: &ServiceContext, tab: &str, request: Request) -> Resul
     operate_with_source(svc, tab, None, request).await
 }
 
+fn compaction_origin(svc: &ServiceContext, source_tab: Option<&str>) -> WorkOrigin {
+    let mux = svc.mux.read();
+    let from_neighbor = source_tab
+        .and_then(|id| mux.get_tab(id))
+        .is_some_and(|tab| tab.neighbor_authority.is_some());
+    if from_neighbor {
+        WorkOrigin::Foreign
+    } else {
+        WorkOrigin::Owner
+    }
+}
+
 async fn operate_with_source(
     svc: &ServiceContext,
     tab: &str,
@@ -223,9 +235,8 @@ async fn operate_with_source(
         .compaction
         .lock()
         .claim_request(context.epoch, &request.operation_id)?;
-    let result = engine::run(
+    let (result, _) = engine::run_submit_with_origin(
         svc,
-        &session.provider,
         &session,
         &process,
         RuntimeOperation::Control {
@@ -233,9 +244,11 @@ async fn operate_with_source(
             action: "compact".into(),
             value: Value::Null,
         },
+        compaction_origin(svc, source_tab),
     )
-    .await
-    .map_err(|error| format!("Compaction request was not confirmed: {error}; do not replay"))?;
+    .await;
+    let result = result
+        .map_err(|error| format!("Compaction request was not confirmed: {error}; do not replay"))?;
     if !matches!(result, RuntimeResult::Done) {
         return Err("Runtime did not acknowledge the compaction request; do not replay".into());
     }

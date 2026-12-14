@@ -71,9 +71,8 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
   const sdkAuth = normalizeSdkAuth(src.sdkAuth);
   let entitlement = normalizeEntitlement(src.entitlement);
 
-  // Never translate subscriber login into verified SDK entitlement without explicit approval,
-  // while preserving host-scoped native local-owner subscription readiness (`not_required`).
-  if (billingMode === "subscription" && entitlement !== "verified" && entitlement !== "not_required") {
+  // Only the host scope can report a subscription as ready (`not_required`); sign-in alone never does.
+  if (billingMode === "subscription" && entitlement !== "not_required") {
     entitlement = "blocked_unverified";
   }
 
@@ -90,20 +89,15 @@ export function extractAuthAuthority(value: unknown): ClaudeAuthAuthorityView {
         billingMode === "subscription"
         && cliAuth === "authenticated"
         && sdkAuth === "authorized"
-        && (
-          entitlement === "verified"
-          || (
-            entitlement === "not_required"
-            && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription")
-          )
-        )
+        && entitlement === "not_required"
+        && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription")
       )
     );
 
   const recoveryAction = asText(src.recoveryAction) ?? (
     !allowedForInference
       ? entitlement === "blocked_unverified"
-        ? "Claude subscriber SDK entitlement is unverified; wait for provider approval or switch explicitly to an approved Console API key."
+        ? "Claude account access could not be verified; check the account and billing method, then recheck access."
         : sdkAuth === "missing"
           ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login."
           : cliAuth === "signed_out"

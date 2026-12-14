@@ -10,7 +10,7 @@ pub use neighbor::{NeighborMessage, NEIGHBOR_NAMED_FILE_GUIDANCE};
 pub mod switch_handoff;
 mod turn_resume;
 pub use input::{
-    AgentInput, FramedDelivery, HumanInput, HumanKeys, InputProvenance, LaunchBootstrap,
+    AgentInput, FramedDelivery, HumanInput, HumanKeys, InputProvenance, LaunchBootstrap, WorkOrigin,
 };
 
 use serde::{Deserialize, Serialize};
@@ -758,11 +758,21 @@ impl Messenger {
         {
             let token = envelope.id.clone().unwrap_or(message_id);
             let observer = envelope.delivery_observer.clone();
+            // A Neighbor tab can reach an owner tab through routes that stamp no friendship.
+            let from_neighbor_tab = {
+                let mux = svc.mux.read();
+                mux.resolve_tab_id(&envelope.from_tab)
+                    .and_then(|id| mux.get_tab(&id))
+                    .is_some_and(|tab| tab.neighbor_authority.is_some())
+            };
             let frame = Self::from(envelope).framed_delivery(body);
             let wrapped = frame.to_message();
             let (body, _) =
                 svc.substitute_paste_limited_body(to_tab, body.to_string(), wrapped.len())?;
-            let input = frame.with_body(body);
+            let mut input = frame.with_body(body);
+            if from_neighbor_tab {
+                input = input.with_provenance(InputProvenance::Neighbor);
+            }
             return super::agent_runtime::transport::send_envelope(
                 svc, to_tab, &input, &token, observer,
             );

@@ -880,3 +880,56 @@ fn roundtrip_short_reentered_visit_emits_zero_history_gap_between_acp_and_target
 
     let _ = std::fs::remove_file(profile_archive_path);
 }
+
+#[test]
+fn source_without_a_turn_retires_without_history_and_used_source_still_needs_it() {
+    let mut mux = crate::multiplexer::state::MultiplexerState::empty();
+    crate::service::general_agent::ensure_general_workspace(&mut mux, false);
+    let id = mux.resolve_tab_id("general").unwrap();
+    let provider = format!("stored-unused-{}", uuid::Uuid::new_v4());
+    let cwd = tempfile::tempdir().unwrap();
+    {
+        let tab = mux.get_tab_mut(&id).unwrap();
+        tab.cwd = Some(cwd.path().to_string_lossy().to_string());
+        tab.agent_type = Some(provider.clone());
+        tab.agent_session_id = Some("unused-session".into());
+        tab.session_binding_nonce = Some("nonce".into());
+        tab.reported_session_binding_nonce = Some("nonce".into());
+        tab.backing = TabBacking::ChatBackend {
+            plugin_id: provider.clone(),
+            session_id: "unused-session".into(),
+        };
+        tab.agent_runtime_config = Some(serde_json::json!({"unusedThreadId": "unused-session"}));
+        tab.boot_stage = Some(BootStage::AgentReady);
+    }
+    let fixture = ServiceFixture::new(mux);
+    fixture
+        .service
+        .agent_registry
+        .register_provider(Box::new(StoredRuntimeProvider::new(&provider)));
+    let unused = fixture.service.mux.read().get_tab(&id).cloned().unwrap();
+    let authority = SwitchSourceAuthority::admitted(&unused);
+    fixture
+        .service
+        .finish_provider_switch_source_exit(&authority, false)
+        .unwrap();
+    fixture
+        .service
+        .archive_provider_switch_source(&id, &unused)
+        .unwrap();
+    assert!(fixture
+        .service
+        .mux
+        .read()
+        .get_tab(&id)
+        .unwrap()
+        .context_epoch_archives
+        .is_empty());
+
+    let mut used = unused;
+    used.agent_runtime_config = Some(serde_json::json!({}));
+    assert!(fixture
+        .service
+        .archive_provider_switch_source(&id, &used)
+        .is_err());
+}

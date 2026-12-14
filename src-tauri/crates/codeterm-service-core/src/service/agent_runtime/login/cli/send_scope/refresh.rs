@@ -84,13 +84,13 @@ pub(in crate::service::agent_runtime) fn probe_reply_authority(
 struct SendAuthority {
     scope: Value,
     account: Option<Value>,
-    direct_local_owner: bool,
+    owner_work: bool,
 }
 
 impl SendAuthority {
     fn local_subscription(&self) -> bool {
-        self.direct_local_owner
-            && self.scope["subscriptionScope"] == super::LOCAL_OWNER_GENERAL_SCOPE
+        self.owner_work
+            && self.scope["subscriptionScope"] == super::OWNER_SUBSCRIPTION_SCOPE
             && self
                 .account
                 .as_ref()
@@ -98,7 +98,7 @@ impl SendAuthority {
     }
 
     fn validate(&self, svc: &ServiceContext, session: &Session) -> Result<(), RuntimeFailure> {
-        let scope = verify_send_auth_scope(svc, session, self.direct_local_owner, None)?;
+        let scope = verify_send_auth_scope(svc, session, self.owner_work, None)?;
         let login = session.login.lock();
         if scope.as_ref() != Some(&self.scope)
             || login.auth_authority != self.account
@@ -190,7 +190,7 @@ async fn observe(stamp: CredentialStamp) -> Result<CredentialStamp, RuntimeFailu
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Check {
-    Send { direct_local_owner: bool },
+    Send { owner_work: bool },
     Retry,
     Login,
 }
@@ -200,20 +200,14 @@ pub(in crate::service::agent_runtime) async fn verify_send_auth_authority(
     session: &Arc<Session>,
     process: &Arc<Process>,
     context: &RuntimeContext,
-    direct_local_owner: bool,
+    owner_work: bool,
 ) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
-    prepare_send_authority(
-        svc,
-        session,
-        process,
-        context,
-        Check::Send { direct_local_owner },
-    )
-    .await
-    .map_err(|error| match error {
-        RuntimeFailure::Superseded => settings_required(),
-        other => other,
-    })
+    prepare_send_authority(svc, session, process, context, Check::Send { owner_work })
+        .await
+        .map_err(|error| match error {
+            RuntimeFailure::Superseded => settings_required(),
+            other => other,
+        })
 }
 
 async fn prepare_send_authority(
@@ -224,15 +218,10 @@ async fn prepare_send_authority(
     check: Check,
 ) -> Result<Option<PrewriteGuard>, RuntimeFailure> {
     let finishing_login = check == Check::Login;
-    let direct_local_owner = !matches!(
-        check,
-        Check::Send {
-            direct_local_owner: false
-        }
-    );
+    let owner_work = !matches!(check, Check::Send { owner_work: false });
     let initial = session.login.lock().initial_auth_authority.clone();
     if !finishing_login
-        && direct_local_owner
+        && owner_work
         && matches!(*session.auth.lock(), RuntimeAuthState::SignedOut)
         && initial.as_ref().and_then(subscription_subject).is_some()
     {
@@ -249,7 +238,7 @@ async fn prepare_send_authority(
     let scope = if finishing_login {
         verify_send_auth_scope(svc, session, true, initial.as_ref())?
     } else {
-        verify_send_auth_authority_sync(svc, session, direct_local_owner)?
+        verify_send_auth_authority_sync(svc, session, owner_work)?
     };
     let Some(scope) = scope else {
         return Ok(None);
@@ -271,7 +260,7 @@ async fn prepare_send_authority(
             } else {
                 login.auth_authority.clone()
             },
-            direct_local_owner,
+            owner_work,
         }
     };
     let observed = observe(accepted_stamp.clone()).await?;

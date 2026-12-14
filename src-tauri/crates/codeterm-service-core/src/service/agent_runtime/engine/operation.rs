@@ -1,5 +1,6 @@
 use super::super::{capture, owned_context, rpc, subscriber};
 use super::*;
+use crate::service::messenger::WorkOrigin;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod authority;
@@ -137,7 +138,7 @@ pub(crate) async fn run_submit(
     process: &Arc<Process>,
     operation: RuntimeOperation,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
-    run_submit_with_origin(svc, session, process, operation, false).await
+    run_submit_with_origin(svc, session, process, operation, WorkOrigin::Owner).await
 }
 
 pub(crate) async fn run_submit_with_origin(
@@ -145,9 +146,9 @@ pub(crate) async fn run_submit_with_origin(
     session: &Arc<Session>,
     process: &Arc<Process>,
     operation: RuntimeOperation,
-    direct_local_owner: bool,
+    origin: WorkOrigin,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
-    run_submit_with_guard(svc, session, process, operation, direct_local_owner, None).await
+    run_submit_with_guard(svc, session, process, operation, origin, None).await
 }
 
 pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
@@ -155,7 +156,7 @@ pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
     session: &Arc<Session>,
     process: &Arc<Process>,
     operation: RuntimeOperation,
-    direct_local_owner: bool,
+    origin: WorkOrigin,
     guard: Option<rpc::PrewriteGuard>,
 ) -> (Result<RuntimeResult, RuntimeFailure>, bool) {
     let handed_off = AtomicBool::new(false);
@@ -166,7 +167,7 @@ pub(in crate::service::agent_runtime) async fn run_submit_with_guard(
         operation,
         &handed_off,
         OperationAuthority {
-            direct_local_owner,
+            origin,
             guard,
             auth_reply: None,
         },
@@ -216,7 +217,8 @@ async fn run_inner(
     handed_off: &AtomicBool,
     mut authority: OperationAuthority<'_>,
 ) -> Result<RuntimeResult, RuntimeFailure> {
-    let direct_local_owner = authority.direct_local_owner;
+    let origin = authority.origin;
+    let direct_local_owner = origin.is_direct_owner();
     let tab_id = session.context.lock().tab_id.clone();
     let transcript_handoff = match &*operation {
         RuntimeOperation::SubmitTurn { send_id, .. } => {
@@ -395,7 +397,7 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(svc, session, direct_local_owner)?;
+            super::super::login::verify_send_auth_authority_sync(svc, session, origin.is_owner())?;
         }
         if matches!(operation, RuntimeOperation::Answer { .. })
             && !matches!(&next.action, RuntimeAction::Reply { .. })
@@ -454,32 +456,24 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            direct_local_owner,
+                            origin.is_owner(),
                         )?;
-                        obj.insert(
-                            "hostControlOrigin".into(),
-                            Value::String(super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into()),
-                        );
+                        obj.insert("hostControlOrigin".into(), Value::from(origin.wire()));
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
                         }
                     } else if matches!(
                         operation,
                         RuntimeOperation::Control { action, .. }
-                            if matches!(action.as_str(), "stopTask" | "taskOutput")
+                            if matches!(action.as_str(), "stopTask" | "taskOutput" | "compact")
                     ) {
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            direct_local_owner,
+                            origin.is_owner(),
                         )?;
-                        if direct_local_owner {
-                            obj.insert(
-                                "hostControlOrigin".into(),
-                                Value::String(
-                                    super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
-                                ),
-                            );
+                        if let Some(origin) = origin.wire() {
+                            obj.insert("hostControlOrigin".into(), origin.into());
                         }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
@@ -488,15 +482,10 @@ async fn run_inner(
                         let expected_scope = super::super::login::verify_send_auth_authority_sync(
                             svc,
                             session,
-                            direct_local_owner,
+                            origin.is_owner(),
                         )?;
-                        if direct_local_owner {
-                            obj.insert(
-                                "hostTurnOrigin".into(),
-                                Value::String(
-                                    super::super::login::DIRECT_LOCAL_OWNER_ORIGIN.into(),
-                                ),
-                            );
+                        if let Some(origin) = origin.wire() {
+                            obj.insert("hostTurnOrigin".into(), origin.into());
                         }
                         if let Some(scope) = expected_scope {
                             obj.insert("expectedScope".into(), scope);
@@ -643,7 +632,7 @@ async fn run_inner(
                             super::super::login::verify_send_auth_authority_sync(
                                 &owner,
                                 &runtime,
-                                direct_local_owner,
+                                origin.is_owner(),
                             )
                             .map(|_| ())?;
                         }
@@ -651,7 +640,7 @@ async fn run_inner(
                             super::super::login::verify_send_auth_authority_sync(
                                 &owner,
                                 &runtime,
-                                direct_local_owner,
+                                origin.is_owner(),
                             )
                             .map(|_| ())?;
                             if cli_context.binding_nonce != *nonce
@@ -679,7 +668,7 @@ async fn run_inner(
                                 super::super::login::verify_send_auth_authority_sync(
                                     &owner,
                                     &runtime,
-                                    direct_local_owner,
+                                    origin.is_owner(),
                                 )?;
                             }
                         }
@@ -824,7 +813,19 @@ async fn run_inner(
         let refused = reply.is_err();
         let reply = match reply {
             Ok(value) => RpcReply::Success { value },
-            Err(error) => RpcReply::Error { error },
+            Err(error) => {
+                if let Some(reason) = error
+                    .data
+                    .as_ref()
+                    .and_then(|data| data["diagnostic"].as_str())
+                {
+                    log::debug!(
+                        "[runtime-rpc] tab={} refused reason={reason}",
+                        context.tab_id
+                    );
+                }
+                RpcReply::Error { error }
+            }
         };
         #[cfg(debug_assertions)]
         if let RuntimeAction::Request { call } = &next.action {
@@ -873,7 +874,7 @@ async fn run_inner(
             {
                 return Err(RuntimeFailure::Superseded);
             }
-            super::super::login::verify_send_auth_authority_sync(svc, session, direct_local_owner)?;
+            super::super::login::verify_send_auth_authority_sync(svc, session, origin.is_owner())?;
         }
         match step {
             RuntimeStep::Continue {

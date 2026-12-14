@@ -27,6 +27,10 @@ pub(super) fn refused_start(
             message: state["reason"].as_str().unwrap_or_default().into(),
         });
     }
+    // Account access is checked again on every start; an earlier refusal never outlives its cause.
+    if state.is_some_and(super::super::restore::refused_for_account) {
+        return Ok(());
+    }
     if let Some(state) = state.filter(|state| {
         state["state"] == "degraded"
             && (state["failureCode"] == "provider_refused"
