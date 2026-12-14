@@ -224,6 +224,20 @@ pub(crate) async fn close_tab_as_owner(
         .await
         .map_err(crate::tab_routes::map_close_error)?;
     if !closed {
+        let svc = state.svc.clone();
+        let tab = tab_id.to_string();
+        let confirmation_message =
+            tokio::task::spawn_blocking(move || svc.tab_close_confirmation_message(&tab))
+                .await
+                .ok()
+                .flatten();
+        if let Some(message) = confirmation_message {
+            return Ok(Json(serde_json::json!({
+                "ok": false,
+                "confirmation_required": true,
+                "confirmation_message": message,
+            })));
+        }
         return Ok(Json(
             serde_json::json!({"ok": false, "confirmation_required": true}),
         ));

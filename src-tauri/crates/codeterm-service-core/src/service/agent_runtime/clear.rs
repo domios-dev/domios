@@ -55,7 +55,7 @@ pub(super) fn refusal(
         let mux = svc.mux.read();
         match mux.get_tab(tab_id) {
             Some(tab) if tab.agent_session_id.as_deref() == thread => {
-                !tab.provider_signals.background.running.is_empty()
+                crate::service::background_work::has_active_for_tab(tab)
             }
             _ => return Some(MOVED),
         }

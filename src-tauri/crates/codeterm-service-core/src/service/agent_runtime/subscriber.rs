@@ -179,6 +179,14 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             let expired = session.context.lock().clone();
             // Also after a wanted stop: nobody answers for its Workers until it runs again.
             super::agent_left(&svc, &expired.tab_id);
+            if crate::service::background_work::invalidate_runtime_session(
+                &svc,
+                &expired.tab_id,
+                expired.thread_id.as_deref(),
+                &expired.binding_nonce,
+            ) {
+                session.control_changes.send_replace(());
+            }
             let diagnostics = format!("epoch={epoch} thread={:?} turn={:?} after_compaction={} unexpected={unexpected} observed={observed:?} exit={reason:?} cleanup={cleanup:?}", expired.thread_id, expired.active_turn_id, session.compaction.lock().observed(epoch));
             let journal = svc.lifecycle_journal.clone();
             let tab = expired.tab_id.clone();
@@ -455,6 +463,10 @@ mod fixtures;
 #[cfg(test)]
 #[path = "subscriber/turn_lifecycle_tests.rs"]
 mod turn_lifecycle_tests;
+
+#[cfg(test)]
+#[path = "subscriber/background_work_tests.rs"]
+mod background_work_tests;
 
 #[cfg(test)]
 #[path = "subscriber/capacity_retry_tests.rs"]

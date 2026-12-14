@@ -302,13 +302,23 @@ async fn stop_session_scoped(
         state.phase = RuntimePhase::Unloaded { reason: None };
         state.epoch
     };
-    let (nonce, context_epoch) = {
+    let (nonce, thread_id, context_epoch) = {
         let context = session.context.lock();
-        (context.binding_nonce.clone(), context.epoch)
+        (
+            context.binding_nonce.clone(),
+            context.thread_id.clone(),
+            context.epoch,
+        )
     };
     remember_retired_epoch(svc, tab, &nonce, retired_epoch.max(context_epoch));
     svc.chat_send_ledger
         .mark_rpc_launch_ended(tab, Some(&nonce));
+    crate::service::background_work::invalidate_runtime_session(
+        svc,
+        tab,
+        thread_id.as_deref(),
+        &nonce,
+    );
     session.control_changes.send_replace(());
     session.process.close();
     cli_cleanup

@@ -204,7 +204,8 @@ pub(super) fn authority(
             tab.agent_runtime_config
                 .as_ref()
                 .and_then(|config| config.get("launchProfile")?.as_str().map(str::to_string)),
-            !context.active_turns.is_empty() || !tab.provider_signals.background.is_empty(),
+            !context.active_turns.is_empty()
+                || crate::service::background_work::has_active_for_tab(tab),
             waiting,
         )
     };

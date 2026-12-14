@@ -116,6 +116,8 @@ pub(super) fn bind(
         );
     })?;
     svc.settle_unused_runtime_thread_credential(tab, Some(thread));
+    drop(mux);
+    crate::service::background_work_watch::ensure(svc, &context.tab_id);
     Ok(())
 }
 

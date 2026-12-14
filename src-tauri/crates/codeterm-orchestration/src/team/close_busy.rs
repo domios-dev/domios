@@ -107,7 +107,7 @@ pub(crate) fn team_close_busy(
                     state.state,
                     codeterm_service_core::agent::offline_state_classifier::TimelineState::Working
                 )
-            });
+            }) || codeterm_service_core::service::background_work::has_active_for_tab(tab);
             let task_ids: Vec<String> = tasks
                 .iter()
                 .filter(|task| task.tab_id.as_deref() == Some(tab_id.as_str()))

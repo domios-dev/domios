@@ -143,7 +143,8 @@ impl RestartShutdownExt for ServiceContext {
             supported,
             idle,
             verified,
-            !tab.provider_signals.background.guarded_items().is_empty(),
+            !tab.provider_signals.background.guarded_items().is_empty()
+                || crate::service::background_work::has_active_runtime_background_processes(tab),
         )
     }
 

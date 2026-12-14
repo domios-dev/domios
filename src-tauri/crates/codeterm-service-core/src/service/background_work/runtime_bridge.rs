@@ -1,0 +1,381 @@
+use crate::multiplexer::types::Tab;
+use crate::service::{MuxEmitCause, ServiceContext};
+use codeterm_plugin::agent_runtime::RuntimeContext;
+use codeterm_types::agent::background_work::{
+    BackgroundWorkKind, BackgroundWorkObservation, BackgroundWorkState,
+};
+use codeterm_types::agent::chat_types::ChatMsg;
+use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LiveBackgroundStatus {
+    Running,
+    Completed,
+    Killed,
+    Failed,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RuntimeBackgroundUpdate {
+    id: String,
+    alias_id: Option<String>,
+    status: LiveBackgroundStatus,
+    kind: Option<BackgroundWorkKind>,
+    label: Option<String>,
+    run_identity: Option<String>,
+    output_path: Option<String>,
+}
+
+fn str_field<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    map.get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 256
+}
+
+fn parse_status(raw: &str) -> Option<LiveBackgroundStatus> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "running" | "started" => Some(LiveBackgroundStatus::Running),
+        "completed" | "finished" | "done" => Some(LiveBackgroundStatus::Completed),
+        "failed" | "error" | "errored" => Some(LiveBackgroundStatus::Failed),
+        "stopped" | "killed" | "cancelled" | "canceled" | "interrupted" | "shutdown" => {
+            Some(LiveBackgroundStatus::Killed)
+        }
+        "unknown" => Some(LiveBackgroundStatus::Unknown),
+        _ => None,
+    }
+}
+
+fn parse_kind(raw: Option<&str>) -> Option<BackgroundWorkKind> {
+    match raw?.trim().to_ascii_lowercase().as_str() {
+        "shell" | "terminal" | "bash" | "command" | "local_bash" | "monitor" => {
+            Some(BackgroundWorkKind::Shell)
+        }
+        "subagent" | "agent" | "local_agent" | "remote_agent" | "in_process_teammate" => {
+            Some(BackgroundWorkKind::Subagent)
+        }
+        _ => None,
+    }
+}
+
+fn authority_matches(
+    input: &Map<String, Value>,
+    nonce_key: &str,
+    epoch_key: &str,
+    context: &RuntimeContext,
+) -> bool {
+    if let Some(nonce) = str_field(input, nonce_key) {
+        if nonce != context.binding_nonce {
+            return false;
+        }
+    }
+    if let Some(epoch) = input.get(epoch_key).and_then(Value::as_u64) {
+        if epoch != context.epoch {
+            return false;
+        }
+    }
+    true
+}
+
+fn extract_runtime_update(
+    context: &RuntimeContext,
+    item: &ChatMsg,
+) -> Option<RuntimeBackgroundUpdate> {
+    let input = item.tool_input.as_ref()?.as_object()?;
+    if item.tool_name.as_deref() == Some("background_task") {
+        if !authority_matches(
+            input,
+            "background_binding_nonce",
+            "background_runtime_epoch",
+            context,
+        ) {
+            return None;
+        }
+        let id = str_field(input, "background_task_id")
+            .or_else(|| {
+                item.tool_background_task_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+            })
+            .filter(|id| valid_id(id))?;
+        let status = parse_status(str_field(input, "background_status")?)?;
+        if status == LiveBackgroundStatus::Running
+            && input
+                .get("background_is_backgrounded")
+                .and_then(Value::as_bool)
+                == Some(false)
+        {
+            return None;
+        }
+        let alias_id = str_field(input, "background_agent_id")
+            .filter(|alias| valid_id(alias) && *alias != id)
+            .map(str::to_owned);
+        let label = str_field(input, "background_label")
+            .or_else(|| str_field(input, "background_description"))
+            .or_else(|| str_field(input, "background_command"))
+            .map(str::to_owned);
+        let run_identity = str_field(input, "background_run_token")
+            .or_else(|| str_field(input, "background_tool_use_id"))
+            .filter(|id| valid_id(id))
+            .map(str::to_owned);
+        let output_path = str_field(input, "background_output_path").map(str::to_owned);
+        return Some(RuntimeBackgroundUpdate {
+            id: id.to_owned(),
+            alias_id,
+            status,
+            kind: parse_kind(str_field(input, "background_kind")),
+            label,
+            run_identity,
+            output_path,
+        });
+    }
+
+    if item.tool_kind.as_deref() == Some("agent")
+        && item.tool_name.as_deref() == Some("agent_activity")
+    {
+        if input
+            .get("background_is_backgrounded")
+            .and_then(Value::as_bool)
+            == Some(false)
+        {
+            return None;
+        }
+        if !authority_matches(
+            input,
+            "agent_binding_nonce",
+            "agent_runtime_epoch",
+            context,
+        ) {
+            return None;
+        }
+        if let Some(parent) = str_field(input, "agent_parent_thread_id") {
+            if context.thread_id.as_deref() != Some(parent) {
+                return None;
+            }
+        }
+        let id = str_field(input, "background_task_id")
+            .or_else(|| str_field(input, "agent_id"))
+            .or_else(|| str_field(input, "agent_call_id"))
+            .filter(|id| valid_id(id))?;
+        let status = parse_status(str_field(input, "agent_state")?)?;
+        let alias_id = str_field(input, "agent_id")
+            .filter(|alias| valid_id(alias) && *alias != id)
+            .map(str::to_owned);
+        let label = str_field(input, "agent_description")
+            .or_else(|| str_field(input, "agent_type"))
+            .or_else(|| str_field(input, "agent_path"))
+            .map(str::to_owned);
+        let run_identity = str_field(input, "background_run_token")
+            .or_else(|| str_field(input, "background_tool_use_id"))
+            .filter(|id| valid_id(id))
+            .map(str::to_owned);
+        return Some(RuntimeBackgroundUpdate {
+            id: id.to_owned(),
+            alias_id,
+            status,
+            kind: Some(BackgroundWorkKind::Subagent),
+            label,
+            run_identity,
+            output_path: None,
+        });
+    }
+
+    None
+}
+
+fn apply_update(
+    roster: &mut codeterm_types::agent::background_work::BackgroundRoster,
+    update: &RuntimeBackgroundUpdate,
+) {
+    let label = update.label.as_deref().unwrap_or("");
+    let state = match update.status {
+        LiveBackgroundStatus::Running => BackgroundWorkState::Running,
+        LiveBackgroundStatus::Completed => BackgroundWorkState::Completed,
+        LiveBackgroundStatus::Killed => BackgroundWorkState::Killed,
+        LiveBackgroundStatus::Failed => BackgroundWorkState::Failed,
+        LiveBackgroundStatus::Unknown => {
+            roster.mark_unknown(&update.id, label);
+            if let Some(alias) = update.alias_id.as_deref() {
+                roster.mark_unknown(alias, label);
+            }
+            return;
+        }
+    };
+    roster.observe(
+        &BackgroundWorkObservation {
+            id: update.id.clone(),
+            state,
+            kind: update.kind,
+            label: update.label.clone(),
+            tool_use_id: update.run_identity.clone(),
+            output_path: update.output_path.clone(),
+        },
+        label,
+    );
+    if !matches!(state, BackgroundWorkState::Running) {
+        if let Some(alias) = update
+            .alias_id
+            .as_deref()
+            .filter(|alias| roster.running.contains_key(*alias))
+        {
+            roster.observe(
+                &BackgroundWorkObservation {
+                    id: alias.to_owned(),
+                    state,
+                    kind: update.kind,
+                    label: update.label.clone(),
+                    tool_use_id: update.run_identity.clone(),
+                    output_path: None,
+                },
+                label,
+            );
+        }
+    }
+}
+
+/// Applies live runtime background-task and background-subagent chat items into
+/// the tab's canonical `provider_signals.background` roster so every guard shares
+/// the same live truth the chat UI shows.
+pub(crate) fn observe_runtime_item(
+    svc: &ServiceContext,
+    context: &RuntimeContext,
+    item: &ChatMsg,
+) -> bool {
+    let Some(update) = extract_runtime_update(context, item) else {
+        return false;
+    };
+    let changed = {
+        let mut mux = svc.mux.write();
+        let Some(tab) = mux.get_tab_mut(&context.tab_id).filter(|tab| {
+            tab.session_binding_nonce.as_deref() == Some(context.binding_nonce.as_str())
+                && tab.agent_session_id == context.thread_id
+        }) else {
+            return false;
+        };
+        let before = tab.provider_signals.background.clone();
+        apply_update(&mut tab.provider_signals.background, &update);
+        before != tab.provider_signals.background
+    };
+    if changed {
+        svc.emit_state_changed(MuxEmitCause::BackgroundWork);
+        super::super::provider_update::background_work_changed(svc, &context.tab_id);
+        svc.wake_user_owner_on_state_change(&context.tab_id);
+    }
+    changed
+}
+
+/// Clears running background-work marks when a runtime process exits, retires,
+/// or compacts so a gone or lost process never blocks guards forever.
+pub(crate) fn invalidate_runtime_session(
+    svc: &ServiceContext,
+    tab_id: &str,
+    thread_id: Option<&str>,
+    binding_nonce: &str,
+) -> bool {
+    let changed = {
+        let mut mux = svc.mux.write();
+        let Some(tab) = mux.get_tab_mut(tab_id).filter(|tab| {
+            tab.session_binding_nonce.as_deref() == Some(binding_nonce)
+                && thread_id.is_none_or(|thread| tab.agent_session_id.as_deref() == Some(thread))
+        }) else {
+            return false;
+        };
+        let before = tab.provider_signals.background.clone();
+        tab.provider_signals.background.invalidate();
+        before != tab.provider_signals.background
+    };
+    if changed {
+        svc.emit_state_changed(MuxEmitCause::BackgroundWork);
+        super::super::provider_update::background_work_changed(svc, tab_id);
+        svc.wake_user_owner_on_state_change(tab_id);
+    }
+    changed
+}
+
+fn verified_runtime_processes(tab: &Tab) -> Option<&Vec<Value>> {
+    let state = tab.agent_runtime_state.as_ref()?;
+    if state.get("state").and_then(Value::as_str) != Some("loaded") {
+        return None;
+    }
+    let (Some(session_id), Some(nonce)) = (
+        tab.agent_session_id.as_deref(),
+        tab.session_binding_nonce.as_deref(),
+    ) else {
+        return None;
+    };
+    let roster = state.get("backgroundProcesses")?;
+    let matching_session = roster.get("rootThreadId").and_then(Value::as_str) == Some(session_id)
+        && roster.get("bindingNonce").and_then(Value::as_str) == Some(nonce)
+        && state.get("epoch").is_some()
+        && roster.get("epoch") == state.get("epoch");
+    matching_session
+        .then(|| roster.get("processes").and_then(Value::as_array))
+        .flatten()
+        .filter(|processes| !processes.is_empty())
+}
+
+pub fn has_active_runtime_background_processes(tab: &Tab) -> bool {
+    verified_runtime_processes(tab).is_some()
+}
+
+pub fn runtime_background_process_items(tab: &Tab) -> Vec<String> {
+    let Some(processes) = verified_runtime_processes(tab) else {
+        return Vec::new();
+    };
+    processes
+        .iter()
+        .filter_map(|entry| {
+            let process_id = entry
+                .get("processId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty());
+            if process_id.is_some_and(|id| tab.provider_signals.background.running.contains_key(id))
+            {
+                return None;
+            }
+            let command = entry
+                .get("command")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|cmd| !cmd.is_empty());
+            Some(match (process_id, command) {
+                (Some(id), Some(cmd)) => format!("{id}: {cmd}"),
+                (Some(id), None) => id.to_owned(),
+                (None, Some(cmd)) => cmd.to_owned(),
+                (None, None) => "background process".to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub fn active_items_for_tab(tab: &Tab) -> Vec<String> {
+    let mut items = tab.provider_signals.background.items();
+    items.extend(runtime_background_process_items(tab));
+    items
+}
+
+pub fn has_active_for_tab(tab: &Tab) -> bool {
+    !tab.provider_signals.background.is_empty() || has_active_runtime_background_processes(tab)
+}
+
+pub fn active_items(svc: &ServiceContext, tab_id: &str) -> Vec<String> {
+    svc.mux
+        .read()
+        .get_tab(tab_id)
+        .map(active_items_for_tab)
+        .unwrap_or_default()
+}
+
+pub fn has_active(svc: &ServiceContext, tab_id: &str) -> bool {
+    svc.mux
+        .read()
+        .get_tab(tab_id)
+        .is_some_and(has_active_for_tab)
+}

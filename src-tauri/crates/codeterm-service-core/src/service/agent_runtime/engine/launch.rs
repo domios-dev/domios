@@ -74,12 +74,22 @@ pub(super) async fn retire(svc: &ServiceContext, session: &std::sync::Arc<super:
         if !matches!(finished, Err(RuntimeFailure::OwnedCleanupPending(_))) {
             session.process.lock().take();
         }
-        let (tab, nonce) = {
+        let (tab, thread, nonce) = {
             let context = session.context.lock();
-            (context.tab_id.clone(), context.binding_nonce.clone())
+            (
+                context.tab_id.clone(),
+                context.thread_id.clone(),
+                context.binding_nonce.clone(),
+            )
         };
         svc.chat_send_ledger
             .mark_rpc_launch_ended(&tab, Some(&nonce));
+        crate::service::background_work::invalidate_runtime_session(
+            svc,
+            &tab,
+            thread.as_deref(),
+            &nonce,
+        );
     }
     *session.hook_state.lock() = serde_json::Value::Null;
     session.initialization.reset();

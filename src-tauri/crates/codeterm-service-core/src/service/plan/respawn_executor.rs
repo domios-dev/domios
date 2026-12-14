@@ -192,10 +192,11 @@ impl ServiceContext {
                 id
             };
             if !confirmed
-                && !svc
+                && (!svc
                     .in_progress_assignments_for_tab(&tab_id)
                     .map_err(|error| error.to_string())?
                     .is_empty()
+                    || crate::service::background_work::has_active(&svc, &tab_id))
             {
                 return Ok(false);
             }
@@ -203,6 +204,20 @@ impl ServiceContext {
             Ok(true)
         })
         .await
+    }
+
+    pub fn tab_close_confirmation_message(&self, tab_id: &str) -> Option<&'static str> {
+        let resolved = self
+            .mux
+            .read()
+            .resolve_tab_id(tab_id)
+            .unwrap_or_else(|| tab_id.to_string());
+        let has_assignments = self
+            .in_progress_assignments_for_tab(&resolved)
+            .map(|items| !items.is_empty())
+            .unwrap_or(false);
+        (!has_assignments && crate::service::background_work::has_active(self, &resolved))
+            .then_some("Background work is running in this tab. Close anyway?")
     }
 
     pub(crate) fn close_tab_as_owner(&self, tab_id: &str) -> Result<(), String> {

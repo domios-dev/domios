@@ -1,0 +1,416 @@
+use super::fixtures::scene;
+use crate::multiplexer::types::TabBacking;
+use crate::service::agent_runtime::clear;
+use crate::service::background_work;
+use crate::service::tab_sleep::{self, TabSleepError};
+use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnState};
+use codeterm_types::agent::chat_types::ChatMsg;
+use codeterm_types::pty::BootStage;
+use serde_json::json;
+
+fn runtime_tab_scene() -> (super::fixtures::Scene, String, u64) {
+    let s = scene();
+    let tab = s.session.context.lock().tab_id.clone();
+    let epoch = s.session.context.lock().epoch;
+    {
+        let mut mux = s.fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.backing = TabBacking::ChatBackend {
+            plugin_id: "runtime-subscriber-fixture".into(),
+            session_id: "thread".into(),
+        };
+        target.boot_stage = Some(BootStage::AgentReady);
+    }
+    (s, tab, epoch)
+}
+
+fn turn_state(turn_id: &str, state: RuntimeTurnState) -> AgentRuntimeEvent {
+    AgentRuntimeEvent::TurnState {
+        thread_id: "thread".into(),
+        turn_id: Some(turn_id.into()),
+        started_at: None,
+        completed_at: None,
+        parent_thread_id: None,
+        state,
+        detail: None,
+        status_line: None,
+    }
+}
+
+fn bg_shell_item(
+    task_id: &str,
+    status: &str,
+    run_token: &str,
+    epoch: u64,
+    nonce: &str,
+) -> AgentRuntimeEvent {
+    AgentRuntimeEvent::ChatItem {
+        thread_id: "thread".into(),
+        item: ChatMsg {
+            id: format!("bg:{task_id}"),
+            kind: "custom".into(),
+            tool_name: Some("background_task".into()),
+            tool_background_task_id: Some(task_id.into()),
+            tool_input: Some(json!({
+                "background_task_id": task_id,
+                "background_native_task_id": task_id,
+                "background_run_token": run_token,
+                "background_tool_use_id": "toolu_01DThunCrA5XAHwnr1eX8vwV",
+                "background_kind": "shell",
+                "background_status": status,
+                "background_is_backgrounded": true,
+                "background_label": "Start 30-second background sleep with echo",
+                "background_command": "sleep 30 && echo BG_SLEEP_DONE2",
+                "background_description": "Start 30-second background sleep with echo",
+                "background_handle_generation": 1,
+                "background_binding_nonce": nonce,
+                "background_runtime_epoch": epoch,
+            })),
+            ..Default::default()
+        },
+    }
+}
+
+fn bg_subagent_items(
+    agent_id: &str,
+    status: &str,
+    turn_id: &str,
+    run_token: &str,
+    epoch: u64,
+    nonce: &str,
+) -> Vec<AgentRuntimeEvent> {
+    let tool_status = match status {
+        "running" => "running",
+        "failed" => "error",
+        "stopped" => "interrupted",
+        _ => "completed",
+    };
+    vec![
+        AgentRuntimeEvent::ChatItem {
+            thread_id: "thread".into(),
+            item: ChatMsg {
+                id: format!("bg:{agent_id}"),
+                kind: "custom".into(),
+                tool_name: Some("background_task".into()),
+                tool_background_task_id: Some(agent_id.into()),
+                tool_flow_id: Some(turn_id.into()),
+                tool_input: Some(json!({
+                    "background_task_id": agent_id,
+                    "background_agent_id": agent_id,
+                    "background_run_token": run_token,
+                    "background_tool_use_id": "toolu_018egMehSMiQk53vbUeDP9bY",
+                    "background_kind": "subagent",
+                    "background_status": status,
+                    "background_is_backgrounded": true,
+                    "background_label": "Run delayed echo in bash",
+                    "background_description": "Run delayed echo in bash",
+                    "background_handle_generation": 1,
+                    "background_binding_nonce": nonce,
+                    "background_runtime_epoch": epoch,
+                })),
+                ..Default::default()
+            },
+        },
+        AgentRuntimeEvent::ChatItem {
+            thread_id: "thread".into(),
+            item: ChatMsg {
+                id: format!("agent:{agent_id}"),
+                kind: "tool_call".into(),
+                tool_id: Some(agent_id.into()),
+                tool_kind: Some("agent".into()),
+                tool_name: Some("agent_activity".into()),
+                tool_status: Some(tool_status.into()),
+                tool_flow_id: Some(turn_id.into()),
+                tool_input: Some(json!({
+                    "agent_id": agent_id,
+                    "agent_parent_thread_id": "thread",
+                    "agent_ordinal": 1,
+                    "agent_state": status,
+                    "agent_description": "Run delayed echo in bash",
+                    "background_run_token": run_token,
+                    "background_tool_use_id": "toolu_018egMehSMiQk53vbUeDP9bY",
+                    "background_is_backgrounded": true,
+                    "background_handle_generation": 1,
+                    "agent_binding_nonce": nonce,
+                    "agent_runtime_epoch": epoch,
+                })),
+                ..Default::default()
+            },
+        },
+        AgentRuntimeEvent::TurnState {
+            thread_id: agent_id.into(),
+            turn_id: None,
+            started_at: None,
+            completed_at: None,
+            parent_thread_id: Some("thread".into()),
+            state: if status == "running" {
+                RuntimeTurnState::Working
+            } else {
+                RuntimeTurnState::Idle
+            },
+            detail: None,
+            status_line: None,
+        },
+    ]
+}
+
+#[tokio::test]
+async fn live_sdk_background_shell_blocks_every_guard_until_end_event() {
+    let (s, tab, epoch) = runtime_tab_scene();
+    let svc = &s.fixture.service;
+
+    // Exact live SDK order from session d9c75fff-c809-4372-b2e7-5fa97e526441:
+    // turn starts -> background Bash (bxsazcja0) starts -> main turn finishes Idle.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![
+            turn_state("turn-12", RuntimeTurnState::Working),
+            bg_shell_item("bxsazcja0", "running", "bg_host1_1_1", epoch, "nonce"),
+            turn_state("turn-12", RuntimeTurnState::Idle),
+        ],
+        1_797_284_932_140,
+    )
+    .await
+    .unwrap();
+
+    // 1. Manual sleep refuses with tab_busy_background_work.
+    let sleep_err = svc.sleep_tab_async(&tab).await.unwrap_err();
+    assert!(matches!(sleep_err, TabSleepError::Busy(_)), "{sleep_err}");
+    assert_eq!(sleep_err.reason_code(), Some("tab_busy_background_work"));
+
+    // 2. Idle compaction / require_idle refuses with tab_busy_background_work.
+    let idle_err = tab_sleep::require_idle(svc, &tab).unwrap_err();
+    assert_eq!(idle_err.reason_code(), Some("tab_busy_background_work"));
+
+    // 3. Cloud machine auto-sleep busy snapshot sees the running background job.
+    let busy = svc.cloud_peer_busy_snapshot(0);
+    assert_eq!(busy.running_background_jobs, 1);
+
+    // 4. /clear refuses as working.
+    assert_eq!(
+        clear::refusal(svc, &tab, Some(&s.session), Some("thread")),
+        Some(clear::WORKING)
+    );
+
+    // 5. Restart / account change / model change / provider update guard sees running work
+    //    even with default config (background_work_guard = false).
+    let running = background_work::running(svc, &tab);
+    assert_eq!(running.len(), 1, "{running:?}");
+    assert!(running[0].contains("bxsazcja0"), "{running:?}");
+    assert!(background_work::restart_guard(running, false).is_err());
+
+    // 6. Domios app update (require_idle = true) refuses.
+    let update_err = svc.require_update_ready(None, true).unwrap_err();
+    assert!(update_err.contains("Background work is running"), "{update_err}");
+
+    // 7. Close warning requires confirmation before closing.
+    assert!(!svc.close_tab_as_owner_async(&tab, false).await.unwrap());
+
+    // End event (task_notification completed) clears the mark across every guard.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![bg_shell_item(
+            "bxsazcja0",
+            "completed",
+            "bg_host1_1_1",
+            epoch,
+            "nonce",
+        )],
+        1_797_284_962_140,
+    )
+    .await
+    .unwrap();
+
+    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+    assert_eq!(svc.cloud_peer_busy_snapshot(0).running_background_jobs, 0);
+    assert_eq!(clear::refusal(svc, &tab, Some(&s.session), Some("thread")), None);
+    assert!(svc.require_update_ready(None, true).is_ok());
+    assert!(svc.sleep_tab_async(&tab).await.unwrap().frozen);
+}
+
+#[tokio::test]
+async fn live_sdk_background_subagent_blocks_every_guard_and_clears_on_stop_or_unknown() {
+    let (s, tab, epoch) = runtime_tab_scene();
+    let svc = &s.fixture.service;
+
+    // Exact live SDK order from session d9c75fff-c809-4372-b2e7-5fa97e526441:
+    // turn starts -> background Agent (a6dac22c76cbf0804) launches -> main turn finishes Idle.
+    let mut events = vec![turn_state("turn-15", RuntimeTurnState::Working)];
+    events.extend(bg_subagent_items(
+        "a6dac22c76cbf0804",
+        "running",
+        "turn-15",
+        "bg_host1_1_2",
+        epoch,
+        "nonce",
+    ));
+    events.push(turn_state("turn-15", RuntimeTurnState::Idle));
+
+    super::publish_live_events(svc, &s.session, epoch, events, 1_797_285_076_153)
+        .await
+        .unwrap();
+
+    // Parent turn end must not falsely settle the backgrounded subagent row as interrupted.
+    let cached = s.session.cache.lock().get("agent:a6dac22c76cbf0804").cloned();
+    assert_eq!(
+        cached.and_then(|row| row.tool_status).as_deref(),
+        Some("running")
+    );
+
+    let sleep_err = svc.sleep_tab_async(&tab).await.unwrap_err();
+    assert_eq!(sleep_err.reason_code(), Some("tab_busy_background_work"));
+    assert_eq!(
+        clear::refusal(svc, &tab, Some(&s.session), Some("thread")),
+        Some(clear::WORKING)
+    );
+    assert!(!background_work::running(svc, &tab).is_empty());
+    assert!(svc.require_update_ready(None, true).is_err());
+    assert!(!svc.close_tab_as_owner_async(&tab, false).await.unwrap());
+
+    // Stop event (task stopped) clears the mark.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        bg_subagent_items(
+            "a6dac22c76cbf0804",
+            "stopped",
+            "turn-15",
+            "bg_host1_1_2",
+            epoch,
+            "nonce",
+        ),
+        1_797_285_082_502,
+    )
+    .await
+    .unwrap();
+    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+
+    // A second subagent whose membership drops (`background_status: "unknown"`) never blocks forever.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        bg_subagent_items(
+            "a7ebc33d87dcf1915",
+            "running",
+            "turn-16",
+            "bg_host1_1_3",
+            epoch,
+            "nonce",
+        ),
+        1_797_285_090_000,
+    )
+    .await
+    .unwrap();
+    assert!(!background_work::running(svc, &tab).is_empty());
+
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        bg_subagent_items(
+            "a7ebc33d87dcf1915",
+            "unknown",
+            "turn-16",
+            "bg_host1_1_3",
+            epoch,
+            "nonce",
+        ),
+        1_797_285_095_000,
+    )
+    .await
+    .unwrap();
+    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+}
+
+#[tokio::test]
+async fn gone_process_and_compaction_clear_running_background_work_marks() {
+    let (s, tab, epoch) = runtime_tab_scene();
+    let svc = &s.fixture.service;
+
+    // Stale epoch/nonce events are ignored.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![bg_shell_item(
+            "stale-task",
+            "running",
+            "bg_host1_1_9",
+            epoch + 1,
+            "nonce",
+        )],
+        1_797_285_100_000,
+    )
+    .await
+    .unwrap();
+    assert!(background_work::running(svc, &tab).is_empty());
+
+    // Real live task starts, then runtime process exits (invalidation).
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![bg_shell_item(
+            "lost-on-exit",
+            "running",
+            "bg_host1_1_10",
+            epoch,
+            "nonce",
+        )],
+        1_797_285_101_000,
+    )
+    .await
+    .unwrap();
+    assert!(!background_work::running(svc, &tab).is_empty());
+
+    assert!(background_work::invalidate_runtime_session(
+        svc,
+        &tab,
+        Some("thread"),
+        "nonce"
+    ));
+    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+
+    // Compaction also clears any running task mark.
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![bg_shell_item(
+            "pre-compact",
+            "running",
+            "bg_host1_1_11",
+            epoch,
+            "nonce",
+        )],
+        1_797_285_102_000,
+    )
+    .await
+    .unwrap();
+    assert!(!background_work::running(svc, &tab).is_empty());
+
+    super::publish_live_events(
+        svc,
+        &s.session,
+        epoch,
+        vec![AgentRuntimeEvent::ContextCompacted {
+            thread_id: "thread".into(),
+            item_id: "compact-1".into(),
+        }],
+        1_797_285_103_000,
+    )
+    .await
+    .unwrap();
+    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+}
