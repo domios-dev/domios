@@ -15,6 +15,9 @@ pub struct ProviderSignals {
     pub permission_mode: Option<PermissionMode>,
     #[serde(skip, default)]
     pub admitted_provider_incidents: Vec<String>,
+    /// The session recorded new input after `api_error`, so later output is not the refused turn's.
+    #[serde(skip, default)]
+    pub input_since_error: bool,
 }
 
 impl ProviderSignals {
@@ -43,6 +46,7 @@ impl ProviderSignals {
             || incoming.clears_api_error
         {
             self.api_error = incoming.api_error;
+            self.input_since_error = false;
         }
         if incoming.permission_mode.is_some() {
             self.permission_mode = incoming.permission_mode;

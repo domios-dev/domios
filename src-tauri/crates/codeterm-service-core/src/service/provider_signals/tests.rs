@@ -444,3 +444,40 @@ fn classify_health_depends_only_on_auth_and_api_error() {
         Some(screen_auth)
     );
 }
+
+#[test]
+fn only_own_input_after_the_refusal_arms_progress_and_a_new_refusal_disarms_it() {
+    use crate::agent::chat_types::RichMessage;
+    let row = |session: &str, role: &str, api_error| RichMessage {
+        role: role.into(),
+        provider_session_id: Some(session.into()),
+        provider_observations: Some(SessionObservations {
+            api_error,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let refused = Some(ApiErrorKind::Authentication);
+    let mut signals = ProviderSignals::default();
+    observe_records(
+        &mut signals,
+        "own",
+        &[
+            row("own", "user", None),
+            row("own", "assistant", refused),
+            row("foreign", "user", None),
+        ],
+        false,
+    );
+    assert!(!signals.input_since_error);
+    observe_records(&mut signals, "own", &[row("own", "user", None)], false);
+    assert!(signals.input_since_error);
+    assert!(signals.access_lost());
+    observe_records(
+        &mut signals,
+        "own",
+        &[row("own", "assistant", refused)],
+        false,
+    );
+    assert!(!signals.input_since_error);
+}

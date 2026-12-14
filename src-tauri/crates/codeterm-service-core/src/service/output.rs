@@ -568,7 +568,7 @@ impl ServiceContext {
         use crate::agent::signal_extractor::Motion;
 
         // mux (1): the tab's identity + agent gate + picker question + previous.
-        let (tab_id, agent_type, session_id, cwd, prompt_question, previous) = {
+        let (tab_id, agent_type, session_id, cwd, prompt_question, previous, refused_binding) = {
             let mux = self.mux.read();
             let Some(tab_id) = mux.tab_id_for_pty(pty_id) else {
                 return;
@@ -588,6 +588,14 @@ impl ServiceContext {
                     state: TimelineState::Idle,
                     subtype: None,
                 });
+            let refused_binding = (tab.provider_signals.api_error.is_some()
+                && tab.provider_signals.input_since_error)
+                .then(|| {
+                    tab.agent_session_id
+                        .clone()
+                        .zip(tab.session_binding_nonce.clone())
+                })
+                .flatten();
             (
                 tab_id,
                 agent_type,
@@ -595,6 +603,7 @@ impl ServiceContext {
                 tab.cwd.clone(),
                 prompt_question,
                 previous,
+                refused_binding,
             )
         };
         crate::agent::live_state::schedule(self, pty_id);
@@ -720,6 +729,12 @@ impl ServiceContext {
         );
         let became_idle =
             previous.state != TimelineState::Idle && verdict.state == TimelineState::Idle;
+        let progress = refused_binding.filter(|_| {
+            verdict.state == TimelineState::Working
+                && status
+                    .as_ref()
+                    .is_some_and(|status| status.received_output())
+        });
         let mut new_state: AgentLiveState = verdict.into();
         match new_state.state {
             TimelineState::Working => {
@@ -741,6 +756,10 @@ impl ServiceContext {
                     .or(classified_question)
                     .or_else(|| extract_question_message(&lines, new_state.subtype));
             }
+        }
+
+        if let Some((session, nonce)) = progress {
+            super::provider_signals::observe_progress(self, &tab_id, &session, &nonce);
         }
 
         let providers = self.agent_registry.state_snapshot();

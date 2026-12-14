@@ -5,6 +5,7 @@ use codeterm_plugin::agent_runtime::{
     RuntimeErrorSignal, RuntimeRetryableErrorKind, RuntimeTurnDetail, RuntimeTurnState,
 };
 
+mod access;
 pub(super) mod notice;
 pub(crate) mod transcript;
 
@@ -36,6 +37,7 @@ pub(super) struct RetryState {
     stopped: bool,
     reason: Option<String>,
     last_failure: Option<String>,
+    refused_turn: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -194,6 +196,7 @@ pub(super) async fn observe(
     event: &RuntimeEvent,
     at: u64,
 ) -> Result<(), RuntimeFailure> {
+    access::observe(svc, session, event).await?;
     if crate::service::provider_accounts::runtime_observe(svc, session, event) {
         remove_pending(
             svc,

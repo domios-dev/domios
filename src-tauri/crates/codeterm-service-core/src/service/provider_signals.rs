@@ -184,6 +184,9 @@ fn observe_records(
             log::debug!("[provider-access] ignored foreign record");
             continue;
         }
+        if record.role == "user" && signals.api_error.is_some() {
+            signals.input_since_error = true;
+        }
         if let Some(observation) = &record.provider_observations {
             let mut observation = observation.clone();
             if !structured {
@@ -192,6 +195,19 @@ fn observe_records(
             signals.observe(&observation);
         }
     }
+}
+
+/// The bound session produced output in a turn after the refused one, before any transcript record of it.
+pub(crate) fn observe_progress(svc: &ServiceContext, tab: &str, session: &str, nonce: &str) {
+    let progress = crate::agent::chat_types::RichMessage {
+        provider_session_id: Some(session.into()),
+        provider_observations: Some(codeterm_provider_signals::SessionObservations {
+            clears_api_error: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    apply(svc, tab, session, nonce, &[progress]);
 }
 
 pub fn apply_structured(
