@@ -652,6 +652,35 @@ function isImageDisplayMetadata(entry) {
   return entry.type === "user" && entry.isMeta === true && typeof entry.message?.content === "string" && IMAGE_GEOMETRY.test(entry.message.content.trim());
 }
 
+// plugins/provider-claude/src/syntheticReply.ts
+var COMMAND_TEXT = /^\s*<(?:local-command-|command-)/;
+function object2(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+}
+function isCommandRecord(record3) {
+  if (record3.type === "system") return true;
+  const content = record3.type === "user" ? object2(record3.message)?.content : void 0;
+  if (typeof content === "string") return COMMAND_TEXT.test(content);
+  return Array.isArray(content) && content.some((block) => {
+    const text2 = object2(block)?.text;
+    return typeof text2 === "string" && COMMAND_TEXT.test(text2);
+  });
+}
+function unansweredTurnReplies() {
+  const commands = /* @__PURE__ */ new Set();
+  return (entry) => {
+    const record3 = object2(entry);
+    if (!record3) return false;
+    if (isCommandRecord(record3)) {
+      if (typeof record3.uuid === "string") commands.add(record3.uuid);
+      return false;
+    }
+    const message = object2(record3.message);
+    const usage2 = object2(message?.usage);
+    return record3.type === "assistant" && message?.model === "<synthetic>" && record3.isApiErrorMessage === false && record3.error == null && usage2?.input_tokens === 0 && usage2.output_tokens === 0 && !(typeof record3.parentUuid === "string" && commands.has(record3.parentUuid));
+  };
+}
+
 // plugins/provider-claude/src/recordPrefix.ts
 function storedRecordType(line) {
   const tokens = /"type"\s*:\s*"([^"\\]*)"|"(?:\\.|[^"\\])*"|[\{\[]/g;
@@ -1109,7 +1138,7 @@ function capitalize(s) {
 }
 
 // plugins/provider-shared/accessError.ts
-function object2(value) {
+function object3(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 var authExpiry = ["token_expired", "refresh_token_expired", "auth_expired", "auth_expiry"];
@@ -1142,9 +1171,9 @@ function statusCode(value) {
   return null;
 }
 function classifyAccessError(error, record3) {
-  const detail = object2(error);
+  const detail = object3(error);
   const info = detail?.codexErrorInfo;
-  const infoObject = object2(info);
+  const infoObject = object3(info);
   const fields = [
     typeof error === "string" ? error : null,
     detail?.type,
@@ -1155,7 +1184,7 @@ function classifyAccessError(error, record3) {
     detail?.httpStatusCode,
     typeof info === "string" ? info : null,
     ...Object.keys(infoObject ?? {}),
-    ...Object.values(infoObject ?? {}).map((value) => object2(value)?.httpStatusCode),
+    ...Object.values(infoObject ?? {}).map((value) => object3(value)?.httpStatusCode),
     record3.status,
     record3.statusCode,
     record3.status_code,
@@ -1185,14 +1214,14 @@ function readRetry(value) {
   return null;
 }
 function retryAfterSecs(error, record3) {
-  return readRetry(object2(error)) ?? readRetry(record3);
+  return readRetry(object3(error)) ?? readRetry(record3);
 }
 function observationTurnId(record3) {
   for (const key of ["uuid", "turn_id", "turnId", "requestId"]) {
     const value = record3[key];
     if (typeof value === "string" && value) return value;
   }
-  const payload = object2(record3.payload);
+  const payload = object3(record3.payload);
   if (!payload) return null;
   for (const key of ["turn_id", "turnId", "uuid", "requestId"]) {
     const value = payload[key];
@@ -1201,7 +1230,7 @@ function observationTurnId(record3) {
   return null;
 }
 function observationRetrying(error, record3) {
-  return record3.willRetry === true || object2(error)?.willRetry === true;
+  return record3.willRetry === true || object3(error)?.willRetry === true;
 }
 function observationExtras(error, record3) {
   const extras = {};
@@ -1272,17 +1301,17 @@ function retrySignal(record3) {
 function authStatusProbe() {
   return { args: ["auth", "status"], timeoutMs: 15e3 };
 }
-function object3(value) {
+function object4(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 function accountIdentity(value) {
-  const record3 = object3(value);
+  const record3 = object4(value);
   const email = record3?.email;
   if (record3?.loggedIn !== true || typeof email !== "string" || !email.includes("@") || email.length > 320 || !/^[\u0021-\u007e]+$/u.test(email)) return null;
   return { subject: email, label: email };
 }
 function parseAuthStatus(value) {
-  const record3 = object3(value);
+  const record3 = object4(value);
   if (!record3 || typeof record3.loggedIn !== "boolean") return null;
   const result = { loggedIn: record3.loggedIn };
   for (const key of ["authMethod", "subscriptionType", "configDirectory"]) {
@@ -1293,15 +1322,15 @@ function parseAuthStatus(value) {
   return result;
 }
 function parseSessionObservations(value) {
-  const record3 = object3(value);
+  const record3 = object4(value);
   if (!record3) return null;
   const modes = ["default", "acceptEdits", "bypassPermissions", "plan", "dontAsk", "auto"];
   const permission_mode = typeof record3.permissionMode === "string" && modes.includes(record3.permissionMode) ? record3.permissionMode : null;
   const retry = retryError(record3);
   const isError = record3.isApiErrorMessage === true || retry.retry_error?.retryableKind === "output_limit";
   const api_error = isError ? classifyAccessError(record3.error, record3) : null;
-  const clears_api_error = record3.type === "assistant" && !isError && !!object3(record3.message);
-  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object3(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
+  const clears_api_error = record3.type === "assistant" && !isError && !!object4(record3.message);
+  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object4(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
 }
 
 // plugins/provider-claude/src/runtimeAuth.ts
@@ -1869,10 +1898,11 @@ function projectClaudeRecords(sessionId, records) {
     }
   }
   const eligibleCursors = computeEligibleAssistantCursors(records, sessionId);
+  const isUnansweredTurnReply = unansweredTurnReplies();
   for (let idx = 0; idx < records.length; idx++) {
     const { row, value } = records[idx];
     const raw = asObject3(value);
-    if (isSidechainRecord(raw) || isImageDisplayMetadata(toClaudeEntry(raw)) || isMetaRecord(raw) && !isCompactSummaryRecord(raw)) continue;
+    if (isSidechainRecord(raw) || isImageDisplayMetadata(toClaudeEntry(raw)) || isMetaRecord(raw) && !isCompactSummaryRecord(raw) || isUnansweredTurnReply(raw)) continue;
     const baseId = asText3(raw.uuid) ?? `hist-${row}`;
     const timestamp2 = asText3(raw.timestamp);
     if (raw.type === "oversized_record") {
@@ -3692,7 +3722,7 @@ function notificationEndState(status) {
   if (status === "error") return "failed";
   return void 0;
 }
-function object4(value) {
+function object5(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 function validId(value) {
@@ -3707,7 +3737,7 @@ function shellOutputPath(content, session, id) {
   if (!Array.isArray(content) || typeof session !== "string") return;
   const prefix = `Command running in background with ID: ${id}. Output is being written to: `;
   for (const value of content) {
-    const block = object4(value);
+    const block = object5(value);
     if (block?.type !== "tool_result" || block.is_error === true || typeof block.content !== "string") continue;
     if (!block.content.startsWith(prefix)) continue;
     const end = block.content.indexOf(". You will be notified", prefix.length);
@@ -3741,23 +3771,23 @@ function boundedLabel(value) {
 }
 function singleToolResultUseId(content) {
   if (!Array.isArray(content)) return void 0;
-  const results = content.map(object4).filter((block) => block?.type === "tool_result");
+  const results = content.map(object5).filter((block) => block?.type === "tool_result");
   if (results.length !== 1 || results[0].is_error === true) return void 0;
   const id = results[0].tool_use_id;
   return typeof id === "string" && TASK_ID.test(id) ? id : void 0;
 }
 function parseBackgroundToolCalls(value) {
-  const row = object4(value);
+  const row = object5(value);
   if (!row || row.type !== "assistant") return [];
-  const content = object4(row.message)?.content;
+  const content = object5(row.message)?.content;
   if (!Array.isArray(content)) return [];
   const calls = [];
   for (const item of content) {
-    const block = object4(item);
+    const block = object5(item);
     if (block?.type !== "tool_use" || typeof block.id !== "string" || !TASK_ID.test(block.id)) continue;
     const name = typeof block.name === "string" ? block.name.trim() : "";
     const lower = name.toLowerCase();
-    const input = object4(block.input);
+    const input = object5(block.input);
     if (lower === "bash" || lower === "shell" || lower === "exec" || lower === "powershell" || lower === "pwsh") {
       const command = boundedLabel(input?.command);
       if (command) calls.push({ id: block.id, label: command, kind: "shell" });
@@ -3769,7 +3799,7 @@ function parseBackgroundToolCalls(value) {
   return calls;
 }
 function parseBackgroundWork(value) {
-  const row = object4(value);
+  const row = object5(value);
   if (!row) return [];
   if (row.type === "summary" || row.isCompactSummary === true || row.type === "system" && ["compact_boundary", "init", "resume"].includes(String(row.subtype))) {
     return [{ id: "", state: "session_boundary" }];
@@ -3795,7 +3825,7 @@ function parseBackgroundWork(value) {
       }];
     }
     if (subtype === "task_updated") {
-      const patch = object4(row.patch);
+      const patch = object5(row.patch);
       if (!patch) return [];
       const kind = classifyTaskKind(
         patch.task_type ?? row.task_type,
@@ -3846,8 +3876,8 @@ function parseBackgroundWork(value) {
     }
     return [];
   }
-  const result = object4(row.toolUseResult);
-  const content = object4(row.message)?.content;
+  const result = object5(row.toolUseResult);
+  const content = object5(row.message)?.content;
   const events = [];
   const resultToolUseId = singleToolResultUseId(content);
   const shellId = result?.backgroundTaskId;
@@ -3876,13 +3906,13 @@ function parseBackgroundWork(value) {
     });
   }
   const stoppedId = result?.task_id;
-  if (row.type === "user" && result?.task_type === "local_bash" && typeof result.command === "string" && typeof stoppedId === "string" && TASK_ID.test(stoppedId) && !(Array.isArray(content) && content.some((block) => object4(block)?.is_error === true))) {
+  if (row.type === "user" && result?.task_type === "local_bash" && typeof result.command === "string" && typeof stoppedId === "string" && TASK_ID.test(stoppedId) && !(Array.isArray(content) && content.some((block) => object5(block)?.is_error === true))) {
     const label = boundedLabel(result.command);
     events.push({ id: stoppedId, state: "killed", kind: "shell", ...label && { label } });
   }
-  const attachment = object4(row.attachment);
-  const origin = object4(row.origin);
-  const attachmentOrigin = object4(attachment?.origin);
+  const attachment = object5(row.attachment);
+  const origin = object5(row.origin);
+  const attachmentOrigin = object5(attachment?.origin);
   const notification = row.type === "attachment" && attachment?.type === "queued_command" && (attachment.commandMode === "task-notification" || attachmentOrigin?.kind === "task-notification") ? attachment.prompt : row.type === "user" && (row.isMeta === true || origin?.kind === "task-notification") ? content : void 0;
   if (typeof notification === "string") {
     for (const block of notification.match(/<task-notification>[\s\S]*?<\/task-notification>/g) ?? []) {
@@ -6393,6 +6423,7 @@ function* parseSessionDelta(chunk) {
   };
   let hadInvalid = false;
   let previousRow = -1;
+  const isUnansweredTurnReply = unansweredTurnReplies();
   for (const { row, value: v } of sessionRecords(chunk, (line) => shouldParseClaudeRecord(line, true))) {
     stampRows(previousRow);
     previousRow = row;
@@ -6420,6 +6451,10 @@ function* parseSessionDelta(chunk) {
       continue;
     }
     if (isImageDisplayMetadata(v)) continue;
+    if (isUnansweredTurnReply(v)) {
+      emitObservations();
+      continue;
+    }
     const t = v && v.type;
     let ts = null;
     if (typeof v.timestamp === "string") {
@@ -6656,6 +6691,7 @@ function* parseSessionDelta(chunk) {
 function parseSessionMessages(text2) {
   const out = [];
   let hadInvalid = false;
+  const isUnansweredTurnReply = unansweredTurnReplies();
   for (const { value: v } of sessionRecords(text2, (line) => shouldParseClaudeRecord(line, false))) {
     if (!isValidClaudeSessionMessage(v)) {
       if (!hadInvalid) {
@@ -6666,6 +6702,7 @@ function parseSessionMessages(text2) {
     }
     const msgType = v && v.type || "";
     if (msgType !== "user" && msgType !== "assistant") continue;
+    if (isUnansweredTurnReply(v)) continue;
     const isMeta = !!(v && v.isMeta);
     const msg = v.message;
     if (!msg) continue;
