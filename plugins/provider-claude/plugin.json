@@ -1,7 +1,7 @@
 {
   "id": "claude",
-  "version": "1.15.3",
-  "minCodeterm": "1.24.7",
+  "version": "1.15.4",
+  "minCodeterm": "1.24.8",
   "hostApi": 2,
   "accounts": {
     "credentialFiles": [
@@ -601,7 +601,28 @@
       "storedHistory": {
         "format": "jsonl",
         "filter": {},
-        "oversized": { "keep": [["type"], ["uuid"], ["sessionId"], ["timestamp"], ["isSidechain"], ["isMeta"]] }
+        "oversized": {
+          "keep": [
+            [
+              "type"
+            ],
+            [
+              "uuid"
+            ],
+            [
+              "sessionId"
+            ],
+            [
+              "timestamp"
+            ],
+            [
+              "isSidechain"
+            ],
+            [
+              "isMeta"
+            ]
+          ]
+        }
       }
     },
     "graphNodes": {

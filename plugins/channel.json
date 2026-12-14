@@ -7,20 +7,20 @@
     {
       "id": "claude",
       "path": "provider-claude",
-      "version": "1.15.3",
-      "minCodeterm": "1.24.7"
+      "version": "1.15.4",
+      "minCodeterm": "1.24.8"
     },
     {
       "id": "codex",
       "path": "provider-codex",
-      "version": "1.14.91",
-      "minCodeterm": "1.24.0"
+      "version": "1.14.92",
+      "minCodeterm": "1.24.8"
     },
     {
       "id": "opencode",
       "path": "provider-opencode",
-      "version": "1.14.49",
-      "minCodeterm": "1.24.0"
+      "version": "1.14.50",
+      "minCodeterm": "1.24.8"
     },
     {
       "id": "cursor",
