@@ -48,7 +48,7 @@ function failTurn(ctx:RuntimeContext, state:State, turn:string|undefined, error:
   const interrupted=error.name === "MessageAbortedError";
   if (!interrupted) {
     const {content,remediation}=classifiedTurnError(error,ctx.settings.model,fallback);
-    events.push(...runtimeTurnErrorEvents(ctx.threadId!,turn,turn ? ++state.seq : state.seq,content,remediation));
+    events.push(...runtimeTurnErrorEvents(ctx.threadId!,turn,state.completed.at(-1),++state.seq,content,remediation));
   }
   if (turn) completeTurn(state,turn);
   events.push({kind:"turnState",threadId:ctx.threadId!,...(turn ? {turnId:turn} : {}),state:"idle",detail:interrupted ? "interrupted" : "failed"});

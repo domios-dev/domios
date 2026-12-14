@@ -26,7 +26,7 @@ pub(super) use turn_lifecycle::{
 
 #[path = "subscriber/bookkeeping.rs"]
 mod bookkeeping;
-pub(super) use bookkeeping::Gap as BookkeepingGap;
+pub(super) use bookkeeping::{tell, tell_in_turn, Gap as BookkeepingGap};
 
 #[path = "subscriber/reduce.rs"]
 mod reduce;

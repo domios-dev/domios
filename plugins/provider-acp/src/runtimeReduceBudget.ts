@@ -133,7 +133,11 @@ export function fitTextReduction(state:JsonValue, source:AgentEvent[]):RuntimeRe
       shift(state,events,index,text.id,stringBytes(text.content).raw);
       events.splice(index,1);
     }
-    if (thread) events.push({kind:"notice",threadId:thread,message:"ACP text omitted: runtime reduction event limit"});
+    if (thread) {
+      const {turn,seq}=state as unknown as {turn:number;seq:number};
+      events.push({kind:"chatItem",threadId:thread,item:{id:`${thread}:turn:${turn}:omitted`,seq,type:"system",systemSubtype:"runtime_warning",
+        content:"Part of this answer came too fast to show and is missing here. Ask the agent to repeat it if you need it."}});
+    }
   }
   let measured=size({state,events:[]})+Math.max(0,events.length-1);
   const candidates=events.flatMap((event,index)=>{

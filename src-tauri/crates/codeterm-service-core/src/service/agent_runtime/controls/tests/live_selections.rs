@@ -31,7 +31,19 @@ fn a_runtime_mode_request_selects_the_advertised_session_mode_and_ends_a_named_a
     .unwrap();
     super::super::super::projections::controls(&fixture.service, &session, controls);
 
-    super::super::super::full_access::finish_load(&fixture.service, &session, None);
+    // A second load of the same session has nothing new to say.
+    for _ in 0..2 {
+        super::super::super::full_access::finish_load(&fixture.service, &session, None);
+    }
+    let shown: Vec<_> = session
+        .cache
+        .lock()
+        .rows()
+        .filter(|row| row.system_subtype.as_deref() == Some("runtime_warning"))
+        .map(|row| row.content.clone())
+        .collect();
+    assert_eq!(shown.len(), 1);
+    assert!(!shown[0].contains("full_access_unavailable"), "{}", shown[0]);
     engine::publish_controls(&fixture.service, &id, &session);
     let failure = fixture
         .service
