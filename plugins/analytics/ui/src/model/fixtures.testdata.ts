@@ -5,6 +5,7 @@ import type {
   AnalyticsTokenBucket,
   AnalyticsTotals,
 } from "@codeterm/plugin-sdk";
+import type { CompareSnapshot } from "./compare";
 
 export const HOUR = 3_600;
 export const DAY = 24 * HOUR;
@@ -287,3 +288,154 @@ export function snapshotFor(groupBy: AnalyticsGroupBy, overrides: Partial<Analyt
     ...overrides,
   };
 }
+
+const EMPTY_MONEY = { state: "empty" as const, reason: "subscription_billing" as const };
+
+const CELL_HIGH = { provider: "grok", model: "grok-4.5", effort: "high" };
+const CELL_LOW = { provider: "grok", model: "grok-4.5", effort: "low" };
+
+function stats(median: number, p75: number, n: number) {
+  return { median, p75, n };
+}
+
+export type CompareFixtureKind = "data" | "empty" | "n_lt_3" | "subscription_empty_money" | "missing_weekly_pct";
+
+export function compareSnapshotFor(kind: CompareFixtureKind = "data"): CompareSnapshot {
+  if (kind === "empty") {
+    return { fairness: "same_task_id", task_cards: [], cell_summaries: [] };
+  }
+
+  if (kind === "missing_weekly_pct") {
+    return {
+      fairness: "same_task_id",
+      task_cards: [
+        {
+          task_id: "task_quota",
+          rows: [
+            {
+              cell: CELL_HIGH,
+              metrics: {
+                rounds: 1,
+                tokens_in: 100,
+                tokens_out: 50,
+                minutes: 2,
+                quota_share: { state: "empty", reason: "weekly_pct_missing" },
+                money: EMPTY_MONEY,
+              },
+            },
+          ],
+        },
+      ],
+      cell_summaries: [
+        {
+          cell: CELL_HIGH,
+          n: 1,
+          ranked: false,
+          rounds: stats(1, 1, 1),
+          tokens_in: stats(100, 100, 1),
+          tokens_out: stats(50, 50, 1),
+          minutes: stats(2, 2, 1),
+          quota_share: null,
+          money: EMPTY_MONEY,
+        },
+      ],
+    };
+  }
+
+  if (kind === "n_lt_3" || kind === "subscription_empty_money") {
+    return {
+      fairness: "same_task_id",
+      task_cards: [
+        {
+          task_id: "task_small_n",
+          rows: [
+            {
+              cell: CELL_HIGH,
+              metrics: {
+                rounds: 2,
+                tokens_in: 1200,
+                tokens_out: 800,
+                minutes: 4.5,
+                quota_share: { state: "value", pct: 1.2 },
+                money: EMPTY_MONEY,
+              },
+            },
+          ],
+        },
+      ],
+      cell_summaries: [
+        {
+          cell: CELL_HIGH,
+          n: 1,
+          ranked: false,
+          rounds: stats(2, 2, 1),
+          tokens_in: stats(1200, 1200, 1),
+          tokens_out: stats(800, 800, 1),
+          minutes: stats(4.5, 4.5, 1),
+          quota_share: stats(1.2, 1.2, 1),
+          money: EMPTY_MONEY,
+        },
+      ],
+    };
+  }
+
+  return {
+    fairness: "same_task_id",
+    task_cards: [
+      {
+        task_id: "task_example",
+        rows: [
+          {
+            cell: CELL_HIGH,
+            metrics: {
+              rounds: 2,
+              tokens_in: 1200,
+              tokens_out: 800,
+              minutes: 4.5,
+              quota_share: { state: "value", pct: 1.2 },
+              money: EMPTY_MONEY,
+            },
+          },
+          {
+            cell: CELL_LOW,
+            metrics: {
+              rounds: 3,
+              tokens_in: 900,
+              tokens_out: 700,
+              minutes: 6,
+              quota_share: { state: "value", pct: 0.8 },
+              money: EMPTY_MONEY,
+            },
+          },
+        ],
+      },
+    ],
+    cell_summaries: [
+      {
+        cell: CELL_HIGH,
+        n: 5,
+        ranked: true,
+        rank: 1,
+        rounds: stats(2, 3, 5),
+        tokens_in: stats(1200, 1400, 5),
+        tokens_out: stats(800, 900, 5),
+        minutes: stats(4.5, 5.5, 5),
+        quota_share: stats(1.2, 1.5, 5),
+        money: EMPTY_MONEY,
+      },
+      {
+        cell: CELL_LOW,
+        n: 2,
+        ranked: false,
+        rounds: stats(3, 3, 2),
+        tokens_in: stats(900, 900, 2),
+        tokens_out: stats(700, 700, 2),
+        minutes: stats(6, 6, 2),
+        quota_share: stats(0.8, 0.8, 2),
+        money: EMPTY_MONEY,
+      },
+    ],
+  };
+}
+
+

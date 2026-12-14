@@ -7,18 +7,42 @@ export interface FilterState {
   workspaces: Array<string | null>;
   teams: Array<string | null>;
   plans: Array<string | null>;
+  /** Empty means every role (Overview default). */
+  roles: Array<string | null>;
 }
 
 export type FilterGroupId = keyof FilterState;
 
-export const NO_FILTERS: FilterState = { providers: [], models: [], workspaces: [], teams: [], plans: [] };
+export const NO_FILTERS: FilterState = {
+  providers: [],
+  models: [],
+  workspaces: [],
+  teams: [],
+  plans: [],
+  roles: [],
+};
+
+/** Stable Overview Role chips; empty selection = all roles. */
+export const ROLE_FILTER_OPTIONS: Array<{ value: string | null; label: string }> = [
+  { value: "general_agent", label: "Main" },
+  { value: "orchestrator", label: "Orchestrator" },
+  { value: "planner", label: "Planner" },
+  { value: "worker", label: "Worker" },
+  { value: "curator", label: "Curator" },
+  { value: null, label: "No role" },
+];
 
 export const GROUP_BY_OPTIONS: Array<{ value: AnalyticsGroupBy; label: string }> = [
-  { value: "provider_model", label: "Harness" },
+  { value: "provider_model", label: "Model" },
+  { value: "role", label: "Role" },
   { value: "workspace", label: "Workspace" },
   { value: "team", label: "Team" },
   { value: "plan", label: "Plan" },
+  { value: "task_kind", label: "Task kind" },
 ];
+
+/** Overview Breakdown default: model tab (provider → model; effort on expand). */
+export const DEFAULT_GROUP_BY: AnalyticsGroupBy = "provider_model";
 
 export function activeFilterCount(filters: FilterState): number {
   return (Object.keys(filters) as FilterGroupId[]).reduce((sum, group) => sum + filters[group].length, 0);

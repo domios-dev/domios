@@ -1,0 +1,68 @@
+[
+  {
+    "kind": "section",
+    "title": "Unit hint",
+    "description": "A short note added beside work signals (owner, Main, heartbeat, reminders) delivered to an Orchestrator or Main tab, so the agent can start a new Overview unit or record a correction. It costs context on every such message.",
+    "fields": [
+      {
+        "kind": "toggle",
+        "key": "unit_hint",
+        "label": "Add unit hint to work signals",
+        "default": true,
+        "description": "Applies to new deliveries only. Worker tabs and replies that continue current work never get it."
+      },
+      {
+        "kind": "text",
+        "key": "unit_hint_text",
+        "label": "Hint text",
+        "default": "Unit age {unit_age}, {unit_rounds} rounds so far. If this starts new work, run `domios usage unit new` first. If it corrects or scolds prior work, run `domios usage quality record minus --reason correction` and stay on this unit.",
+        "description": "Placeholders: {unit_age} and {unit_rounds}; unknown placeholders stay literal. Empty text adds no hint."
+      }
+    ]
+  },
+  {
+    "kind": "section",
+    "title": "Better statistics",
+    "description": "Optional. Jev (the Supporter Agent) splits Orchestrator and Main work into units and judges quality alongside the agent's own unit hints and quality records, not instead of them. It costs Supporter requests.",
+    "fields": [
+      {
+        "kind": "toggle",
+        "key": "use_jev",
+        "label": "Use Jev for better statistics",
+        "default": false,
+        "description": "Needs an active Supporter adapter. Off keeps statistics from agent hints and deterministic evidence only."
+      }
+    ]
+  },
+  {
+    "kind": "section",
+    "title": "Model choice review",
+    "description": "Optional. On a schedule, an agent reviews which models and efforts your recent work used and reports advice to the General Agent. It costs one agent run per period. The run uses the default agent and model.",
+    "fields": [
+      {
+        "kind": "toggle",
+        "key": "model_choice_review",
+        "label": "Run the model choice review",
+        "default": false,
+        "description": "Turning it on or off applies immediately."
+      },
+      {
+        "kind": "select",
+        "key": "model_choice_review_frequency",
+        "label": "Frequency",
+        "default": "weekly",
+        "options": [
+          [
+            "daily",
+            "Daily"
+          ],
+          [
+            "weekly",
+            "Weekly"
+          ]
+        ],
+        "description": "Daily at 06:00, weekly on Monday at 06:00."
+      }
+    ]
+  }
+]

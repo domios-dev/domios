@@ -30,17 +30,6 @@ export function keyLabel(key: AnalyticsGroupKey, label: string | null | undefine
   return label ?? key.id;
 }
 
-export function providerKey(provider: string): AnalyticsGroupKey {
-  return provider.trim()
-    ? { dimension: "provider", id: provider }
-    : { dimension: "provider", id: null, reason: "provider_not_reported" };
-}
-
-/** The chart stacks by the Breakdown's top level, so a model key rolls up to its provider. */
-export function chartKey(key: AnalyticsGroupKey): AnalyticsGroupKey {
-  return key.dimension === "model" ? providerKey(key.provider ?? "") : key;
-}
-
 export function groupLabels(groups: readonly AnalyticsGroup[]): Map<string, string> {
   const labels = new Map<string, string>();
   const visit = (group: AnalyticsGroup) => {

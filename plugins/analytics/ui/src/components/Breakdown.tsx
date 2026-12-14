@@ -1,12 +1,36 @@
-import { Fragment, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
 import type { AnalyticsGroupBy, AnalyticsSnapshot } from "@codeterm/plugin-sdk";
 import { AnimatedNumber } from "../../../../../src/components/Canvas/missionControl/AnimatedNumber";
 import { BoardPanel, BoardPanelSection, Facts, ShowAll } from "../../../../../src/components/Canvas/missionControl/BoardPanel";
 import { spendChartToneAttr, type SpendChartTone } from "../../../../../src/components/Canvas/missionControl/spendChart";
 import { Segmented } from "../../../../../src/components/shared/Segmented";
-import { breakdown, BREAKDOWN_PREVIEW, type BreakdownRow } from "../model/breakdown";
-import { formatCompact, formatCount, formatSharePct } from "../model/format";
+import {
+  breakdown,
+  breakdownCellTitle,
+  BREAKDOWN_COLUMN_HELP,
+  BREAKDOWN_PREVIEW,
+  DEFAULT_BREAKDOWN_SORT,
+  accuracyPct,
+  formatAccuracy,
+  formatPerTask,
+  modeMetricValues,
+  formatQuotaPerTask,
+  formatTaskTime,
+  formatVolume,
+  TABLE_MODE_OPTIONS,
+  timeHeading,
+  toggleBreakdownSort,
+  valueLabelAriaLabel,
+  type BreakdownColumnKey,
+  type BreakdownRow,
+  type BreakdownSort,
+  type BreakdownSortKey,
+  type BreakdownTableMode,
+} from "../model/breakdown";
+import type { CohortLabel } from "../../../src/cohort/cohort";
+import { formatCount } from "../model/format";
 import { GROUP_BY_OPTIONS } from "../model/query";
+import { explanationFacts, valueSliceNote } from "../model/value";
 
 const HEADINGS: Record<AnalyticsGroupBy, string> = {
   provider_model: "Model",
@@ -26,140 +50,462 @@ const UNNAMED_COPY: Record<AnalyticsGroupBy, string> = {
   task_kind: "carry no task kind",
 };
 
+/**
+ * Depths always visible without a click.
+ * model tab: provider → model; Role/Workspace/Team/Plan: primary only.
+ */
+function autoRevealDepth(groupBy: AnalyticsGroupBy): number {
+  return groupBy === "provider_model" ? 1 : 0;
+}
+
+/** Same columns for every group-by. Volume columns come from the selected tree; accuracy is always a %. */
+function rowFigures(
+  row: BreakdownRow,
+  mode: BreakdownTableMode,
+): {
+  n: string;
+  rounds: string;
+  tokensIn: string;
+  tokensOut: string;
+  quota: string;
+  accuracy: string;
+  time: string;
+  valueLabel: CohortLabel | null;
+} {
+  const metrics = row.taskMetrics;
+  const tokensIn = row.totals.new_input + row.totals.read_from_cache;
+  const tokensOut = row.totals.generated;
+  if (metrics) {
+    const shown = modeMetricValues(metrics, mode);
+    return {
+      n: formatCount(metrics.tasks),
+      rounds: formatPerTask(shown.rounds),
+      tokensIn: formatVolume(tokensIn, mode),
+      tokensOut: formatVolume(tokensOut, mode),
+      quota: formatQuotaPerTask(shown.quota, metrics.quota_coverage),
+      accuracy: formatAccuracy(accuracyPct(metrics)),
+      time: formatTaskTime(shown.minutes),
+      valueLabel: row.valueLabel,
+    };
+  }
+  return {
+    n: formatVolume(row.totals.turns, mode),
+    rounds: "—",
+    tokensIn: formatVolume(tokensIn, mode),
+    tokensOut: formatVolume(tokensOut, mode),
+    quota: "—",
+    accuracy: "—",
+    time: "—",
+    valueLabel: null,
+  };
+}
+
+function ValueChip({ label, title }: { label: CohortLabel | null; title?: string }) {
+  if (!label) return <span title={title}>—</span>;
+  return (
+    <span
+      className="analytics-value-chip"
+      data-testid="analytics-value-chip"
+      data-value-label={label}
+      title={title}
+      aria-label={valueLabelAriaLabel(label)}
+    >
+      {label}
+    </span>
+  );
+}
+
+function FigureCell({
+  column,
+  row,
+  mode,
+  display,
+  children,
+}: {
+  column: BreakdownColumnKey;
+  row: BreakdownRow;
+  mode: BreakdownTableMode;
+  display: string;
+  children?: ReactNode;
+}) {
+  return (
+    <td className="mc-board-models-num" title={breakdownCellTitle(column, row, mode, display)}>
+      {children ?? display}
+    </td>
+  );
+}
+
+function metricsFacts(row: BreakdownRow, mode: BreakdownTableMode, whyButton: ReactNode): Array<{ key: string; node: ReactNode }> {
+  const figures = rowFigures(row, mode);
+  const metrics = row.taskMetrics;
+  const nLabel = metrics ? "Tasks" : "Turns";
+  return [
+    {
+      key: "n",
+      node: `${nLabel} ${figures.n}${metrics && metrics.tasks < 3 ? " · unranked" : ""}`,
+    },
+    { key: "rounds", node: `Rounds ${figures.rounds}` },
+    { key: "tin", node: `Tokens in ${figures.tokensIn}` },
+    { key: "tout", node: `Tokens out ${figures.tokensOut}` },
+    { key: "quota", node: `Quota ${figures.quota}` },
+    {
+      key: "time",
+      node: `${timeHeading(mode)} ${figures.time}${figures.time !== "—" ? " m" : ""}`,
+    },
+    { key: "accuracy", node: `Accuracy ${figures.accuracy}` },
+    {
+      key: "value",
+      node: (
+        <>
+          Value{" "}
+          <ValueChip label={figures.valueLabel} title={breakdownCellTitle("value", row, mode, "")} /> {whyButton}
+        </>
+      ),
+    },
+  ];
+}
+
+function SortHeader({
+  sortKey,
+  sort,
+  onSort,
+  title,
+  children,
+  className,
+}: {
+  sortKey: BreakdownSortKey;
+  sort: BreakdownSort;
+  onSort: (key: BreakdownSortKey) => void;
+  title?: string;
+  children: ReactNode;
+  className: string;
+}) {
+  const active = sort.key === sortKey;
+  const ariaSort = active ? (sort.dir === "asc" ? "ascending" : "descending") : "none";
+  return (
+    <th
+      scope="col"
+      className={`${className} analytics-sort-th`}
+      title={title}
+      aria-sort={ariaSort}
+      data-sort-key={sortKey}
+      data-sort-active={active ? "true" : "false"}
+      data-sort-dir={active ? sort.dir : undefined}
+    >
+      <button
+        type="button"
+        className="analytics-sort-btn"
+        onClick={() => onSort(sortKey)}
+        aria-label={`Sort by ${typeof children === "string" ? children : sortKey}${
+          active ? `, ${sort.dir === "asc" ? "ascending" : "descending"}` : ""
+        }`}
+      >
+        {children}
+        {active && <span className="analytics-sort-marker" aria-hidden="true">{sort.dir === "asc" ? "↑" : "↓"}</span>}
+      </button>
+    </th>
+  );
+}
+
 export function Breakdown({
   snapshot,
   tones,
   groupBy,
   onGroupBy,
   narrow,
+  roles,
 }: {
+  roles: readonly (string | null)[];
   snapshot: AnalyticsSnapshot;
   tones: ReadonlyMap<string, SpendChartTone>;
   groupBy: AnalyticsGroupBy;
   onGroupBy: (groupBy: AnalyticsGroupBy) => void;
   narrow: boolean;
 }) {
-  const { rows, totalTurns, unnamedTurns } = breakdown(snapshot, tones);
+  const [tableMode, setTableMode] = useState<BreakdownTableMode>("totals");
+  const [sort, setSort] = useState<BreakdownSort>(DEFAULT_BREAKDOWN_SORT);
+  const hasNormalized = (snapshot.tokens.normalized_groups?.length ?? 0) > 0;
+  const mode = hasNormalized ? tableMode : "totals";
+  const { rows, totalTurns, unnamedTurns } = breakdown(snapshot, tones, mode, sort, roles);
   const [showAll, setShowAll] = useState(false);
-  const [expanded, setExpanded] = useState<string[]>([]);
+  /** Narrow More/Less for figure details — separate from tree expand. */
+  const [detailOpen, setDetailOpen] = useState<string[]>([]);
+  /** Rows whose next child level is revealed (starts empty = collapsed). */
+  const [treeOpen, setTreeOpen] = useState<string[]>([]);
+  /** Rows whose verdict explanation is open. */
+  const [whyOpen, setWhyOpen] = useState<string[]>([]);
   const tableId = useId();
   const visible = showAll ? rows : rows.slice(0, BREAKDOWN_PREVIEW);
   const heading = HEADINGS[groupBy];
+  const revealThrough = autoRevealDepth(groupBy);
 
-  const renderRow = (row: BreakdownRow, depth: 0 | 1, index: string) => {
-    const open = expanded.includes(row.id);
+  useEffect(() => {
+    setTreeOpen([]);
+    setDetailOpen([]);
+    setWhyOpen([]);
+  }, [groupBy]);
+
+  const onSort = (key: BreakdownSortKey) => setSort((current) => toggleBreakdownSort(current, key));
+
+  const toggleTree = (id: string) =>
+    setTreeOpen((ids) => (ids.includes(id) ? ids.filter((entry) => entry !== id) : [...ids, id]));
+
+  const renderRow = (row: BreakdownRow, depth: number, index: string): ReactNode => {
+    const figuresOpen = detailOpen.includes(row.id);
     const detailId = `${tableId}-detail-${index}`;
+    const metrics = row.taskMetrics;
+    const figures = rowFigures(row, mode);
+    const nValue = metrics ? metrics.tasks : row.totals.turns;
+    const hasChildren = row.children.length > 0;
+    const childrenAutoVisible = depth < revealThrough;
+    const whyIsOpen = whyOpen.includes(row.id) && row.valueExplanation !== null;
+    const whyId = `${tableId}-why-${index}`;
+    const toggleWhy = () => setWhyOpen((ids) => (ids.includes(row.id) ? ids.filter((id) => id !== row.id) : [...ids, row.id]));
+    const whyButton = row.valueExplanation ? (
+      <button
+        type="button"
+        className="mc-board-more analytics-why-toggle"
+        data-testid="analytics-why-toggle"
+        aria-expanded={whyIsOpen}
+        aria-controls={whyIsOpen ? whyId : undefined}
+        aria-label={`${whyIsOpen ? "Hide" : "Show"} why ${row.label} is ${row.valueLabel}`}
+        onClick={toggleWhy}
+      >
+        {whyIsOpen ? "Hide why" : "Why?"}
+      </button>
+    ) : null;
+    const treeExpanded = childrenAutoVisible || treeOpen.includes(row.id);
+    const showTreeToggle = hasChildren && !childrenAutoVisible;
     return (
       <Fragment key={row.id}>
         <tr
           data-testid="analytics-breakdown-row"
           data-depth={depth}
+          data-tree-open={hasChildren ? (treeExpanded ? "true" : "false") : undefined}
           data-unassigned={row.unnamed ? "true" : "false"}
+          data-ranked={metrics ? (metrics.ranked ? "true" : "false") : undefined}
           className="mc-board-models-row"
         >
           <th scope="row" className="mc-board-models-name">
+            {showTreeToggle && (
+              <button
+                type="button"
+                className="analytics-tree-toggle"
+                data-testid="analytics-tree-toggle"
+                aria-expanded={treeExpanded}
+                aria-label={`${treeExpanded ? "Collapse" : "Expand"} ${row.label}`}
+                onClick={() => toggleTree(row.id)}
+              >
+                {treeExpanded ? "▾" : "▸"}
+              </button>
+            )}
             {row.tone !== null && <span aria-hidden="true" className="mc-board-swatch" data-tone={spendChartToneAttr(row.tone)} />}
-            <span className={depth === 1 ? "analytics-child-name" : undefined}>{row.label}</span>
+            <span className={depth > 0 ? "analytics-child-name" : undefined}>{row.label}</span>
             {narrow && (
               <button
                 type="button"
                 className="mc-board-more analytics-row-toggle"
-                aria-expanded={open}
-                aria-controls={open ? detailId : undefined}
-                aria-label={`${open ? "Hide" : "Show"} figures for ${row.label}`}
-                onClick={() => setExpanded((ids) => (open ? ids.filter((id) => id !== row.id) : [...ids, row.id]))}
+                aria-expanded={figuresOpen}
+                aria-controls={figuresOpen ? detailId : undefined}
+                aria-label={`${figuresOpen ? "Hide" : "Show"} figures for ${row.label}`}
+                onClick={() =>
+                  setDetailOpen((ids) =>
+                    figuresOpen ? ids.filter((id) => id !== row.id) : [...ids, row.id],
+                  )
+                }
               >
-                {open ? "Less" : "More"}
+                {figuresOpen ? "Less" : "More"}
               </button>
             )}
           </th>
-          <td className="mc-board-models-num">
-            <AnimatedNumber value={row.totals.new_input} format={formatCompact} />
-          </td>
-          <td className="mc-board-models-num">{formatSharePct(row.sharePct)}</td>
           {!narrow && (
             <>
-              <td className="mc-board-models-num">{formatCompact(row.totals.generated)}</td>
-              <td className="mc-board-models-num">{formatCompact(row.totals.read_from_cache)}</td>
-              <td className="mc-board-models-num">{formatCount(row.totals.turns)}</td>
+              <FigureCell column="n" row={row} mode={mode} display={figures.n} />
+              <FigureCell column="rounds" row={row} mode={mode} display={figures.rounds} />
+              <FigureCell column="tokensIn" row={row} mode={mode} display={figures.tokensIn} />
+              <FigureCell column="tokensOut" row={row} mode={mode} display={figures.tokensOut} />
+              <FigureCell column="quota" row={row} mode={mode} display={figures.quota} />
+              <FigureCell column="time" row={row} mode={mode} display={figures.time} />
+              <FigureCell column="accuracy" row={row} mode={mode} display={figures.accuracy} />
+              <FigureCell column="value" row={row} mode={mode} display="">
+                <ValueChip label={figures.valueLabel} title={breakdownCellTitle("value", row, mode, "")} /> {whyButton}
+              </FigureCell>
             </>
           )}
+          {narrow && (
+            <td
+              className="mc-board-models-num"
+              title={breakdownCellTitle("n", row, mode, figures.n)}
+            >
+              {nValue > 0 ? <AnimatedNumber value={nValue} format={formatCount} /> : "—"}
+            </td>
+          )}
         </tr>
-        {narrow && open && (
+        {narrow && figuresOpen && (
           <tr id={detailId} className="analytics-breakdown-detail">
-            <td colSpan={3}>
-              <Facts
-                items={[
-                  { key: "generated", node: `Generated ${formatCompact(row.totals.generated)}` },
-                  { key: "cache", node: `Cache ${formatCompact(row.totals.read_from_cache)}` },
-                  { key: "turns", node: `Turns ${formatCount(row.totals.turns)}` },
-                ]}
-              />
+            <td colSpan={2}>
+              <Facts items={metricsFacts(row, mode, whyButton)} />
             </td>
           </tr>
         )}
+        {whyIsOpen && row.valueExplanation && (
+          <tr id={whyId} className="analytics-breakdown-detail analytics-why" data-testid="analytics-why">
+            <td colSpan={narrow ? 2 : 9}>
+              <dl className="analytics-why-list">
+                {explanationFacts(row.valueExplanation).map((fact) => (
+                  <Fragment key={fact.key}>
+                    <dt>{fact.label}</dt>
+                    {fact.lines.map((line, i) => (
+                      <dd key={i}>{line}</dd>
+                    ))}
+                  </Fragment>
+                ))}
+              </dl>
+            </td>
+          </tr>
+        )}
+        {treeExpanded &&
+          row.children.map((child, childIndex) => renderRow(child, depth + 1, `${index}-${childIndex}`))}
       </Fragment>
     );
   };
 
   return (
-    <BoardPanel
-      testId="analytics-breakdown"
-      title="Breakdown"
-      meta={
-        <Segmented
-          value={groupBy}
-          options={GROUP_BY_OPTIONS}
-          onChange={onGroupBy}
-          aria-label="Group by"
-          data-testid="analytics-group-by"
-          className="analytics-seg"
-          height={narrow ? 36 : 24}
-        />
-      }
-    >
+    <BoardPanel testId="analytics-breakdown" title="Breakdown">
       <BoardPanelSection>
+        <div className="analytics-breakdown-toolbar" data-testid="analytics-breakdown-toolbar">
+          <Segmented
+            value={groupBy}
+            options={GROUP_BY_OPTIONS}
+            onChange={onGroupBy}
+            aria-label="Group by"
+            data-testid="analytics-group-by"
+            className="analytics-seg analytics-group-by"
+            height={narrow ? 36 : 24}
+          />
+          {hasNormalized && (
+            <Segmented
+              value={mode}
+              options={TABLE_MODE_OPTIONS}
+              onChange={setTableMode}
+              aria-label="Table mode"
+              data-testid="analytics-table-mode"
+              className="analytics-seg analytics-table-mode"
+              height={narrow ? 36 : 24}
+            />
+          )}
+        </div>
         {rows.length === 0 ? (
           <p data-testid="analytics-breakdown-empty" className="mc-board-note">
             No turns recorded in this range.
           </p>
         ) : (
-          <table id={tableId} className="mc-board-models-table analytics-breakdown">
-            <caption className="analytics-sr">New input by {heading.toLowerCase()}</caption>
+          <table
+            id={tableId}
+            className="mc-board-models-table analytics-breakdown"
+            data-sort-key={sort.key}
+            data-sort-dir={sort.dir}
+          >
+            <caption className="analytics-sr">Breakdown by {heading.toLowerCase()}</caption>
             <thead>
               <tr>
-                <th scope="col" className="mc-board-models-name">
+                <SortHeader
+                  sortKey="name"
+                  sort={sort}
+                  onSort={onSort}
+                  className="mc-board-models-name"
+                >
                   {heading}
-                </th>
-                <th scope="col" className="mc-board-models-num">
-                  new input
-                </th>
-                <th scope="col" className="mc-board-models-num">
-                  share
-                </th>
-                {!narrow && (
+                </SortHeader>
+                {narrow ? (
+                  <SortHeader
+                    sortKey="n"
+                    sort={sort}
+                    onSort={onSort}
+                    title={BREAKDOWN_COLUMN_HELP.n}
+                    className="mc-board-models-num"
+                  >
+                    n
+                  </SortHeader>
+                ) : (
                   <>
-                    <th scope="col" className="mc-board-models-num">
-                      generated
-                    </th>
-                    <th scope="col" className="mc-board-models-num">
-                      cache
-                    </th>
-                    <th scope="col" className="mc-board-models-num">
-                      turns
-                    </th>
+                    <SortHeader
+                      sortKey="n"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.n}
+                      className="mc-board-models-num"
+                    >
+                      n
+                    </SortHeader>
+                    <SortHeader
+                      sortKey="rounds"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.rounds}
+                      className="mc-board-models-num"
+                    >
+                      Rounds
+                    </SortHeader>
+                    <SortHeader
+                      sortKey="tokensIn"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.tokensIn}
+                      className="mc-board-models-num"
+                    >
+                      Tokens in
+                    </SortHeader>
+                    <SortHeader
+                      sortKey="tokensOut"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.tokensOut}
+                      className="mc-board-models-num"
+                    >
+                      Tokens out
+                    </SortHeader>
+                    <SortHeader
+                      sortKey="quota"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.quota}
+                      className="mc-board-models-num"
+                    >
+                      Quota
+                    </SortHeader>
+                    <SortHeader
+                      sortKey="time"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.time}
+                      className="mc-board-models-num"
+                    >
+                      {timeHeading(mode)}
+                    </SortHeader>
+                    <SortHeader
+                      sortKey="accuracy"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.accuracy}
+                      className="mc-board-models-num"
+                    >
+                      Accuracy
+                    </SortHeader>
+                    <SortHeader
+                      sortKey="value"
+                      sort={sort}
+                      onSort={onSort}
+                      title={BREAKDOWN_COLUMN_HELP.value}
+                      className="mc-board-models-num"
+                    >
+                      Value
+                    </SortHeader>
                   </>
                 )}
               </tr>
             </thead>
-            <tbody>
-              {visible.map((parent, index) => (
-                <Fragment key={parent.id}>
-                  {renderRow(parent, 0, String(index))}
-                  {parent.children.map((child, childIndex) => renderRow(child, 1, `${index}-${childIndex}`))}
-                </Fragment>
-              ))}
-            </tbody>
+            <tbody>{visible.map((parent, index) => renderRow(parent, 0, String(index)))}</tbody>
           </table>
         )}
         <ShowAll
@@ -173,7 +519,9 @@ export function Breakdown({
         <p className="mc-board-caption">
           {unnamedTurns > 0 &&
             `${formatCount(unnamedTurns)} of ${formatCount(totalTurns)} turns ${UNNAMED_COPY[groupBy]}; they keep their own row and are never assigned elsewhere. `}
-          Share is of all new input in range.
+          Columns stay the same for every group-by. Totals keeps volume sums; Per task divides each volume by that row's task
+          count. n is tasks when task-linked, otherwise turns. Accuracy is the first-pass rate (100% when empty). {valueSliceNote(roles)} Click a column header to sort siblings. Header hover explains the column;
+          row hover says why that cell is labelled. No money column under subscription.
         </p>
       </BoardPanelSection>
     </BoardPanel>
