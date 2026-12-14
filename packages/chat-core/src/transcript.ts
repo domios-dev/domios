@@ -1,3 +1,4 @@
+import { withoutRepeatedCommands } from "./commandEcho";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
@@ -145,10 +146,10 @@ export function transcriptSourceRows(state: TranscriptState): NormalizedChatMess
   const batches = expanded
     ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
     : segments.map((segment) => segment.rows);
-  const rows = mergeBatchesById(
+  const rows = withoutRepeatedCommands(mergeBatchesById(
     batches,
     (index) => (segments[index].kind === "snapshot" ? "snapshot" : "delta"),
-  );
+  ));
   sourceRowsCache.set(state, rows);
   return rows;
 }
