@@ -11,6 +11,7 @@ import {
   type HistorySentinelController,
   type HistorySentinelObserverFactory,
 } from "./chatHistorySentinelModel";
+import { chatScrollKeyDirection } from "./chatScrollGesture";
 
 export type ChatHistoryLoadSource = "sentinel" | "manual";
 
@@ -21,7 +22,7 @@ export interface ChatHistoryTopSentinelProps {
   hasMore: boolean;
   loading: boolean;
   stalled: boolean;
-  /** The last step found nothing to show or failed; the reader decides whether to look further. */
+  /** The last step ended at its limit or failed; the reader decides whether to look further. */
   resting?: boolean;
   /** The reader paged all the way back to the first message. */
   beginning?: boolean;
@@ -30,7 +31,11 @@ export interface ChatHistoryTopSentinelProps {
   olderMessageLabel: string;
   progressLabel?: string;
   sessionKey: string;
-  onLoadOlder: (source?: ChatHistoryLoadSource) => void;
+  userScrollingRef?: RefObject<boolean>;
+  /** The reader scrolled up by hand, which also asks a resting history to go on. */
+  onReadUp?: () => void;
+  /** Answers false when there was nothing to start. */
+  onLoadOlder: (source: ChatHistoryLoadSource) => boolean | void;
   createObserver?: HistorySentinelObserverFactory;
 }
 
@@ -40,21 +45,21 @@ function useChatHistorySentinel({
   mounted,
   sessionKey,
   config,
+  userScrollingRef,
+  onReadUp,
   onLoad,
   createObserver,
-}: {
-  scrollRef: RefObject<HTMLDivElement | null>;
+}: Pick<ChatHistoryTopSentinelProps, "scrollRef" | "sessionKey" | "userScrollingRef" | "onReadUp" | "createObserver"> & {
   sentinelRef: RefObject<HTMLDivElement | null>;
   mounted: boolean;
-  sessionKey: string;
   config: ChatHistorySentinelConfig;
-  onLoad: () => void;
-  createObserver?: HistorySentinelObserverFactory;
+  onLoad: () => boolean | void;
 }) {
   const controllerRef = useRef<HistorySentinelController | null>(null);
   const latestConfigRef = useRef(config);
   latestConfigRef.current = config;
   const latestOnLoad = useLatestCallback(onLoad, []);
+  const latestOnReadUp = useLatestCallback(() => onReadUp?.(), []);
 
   useEffect(() => {
     if (!mounted) return;
@@ -68,11 +73,30 @@ function useChatHistorySentinel({
       createObserver,
     });
     controllerRef.current = controller;
-    return () => {
-      controller.dispose();
-      if (controllerRef.current === controller) controllerRef.current = null;
+    const scroller = scrollRef.current;
+    let top = scroller?.scrollTop ?? 0;
+    const onScroll = () => {
+      const up = scroller!.scrollTop < top;
+      top = scroller!.scrollTop;
+      if (up && userScrollingRef?.current) latestOnReadUp();
+      controller.ask();
     };
-  }, [createObserver, latestOnLoad, mounted, scrollRef, sentinelRef, sessionKey]);
+    // At the very top nothing scrolls any more, so the wheel and the keys speak for the reader.
+    const onWheel = (event: WheelEvent) => { if (event.deltaY < 0 && !event.ctrlKey) latestOnReadUp(); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.target === scroller && chatScrollKeyDirection(event.code, event.shiftKey) < 0) latestOnReadUp();
+    };
+    scroller?.addEventListener("scroll", onScroll, { passive: true });
+    scroller?.addEventListener("wheel", onWheel, { passive: true });
+    scroller?.addEventListener("keydown", onKey);
+    return () => {
+      scroller?.removeEventListener("scroll", onScroll);
+      scroller?.removeEventListener("wheel", onWheel);
+      scroller?.removeEventListener("keydown", onKey);
+      controller.dispose();
+      controllerRef.current = null;
+    };
+  }, [createObserver, latestOnLoad, latestOnReadUp, mounted, scrollRef, sentinelRef, sessionKey, userScrollingRef]);
 
   const { active, hasMore, loading, paused, focusSuspended, stalled } = config;
   useEffect(() => {
@@ -95,6 +119,8 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   olderMessageLabel,
   progressLabel = "Loading earlier messages",
   sessionKey,
+  userScrollingRef,
+  onReadUp,
   onLoadOlder,
   createObserver,
 }: ChatHistoryTopSentinelProps) {
@@ -113,14 +139,15 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
   };
   const sentinelConfigRef = useRef(sentinelConfig);
   sentinelConfigRef.current = sentinelConfig;
-  const handleAutoLoad = useLatestCallback(() => onLoadOlder("sentinel"), [onLoadOlder]);
   const controllerRef = useChatHistorySentinel({
+    userScrollingRef,
+    onReadUp,
     scrollRef,
     sentinelRef,
     mounted: showHistoryRail,
     sessionKey,
     config: sentinelConfig,
-    onLoad: handleAutoLoad,
+    onLoad: () => onLoadOlder("sentinel"),
     createObserver,
   });
 
@@ -178,9 +205,7 @@ export const ChatHistoryTopSentinel = memo(function ChatHistoryTopSentinel({
                 controllerRef.current?.update({ ...sentinelConfigRef.current, focusSuspended: false });
               }}
               onClick={() => {
-                if (loading) return;
-                controllerRef.current?.notifyManualLoad();
-                onLoadOlder("manual");
+                if (!loading) onLoadOlder("manual");
               }}
             >
               {focusedLoading && (

@@ -269,7 +269,7 @@ async function main() {
     newerCount = 0;
     newerReveals = 0;
     const readingAt = nativeTop;
-    await act(async () => hook.prepareForHistoryPrepend(true));
+    await act(async () => hook.detach());
     newerCount = 100;
     height += 1200;
     await act(async () => root.render(<Fixture active revision={15} firstId="older-1" />));
@@ -278,7 +278,7 @@ async function main() {
     assert.equal(followTail.current, false);
 
     // Repeating past the reading cap continues sliding older without bouncing.
-    await act(async () => hook.prepareForHistoryPrepend(true));
+    await act(async () => hook.detach());
     newerCount = 200;
     await act(async () => root.render(<Fixture active revision={16} firstId="older-2" />));
     assert.equal(nativeTop, readingAt + 1200);

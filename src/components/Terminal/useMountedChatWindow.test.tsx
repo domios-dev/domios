@@ -43,6 +43,8 @@ function offset(element: HTMLElement): number {
   return top;
 }
 
+/** Raised when older rows join the top row, as its member count does in the chat. */
+let topVersion = 0;
 function Harness({ active }: { active: boolean }) {
   renders += 1;
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -51,7 +53,7 @@ function Harness({ active }: { active: boolean }) {
   const contentVersion = useMemo(() => ({ rows, range: mountApi.range, revision: mountApi.revision }),
     [rows, mountApi.range.start, mountApi.range.end, mountApi.revision]);
   scrollApi = useChatScroll({ scrollRef, sessionKey: SESSION, active, loading,
-    onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion: rows[0]?.msg.id, followTailRef: followTail });
+    onViewportChange: mountApi.syncViewport, messageCount: rows.length, contentVersion, prependVersion: `${rows[0]?.msg.id}:${topVersion}`, followTailRef: followTail });
   useLayoutEffect(() => {
     const el = scrollRef.current!;
     firstPaint ??= { top: el.scrollTop, maximum: el.scrollHeight - el.clientHeight };
@@ -398,11 +400,18 @@ describe("mounted chat wiring", () => {
     const before = below();
     const older = { msg: { id: "older", sourceMessageId: "older-source" }, height: 200 };
     for (const { above, height } of [{ above: [], height: 180 }, { above: [older], height: 420 }]) {
-      await act(async () => scrollApi.prepareForHistoryPrepend(true));
+      topVersion += 1;
       rows = [...above, ...rows.map((row) => row.msg.id === "m0" ? { ...row, height } : row)];
       await render();
       expect(below()).toBe(before);
     }
+  });
+  it("holds the top row itself when it changes height without older rows", async () => {
+    await render();
+    await move(0);
+    rows = rows.map((row) => row.msg.id === "m0" ? { ...row, height: 300 } : row);
+    await render();
+    expect(scroller().scrollTop).toBe(0);
   });
   it("holds a detached anchor through row growth, prepend and warm return", async () => {
     await render();
@@ -413,7 +422,6 @@ describe("mounted chat wiring", () => {
     rows = rows.map((row) => row.msg.id === mounted()[0].dataset.messageId ? { ...row, height: 700 } : row);
     await render();
     expect(host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!.offsetTop - scroller().scrollTop).toBe(before);
-    await act(async () => scrollApi.prepareForHistoryPrepend());
     rows = [{ msg: { id: "older", sourceMessageId: "older-source" }, height: 200 }, ...rows];
     await render();
     expect(host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!.offsetTop - scroller().scrollTop).toBe(before);

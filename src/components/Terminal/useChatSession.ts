@@ -134,8 +134,6 @@ export function useChatSession({
   showLiveTools = false,
   activityKind,
   mountedRangeKeysRef,
-  userScrollingRef,
-  beforeRevealRef,
 }: {
   tabId: string;
   cwd?: string | null;
@@ -162,8 +160,6 @@ export function useChatSession({
   /** The tab's agent activity; a turn ending re-reads held system sends once. */
   activityKind?: TabActivity["kind"];
   mountedRangeKeysRef?: MutableRefObject<MountedEnrichRange | null>;
-  userScrollingRef?: MutableRefObject<boolean>;
-  beforeRevealRef?: MutableRefObject<(() => void) | null>;
 }) {
   const activatedRef = useRef(false);
   if (active) activatedRef.current = true;
@@ -532,8 +528,6 @@ export function useChatSession({
     transcriptOrder,
     liveToolsScope: showLiveTools ? `${windowKey}|${sessionBindingNonce ?? ""}` : null,
     mountedRangeKeysRef,
-    userScrollingRef,
-    beforeRevealRef,
     cwd,
     queueSendsBehindTurn,
     localAttempt,
@@ -1002,6 +996,10 @@ export function useChatSession({
     canBackfillOlder: view.canBackfillOlder || historyLoading,
     backfillLoading: view.backfillLoading || historyLoading,
     backfillNotice: view.backfillNotice,
+    olderResting: view.olderResting,
+    olderRowsRead: view.olderRowsRead,
+    revealReadRows: view.revealReadRows,
+    resumeOlder: view.resumeOlder,
     loadOlder: view.loadOlder,
     loadHistoryGap: view.loadHistoryGap,
     showLatest: view.showLatest,

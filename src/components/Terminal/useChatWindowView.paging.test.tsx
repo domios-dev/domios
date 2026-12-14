@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createTranscriptState, reduceTranscript, type NormalizedChatMessage } from "@codeterm/chat-core";
 import { HistoryGapProvider, TimelineMarkerRow } from "@codeterm/chat-ui";
 import { clearTranscriptWindows, transcriptWindowKey, useTranscriptWindow } from "./transcriptStore";
-import { useChatWindowView } from "./useChatWindowView";
+import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const authority = { sourceSessionId: "paging", sessionBindingNonce: "nonce" };
@@ -48,6 +48,7 @@ async function mount(start: number, end: number, loadedRows = rows(start, end),
         return { cursor: from, consumedBytes: 0, rows: messages.length, messages };
       },
     });
+    useOlderRowsReveal(view, false);
     return <><button onClick={() => void view.loadOlder()}>{view.olderMessageLabel}</button>
       <output>{view.enrichedMessages.map(entry => entry.msg.id).join(",")}</output></>;
   }

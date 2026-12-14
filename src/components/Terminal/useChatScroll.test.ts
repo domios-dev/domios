@@ -87,7 +87,6 @@ async function main(): Promise<void> {
   await render(root, 2, 2);
   assertScrollTop(scroll, 599, "new canonical content never moves a detached viewport");
 
-  await act(async () => hookResult!.prepareForHistoryPrepend());
   setGeometry(scroll, { scrollHeight: 1250, clientHeight: 400 });
   await render(root, 3, 3);
   assertScrollTop(scroll, 599, "an intervening live update does not consume or move the prepend snapshot");

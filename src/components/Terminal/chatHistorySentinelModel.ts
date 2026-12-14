@@ -1,11 +1,6 @@
 /** Older rows are asked for while the top of the loaded ones is still two screens above the reader. */
 export const HISTORY_SENTINEL_ROOT_MARGIN = "200% 0px 0px 0px";
 
-export interface ChatHistorySentinelState {
-  intersecting: boolean;
-  armed: boolean;
-}
-
 export interface ChatHistorySentinelConfig {
   active: boolean;
   hasMore: boolean;
@@ -13,16 +8,6 @@ export interface ChatHistorySentinelConfig {
   paused: boolean;
   focusSuspended?: boolean;
   stalled: boolean;
-}
-
-export type ChatHistorySentinelEvent =
-  | { kind: "intersection"; isIntersecting: boolean }
-  | { kind: "sync" }
-  | { kind: "manual_load" };
-
-export interface ChatHistorySentinelStep {
-  state: ChatHistorySentinelState;
-  shouldLoad: boolean;
 }
 
 export interface HistorySentinelObserverOptions {
@@ -40,49 +25,6 @@ export type HistorySentinelObserverFactory = (
   callback: (isIntersecting: boolean) => void,
   options: HistorySentinelObserverOptions,
 ) => HistorySentinelObserver;
-
-export function createChatHistorySentinelState(): ChatHistorySentinelState {
-  return { intersecting: false, armed: true };
-}
-
-export function canTriggerHistorySentinel(config: ChatHistorySentinelConfig): boolean {
-  return config.active && config.hasMore && !config.loading && !config.paused && !config.focusSuspended && !config.stalled;
-}
-
-export function reduceChatHistorySentinel(
-  state: ChatHistorySentinelState,
-  event: ChatHistorySentinelEvent,
-  config: ChatHistorySentinelConfig,
-): ChatHistorySentinelStep {
-  if (!config.active || !config.hasMore) {
-    return { state: createChatHistorySentinelState(), shouldLoad: false };
-  }
-  if (event.kind === "manual_load") {
-    return {
-      state: { intersecting: state.intersecting, armed: state.intersecting ? false : state.armed },
-      shouldLoad: false,
-    };
-  }
-  if (event.kind === "intersection") {
-    if (!event.isIntersecting) {
-      return { state: { intersecting: false, armed: true }, shouldLoad: false };
-    }
-    if (config.loading || config.focusSuspended) {
-      return { state: { intersecting: true, armed: false }, shouldLoad: false };
-    }
-    if (state.armed && canTriggerHistorySentinel(config)) {
-      return { state: { intersecting: true, armed: false }, shouldLoad: true };
-    }
-    return { state: { intersecting: true, armed: state.armed }, shouldLoad: false };
-  }
-  if ((config.loading || config.focusSuspended) && state.intersecting) {
-    return { state: { intersecting: true, armed: false }, shouldLoad: false };
-  }
-  if (state.intersecting && state.armed && canTriggerHistorySentinel(config)) {
-    return { state: { intersecting: true, armed: false }, shouldLoad: true };
-  }
-  return { state, shouldLoad: false };
-}
 
 export function browserHistorySentinelObserverFactory(
   callback: (isIntersecting: boolean) => void,
@@ -102,75 +44,60 @@ export function browserHistorySentinelObserverFactory(
 
 export interface HistorySentinelController {
   update(config: ChatHistorySentinelConfig): void;
-  notifyManualLoad(): void;
+  /** Asks for a step if the top is near and the last reach has not had one. */
+  ask(): void;
   dispose(): void;
 }
 
+/** One step per reach of the top. `onLoad` answers false when it started nothing, and the reach then still counts. */
 export function createHistorySentinelController({
   root,
   target,
   config,
   onLoad,
   createObserver = browserHistorySentinelObserverFactory,
-  rootMargin = HISTORY_SENTINEL_ROOT_MARGIN,
 }: {
   root: Element | null;
   target: Element;
   config: ChatHistorySentinelConfig;
-  onLoad: () => void;
+  onLoad: () => boolean | void;
   createObserver?: HistorySentinelObserverFactory;
-  rootMargin?: string;
 }): HistorySentinelController {
-  let state = createChatHistorySentinelState();
   let current = config;
   let observer: HistorySentinelObserver | null = null;
-  let disposed = false;
+  let near = false;
+  let asked = false;
 
   const detach = () => {
-    if (observer) {
-      observer.disconnect();
-      observer = null;
-    }
-    state = createChatHistorySentinelState();
+    observer?.disconnect();
+    observer = null;
+    near = asked = false;
   };
-
+  const ask = () => {
+    if (!near) return;
+    if (current.focusSuspended) asked = true;
+    if (asked || current.loading || current.paused || current.stalled) return;
+    asked = onLoad() !== false;
+  };
   const attach = () => {
-    if (observer || disposed || !current.active || !current.hasMore) return;
     const instance = createObserver((isIntersecting) => {
-      if (disposed || observer !== instance) return;
-      const step = reduceChatHistorySentinel(state, { kind: "intersection", isIntersecting }, current);
-      state = step.state;
-      if (step.shouldLoad) onLoad();
-    }, { root, rootMargin, threshold: 0 });
+      if (observer !== instance) return;
+      near = isIntersecting;
+      asked &&= near;
+      ask();
+    }, { root, rootMargin: HISTORY_SENTINEL_ROOT_MARGIN, threshold: 0 });
     observer = instance;
     instance.observe(target);
   };
-
-  attach();
-
-  return {
-    update(nextConfig) {
-      if (disposed) return;
-      const loaded = current.loading && !nextConfig.loading;
-      current = nextConfig;
-      // A finished load moved the rows: a new observer reports where the top is now, and the next step follows if it is still near.
-      if (!current.active || !current.hasMore || loaded) detach();
-      if (!current.active || !current.hasMore) return;
-      if (!observer) {
-        attach();
-        return;
-      }
-      const step = reduceChatHistorySentinel(state, { kind: "sync" }, current);
-      state = step.state;
-      if (step.shouldLoad) onLoad();
-    },
-    notifyManualLoad() {
-      if (disposed) return;
-      state = reduceChatHistorySentinel(state, { kind: "manual_load" }, current).state;
-    },
-    dispose() {
-      disposed = true;
-      detach();
-    },
+  const update = (next: ChatHistorySentinelConfig) => {
+    // A finished load moved the rows: a new observer reports where the top is now, and the next step follows if it is still near.
+    if (!next.active || !next.hasMore || (current.loading && !next.loading)) detach();
+    current = next;
+    if (!next.active || !next.hasMore) return;
+    if (observer) ask();
+    else attach();
   };
+  update(config);
+
+  return { update, ask, dispose: detach };
 }

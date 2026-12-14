@@ -5,7 +5,7 @@ import { transcriptRowCount, type NormalizedChatMessage, type TimelineItem } fro
 import { timelineSourceIds } from "./chatPagingModel";
 import type { MountedEnrichRange } from "./chatViewportEnrichment";
 import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
-import { useChatWindowView } from "./useChatWindowView";
+import { useChatWindowView, useOlderRowsReveal } from "./useChatWindowView";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const MB = 1024 * 1024;
@@ -45,7 +45,8 @@ async function mount(pages: number, pageAt = storedPage) {
     followTail = useRef(true);
     const { anchorKey, transcript } = useTranscriptWindow(KEY);
     view = useChatWindowView({ tabId: "huge", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage,
-      userScrollingRef: userScrolling, mountedRangeKeysRef: mountedRange });
+      mountedRangeKeysRef: mountedRange });
+    useOlderRowsReveal(view, userScrolling.current);
     return null;
   }
   root = createRoot(document.createElement("div"));

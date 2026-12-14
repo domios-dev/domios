@@ -9,6 +9,9 @@ export interface ChatContentAnchor {
   key: string;
   ordinal: number;
   offset: number;
+  /** Set when this is the top row, whose run of commands an older page may continue: held by the next row instead,
+   *  such a run grows upward and nothing being read moves. */
+  below?: ChatContentAnchor;
 }
 
 /** `top`/`height` frame the whole row for visibility; `contentTop` is the message body, which a day separator above it never shifts. */
@@ -35,14 +38,6 @@ export function chatAnchorIdentities(messages: readonly { id: string; sourceMess
 
 export function captureChatAnchor(rows: readonly ChatAnchorGeometry[], scrollTop: number): ChatContentAnchor | null {
   const row = rows[chatVisibleAnchorIndex(rows, scrollTop)];
-  return row ? { id: row.id, key: row.key, ordinal: row.ordinal, offset: anchorTop(row) - scrollTop } : null;
-}
-
-/** The anchor while older rows arrive: never the top row, because an older page may continue its run of commands.
- *  Held by the row below it, such a run grows upward and nothing being read moves. */
-export function captureChatPrependAnchor(rows: readonly ChatAnchorGeometry[], scrollTop: number): ChatContentAnchor | null {
-  const index = chatVisibleAnchorIndex(rows, scrollTop);
-  const row = rows[index === 0 && rows.length > 1 ? 1 : index];
   return row ? { id: row.id, key: row.key, ordinal: row.ordinal, offset: anchorTop(row) - scrollTop } : null;
 }
 

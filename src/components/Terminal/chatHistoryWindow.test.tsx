@@ -184,7 +184,6 @@ function HistoryHarness({ cacheKey }: { cacheKey: string }) {
   }, [cacheKey]);
 
   const loadOlder = useCallback(() => {
-    scrollAuthority.prepareForHistoryPrepend();
     if (range.start > 0) {
       setWindowAnchorKey(slideChatWindowOlder(timeline, windowAnchorKey));
       return;

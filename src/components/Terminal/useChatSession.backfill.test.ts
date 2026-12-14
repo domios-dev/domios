@@ -42,7 +42,7 @@ interface HookView {
   hiddenOlder: number;
   canBackfillOlder: boolean;
   backfillLoading: boolean;
-  loadOlder: () => Promise<void> | void;
+  loadOlder: () => unknown;
   showLatest: () => void;
 }
 
@@ -58,6 +58,7 @@ async function main(): Promise<void> {
   setupHookDom();
   const bridge = await import("../../lib/bridge");
   const { useChatSession } = await import("./useChatSession");
+  const { useOlderRowsReveal } = await import("./useChatWindowView");
   const { CHAT_PAGE_SIZE, CHAT_READING_SIZE } = await import("./chatPagingModel");
   const { clearTranscriptWindows } = await import("./transcriptStore");
 
@@ -107,6 +108,7 @@ async function main(): Promise<void> {
       sessionBindingNonce: "nonce-1",
       active: true,
     });
+    useOlderRowsReveal(session, false);
     view = {
       loading: session.loading,
       allMessages: session.allMessages,

@@ -7,6 +7,7 @@ import type { NormalizedChatMessage } from "@codeterm/chat-core";
 import { __setInvokeForTest, __setListenForTest } from "../../lib/bridge";
 import { clearTranscriptWindows } from "./transcriptStore";
 import { useChatSession } from "./useChatSession";
+import { useOlderRowsReveal } from "./useChatWindowView";
 
 const rows = (start: number, end: number): NormalizedChatMessage[] => Array.from({ length: end - start }, (_, index) => ({
   id: `item-${start + index}`, type: "assistant", content: `answer-${start + index}`,
@@ -40,13 +41,14 @@ test("empty consumed backfill page advances to an older visible page", async () 
   let chat: ReturnType<typeof useChatSession> | undefined;
   function Harness() {
     chat = useChatSession({ tabId: "history", agentSessionId: "session", sessionBindingNonce: "nonce" });
+    useOlderRowsReveal(chat, false);
     return createElement("output", null, chat.allMessages.map((row) => row.content).join(","));
   }
   const host = document.createElement("main");
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(Harness)));
-    let completion: Promise<void> | undefined;
+    let completion: unknown;
     await act(async () => { completion = chat?.loadOlder(); });
     assert.deepEqual(requests, [800_000, 403_000]);
     assert.equal(chat?.backfillLoading, true);
@@ -91,6 +93,7 @@ test("recovery snapshot keeps the detached reader's loaded row visible", async (
   let chat: ReturnType<typeof useChatSession> | undefined;
   function Harness() {
     chat = useChatSession({ tabId: "reader", agentSessionId: "session", sessionBindingNonce: "nonce" });
+    useOlderRowsReveal(chat, false);
     return createElement("output", null, chat.enrichedMessages.map((row) => row.msg.content).join(","));
   }
   const host = document.createElement("main");
@@ -141,6 +144,7 @@ test("rows from the host's session log join above the loaded ones and end with w
   let chat: ReturnType<typeof useChatSession> | undefined;
   function Harness() {
     chat = useChatSession({ tabId: "logged", agentSessionId: "session", sessionBindingNonce: "nonce" });
+    useOlderRowsReveal(chat, false);
     return null;
   }
   const root = createRoot(document.createElement("main"));
