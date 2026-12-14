@@ -232,22 +232,6 @@ export function createStderrTail() {
   };
 }
 
-export function paginateHistoryItems(mapped, params = {}, pageLimit = 100) {
-  const offset = params.cursor ? Number.parseInt(String(params.cursor), 10) : 0;
-  if (!Number.isSafeInteger(offset) || offset < 0 || offset > mapped.length) {
-    return { ok: false, reason: "Invalid history cursor" };
-  }
-  if (params.order === "desc") {
-    const end = mapped.length - offset;
-    const start = Math.max(0, end - pageLimit);
-    const items = mapped.slice(start, end);
-    return { ok: true, items, nextCursor: start > 0 ? String(offset + items.length) : null };
-  }
-  const items = mapped.slice(offset, offset + pageLimit);
-  const nextOffset = offset + items.length;
-  return { ok: true, items, nextCursor: nextOffset < mapped.length ? String(nextOffset) : null };
-}
-
 export function buildTurnUserPrompt(text, attachments = [], { sessionId = "", uuid = "", fsPort = fs, signal = null } = {}) {
   const userMessage = buildTurnUserMessage(text, attachments, { sessionId, uuid, fsPort });
   const channel = createTurnPromptChannel({ signal });
@@ -555,6 +539,17 @@ export function mapHistoryMessages(
     if (!raw || typeof raw !== "object") continue;
     const baseId = typeof raw.uuid === "string" && raw.uuid ? raw.uuid : `hist-${i + 1}`;
     const timestamp = typeof raw.timestamp === "string" ? raw.timestamp : undefined;
+
+    if (raw.type === "oversized_record") {
+      rows.push({
+        id: baseId,
+        seq: ++seq,
+        type: "system",
+        content: "[content truncated: history item exceeds display budget]",
+        ...(timestamp ? { timestamp } : {}),
+      });
+      continue;
+    }
 
     if (raw.type === "system") {
       if (raw.subtype === "compact_boundary") {

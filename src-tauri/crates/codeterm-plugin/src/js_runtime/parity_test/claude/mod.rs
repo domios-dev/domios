@@ -23,6 +23,7 @@ mod permission_request;
 mod pre_trust;
 mod sessions;
 mod signals;
+mod stored_history;
 mod switch_confirmation;
 mod usage_limits;
 mod usage_sources;

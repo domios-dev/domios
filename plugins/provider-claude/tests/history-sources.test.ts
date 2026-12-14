@@ -1,0 +1,199 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { ChatMsg } from "@codeterm/plugin-sdk";
+import {
+  createTranscriptState, reduceTranscript, transcriptBackfillCursor, transcriptRows,
+} from "../../../packages/chat-core/src/transcript";
+import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
+import { mapHistoryMessages } from "../sdk-host/messages.mjs";
+import {
+  MAX_RECORD_BYTES, StaleHistoryCursor, WINDOW_BYTES, holdsUserMessage, readHistoryPage,
+} from "../sdk-host/transcriptWindow.mjs";
+import { runtimeStoredRecords } from "../src/runtimeStoredHistory";
+import { scriptedSession, SESSION, storeTranscript } from "./scripted-session";
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "claude-history-"));
+const cwd = path.join(root, "work");
+const env = { CLAUDE_CONFIG_DIR: path.join(root, "config") };
+const ROWS = 200;
+
+type Entry = Record<string, any>;
+const store = (records: readonly object[]) => storeTranscript(env.CLAUDE_CONFIG_DIR, cwd, SESSION, records);
+const page = (cursor: string | null = null, rows = ROWS) => readHistoryPage(env, { cwd, sessionId: SESSION, cursor, rows });
+const project = (records: object[]): ChatMsg[] =>
+  mapHistoryMessages(records, { isSubagent: false, secrets: [], expectedSessionId: SESSION }) as ChatMsg[];
+const rowIds = (rows: readonly { id: string }[]) => rows.map((row) => row.id);
+
+async function hostPages(rows = ROWS): Promise<ChatMsg[][]> {
+  const pages: ChatMsg[][] = [];
+  let cursor: string | null = null;
+  do {
+    const read: { records: object[]; nextCursor: string | null } = await page(cursor, rows);
+    assert.notEqual(read.nextCursor, cursor ?? "", "a page always makes progress");
+    pages.unshift(project(read.records));
+    cursor = read.nextCursor;
+  } while (cursor);
+  return pages;
+}
+
+/** Byte windows of whole records, as the daemon reads them for the chat window. */
+function storedWindow(file: string, before: number, bytes: number) {
+  const data = fs.readFileSync(file).subarray(0, before);
+  let start = data.length;
+  while (start > 0) {
+    const previous = data.lastIndexOf(10, start - 2) + 1;
+    if (start < data.length && data.length - previous > bytes) break;
+    start = previous;
+  }
+  const records = data.subarray(start).toString("utf8").trimEnd().split("\n")
+    .map((line, row) => ({ row, offset: start, value: JSON.parse(line) }));
+  return { start, end: before, rows: runtimeStoredRecords(SESSION, records as any) as unknown as NormalizedChatMessage[] };
+}
+
+const authority = { sourceSessionId: SESSION, sessionBindingNonce: "binding" };
+
+/** The chat window: newest stored page, then the live cache tail, then older pages until the first message. */
+function openAndPageToTop(file: string, liveTail: ChatMsg[], bytes: number) {
+  const first = storedWindow(file, fs.statSync(file).size, bytes);
+  let state = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority, range: { start: first.start, end: first.end }, rows: first.rows,
+  }).state;
+  state = reduceTranscript(state, {
+    kind: "delta", authority, range: null, rows: liveTail as unknown as NormalizedChatMessage[],
+  }).state;
+  let pages = 1;
+  for (let before = transcriptBackfillCursor(state); before; before = transcriptBackfillCursor(state)) {
+    const older = storedWindow(file, before, bytes);
+    state = reduceTranscript(state, { kind: "backfill", authority, range: { start: older.start, end: older.end }, rows: older.rows }).state;
+    assert.ok(transcriptBackfillCursor(state)! < before, "an open cursor always loads more");
+    pages += 1;
+  }
+  return { rows: transcriptRows(state), pages };
+}
+
+try {
+  for (const [turns, compactions] of [[70, []], [70, [24, 48]]] as const) {
+    const session = scriptedSession(turns, [...compactions], cwd);
+    const file = store(session.records);
+    const id = new Map(session.records.map((record) => [record.uuid, record]));
+    const whole = project((await page(null, 100_000)).records);
+
+    // One page that spans the file is the oracle for content: every turn, marker and visible notice once, in order.
+    const texts = whole.filter((row) => row.type === "user" || row.type === "assistant").map((row) => row.content);
+    const turnTexts = Array.from({ length: turns }, (_, index) => [`question ${index + 1}`, `answer ${index + 1}`]).flat();
+    assert.deepEqual(texts, [
+      ...turnTexts, "unanswered question", "next question", "opaque failure",
+      "<command-name>/opaque</command-name>", "opaque command output",
+    ]);
+    assert.ok(id.has(session.bookkeeping));
+    assert.equal(new Set(rowIds(whole)).size, whole.length);
+    const markers = whole.filter((row) => row.systemSubtype === "compact_boundary");
+    assert.equal(markers.length, compactions.length);
+    markers.forEach((marker, index) => {
+      const before = whole.slice(0, whole.indexOf(marker)).filter((row) => row.type === "assistant");
+      assert.equal(before.at(-1)!.content, `answer ${compactions[index]}`);
+    });
+
+    const pages = await hostPages();
+    assert.ok(pages.length > 1);
+    assert.deepEqual(rowIds(pages.flat()), rowIds(whole));
+    assert.ok(pages.flat().every((row) => row.type !== "tool_call" || row.toolPairing === "paired"));
+
+    // After a restart only the newest live page is cached; a reload repeats the same attach with a fuller cache.
+    for (const liveTail of [pages.at(-1)!, pages.slice(-2).flat()]) {
+      const opened = openAndPageToTop(file, liveTail, 24 * 1024);
+      assert.ok(opened.pages > 2);
+      assert.deepEqual(opened.rows.map((row) => row.id), rowIds(whole));
+    }
+  }
+
+  const user = (uuid: string, parentUuid: string | null, content: unknown, fields: Entry = {}): Entry =>
+    ({ type: "user", uuid, parentUuid, sessionId: SESSION, message: { role: "user", content }, ...fields });
+  const answer = (uuid: string, parentUuid: string, content: unknown[] = [{ type: "text", text: uuid }]): Entry =>
+    ({ type: "assistant", uuid, parentUuid, sessionId: SESSION, message: { id: `m-${uuid}`, role: "assistant", content } });
+  const uuids = (read: { records: Entry[] }) => read.records.map((record) => record.uuid);
+  const allUuids = async (rows: number) => {
+    const found: string[][] = [];
+    let cursor: string | null = null;
+    do {
+      const read: any = await page(cursor, rows);
+      found.unshift(uuids(read));
+      cursor = read.nextCursor;
+    } while (cursor);
+    return found.flat();
+  };
+
+  // A cursor outlives appended rows, and refuses a file that was replaced, cut short or removed.
+  {
+    const records = [1, 2, 3, 4].flatMap((turn) => [user(`u${turn}`, turn > 1 ? `a${turn - 1}` : null, "q"), answer(`a${turn}`, `u${turn}`)]);
+    const file = store(records);
+    const newest = await page(null, 2);
+    assert.deepEqual(uuids(newest), ["u4", "a4"]);
+    fs.appendFileSync(file, `${JSON.stringify(user("u5", "a4", "q"))}\n{"type":"assistant","uuid":"partial`);
+    assert.deepEqual(uuids(await page(newest.nextCursor, 2)), ["u3", "a3"]);
+    assert.deepEqual(uuids(await page(null, 1)), ["u5"], "an unfinished record is not read");
+    store(records.map((record) => ({ ...record, uuid: `other-${record.uuid}` })));
+    await assert.rejects(page(newest.nextCursor, 2), StaleHistoryCursor);
+    store(records.slice(0, 2));
+    await assert.rejects(page(newest.nextCursor, 2), StaleHistoryCursor);
+    fs.rmSync(file);
+    await assert.rejects(page(newest.nextCursor, 2), StaleHistoryCursor);
+    assert.deepEqual(await page(), { records: [], nextCursor: null });
+    await assert.rejects(page("200"), StaleHistoryCursor);
+  }
+
+  // A branch the conversation left stays out, also when it spans pages; parallel tool results are no branch.
+  {
+    const call = (id: string) => ({ type: "tool_use", id, name: "Read", input: {} });
+    const result = (uuid: string, parent: string, id: string) =>
+      user(uuid, parent, [{ type: "tool_result", tool_use_id: id, content: "ok" }]);
+    store([
+      user("u1", null, "q"), answer("a1", "u1"),
+      user("left1", "a1", "q"), answer("left-a1", "left1"), user("left2", "left-a1", "q"), answer("left-a2", "left2"),
+      user("u2", "a1", "q"), answer("c1", "u2", [call("t1")]), answer("c2", "c1", [call("t2")]),
+      result("r1", "c1", "t1"), result("r2", "c2", "t2"), answer("a2", "r2"),
+      user("u3", "r1", "q"),
+    ]);
+    const expected = ["u1", "a1", "u2", "c1", "c2", "r1", "r2", "a2", "u3"];
+    for (const rows of [1, 3, 100]) assert.deepEqual(await allUuids(rows), expected, `rows ${rows}`);
+
+    store([user("u1", null, "q"), answer("a1", "u1"), user("u2", "a1", "q"), answer("a2", "u2"), user("u3", "gone", "q")]);
+    for (const rows of [1, 3, 100]) {
+      assert.deepEqual(await allUuids(rows), ["u1", "a1", "u2", "a2", "u3"], "a parent found nowhere hides nothing");
+    }
+  }
+
+  // Records of another session or a sub-agent are not this conversation; a queued prompt is, under the id it was sent with.
+  {
+    store([
+      user("u1", null, "q"),
+      user("foreign", null, "q", { sessionId: "other" }),
+      user("side", null, "q", { isSidechain: true }),
+      { type: "attachment", uuid: "q-row", sessionId: SESSION, attachment: { type: "queued_command", prompt: "more", source_uuid: "q-sent", commandMode: "prompt" } },
+      { type: "attachment", uuid: "task", sessionId: SESSION, attachment: { type: "queued_command", prompt: "done", commandMode: "task-notification" } },
+      answer("a1", "u1"),
+    ]);
+    assert.deepEqual(rowIds(project((await page()).records)), ["u1", "q-sent", "m-a1:text:0"]);
+    assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "q-sent"), true);
+    assert.equal(await holdsUserMessage(env, { cwd, sessionId: SESSION }, "foreign"), false);
+  }
+
+  // Records larger than a window are read alone; one past the limit keeps its place and id.
+  {
+    const large = "x".repeat(WINDOW_BYTES + 10);
+    store([
+      user("u1", null, "q"), answer("a1", "u1"),
+      user("large", "a1", large), answer("a2", "large"),
+      user("huge", "a2", "y".repeat(MAX_RECORD_BYTES)), answer("a3", "huge"),
+    ]);
+    const rows = (await hostPages()).flat();
+    assert.deepEqual(rowIds(rows), ["u1", "m-a1:text:0", "large", "m-a2:text:0", "huge", "m-a3:text:0"]);
+    assert.equal(rows[2].content.length, large.length);
+    assert.equal(rows[4].type, "system");
+  }
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
+}
+console.log("history-sources.test.ts: all assertions passed");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { installTestIo } from "../../provider-shared/tests/hostIo";
 import plugin from "../src/plugin";
-import { unansweredTurnReplies } from "../src/syntheticReply";
+import { unansweredTurnReplies } from "../sdk-host/transcriptRecords.mjs";
 
 const prompt = { type: "user", uuid: "prompt", timestamp: "2026-01-01T00:00:00Z", message: { role: "user", content: "opaque prompt" } };
 const reply = {

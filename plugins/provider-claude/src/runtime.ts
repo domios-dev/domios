@@ -402,7 +402,6 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         {
           threadId: op.threadId,
           cursor: op.cursor ?? null,
-          order: op.order ?? "asc",
         },
         { stage: "readHistory", threadId: op.threadId },
         { threadId: op.threadId },
@@ -705,7 +704,7 @@ export function runtimeResponse(
           items,
           openItems: [],
           ...(nextCursor ? { nextCursor } : {}),
-          ...(op.order ? { order: op.order } : {}),
+          order: "desc",
         },
       };
     }

@@ -18,6 +18,7 @@ mod handoff_wait;
 pub(super) mod joined;
 pub(super) mod late;
 mod refusal;
+mod unread;
 
 pub(super) use handoff_wait::await_handoff_evidence;
 
@@ -521,11 +522,14 @@ async fn drive_turn(
     guard: Option<rpc::PrewriteGuard>,
 ) {
     let result = await_reply(&svc, &session, &process, &pending, &operation, &plan, guard).await;
-    let await_completion = completes_with_events(&session)
-        && (result.is_ok()
-            || pending.input_only && (pending.witness.written() || pending.witness.handed_off()));
+    let left_open = unread::leaves_turn_open(&pending, &result);
+    let await_completion = left_open
+        || completes_with_events(&session)
+            && (result.is_ok()
+                || pending.input_only
+                    && (pending.witness.written() || pending.witness.handed_off()));
     if let Err(reason) = &result {
-        if !*pending.cancelled.borrow() {
+        if !left_open && !*pending.cancelled.borrow() {
             let _ = settle_failure(
                 &svc,
                 &session,
@@ -552,6 +556,8 @@ async fn drive_turn(
                 format!("Turn completion stream failed: {reason}"),
             )
             .await;
+        } else if left_open {
+            unread::settle_send(&svc, &pending);
         }
     }
     joined::release(&svc, &session, &pending);
@@ -635,6 +641,9 @@ async fn await_reply(
     publish_written_activity(svc, session, pending).await?;
     wait_for_updates(svc, session, process, pending, reply.through).await?;
     validate(svc, session, &pending.context)?;
+    if reply.result.as_ref().is_err_and(rpc::unreadable) {
+        return Err(unread::failure(session, pending));
+    }
     let adapter = session
         .adapter
         .lock()

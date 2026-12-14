@@ -82,7 +82,7 @@ fn retired_live_identity_uses_exact_resume_account_authority_without_rebinding()
 }
 
 #[test]
-fn abandoned_account_provisioning_retains_one_job_and_never_launches_late() {
+fn abandoned_account_provisioning_frees_the_turn_and_never_launches_late() {
     use crate::service::provider_accounts::{provisioning, test_support};
     for cancel in [false, true] {
         let (fixture, id) = retired_resume_fixture();
@@ -122,19 +122,13 @@ fn abandoned_account_provisioning_retains_one_job_and_never_launches_late() {
         }
         assert!(!job.observed_completed_refusal());
         drop(job);
-        assert_eq!(provisioning::retained_count(&fixture.service), 1);
+        assert_eq!(provisioning::retained_count(&fixture.service), 0);
         assert!(account
-            .start_resolution(&fixture.service, &id, || panic!(
-                "obsolete jobs must not queue"
-            ))
-            .is_err());
-        let engine = crate::async_runtime::block_on(crate::service::agent_runtime::engine::ensure(
-            &fixture.service,
-            &id,
-        ));
-        assert!(
-            matches!(engine, Err(crate::service::agent_runtime::model::RuntimeFailure::Refused(reason)) if reason.starts_with("account_provisioning_busy:"))
-        );
+            .start_resolution(&fixture.service, &id, || Ok(None))
+            .unwrap()
+            .wait_blocking(std::time::Duration::from_secs(10))
+            .unwrap()
+            .is_none());
         let replacement = fixture.service.rotate_session_binding_nonce(&id);
         let before =
             serde_json::to_value(fixture.service.mux.read().get_tab(&id).unwrap()).unwrap();
@@ -196,12 +190,7 @@ fn retained_startup_provisioning_grants_a_touched_chat_before_pending_pty_worker
     })
     .unwrap();
     entered.recv_timeout(DEADLINE).unwrap();
-    drop(owner);
     assert_eq!(provisioning::retained_count(svc), 1);
-    assert!(matches!(
-        provisioning::start(svc, || panic!("ordinary launch must fail fast")),
-        Err(reason) if reason.starts_with("account_provisioning_busy:")
-    ));
     {
         let _startup = provisioning::StartupScope::enter(svc, &targets[3]);
         assert!(provider_accounts::for_tab(svc, &targets[3])
@@ -230,7 +219,7 @@ fn retained_startup_provisioning_grants_a_touched_chat_before_pending_pty_worker
             })?
             .wait_blocking(DEADLINE)
         }));
-        provisioning::wait_for_startup_waiters(svc, index + 1, Instant::now() + DEADLINE);
+        provisioning::wait_for_waiters(svc, index + 1, Instant::now() + DEADLINE);
     }
     svc.record_client_selection(Some(&workspace), Some(&targets[2]))
         .unwrap();
@@ -240,9 +229,10 @@ fn retained_startup_provisioning_grants_a_touched_chat_before_pending_pty_worker
         .unwrap()
         .session_binding_nonce = Some("replacement".into());
     notify_changed();
-    provisioning::wait_for_startup_waiters(svc, 4, Instant::now() + DEADLINE);
+    provisioning::wait_for_waiters(svc, 4, Instant::now() + DEADLINE);
     assert!(matches!(grants.try_recv(), Err(mpsc::TryRecvError::Empty)));
     release_owner.send(()).unwrap();
+    assert!(owner.wait_blocking(DEADLINE).unwrap().is_none());
     let actual = (0..4)
         .map(|_| grants.recv_timeout(DEADLINE).unwrap())
         .collect::<Vec<_>>();

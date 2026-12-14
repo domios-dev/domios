@@ -85,7 +85,9 @@ async fn publish_with_origin(
         return Err(RuntimeFailure::Superseded);
     }
     engine::validate_binding(svc, session)?;
-    super::super::turn_requests::publish_written_inputs(svc, session, epoch).await?;
+    // Reported after the loop: one unsaved event must not drop the turn end behind it.
+    let mut incomplete =
+        super::super::turn_requests::publish_written_inputs(svc, session, epoch).await;
     session.maps.lock().sync_active_turn(&context);
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
     bootstrap_origin::observe(&context, &session.provider, &events).await;
@@ -215,17 +217,20 @@ async fn publish_with_origin(
             };
             let owner = svc.clone();
             let tab = context.tab_id.clone();
-            let questions = tokio::task::spawn_blocking(move || {
+            let saved = tokio::task::spawn_blocking(move || {
                 owner
                     .pending_delivery_payloads
                     .user_sends
                     .persist_runtime_question(&tab, record)
             })
             .await
-            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?
-            .map_err(RuntimeFailure::HookFailed)?;
-            super::super::question_delivery::publish(svc, &context.tab_id, session, questions)
-                .map_err(RuntimeFailure::HookFailed)?;
+            .map_err(|reason| reason.to_string())
+            .and_then(|questions| questions)
+            .and_then(|questions| {
+                super::super::question_delivery::publish(svc, &context.tab_id, session, questions)
+            })
+            .map_err(RuntimeFailure::HookFailed);
+            incomplete = incomplete.and(saved);
         }
         if let RuntimeEvent::RateLimitsUpdated {
             rate_limits,
@@ -234,7 +239,7 @@ async fn publish_with_origin(
             ..
         } = &runtime
         {
-            super::super::projections::rate_limits(
+            let projected = super::super::projections::rate_limits(
                 svc,
                 session,
                 rate_limits.clone(),
@@ -242,7 +247,8 @@ async fn publish_with_origin(
                 account_credits.clone(),
                 at,
             )
-            .await?;
+            .await;
+            incomplete = incomplete.and(projected);
         }
         events::observe(&mut session.context.lock(), &runtime);
         super::super::projections::observe_rate_limit_reset(svc, session, &runtime, at);
@@ -278,7 +284,7 @@ async fn publish_with_origin(
             _ => None,
         };
         let chat_item = matches!(runtime, RuntimeEvent::ItemUpdated { .. });
-        retry?;
+        incomplete = incomplete.and(retry);
         let handling = match &runtime {
             RuntimeEvent::EvidenceUpdated {
                 thread_id,
@@ -382,7 +388,7 @@ async fn publish_with_origin(
             .and_then(|id| svc.chat_send_ledger.status(id))
         {
             let owner = svc.clone();
-            tokio::task::spawn_blocking(move || {
+            let saved = tokio::task::spawn_blocking(move || {
                 owner
                     .pending_delivery_payloads
                     .user_sends
@@ -390,8 +396,13 @@ async fn publish_with_origin(
                 super::super::envelope_delivery::record_write(&owner, &status)
             })
             .await
-            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?
-            .map_err(RuntimeFailure::HookFailed)?;
+            .map_err(|reason| reason.to_string())
+            .and_then(|saved| saved)
+            .map_err(RuntimeFailure::HookFailed);
+            if saved.is_err() {
+                incomplete = incomplete.and(saved);
+                continue;
+            }
         }
         if let Some(head) = &send_id {
             super::super::inbound::confirm_digest_members(svc, session, &context, head).await;
@@ -411,14 +422,15 @@ async fn publish_with_origin(
         let owner = svc.clone();
         let session = Arc::clone(session);
         let tab_id = context.tab_id.clone();
-        tokio::task::spawn_blocking(move || {
+        let ingested = tokio::task::spawn_blocking(move || {
             let current_epoch = session.context.lock().epoch;
             if current_epoch == epoch && engine::validate_binding(&owner, &session).is_ok() {
                 owner.request_kpi_usage_ingest(&tab_id);
             }
         })
         .await
-        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?;
+        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()));
+        incomplete = incomplete.and(ingested);
     } else if run_chat_item {
         super::super::transcript::archive_tick(session);
     }
@@ -434,7 +446,7 @@ async fn publish_with_origin(
         })
         .await;
     }
-    Ok(())
+    incomplete
 }
 
 fn apply(

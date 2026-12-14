@@ -460,8 +460,7 @@ async fn ensure_scoped(
                     turn_requests: Mutex::new(HashMap::new()),
                     hook_state: Mutex::new(Value::Null),
                     maps: Mutex::new(super::events::RuntimeMaps::default()),
-                    provider_operation_failures: std::sync::atomic::AtomicU32::new(0),
-                    bookkeeping_warning_emitted: std::sync::atomic::AtomicBool::new(false),
+                    bookkeeping: Default::default(),
                     transcript_io: Default::default(),
                     prompts: Mutex::new(HashMap::new()),
                     prompts_cancelled: std::sync::atomic::AtomicBool::new(false),
@@ -638,12 +637,7 @@ pub async fn ensure_locked(
                 state.icon_svg = None;
                 state.begin()
             };
-            session
-                .provider_operation_failures
-                .store(0, std::sync::atomic::Ordering::Relaxed);
-            session
-                .bookkeeping_warning_emitted
-                .store(false, std::sync::atomic::Ordering::Relaxed);
+            *session.bookkeeping.lock() = Default::default();
             {
                 let mut context = session.context.lock();
                 context.epoch = epoch;
@@ -1076,9 +1070,16 @@ pub async fn ensure_locked(
     let history_adapter = session.adapter.lock().clone();
     let history_cwd = context.cwd.clone();
     let history_thread = thread_id.clone();
+    let (history_svc, history_tab) = (svc.clone(), tab.to_owned());
     let stored_history = codeterm_plugin::js_runtime::spawn_blocking(move || {
         history_adapter.is_some_and(|adapter| {
-            adapter.runtime_stored_history_available(&history_cwd, &history_thread)
+            crate::service::tab_chat::runtime_stored::readable(
+                &history_svc,
+                &history_tab,
+                adapter.as_ref(),
+                &history_cwd,
+                &history_thread,
+            )
         })
     })
     .await

@@ -494,10 +494,35 @@ fn pending_delivery_failure_reverts_task_dispatch_and_rolls_back_tab() {
     )
     .unwrap();
     assert!(!launch_cmd.is_empty());
+    let before_launch = crate::multiplexer::types::TaskBinding {
+        plan_id: Some(plan.id.clone()),
+        task_id: Some(task_id.clone()),
+        attempt_id: Some(attempt_id.clone()),
+        spawn_handle: None,
+        bound_at: 1,
+    };
+    fixture
+        .service
+        .mux
+        .write()
+        .get_tab_mut(&tab_id)
+        .unwrap()
+        .task_binding = Some(before_launch.clone());
     fixture
         .service
         .bind_worker_plan_task_or_rollback_tab(&params, &tab_id)
         .unwrap();
+    assert_eq!(
+        fixture
+            .service
+            .mux
+            .read()
+            .get_tab(&tab_id)
+            .unwrap()
+            .task_binding,
+        Some(before_launch),
+        "binding the store must not change the authority a starting launch compares"
+    );
     let bound_task = fixture
         .service
         .plan_store

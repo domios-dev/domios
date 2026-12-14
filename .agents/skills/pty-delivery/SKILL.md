@@ -118,11 +118,15 @@ Claimed or uncertain records remain held and are never replayed.
   owned by `agent_runtime/inbound.rs`. An agent whose initialize declared
   `midTurnInput` takes it through a submit aimed at the running turn; the reply
   to that exact request is the evidence, and a proven decline returns it to the
-  queue. `midTurnReply` can narrow what that reply proves: under `queued` it proves
-  the write only, the send has no deadline, and the agent's own echo delivers it
-  where the model read it. Without that echo the end of the turn leaves it
-  `submit_unconfirmed`. A Stop fails it as `withdrawn_unread` only when the agent
-  proved it never read it; the person may resend it, the host never does. Otherwise a durable claim rides the tab's own host tool result, or the
+  queue. `midTurnReply` narrows what that reply proves: with `queued` it proves the
+  write only, has no deadline, and the agent's own echo delivers it where the model
+  read it; with `turn` the input is a prompt that replaces the running one, whose
+  early reply never ends the turn (`turn_requests/joined.rs`). Both stay open until
+  exact evidence, never ride a tool result or digest, and settle
+  `submit_unconfirmed` at turn end, marked `agent_kept_unread` when a live agent
+  still holds them. A Stop fails one as `withdrawn_unread` only when the agent
+  proved it never read it; the person may resend it, the host never does.
+  Otherwise a durable claim rides the tab's own host tool result, or the
   human output of a CLI command whose stdout and stdin are both terminals, so no
   pipe, capture or redirect can swallow it. Only the writer's acknowledgement
   after the write confirms it; that proves the write, not that the model read it.

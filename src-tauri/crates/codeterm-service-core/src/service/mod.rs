@@ -78,6 +78,7 @@ pub mod lane_removal;
 pub mod lane_settle;
 pub mod lane_stats;
 pub mod launch_artifacts;
+pub(crate) mod launch_authority;
 pub mod launch_delivery;
 mod pty_memory;
 mod shared_history;

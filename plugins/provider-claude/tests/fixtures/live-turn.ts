@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DIRECT_LOCAL_OWNER_ORIGIN, PINNED_SDK_VERSION } from "../../sdk-host/environment.mjs";
 import { ClaudeSdkSessionManager } from "../../sdk-host/sessionManager.mjs";
+import { storeTranscript } from "../scripted-session";
 
 export const SID = "44444444-5555-4666-8777-888888888888";
 export const OTHER_SID = "77777777-5555-4666-8777-888888888888";
@@ -12,6 +13,7 @@ export const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "domios-claude-turn-
 const fakeClaudeBin = path.join(tmpDir, process.platform === "win32" ? "claude.exe" : "claude");
 fs.writeFileSync(fakeClaudeBin, "#!/bin/sh\n");
 if (process.platform !== "win32") fs.chmodSync(fakeClaudeBin, 0o755);
+for (const sid of [SID, OTHER_SID]) storeTranscript(tmpDir, tmpDir, sid, [{ type: "user", uuid: "earlier" }]);
 
 export const cleanup = () => fs.rmSync(tmpDir, { recursive: true, force: true });
 
@@ -62,7 +64,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   };
 
   const mgr = new ClaudeSdkSessionManager({
-    env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+    env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, CLAUDE_CONFIG_DIR: tmpDir, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
     nodeVersion: "v22.14.0",
     emit: (msg: any) => { events.push(msg); if (msg.method === "user/delivered") delivered(); },
     sdkLoader: async () => ({

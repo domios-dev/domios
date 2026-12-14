@@ -291,7 +291,7 @@ fn close_and_discard(
             .try_lock_for(Duration::from_secs(30))
             .ok_or("An account operation is still finishing; credentials were retained")?;
         let state = svc.ext_or_init::<State>(State::default);
-        let _provisioning = state.provisioning.lock();
+        let _provisioning = state.own_credentials()?;
         super::credentials::discard(
             svc,
             provider,

@@ -8,6 +8,7 @@ import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { mapHistoryMessages } from "../sdk-host/messages.mjs";
 import { runtimePlan, runtimeResponse } from "../src/runtime";
 import { runtimeStoredHistory } from "../src/runtimeStoredHistory";
+import { storeTranscript } from "./scripted-session";
 
 const SOURCE_SID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CHILD_SID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -517,6 +518,7 @@ async function run() {
       sdkLoader: makeOwnerSdkLoader(),
     });
     await reloadBeforeD.handle("initialize", { cwd: tmpDir });
+    storeTranscript(configDir, tmpDir, CHILD_SID, storeA.get(CHILD_SID)!);
     await reloadBeforeD.handle("session/resume", { threadId: CHILD_SID, cwd: tmpDir });
     const historyBeforeD = await reloadBeforeD.handle("session/history", { threadId: CHILD_SID });
     assert.deepEqual(
@@ -542,6 +544,7 @@ async function run() {
       sdkLoader: makeOwnerSdkLoader(),
     });
     await reloadAfterD.handle("initialize", { cwd: tmpDir });
+    storeTranscript(configDir, tmpDir, CHILD_SID, storeA.get(CHILD_SID)!);
     await reloadAfterD.handle("session/resume", { threadId: CHILD_SID, cwd: tmpDir });
     const historyAfterD = await reloadAfterD.handle("session/history", { threadId: CHILD_SID });
     assert.deepEqual(

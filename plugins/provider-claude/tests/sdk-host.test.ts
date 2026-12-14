@@ -21,6 +21,7 @@ import {
 } from "../sdk-host/protocol.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
 import { runIsolatedRerank } from "../sdk-host/rerank.mjs";
+import { storeTranscript } from "./scripted-session";
 import {
   VENDOR_BUNDLE_FILE,
   VENDOR_MANIFEST_FILE,
@@ -160,13 +161,15 @@ try {
   const turnOptionsSeen: any[] = [];
   const emitted: any[] = [];
   const providerCorrelatedId = "11111111-2222-4333-8444-555555555555";
-  const persistedTranscript = [
+  const apiStore = path.join(tmpDir, "api-store");
+  storeTranscript(apiStore, tmpDir, providerCorrelatedId, [
     { type: "user", uuid: "u-1", message: { content: "hi" } },
     { type: "assistant", uuid: "a-1", message: { content: [{ type: "text", text: "Hello from Haiku" }] } },
-  ];
+  ]);
   const apiMgr = new ClaudeSdkSessionManager({
     env: {
       DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      CLAUDE_CONFIG_DIR: apiStore,
       HOME: "/home/owner",
       DOMIOS_RUNTIME_BILLING_METHOD: "api",
     },
@@ -175,10 +178,6 @@ try {
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
-        getSessionMessages: async (sessionId: string) => {
-          if (sessionId === providerCorrelatedId) return persistedTranscript;
-          return [];
-        },
         forkSession: async (sourceId: string) => ({
           sessionId: sourceId === providerCorrelatedId ? "22222222-3333-4444-8555-666666666666" : "",
         }),
@@ -214,7 +213,7 @@ try {
   assert.match(started.threadId, UUID_RE);
   assert.ok(!started.threadId.startsWith("claude-sdk-"));
 
-  // Fresh unpersisted session history is empty without calling getSessionMessages for an uncreated transcript.
+  // Fresh unpersisted session history is empty without reading a transcript.
   const emptyHist = await apiMgr.handle("session/history", { threadId: started.threadId });
   assert.deepEqual(emptyHist.items, []);
 
@@ -234,7 +233,7 @@ try {
   assert.equal(turnOptionsSeen[1].sessionId, undefined);
   assert.equal(turnOptionsSeen[1].forkSession, undefined);
 
-  // Real session-bound history reads persisted transcript from sdk.getSessionMessages().
+  // Real session-bound history reads the persisted transcript file.
   const realHist = await apiMgr.handle("session/history", { threadId: providerCorrelatedId });
   assert.equal(realHist.items.length, 2);
   assert.equal(realHist.items[0].content, "hi");
@@ -424,9 +423,49 @@ try {
   let sawCompactCall = false;
   let compactOptions: any, turnOptions: any;
   let mgrRef: ClaudeSdkSessionManager | null = null;
+  const fullStore = path.join(tmpDir, "full-store");
+  storeTranscript(fullStore, tmpDir, providerCorrelatedId, [
+    {
+      type: "user",
+      uuid: "u-img",
+      message: {
+        content: [
+          { type: "text", text: "Inspect image" },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } },
+        ],
+      },
+    },
+    {
+      type: "assistant",
+      uuid: "a-tool",
+      message: {
+        content: [
+          { type: "thinking", thinking: "Checking file" },
+          { type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
+          { type: "tool_use", id: "tu-agent", name: "Agent", input: { description: "Run check", model: "haiku" } },
+          { type: "text", text: "Done." },
+        ],
+      },
+    },
+    {
+      type: "user",
+      uuid: "u-res",
+      toolUseResult: {
+        filePath: "a.ts",
+        structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }],
+      },
+      message: {
+        content: [{ type: "tool_result", tool_use_id: "tu-1", content: "updated", is_error: false }],
+      },
+    },
+  ]);
+  storeTranscript(fullStore, tmpDir, providerCorrelatedId, [
+    { type: "assistant", uuid: "c-1", isSidechain: true, sessionId: providerCorrelatedId, message: { content: [{ type: "text", text: "subagent ok" }] } },
+  ], "child-sub-1");
   const fullMgr = new ClaudeSdkSessionManager({
     env: {
       DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin,
+      CLAUDE_CONFIG_DIR: fullStore,
       HOME: "/home/owner",
       DOMIOS_RUNTIME_BILLING_METHOD: "api",
     },
@@ -457,45 +496,6 @@ try {
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
       module: {
-        getSessionMessages: async () => [
-          {
-            type: "user",
-            uuid: "u-img",
-            message: {
-              content: [
-                { type: "text", text: "Inspect image" },
-                { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw==" } },
-              ],
-            },
-          },
-          {
-            type: "assistant",
-            uuid: "a-tool",
-            message: {
-              content: [
-                { type: "thinking", thinking: "Checking file" },
-                { type: "tool_use", id: "tu-1", name: "Edit", input: { file_path: "a.ts", old_string: "x=1", new_string: "x=2" } },
-                { type: "tool_use", id: "tu-agent", name: "Agent", input: { description: "Run check", model: "haiku" } },
-                { type: "text", text: "Done." },
-              ],
-            },
-          },
-          {
-            type: "user",
-            uuid: "u-res",
-            tool_use_result: {
-              filePath: "a.ts",
-              structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-x=1", "+x=2"] }],
-            },
-            message: {
-              content: [{ type: "tool_result", tool_use_id: "tu-1", content: "updated", is_error: false }],
-            },
-          },
-        ],
-        getSubagentMessages: async (_sessionId: string, subId: string) =>
-          subId === "child-sub-1"
-            ? [{ type: "assistant", uuid: "c-1", message: { content: [{ type: "text", text: "subagent ok" }] } }]
-            : [],
         query: ({ prompt, options }: any) => {
           if (typeof prompt !== "string" && options.persistSession === false) {
             return makeProbeQuery({
