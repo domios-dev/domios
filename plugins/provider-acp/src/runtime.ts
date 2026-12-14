@@ -842,6 +842,9 @@ export function runtimeReduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly
     if (liveCompaction) cursor.loading=false;
     if (!attributable && projection === null)
       projection={...object(reduceStream(ctx,null,[],cursor).state),turn:0};
+    // The host draws this agent's prompts itself; once its own prompt is proven, an echo adds no row.
+    if (state.promptSteering && state.inFlight && attributable && updateKind === "user_message_chunk" && state.promptSend
+      && (object(projection).evidenced as string[]|undefined)?.includes(state.promptSend.sendId)) continue;
     const frameContext=!window ? ctx : {...ctx,claimedSends:ctx.claimedSends.filter(claim=>
       window.turnRequests?.some(request=>request.sendId === claim.sendId && request.written === true
         && request.afterSequence !== undefined && sequence !== undefined && sequence > request.afterSequence))};

@@ -32,6 +32,7 @@ const FRAMES:Record<string,RuntimeFrame>={
   tool:update({sessionUpdate:"tool_call",toolCallId:"call",title:"opaque",kind:"execute",status:"in_progress"}),
   done:update({sessionUpdate:"tool_call_update",toolCallId:"call",status:"completed"}),
 };
+const STOPPED=`${SESSION}:turn:0`;
 interface Joined { sendId:string; accepted?:number; turnId?:string }
 
 /** Feeds one frame per reduction; returns the sequence at which each joined send was proven. */
@@ -46,7 +47,7 @@ function proofs(own:RuntimeContext,frames:string[],joined:Joined[],batched=false
     const reduced=runtimeReduce(ctx,state,names.map(name=>FRAMES[name]));
     state=reduced.state;
     for (const event of reduced.events as AgentEvent[]) if (event.kind === "sendEvidence" && event.sendId !== "first") {
-      assert.deepEqual(event,{kind:"sendEvidence",threadId:SESSION,sendId:event.sendId,turnId:TURN});
+      assert.deepEqual(event,{kind:"sendEvidence",threadId:SESSION,sendId:event.sendId,turnId:sends.find(send=>send.sendId === event.sendId)!.turnId});
       (found[event.sendId]??=[]).push(sequences.at(-1)!);
     }
   };
@@ -104,7 +105,12 @@ const started=(tabId:string):RuntimeContext=>{
     ["stopped before the next reply",["end","tool","done"],[{sendId:"a",accepted:2}],{}],
     ["not accepted yet",["end","text","end","text"],[{sendId:"a"}],{}],
     ["usage without the declared field",["usage","text","usage","text"],[{sendId:"a",accepted:0}],{}],
-    ["another turn's message",["end","text","end"],[{sendId:"a",accepted:0,turnId:`${SESSION}:turn:2`}],{}],
+    ["kept from a stopped turn: the next turn's first whole reply",["thought","text","end"],[{sendId:"a",accepted:0,turnId:STOPPED}],{a:[3]}],
+    ["kept, and the stopped reply reports its usage late",["end","thought","end","text","end"],[{sendId:"a",accepted:0,turnId:STOPPED}],{a:[3]}],
+    ["kept, with only a late usage report",["end","end"],[{sendId:"a",accepted:0,turnId:STOPPED}],{}],
+    ["kept, and the next reply never ended",["thought","text","tool"],[{sendId:"a",accepted:0,turnId:STOPPED}],{}],
+    ["refused by the stopped turn",["text","end","text","end"],[{sendId:"a",turnId:STOPPED}],{}],
+    ["two kept messages",["text","end","text","end"],[{sendId:"a",accepted:0,turnId:STOPPED},{sendId:"b",accepted:0,turnId:STOPPED}],{a:[2],b:[2]}],
   ];
   for (const [label,frames,joined,expected] of cases) {
     assert.deepEqual(proofs(started(`proof-${label}`),frames,joined),expected,label);
@@ -113,4 +119,24 @@ const started=(tabId:string):RuntimeContext=>{
     for (const hits of Object.values(batch)) assert.equal(hits.length,1,`${label}: one proof`);
   }
   console.log("✓ only output of a reply that started after acceptance proves the message was read");
+}
+
+{
+  // Recorded: the next turn echoes the last kept message and then its own prompt, both without an id.
+  const own=started("kept-echo");
+  const echo=(id:string)=>update({sessionUpdate:"user_message_chunk",content:{type:"text",text:`opaque ${id}`}});
+  const sends=[{sendId:"first",turnId:TURN,written:true,afterSequence:0},{sendId:"kept",turnId:STOPPED,written:true,afterSequence:0,acceptedAfterSequence:0}];
+  const events:AgentEvent[]=[];
+  let state:JsonValue=null;
+  [echo("kept"),echo("first"),FRAMES.thought,FRAMES.text,FRAMES.end].forEach((frame,index)=>{
+    const proven=events.flatMap(event=>event.kind === "sendEvidence" ? [event.sendId] : []);
+    const ctx={...running(own),claimedSends:sends.filter(send=>!proven.includes(send.sendId)).map(({sendId})=>({sendId,threadId:SESSION,input:{text:`opaque ${sendId}`,attachments:[]}})),
+      streamWindow:{frameSequences:[index+1],turnRequests:sends}} as unknown as RuntimeContext;
+    const reduced=runtimeReduce(ctx,state,[frame]);
+    state=reduced.state;events.push(...reduced.events as AgentEvent[]);
+  });
+  const rows=new Map(events.flatMap(event=>event.kind === "chatItem" && event.item.type === "user" ? [[event.item.id,event.item.content] as const] : []));
+  assert.deepEqual([...rows.values()],["opaque first"],"the host already shows the kept message");
+  assert.deepEqual(events.flatMap(event=>event.kind === "sendEvidence" ? [event.sendId] : []),["first","kept"]);
+  console.log("✓ the echo of a kept message draws no second row");
 }
