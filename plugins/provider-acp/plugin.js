@@ -1813,6 +1813,10 @@ function interruptRunningTools(state, events) {
     }, true);
   }
 }
+function forgetFinished(state) {
+  for (const [id, row] of Object.entries(state.items))
+    if (row.toolStatus !== "running" && row.toolStatus !== "interrupted" && !state.agents?.[id]) removeEntry(state, "items", id);
+}
 function initial(ctx, raw, cursor) {
   const previous = object(raw);
   if (previous.epoch !== ctx.epoch || previous.nonce !== ctx.bindingNonce || previous.sessionId !== ctx.threadId) {
@@ -1854,6 +1858,7 @@ function initial(ctx, raw, cursor) {
   }
   const copy = cloneStreamState(previous);
   if (copy.replay !== cursor.replay) {
+    forgetFinished(copy);
     copy.replay = cursor.replay;
     copy.turn = 1;
     copy.ordinal = 0;
@@ -1867,6 +1872,7 @@ function initial(ctx, raw, cursor) {
     copy.started = false;
     if (hasRunningTool(copy.items)) copy.unsettledPrior = true;
   } else if (copy.prompt !== cursor.prompt) {
+    forgetFinished(copy);
     copy.turn = Math.max(copy.turn + 1, cursor.prompt);
     copy.ordinal = 0;
     copy.seenItems = [];
@@ -1922,9 +1928,8 @@ function emit(state, events, row, patch = false) {
     ...row.toolKind ? { toolKind: row.toolKind } : {},
     toolStatus: row.toolStatus
   })) {
-    let exhausted = { ...row, toolStatus: "interrupted", toolInterrupted: true, toolDetail: "[ACP tool tracking capacity exhausted]" };
-    exhausted = boundedToolRow(exhausted);
-    events.push({ kind: "chatItem", threadId: state.sessionId, item: exhausted });
+    noteEvictedCalls(state, [row.id]);
+    events.push({ kind: "chatItem", threadId: state.sessionId, item: row });
     return;
   }
   putEntry(state, "items", row.id, retained);
@@ -1943,14 +1948,22 @@ function emitImage(state, events, image, admitImage) {
   const id = `${state.sessionId}:turn:${state.turn}:item:${++state.ordinal}`;
   emit(state, events, image.data.length > IMAGE_DATA_BUDGET || !admitImage(image.data.length) ? { id, seq: 0, type: "assistant", content: imageTooLarge(image.data) } : { id, seq: 0, type: "image", content: "", imageData: image.data, imageMimeType: image.mimeType });
 }
+var toolKey = (id) => `tool:${id}`;
+function noteEvictedCalls(state, ids) {
+  const filter = recordEvicted(state.evictedMessages, ids.map(toolKey));
+  if (filter !== void 0) state.evictedMessages = filter;
+}
 function admitToolIdentity(state, retained) {
   let bytes = mapBytes(state, "items") + utf8Length(JSON.stringify({ [retained.id]: retained })) - 1;
   const submittedId = `${state.sessionId}:turn:${state.turn}:item:1`;
+  const evicted = [];
   for (const [id, row] of Object.entries(state.items)) {
     if (bytes <= 16384) break;
     if (row.toolStatus === "running" || id === state.chunk?.id || id === submittedId) continue;
+    if (row.type === "tool_call") evicted.push(id);
     bytes += removeEntry(state, "items", id);
   }
+  noteEvictedCalls(state, evicted);
   return bytes <= 16384;
 }
 function rememberOffset(state, base, cursor) {
@@ -2279,7 +2292,9 @@ ${body2}`;
         }
         const imageNotices = [];
         let row = reduceTool(update, previous, state.seq + 1, imageNotices, admitImage);
-        if (row && (previous || kind === "tool_call")) {
+        if (row && !previous && kind === "tool_call_update") {
+          if (evictedMayInclude(state.evictedMessages, toolKey(id))) events.push({ kind: "chatItemPatch", threadId: state.sessionId, item: boundedToolRow(row) });
+        } else if (row) {
           if (previous?.toolInterrupted && row.toolStatus && row.toolStatus !== "interrupted") row.toolInterrupted = false;
           if (trackable(id) && (launchesAgent(update) || state.agents?.[id] || previous?.toolKind === "agent")) {
             const record2 = withLaunch(state.agents?.[id], row, update);
@@ -2355,14 +2370,17 @@ function boundState(state) {
   for (const key of ["evidenced", "compacted", "seenItems"]) state[key] = state[key].slice(-32);
   let bytes = utf8Length(JSON.stringify({ ...state, items: {}, controls: {}, warnings: {}, offsetById: {} }));
   for (const key of mapKeys) bytes += mapBytes(state, key) - 2;
+  const evicted = [];
   for (const key of ["items", "controls", "warnings"]) {
     for (const id of Object.keys(state[key])) {
       if (bytes <= 47e3) break;
       const value = state[key][id];
       if (id === state.chunk?.id || key === "items" && object(value).toolStatus === "running") continue;
+      if (key === "items" && object(value).type === "tool_call") evicted.push(id);
       bytes += removeEntry(state, key, id);
     }
   }
+  noteEvictedCalls(state, evicted);
   for (const key of ["evidenced", "compacted", "seenItems"]) {
     while (bytes > 47e3 && state[key].length) {
       const count2 = state[key].length;

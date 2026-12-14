@@ -7,6 +7,8 @@ import { WINDOW_BYTES, findTranscript, lineStart, parse, readRange, readWindow }
 export const MAX_FORK_RECORD_BYTES = 64 * 1024 * 1024;
 /** Below the daemon's own limit for a fork, so an abandoned copy never appears later. */
 export const FORK_TIME_LIMIT_MS = 50_000;
+const UNFINISHED_COPY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl\.partial$/;
+const ABANDONED_COPY_MS = 24 * 60 * 60 * 1000;
 const NEWLINE = 10;
 const COPIED = new Set(["user", "assistant", "attachment", "system", "progress"]);
 /** What these fields name belongs to the source session only. */
@@ -202,6 +204,20 @@ function createBoundaryCheck(uuid, accepts) {
   };
 }
 
+/** A killed host leaves its unfinished copy behind, as large as the chat. Only those exact names are ours. */
+async function removeAbandonedCopies(folder) {
+  const names = await fs.promises.readdir(folder).catch(() => []);
+  for (const name of names.filter((entry) => UNFINISHED_COPY.test(entry))) {
+    const copy = path.join(folder, name);
+    try {
+      const stat = await fs.promises.lstat(copy);
+      if (stat.isFile() && Date.now() - stat.mtimeMs > ABANDONED_COPY_MS) await fs.promises.unlink(copy);
+    } catch {
+      // Another host may have removed it; a leftover never stops a fork.
+    }
+  }
+}
+
 /**
  * Writes a new session that holds the source up to and including `upTo`, or all of it.
  *
@@ -217,6 +233,7 @@ export async function copyTranscript(env, { cwd, sourceId, childId, upTo = null,
   };
   const target = path.join(path.dirname(file), `${childId}.jsonl`);
   const unfinished = `${target}.partial`;
+  await removeAbandonedCopies(path.dirname(file));
   const source = await fs.promises.open(file, "r");
   let output = null;
   try {

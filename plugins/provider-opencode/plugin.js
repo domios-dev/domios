@@ -3336,6 +3336,42 @@ function partialJsonObject(source) {
   return void 0;
 }
 
+// plugins/provider-opencode/src/runtimeV2Bounds.ts
+var STATE_OUTPUT_CHARS = 16 * 1024;
+var MAX_PARTS = 256;
+var STATE_BYTES = 192 * 1024;
+var TRIMMED_BYTES = 144 * 1024;
+function storedPart(part) {
+  const state = object2(part.state), metadata = object2(state.metadata);
+  if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
+  return { ...part, state: { ...state, metadata: { ...metadata, output: tailUnits(metadata.output, STATE_OUTPUT_CHARS) } } };
+}
+function withoutTrimmed(row) {
+  const { toolInput: _input, toolSummary: _summary, toolDetail: _detail, toolEdits: _edits, ...rest } = row;
+  return rest;
+}
+function trim(entry) {
+  const { type, id, name, time, state } = entry.part;
+  entry.part = { type, id, name, time, state: { status: object2(state).status } };
+  entry.trimmed = true;
+  delete entry.raw;
+}
+function boundParts(state) {
+  for (const [id, entry] of Object.entries(state.parts))
+    if (entry.finished && entry.turn && entry.turn !== state.turn && state.completed.includes(entry.turn)) delete state.parts[id];
+  const ids = Object.keys(state.parts), order = [...ids.filter((id) => state.parts[id].finished), ...ids.filter((id) => !state.parts[id].finished)];
+  for (const id of order.slice(0, Math.max(0, ids.length - MAX_PARTS))) delete state.parts[id];
+  let bytes2 = utf8Length(JSON.stringify(state));
+  if (bytes2 <= STATE_BYTES) return;
+  const heavy = Object.values(state.parts).map((entry) => ({ entry, bytes: utf8Length(JSON.stringify(entry)) })).sort((a, b) => b.bytes - a.bytes);
+  for (const item of heavy) {
+    if (bytes2 <= TRIMMED_BYTES) return;
+    if (item.entry.finished || item.entry.trimmed) continue;
+    trim(item.entry);
+    bytes2 -= item.bytes - utf8Length(JSON.stringify(item.entry));
+  }
+}
+
 // plugins/provider-opencode/src/runtimeV2Input.ts
 function inputState(previous) {
   return { executions: (previous?.executions ?? []).map((value) => ({ ...value })), promotions: Object.fromEntries(Object.entries(previous?.promotions ?? {}).map(([id, value]) => [id, { ...value }])), coverage: (previous?.coverage ?? []).map((value) => ({ ...value })), terminals: [...previous?.terminals ?? []], ...previous?.lifecycle !== void 0 ? { lifecycle: previous.lifecycle } : {} };
@@ -3449,7 +3485,6 @@ function promotedInputs(ctx, state, evidenced, nextSeq) {
 
 // plugins/provider-opencode/src/runtimeV2Reduce.ts
 var RAW_INPUT_BYTES = 64 * 1024;
-var STATE_OUTPUT_CHARS = 16 * 1024;
 function current(ctx, raw) {
   const old = object2(raw);
   if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return { protocol: "v2", epoch: ctx.epoch, nonce: ctx.bindingNonce, thread: ctx.threadId, seq: ctx.restoredRowOrdinal ?? 0, seen: [], evidenced: [], completed: [], pendingPrompts: [], parts: /* @__PURE__ */ Object.create(null), inputs: inputState() };
@@ -3506,11 +3541,6 @@ function toolRow(message, part, seq, finished, timestamp2) {
   }
   return row;
 }
-function storedPart(part) {
-  const state = object2(part.state), metadata = object2(state.metadata);
-  if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
-  return { ...part, state: { ...state, metadata: { ...metadata, output: tailUnits(metadata.output, STATE_OUTPUT_CHARS) } } };
-}
 function v2Reduce(ctx, raw, frames) {
   const loginEvents = v2LoginEvents(ctx, frames);
   if (!ctx.threadId) return { state: raw, events: loginEvents };
@@ -3529,7 +3559,7 @@ function v2Reduce(ctx, raw, frames) {
       if (typeof deadline === "number" && deadline <= exitedAt) continue;
       known.part.time = { ...time, deadline: exitedAt };
       const row = toolRow(known.shell.message, known.part, known.seq, false, known.timestamp);
-      if (row) emit(row);
+      if (row) emit(known.trimmed ? withoutTrimmed(row) : row);
       continue;
     }
     if ((text(data.sessionID) ?? text(object2(data.form).sessionID)) !== ctx.threadId) continue;
@@ -3726,7 +3756,7 @@ function v2Reduce(ctx, raw, frames) {
       if (known?.finished || !known && !finished && type !== "session.tool.input.started") continue;
       if (type === "session.tool.input.delta" || type === "session.tool.input.ended") {
         const status = object2(known?.part.state).status;
-        if (!known || status !== "pending" && status !== "streaming") continue;
+        if (!known || known.trimmed || status !== "pending" && status !== "streaming") continue;
         const raw2 = type === "session.tool.input.ended" && typeof data.text === "string" ? data.text : (known.raw ?? "") + (typeof data.delta === "string" ? data.delta : "");
         if (utf8Length(raw2) > RAW_INPUT_BYTES) {
           delete known.raw;
@@ -3776,11 +3806,12 @@ function v2Reduce(ctx, raw, frames) {
         }
         if (!name) {
           delete row.toolName;
-          delete row.toolInput;
+          delete row.toolKind;
         }
-        emit(row);
+        const trimmed = !name || known?.trimmed === true && type !== "session.tool.called";
+        emit(trimmed ? withoutTrimmed(row) : row);
         const partTurn = known?.turn ?? turn;
-        state.parts[rowId] = { seq, bytes: 0, ...partTurn ? { turn: partTurn } : {}, ...timestamp2 !== void 0 ? { timestamp: timestamp2 } : {}, finished, part: finished ? {} : storedPart(part), ...!finished && shell ? { shell } : {} };
+        state.parts[rowId] = { seq, bytes: 0, ...partTurn ? { turn: partTurn } : {}, ...timestamp2 !== void 0 ? { timestamp: timestamp2 } : {}, finished, part: finished ? {} : storedPart(part), ...!finished && shell ? { shell } : {}, ...!finished && trimmed ? { trimmed } : {} };
       }
     }
   }
@@ -3794,21 +3825,7 @@ function v2Reduce(ctx, raw, frames) {
   events.push(...promotedInputs(ctx, state.inputs, state.evidenced, () => ++state.seq));
   state.evidenced = state.evidenced.slice(-256);
   state.completed = state.completed.slice(-256);
-  const keys = Object.keys(state.parts);
-  for (const key of keys.slice(0, Math.max(0, keys.length - 256))) delete state.parts[key];
-  let bytes2 = utf8Length(JSON.stringify(state));
-  for (const entry of Object.values(state.parts)) {
-    if (bytes2 <= 240 * 1024) break;
-    if (entry.raw !== void 0) {
-      bytes2 -= utf8Length(JSON.stringify(entry.raw)) + 8;
-      delete entry.raw;
-    }
-    const partState = object2(entry.part.state);
-    if (partState.input === void 0) continue;
-    bytes2 -= utf8Length(JSON.stringify(partState.input)) - 2;
-    entry.part.state = { ...partState, input: {} };
-  }
-  if (bytes2 > 240 * 1024) fail("size_limit", "OpenCode reducer state exceeds its bounded budget");
+  boundParts(state);
   return { state: json(state), events };
 }
 
@@ -4103,7 +4120,10 @@ function runtimeReduce(ctx, raw, frames) {
     }
   }
   bounded2(state.echoes, 32);
-  if (utf8Length(JSON.stringify(state)) > 240 * 1024) fail("size_limit", "OpenCode reducer state exceeds its bounded budget");
+  if (utf8Length(JSON.stringify(state)) > 192 * 1024) {
+    delete state.agents;
+    delete state.children;
+  }
   return { state: json(state), events };
 }
 

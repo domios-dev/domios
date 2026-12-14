@@ -294,6 +294,19 @@ async function run() {
       (e: any) => e.reason === "too_slow",
     );
     assert.equal(fs.readdirSync(folder).length, copies);
+
+    // The next fork removes the copy a killed host left a day ago, and nothing else.
+    const dayOld = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    const abandoned = `${UUID_MISSING}.jsonl.partial`;
+    const fresh = `${FOREIGN_SID}.jsonl.partial`;
+    const strangers = [`${UUID_MISSING}.jsonl.partial.bak`, "notes.jsonl.partial", `${UUID_MISSING}.partial`];
+    for (const name of [abandoned, fresh, ...strangers]) fs.writeFileSync(path.join(folder, name), "x");
+    for (const name of [abandoned, ...strangers]) fs.utimesSync(path.join(folder, name), dayOld, dayOld);
+    await assert.rejects(() => copyTranscript(ownerEnv, { cwd: tmpDir, sourceId: SOURCE_SID, childId: CHILD_SID, timeLimitMs: -1 }));
+    const left = fs.readdirSync(folder);
+    assert.ok(!left.includes(abandoned));
+    for (const name of [fresh, ...strangers]) assert.ok(left.includes(name), name);
+    for (const name of [fresh, ...strangers]) fs.rmSync(path.join(folder, name));
     assert.equal(queries.length, 0, "a fork runs no inference");
     await owner.close();
 

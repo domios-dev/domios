@@ -234,9 +234,9 @@ impl ItemCache {
                 item.tool_input = item.tool_input.or_else(|| previous.tool_input.clone());
                 item.tool_args = item.tool_args.or_else(|| previous.tool_args.clone());
                 item.attachments = item.attachments.or_else(|| previous.attachments.clone());
-                // A provider that had no room for these sends a running call without them.
-                if status == "running" {
-                    item.tool_summary = item.tool_summary.or_else(|| previous.tool_summary.clone());
+                item.tool_summary = item.tool_summary.or_else(|| previous.tool_summary.clone());
+                // A provider that had no room for these leaves them out; a failed call drops them.
+                if matches!(status, "running" | "completed") {
                     item.tool_edits = item.tool_edits.or_else(|| previous.tool_edits.clone());
                     item.file_diffs = item.file_diffs.or_else(|| previous.file_diffs.clone());
                 }
