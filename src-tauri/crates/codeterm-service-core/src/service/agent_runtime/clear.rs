@@ -1,12 +1,13 @@
 use super::engine::Session;
 use crate::service::ServiceContext;
 
-pub const WORKING: &str = "The agent is still working. Stop it first or open a new chat.";
-const QUESTION: &str =
-    "The agent is waiting for your answer to a question. Answer it first or open a new chat.";
-const MESSAGE: &str =
-    "A message in this chat is still waiting or not confirmed. Wait for it or open a new chat.";
-const MOVED: &str = "This chat already shows another conversation. Look at it, then try again.";
+pub const WORKING: &str = r#"{"ok":false,"error":{"code":"clear_agent_working","message":"The agent is working. Stop it or wait, then clear."}}"#;
+pub const QUESTION: &str = r#"{"ok":false,"error":{"code":"clear_waiting_for_answer","message":"Answer the question first, then clear."}}"#;
+pub const MESSAGE: &str = r#"{"ok":false,"error":{"code":"clear_message_in_flight","message":"A message is still being sent. Wait for it, then clear."}}"#;
+pub const MOVED: &str = r#"{"ok":false,"error":{"code":"clear_conversation_moved","message":"This chat already shows another conversation. Look at it, then try again."}}"#;
+pub const TASK_BOUND: &str = r#"{"ok":false,"error":{"code":"clear_task_bound","message":"This chat works on a task and needs its history. Open a new chat."}}"#;
+pub const UNSUPPORTED: &str = r#"{"ok":false,"error":{"code":"clear_unsupported","message":"This agent can't clear its context here. Open a new chat instead."}}"#;
+pub const EXTRA_INPUT: &str = r#"{"ok":false,"error":{"code":"clear_extra_input","message":"/clear takes no text after it"}}"#;
 
 pub(super) fn is_command(text: &str) -> bool {
     text.split_whitespace()

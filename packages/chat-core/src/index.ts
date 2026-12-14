@@ -336,3 +336,4 @@ export {
   type ComposeAppAreaQuestionInput,
   type ParsedAppAreaQuestion,
 } from "./appAreaQuestion";
+export { foldCompactionRows } from "./compactionFold";

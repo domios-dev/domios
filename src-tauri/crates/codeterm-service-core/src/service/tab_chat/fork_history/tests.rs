@@ -399,6 +399,7 @@ fn tab_snapshot_projects_archived_provider_before_current_and_pages_globally() {
         transport: ContextEpochTransport::AgentProvider,
         boundary: ContextEpochBoundary::ProviderHandoff,
         visit: None,
+        empty: false,
     });
     let fixture = ServiceFixture::new(mux);
     fixture
@@ -470,6 +471,7 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
             transport: ContextEpochTransport::AgentProvider,
             boundary: ContextEpochBoundary::ProviderHandoff,
             visit: None,
+            empty: false,
         },
         ContextEpochArchive {
             provider: "runtime-stored-fixture".into(),
@@ -478,6 +480,7 @@ fn tab_snapshot_restores_a_runtime_stored_middle_segment_between_pty_sessions() 
             transport: ContextEpochTransport::ChatBackend,
             boundary: ContextEpochBoundary::ProviderHandoff,
             visit: None,
+            empty: false,
         },
     ]);
     let fixture = ServiceFixture::new(mux);

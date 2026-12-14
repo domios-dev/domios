@@ -381,6 +381,43 @@ fn stamp_stored_item_cursors(messages: &mut [ChatMsg]) {
     }
 }
 
+pub(crate) fn session_is_absent_or_empty(
+    svc: &ServiceContext,
+    provider_id: &str,
+    cwd: &str,
+    session: &str,
+) -> bool {
+    let Some(provider) = svc.agent_registry.provider_arc(provider_id) else {
+        return false;
+    };
+    let Some(capability) = provider.agent_runtime() else {
+        return false;
+    };
+    if capability.stored_history {
+        return match read_stored_window(provider.as_ref(), cwd, session, None, true) {
+            Ok(Some(window)) => window.messages.is_empty(),
+            Ok(None) => match provider.session_file_path_checked(cwd, session) {
+                Ok(None) => true,
+                Ok(Some(path)) => matches!(path.try_exists(), Ok(false)),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+    }
+    if crate::service::agent_runtime::transcript::enabled(&capability) {
+        return match crate::service::agent_runtime::engine::retained_transcript(
+            provider_id,
+            session,
+            &capability,
+        ) {
+            Ok(None) => true,
+            Ok(Some(messages)) => messages.is_empty(),
+            Err(_) => false,
+        };
+    }
+    true
+}
+
 pub(super) fn archived_messages(
     svc: &ServiceContext,
     archive: &crate::multiplexer::types::ContextEpochArchive,

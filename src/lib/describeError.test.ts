@@ -306,3 +306,36 @@ test("a start without Node.js names the agent and the next step, never the downl
     assert.equal(view.raw, raw);
   }
 });
+
+test("refused /clear and /compact map typed codes to one plain line without generic fallback or raw details", () => {
+  const cases: Array<[string, string, string]> = [
+    ["clear_extra_input", "Fixture", "/clear takes no text after it"],
+    ["clear_agent_working", "Fixture", "The agent is working. Stop it or wait, then clear."],
+    ["clear_waiting_for_answer", "Fixture", "Answer the question first, then clear."],
+    ["clear_message_in_flight", "Fixture", "A message is still being sent. Wait for it, then clear."],
+    ["clear_conversation_moved", "Fixture", "This chat already shows another conversation. Look at it, then try again."],
+    ["clear_task_bound", "Fixture", "This chat works on a task and needs its history. Open a new chat."],
+    ["clear_unsupported", "Fixture", "Fixture can't clear its context here. Open a new chat instead."],
+    ["compact_extra_input", "Fixture", "/compact takes no text after it"],
+    ["compact_agent_working", "Fixture", "The agent is working. Stop it or wait, then compact."],
+    ["compact_waiting_for_answer", "Fixture", "Answer the question first, then compact."],
+    ["compact_unsupported", "Fixture", "Fixture can't compact its context here. Open a new chat instead."],
+    ["compact_not_ready", "Fixture", "The agent is still starting. Try /compact again in a moment."],
+    ["compact_already_running", "Fixture", "Context compaction is already in progress."],
+    ["compact_conversation_moved", "Fixture", "This chat already shows another conversation. Look at it, then try again."],
+  ];
+  for (const [code, providerName, expected] of cases) {
+    const transport = `/api/tabs/tab-1/agent/runtime/controls -> HTTP 409: ${JSON.stringify({ ok: false, error: { code, message: "opaque" } })}`;
+    const view = describeError(transport, { providerName });
+    assert.equal(view.title, expected, code);
+    assert.equal(view.cause, "", code);
+    assert.equal(view.raw, "", `${code} must not expose raw transport`);
+    assert.doesNotMatch(`${view.title} ${view.cause}`, /The operation could not finish|\/api\/|HTTP/i);
+  }
+  const providerRefusal = describeError(
+    JSON.stringify({ ok: false, error: { code: "compact_refused", message: "Not enough messages to compact. Nothing was lost." } }),
+  );
+  assert.equal(providerRefusal.title, "Not enough messages to compact. Nothing was lost.");
+  assert.equal(providerRefusal.cause, "");
+  assert.equal(providerRefusal.raw, "");
+});

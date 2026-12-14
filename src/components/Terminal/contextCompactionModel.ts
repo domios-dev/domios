@@ -74,20 +74,37 @@ export function projectCompactionRows(messages: readonly NormalizedChatMessage[]
   const result = messages.filter((message) => !replaced.has(message.id));
   for (const row of history.rows) {
     if (result.some((message) => message.id === row.id)) continue;
-    const anchor = row.afterId == null ? -1 : result.findIndex((message) => message.id === row.afterId);
-    const provider = row.providerRowId ? messages.find((message) => message.id === row.providerRowId) : undefined;
-    let index = row.state === "running" ? result.length : anchor >= 0 ? anchor + 1
-      : result.findIndex((message) => (timestampMs(message.timestamp) ?? -1) >= row.startedAt);
-    if (index < 0) {
-      const last = result[result.length - 1];
-      if (last && (timestampMs(last.timestamp) ?? Infinity) < row.startedAt && row.afterId != null) continue;
-      index = result.length;
+    const providerIndex = row.providerRowId ? messages.findIndex((message) => message.id === row.providerRowId) : -1;
+    const provider = providerIndex >= 0 ? messages[providerIndex] : undefined;
+    let index = -1;
+    if (providerIndex >= 0) {
+      let prevAnchor = -1;
+      for (let i = providerIndex - 1; i >= 0; i -= 1) {
+        if (replaced.has(messages[i].id)) continue;
+        prevAnchor = result.findIndex((message) => message.id === messages[i].id);
+        if (prevAnchor >= 0) break;
+      }
+      index = prevAnchor >= 0 ? prevAnchor + 1 : 0;
+    } else {
+      const anchor = row.afterId == null ? -1 : result.findIndex((message) => message.id === row.afterId);
+      index = row.state === "running" ? result.length : anchor >= 0 ? anchor + 1
+        : result.findIndex((message) => (timestampMs(message.timestamp) ?? -1) >= row.startedAt);
+      if (index < 0) {
+        const last = result[result.length - 1];
+        if (last && (timestampMs(last.timestamp) ?? Infinity) < row.startedAt && row.afterId != null) continue;
+        index = result.length;
+      }
     }
     while (index < result.length && result[index].contextCompaction
       && result[index].contextCompaction!.startedAt <= row.startedAt) index += 1;
     result.splice(index, 0, {
-      id: row.id, type: "system", content: "", timestamp: String(row.startedAt),
-      timelineMarker: { kind: "context_compaction" }, contextCompaction: row,
+      id: row.id,
+      type: "system",
+      content: provider?.isCompactSummary ? provider.content : "",
+      timestamp: provider?.timestamp ?? String(row.startedAt),
+      timelineMarker: { kind: "context_compaction" },
+      contextCompaction: row,
+      ...(provider?.isCompactSummary ? { isCompactSummary: true, collapsed: true } : {}),
       sourceSessionId: provider?.sourceSessionId,
     });
   }

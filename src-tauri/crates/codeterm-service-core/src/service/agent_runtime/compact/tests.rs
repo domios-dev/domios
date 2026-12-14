@@ -435,4 +435,42 @@ async fn classic_chat_backend_compact_routes_through_provider_compact_session() 
     .await
     .unwrap_err();
     assert!(err.contains("unsupported"), "{err}");
+    let parsed: Value = serde_json::from_str(&err).expect("typed JSON refusal");
+    assert_eq!(parsed["error"]["code"], "compact_unsupported");
+}
+
+#[tokio::test]
+async fn compact_refuses_working_and_question_states_with_typed_codes() {
+    let (fixture, tab, _peer, _cleanup) = sync_fixture::runtime_fixture_with(CONTROL);
+    let session = engine::for_tab(&tab).unwrap();
+    session.state.lock().session_capabilities =
+        Some(serde_json::from_value(json!({"compact": true})).unwrap());
+
+    session.context.lock().active_turn_id = Some("turn-1".into());
+    let working = operate(&fixture.service, &tab, request(&tab))
+        .await
+        .unwrap_err();
+    let parsed: Value = serde_json::from_str(&working).expect("typed working refusal");
+    assert_eq!(parsed["error"]["code"], "compact_agent_working");
+    session.context.lock().active_turn_id = None;
+
+    let req_id = codeterm_plugin::agent_runtime::RpcId::String("q-1".into());
+    session.prompts.lock().insert(
+        req_id.clone(),
+        engine::OutstandingRequest {
+            request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
+                request_id: req_id,
+                method: "session/request_permission".into(),
+                params: json!({"sessionId": "own-thread"}),
+            },
+            prompt: None,
+            permission: None,
+            outlives_turn: false,
+        },
+    );
+    let question = operate(&fixture.service, &tab, request(&tab))
+        .await
+        .unwrap_err();
+    let parsed: Value = serde_json::from_str(&question).expect("typed question refusal");
+    assert_eq!(parsed["error"]["code"], "compact_waiting_for_answer");
 }

@@ -435,6 +435,9 @@ fn archived_session_messages_scoped(
     svc: &ServiceContext,
     archive: &ContextEpochArchive,
 ) -> Vec<ChatMsg> {
+    if archive.empty && archive.visit.is_none() {
+        return Vec::new();
+    }
     if let Err(error) = validate_visit_records(svc, archive) {
         return vec![ChatMsg {
             id: format!("archived-visit-unverified-{}", archive.session_id),

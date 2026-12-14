@@ -78,11 +78,8 @@ fn clear_starts_fresh_again_and_again_but_never_under_running_work() {
         .unwrap();
     assert_eq!(opened["params"]["settings"]["model"], "supplied-model");
     let mux = fixture.service.mux.read();
-    assert_eq!(
-        mux.get_tab(&fixture.tab)
-            .unwrap()
-            .context_epoch_archives
-            .len(),
-        2
-    );
+    let archives = &mux.get_tab(&fixture.tab).unwrap().context_epoch_archives;
+    assert_eq!(archives.len(), 2);
+    assert!(!archives[0].empty);
+    assert!(archives[1].empty);
 }

@@ -3,7 +3,7 @@
 
 import { setAgentDescriptors } from "./agentDescriptorCache";
 import { setPluginProviderMeta } from "./pluginProviderMeta";
-import { resolveTabProvider, resolveAgentIcon } from "./tabProvider";
+import { resolveTabProvider, resolveAgentIcon, tabProviderPlainName } from "./tabProvider";
 import type { Tab, ProviderDescriptor } from "./types";
 
 const tests: Array<[string, () => void]> = [];
@@ -131,6 +131,7 @@ test("runtime identity and selected profile reach tab presentation without provi
   const r = resolveTabProvider(tab({agent_type:"acp", agent_runtime_config:{launchProfile:"gemini-cli"}, agent_runtime_state:{state:"loaded",epoch:1,agentName:"Gemini CLI",binaryVersion:"1.2.3",iconSvg:"<svg id='registry'/>"}}));
   assert(r?.iconSvg === "<svg id='gemini'/>", "selected profile wired");
   assert(r.displayName === "Gemini CLI · 1.2.3", "own runtime name and version wired");
+  assert(tabProviderPlainName(tab({agent_type:"acp", agent_runtime_config:{launchProfile:"gemini-cli"}, agent_runtime_state:{state:"loaded",epoch:1,agentName:"Gemini CLI",binaryVersion:"1.2.3"}}), r) === "Gemini CLI", "plain name omits runtime version");
 });
 
 test("restored tabs resolve only their own profile icon and never the shared provider logo", () => {

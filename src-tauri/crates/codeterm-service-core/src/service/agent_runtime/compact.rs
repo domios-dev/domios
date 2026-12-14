@@ -22,6 +22,17 @@ pub enum Action {
     Compact,
 }
 
+fn typed_error(code: &str, message: &str) -> String {
+    json!({
+        "ok": false,
+        "error": {
+            "code": code,
+            "message": message,
+        }
+    })
+    .to_string()
+}
+
 fn normalize_slash_command(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -92,18 +103,31 @@ pub async fn operate_current_runtime(
         let mux = svc.mux.read();
         let target = mux.get_tab(tab).ok_or("Tab unavailable")?;
         if matches!(target.backing, TabBacking::Pty) || !target.launch_session_authenticated() {
-            return Err("Runtime session is not ready for compaction".into());
+            return Err(typed_error(
+                "compact_not_ready",
+                "Runtime session is not ready for compaction",
+            ));
         }
         let thread_id = target
             .agent_session_id
             .clone()
             .filter(|id| !id.is_empty())
-            .ok_or("Runtime session is not ready for compaction")?;
+            .ok_or_else(|| {
+                typed_error(
+                    "compact_not_ready",
+                    "Runtime session is not ready for compaction",
+                )
+            })?;
         let binding_nonce = target
             .session_binding_nonce
             .clone()
             .filter(|nonce| !nonce.is_empty())
-            .ok_or("Runtime session is not ready for compaction")?;
+            .ok_or_else(|| {
+                typed_error(
+                    "compact_not_ready",
+                    "Runtime session is not ready for compaction",
+                )
+            })?;
         (thread_id, binding_nonce)
     };
     let epoch = if super::requested_for_tab(svc, tab) {
@@ -162,7 +186,10 @@ async fn operate_with_source(
             || target.agent_session_id.as_deref() != Some(&request.thread_id)
             || target.session_binding_nonce.as_deref() != Some(&request.binding_nonce)
         {
-            return Err("Compaction belongs to a different session binding".into());
+            return Err(typed_error(
+                "compact_conversation_moved",
+                "Compaction belongs to a different session binding",
+            ));
         }
         target.backing.clone()
     };
@@ -187,11 +214,20 @@ async fn operate_with_source(
             .await;
         }
     }
-    let session = engine::for_tab(tab).ok_or("Runtime unavailable")?;
-    let _permit = session
-        .gate
-        .try_acquire()
-        .map_err(|_| "Runtime operation already in progress")?;
+    let session = engine::for_tab(tab)
+        .ok_or_else(|| typed_error("compact_not_ready", "Runtime unavailable"))?;
+    if !session.prompts.lock().is_empty() {
+        return Err(typed_error(
+            "compact_waiting_for_answer",
+            "Answer the question first, then compact.",
+        ));
+    }
+    let _permit = session.gate.try_acquire().map_err(|_| {
+        typed_error(
+            "compact_agent_working",
+            "Runtime operation already in progress",
+        )
+    })?;
     engine::validate_binding(svc, &session).map_err(|error| error.to_string())?;
     let context = session.context.lock().clone();
     if !session
@@ -202,13 +238,25 @@ async fn operate_with_source(
             super::model::RuntimePhase::Ready
         )
     {
-        return Err("Runtime session is not ready for compaction".into());
+        return Err(typed_error(
+            "compact_not_ready",
+            "Runtime session is not ready for compaction",
+        ));
     }
     if context.thread_id.as_deref() != Some(&request.thread_id)
         || context.binding_nonce != request.binding_nonce
         || Some(context.epoch) != request.epoch
     {
-        return Err("Compaction belongs to a different runtime session".into());
+        return Err(typed_error(
+            "compact_conversation_moved",
+            "Compaction belongs to a different runtime session",
+        ));
+    }
+    if context.active_turn_id.is_some() {
+        return Err(typed_error(
+            "compact_agent_working",
+            "The agent is working. Stop it or wait, then compact.",
+        ));
     }
     let supported = session
         .state
@@ -224,17 +272,21 @@ async fn operate_with_source(
                 })
         });
     if !supported {
-        return Err("Native context compaction is unsupported by this runtime".into());
+        return Err(typed_error(
+            "compact_unsupported",
+            "Native context compaction is unsupported by this runtime",
+        ));
     }
     let process = session
         .process
         .lock()
         .clone()
-        .ok_or("Runtime unavailable")?;
+        .ok_or_else(|| typed_error("compact_not_ready", "Runtime unavailable"))?;
     session
         .compaction
         .lock()
-        .claim_request(context.epoch, &request.operation_id)?;
+        .claim_request(context.epoch, &request.operation_id)
+        .map_err(|reason| typed_error("compact_already_running", &reason))?;
     let (result, _) = engine::run_submit_with_origin(
         svc,
         &session,
@@ -247,10 +299,22 @@ async fn operate_with_source(
         compaction_origin(svc, source_tab),
     )
     .await;
-    let result = result
-        .map_err(|error| format!("Compaction request was not confirmed: {error}; do not replay"))?;
+    let result = result.map_err(|error| match error {
+        super::model::RuntimeFailure::Refused(reason)
+        | super::model::RuntimeFailure::PrewriteRefused(reason)
+        | super::model::RuntimeFailure::ProtocolError {
+            message: reason, ..
+        } => typed_error("compact_refused", &reason),
+        other => typed_error(
+            "compact_unconfirmed",
+            &format!("Compaction request was not confirmed: {other}; do not replay"),
+        ),
+    })?;
     if !matches!(result, RuntimeResult::Done) {
-        return Err("Runtime did not acknowledge the compaction request; do not replay".into());
+        return Err(typed_error(
+            "compact_unconfirmed",
+            "Runtime did not acknowledge the compaction request; do not replay",
+        ));
     }
     Ok(json!({"ok":true,"status":"requested"}))
 }
@@ -285,7 +349,10 @@ fn compact_chatbackend(
         return Err("Compaction belongs to a different session binding".into());
     }
     if !bound.provider.supports_compact() {
-        return Err("Context compaction is unsupported by this chat backend".into());
+        return Err(typed_error(
+            "compact_unsupported",
+            "Context compaction is unsupported by this chat backend",
+        ));
     }
     let _send = bound.enter_send()?;
     let _compact = bound.enter_compact()?;
