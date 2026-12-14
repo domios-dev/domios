@@ -177,6 +177,10 @@ fn stopped_recovery_is_a_typed_retry_continuation_without_cli_text() {
     assert_eq!(item.tool_input, Some(json!({"continuation":"retry"})));
     assert!(item.content.contains("opaque reason"));
     assert!(!item.content.contains("domios"));
+    let after_row = line.chat_item_after_error_row();
+    assert_eq!(after_row.system_subtype, item.system_subtype);
+    assert_eq!(after_row.tool_input, item.tool_input);
+    assert!(!after_row.content.contains("opaque reason"));
     let retrying = RecoveryLine::Retrying { attempt: 2 }.chat_item();
     assert_eq!(retrying.system_subtype, None);
     assert_eq!(retrying.tool_input, None);

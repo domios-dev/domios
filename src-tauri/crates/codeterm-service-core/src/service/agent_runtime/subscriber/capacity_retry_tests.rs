@@ -183,7 +183,7 @@ async fn capacity_retry_tenth_failure_stops_with_one_system_line() {
             .snapshot()
             .iter()
             .filter(|item| {
-                item.content.starts_with("Automatic recovery stopped:")
+                item.content == "Automatic recovery stopped."
                     && item.system_subtype.as_deref()
                         == Some(super::super::capacity_retry::RECOVERY_STOPPED_SUBTYPE)
                     && !item.content.contains("domios send")

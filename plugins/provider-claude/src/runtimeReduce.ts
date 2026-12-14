@@ -23,6 +23,9 @@ interface StreamItemState {
   finalDigest?: string;
 }
 
+// A settled row is kept only for its order and duplicate check; its payload lives in the emitted event.
+type RetainedRow = ChatMsg & { settledDigest?: string };
+
 interface ClaudeReduceState {
   epoch: number;
   bindingNonce: string;
@@ -30,7 +33,7 @@ interface ClaudeReduceState {
   seq: number;
   activeTurnId?: string;
   lastSuccessfulTurnId?: string;
-  items: Record<string, ChatMsg>;
+  items: Record<string, RetainedRow>;
   streamItems: Record<string, StreamItemState>;
   completedTurns: string[];
   suggestedTurns: string[];
@@ -38,7 +41,11 @@ interface ClaudeReduceState {
   children: Record<string, { parentThreadId: string; ordinal: number }>;
 }
 
-const STREAM_ITEM_CAP = 512;
+// The host rejects a reducer state above 256 KiB, so every retained collection has a bound.
+const STREAM_ITEM_CAP = 256;
+const SETTLED_ROW_CAP = 128;
+const TURN_MARKER_CAP = 128;
+const ACTIVITY_STATE_BUDGET_BYTES = 64 * 1024;
 const ASCII_ONLY = /^[\x00-\x7f]*$/;
 // 2-byte UTF-8 and valid surrogate pairs add +1 byte per UTF-16 unit; 3-byte BMP and lone surrogates add +2.
 const NON_ASCII_RUN = /[\x80-\u07ff]+|(?:[\ud800-\udbff][\udc00-\udfff])+|[\u0800-\ud7ff\ue000-\uffff]+|[\ud800-\udfff]/g;
@@ -88,6 +95,62 @@ function boundStreamItems(map: Record<string, StreamItemState>): void {
   }
 }
 
+function rowDigest(row: ChatMsg): string {
+  return textDigest(JSON.stringify([
+    row.type,
+    row.content,
+    row.toolStatus ?? null,
+    row.toolResult ?? null,
+    row.toolError ?? null,
+    row.fileDiffs ?? null,
+  ]));
+}
+
+function isTerminalActivity(row: RetainedRow): boolean {
+  const input = asObject(row.toolInput);
+  const status = input.background_status ?? input.agent_state;
+  return status !== "running";
+}
+
+function boundItems(state: ClaudeReduceState): void {
+  const settled: string[] = [];
+  const activity: Array<{ id: string; bytes: number }> = [];
+  for (const [id, row] of Object.entries(state.items)) {
+    if (row.settledDigest !== undefined) settled.push(id);
+    else activity.push({ id, bytes: utf8ByteLength(JSON.stringify(row)) });
+  }
+  for (const id of settled.slice(0, Math.max(0, settled.length - SETTLED_ROW_CAP))) delete state.items[id];
+
+  let excess = activity.reduce((sum, row) => sum + row.bytes, 0) - ACTIVITY_STATE_BUDGET_BYTES;
+  for (const { id, bytes } of activity) {
+    if (excess <= 0) return;
+    if (!isTerminalActivity(state.items[id])) continue;
+    delete state.items[id];
+    excess -= bytes;
+  }
+  // Running work keeps its identity; only the carried copy of its output preview goes.
+  for (const { id } of activity) {
+    if (excess <= 0) return;
+    const row = state.items[id];
+    const { background_output_tail: tail, ...toolInput } = asObject(row?.toolInput);
+    if (!row || typeof tail !== "string") continue;
+    state.items[id] = { ...row, toolInput: toolInput as ChatMsg["toolInput"] };
+    excess -= utf8ByteLength(JSON.stringify(tail));
+  }
+  for (const { id } of activity) {
+    if (excess <= 0) return;
+    const row = state.items[id];
+    if (!row) continue;
+    delete state.items[id];
+    excess -= utf8ByteLength(JSON.stringify(row));
+  }
+}
+
+function rememberMarker(markers: string[], id: string): void {
+  markers.push(id);
+  if (markers.length > TURN_MARKER_CAP) markers.splice(0, markers.length - TURN_MARKER_CAP);
+}
+
 function asObject(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -115,7 +178,7 @@ function initState(ctx: RuntimeContext, raw: JsonValue): ClaudeReduceState {
     && prev.bindingNonce === ctx.bindingNonce
     && prev.threadId === ctx.threadId
   ) {
-    const items: Record<string, ChatMsg> = Object.create(null);
+    const items: Record<string, RetainedRow> = Object.create(null);
     const prevItems = asObject(prev.items);
     for (const [id, item] of Object.entries(prevItems)) {
       items[id] = { ...(item as ChatMsg) };
@@ -189,6 +252,19 @@ function stamp(state: ClaudeReduceState, row: ChatMsg, turnId?: string): ChatMsg
     ...(turnId && !row.toolFlowId ? { toolFlowId: turnId } : {}),
   };
   state.items[row.id] = stamped;
+  return stamped;
+}
+
+function stampSettled(state: ClaudeReduceState, row: ChatMsg, turnId?: string): ChatMsg {
+  const stamped = stamp(state, row, turnId);
+  state.items[row.id] = {
+    id: stamped.id,
+    seq: stamped.seq,
+    type: stamped.type,
+    content: "",
+    ...(stamped.toolFlowId ? { toolFlowId: stamped.toolFlowId } : {}),
+    settledDigest: rowDigest(stamped),
+  };
   return stamped;
 }
 
@@ -494,8 +570,8 @@ export function runtimeReduce(
         if (!turnId || !sendId || !itemId || state.evidencedSends.includes(sendId)) break;
         const claim = ctx.claimedSends.find((c) => c.sendId === sendId && c.threadId === threadId);
         if (!claim) break;
-        state.evidencedSends.push(sendId);
-        const userRow = stamp(state, {
+        rememberMarker(state.evidencedSends, sendId);
+        const userRow = stampSettled(state, {
           id: itemId,
           seq: state.seq + 1,
           type: "user",
@@ -512,14 +588,14 @@ export function runtimeReduce(
       }
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
-        state.completedTurns.push(turnId);
+        rememberMarker(state.completedTurns, turnId);
         if (state.activeTurnId === turnId) {
           delete state.activeTurnId;
         }
         const status = asText(params.status);
         const errorText = asText(params.error);
         if (errorText) {
-          const row = stamp(state, {
+          const row = stampSettled(state, {
             id: `${turnId}:error`,
             seq: state.seq + 1,
             type: "system",
@@ -629,19 +705,8 @@ export function runtimeReduce(
           events.push({ kind: "chatItem", threadId, item: row });
           break;
         }
-        const prev = state.items[parsed.id];
-        if (
-          prev
-          && prev.type === parsed.type
-          && prev.content === parsed.content
-          && prev.toolStatus === parsed.toolStatus
-          && prev.toolResult === parsed.toolResult
-          && prev.toolError === parsed.toolError
-          && JSON.stringify(prev.fileDiffs ?? null) === JSON.stringify(parsed.fileDiffs ?? null)
-        ) {
-          break;
-        }
-        const row = stamp(state, parsed, turnId);
+        if (state.items[parsed.id]?.settledDigest === rowDigest(parsed)) break;
+        const row = stampSettled(state, parsed, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;
       }
@@ -961,7 +1026,7 @@ export function runtimeReduce(
         delete state.lastSuccessfulTurnId;
         const message = asText(params.message) ?? asText(asObject(params.error).message);
         if (message) {
-          const row = stamp(state, {
+          const row = stampSettled(state, {
             id: `${turnId ?? "runtime"}:error`,
             seq: state.seq + 1,
             type: "system",
@@ -977,6 +1042,7 @@ export function runtimeReduce(
     }
   }
 
+  boundItems(state);
   return {
     state: toJson(state),
     events,

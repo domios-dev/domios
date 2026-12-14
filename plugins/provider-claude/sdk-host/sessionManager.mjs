@@ -32,6 +32,7 @@ import {
 } from "./protocol.mjs";
 import {
   buildTurnUserMessage,
+  createStderrTail,
   createTurnPromptChannel,
   mapHistoryMessages,
   paginateHistoryItems,
@@ -359,11 +360,16 @@ export class ClaudeSdkSessionManager {
       targetAccountId: this.launchScope.accountId, accountLabel,
     });
 
-    if (!this.authState.allowedForInference && this.session === sessionBefore && this.reusableQuery === reusableBefore && reusableBefore !== null) {
+    if (!this.authState.allowedForInference && !this.#keepsTurnWhileAccountUnknown() && this.session === sessionBefore && this.reusableQuery === reusableBefore && reusableBefore !== null) {
       await this.#cancelSuggestionTail("authority_lost");
     }
     this.emit(makeRpcNotification("account/updated", { account: this.authState }));
     return this.authState;
+  }
+
+  // A failed or timed-out probe proves nothing about access, so it blocks the next turn, not the running one.
+  #keepsTurnWhileAccountUnknown() {
+    return Boolean(this.activeTurn) && this.authState?.cliAuth === "unknown";
   }
 
   async listCommands() {
@@ -432,6 +438,8 @@ export class ClaudeSdkSessionManager {
     if (params.expectedConfigDir && this.launchScope.configDir && path.resolve(params.expectedConfigDir) !== path.resolve(this.launchScope.configDir)) {
       this.#fail(RPC_ERROR.ACCOUNT_MISMATCH, "Cross-profile session resume is forbidden");
     }
+    // The daemon re-reads a bound thread after a bookkeeping failure; that must not end its running turn.
+    if (this.#runsTurnFor(threadId)) return this.#resumedSessionView();
 
     if (typeof this.sdk.getSessionMessages !== "function") {
       this.#fail(
@@ -480,6 +488,8 @@ export class ClaudeSdkSessionManager {
     const sdkMode = normalizeRuntimeModeToSdk(rawMode);
     if (!sdkMode) this.#fail(RPC_ERROR.INVALID_PARAMS, `Unsupported permission mode '${rawMode}'`);
 
+    // A turn may have started while the transcript was read.
+    if (this.#runsTurnFor(threadId)) return this.#resumedSessionView();
     this.#cancelSuggestionTail();
     this.sessionGeneration += 1;
     this.session = this.#createSessionRecord({
@@ -496,8 +506,16 @@ export class ClaudeSdkSessionManager {
       identityPinned: true,
     });
     this.#emitSessionUpdated();
+    return this.#resumedSessionView();
+  }
+
+  #runsTurnFor(threadId) {
+    return Boolean(this.activeTurn && this.session?.sessionId === threadId);
+  }
+
+  #resumedSessionView() {
     return {
-      threadId,
+      threadId: this.session.sessionId,
       model: this.session.model,
       effort: this.session.effort,
       mode: normalizeSdkModeToRuntime(this.session.permissionMode),
@@ -691,7 +709,9 @@ export class ClaudeSdkSessionManager {
       }
       const queryController = new AbortController();
       const channel = createTurnPromptChannel({ signal: queryController.signal });
+      const stderrTail = createStderrTail();
       const queryOptions = buildTurnQueryOptions({
+        onStderr: stderrTail.push,
         session: this.session,
         sessionBindingOptions,
         promptSuggestionsEnabled,
@@ -736,6 +756,7 @@ export class ClaudeSdkSessionManager {
           if (this.reusableQuery === reusable) { this.reusableQuery = null; this.sessionGeneration += 1; }
         },
       });
+      reusable.stderrTail = stderrTail;
       if (retainLiveQuery) this.reusableQuery = reusable;
     }
 
@@ -900,10 +921,14 @@ export class ClaudeSdkSessionManager {
         }
       }
 
-      const { status, error } = resolveTurnOutcome(
+      const hostCloseReason = reusable.getHostCloseReason();
+      const { status, error: outcomeError } = resolveTurnOutcome(
         streamState,
         Boolean(this.activeTurn?.controller.signal.aborted),
+        hostCloseReason,
       );
+      const cliEnded = status === "failed" && !streamState.sawResult && !hostCloseReason;
+      const error = cliEnded ? reusable.stderrTail.describe(outcomeError, this.secrets) : outcomeError;
 
       if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
@@ -930,7 +955,8 @@ export class ClaudeSdkSessionManager {
       return { status, error, userAccepted: streamState.sawUserAccepted };
     } catch (error) {
       const status = controller.signal.aborted ? "interrupted" : "failed";
-      const message = redactText(error instanceof Error ? error.message : String(error), this.secrets);
+      const reported = redactText(error instanceof Error ? error.message : String(error), this.secrets);
+      const message = status === "failed" ? reusable.stderrTail.describe(reported, this.secrets) : reported;
       if (!this.closed && emittedTurnStarted) {
         this.emit(makeRpcNotification("turn/completed", {
           threadId: this.session?.sessionId || "",
@@ -1128,7 +1154,7 @@ export class ClaudeSdkSessionManager {
   }
 
   #onControlAuthorityLoss(anchor) {
-    if (this.closed || this.session !== anchor?.sessionRef) return;
+    if (this.closed || this.session !== anchor?.sessionRef || this.#keepsTurnWhileAccountUnknown()) return;
     const cur = this.reusableQuery;
     if (cur && (!anchor.queryHandle || cur.queryHandle === anchor.queryHandle)) {
       return this.#cancelSuggestionTail("authority_lost");
