@@ -4,6 +4,7 @@ import { CodeBlock } from "@codeterm/chat-ui/CodeBlock";
 import { ChartColumn } from "lucide-react";
 import { useMemo, useState } from "react";
 import { invoke } from "../../lib/bridge";
+import { authoredCause, describeError, isAuthoredCause } from "../../lib/describeError";
 import type { FirstRunConsentContext, FirstRunConsentDecision } from "../../lib/claudeOnboardingFlow";
 import type { ProviderDescriptor } from "../../lib/types";
 import { installerShellLanguage } from "../../lib/providerCli";
@@ -74,7 +75,7 @@ export function FirstRunGeneralPicker({ providers, providersLoading = false, pro
           ? failure.message
           : typeof failure === "string"
             ? failure
-            : "Failed to prepare provider setup requirements",
+            : authoredCause("The setup could not be prepared. Try again."),
       );
     } finally {
       setPreparingConsent(false);
@@ -157,7 +158,7 @@ export function FirstRunErrorBlock({ error, failedProvider, installFailed, prere
       error={error}
       description={installFailed ? {
         title: `${failedProvider?.display_name ?? "Provider"} could not be installed`,
-        cause: error,
+        cause: isAuthoredCause(error) ? describeError(error).title : error,
         actions: ["retry"],
         raw: error,
       } : undefined}

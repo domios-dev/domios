@@ -43,18 +43,21 @@ const NODE_NOT_DOWNLOADED = /(?:^|: )([^:]+) needs Node\.js, and Domios could no
 const RUNTIME_RECOVERY_REQUIRED = /runtime recovery required/i;
 
 const runtimeFailures: readonly (readonly [RegExp, string, string])[] = [
-  [RUNTIME_RECOVERY_REQUIRED, "The agent runtime needs recovery", "The runtime stopped responding. Restart it to continue."],
-  [/\bSizeLimit\b|runtime(?: hook state)? size limit/i, "The agent runtime exceeded its size limit", "The runtime could not accept more data. Review the details and start a new session if needed."],
-  [/^(?:SpawnFailed\b|Runtime could not start:)/, "The agent runtime could not start", "The runtime program failed to start. Check its installation before trying again."],
-  [/^(?:ProcessExited\b|Runtime (?:exited|stopped)\b)/, "The agent runtime stopped", "The runtime process ended. Retry to reconnect to the agent."],
-  [/^(?:PipeEof\b|Runtime connection closed)/, "The connection to the agent runtime closed", "The runtime connection ended. Retry to reconnect."],
-  [/^(?:PipeFailure\b|Runtime \S+ connection failed:)/, "The connection to the agent runtime failed", "Domios could not communicate with the runtime. Retry to reconnect."],
-  [/^(?:InvalidFrame\b|Runtime sent an invalid response:)/, "The agent runtime sent an invalid response", "Domios could not read the runtime response. Review the details and retry."],
-  [/^(?:HookFailed\b|Provider operation failed:)/, "The harness plugin failed while handling a response", "The plugin could not finish this operation. Review its details before retrying."],
-  [/^(?:Refused\b|Provider refused:)/, "The harness refused the operation", "The harness did not allow this operation. Review the details before trying again."],
-  [/^(?:PrewriteRefused\b|Input was not sent:)/, "The input could not be sent to the agent runtime", "The runtime did not accept the input. Check the agent before retrying."],
-  [/^(?:Superseded\b|Runtime session changed;)/, "The agent session changed and the operation was canceled", "This operation belonged to an earlier session. Check the current session before continuing."],
+  [RUNTIME_RECOVERY_REQUIRED, "The agent stopped responding", "Restart it to continue."],
+  [/\bSizeLimit\b|runtime(?: hook state)? size limit/i, "This is too much data for the agent", "Send less at once, or start a new conversation."],
+  [/^(?:SpawnFailed\b|Runtime could not start:)/, "The agent could not start", "Check that its program is installed, then try again."],
+  [/^(?:ProcessExited\b|Runtime (?:exited|stopped)\b)/, "The agent stopped", "Try again to start it."],
+  [/^(?:PipeEof\b|Runtime connection closed)/, "The agent closed its connection", "Try again to reconnect."],
+  [/^(?:PipeFailure\b|Runtime \S+ connection failed:)/, "Domios lost contact with the agent", "Try again to reconnect."],
+  [/^(?:InvalidFrame\b|Runtime sent an invalid response:)/, "Domios could not understand the agent's answer", "Update the agent's program and Domios, then try again."],
+  [/^(?:HookFailed\b|Provider operation failed:)/, "The agent could not finish this", "Try again. The details below say what went wrong."],
+  [/^(?:Refused\b|Provider refused:)/, "The agent did not accept this", "The details below say why. Fix that, then try again."],
+  [/^(?:PrewriteRefused\b|Input was not sent:)/, "Your message was not sent", "Check that the agent is running, then send it again."],
+  [/^(?:Superseded\b|Runtime session changed;)/, "The agent restarted in the meantime", "Nothing more was done. Try again in the current conversation."],
 ];
+
+/** The daemon's refusals of first-start answers that no longer fit, see `first_run_consent.rs`. */
+const FIRST_RUN_ANSWERS_OUTDATED = /\bfirst-run (?:consent|onboarding|picker)\b/i;
 
 const knownNotices: Record<string, readonly [string, string]> = {
   frontend_version_mismatch: ["The interface needs an update", "The interface and daemon use incompatible API versions. Update Domios, then reload the interface."],
@@ -206,6 +209,9 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   }
   const withoutNode = raw.match(NODE_NOT_DOWNLOADED)?.[1];
   if (withoutNode) return result("Node.js could not be downloaded", `${withoutNode} needs it to run. Check your internet connection, then try again.`, ["retry"]);
+  if (FIRST_RUN_ANSWERS_OUTDATED.test(raw)) {
+    return result("The setup changed while it was open", "Nothing was started. Start again to see the current questions.", ["retry"]);
+  }
   const refusal = parseAccountRefusal(input);
   if (refusal) {
     const name = refusal.providerName;
@@ -328,7 +334,7 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
     return result("Access was denied", "Domios could not access the requested resource. Check its permissions before trying again.", ["check-access", "retry"]);
   }
   if (isPendingRuntimeDeadline(input)) {
-    return result("The agent runtime is taking longer than usual", "The runtime response is still pending.", [], true);
+    return result("The agent is taking longer than usual", "It is still working. This message goes away when it answers.", [], true);
   }
   const notInstalled = parseProviderNotInstalled(raw);
   if (notInstalled) {

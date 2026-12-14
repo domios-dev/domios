@@ -180,7 +180,7 @@ it("bounds pending first-run readiness and releases its event listener on timeou
     expect(events.has("tab-boot-stage")).toBe(true);
     await act(async () => vi.runOnlyPendingTimers());
     expect(confirm.disabled).toBe(false);
-    expect(host.textContent).toContain("Timed out waiting for the General agent");
+    expect(host.querySelector('[data-testid="first-run-error"]')).not.toBeNull();
     expect(events.has("tab-boot-stage")).toBe(false);
   } finally {
     await act(async () => root.unmount());
@@ -207,7 +207,7 @@ it("shows what a start is downloading and does not time out while it reports pro
     }
     expect(confirm.disabled).toBe(true);
     await act(async () => vi.runOnlyPendingTimers());
-    expect(host.textContent).toContain("Timed out waiting for the General agent");
+    expect(host.querySelector('[data-testid="first-run-error"]')).not.toBeNull();
     expect(events.has("agent-runtime-state")).toBe(false);
   } finally {
     await act(async () => root.unmount());

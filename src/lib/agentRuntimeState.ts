@@ -316,8 +316,8 @@ export function runtimeStatusPresentation(state: AgentRuntimeState | null, start
     label: "Sign-in required", reason: "Sign in to continue.", details: null, canRetry: true };
   if (runtimeResponseDeadlinePending(state)) {
     if (startupOwned) return null;
-    return { severity: "transient" as const, label: "Agent runtime is taking longer than usual",
-      reason: "The current runtime response is still pending.",
+    return { severity: "transient" as const, label: "The agent is taking longer than usual",
+      reason: "It is still working.",
       details: state?.reason?.trim() || state?.historyError?.trim() || null, canRetry: false };
   }
   if (state?.state === "loaded" && state.history === "failed") {
