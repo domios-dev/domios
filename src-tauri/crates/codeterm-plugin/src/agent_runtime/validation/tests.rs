@@ -263,6 +263,8 @@ fn mcp_sign_in_links_are_https_or_local() {
         "http://localhost.example/a",
         "http://localhost@signin.example/a",
         "http://localhost:x/a",
+        "http://localhost:/a",
+        "http://localhost:65536/a",
         "https://",
         "https://signin.example/a b",
     ] {

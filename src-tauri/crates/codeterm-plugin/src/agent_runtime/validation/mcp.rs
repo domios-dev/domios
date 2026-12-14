@@ -90,7 +90,8 @@ pub(super) fn valid_sign_in_url(value: &str) -> bool {
                     .is_some_and(|port| {
                         port.is_empty()
                             || port.strip_prefix(':').is_some_and(|digits| {
-                                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                                digits.bytes().all(|b| b.is_ascii_digit())
+                                    && digits.parse::<u16>().is_ok()
                             })
                     })
             })

@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { listen, type UnlistenFn } from "../../lib/bridge";
 import { Button } from "../shared/Button";
 import { UrlElicitationDock } from "./ComposerApprovalDock";
 import {
@@ -40,15 +41,30 @@ export function SessionMcpDetails({
   const offered = mcp.snapshot?.servers.find((server) => mcpSignInHost(server.signInUrl) && server.name !== signingIn);
   const statusText = pendingAnnouncement(mcp.pending)
     ?? (signingIn ? `Finish signing in to ${signingIn} in the browser. The list refreshes when you come back.` : mcp.notice);
-  const returned = useEffectEvent(() => {
+  const [stale, setStale] = useState(false);
+  const refresh = useEffectEvent(() => {
+    setStale(false);
     setSigningIn(null);
     mcp.refresh();
   });
   useEffect(() => {
+    if (stale && !mcp.busy) refresh();
+  }, [stale, mcp.busy]);
+  useEffect(() => {
     if (!signingIn) return;
+    const returned = () => setStale(true);
     window.addEventListener("focus", returned);
     return () => window.removeEventListener("focus", returned);
   }, [signingIn]);
+  useEffect(() => {
+    let closed = false;
+    let stop: UnlistenFn | undefined;
+    // Codex tells in the chat that a sign-in ended, which can be after the person came back.
+    void listen<{ messages: { id?: string }[] }>(`tab-chat-msg-${tabId}`, ({ payload }) => {
+      if (payload.messages.some((message) => message.id?.startsWith("mcp-sign-in:"))) setStale(true);
+    }).then((unlisten) => { if (closed) unlisten(); else stop = unlisten; }, () => undefined);
+    return () => { closed = true; stop?.(); };
+  }, [tabId]);
   const unavailable = mcp.snapshot !== null && (!mcp.snapshot.supported || !mcp.snapshot.available);
   const canMutate = !mcp.busy && Boolean(mcp.snapshot?.binding && mcp.snapshot.binding.generation > 0);
 

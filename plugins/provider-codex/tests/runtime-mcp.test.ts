@@ -67,7 +67,7 @@ const offered = (authorizationUrl: string) => {
   return result.kind === "mcpServers" && "signInUrl" in result.servers[0];
 };
 for (const url of ["https://signin.example","http://localhost:3000/a?b=1","http://127.0.0.1/a","http://[::1]:80/a"]) assert.ok(offered(url),url);
-for (const url of ["file:///etc/passwd","http://signin.example/a","http://localhost.example/a","http://localhost@signin.example/a","http://127.0.0.1.example","https://good.example@evil.example/"]) assert.ok(!offered(url),url);
+for (const url of ["file:///etc/passwd","http://localhost:65536/a","http://signin.example/a","http://localhost.example/a","http://localhost@signin.example/a","http://127.0.0.1.example","https://good.example@evil.example/"]) assert.ok(!offered(url),url);
 
 const said = (toolsError: string) => {
   const result = run({action:"status"},[{nextCursor:null,data:[entry("x",{runtimeStatus:"failed",toolsError})]}]).result;

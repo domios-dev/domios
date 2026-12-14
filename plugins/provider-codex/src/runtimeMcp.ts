@@ -35,7 +35,7 @@ export function mcpNextCall(threadId: string, state: Record<string,unknown>, val
   return state.stage === "mcpSignIn" ? listCall(threadId,serverName && url ? {serverName,signInUrl:url} : {}) : undefined;
 }
 
-const SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?:[/?#]\S*)?$/i;
+const SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?)(?:[/?#]\S*)?$/i;
 
 /** The words of a failure; a long one loses its cut last word, which could be half of a key. */
 export function mcpReason(value: unknown): string {
@@ -74,7 +74,8 @@ export function mcpResult(ctx: RuntimeContext, threadId: string, state: Record<s
     if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name,entry);
   }
   const url = text(state.signInUrl), target = servers.get(text(state.serverName) ?? "");
-  if (target && url && url.length <= 8192 && SIGN_IN_PAGE.test(url)) target.signInUrl = url;
+  const page = url && url.length <= 8192 ? SIGN_IN_PAGE.exec(url) : null;
+  if (target && page && Number(page[1] ?? 0) <= 65535) target.signInUrl = url;
   return {kind:"mcpServers",threadId,available:true,servers:[...servers.values()],generation:Math.max(1,ctx.epoch)};
 }
 
@@ -84,5 +85,6 @@ export function mcpSignInRow(params: Record<string,unknown>, seq: number): (Chat
   const why = mcpReason(params.error);
   return {id:`mcp-sign-in:${text(params.loginId) ?? `${name}:${seq}`}`,seq,type:"system",systemSubtype:"runtime_warning",content:params.success === true
     ? `Signed in to ${name}. Codex can use its tools now.`
-    : `Sign-in to ${name} did not finish${why ? `: ${why}` : ""}. To try again, open MCP servers in the tab menu and choose Sign in.`};
+    // A newer attempt may have worked meanwhile, so this speaks of one attempt only.
+    : `One sign-in to ${name} did not finish${why ? `: ${why}` : ""}. If ${name} still needs it, open MCP servers in the tab menu and choose Sign in.`};
 }

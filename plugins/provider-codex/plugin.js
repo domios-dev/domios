@@ -4613,7 +4613,7 @@ function mcpNextCall(threadId, state, value) {
   const serverName = text2(state.serverName), url = text2(value.authorizationUrl);
   return state.stage === "mcpSignIn" ? listCall(threadId, serverName && url ? { serverName, signInUrl: url } : {}) : void 0;
 }
-var SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?)(?:[/?#]\S*)?$/i;
+var SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?)(?:[/?#]\S*)?$/i;
 function mcpReason(value) {
   const words = text2(value) ?? "";
   return oneLine(withoutSecrets(words.length > 4e3 ? words.slice(0, 4e3).replace(/\S*$/, "") : words), 240);
@@ -4653,14 +4653,15 @@ function mcpResult(ctx, threadId, state, value) {
     if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name, entry);
   }
   const url = text2(state.signInUrl), target = servers.get(text2(state.serverName) ?? "");
-  if (target && url && url.length <= 8192 && SIGN_IN_PAGE.test(url)) target.signInUrl = url;
+  const page = url && url.length <= 8192 ? SIGN_IN_PAGE.exec(url) : null;
+  if (target && page && Number(page[1] ?? 0) <= 65535) target.signInUrl = url;
   return { kind: "mcpServers", threadId, available: true, servers: [...servers.values()], generation: Math.max(1, ctx.epoch) };
 }
 function mcpSignInRow(params, seq) {
   const name = oneLine(params.name, 128);
   if (!name) return void 0;
   const why = mcpReason(params.error);
-  return { id: `mcp-sign-in:${text2(params.loginId) ?? `${name}:${seq}`}`, seq, type: "system", systemSubtype: "runtime_warning", content: params.success === true ? `Signed in to ${name}. Codex can use its tools now.` : `Sign-in to ${name} did not finish${why ? `: ${why}` : ""}. To try again, open MCP servers in the tab menu and choose Sign in.` };
+  return { id: `mcp-sign-in:${text2(params.loginId) ?? `${name}:${seq}`}`, seq, type: "system", systemSubtype: "runtime_warning", content: params.success === true ? `Signed in to ${name}. Codex can use its tools now.` : `One sign-in to ${name} did not finish${why ? `: ${why}` : ""}. If ${name} still needs it, open MCP servers in the tab menu and choose Sign in.` };
 }
 
 // plugins/provider-codex/src/runtimeErrors.ts

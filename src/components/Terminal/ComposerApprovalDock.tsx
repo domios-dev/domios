@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FileDiffPreview } from "@codeterm/chat-ui/FileDiffCards";
 import { ExternalLink } from "lucide-react";
 import { invoke } from "../../lib/bridge";
@@ -255,13 +255,19 @@ export function UrlElicitationDock({
 }) {
   const [openError, setOpenError] = useState<string | null>(null);
 
+  const opening = useRef(false);
+
   const handleOpen = async () => {
+    if (opening.current) return;
+    opening.current = true;
     setOpenError(null);
     try {
       await invoke("open_url", { url: elicitation.url });
       await onAnswer("accept");
     } catch (error) {
       setOpenError(error instanceof Error ? error.message : String(error));
+    } finally {
+      opening.current = false;
     }
   };
 

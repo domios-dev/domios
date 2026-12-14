@@ -120,6 +120,12 @@ fn static_unavailable_reason(reason: Option<&str>) -> &'static str {
     }
 }
 
+/// A reload restarts the servers, which would cut off a tool the agent is using.
+fn reload_refusal(action: McpControlAction, context: &RuntimeContext) -> Option<&'static str> {
+    (action == McpControlAction::Reload && context.active_turn_id.is_some())
+        .then_some("The agent is working. Reload the MCP servers when it has finished.")
+}
+
 fn valid_server_name(name: &str) -> bool {
     let trimmed = name.trim();
     !trimmed.is_empty()
@@ -533,6 +539,9 @@ pub async fn operate(
         .map_err(|_| "Runtime operation already in progress.".to_owned())?;
 
     let context = session.context.lock().clone();
+    if let Some(reason) = reload_refusal(request.action, &context) {
+        return Err(reason.into());
+    }
     let account = session.account.lock().clone();
     let binding = match capture_binding(tab, &context, &account, 0) {
         Ok(binding) => binding,

@@ -290,6 +290,18 @@ fn parse_result_verifies_generation_and_actual_target_disposition() {
 }
 
 #[test]
+fn only_a_reload_waits_for_the_agent_to_finish() {
+    let working = RuntimeContext {
+        active_turn_id: Some("turn".into()),
+        ..Default::default()
+    };
+    assert!(reload_refusal(McpControlAction::Reload, &working).is_some());
+    assert!(reload_refusal(McpControlAction::Reload, &RuntimeContext::default()).is_none());
+    assert!(reload_refusal(McpControlAction::Status, &working).is_none());
+    assert!(reload_refusal(McpControlAction::SignIn, &working).is_none());
+}
+
+#[test]
 fn safe_runtime_error_never_leaks_upstream_details() {
     let secret = "https://user:pass@secret.invalid/mcp?token=sk-ant-1234567890";
     for err in [

@@ -165,6 +165,16 @@ export function staticMcpUiError(kind: "load" | "refresh" | "reconnect" | "toggl
   }
 }
 
+/** The host's answers after which the last known list still holds. */
+export function mcpWaitMessage(kind: Parameters<typeof staticMcpUiError>[0], error: unknown): string | null {
+  const said = error instanceof Error ? error.message : String(error);
+  if (kind === "reload" && said.includes("The agent is working.")) return "The agent is working. Reload the MCP servers when it has finished.";
+  if (!said.includes("MCP control timed out.")) return null;
+  return kind === "signIn"
+    ? "The server is slow to answer. Try the sign-in again in a moment."
+    : "Still loading: a server is slow to answer. Refresh to check again.";
+}
+
 export function evaluateMcpOutcome(
   action: "refresh" | "reconnect" | "toggle" | "reload" | "signIn",
   snapshot: McpServersSnapshot,

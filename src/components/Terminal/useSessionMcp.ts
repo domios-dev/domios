@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "../../lib/bridge";
 import {
   buildMcpMutationRequest,
   evaluateMcpOutcome,
+  mcpWaitMessage,
   staticMcpUiError,
   type McpRequest,
   type McpServersSnapshot,
@@ -26,6 +27,13 @@ export function useSessionMcp(tabId: string, open: boolean) {
   const seqRef = useRef(0);
   const currentTab = useRef(tabId);
   currentTab.current = tabId;
+
+  const failed = useCallback((kind: NonNullable<McpPendingState>["kind"], reason: unknown) => {
+    const wait = mcpWaitMessage(kind, reason);
+    if (!wait) setSnapshot(null);
+    setNotice(wait);
+    setError(wait ? null : staticMcpUiError(kind));
+  }, []);
 
   useEffect(() => {
     seqRef.current += 1;
@@ -52,11 +60,9 @@ export function useSessionMcp(tabId: string, open: boolean) {
         if (currentTab.current !== targetTab || seqRef.current !== seq) return;
         setSnapshot(value);
       })
-      .catch(() => {
+      .catch((reason) => {
         if (currentTab.current !== targetTab || seqRef.current !== seq) return;
-        setSnapshot(null);
-        setNotice(null);
-        setError(staticMcpUiError("load"));
+        failed("load", reason);
       })
       .finally(() => {
         if (seqRef.current !== seq) return;
@@ -66,7 +72,7 @@ export function useSessionMcp(tabId: string, open: boolean) {
     return () => {
       seqRef.current += 1;
     };
-  }, [open, tabId]);
+  }, [open, tabId, failed]);
 
   const runControl = async (
     nextPending: Exclude<McpPendingState, null | { kind: "load" }>,
@@ -102,11 +108,9 @@ export function useSessionMcp(tabId: string, open: boolean) {
         setError(null);
         setNotice(outcome.text);
       }
-    } catch {
+    } catch (reason) {
       if (currentTab.current !== targetTab || seqRef.current !== seq) return;
-      setSnapshot(null);
-      setNotice(null);
-      setError(staticMcpUiError(nextPending.kind));
+      failed(nextPending.kind, reason);
     } finally {
       if (seqRef.current === seq) {
         inFlight.current = false;
