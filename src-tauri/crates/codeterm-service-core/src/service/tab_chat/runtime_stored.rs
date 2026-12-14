@@ -56,6 +56,8 @@ impl StoredHistoryFailure {
 }
 
 const WINDOW_BYTES: u64 = super::session_window::SNAPSHOT_WINDOW_BYTES;
+/// The window's "from the end" offset, `SOURCE_END` in chat-core's `transcript.ts`.
+const SOURCE_END: u64 = (1 << 53) - 1;
 static STARTING: LazyLock<parking_lot::Mutex<HashSet<(String, String)>>> =
     LazyLock::new(Default::default);
 
@@ -273,10 +275,13 @@ fn read_stored_window(
     before: Option<u64>,
     live_session_may_be_unmaterialized: bool,
 ) -> Result<Option<StoredWindow>, String> {
+    let started = std::time::Instant::now();
+    // An offset inside the source came from a page already read from it, so its head is not read again.
+    let continues = before.is_some_and(|offset| offset < SOURCE_END);
     if !provider
         .agent_runtime()
         .is_some_and(|capability| capability.stored_history)
-        || !provider.runtime_stored_history_available(cwd, session)
+        || !(continues || provider.runtime_stored_history_available(cwd, session))
     {
         return Ok(None);
     }
@@ -298,7 +303,7 @@ fn read_stored_window(
             )))
         };
     }
-    let started = std::time::Instant::now();
+    let reading = std::time::Instant::now();
     let input = if provider.record_source("storedHistory").is_some() {
         StoredInput::Records(
             super::jsonl_kernel::stored_window(provider, session, &path, before, WINDOW_BYTES)
@@ -309,7 +314,7 @@ fn read_stored_window(
             read_window(&path, before).map_err(StoredHistoryFailure::projection)?;
         StoredInput::Text(records, start, end)
     };
-    let read_us = started.elapsed().as_micros();
+    let read_us = reading.elapsed().as_micros();
     let projecting = std::time::Instant::now();
     let (mut messages, start, end) = match input {
         StoredInput::Text(records, start, end) => (
