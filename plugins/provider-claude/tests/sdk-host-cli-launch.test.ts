@@ -71,6 +71,7 @@ try {
   assert.ok(resumed.args.join(" ").includes(id), "an earlier session is resumed");
   assert.match(resumed.args.join(" "), /--model[= ]opaque-model/, "a chosen model is passed on");
   assert.equal(resumed.initialize.appendSystemPrompt, append);
+  assert.equal(resumed.initialize.systemPromptSnapshot, false, "a resumed session gets the current text, not a recorded one");
 } finally {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

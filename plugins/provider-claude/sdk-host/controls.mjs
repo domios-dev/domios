@@ -580,9 +580,10 @@ export function isQuerySettingChange(session, reusable, { nextModel, nextEffort,
     || nextAllowBypass !== Boolean(session.allowDangerouslySkipPermissions);
 }
 
-// A plain string replaces Claude Code's own prompt and an absent one drops it; only the preset keeps it.
+// Only the preset keeps Claude Code's own prompt. A recorded prompt would hide a changed role or task
+// from a resumed session until compaction, so it is rendered fresh.
 function claudeCodePrompt(append) {
-  return { type: "preset", preset: "claude_code", ...(append ? { append } : {}) };
+  return { type: "preset", preset: "claude_code", snapshot: false, ...(append ? { append } : {}) };
 }
 
 export function buildTurnQueryOptions({
