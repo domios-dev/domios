@@ -14,7 +14,7 @@ const write = (file: string, text = "") => {
 const launcher = path.join(bin, "claude.cmd");
 const resolve = (...lines: string[]) => {
   write(launcher, ["@ECHO off", ...lines].join("\r\n"));
-  return validateExecutablePath(launcher, fs, "win32", "22.24.0");
+  return validateExecutablePath(launcher, fs, "win32");
 };
 
 try {
@@ -47,17 +47,6 @@ try {
     const result = resolve(line);
     assert.equal(result.ok, false, line);
     assert.match(result.reason ?? "", /claude\.cmd/);
-  }
-
-  // Such a launcher worked on a Node.js that starts .cmd files itself, so it must go on working there.
-  resolve("volta run %~n0 %*");
-  for (const [version, starts] of [
-    ["18.14.0", true], ["18.20.1", true], ["18.20.2", false], ["19.9.0", true], ["20.12.1", true],
-    ["20.12.2", false], ["21.7.2", true], ["21.7.3", false], ["22.0.0", false], ["24.1.0", false],
-  ] as const) {
-    const result = validateExecutablePath(launcher, fs, "win32", version);
-    assert.equal(result.ok, starts, version);
-    if (starts) assert.equal(result.path, launcher, version);
   }
 
   for (const comment of ["REM", "@rem", "  ::", "@::"]) {

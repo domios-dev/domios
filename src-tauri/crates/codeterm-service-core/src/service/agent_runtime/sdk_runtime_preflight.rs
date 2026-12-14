@@ -94,6 +94,11 @@ pub(crate) fn missing_host_runtime_diagnostic(agent: &str) -> String {
     format!("{agent} needs Node.js, and Domios could not download its own copy. Check your internet connection, then try again.")
 }
 
+/// For a verified copy that did not start. The interface recognises this sentence too.
+pub(crate) fn blocked_host_runtime_diagnostic(agent: &str) -> String {
+    format!("{agent} needs Node.js, and the copy Domios downloaded did not start. A virus scanner may still be checking it. Wait a moment, then try again.")
+}
+
 /// For a system no official Node.js build runs on. The interface recognises this sentence too.
 pub(crate) fn unsupported_host_runtime_diagnostic(agent: &str, min_version: &str) -> String {
     format!("{agent} needs Node.js {min_version} or newer, and Domios has no copy that runs on this system. Install Node.js, then try again.")
@@ -119,7 +124,23 @@ pub(crate) fn verify_min_runtime_version(
             "Host runtime version {token} is below required minimum {min_version}. Upgrade Node.js to >= {min_version} (LTS 22+ recommended)."
         ));
     }
+    if cfg!(windows) && starts_batch_files(&token) {
+        return Err(format!(
+            "Node.js {token} passes arguments to cmd.exe unchecked (CVE-2024-27980)"
+        ));
+    }
     Ok(token.to_string())
+}
+
+/// Until these releases Node.js started .cmd files on Windows and let cmd.exe read their arguments.
+pub(super) fn starts_batch_files(node: &semver::Version) -> bool {
+    let fixed = match node.major {
+        18 => semver::Version::new(18, 20, 2),
+        20 => semver::Version::new(20, 12, 2),
+        21 => semver::Version::new(21, 7, 3),
+        major => return major < 22,
+    };
+    *node < fixed
 }
 
 pub(crate) fn probe_host_runtime_version(

@@ -213,9 +213,33 @@ fn verify_min_runtime_version_accepts_supported_and_rejects_old_or_malformed() {
         "22.14.0"
     );
     assert_eq!(
-        verify_min_runtime_version("v18.14.0", "18.14.0").unwrap(),
-        "18.14.0"
+        verify_min_runtime_version("v18.20.2", "18.20.2").unwrap(),
+        "18.20.2"
     );
+    // Such a Node.js hands arguments to cmd.exe on Windows, so Domios' own copy is used there.
+    assert_eq!(
+        verify_min_runtime_version("v18.20.1", "18.14.0").is_ok(),
+        !cfg!(windows)
+    );
+    for (version, starts) in [
+        ("18.14.0", true),
+        ("18.20.1", true),
+        ("18.20.2", false),
+        ("19.9.0", true),
+        ("20.12.1", true),
+        ("20.12.2", false),
+        ("21.7.2", true),
+        ("21.7.3", false),
+        ("22.0.0", false),
+        ("24.1.0", false),
+    ] {
+        let node = semver::Version::parse(version).unwrap();
+        assert_eq!(
+            super::super::sdk_runtime_preflight::starts_batch_files(&node),
+            starts,
+            "{version}"
+        );
+    }
     assert!(verify_min_runtime_version("v18.13.9", "18.14.0").is_err());
     assert!(verify_min_runtime_version("unrecognized", "18.14.0").is_err());
     assert!(verify_min_runtime_version("v22.0.0", "invalid").is_err());

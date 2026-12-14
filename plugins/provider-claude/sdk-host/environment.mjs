@@ -92,16 +92,6 @@ export function meetsMinVersion(actualRaw, minRaw) {
   return true;
 }
 
-// Node.js started .cmd files itself until a security fix in these versions; a launcher worked there as it is.
-const NODE_WITH_BATCH_FIX = { 18: "18.20.2", 20: "20.12.2", 21: "21.7.3" };
-
-function startsBatchFiles(nodeVersion) {
-  const [major] = parseSemver(nodeVersion) ?? [];
-  if (major === undefined || major > 21) return false;
-  const fixed = NODE_WITH_BATCH_FIX[major];
-  return !fixed || !meetsMinVersion(nodeVersion, fixed);
-}
-
 // Only a program that gets exactly the launcher's arguments is the agent itself, not a version manager.
 // The SDK runs only .js and .mjs as scripts, so a .cjs target could not start.
 const LAUNCHER_TARGET = /"%(?:~dp0|dp0%)[\\/]*([^"%:]+\.(?:exe|m?js))"[ \t]+%\*/gi;
@@ -111,8 +101,8 @@ function isShell(file) {
   return DISALLOWED_SHELLS.has(path.basename(file).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/, ""));
 }
 
-// npm installs Claude on Windows as a .cmd launcher, which Node cannot start without a shell: use what it
-// runs, but only a program that is really below the launcher's own folder.
+// npm installs Claude on Windows as a .cmd launcher. Starting it would hand the arguments to cmd.exe, so
+// use what it runs, but only a program that is really below the launcher's own folder.
 function launcherTarget(launcher, fsPort) {
   const text = String(fsPort.readFileSync(launcher, "utf8")).slice(0, 8192).replace(BATCH_COMMENT, "");
   for (const [, relative] of text.matchAll(LAUNCHER_TARGET)) {
@@ -137,7 +127,7 @@ export function claudeExecutable(executablePath) {
   return { pathToClaudeCodeExecutable: executablePath, executable: process.execPath };
 }
 
-export function validateExecutablePath(execPath, fsPort = fs, platform = process.platform, nodeVersion = process.versions.node) {
+export function validateExecutablePath(execPath, fsPort = fs, platform = process.platform) {
   if (typeof execPath !== "string" || !execPath.trim()) {
     return { ok: false, reason: "Claude executable path is missing" };
   }
@@ -160,7 +150,7 @@ export function validateExecutablePath(execPath, fsPort = fs, platform = process
       };
     }
     if (platform === "win32" && /\.(?:cmd|bat)$/i.test(normalized)) {
-      const target = launcherTarget(normalized, fsPort) ?? (startsBatchFiles(nodeVersion) ? normalized : null);
+      const target = launcherTarget(normalized, fsPort);
       return target
         ? { ok: true, path: target }
         : { ok: false, reason: `Domios can't start Claude Code from ${normalized}, because that file only points to another program. Install Claude Code with Anthropic's own installer or npm, then try again.` };
