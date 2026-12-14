@@ -219,14 +219,18 @@ function emptySystemNotice(entry: EnrichedChatEntry): boolean {
   return !entry.msg.content.trim() && !files && !entry.msg.attachments?.length;
 }
 
-function hiddenChecklistNotice(entry: EnrichedChatEntry): boolean {
-  return (entry.origin?.kind === "system" && entry.origin.context === "checklist")
-    || (entry.msg.inboundKind === "system" && entry.msg.fromContext === "checklist");
+/** Host bookkeeping the agent reads but nobody said: checklist reminders and the continue prompt after a restart. */
+const HIDDEN_SYSTEM_CONTEXTS: ReadonlySet<string> = new Set(["checklist", "turn-resume"]);
+
+function hiddenSystemNotice(entry: EnrichedChatEntry): boolean {
+  const context = entry.origin?.kind === "system" ? entry.origin.context
+    : entry.msg.inboundKind === "system" ? entry.msg.fromContext : undefined;
+  return context != null && HIDDEN_SYSTEM_CONTEXTS.has(context);
 }
 
 export function enrichSingleUserItem(message: ChatMessage, item: TimelineItem): EnrichedChatEntry[] {
   if (message.systemSubtype === "host_general_bootstrap") return [];
-  return enrichUserMessage(message, item).filter((entry) => !emptySystemNotice(entry) && !hiddenChecklistNotice(entry));
+  return enrichUserMessage(message, item).filter((entry) => !emptySystemNotice(entry) && !hiddenSystemNotice(entry));
 }
 
 /** One rendered row per message identity. A duplicate occurrence of the same

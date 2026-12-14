@@ -909,9 +909,9 @@ function TabSessionChatBody({
     scrollToBottom();
   }, [tabId]);
 
-  const handleLoadHistoryGap = useLatestCallback(async (message: Parameters<typeof loadHistoryGap>[0]) => {
+  const handleLoadHistoryGap = useLatestCallback(async (...request: Parameters<typeof loadHistoryGap>) => {
     prepareForHistoryPrepend();
-    await loadHistoryGap(message);
+    await loadHistoryGap(...request);
   }, [tabId]);
 
   const childTranscriptAuthority = useMemo(
@@ -1113,7 +1113,7 @@ function TabSessionChatBody({
           askAfterIndex={askPlacement.afterIndex}
           asks={asks}
           deliverySends={deliverySends}
-          claimedSendIds={queue.claimed}
+          claimedSendIds={queue.claimed} hostStatuses={hostStatuses}
           agentActivityKind={agentActivity.kind}
           agentActive={agentActivity.active}
           selected={messageSelection.selected}

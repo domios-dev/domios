@@ -291,7 +291,6 @@ function nativeBackgroundTasks(
   rootThreadId: string,
   nowMs: number,
   authority?: ChildTranscriptAuthority,
-  includeTerminal = false,
 ): { active: ComposerBackgroundWorkItem[]; terminalIds: Set<string>; allByTaskId: Map<string, ComposerBackgroundWorkItem> } {
   const latest = new Map<string, { item: ComposerBackgroundWorkItem; order: number }>();
   const terminalIds = new Set<string>();
@@ -406,7 +405,7 @@ function nativeBackgroundTasks(
     if (item.rawId) allByTaskId.set(item.rawId, item);
   }
   return {
-    active: ordered.filter((item) => isRunningWork(item) || item.status === "unknown" || (includeTerminal && isTerminalWork(item))),
+    active: ordered.filter((item) => isRunningWork(item) || item.status === "unknown"),
     terminalIds,
     allByTaskId,
   };
@@ -417,7 +416,6 @@ function agentWork(
   rootThreadId: string,
   nowMs: number,
   authority?: ChildTranscriptAuthority,
-  includeTerminal = false,
 ): ComposerBackgroundWorkItem[] {
   const latest = new Map<string, { item: ComposerBackgroundWorkItem; order: number }>();
   messages.forEach((message, order) => {
@@ -505,18 +503,18 @@ function agentWork(
   return [...latest.values()]
     .sort((a, b) => a.order - b.order)
     .map(({ item }) => item)
-    .filter((item) => isRunningWork(item) || item.status === "unknown" || (includeTerminal && isTerminalWork(item)));
+    .filter((item) => isRunningWork(item) || item.status === "unknown");
 }
 
 export function composerBackgroundWorkItems(
   messages: readonly NormalizedChatMessage[],
   terminals: readonly BackgroundProcessEntry[],
   nowMs: number,
-  options: { subagentsVisible?: boolean; rootThreadId?: string; authority?: ChildTranscriptAuthority; includeTerminal?: boolean } = {},
+  options: { subagentsVisible?: boolean; rootThreadId?: string; authority?: ChildTranscriptAuthority } = {},
 ): ComposerBackgroundWorkItem[] {
-  const { subagentsVisible = false, rootThreadId, includeTerminal = false } = options;
+  const { subagentsVisible = false, rootThreadId } = options;
   const native = rootThreadId
-    ? nativeBackgroundTasks(messages, rootThreadId, nowMs, options.authority, includeTerminal)
+    ? nativeBackgroundTasks(messages, rootThreadId, nowMs, options.authority)
     : { active: [] as ComposerBackgroundWorkItem[], terminalIds: new Set<string>(), allByTaskId: new Map<string, ComposerBackgroundWorkItem>() };
   const nativeShells = native.active.filter((item) => item.kind !== "agent");
   const nativeAgents = native.active.filter((item) => item.kind === "agent");
@@ -577,7 +575,7 @@ export function composerBackgroundWorkItems(
     });
   }
 
-  const agents = subagentsVisible && rootThreadId ? agentWork(messages, rootThreadId, nowMs, options.authority, includeTerminal) : [];
+  const agents = subagentsVisible && rootThreadId ? agentWork(messages, rootThreadId, nowMs, options.authority) : [];
   const agentKeys = new Set(agents.flatMap((item) => [item.threadId, ...(item.rawId ? [item.rawId] : [])]));
   const extraNativeAgents = subagentsVisible
     ? nativeAgents.filter((item) => !agentKeys.has(item.threadId) && (!item.rawId || !agentKeys.has(item.rawId)))
@@ -594,20 +592,18 @@ export function isRunningWork(item: ComposerBackgroundWorkItem): boolean {
 export function composerBackgroundWorkBubble(items: readonly ComposerBackgroundWorkItem[]): ComposerBackgroundWorkBubble | null {
   const running = items.filter(isRunningWork);
   const unknown = items.filter((item) => item.status === "unknown");
-  const terminal = items.filter(isTerminalWork);
   const commandCount = running.filter((item) => item.kind === "terminal" || item.kind === "shell").length;
   const subagentCount = running.filter((item) => item.kind === "agent").length;
   const count = running.length;
   const unknownCount = unknown.length;
   if (count === 0 && unknownCount === 0) return null;
-  const visible = [...running, ...unknown, ...terminal];
   return {
     count,
     commandCount,
     subagentCount,
     unknownCount,
     unknownOnly: count === 0 && unknownCount > 0,
-    items: visible,
+    items: [...running, ...unknown],
   };
 }
 

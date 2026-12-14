@@ -27,7 +27,9 @@ export interface ChatSendTarget {
 }
 export type DeliverySend = ChatSend & { target?: ChatSendTarget; localAttempt?: { ptyId: string; bindingNonce: string }; droppedUploads?: string[]; dismissed?: boolean; status?: ChatSendStatus; requestFailed?: boolean; requestError?: string; requestUncertain?: boolean; requestHadResponse?: boolean; admissionSettled?: boolean; draft?: DeliveryDraft;
   wasHeld?: boolean; queueEdit?: { version: number; appended: string }; remoteFailure?: RemoteChatFailure & { state: RemoteChatState };
-  writtenAtMs?: number };
+  writtenAtMs?: number;
+  /** Loaded from storage, not sent from this window: whatever turn runs now is not the one it was sent behind. */
+  restored?: boolean };
 
 export function chatSendFailureReason(reason?: unknown): string {
   const message = typeof reason === "string" ? reason
@@ -132,6 +134,15 @@ export function deliveryPresentation(send: DeliverySend, claimed = false, nowMs?
 }
 
 export const ACTIVE_TURN_HOLD = "held_active_turn";
+
+export type HostSendLedger = ReadonlyMap<string, Pick<ChatSendStatus, "state">>;
+
+/** The host still owes this send a write. A stored hold its current ledger does not list proves nothing is waiting. */
+export function waitsOnHost(send: DeliverySend, ledger?: HostSendLedger): boolean {
+  const state = deliveryState(send);
+  if (state !== "queued" && (state === "delivered" || send.status?.pending_reason !== ACTIVE_TURN_HOLD)) return false;
+  return ledger === undefined || (send.status != null && ledger.get(send.status.send_id)?.state === "held");
+}
 
 /** A send waits for the running turn when the host holds it for that turn, or while the agent is mid-turn. */
 export function queuedBehindTurn(send: DeliverySend, activity: TabActivity["kind"]): boolean {
@@ -317,7 +328,7 @@ export function isStaleSystemHold(send: DeliverySend, statuses: readonly ChatSen
 
 export function deliveryProjectionSends(
   sends: readonly DeliverySend[], resetCutoffMs: number | null = null, queuedIds: ReadonlySet<string> = new Set(),
-  deliveredAt: ReadonlyMap<string, number> = new Map(),
+  deliveredAt: ReadonlyMap<string, number> = new Map(), ledger?: HostSendLedger,
 ): readonly (DeliverySend & { echoEligible: boolean })[] {
   return sends.filter((send) => send.dismissed || resetCutoffMs == null || deliveryState(send) !== "delivered" || send.sentAtMs >= resetCutoffMs)
     .map((send) => {
@@ -334,10 +345,10 @@ export function deliveryProjectionSends(
         neverWritten: state === "queued",
         // A send that waited at the tail flows from where it was delivered, not from when it was sent.
         flowAtMs: Math.max(send.sentAtMs, deliveredAt.get(send.id) ?? 0),
-        held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.echo)
+        // A voice note waits at the tail only while this window is still preparing it.
+        held: Boolean(send.draft?.recordedVoiceAttachments.length && !send.restored && state === "sending" && !send.echo)
           || queuedIds.has(send.id)
-          || state === "queued"
-          || (state !== "delivered" && send.status?.pending_reason === ACTIVE_TURN_HOLD),
+          || waitsOnHost(send, ledger),
       };
     });
 }

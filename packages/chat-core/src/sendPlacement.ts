@@ -24,7 +24,17 @@ export function pendingSendPosition(committed: readonly NormalizedChatMessage[],
     const at = rowTimeMs(row);
     return at != null && at > flowAtMs;
   });
-  return index < 0 ? committed.length : index;
+  if (index >= 0) return index;
+  if (!record || flowAtMs == null) return committed.length;
+  // Nothing in the record's own session follows it; rows of a later session still do.
+  let after = committed.length - 1;
+  while (after >= 0 && committed[after].sourceSessionId !== send.matchedRow!.source.source_session_id) after -= 1;
+  const later = committed.findIndex((row, at) => {
+    if (at <= after) return false;
+    const time = rowTimeMs(row);
+    return time != null && time > flowAtMs;
+  });
+  return later < 0 ? committed.length : later;
 }
 
 export function placePendingSends(

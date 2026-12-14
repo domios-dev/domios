@@ -39,7 +39,8 @@ export function normalizedTimelineMarker(message: ChatMessage): ChatTimelineMark
   return null;
 }
 
-type HistoryGapLoader = (message: ChatMessage) => Promise<void>;
+/** `automatic` marks a load nobody asked for: it must not move a reader who follows the newest message. */
+type HistoryGapLoader = (message: ChatMessage, automatic: boolean) => Promise<void>;
 
 interface HistoryGapOptions {
   load?: HistoryGapLoader;
@@ -67,11 +68,11 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
   const inflightRef = useRef(false);
   const autoAttemptedRef = useRef(false);
   const continuationLabel = label?.(message);
-  const loadEarlier = useCallback(() => {
+  const loadEarlier = useCallback((automatic: boolean) => {
     if (!load || inflightRef.current) return;
     inflightRef.current = true;
     setState("loading");
-    load(message).then(
+    load(message, automatic).then(
       () => {
         inflightRef.current = false;
         setState("idle");
@@ -89,7 +90,7 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
     if (!node) return;
     if (typeof IntersectionObserver !== "function") {
       autoAttemptedRef.current = true;
-      loadEarlier();
+      loadEarlier(true);
       return;
     }
     const observer = new IntersectionObserver(
@@ -97,7 +98,7 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
         if (!autoAttemptedRef.current && entries.some((entry) => entry.isIntersecting)) {
           observer.disconnect();
           autoAttemptedRef.current = true;
-          loadEarlier();
+          loadEarlier(true);
         }
       },
       { rootMargin: "320px 0px" },
@@ -123,15 +124,15 @@ function HistoryGapRow({ message, options: { load, label } }: { message: ChatMes
             ? "Loading earlier history…"
             : message.content}
       </span>
-      {load && (state === "failed" || continuationLabel) ? (
+      {load ? (
         <button
           type="button"
           aria-disabled={state === "loading" || undefined}
-          onClick={loadEarlier}
+          onClick={() => loadEarlier(false)}
           className="rounded px-2 py-0.5 text-[11px]"
           style={{ border: "1px solid var(--ct-border)", color: "var(--ct-fg)" }}
         >
-          {state === "failed" ? "Retry" : continuationLabel}
+          {state === "failed" ? "Retry" : continuationLabel ?? "Load earlier messages"}
         </button>
       ) : null}
       <span className="h-px flex-1" style={{ background: "var(--ct-border)" }} />

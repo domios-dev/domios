@@ -114,7 +114,7 @@ export function useChatWindowView({
   loadOlderPage: (beforeOffset: number, maxBytes: number, signal: AbortSignal) => Promise<OlderChatPage | null>;
   loadHistoryPage?: (message: NormalizedChatMessage, signal: AbortSignal) => Promise<NormalizedChatMessage[] | null>;
 }) {
-  const { sends, hydration, dismissalRevision } = useChatSendSnapshot(tabId);
+  const { sends, hydration, dismissalRevision, hostStatuses } = useChatSendSnapshot(tabId);
   useChatSendDismissals(tabId);
   const [backfillLoading, setBackfillLoading] = useHeldState(false);
   const pagingLifetimeRef = useRef<AbortController | null>(null);
@@ -155,9 +155,9 @@ export function useChatWindowView({
   const deliveryMemory = useRef<DeliveryProjectionMemory>(createDeliveryProjectionMemory(windowKey));
   if (deliveryMemory.current.key !== windowKey) deliveryMemory.current = createDeliveryProjectionMemory(windowKey);
   const liveSends = useMemo(() => {
-    const queued = queuedDeliveryIds(sends, queueSendsBehindTurn, deliveryMemory.current);
-    return deliveryProjectionSends(sends, resetCutoffMs, queued, deliveryMemory.current.deliveredAt);
-  }, [sends, resetCutoffMs, queueSendsBehindTurn, windowKey]);
+    const queued = queuedDeliveryIds(sends, queueSendsBehindTurn, deliveryMemory.current, undefined, hostStatuses);
+    return deliveryProjectionSends(sends, resetCutoffMs, queued, deliveryMemory.current.deliveredAt, hostStatuses);
+  }, [sends, resetCutoffMs, queueSendsBehindTurn, windowKey, hostStatuses]);
   const projection = useMemo(() => projectTranscript(transcript, liveSends, transcriptOrder), [transcript, liveSends, transcriptOrder]);
   const compactDismissals = useMemo(() => hydration === "ready"
     ? readChatSendDismissalMarkers(tabId, projection.rows)
@@ -592,10 +592,10 @@ export function useChatWindowView({
     updateChatSendContent(tabId, id, content);
   }, [tabId]);
 
-  const loadHistoryGap = useLatestCallback(async (message: NormalizedChatMessage) => {
+  const loadHistoryGap = useLatestCallback(async (message: NormalizedChatMessage, automatic: boolean) => {
     const signal = pagingLifetimeRef.current?.signal;
     if (!signal) return;
-    followTailRef.current = false;
+    if (!automatic) followTailRef.current = false;
     const count = await gaps.load(message, signal);
     if (!signal.aborted && count > 0) setWindowSize(Math.min(CHAT_READING_SIZE, windowSize + count));
   }, [followTailRef, gaps.load, windowSize]);

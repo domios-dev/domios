@@ -5,7 +5,6 @@ import { useMuxSelector } from "../../store/multiplexer/hooks";
 import type { ExtendedState } from "../../store/multiplexer/tree";
 import {
   composerBackgroundWorkItems,
-  isRunningWork,
   isTerminalWork,
   withProviderBackgroundWork,
   type ComposerBackgroundWorkItem,
@@ -43,40 +42,14 @@ function sameAuthority(a: BackgroundProcessAuthority, b: BackgroundProcessAuthor
   return a.rootThreadId === b.rootThreadId && a.bindingNonce === b.bindingNonce && a.epoch === b.epoch;
 }
 
-function resolveEndedState(
-  prevItem: ComposerBackgroundWorkItem,
-  providerWork: ExtendedProviderBackgroundRoster | undefined,
-  messages: readonly NormalizedChatMessage[],
-): { status: string; exitCode?: number } | null {
-  if (prevItem.rawId && providerWork?.ended && Object.prototype.hasOwnProperty.call(providerWork.ended, prevItem.rawId)) {
-    const rawState = providerWork.ended_states?.[prevItem.rawId];
-    if (rawState === "killed") return { status: "stopped" };
-    if (rawState === "failed") return { status: "failed" };
-    return { status: "completed" };
-  }
-  if (prevItem.sourceItemId) {
-    const msg = messages.find((entry) => entry.id === prevItem.sourceItemId);
-    if (msg?.toolStatus === "interrupted") return { status: "stopped", exitCode: msg.toolExitCode };
-    if (msg?.toolStatus === "failed" || msg?.toolError === true) {
-      return { status: "failed", exitCode: msg.toolExitCode };
-    }
-    if (msg?.toolStatus === "completed") return { status: "completed", exitCode: msg.toolExitCode };
-  }
-  return null;
-}
-
 export function useComposerBackgroundWork(tabId: string, subagentsVisible: boolean, messages: readonly NormalizedChatMessage[]) {
   const { authority, rootThreadId, bindingNonce, agentName, terminals, providerWork } = useBackgroundProcessState(tabId);
   const [warning, setWarning] = useState<{ tabId: string; authority: BackgroundProcessAuthority; message: string }>();
   const [dismissedUnknown, setDismissedUnknown] = useState<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
-  const [panelOpen, setPanelOpenState] = useState(false);
 
   const bindingKey = `${rootThreadId ?? ""}:${bindingNonce ?? ""}:${authority?.epoch ?? 0}`;
   const scope = `${tabId}:${bindingKey}`;
   const dismissStopWarning = useCallback(() => setWarning(undefined), []);
-
-  const prevLiveRef = useRef<{ scope: string; items: ComposerBackgroundWorkItem[] }>({ scope: "", items: [] });
-  const retainedRef = useRef<{ scope: string; items: ComposerBackgroundWorkItem[] }>({ scope: "", items: [] });
 
   const stop = useCallback(async (item: ComposerBackgroundWorkItem) => {
     if (item.kind === "terminal") {
@@ -161,58 +134,21 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
     });
   }, [scope]);
 
-  const setPanelOpen = useCallback((open: boolean) => {
-    setPanelOpenState(open);
-    if (!open) {
-      retainedRef.current = { scope, items: [] };
-    }
-  }, [scope]);
-
   const dismissedIds = dismissedUnknown.scope === scope ? dismissedUnknown.ids : [];
 
   const computed = useMemo(() => {
     const base = withProviderBackgroundWork(
       composerBackgroundWorkItems(messages, terminals, Date.now(), {
-        subagentsVisible, rootThreadId, authority: authority ?? undefined, includeTerminal: panelOpen,
+        subagentsVisible, rootThreadId, authority: authority ?? undefined,
       }),
       providerWork, rootThreadId, messages,
     );
-    return dismissedIds.length > 0
-      ? base.filter((item) => !(item.status === "unknown" && dismissedIds.includes(item.id)))
-      : base;
-  }, [messages, terminals, subagentsVisible, rootThreadId, authority, providerWork, dismissedIds, panelOpen]);
-
-  const mergedWithRetained = useMemo(() => {
-    if (!panelOpen) {
-      prevLiveRef.current = { scope, items: computed.filter(isRunningWork) };
-      retainedRef.current = { scope, items: [] };
-      return computed.filter((item) => !isTerminalWork(item));
-    }
-    const prior = prevLiveRef.current.scope === scope ? prevLiveRef.current.items : [];
-    const currentById = new Map(computed.map((item) => [item.id, item]));
-    const retained = retainedRef.current.scope === scope ? [...retainedRef.current.items] : [];
-    for (const prevItem of prior) {
-      if (currentById.has(prevItem.id) || retained.some((item) => item.id === prevItem.id)) continue;
-      const ended = resolveEndedState(prevItem, providerWork, messages);
-      if (ended) {
-        retained.push({
-          ...prevItem,
-          status: ended.status,
-          ...(ended.exitCode !== undefined ? { exitCode: ended.exitCode } : {}),
-          canStop: false,
-          stopping: false,
-          completedAtMs: Date.now(),
-        });
-      }
-    }
-    prevLiveRef.current = { scope, items: computed.filter(isRunningWork) };
-    retainedRef.current = { scope, items: retained.filter((item) => !currentById.has(item.id)) };
-    return [...computed, ...retainedRef.current.items];
-  }, [computed, panelOpen, providerWork, messages, scope]);
+    return base.filter((item) => !isTerminalWork(item) && !(item.status === "unknown" && dismissedIds.includes(item.id)));
+  }, [messages, terminals, subagentsVisible, rootThreadId, authority, providerWork, dismissedIds]);
 
   // The composer header consumes this through context; unchanged work must keep its identity across transcript renders.
-  const itemsRef = useRef(mergedWithRetained);
-  if (!sameJson(itemsRef.current, mergedWithRetained)) itemsRef.current = mergedWithRetained;
+  const itemsRef = useRef(computed);
+  if (!sameJson(itemsRef.current, computed)) itemsRef.current = computed;
   const items = itemsRef.current;
   const stopWarning = warning?.tabId === tabId && authority && sameAuthority(warning.authority, authority)
     ? warning.message
@@ -224,9 +160,8 @@ export function useComposerBackgroundWork(tabId: string, subagentsVisible: boole
     viewOutput,
     askStop,
     dismissUnknown,
-    setPanelOpen,
     agentName,
     stopWarning,
     dismissStopWarning,
-  }), [items, bindingKey, stop, viewOutput, askStop, dismissUnknown, setPanelOpen, agentName, stopWarning, dismissStopWarning]);
+  }), [items, bindingKey, stop, viewOutput, askStop, dismissUnknown, agentName, stopWarning, dismissStopWarning]);
 }
