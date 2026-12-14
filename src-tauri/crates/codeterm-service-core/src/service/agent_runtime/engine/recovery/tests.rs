@@ -69,6 +69,7 @@ fn permanent_refusals_and_unsafe_bindings_consume_no_attempts() {
         },
         RuntimeFailure::ConversationMissing,
         RuntimeFailure::Superseded,
+        RuntimeFailure::StoppedByPerson,
         RuntimeFailure::WrittenAwaitingEvidence,
         RuntimeFailure::ProcessExited {
             code: None,
@@ -183,13 +184,7 @@ fn stop_ends_the_agent_of_a_first_start() {
         session.state.lock().phase,
         RuntimePhase::Unloaded { reason: None }
     ));
-    assert!(matches!(
-        failure,
-        RuntimeFailure::ProcessExited {
-            requested: true,
-            ..
-        }
-    ));
+    assert!(matches!(failure, RuntimeFailure::StoppedByPerson));
 }
 
 #[test]
@@ -430,13 +425,7 @@ fn owner_stop_cancels_a_pending_exact_resume() {
         };
         let (result, stopped) = tokio::join!(recover, stop);
         assert_eq!(stopped["reason"], "recovery_cancelled");
-        assert!(matches!(
-            result,
-            Err(RuntimeFailure::ProcessExited {
-                requested: true,
-                ..
-            })
-        ));
+        assert!(matches!(result, Err(RuntimeFailure::StoppedByPerson)));
     });
     assert_eq!(attempts.load(Ordering::Acquire), 2);
     assert!(matches!(
@@ -712,9 +701,11 @@ fn stop_during_wake_keeps_waiting_message_and_next_message_starts_once() {
             .len(),
         1
     );
+    let waiting_status = svc.chat_send_ledger.status(&waiting_send_id).unwrap();
+    assert_eq!(waiting_status.state, ChatSendState::Pending);
     assert_eq!(
-        svc.chat_send_ledger.status(&waiting_send_id).unwrap().state,
-        ChatSendState::Pending
+        waiting_status.pending_reason.as_deref(),
+        Some("stopped_by_person")
     );
     assert!(submitted.lock().is_empty());
 
@@ -916,3 +907,5 @@ fn serve_session_resume(
     });
     Arc::new(process)
 }
+
+mod wake_stop;

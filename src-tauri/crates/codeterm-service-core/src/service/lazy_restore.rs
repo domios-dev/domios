@@ -27,6 +27,7 @@ fn wake_claim(in_flight: bool, frozen: bool) -> WakeClaim {
 }
 
 fn claim_wake(svc: &ServiceContext, id: &str) -> Result<Option<WakeRequest>, String> {
+    let deadline = std::time::Instant::now() + WAKE_JOIN_BOUND;
     let mut waking = WAKING.lock();
     loop {
         let frozen = svc.mux.read().get_tab(id).is_some_and(|tab| tab.frozen);
@@ -37,10 +38,7 @@ fn claim_wake(svc: &ServiceContext, id: &str) -> Result<Option<WakeRequest>, Str
             }
             WakeClaim::AlreadyAwake => return Ok(None),
             WakeClaim::Join => {
-                if WAKE_CHANGED
-                    .wait_for(&mut waking, WAKE_JOIN_BOUND)
-                    .timed_out()
-                {
+                if WAKE_CHANGED.wait_until(&mut waking, deadline).timed_out() {
                     return Err(format!("Tab {id} did not finish waking in time"));
                 }
             }
@@ -330,7 +328,31 @@ impl ServiceContext {
     }
 
     pub fn wake_tab_on_request(&self, tab_id: &str) -> Result<(), String> {
-        self.clear_runtime_person_stop(tab_id);
+        let resolved = self
+            .mux
+            .read()
+            .resolve_tab_id(tab_id)
+            .unwrap_or_else(|| tab_id.to_owned());
+        let stopped_runtime = super::agent_runtime::engine::person_stopped(&resolved)
+            && super::agent_runtime::requested_for_tab(self, &resolved);
+        self.clear_runtime_person_stop(&resolved);
+        if stopped_runtime
+            && !self
+                .mux
+                .read()
+                .get_tab(&resolved)
+                .is_some_and(|tab| wake_eligible(tab, true))
+        {
+            return match crate::async_runtime::block_on(super::agent_runtime::engine::ensure(
+                self, &resolved,
+            )) {
+                Ok(_) => Ok(()),
+                Err(error) if super::agent_runtime::engine::is_person_stop(&error) => Ok(()),
+                Err(error) => Err(super::agent_runtime::lost_session::wake_failure(
+                    self, &resolved, &error,
+                )),
+            };
+        }
         self.wake_tab(tab_id, true, WakeIntent::Resume)
     }
 
@@ -391,19 +413,22 @@ impl ServiceContext {
                             super::agent_runtime::engine::ensure(self, id),
                         ) {
                             Ok(_) => Ok(()),
-                            Err(error)
-                                if super::agent_runtime::engine::person_stopped(id)
-                                    && super::agent_runtime::engine::is_person_stop(&error) =>
-                            {
+                            Err(error) if super::agent_runtime::engine::is_person_stop(&error) => {
                                 if let Some(tab) = self.mux.write().get_tab_mut(id) {
-                                    tab.agent_booting = false;
-                                    if tab.boot_stage.is_some_and(|stage| {
-                                        !matches!(
-                                            stage,
-                                            BootStage::AgentReady | BootStage::PtyReattached
-                                        )
-                                    }) {
-                                        tab.set_boot_stage(None, None);
+                                    if tab
+                                        .agent_runtime_state
+                                        .as_ref()
+                                        .is_none_or(|state| state["state"] == "unloaded")
+                                    {
+                                        tab.agent_booting = false;
+                                        if tab.boot_stage.is_some_and(|stage| {
+                                            !matches!(
+                                                stage,
+                                                BootStage::AgentReady | BootStage::PtyReattached
+                                            )
+                                        }) {
+                                            tab.set_boot_stage(None, None);
+                                        }
                                     }
                                 }
                                 Ok(())

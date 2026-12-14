@@ -136,6 +136,7 @@ pub enum RuntimeFailure {
     },
     PrewriteRefused(String),
     WrittenAwaitingEvidence,
+    StoppedByPerson,
     Superseded,
 }
 
@@ -234,6 +235,7 @@ impl std::fmt::Display for RuntimeFailure {
             }
             Self::PrewriteRefused(reason) => write!(formatter, "Input was not sent: {reason}"),
             Self::WrittenAwaitingEvidence => formatter.write_str("Input was written; awaiting own-session delivery evidence"),
+            Self::StoppedByPerson => formatter.write_str("Runtime stopped by Domios"),
             Self::Superseded => {
                 formatter.write_str("Runtime session changed; this operation was cancelled")
             }
@@ -412,6 +414,7 @@ impl RuntimeFailure {
             Self::ModelUnavailable { .. } => Code::ModelUnavailable,
             Self::SessionLoadRefused(_) => Code::SessionLoadRefused,
             Self::SessionStoreUnavailable { .. } => Code::SessionStoreUnavailable,
+            Self::StoppedByPerson => return None,
             Self::Superseded => Code::BindingMismatch,
         })
     }

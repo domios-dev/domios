@@ -192,7 +192,9 @@ pub fn admit_restored_chat(service: &ServiceContext, tab_id: &str) -> Result<(),
     let Some(expected) = expected else {
         return Ok(());
     };
-    if crate::crash::shutdown::is_shutting_down() {
+    if crate::crash::shutdown::is_shutting_down()
+        || super::agent_runtime::engine::person_stopped(tab_id)
+    {
         return Ok(());
     }
     use super::provider_accounts::provisioning::{startup_tab_is_current, StartupScope};

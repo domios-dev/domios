@@ -139,7 +139,7 @@ async fn two_starts_of_one_tab_take_turns_and_a_waiting_one_holds_up_no_other_ta
     let session = super::super::for_tab(&tab).unwrap();
     session.process.lock().take();
     let checks = svc.ext_or_init::<Checks>(Default::default).clone();
-    let admit = || super::admit(svc, &session, session.recovery.observe());
+    let admit = || super::admit(svc, &session, session.recovery.observe(), 0);
 
     let (permit, first) = admit().await.unwrap();
     assert!(matches!(first, Some(Entry::Lead(_))));
@@ -176,16 +176,10 @@ async fn stop_ends_a_start_that_waits_for_another_tabs_check() {
     // Pressed before the wait began, for example while Node.js was still downloading.
     let stopped = session.recovery.observe();
     super::super::cancel_recovery_for_stop(&tab);
-    let Err(reason) = admit(svc, &session, stopped).await else {
+    let Err(reason) = admit(svc, &session, stopped, 0).await else {
         panic!("a stopped start never gets its turn");
     };
-    assert!(matches!(
-        reason,
-        RuntimeFailure::ProcessExited {
-            requested: true,
-            ..
-        }
-    ));
+    assert!(matches!(reason, RuntimeFailure::StoppedByPerson));
     assert!(matches!(
         session.state.lock().phase,
         crate::service::agent_runtime::model::RuntimePhase::Unloaded { reason: None }

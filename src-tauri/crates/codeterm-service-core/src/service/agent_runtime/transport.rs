@@ -796,11 +796,13 @@ pub(crate) fn launch_with_context(
 fn loaded_session(svc: &ServiceContext, tab: &str) -> Result<Arc<Session>, String> {
     let started = std::time::Instant::now();
     let cached = engine::for_tab(tab).filter(|session| {
-        (session
+        ((session
             .thread_loaded
             .load(std::sync::atomic::Ordering::Acquire)
             || engine::session_load_refused(svc, session))
-            && engine::validate_binding(svc, session).is_ok()
+            && engine::validate_binding(svc, session).is_ok())
+            || (engine::person_stopped(tab)
+                && engine::validate_restart_binding(svc, session).is_ok())
     });
     let ensured = match cached {
         Some(session) => Ok(session),

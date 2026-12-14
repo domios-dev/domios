@@ -215,7 +215,9 @@ fn degrade_ends_held_sends(
     published_state == Some("degraded")
         && !matches!(
             failure,
-            RuntimeFailure::SignInRequired | RuntimeFailure::Superseded
+            RuntimeFailure::SignInRequired
+                | RuntimeFailure::Superseded
+                | RuntimeFailure::StoppedByPerson
         )
 }
 
@@ -325,6 +327,20 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
     // Only launch or restore enters provisioning. A warm submit uses the retained session.
     let (session, _ensure_mode) = match ready_session(svc, tab) {
         Some(session) => (session, "fast_ready"),
+        None if engine::person_stopped(tab) => {
+            for record in store.queued(tab)? {
+                if let Some(status) = svc
+                    .chat_send_ledger
+                    .set_user_pending_reason(&record.send_id, Some("stopped_by_person"))
+                {
+                    svc.ui.emit(
+                        "chat-send-status",
+                        serde_json::to_value(status).unwrap_or_default(),
+                    );
+                }
+            }
+            return Ok(UserDrain::Idle);
+        }
         None => match crate::async_runtime::block_on(engine::ensure(svc, tab)) {
             Ok(session) => (session, "ensured"),
             Err(reason) => {
@@ -342,12 +358,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     settle_held_sends(svc, tab)?;
                     return Ok(UserDrain::Idle);
                 }
-                let pending_reason =
-                    if engine::person_stopped(tab) && engine::is_person_stop(&reason) {
-                        "awaiting_agent_ready".to_owned()
-                    } else {
-                        reason.to_string()
-                    };
+                let pending_reason = if engine::is_person_stop(&reason) {
+                    "stopped_by_person".to_owned()
+                } else {
+                    reason.to_string()
+                };
                 for record in store.queued(tab)? {
                     trace_stage(
                         &record.send_id,

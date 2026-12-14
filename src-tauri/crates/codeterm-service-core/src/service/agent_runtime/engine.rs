@@ -54,7 +54,7 @@ pub(crate) fn recovering(tab: &str) -> bool {
     for_tab(tab).is_some_and(|session| session.recovery.active())
 }
 pub(crate) fn cancel_recovery_for_stop(tab: &str) -> bool {
-    for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop())
+    for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop_session(&session))
 }
 pub(crate) use recovery::{clear_person_stop, is_person_stop, person_stopped};
 pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
@@ -279,11 +279,6 @@ async fn ensure_scoped(
             "Tab is sleeping; open or address it to wake".into(),
         ));
     }
-    if let Some(reason) =
-        recovery::stopped_session_terminal(svc, tab, expected_nonce.as_deref(), original.as_ref())
-    {
-        return Err(reason);
-    }
     let restored = super::restore::tab_expected(svc, tab, expected_nonce.as_deref());
     check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
     restored.map_err(RuntimeFailure::Refused)?;
@@ -484,13 +479,14 @@ async fn ensure_scoped(
             .map_err(|_| RuntimeFailure::Superseded)?
             .map_err(RuntimeFailure::Refused)?;
     }
+    let start_gen = session.recovery.begin_start();
     let cancellation = session.recovery.observe();
     let _waiting_start = (!account_check::running(&session))
         .then(|| recovery::WaitingStart::enter(&session.recovery));
     // Before the shared account check, so a download never keeps other tabs waiting for it.
     let prepared = super::host_runtime::prepare(svc, tab, &session).await;
     let (permit, check) = if prepared.is_ok() {
-        account_check::admit(svc, &session, cancellation.clone()).await?
+        account_check::admit(svc, &session, cancellation.clone(), start_gen).await?
     } else {
         (account_check::gate(&session).await?, None)
     };
@@ -506,6 +502,7 @@ async fn ensure_scoped(
                 cancellation,
                 None,
                 check,
+                start_gen,
             )
             .await
         }

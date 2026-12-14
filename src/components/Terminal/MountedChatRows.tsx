@@ -48,6 +48,7 @@ export interface MountedChatRowsProps {
   hostStatuses?: HostSendLedger;
   agentActivityKind: TabActivity["kind"];
   openingLargeChat?: boolean;
+  runtimeStoppedQuietly?: boolean;
   agentActive: boolean;
   selected: ReadonlySet<string>;
   selecting: boolean;
@@ -83,6 +84,7 @@ export const MountedChatRows = memo(function MountedChatRows({
   hostStatuses,
   agentActivityKind,
   openingLargeChat = false,
+  runtimeStoppedQuietly = false,
   agentActive,
   selected,
   selecting,
@@ -147,6 +149,7 @@ export const MountedChatRows = memo(function MountedChatRows({
               Boolean(deliverySend.status && claimedSendIds.includes(deliverySend.status.send_id)), deliveryNowMs) : undefined}
             deliveryBehindTurn={deliverySend ? queuedBehindTurn(deliverySend, agentActivityKind) : undefined}
             waitsForLargeChat={openingLargeChat && waiting[0] === msg.id}
+            waitsForStoppedAgent={runtimeStoppedQuietly && waiting[0] === msg.id}
             queueHead={queue[0] === msg.id ? queueHead : undefined}
             queueTail={(queueOpen ? queue[queue.length - 1] : queue[0]) === msg.id ? queueHead : undefined}
             queueFolded={!queueOpen && queue[0] !== msg.id && queue.includes(msg.id)}
