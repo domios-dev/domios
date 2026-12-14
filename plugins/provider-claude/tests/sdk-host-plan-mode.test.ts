@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createCanUseToolHandler, isQuerySettingChange, matchesReusablePermissionMode } from "../sdk-host/controls.mjs";
-import { adoptMode, setSessionMode } from "../sdk-host/planMode.mjs";
+import { createCanUseToolHandler, matchesReusablePermissionMode } from "../sdk-host/controls.mjs";
+import { adoptMode, grantsFullAccess, setSessionMode } from "../sdk-host/planMode.mjs";
 import { handleSystemMessage } from "../sdk-host/stream.mjs";
 import { buildQuestionPromptEvent, buildRuntimeAnswerReply } from "../src/runtimePrompts";
 
@@ -114,9 +114,5 @@ assert.equal(matchesReusablePermissionMode("plan", false, "default", "plan", fal
 assert.equal(matchesReusablePermissionMode("plan", false, "default", "default", false), true);
 assert.equal(matchesReusablePermissionMode("default", false, "plan", "default", false), false);
 // Full access survives planning without a new process.
-assert.equal(isQuerySettingChange(
-  { model: null, effort: null, permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true },
-  { matchesSettings: ({ allowDangerouslySkipPermissions }: any) => allowDangerouslySkipPermissions === true },
-  { nextModel: null, nextEffort: null, nextSdkMode: "plan" },
-), false);
+assert.equal(grantsFullAccess({ permissionMode: "bypassPermissions" }, "plan"), true);
 console.log("plan mode: passed");

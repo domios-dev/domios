@@ -1,6 +1,6 @@
 import { askPerson, newRequestId } from "./askPerson.mjs";
 import { buildPermissionRequestParams, parsePermissionReply } from "./permissionRequest.mjs";
-import { buildPlanApprovalRequest, grantsFullAccess, isPlanApproval, parsePlanReply } from "./planMode.mjs";
+import { buildPlanApprovalRequest, isPlanApproval, parsePlanReply } from "./planMode.mjs";
 import {
   MAX_PENDING_REQUESTS,
   RPC_ERROR,
@@ -421,23 +421,6 @@ export function compareQueryFingerprints(liveFp, nextFp, observed = null) {
   if (liveFp.launchScopeKey !== nextFp.launchScopeKey) return { ok: false, reason: "scope" };
   if (liveFp.envKey !== nextFp.envKey) return { ok: false, reason: "env" };
   return { ok: true, reason: "none" };
-}
-
-export function isQuerySettingChange(session, reusable, { nextModel, nextEffort, nextSdkMode }) {
-  if (!session) return true;
-  const nextAllowBypass = grantsFullAccess(session, nextSdkMode);
-  if (reusable && typeof reusable.matchesSettings === "function") {
-    return !reusable.matchesSettings({
-      model: nextModel,
-      effort: nextEffort,
-      permissionMode: nextSdkMode,
-      allowDangerouslySkipPermissions: nextAllowBypass,
-    });
-  }
-  return nextModel !== session.model
-    || nextEffort !== session.effort
-    || nextSdkMode !== session.permissionMode
-    || nextAllowBypass !== Boolean(session.allowDangerouslySkipPermissions);
 }
 
 export function buildTurnQueryOptions({

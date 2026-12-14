@@ -1,3 +1,4 @@
+export const FULL_ACCESS = "bypassPermissions";
 const PLAN = "plan";
 const PLAN_QUESTION_ID = "plan";
 const MAX_PLAN_CHARS = 100_000;
@@ -26,6 +27,26 @@ function modeAfterPlan(session) {
 /** Planning keeps the right to return to Full access, because the process must be started with it. */
 export function grantsFullAccess(session, mode) {
   return mode === "bypassPermissions" || (mode === PLAN && modeAfterPlan(session) === "bypassPermissions");
+}
+
+/** The mode a Claude message names; newer versions say "manual" for the default one. */
+export function reportedMode(mode) {
+  const name = typeof mode === "string" ? mode.trim() : "";
+  return name === "manual" ? "default" : name || null;
+}
+
+/** Claude may report a mode at any time and can take Full access away, but only the person can give it. */
+export function followMode(reported, session, { onObservedRuntimeState, onUnchosenFullAccess, isChangingSettings, onSessionUpdated }) {
+  const mode = reportedMode(reported);
+  if (!session || !mode || isChangingSettings?.()) return;
+  if (mode === FULL_ACCESS && session.permissionMode !== FULL_ACCESS) {
+    onUnchosenFullAccess?.();
+    return;
+  }
+  onObservedRuntimeState?.({ permissionMode: mode });
+  if (mode === session.permissionMode) return;
+  setSessionMode(session, mode);
+  onSessionUpdated?.();
 }
 
 /** The one place that changes a session's mode, so the mode before planning is always known. */

@@ -1,4 +1,4 @@
-import { adoptMode } from "./planMode.mjs";
+import { followMode } from "./planMode.mjs";
 import { makeRpcNotification, redactText } from "./protocol.mjs";
 
 const NOTICE_LIMIT = 2_000;
@@ -38,10 +38,7 @@ export function reportFailedServers(ctx, threadId, servers) {
 
 function followStatus(ctx, threadId, turnId, msg) {
   const { emit, session } = ctx;
-  if (typeof msg.permissionMode === "string" && msg.permissionMode && session
-    && msg.permissionMode !== session.permissionMode) {
-    adoptMode(msg.permissionMode, session, { noteObservedState: (state) => ctx.onObservedRuntimeState?.(state) }, ctx.onSessionUpdated);
-  }
+  followMode(msg.permissionMode, session, ctx);
   const compacting = msg.status === "compacting";
   if (session && turnId && compacting !== (session.compactingTurn === turnId)) {
     session.compactingTurn = compacting ? turnId : null;

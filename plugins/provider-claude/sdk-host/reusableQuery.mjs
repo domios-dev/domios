@@ -2,7 +2,6 @@ import { hasLiveBackgroundTasks } from "./backgroundTasks.mjs";
 import {
   compareQueryFingerprints,
   matchesReusableModel,
-  matchesReusablePermissionMode,
 } from "./controls.mjs";
 import { extractMsgSessionId } from "./messages.mjs";
 import { classifyPromptSuggestionMessage, emitSuggestionDiagnostic } from "./promptSuggestions.mjs";
@@ -32,7 +31,7 @@ export function withTimeout(promise, ms, label) {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      timer = setTimeout(() => reject(Object.assign(new Error(`${label} timed out after ${ms}ms`), { timedOut: true })), ms);
     }),
   ]).finally(() => clearTimeout(timer));
 }
@@ -111,6 +110,8 @@ export function createReusableQuerySession({
     );
   }
   let dead = false;
+  let distrusted = false;
+  let changingSettings = false;
   let sendCount = 0;
   let currentTurn = null;
   let streamEndOutcome = null;
@@ -312,6 +313,7 @@ export function createReusableQuerySession({
     if (currentTurn !== null) return { ok: false, reason: "busy" };
     if (channel.isClosed()) return { ok: false, reason: "channel_closed" };
     if (queryController.signal.aborted) return { ok: false, reason: "aborted" };
+    if (distrusted) return { ok: false, reason: "distrusted" };
     return compareQueryFingerprints(fingerprint, nextFingerprint, observed);
   };
 
@@ -321,6 +323,11 @@ export function createReusableQuerySession({
     activeToolHandler: null,
     activeElicitationHandler: null,
     isDead: () => dead,
+    /** A change without an answer leaves unknown settings behind, so the next message gets a new process. */
+    distrust: () => { distrusted = true; },
+    isDistrusted: () => distrusted,
+    setChanging: (changing) => { changingSettings = changing; },
+    isChanging: () => changingSettings,
     getSendCount: () => sendCount,
     promptSuggestionsPassed: () => Boolean(optionPassed),
     getInitAck: () => initAck,
@@ -335,17 +342,6 @@ export function createReusableQuerySession({
         observed.permissionMode = permissionMode.trim();
       }
     },
-    matchesSettings: ({ model, effort, permissionMode, allowDangerouslySkipPermissions }) => (
-      (effort || "") === fingerprint.effort
-      && matchesReusableModel(fingerprint.model, observed.model, model)
-      && matchesReusablePermissionMode(
-        fingerprint.permissionMode,
-        fingerprint.allowDangerouslySkipPermissions,
-        observed.permissionMode,
-        permissionMode,
-        allowDangerouslySkipPermissions,
-      )
-    ),
     runsModel: (model) => matchesReusableModel(fingerprint.model, observed.model, model),
     liveSettings: () => ({
       model: observed.model || fingerprint.model,

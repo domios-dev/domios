@@ -22,7 +22,7 @@ import { handleClaudeNotice, reportFailedServers, withKnownDetails } from "./cla
 import { reportDeniedAction } from "./deniedAction.mjs";
 import { resolveLiveAssistantForkCursor } from "./forkCursor.mjs";
 import { createMidTurnInput } from "./midTurnInput.mjs";
-import { setSessionMode } from "./planMode.mjs";
+import { followMode } from "./planMode.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -555,10 +555,7 @@ export function handleSystemMessage(ctx, threadId, turnId, msg, streamState = nu
       ctx.onObservedRuntimeState?.({ model: msg.model });
       if (session) session.model = msg.model;
     }
-    if (typeof msg.permissionMode === "string" && msg.permissionMode) {
-      ctx.onObservedRuntimeState?.({ permissionMode: msg.permissionMode });
-      if (session) setSessionMode(session, msg.permissionMode);
-    }
+    followMode(msg.permissionMode, session, { ...ctx, onSessionUpdated: null });
     onSessionUpdated();
     return;
   }
