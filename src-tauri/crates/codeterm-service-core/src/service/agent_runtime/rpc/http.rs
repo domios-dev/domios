@@ -176,7 +176,7 @@ async fn stream_events(
         &launch.password,
         pending,
     )
-    .await?;
+    .await;
     log::debug!("[runtime-http] SSE disconnected; reconnecting to the same runtime");
     let response = connect_events(http, endpoint, launch).await?;
     client.note_stream_gap();
@@ -187,7 +187,7 @@ async fn stream_events(
         &launch.password,
         pending,
     )
-    .await?;
+    .await;
     Err(failure("SSE disconnected after reconnect"))
 }
 

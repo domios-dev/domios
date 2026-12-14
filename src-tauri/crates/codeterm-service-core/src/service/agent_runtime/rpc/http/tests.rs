@@ -44,7 +44,31 @@ fn sse_decodes_split_utf8_crlf_comments_and_multiline_data() {
 }
 
 #[test]
-fn sse_fails_closed_on_malformed_or_oversized_events() {
+fn sse_drops_an_oversized_event_whole_and_decodes_the_next_one() {
+    for ending in ["\n\n", "\r\n\r\n", "\ndata: tail\n\n"] {
+        // The limit is crossed by the blank line, the line end, or the text itself.
+        for spare in [0, 1, 2] {
+            let mut input = b"data: ".to_vec();
+            input.resize(sse::EVENT_LIMIT + spare - 1, b'x');
+            input.extend_from_slice(ending.as_bytes());
+            input.extend_from_slice(b"data: {\"next\":true}\n\n");
+            let mut decoder = sse::Decoder::default();
+            let results: Vec<_> = input
+                .iter()
+                .filter_map(|&byte| decoder.push(byte).transpose())
+                .collect();
+            assert_eq!(results.len(), 2, "{ending:?} {spare}");
+            assert!(matches!(
+                results[0],
+                Err(RuntimeFailure::SseEventTooLarge { .. })
+            ));
+            assert_eq!(results[1].as_deref(), Ok(&b"{\"next\":true}"[..]));
+        }
+    }
+}
+
+#[test]
+fn sse_names_malformed_and_oversized_events() {
     let data = decode_sse(b"data: {bad}\n\n").unwrap();
     assert!(sse::parse_event(&data[0]).is_err());
     let mut oversized =
@@ -129,7 +153,7 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
                     break;
                 }
             }
-            let body = format!("data: {}\n\n", json!({"value":value}));
+            let body = format!("data: {{bad}}\n\ndata: {}\n\n", json!({"value":value}));
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
@@ -155,10 +179,13 @@ async fn http_event_stream_reconnects_once_and_marks_the_history_gap() {
             .await,
             Err(RuntimeFailure::PipeFailure { .. })
         ));
+        let skipped = events.try_recv().unwrap();
         let first = events.try_recv().unwrap();
         let gap = events.try_recv().unwrap();
+        let skipped_again = events.try_recv().unwrap();
         let resumed = events.try_recv().unwrap();
-        assert_eq!([first.sequence, gap.sequence, resumed.sequence], [1, 2, 3]);
+        assert!(skipped.frame.is_none() && skipped_again.frame.is_none());
+        assert_eq!([first.sequence, gap.sequence, resumed.sequence], [2, 3, 5]);
         assert!(
             matches!(first.frame, Some(RuntimeFrame::Notification { params, .. }) if params["value"] == "first")
         );

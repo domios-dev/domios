@@ -20,7 +20,7 @@ pub(super) mod admission;
 mod frame;
 pub(super) mod http;
 use admission::{admit, Admission, AdmissionInput};
-use frame::{read_frame, Inbound, INBOUND_FRAME_LIMIT};
+use frame::{read_frame, Inbound, Origin, INBOUND_FRAME_LIMIT};
 
 pub type Reply = Result<Value, RpcFailure>;
 type Pending = oneshot::Sender<Result<TurnReply, RuntimeFailure>>;
@@ -276,7 +276,25 @@ impl Client {
             loop {
                 let inbound = tokio::select! { _ = ended.changed() => break, frame = read_frame(&mut reader) => frame };
                 let frame = match inbound.and_then(|frame| frame.ok_or(RuntimeFailure::PipeEof)) {
-                    Ok(Inbound::Text(text)) => decode_redacted(&text, &credential),
+                    Ok(Inbound::Text(text)) => {
+                        match decode_redacted(&text, &credential) {
+                            Ok(frame) => Ok(frame),
+                            Err(reason) => {
+                                let origin = frame::origin(text.as_bytes());
+                                match receiver.skip_malformed(text.len(), origin, reason) {
+                                    Ok(()) => continue,
+                                    Err(reason) => Err(reason),
+                                }
+                            }
+                        }
+                    }
+                    Ok(Inbound::Malformed { bytes, origin }) => {
+                        let reason = RuntimeFailure::InvalidFrame("Line is not UTF-8".into());
+                        match receiver.skip_malformed(bytes, origin, reason) {
+                            Ok(()) => continue,
+                            Err(reason) => Err(reason),
+                        }
+                    }
                     Ok(Inbound::Oversized(Some(id))) => Ok(WireFrame::Response {
                         id,
                         result: Err(response_too_large(
@@ -350,6 +368,36 @@ impl Client {
                 });
             }
         }
+    }
+
+    /// Drops one unreadable line unless it may be a reply a caller still waits for.
+    fn skip_malformed(
+        &self,
+        bytes: usize,
+        origin: Origin,
+        reason: RuntimeFailure,
+    ) -> Result<(), RuntimeFailure> {
+        // An error without an id answers a request this client cannot name.
+        let origin = match reason {
+            RuntimeFailure::ProtocolError { .. } => Origin::Unclear,
+            _ => origin,
+        };
+        match origin {
+            Origin::Reply(id) => {
+                let waiting = self.0.state.lock().pending.remove(&id);
+                if let Some(reply) = waiting {
+                    let _ = reply.send(Err(reason));
+                }
+            }
+            Origin::Unclear if !self.0.state.lock().pending.is_empty() => return Err(reason),
+            Origin::Event | Origin::Unclear => self.note_stream_gap(),
+            Origin::Unrelated => {
+                log::debug!("[runtime-rpc] skipped {bytes} bytes outside the protocol");
+                return Ok(());
+            }
+        }
+        log::warn!("[runtime-rpc] skipped one malformed line of {bytes} bytes");
+        Ok(())
     }
 
     fn note_stream_gap(&self) {
