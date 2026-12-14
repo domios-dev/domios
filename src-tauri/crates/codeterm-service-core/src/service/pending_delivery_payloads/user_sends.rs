@@ -185,8 +185,6 @@ pub(crate) struct UserTab {
     pub(crate) runtime_drain: tokio::sync::Semaphore,
     pub(crate) waiting_for_runtime_drain: AtomicBool,
     pub(crate) waiting_for_runtime_gate: AtomicBool,
-    /// A person sent a message after the agent failed to start, which asks for one more start.
-    pub(crate) reopen_asked: AtomicBool,
     pub(crate) waiting_for_dispatch: AtomicBool,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) drained_dispatch_generation: AtomicU64,
@@ -303,7 +301,6 @@ impl UserSendStore {
                     runtime_drain: tokio::sync::Semaphore::new(1),
                     waiting_for_runtime_drain: AtomicBool::new(false),
                     waiting_for_runtime_gate: AtomicBool::new(false),
-                    reopen_asked: AtomicBool::new(false),
                     waiting_for_dispatch: AtomicBool::new(false),
                     #[cfg(any(test, feature = "test-support"))]
                     drained_dispatch_generation: AtomicU64::new(0),

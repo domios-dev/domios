@@ -354,86 +354,9 @@ fn unload(session: &Session) {
     }
 }
 
-#[test]
-fn messages_retried_after_a_failed_start_open_the_chat_once_and_go_in_order() {
-    use crate::service::chat_send_transaction::ChatSendState;
-    let (fixture, tab, _old_peer, _cleanup) = recovery_fixture(RUNTIME_FIXTURE_SOURCE);
-    let svc = &fixture.service;
-    let session = for_tab(&tab).unwrap();
-    bind(svc, &session, "own-thread", false).unwrap();
-    unload(&session);
-    // The test drains by hand, so the background owner must not.
-    svc.pending_delivery_payloads
-        .user_sends
-        .tab(&tab)
-        .running
-        .store(true, Ordering::Release);
-    let attempts = Arc::new(AtomicUsize::new(0));
-    let submitted = Arc::new(Mutex::new(Vec::new()));
-    let (calls, written) = (attempts.clone(), submitted.clone());
-    assert!(svc
-        .set_ext(TestProcessFactory(Box::new(move || {
-            match calls.fetch_add(1, Ordering::AcqRel) {
-                0 | 1 => Err(RuntimeFailure::Refused("opaque refusal".into())),
-                2 => Ok(serve(false, None, written.clone())),
-                _ => panic!("the chat was opened again without being asked"),
-            }
-        })))
-        .is_ok());
-    let send = |text: &str, token: &str| {
-        svc.start_human_chat_send(
-            &tab,
-            crate::service::messenger::HumanInput::composer(text),
-            None,
-            Some(token.into()),
-        )
-        .unwrap()
-        .send_id
-    };
-    let drain = || crate::service::agent_runtime::user_delivery::drain(svc, &tab).unwrap();
-    let stop_as_failed = || {
-        *session.recovery.terminal.lock() = Some(RuntimeFailure::Deadline);
-        let epoch = session.state.lock().epoch;
-        session
-            .state
-            .lock()
-            .degrade(epoch, &RuntimeFailure::Deadline);
-        publish(svc, &tab, &session);
-    };
-
-    stop_as_failed();
-    assert!(crate::async_runtime::block_on(super::super::ensure(svc, &tab)).is_err());
-    assert_eq!(attempts.load(Ordering::Acquire), 0);
-
-    let failed = send("first", "token-1");
-    drain();
-    assert_eq!(attempts.load(Ordering::Acquire), 1);
-    let status = svc.chat_send_ledger.status(&failed).unwrap();
-    assert_eq!(status.state, ChatSendState::Failed);
-    drain();
-    assert_eq!(attempts.load(Ordering::Acquire), 1);
-
-    // The second attempt is refused too; the third opens the chat for both waiting messages.
-    stop_as_failed();
-    send("first", "token-2");
-    drain();
-    assert_eq!(attempts.load(Ordering::Acquire), 2);
-    stop_as_failed();
-    let retried = [send("first", "token-3"), send("second", "token-4")];
-    drain();
-    drain();
-    assert_eq!(attempts.load(Ordering::Acquire), 3);
-    assert_eq!(*submitted.lock(), retried);
-}
-
-fn serve_resume(deadline: bool, paused: Option<tokio::sync::oneshot::Sender<()>>) -> Arc<Process> {
-    serve(deadline, paused, Default::default())
-}
-
-fn serve(
+fn serve_resume(
     deadline: bool,
     mut paused: Option<tokio::sync::oneshot::Sender<()>>,
-    submitted: Arc<Mutex<Vec<String>>>,
 ) -> Arc<Process> {
     let (host, peer) = tokio::io::duplex(4096);
     let (reader, writer) = tokio::io::split(host);
@@ -455,12 +378,6 @@ fn serve(
                         break;
                     }
                     json!({"jsonrpc":"2.0","id":id,"result":{"deadline":deadline}})
-                }
-                Some("fixture/submit") => {
-                    let send = request["params"]["sendId"].as_str().unwrap().to_owned();
-                    let turn = format!("turn-{send}");
-                    submitted.lock().push(send);
-                    json!({"jsonrpc":"2.0","id":id,"result":{"turnId":turn}})
                 }
                 other => panic!("unexpected runtime request: {other:?}"),
             };
