@@ -130,14 +130,17 @@ fn a_turn_the_agent_starts_after_a_stop_may_ask_its_own_questions() {
         if declared {
             starts_its_own_turns(&session, SOURCE);
         }
-        publish_turn(svc, &session, "stopped", RuntimeTurnState::Working, None);
+        // A finished turn id never opens again, so each pass names its own turns.
+        let stopped = format!("stopped-{declared}");
+        let next = format!("next-{declared}");
+        publish_turn(svc, &session, &stopped, RuntimeTurnState::Working, None);
         session.prompts_cancelled.store(true, Ordering::Release);
-        publish_turn(svc, &session, "stopped", RuntimeTurnState::Working, None);
+        publish_turn(svc, &session, &stopped, RuntimeTurnState::Working, None);
         assert!(cancelled(), "the stopped turn gets no new questions");
-        publish_turn(svc, &session, "stopped", RuntimeTurnState::Idle, None);
-        publish_turn(svc, &session, "next", RuntimeTurnState::Working, None);
+        publish_turn(svc, &session, &stopped, RuntimeTurnState::Idle, None);
+        publish_turn(svc, &session, &next, RuntimeTurnState::Working, None);
         assert_eq!(cancelled(), !declared);
-        publish_turn(svc, &session, "next", RuntimeTurnState::Idle, None);
+        publish_turn(svc, &session, &next, RuntimeTurnState::Idle, None);
     }
 }
 

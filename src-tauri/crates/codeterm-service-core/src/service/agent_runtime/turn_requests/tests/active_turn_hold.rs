@@ -454,10 +454,11 @@ fn a_user_send_during_an_active_turn_scoped_prompt_is_held_then_written_once_whe
     );
 }
 
+/// Only the submit names its send: an interrupt has none, and a hook may not return `undefined`.
 pub(super) fn source_with_send_ids() -> String {
     SOURCE.replace("turnId:'turn'", "turnId:op.sendId").replace(
-        "params:{threadId:op.threadId}",
-        "params:{threadId:op.threadId,sendId:op.sendId}",
+        "method:'fixture/submit',params:{threadId:op.threadId}",
+        "method:'fixture/submit',params:{threadId:op.threadId,sendId:op.sendId}",
     )
 }
 
