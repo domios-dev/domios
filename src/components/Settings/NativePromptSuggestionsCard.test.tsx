@@ -237,3 +237,32 @@ describe("NativePromptSuggestionsCard on AgentsOverview and AgentProviderScreen"
     expect(onGlobalEnable.mock.calls[0][0].agent?.native_prompt_suggestions).toBe(false);
   });
 });
+
+describe("Idle compaction setting", () => {
+  it("appears only with a provider that reports its cache lifetime, and is off until switched on", async () => {
+    const render = (onUpdate = vi.fn()) => mount(
+      <AgentsOverview
+        config={makeConfig()}
+        onUpdate={onUpdate}
+        onUpdateFullConfig={vi.fn()}
+        onOpenProvider={vi.fn()}
+        onOpenGuide={vi.fn()}
+      />,
+    );
+    fixture.providers = [makeProvider("acme-sdk", "Acme SDK", true)];
+    const name = '[role="switch"][aria-label="Compact long idle chats"]';
+    expect((await render()).querySelector(name)).toBeNull();
+    await unmount();
+
+    fixture.providers = [{
+      id: "cache-sdk",
+      display_name: "Cache SDK",
+      agent_runtime: { sdkRuntime: { promptCacheLifetime: true } },
+    } as unknown as ProviderDescriptor];
+    const onUpdate = vi.fn();
+    const toggle = (await render(onUpdate)).querySelector<HTMLButtonElement>(name)!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await act(async () => toggle.click());
+    expect(onUpdate).toHaveBeenCalledWith("agent", { compact_idle_chats: true });
+  });
+});

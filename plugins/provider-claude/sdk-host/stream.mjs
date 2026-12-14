@@ -12,6 +12,7 @@ import {
   extractToolResultText,
   isImageDisplayMetadata,
   mapRateLimitEvent,
+  promptCacheTtlMs,
   summarizeToolCall,
 } from "./messages.mjs";
 
@@ -618,7 +619,7 @@ export function createSessionRecord(launchScope, {
     disallowedTools: Array.isArray(disallowedTools) ? [...disallowedTools] : [],
     systemPrompt, persisted, identityPinned, forkedFrom, forkConsumed,
     knownChildren: new Map(), childOrdinal: 0, backgroundTasks: createBackgroundTaskLedger(),
-    lastContextWindow: 0, lastAutoCompactWindow: null, scope: { ...launchScope },
+    lastContextWindow: 0, lastAutoCompactWindow: null, promptCache: null, scope: { ...launchScope },
   };
 }
 
@@ -1051,6 +1052,20 @@ export function createReusableQuerySession({
   return sessionObj;
 }
 
+function reportPromptCache({ emit, session }, threadId, msg) {
+  const { model = null, usage } = msg.event.message ?? {};
+  const previous = session?.promptCache?.model === model ? session.promptCache.ttlMs : null;
+  const ttlMs = promptCacheTtlMs(usage, previous);
+  if (session) session.promptCache = ttlMs === null ? null : { model, ttlMs };
+  emit(makeRpcNotification("cache/updated", {
+    threadId,
+    contextTokens: extractContextTokens(usage) ?? 0,
+    // The frame arrives after the request's time to first token.
+    ageMs: Math.max(0, Math.round(Number(msg.ttft_ms) || 0)),
+    ...(ttlMs === null ? {} : { ttlMs }),
+  }));
+}
+
 export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
   const { emit, session, secrets } = ctx;
   const msgSessionId = extractMsgSessionId(msg);
@@ -1058,6 +1073,7 @@ export function processTurnMessage(ctx, threadId, turnId, msg, streamState) {
     if (msgSessionId !== null && threadId && msgSessionId !== threadId) return;
     streamState.sawSubstantiveOutput = true;
     handleStreamEvent(ctx, threadId, turnId, msg.event, streamState);
+    if (msg.event?.type === "message_start" && !msg.parent_tool_use_id) reportPromptCache(ctx, threadId, msg);
     return;
   }
   if (msg?.type === "assistant") {

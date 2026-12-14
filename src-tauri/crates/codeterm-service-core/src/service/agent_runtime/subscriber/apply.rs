@@ -301,6 +301,7 @@ async fn publish_with_origin(
             if session.completions.lock().contains(&thread, &turn) {
                 run_completed = true;
                 if suggestable {
+                    super::super::idle_compaction::arm(svc, session);
                     if crate::service::prompt_suggestions::provider_supports_native_prompt_suggestions(
                         session,
                     ) {
@@ -819,10 +820,26 @@ fn apply(
         }
         RuntimeEvent::CompactionUpdated { thread_id, item_id } if owned(&thread_id) => {
             svc.clear_prompt_suggestion(&context.tab_id);
+            super::super::idle_compaction::reset(session);
             let _ = super::compaction::schedule(svc, session, epoch, &thread_id, &item_id);
+        }
+        RuntimeEvent::PromptCacheUpdated {
+            thread_id,
+            context_tokens,
+            age_ms,
+            ttl_ms,
+        } if owned(&thread_id) => {
+            super::super::idle_compaction::observe_request(
+                session,
+                at,
+                age_ms,
+                ttl_ms,
+                context_tokens,
+            );
         }
         RuntimeEvent::ThreadReverted { thread_id } if owned(&thread_id) => {
             svc.clear_prompt_suggestion(&context.tab_id);
+            super::super::idle_compaction::reset(session);
         }
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
             apply_session_description(svc, &context.tab_id, &title);

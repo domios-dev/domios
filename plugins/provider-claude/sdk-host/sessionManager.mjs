@@ -1070,15 +1070,16 @@ export class ClaudeSdkSessionManager {
     const compactTurnId = `compact-${Date.now().toString(36)}`;
     const compactQuery = this.sdk.query({
       prompt: "/compact",
-      options: {
-        cwd: this.session.cwd,
-        model: this.session.model || undefined,
-        resume: this.session.sessionId,
-        persistSession: true,
-        pathToClaudeCodeExecutable: this.executablePath,
-        env: scopedEnv,
+      // The turn's own options: other tools, mode or effort miss the prompt cache and re-read it all.
+      options: buildTurnQueryOptions({
+        session: this.session,
+        sessionBindingOptions: { resume: this.session.sessionId },
+        promptSuggestionsEnabled: false,
+        executablePath: this.executablePath,
+        scopedEnv,
         abortController: controller,
-      },
+        canUseTool: async () => ({ behavior: "deny", message: "Compaction runs no tools" }),
+      }),
     });
 
     const expectedSessionId = this.session.sessionId;

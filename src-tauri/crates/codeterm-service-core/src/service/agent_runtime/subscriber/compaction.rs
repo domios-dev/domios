@@ -12,6 +12,7 @@ pub(crate) struct CompactionState {
     restoring: usize,
     requests: HashSet<String>,
     request_epoch: Option<u64>,
+    pub(in crate::service::agent_runtime) idle: super::super::idle_compaction::IdleState,
 }
 
 impl CompactionState {

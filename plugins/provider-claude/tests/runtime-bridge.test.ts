@@ -294,6 +294,8 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
     { kind: "notification", method: "request/resolved", params: { threadId: "sess-1", requestId: "perm-1" } },
     { kind: "notification", method: "subagent/updated", params: { threadId: "sess-1", turnId: "t-1", agentId: "sub-1", parentThreadId: "sess-1", ordinal: 1, state: "running" } },
     { kind: "notification", method: "context/updated", params: { threadId: "sess-1", used_tokens: 1500, window_tokens: 200000 } },
+    { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 } },
+    { kind: "notification", method: "cache/updated", params: { threadId: "sess-1", contextTokens: 1600, ageMs: 0 } },
     { kind: "notification", method: "rateLimits/updated", params: { threadId: "sess-1", rateLimits: [{ window: "primary", usedPercent: 35, windowMinutes: 300 }] } },
   ]);
   assert.ok(!promptReduced.events.some((e) => e.kind === "prompt" && e.requestId === "spoof"));
@@ -307,6 +309,10 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.ok(promptReduced.events.some((e) => e.kind === "promptResolved" && e.requestId === "perm-1"));
   assert.ok(promptReduced.events.some((e) => e.kind === "chatItem" && e.item.toolName === "agent_activity"));
   assert.ok(promptReduced.events.some((e) => e.kind === "context" && e.used_tokens === 1500));
+  assert.deepEqual(promptReduced.events.filter((e) => e.kind === "promptCache"), [
+    { kind: "promptCache", threadId: "sess-1", contextTokens: 1500, ageMs: 40, ttlMs: 3600000 },
+    { kind: "promptCache", threadId: "sess-1", contextTokens: 1600, ageMs: 0 },
+  ]);
   assert.ok(promptReduced.events.some((e) => e.kind === "rateLimits" && e.rateLimits[0].usedPercent === 35));
 
   // Answer produces RuntimeAction::Reply for both permission and AskUserQuestion and rejects foreign question keys.

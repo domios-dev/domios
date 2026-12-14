@@ -400,6 +400,15 @@ export function extractContextTokens(usage) {
   return Math.max(0, Math.round(input + cacheCreate + cacheRead));
 }
 
+// A five-minute write bounds the whole prompt; a pure read renews the lifetime written before it.
+export function promptCacheTtlMs(usage, previousTtlMs = null) {
+  const written = usage?.cache_creation;
+  if (Number(written?.ephemeral_5m_input_tokens) > 0) return 5 * 60_000;
+  if (Number(written?.ephemeral_1h_input_tokens) > 0) return 60 * 60_000;
+  if (Number(usage?.cache_creation_input_tokens) > 0) return null;
+  return Number(usage?.cache_read_input_tokens) > 0 ? previousTtlMs : null;
+}
+
 export function extractModelUsageTotals(modelUsage, fallbackUsage, totalCostUsd) {
   const byModel = modelUsage && typeof modelUsage === "object" && !Array.isArray(modelUsage)
     ? Object.entries(modelUsage)

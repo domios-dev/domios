@@ -908,6 +908,15 @@ pub enum AgentRuntimeEvent {
         turn_id: String,
         suggestion: String,
     },
+    /// The root thread's prompt cache as its latest request left it. No `ttl_ms` means unknown.
+    PromptCache {
+        thread_id: String,
+        context_tokens: u64,
+        age_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        ttl_ms: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]

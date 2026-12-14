@@ -36,6 +36,12 @@ scraping or terminal screen parsing:
   owner turn origin; a Neighbor tab or message gets neither and is refused. A
   selected billing method never changes silently, and conflicting credentials
   block the turn until the owner resolves them.
+- **Prompt cache (`cache/updated`)**: every root `message_start` reports the
+  prompt size, the request's age and the cache lifetime from
+  `usage.cache_creation`. Any five-minute write wins over a one-hour write; a
+  pure read keeps the lifetime last reported for the same model; otherwise the
+  lifetime is omitted. `session/compact` uses the turn's own query options, so
+  it reads that cache instead of writing the context again.
 
 ## Legacy interactive PTY permission hook side channel
 
