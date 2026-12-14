@@ -36,6 +36,15 @@ it("extracts plain words from flat, nested, prefixed, and double-encoded JSON er
   const doubleEncoded = JSON.stringify({ error: JSON.stringify({ error: { message: "Opaque double failure" } }) });
   expect(boundedNotice(doubleEncoded)).toEqual({ summary: "Opaque double failure", details: doubleEncoded });
 
+  const errorCodeWithMessage = JSON.stringify({ error: "invalid_grant", message: "Plain words" });
+  expect(boundedNotice(errorCodeWithMessage)).toEqual({ summary: "Plain words", details: errorCodeWithMessage });
+
+  const errorCodeWithDescription = JSON.stringify({ error: "invalid_grant", error_description: "Token expired" });
+  expect(boundedNotice(errorCodeWithDescription)).toEqual({ summary: "Token expired", details: errorCodeWithDescription });
+
+  const plainErrorOnly = JSON.stringify({ error: "Service unavailable" });
+  expect(boundedNotice(plainErrorOnly)).toEqual({ summary: "Service unavailable", details: plainErrorOnly });
+
   const opaqueJson = JSON.stringify({ code: "opaque_code", status: 500 });
   const fallback = boundedNotice(opaqueJson);
   expect(fallback.summary).not.toContain("{");

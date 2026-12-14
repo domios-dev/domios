@@ -31,11 +31,20 @@ function readJsonMessage(value: unknown, depth = 0): string | null {
   }
   if (typeof value !== "object" || Array.isArray(value)) return null;
   const obj = value as Record<string, unknown>;
-  for (const key of ["error", "message", "detail", "error_description", "reason"]) {
+  const nestedError = typeof obj.error === "object" && obj.error !== null && !Array.isArray(obj.error)
+    ? obj.error
+    : typeof obj.error === "string" && obj.error.trim().startsWith("{")
+      ? parseJsonObject(obj.error.trim())
+      : null;
+  if (nestedError) {
+    const found = readJsonMessage(nestedError, depth + 1);
+    if (found) return found;
+  }
+  for (const key of ["message", "detail", "error_description", "reason"]) {
     const found = readJsonMessage(obj[key], depth + 1);
     if (found) return found;
   }
-  return null;
+  return typeof obj.error === "string" ? readJsonMessage(obj.error, depth + 1) : null;
 }
 
 function extractJsonNotice(raw: string): string | null {
