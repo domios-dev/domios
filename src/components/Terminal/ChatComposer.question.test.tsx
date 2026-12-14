@@ -93,6 +93,50 @@ it("returns the text to the composer when the answer could not be sent", async (
   expect(chat.sent).toEqual([]);
 });
 
+const key: Questions = { mode: "questions", message: "Which key?", questions: [
+  { id: "k", header: "Key", question: "Which key?", options: [], secret: true }] };
+const recalled = async (chat: Awaited<ReturnType<typeof mount>>) => {
+  await act(async () => { chat.el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", code: "ArrowUp", bubbles: true, cancelable: true })); });
+  return chat.el.value;
+};
+
+it("moves a secret typed in the composer to the hidden field and never into history", async () => {
+  const answers: string[] = [];
+  const chat = await mount(key, async (value) => { answers.push(value); });
+  await chat.type("hunter2");
+  expect(chat.el.value).toBe("");
+  expect(answers).toEqual([]);
+  expect(chat.sent).toEqual([]);
+  const hidden = chat.host.querySelector<HTMLInputElement>('input[type="password"]')!;
+  expect(hidden.value).toBe("hunter2");
+  expect(chat.host.textContent).not.toContain("hunter2");
+  expect(await recalled(chat)).not.toBe("hunter2");
+});
+
+it("recalls a typed answer once it was taken, and not one that came back", async () => {
+  const refused = await mount(color, async () => { throw new Error("offline"); });
+  await refused.type("Teal");
+  await act(async () => { refused.el.setSelectionRange(0, 0); });
+  expect(refused.el.value).toBe("Teal");
+  await cleanup?.();
+  const chat = await mount(color, async () => {});
+  await chat.type("Green");
+  expect(await recalled(chat)).toBe("Green");
+});
+
+it("keeps both texts when an answer comes back while the person types on", async () => {
+  let fail = (_error: Error) => {};
+  const chat = await mount(color, () => new Promise((_resolve, reject) => { fail = reject; }));
+  await chat.type("Green");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(chat.el, "and more");
+    chat.el.dispatchEvent(new Event("input", { bubbles: true }));
+    fail(new Error("offline"));
+  });
+  await flush();
+  expect(chat.el.value).toBe("Green\nand more");
+});
+
 it("keeps typed text in the first open question until every question has an answer", async () => {
   const answers: string[] = [];
   const chat = await mount(two, async (value) => { answers.push(value); });

@@ -588,7 +588,8 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
             tab,
         } => {
             let body = respond_body(&option, request.as_deref());
-            if option.trim() == "0" || option.trim().is_empty() {
+            // "0" can be somebody's own answer to a named question, never an option number.
+            if (option.trim() == "0" && request.is_none()) || option.trim().is_empty() {
                 exit_with_cli_error(
                     json,
                     &CliError::new("tab respond needs an option number from 1, or an answer"),
@@ -632,6 +633,9 @@ pub fn handle_tab(client: &mut SocketClient, json: bool, action: TabAction) {
                         serde_json::from_str(&body).map_err(|error| error.to_string())
                     } else if let Some(reason) = respond_refusal(&body) {
                         Err(reason.to_string())
+                    } else if matches!(status.as_u16(), 403 | 409) && !body.trim().is_empty() {
+                        // The host says who may answer, or which request to name.
+                        Err(body)
                     } else {
                         Err(format!("HTTP {}: {body}", status.as_u16()))
                     }
@@ -1095,14 +1099,14 @@ fn respond_refusal(body: &str) -> Option<&'static str> {
     let body: serde_json::Value = serde_json::from_str(body).ok()?;
     Some(match body["reason"].as_str()? {
         "stale_prompt" => {
-            "stale_prompt: this request is already closed, so nothing was sent. Run `domios tab status` to see what the tab asks now."
+            "This request is already closed, so nothing was sent. Run `domios tab status` to see what the tab asks now."
         }
         "prompt_not_on_screen" => {
-            "prompt_not_on_screen: the prompt left the screen, so nothing was sent. Run `domios tab status` first."
+            "The prompt left the screen, so nothing was sent. Run `domios tab status` first."
         }
-        "no_pty" => "no_pty: the agent in this tab is not running, so nothing was sent.",
+        "no_pty" => "The agent in this tab is not running, so nothing was sent.",
         "invalid_option" => {
-            "invalid_option: this request does not accept that answer. Run `domios tab status` to see its options; a secret can be typed only by the person in the tab."
+            "This request does not accept that answer. Run `domios tab status` to see its options; a secret can be typed only by the person in the tab."
         }
         _ => return None,
     })

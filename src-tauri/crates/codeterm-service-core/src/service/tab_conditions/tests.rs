@@ -31,6 +31,36 @@ fn two_tabs() -> (MultiplexerState, String, String) {
     (mux, owner, child)
 }
 
+/// An agent that asks nobody for permission, so it may approve for its Workers.
+fn give_full_access(mux: &mut MultiplexerState, tab_id: &str) {
+    let tab = mux.get_tab_mut(tab_id).unwrap();
+    tab.agent_type = Some("fixture-provider".into());
+    tab.restorable_launch.permission_bypass_requested = true;
+}
+
+#[test]
+fn a_screen_prompt_its_orchestrator_may_not_approve_goes_to_the_person() {
+    let (mut mux, owner, child) = two_tabs();
+    {
+        let tab = mux.get_tab_mut(&child).unwrap();
+        tab.audience = TabAudience::Automation;
+        tab.parent_tab_id = Some(owner.clone());
+    }
+    mux.get_tab_mut(&owner).unwrap().agent_type = Some("fixture-provider".into());
+    let fixture = ServiceFixture::new(mux);
+    let asked = prompt("Allow once");
+    set_pending_prompt(&fixture, &child, asked.clone());
+    for _ in 0..2 {
+        assert_eq!(
+            fixture
+                .service
+                .route_pending_prompt(&child, &asked, PromptKind::Provider),
+            None
+        );
+    }
+    assert_eq!(open_records_for(&fixture, &child).len(), 1);
+}
+
 fn records_for(fixture: &ServiceFixture, tab_id: &str) -> Vec<(String, bool, bool)> {
     fixture
         .service
@@ -232,6 +262,7 @@ fn non_user_facing_tab_routes_prompt_to_parent() {
         tab.audience = TabAudience::Automation;
         tab.parent_tab_id = Some(owner.clone());
     }
+    give_full_access(&mut mux, &owner);
     let fixture = ServiceFixture::new(mux);
     let asked = prompt("opaque-a");
     set_pending_prompt(&fixture, &child, asked.clone());
@@ -272,6 +303,7 @@ fn user_audience_prompt_stays_out_of_bell_and_routes_parsed_options_once() {
         tab.audience = TabAudience::User;
         tab.parent_tab_id = Some(owner.clone());
     }
+    give_full_access(&mut mux, &owner);
     let fixture = ServiceFixture::new(mux);
     let mut asked = prompt("Trust once");
     asked.question = "opaque trust question".into();
@@ -340,7 +372,7 @@ fn hidden_tab_without_report_target_stays_off_the_user_surfaces() {
 }
 
 #[test]
-fn user_owned_cron_prompt_stays_out_of_bell_and_tracks_waiting_state() {
+fn a_scheduled_run_tells_its_owner_once_and_tracks_waiting_state() {
     let (mut mux, _, child) = two_tabs();
     {
         let tab = mux.get_tab_mut(&child).unwrap();
@@ -420,7 +452,7 @@ fn user_owned_cron_prompt_stays_out_of_bell_and_tracks_waiting_state() {
             .route_pending_prompt(&child, &asked, PromptKind::Provider),
         None
     );
-    assert!(records_for(&fixture, &child).is_empty());
+    assert_eq!(open_records_for(&fixture, &child).len(), 1);
     assert_eq!(
         cron.lock().get_history(&job_id)[0].status,
         crate::cron::store::CronRunStatus::AwaitingOwnerPrompt

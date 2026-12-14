@@ -439,7 +439,7 @@ function ChatComposerImpl({
     return restored;
   }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
-  const openQuestion = useComposerQuestion({ tabId, input, textareaRef, restore: restoreRefusedDraft, prepend: setInput, onWillSendMessage, addOptimistic, observeChatSendStatus, showComposerError });
+  const openQuestion = useComposerQuestion({ tabId, input, textareaRef, restore: restoreRefusedDraft, prepend: setInput, remember: recall.remember, onWillSendMessage, addOptimistic, observeChatSendStatus, showComposerError });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
   const hasDraftContent = input.length > 0
@@ -616,7 +616,7 @@ function ChatComposerImpl({
     if (!draft) return;
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
     if (openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null)) {
-      setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; recall.remember(text); refocusComposer();
+      setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; refocusComposer();
       return; }
     const target = { expectedRecipient: sendPolicy.recipient };
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,

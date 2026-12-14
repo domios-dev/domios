@@ -64,6 +64,7 @@ pub use projections::read_for_tab as read_usage_for_tab;
 mod permission_policy;
 pub(crate) mod prompt_answers;
 mod prompt_notices;
+pub(crate) use prompt_notices::agent_left;
 mod question_answers;
 mod question_delivery;
 pub mod questions;

@@ -613,6 +613,7 @@
   "src/components/Surface/BrowserNeededCard.test.tsx",
   "src/components/Terminal/ChatComposer.compact.test.tsx",
   "src/components/Terminal/ChatComposer.question.test.tsx",
+  "src/components/Terminal/usePromptResponder.test.tsx",
   "packages/chat-ui/src/turnStopCopy.test.ts",
   "packages/chat-ui/src/runtimeFailureCollapse.test.ts",
   "packages/chat-ui/src/toolcard/LivePreview.test.tsx",

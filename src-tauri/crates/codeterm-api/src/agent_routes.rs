@@ -829,7 +829,7 @@ pub async fn get_reports(
 
 pub async fn respond_prompt(
     AxumState(state): AxumState<AppState>,
-    _headers: HeaderMap,
+    headers: HeaderMap,
     Path(raw_tab_id): Path<String>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Response, (StatusCode, String)> {
@@ -850,6 +850,7 @@ pub async fn respond_prompt(
                 "A text answer requires 'identity'".to_string(),
             )
         })?;
+        crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, false).await?;
         let outcome = state
             .svc
             .respond_prompt_text_async(&tab_id, text, &identity)
@@ -862,16 +863,24 @@ pub async fn respond_prompt(
         .and_then(|v| v.as_str())
         .ok_or_else(|| (StatusCode::BAD_REQUEST, "Missing 'value' field".to_string()))?
         .to_string();
-    let svc = state.svc.clone();
-    let pid = tab_id.clone();
-    let outcome = match body.get("request").and_then(|v| v.as_str()) {
-        Some(request) => svc.respond_prompt_request(&pid, &value, request).await,
-        None => {
-            svc.respond_prompt_async(&pid, &value, identity.as_ref())
-                .await
-        }
+    let key = body.get("request").and_then(|v| v.as_str());
+    let answered = state.svc.answered_request(&tab_id, key, identity);
+    // A closed request tells a stranger nothing either, so the caller is checked first.
+    let permission = answered.as_ref().is_some_and(|request| request.permission);
+    crate::auth::authorize_prompt_answer(&state, &headers, &tab_id, permission).await?;
+    let Some(answered) = answered else {
+        return Ok(respond_prompt_response(
+            codeterm_service_core::service::tab::RespondPromptOutcome::StalePrompt,
+        ));
+    };
+    if let Some(refusal) = answered.refusal {
+        return Err((StatusCode::CONFLICT, refusal));
     }
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let outcome = state
+        .svc
+        .respond_prompt_async(&tab_id, &value, answered.identity.as_ref())
+        .await
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(respond_prompt_response(outcome))
 }
 

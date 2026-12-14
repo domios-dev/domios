@@ -227,49 +227,64 @@ impl ServiceContext {
                             && !self.boot_held_for_owner_prompt(tab_id)))
             });
         if launch_question {
-            if let Some(event_key) = self.claim_launch_provider_question_notice(tab_id, prompt) {
-                use codeterm_notification_core::contract::NotificationAction;
-                let identity = codeterm_types::pty::PromptIdentity::new(kind, prompt);
-                let actions = prompt
-                    .options
-                    .iter()
-                    .map(|option| NotificationAction::RespondPromptOption {
-                        label: option.label.clone(),
-                        value: option.value.clone(),
-                        identity: identity.clone(),
-                    })
-                    .collect();
-                let (notification_id, _) = self.create_notification_actions_reported(
-                    prompt.question.clone(),
-                    None,
-                    Some("warning"),
-                    crate::notification::store::Ask::about(
-                        TabCondition::PendingPrompt,
-                        Some(actions),
-                    ),
-                    Some(true),
-                    super::notification::NotificationOrigin::local_tab(tab_id.into()),
-                    super::notification::PushIntent {
-                        level: Some(crate::notification::push::NotifyLevel::ActionNeeded),
-                        event_key: Some(event_key),
-                    },
-                    None,
-                );
-                log::debug!(
-                    "[launch-provider-question] tab={tab_id} notification={notification_id} route=owner choices={}",
-                    prompt.options.len()
-                );
-                let current = self
-                    .mux
-                    .read()
-                    .get_tab(tab_id)
-                    .is_some_and(|tab| tab.prompt_identity().as_ref() == Some(&identity));
-                if !current {
-                    self.resolve_prompt_notifications(tab_id, &identity);
-                }
-            }
+            self.offer_prompt_to_person(tab_id, prompt, kind);
         }
         launch_question
+    }
+
+    /// One notification that answers this exact screen prompt, once per prompt.
+    fn offer_prompt_to_person(
+        &self,
+        tab_id: &str,
+        prompt: &PendingPrompt,
+        kind: codeterm_types::pty::PromptKind,
+    ) {
+        use codeterm_notification_core::contract::NotificationAction;
+        let Some(event_key) = self.claim_launch_provider_question_notice(tab_id, prompt) else {
+            return;
+        };
+        let identity = codeterm_types::pty::PromptIdentity::new(kind, prompt);
+        let mut actions: Vec<_> = prompt
+            .options
+            .iter()
+            .filter(|_| prompt.multi_select != Some(true))
+            .map(|option| NotificationAction::RespondPromptOption {
+                label: option.label.clone(),
+                value: option.value.clone(),
+                identity: identity.clone(),
+            })
+            .collect();
+        if actions.is_empty() {
+            actions.push(NotificationAction::Url {
+                label: "Open tab".into(),
+                value: format!("domios://tab/{tab_id}"),
+            });
+        }
+        let (notification_id, _) = self.create_notification_actions_reported(
+            prompt.question.clone(),
+            None,
+            Some("warning"),
+            crate::notification::store::Ask::about(TabCondition::PendingPrompt, Some(actions)),
+            Some(true),
+            super::notification::NotificationOrigin::local_tab(tab_id.into()),
+            super::notification::PushIntent {
+                level: Some(crate::notification::push::NotifyLevel::ActionNeeded),
+                event_key: Some(event_key),
+            },
+            None,
+        );
+        log::debug!(
+            "[launch-provider-question] tab={tab_id} notification={notification_id} route=owner choices={}",
+            prompt.options.len()
+        );
+        let current = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(|tab| tab.prompt_identity().as_ref() == Some(&identity));
+        if !current {
+            self.resolve_prompt_notifications(tab_id, &identity);
+        }
     }
 
     pub(crate) fn route_pending_prompt(
@@ -318,6 +333,19 @@ impl ServiceContext {
             Some(ConditionOwner::User) => parent,
             None => None,
         };
+        // A screen cannot prove that it is only a question, so it counts as a permission.
+        let may_not_approve = target.as_deref().is_some_and(|agent| {
+            !self.effective_full_access(agent) && self.prompt_asks_permission(tab_id, None)
+        });
+        let scheduled = self
+            .mux
+            .read()
+            .get_tab(tab_id)
+            .is_some_and(|tab| tab.audience == TabAudience::UserOwnedAutomation);
+        if may_not_approve || scheduled {
+            self.offer_prompt_to_person(tab_id, prompt, kind);
+            return None;
+        }
         let Some(target) =
             target.filter(|_| self.claim_pending_prompt_parent_route(tab_id, prompt))
         else {
@@ -384,6 +412,7 @@ impl ServiceContext {
             resolved
         };
         self.announce_resolved(&resolved);
+        super::agent_runtime::agent_left(self, tab_id);
     }
 
     /// A fresh agent process reached readiness: the previous process's exit is

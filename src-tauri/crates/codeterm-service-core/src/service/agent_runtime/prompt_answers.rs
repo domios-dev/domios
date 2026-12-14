@@ -25,6 +25,8 @@ struct Entry {
     notice: Option<String>,
     /// Kept while the person had the tab in front of them, so leaving it can still interrupt.
     quiet: Option<Arc<Opened>>,
+    /// The agent that was asked instead of the person, and what it was asked.
+    told: Option<(String, Arc<Opened>)>,
 }
 
 impl Entry {
@@ -92,6 +94,89 @@ pub(super) fn take_quiet(tab: &str) -> Vec<Arc<Opened>> {
         .unwrap_or_default()
 }
 
+pub(super) fn told(opened: &Arc<Opened>, agent: &str) {
+    let mut prompts = PROMPTS.lock();
+    let entry = prompts.get_mut(&opened.tab_id).and_then(|queue| {
+        queue
+            .iter_mut()
+            .find(|entry| has_token(entry, &opened.token))
+    });
+    if let Some(entry) = entry {
+        entry.told = Some((agent.to_owned(), opened.clone()));
+    }
+}
+
+/// Every open request this agent was asked; a second call finds none.
+pub(super) fn take_told(agent: &str) -> Vec<Arc<Opened>> {
+    PROMPTS
+        .lock()
+        .values_mut()
+        .flatten()
+        .filter_map(|entry| entry.told.take_if(|(told, _)| told.as_str() == agent))
+        .map(|(_, opened)| opened)
+        .collect()
+}
+
+/// Ends a request nobody can answer, so the run goes on instead of hanging.
+pub(super) async fn decline_unanswered(svc: &ServiceContext, tab: &str, token: &str) {
+    let Some(session) = engine::for_tab(tab) else {
+        return;
+    };
+    let Ok(_permit) = session.gate.acquire().await else {
+        return;
+    };
+    let Some(process) = session.process.lock().clone() else {
+        return;
+    };
+    let entry = {
+        let mut prompts = PROMPTS.lock();
+        prompts
+            .get_mut(tab)
+            .and_then(|queue| queue.iter_mut().find(|entry| has_token(entry, token)))
+            .filter(|entry| !entry.claimed)
+            .map(|entry| {
+                entry.claimed = true;
+                entry.clone()
+            })
+    };
+    let Some(entry) = entry else {
+        return;
+    };
+    log::info!("[runtime-prompt] tab={tab} declined: nobody to ask");
+    let answer = PromptAnswer::Cancel;
+    let settled = match super::client_bridge::answer(
+        svc,
+        &session,
+        &process,
+        &entry.request,
+        &answer,
+    )
+    .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => engine::run(
+            svc,
+            &session.provider,
+            &session,
+            &process,
+            RuntimeOperation::Answer {
+                request_id: entry.request.clone(),
+                answer,
+            },
+        )
+        .await
+        .map(|_| ()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = settled {
+        log::warn!("[runtime-prompt] tab={tab} could not be declined: {error}");
+        release_claim(tab, &entry);
+    }
+    if !session.prompts.lock().contains_key(&entry.request) {
+        resolve(svc, &session, &entry.request);
+    }
+}
+
 /// The open request a report named, or `None` once it is closed.
 pub fn identity_for_key(tab: &str, key: &str) -> Option<PromptIdentity> {
     PROMPTS
@@ -106,6 +191,49 @@ pub fn identity_for_key(tab: &str, key: &str) -> Option<PromptIdentity> {
                 .is_some_and(|token| super::prompt_notices::request_key(token) == key)
         })
         .map(Entry::identity)
+}
+
+/// The request a tab shows now, so an unnamed answer cannot slip to the next one.
+pub fn shown_identity(tab: &str) -> Option<PromptIdentity> {
+    PROMPTS.lock().get(tab)?.front().map(Entry::identity)
+}
+
+/// `None` when this runtime holds no such request. Only a request that came
+/// with its own question form is a question; the rest asks for a permission.
+pub(crate) fn asks_permission(tab: &str, request: Option<&str>) -> Option<bool> {
+    let prompts = PROMPTS.lock();
+    let queue = prompts.get(tab)?;
+    let entry = match request {
+        Some(token) => queue.iter().find(|entry| has_token(entry, token)),
+        None => queue.front(),
+    }?;
+    Some(entry.kind != PromptKind::Structured || elicitation(entry).is_none())
+}
+
+fn elicitation(entry: &Entry) -> Option<&serde_json::Value> {
+    entry
+        .detail
+        .as_ref()?
+        .get("elicitation")
+        .filter(|form| !form.is_null())
+}
+
+/// What a caller must be told when its answer names no request.
+pub fn name_the_request(tab: &str) -> String {
+    let open: Vec<String> = PROMPTS
+        .lock()
+        .get(tab)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let key = super::prompt_notices::request_key(entry.prompt.request_id.as_deref()?);
+            Some(format!("{key}: {}", entry.prompt.question))
+        })
+        .collect();
+    format!(
+        "A permission answer must name its request. Add --request KEY to the command. Open now:\n{}",
+        open.join("\n")
+    )
 }
 
 pub fn publish(
@@ -180,6 +308,7 @@ pub fn publish_with_detail(
                 claimed: false,
                 notice: None,
                 quiet: None,
+                told: None,
             });
         }
         let opened = newly_inserted

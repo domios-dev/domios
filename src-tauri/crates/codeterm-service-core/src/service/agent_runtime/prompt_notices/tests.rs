@@ -22,26 +22,68 @@ fn opened(question: Value) -> Opened {
 fn a_question_reaches_its_owner_and_never_a_run_nobody_watches() {
     let agent = || Some(ConditionOwner::Reporter(Some("boss".into())));
     let orphan = || Some(ConditionOwner::Reporter(None));
+    let question = Asked::default();
+    let answerable = Asked {
+        agent_can_answer: true,
+        ..question
+    };
     assert_eq!(
-        audience(agent(), false, true, false),
+        audience(agent(), answerable),
         Audience::Agent("boss".into())
     );
+    assert_eq!(audience(agent(), question), Audience::Person);
     assert_eq!(
-        audience(agent(), false, false, false),
-        Audience::Agent("boss".into())
-    );
-    assert_eq!(
-        audience(agent(), false, true, true),
+        audience(
+            agent(),
+            Asked {
+                scheduled: true,
+                ..answerable
+            }
+        ),
         Audience::Person,
-        "a secret never passes through another agent"
+        "the person hears about a scheduled run"
     );
     assert_eq!(
-        audience(Some(ConditionOwner::User), false, true, false),
+        audience(Some(ConditionOwner::User), question),
         Audience::Person
     );
-    assert_eq!(audience(orphan(), false, true, false), Audience::Person);
-    assert_eq!(audience(orphan(), true, true, false), Audience::Nobody);
-    assert_eq!(audience(None, false, true, false), Audience::Nobody);
+    assert_eq!(audience(orphan(), question), Audience::Person);
+    let nobody = Asked {
+        nobody_to_ask: true,
+        ..question
+    };
+    assert_eq!(audience(orphan(), nobody), Audience::Nobody);
+    assert_eq!(audience(None, question), Audience::Nobody);
+}
+
+#[test]
+fn a_password_form_is_a_secret_and_a_bare_request_is_a_permission() {
+    let request = |detail: Option<Value>| {
+        let prompt: PendingPrompt = serde_json::from_value(
+            json!({ "request_id": "token", "question": "Token?", "options": [] }),
+        )
+        .unwrap();
+        let identity = PromptIdentity::new(PromptKind::Structured, &prompt);
+        Opened::new(
+            "tab-1",
+            "Worker".into(),
+            "token".into(),
+            prompt,
+            identity,
+            detail.as_ref(),
+        )
+        .unwrap()
+    };
+    let form = |format: &str| {
+        request(Some(json!({ "elicitation": { "mode": "form", "fields": [
+            { "name": "token", "type": "string", "format": format }
+        ] } })))
+    };
+    assert!(form("password").secret());
+    assert!(!form("email").secret());
+    assert!(form("email").form && !form("email").permission());
+    assert!(request(None).permission());
+    assert!(request(Some(json!({ "elicitation": null, "fileDiffs": [] }))).permission());
 }
 
 #[test]

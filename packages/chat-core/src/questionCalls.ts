@@ -41,7 +41,9 @@ export function askedQuestions(event: ToolEvent): AskedQuestion[] | null {
   return questions.map((question, index) => {
     const answer = answerText(given[question])
       ?? (event.result ? quotedAnswer(event.result, question, questions.slice(index + 1)) : undefined);
-    return answer ? { question, answer } : { question };
+    if (!answer) return { question };
+    const item = raw[index] as Record<string, unknown>;
+    return { question, answer: item.isSecret === true || item.secret === true ? "Hidden answer" : answer };
   });
 }
 

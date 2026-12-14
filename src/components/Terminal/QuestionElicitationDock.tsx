@@ -61,6 +61,11 @@ export function QuestionElicitationDock({ elicitation, tabId, onRespond }: {
     }
     const answered = answerWithText(questions, drafts, text);
     if ("refusal" in answered) { setNotice(answered.refusal); return "refused"; }
+    if (answered.hidden) {
+      setDrafts(answered.drafts);
+      setNotice("This answer is secret, so it moved to the hidden field. Press Answer to send it.");
+      return "hidden";
+    }
     if (questionAnswerPayload(questions, answered.drafts) === null) {
       setNotice(null);
       setDrafts(answered.drafts);

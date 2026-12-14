@@ -33,6 +33,8 @@ export function runtimeElicitation(method:string, params:unknown): JsonValue|und
       options:q.options.map(option=>({label:option.label,description:option.description}))}))});
 }
 function questionReply(params:unknown, answer:PromptAnswer): JsonValue {
+  // Nobody could answer: no answers lets the agent decide on its own and keeps its turn.
+  if (answer.kind === "cancel") return json({answers:{}});
   if (answer.kind !== "text") fail("Questions need an answer");
   let parsed:Record<string,unknown>;
   try { parsed=object(JSON.parse(answer.text)); } catch { fail("Question answer must be valid JSON"); }

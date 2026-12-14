@@ -207,6 +207,9 @@ pub fn start(svc: ServiceContext, _provider: String, session: Arc<Session>, proc
             super::login::forget(&session);
             session.login.lock().login = None;
             super::prompt_answers::clear(&svc, &expired);
+            if unexpected {
+                super::agent_left(&svc, &expired.tab_id);
+            }
             session.prompts.lock().clear();
             if unload_retaining_degradation(&mut session.state.lock(), epoch, &reason) {
                 publish_runtime_ended(&svc, &session, &expired, epoch, &reason);

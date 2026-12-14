@@ -57,6 +57,7 @@ fn exact_request_identity_rejects_epoch_binding_and_typed_id_changes() {
         claimed: false,
         notice: None,
         quiet: None,
+        told: None,
     };
     assert!(matching_entry(&entry, &context, &identity));
     assert!(!matching_entry(
@@ -348,6 +349,119 @@ fn a_question_interrupts_once_and_only_after_the_person_leaves_its_tab() {
 
         ask(svc, &session, "nobody-there");
         assert_eq!(open(), [Some(NotifyLevel::ActionNeeded)]);
+    });
+}
+
+#[test]
+fn a_question_whose_orchestrator_went_away_reaches_the_person() {
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let lead = {
+            let mut mux = svc.mux.write();
+            let workspace = mux.find_workspace_for_tab(&tab).unwrap();
+            let lead = mux.create_tab(&workspace).unwrap();
+            mux.get_tab_mut(&lead).unwrap().frozen = true;
+            let asking = mux.get_tab_mut(&tab).unwrap();
+            asking.audience = crate::multiplexer::types::TabAudience::Automation;
+            asking.parent_tab_id = Some(lead.clone());
+            lead
+        };
+        let told_person = || {
+            let store = svc.notif.lock();
+            store
+                .list(false)
+                .into_iter()
+                .filter(|notice| notice.tab_id.as_deref() == Some(tab.as_str()) && !notice.resolved)
+                .count()
+        };
+        ask(svc, &session, "asleep");
+        assert_eq!(told_person(), 1, "a sleeping agent hears nothing");
+        assert!(take_told(&lead).is_empty());
+
+        let opened = {
+            let prompts = PROMPTS.lock();
+            let entry = prompts[&tab].front().unwrap();
+            Arc::new(
+                Opened::new(
+                    &tab,
+                    "Worker".into(),
+                    entry.prompt.request_id.clone().unwrap(),
+                    entry.prompt.clone(),
+                    entry.identity(),
+                    entry.detail.as_ref(),
+                )
+                .unwrap(),
+            )
+        };
+        told(&opened, &lead);
+        assert!(take_told("another").is_empty());
+        assert_eq!(take_told(&lead).len(), 1);
+        assert!(take_told(&lead).is_empty(), "once");
+    });
+}
+
+#[test]
+fn an_answer_is_bound_to_a_request_and_a_permission_must_name_it() {
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let question = ask(svc, &session, "question");
+        let unnamed = svc.answered_request(&tab, None, None).unwrap();
+        assert!(!unnamed.permission && unnamed.refusal.is_none());
+        assert!(unnamed.identity.is_some(), "bound to the one shown now");
+
+        let permission = RpcId::String("permission".into());
+        session.prompts.lock().insert(
+            permission.clone(),
+            engine::OutstandingRequest {
+                request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
+                    request_id: permission.clone(),
+                    method: "permission/request".into(),
+                    params: serde_json::json!({"threadId":"own-thread"}),
+                },
+                prompt: Some(prompt()),
+                permission: None,
+            },
+        );
+        publish(svc, &session, permission, prompt(), PromptKind::Permission);
+        resolve(svc, &session, &question);
+
+        let unnamed = svc.answered_request(&tab, None, None).unwrap();
+        let token = unnamed.identity.unwrap().request_id.unwrap();
+        let key = super::super::prompt_notices::request_key(&token);
+        assert!(unnamed.permission);
+        assert!(unnamed.refusal.unwrap().contains(&key));
+        let named = svc.answered_request(&tab, Some(&key), None).unwrap();
+        assert!(named.permission && named.refusal.is_none());
+        assert!(svc.answered_request(&tab, Some("closed"), None).is_none());
+    });
+}
+
+#[test]
+fn a_request_nobody_can_answer_is_declined_and_leaves_nothing_open() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    const DECLINING: &str = r#"module.exports = {
+        runtimePlan(ctx, op) {
+            return {action:{kind:'reply',requestId:op.requestId,result:{kind:'success',value:{kind:op.answer.kind}}},state:null};
+        },
+        runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
+        runtimeReduce() { return {state:null,events:[]}; }
+    };"#;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture_with(DECLINING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        ask(svc, &session, "unanswered");
+        let token = shown_identity(&tab).unwrap().request_id.unwrap();
+        decline_unanswered(svc, &tab, &token).await;
+        assert!(!is_open(&tab, &token));
+        let mut line = String::new();
+        BufReader::new(peer).read_line(&mut line).await.unwrap();
+        let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(frame["result"], serde_json::json!({"kind":"cancel"}));
     });
 }
 

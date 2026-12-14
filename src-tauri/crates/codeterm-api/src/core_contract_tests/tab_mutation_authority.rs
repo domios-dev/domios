@@ -99,11 +99,16 @@ impl Fixture {
         suffix: &str,
         body: Value,
     ) -> StatusCode {
+        self.request(token, method, &format!("/api/tabs/{target}/{suffix}"), body)
+            .await
+    }
+
+    async fn request(&self, token: &str, method: &str, uri: &str, body: Value) -> StatusCode {
         crate::routes::create_router(self.state.clone())
             .oneshot(
                 Request::builder()
                     .method(method)
-                    .uri(format!("/api/tabs/{target}/{suffix}"))
+                    .uri(uri)
                     .header("authorization", format!("Bearer {token}"))
                     .header("content-type", "application/json")
                     .body(Body::from(body.to_string()))
@@ -124,6 +129,92 @@ impl Fixture {
             tab.parent_tab_id,
             tab.can_spawn
         ])
+    }
+}
+
+#[tokio::test]
+async fn every_answer_route_refuses_agents_that_do_not_lead_the_asking_tab() {
+    use codeterm_notification_core::{
+        contract::NotificationAction,
+        store::{Ask, NotificationProvenance, NotificationSeverity},
+    };
+    use codeterm_types::pty::{PendingPrompt, PromptIdentity, PromptKind};
+    let fixture = Fixture::new();
+    let prompt: PendingPrompt = serde_json::from_value(json!({
+        "question": "Allow?", "options": [{ "label": "Allow", "value": "1" }]
+    }))
+    .unwrap();
+    {
+        let mut mux = fixture.state.svc.mux.write();
+        let tab = mux.get_tab_mut(&fixture.worker).unwrap();
+        tab.pending_prompt = Some(prompt.clone());
+        tab.pending_prompt_kind = Some(PromptKind::Permission);
+    }
+    let notice = fixture.state.svc.notif.lock().add_ext(
+        "Allow?".into(),
+        None,
+        NotificationSeverity::Info,
+        NotificationProvenance {
+            tab_id: Some(fixture.worker.clone()),
+            ..Default::default()
+        },
+        Ask::offering(Some(vec![NotificationAction::RespondPromptOption {
+            label: "Allow".into(),
+            value: "1".into(),
+            identity: PromptIdentity::new(PromptKind::Permission, &prompt),
+        }])),
+        None,
+        None,
+    );
+    let answers = [
+        (
+            format!("/api/tabs/{}/prompt/respond", fixture.worker),
+            json!({ "value": "1" }),
+        ),
+        (
+            format!("/api/notifications/{notice}/answer"),
+            json!({ "label": "Allow" }),
+        ),
+    ];
+    for caller in [
+        &fixture.worker,
+        &fixture.member,
+        &fixture.foreign,
+        &fixture.owner,
+    ] {
+        let token = fixture.token(caller);
+        for (uri, body) in &answers {
+            assert_eq!(
+                fixture.request(&token, "POST", uri, body.clone()).await,
+                StatusCode::FORBIDDEN,
+                "{uri}"
+            );
+        }
+    }
+    assert!(fixture
+        .state
+        .svc
+        .notif
+        .lock()
+        .answer_slot(&notice)
+        .unwrap()
+        .answered
+        .is_none());
+    fixture
+        .state
+        .svc
+        .mux
+        .write()
+        .get_tab_mut(&fixture.owner)
+        .unwrap()
+        .restorable_launch
+        .permission_bypass_requested = true;
+    for token in [fixture.token(&fixture.owner), "host-fixture".into()] {
+        let (uri, body) = &answers[0];
+        assert_ne!(
+            fixture.request(&token, "POST", uri, body.clone()).await,
+            StatusCode::FORBIDDEN
+        );
     }
 }
 

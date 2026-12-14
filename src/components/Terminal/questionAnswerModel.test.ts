@@ -43,13 +43,17 @@ test("a closed list accepts only its own options", () => {
   assert.equal(questionAnswerPayload([closed], typed([closed], {}, "blue")), payload({ color: "Blue" }));
 });
 
-test("composer text never becomes a secret answer", () => {
+test("composer text reaches a secret question only as a hidden answer, after the visible ones", () => {
   const secret: PromptQuestionItem = { id: "key", header: "Key", question: "Which key?", options: [], secret: true };
   assert.equal(answersOnClick([secret]), false);
-  assert.ok("refusal" in answerWithText([secret], {}, "hunter2"));
   const color1 = typed([secret, color], {}, "Green");
   assert.equal(questionAnswerPayload([secret, color], color1), null);
-  assert.ok("refusal" in answerWithText([secret, color], color1, "hunter2"));
+  for (const [questions, drafts] of [[[secret], {}], [[secret, color], color1]] as const) {
+    const result = answerWithText(questions, drafts, "hunter2");
+    assert.ok("hidden" in result && result.hidden);
+  }
+  const both = typed([secret, color], color1, "hunter2");
+  assert.equal(questionAnswerPayload([secret, color], typed([secret, color], both, "Blue")), payload({ key: "hunter2", color: "Blue" }));
 });
 
 test("files, quotes and commands are messages, a path is an answer", () => {

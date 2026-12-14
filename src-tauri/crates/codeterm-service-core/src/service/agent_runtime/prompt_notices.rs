@@ -19,7 +19,13 @@ pub(super) struct Opened {
     pub identity: PromptIdentity,
     pub questions: Option<Vec<Question>>,
     pub document: Option<String>,
+    /// A form or a sign-in page: only the tab itself can show it.
+    pub form: bool,
+    pub hidden_field: bool,
 }
+
+/// How long a request waits in a run that has nobody to ask, whichever provider asks.
+const NOBODY_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Audience {
@@ -58,13 +64,28 @@ impl Opened {
             identity,
             questions,
             document,
+            form: !is_questions && elicitation.is_some_and(Value::is_object),
+            hidden_field: elicitation
+                .and_then(|elicitation| elicitation.get("fields"))
+                .and_then(Value::as_array)
+                .is_some_and(|fields| {
+                    fields.iter().any(|field| {
+                        field.get("format").and_then(Value::as_str) == Some("password")
+                    })
+                }),
         })
     }
 
     fn secret(&self) -> bool {
-        self.questions
-            .as_deref()
-            .is_some_and(question_answers::asks_for_secret)
+        self.hidden_field
+            || self
+                .questions
+                .as_deref()
+                .is_some_and(question_answers::asks_for_secret)
+    }
+
+    fn permission(&self) -> bool {
+        self.identity.kind != PromptKind::Structured || (self.questions.is_none() && !self.form)
     }
 
     fn title(&self) -> String {
@@ -158,37 +179,74 @@ pub(super) fn request_key(token: &str) -> String {
         .collect()
 }
 
-/// A secret is never sent through another agent: only the person can type it.
-pub(super) fn audience(
-    owner: Option<ConditionOwner>,
-    nobody_to_ask: bool,
-    is_question: bool,
-    secret: bool,
-) -> Audience {
+/// What decides who hears about one request.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Asked {
+    pub permission: bool,
+    pub nobody_to_ask: bool,
+    /// A scheduled run: the agent that created it may have moved on long ago.
+    pub scheduled: bool,
+    /// The reporting agent is awake, can give this answer, and may give it.
+    pub agent_can_answer: bool,
+}
+
+pub(super) fn audience(owner: Option<ConditionOwner>, asked: Asked) -> Audience {
     match owner {
         None => Audience::Nobody,
-        Some(_) if nobody_to_ask && is_question => Audience::Nobody,
-        Some(ConditionOwner::Reporter(Some(target))) if !secret => Audience::Agent(target),
+        Some(_) if asked.nobody_to_ask && !asked.permission => Audience::Nobody,
+        Some(ConditionOwner::Reporter(Some(target)))
+            if asked.agent_can_answer && !asked.scheduled =>
+        {
+            Audience::Agent(target)
+        }
         Some(_) => Audience::Person,
     }
 }
 
+/// An agent in this state hears nothing until somebody starts it again.
+fn agent_away(svc: &ServiceContext, tab: &str) -> bool {
+    svc.mux
+        .read()
+        .get_tab(tab)
+        .is_none_or(|tab| tab.frozen || tab.exit_suspected_at.is_some())
+}
+
 /// `automatic` requests are about to be answered by the tab's own setting.
 pub(super) fn announce(svc: &ServiceContext, opened: Opened, automatic: bool) {
-    let audience = {
+    let (owner, nobody, scheduled) = {
         let mux = svc.mux.read();
-        audience(
+        (
             condition_owner(&mux, &opened.tab_id),
             nobody_to_ask(&mux, &opened.tab_id),
-            opened.questions.is_some(),
-            opened.secret(),
+            mux.get_tab(&opened.tab_id).is_some_and(|tab| {
+                tab.audience == crate::multiplexer::types::TabAudience::UserOwnedAutomation
+            }),
         )
     };
-    match audience {
+    let reports_to_agent = matches!(&owner, Some(ConditionOwner::Reporter(Some(_))));
+    let agent_can_answer = match &owner {
+        // A secret or a form never passes through another agent: only the person can fill it in.
+        Some(ConditionOwner::Reporter(Some(agent))) if !opened.secret() && !opened.form => {
+            !agent_away(svc, agent) && (!opened.permission() || svc.effective_full_access(agent))
+        }
+        _ => false,
+    };
+    let asked = Asked {
+        permission: opened.permission(),
+        nobody_to_ask: nobody,
+        scheduled,
+        agent_can_answer,
+    };
+    let opened = Arc::new(opened);
+    if nobody {
+        limit_unattended(svc, opened.clone());
+    }
+    match audience(owner, asked) {
         Audience::Nobody => {}
+        _ if automatic && reports_to_agent => {}
         Audience::Person => notify_person(svc, opened),
-        Audience::Agent(_) if automatic => {}
         Audience::Agent(target) => {
+            super::prompt_answers::told(&opened, &target);
             let svc = svc.clone();
             // The owner may be mid-turn; delivery must not hold the runtime's event path.
             std::thread::spawn(move || {
@@ -197,19 +255,47 @@ pub(super) fn announce(svc: &ServiceContext, opened: Opened, automatic: bool) {
                         "[runtime-prompt] tab={} report to {target} failed: {error}",
                         opened.tab_id
                     );
-                    if super::prompt_answers::is_open(&opened.tab_id, &opened.token) {
-                        notify_person(&svc, opened);
-                    }
+                    agent_left(&svc, &target);
+                } else if agent_away(&svc, &target) {
+                    agent_left(&svc, &target);
                 }
             });
         }
     }
 }
 
-fn notify_person(svc: &ServiceContext, opened: Opened) {
+/// The agent that was asked closed, crashed or fell asleep: its open questions go to the person.
+pub(crate) fn agent_left(svc: &ServiceContext, agent: &str) {
+    let mut waiting = super::prompt_answers::take_told(agent);
+    // A Team closes as a whole: the asking tabs went with their Orchestrator.
+    waiting.retain(|opened| svc.mux.read().get_tab(&opened.tab_id).is_some());
+    if waiting.is_empty() {
+        return;
+    }
+    let svc = svc.clone();
+    // This runs where an agent's process ends, which must not wait for a channel.
+    std::thread::spawn(move || {
+        for opened in waiting {
+            notify_person(&svc, opened);
+        }
+    });
+}
+
+fn limit_unattended(svc: &ServiceContext, opened: Arc<Opened>) {
+    let svc = svc.clone();
+    crate::async_runtime::spawn(async move {
+        tokio::time::sleep(NOBODY_LIMIT).await;
+        // Somebody may have adopted the run in the meantime; then it waits like any other.
+        if nobody_to_ask(&svc.mux.read(), &opened.tab_id) {
+            super::prompt_answers::decline_unanswered(&svc, &opened.tab_id, &opened.token).await;
+        }
+    });
+}
+
+fn notify_person(svc: &ServiceContext, opened: Arc<Opened>) {
     let tab = opened.tab_id.clone();
     let watched = tab_watch::is_watched(&tab);
-    notify(svc, Arc::new(opened), watched);
+    notify(svc, opened, watched);
     // The person may have left while the quiet notice was being written.
     if watched {
         renotify_if_unwatched(svc, &tab);

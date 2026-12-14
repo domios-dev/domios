@@ -9,8 +9,8 @@ export type QuestionDrafts = Readonly<Record<string, QuestionDraft>>;
 /** What the composer may do with typed text while this exact question is open. */
 export interface OpenQuestion {
   placeholder: string;
-  /** "sent" and "kept" consumed the text; "closed" proves it was not an answer; "refused" leaves it to the person. */
-  answerText: (text: string) => Promise<"sent" | "kept" | "closed" | "refused">;
+  /** "sent" and "kept" consumed the text, "hidden" as a secret; "closed" proves it was not an answer; "refused" leaves it to the person. */
+  answerText: (text: string) => Promise<"sent" | "kept" | "hidden" | "closed" | "refused">;
 }
 
 const EMPTY: QuestionDraft = { selected: [], custom: "" };
@@ -38,17 +38,18 @@ export function isAnswered(drafts: QuestionDrafts, question: PromptQuestionItem)
   return draft.selected.length > 0 || draft.custom.length > 0;
 }
 
-/** Typed text goes to the first question without an answer, or to the last one when all have an answer. */
+/** Typed text goes to the first question without an answer, or to the last one when all have an answer; a secret one comes last and stays hidden. */
 export function answerWithText(
   questions: readonly PromptQuestionItem[],
   drafts: QuestionDrafts,
   text: string,
-): { drafts: QuestionDrafts } | { refusal: string } {
+): { drafts: QuestionDrafts; hidden?: true } | { refusal: string } {
   const answer = text.trim();
   const open = questions.filter((item) => !isAnswered(drafts, item));
-  const question = open.find((item) => !item.secret) ?? (open.length > 0 ? open[0] : questions[questions.length - 1]);
-  if (question?.secret) return { refusal: "This answer is secret. Type it in the hidden field above, not here." };
+  const visible = questions.filter((item) => !item.secret);
+  const question = open.find((item) => !item.secret) ?? open[0] ?? visible[visible.length - 1] ?? questions[questions.length - 1];
   if (!question || !answer) return { refusal: "Type an answer first." };
+  if (question.secret) return { drafts: setSecret(drafts, question, text), hidden: true };
   const option = question.options.find((item) => item.label.toLowerCase() === answer.toLowerCase());
   if (!option && question.allowCustom === false) return { refusal: "This question takes only the answers above. Choose one of them." };
   const current = questionDraft(drafts, question.id);

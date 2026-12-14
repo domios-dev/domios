@@ -282,7 +282,7 @@ pub enum TabAction {
         /// One-based option number shown by `tab status` or `tab inspect`. For a question also: an option's text, your own words in quotes, or several numbers ("1,3").
         #[arg(value_name = "ANSWER")]
         option: String,
-        /// Answer only this request (the key its report gave); refused once that request is closed
+        /// Answer only this request (the key its report gave); refused once that request is closed. A permission request always needs it
         #[arg(long, value_name = "KEY")]
         request: Option<String>,
         /// Tab ID (default: $CODETERM_TAB_ID; no focused-tab fallback)
