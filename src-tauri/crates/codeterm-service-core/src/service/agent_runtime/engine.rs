@@ -1014,6 +1014,7 @@ pub async fn ensure_locked(
     if let Err(reason) = super::controls::refresh_service_tiers(svc, session).await {
         log::debug!("Runtime service tier catalogue unavailable: {reason}");
     }
+    super::provider_commands::refresh(svc, session);
     let owner = svc.clone();
     let target = tab.to_string();
     let thread = thread_id.clone();

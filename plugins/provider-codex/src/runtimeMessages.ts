@@ -7,6 +7,7 @@ import { runtimeQuestions } from "./runtimeQuestions";
 import { diffEdits } from "./fileDiffs";
 import { parsedCommandFields } from "./commandActions";
 import { oneLine, plainValue } from "./plainText";
+import { namedInputs } from "./runtimeSkills";
 import { agentToolWords, nameWords, toolError, toolOutput, valueLines, waitWords, webActionWords, webResults } from "./runtimeToolWords";
 
 export function json(value: unknown): import("@codeterm/plugin-sdk").JsonValue {
@@ -26,7 +27,9 @@ export function runtimeItem(raw: unknown, seq: number, previous?: ChatMsg): Chat
   switch (item.type) {
     case "userMessage": {
       row.type = "user";
-      row.content = list(item.content).map(object).filter(p => p.type === "text").map(p => p.text).join("\n");
+      const parts = list(item.content).map(object);
+      const words = parts.filter(p => p.type === "text").map(p => p.text).join("\n");
+      row.content = [namedInputs(parts,words).join(" "),words].filter(Boolean).join("\n");
       const attachments = list(item.content).map(object).flatMap((p, index) => {
         if (p.type !== "image" && p.type !== "localImage") return [];
         const url = text(p.url);

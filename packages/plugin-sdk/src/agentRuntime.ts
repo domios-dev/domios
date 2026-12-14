@@ -10,12 +10,12 @@ export type RuntimeFrame = import("./gen/RuntimeFrame").RuntimeFrame;
 
 export type RuntimeServiceTier = OptionalWireFields<import("./gen/RuntimeServiceTier").RuntimeServiceTier, "unavailableReason">;
 export type RuntimeServiceTierSelection = import("./gen/RuntimeServiceTierSelection").RuntimeServiceTierSelection;
-export type RuntimeCommand = OptionalWireFields<import("./gen/RuntimeCommand").RuntimeCommand, "argumentHint">;
+export type RuntimeCommand = OptionalWireFields<import("./gen/RuntimeCommand").RuntimeCommand, "argumentHint"> & {path?: string};
 export type RuntimeConfigOptionKind = import("./gen/RuntimeConfigOptionKind").RuntimeConfigOptionKind;
 export type RuntimeConfigValue = import("./gen/RuntimeConfigValue").RuntimeConfigValue;
 export type RuntimeConfigOption = Omit<import("./gen/RuntimeConfigOption").RuntimeConfigOption, "options"> & {options: readonly RuntimeConfigValue[]};
 export type RuntimeAuthentication = Omit<import("./gen/RuntimeAuthentication").RuntimeAuthentication, "methods"> & {methods: Readonly<import("./gen/RuntimeAuthentication").RuntimeAuthentication["methods"]>};
-export type RuntimeSettings = Omit<{[K in keyof import("./gen/RuntimeSettings").RuntimeSettings]?: Readonly<import("./gen/RuntimeSettings").RuntimeSettings[K]>}, "configOptions"> & {configOptions?: readonly RuntimeConfigOption[]};
+export type RuntimeSettings = Omit<{[K in keyof import("./gen/RuntimeSettings").RuntimeSettings]?: Readonly<import("./gen/RuntimeSettings").RuntimeSettings[K]>}, "configOptions" | "commands"> & {configOptions?: readonly RuntimeConfigOption[]; commands?: readonly RuntimeCommand[]};
 export type TurnInput = Omit<import("./gen/TurnInput").TurnInput, "attachments"> & {attachments: Readonly<import("./gen/TurnInput").TurnInput["attachments"]>};
 export type PromptAnswer = import("./gen/PromptAnswer").PromptAnswer;
 export type PendingPrompt = Omit<OptionalWireFields<import("./gen/PendingPrompt").PendingPrompt, "sections" | "multi_select" | "submit_available" | "selected_values">, "options" | "sections" | "selected_values"> & {options: Readonly<import("./gen/PendingPrompt").PendingPrompt["options"]>; sections?: Readonly<import("./gen/PendingPrompt").PendingPrompt["sections"]>; selected_values?: Readonly<import("./gen/PendingPrompt").PendingPrompt["selected_values"]>; file_diffs?: readonly JsonValue[]; elicitation?: JsonValue};
@@ -55,6 +55,7 @@ export type AgentEvent =
   | import("./midTurn").RuntimeSendWithdrawn
   | Exclude<RuntimeAuthoringView<import("./gen/AgentRuntimeEvent").AgentRuntimeEvent>, {kind: "prompt"} | {kind: "usage"}>
   | {kind: "usage"; threadId: string; usage: TokenUsage}
+  | {kind: "commandsChanged"; threadId: string}
   | {kind: "promptSuggestion"; threadId: string; turnId: string; suggestion: string}
   | {kind: "promptCache"; threadId: string; contextTokens: number; ageMs: number; ttlMs?: number}
   | (Omit<Extract<RuntimeAuthoringView<import("./gen/AgentRuntimeEvent").AgentRuntimeEvent>, {kind: "prompt"}>, "fileDiffs" | "elicitation"> & {fileDiffs?: readonly JsonValue[]; elicitation?: JsonValue});

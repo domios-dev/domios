@@ -235,6 +235,10 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       }
       continue;
     }
+    if (frame.kind === "notification" && frame.method === "skills/changed") {
+      if (ctx.threadId) events.push({kind:"commandsChanged",threadId:ctx.threadId});
+      continue;
+    }
     if (frame.kind === "notification" && frame.method === "configWarning") {
       const words = configWarningWords(params);
       const held = state.configWarnings ??= {words:[],shown:0};

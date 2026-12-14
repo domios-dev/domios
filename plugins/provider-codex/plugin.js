@@ -1756,6 +1756,40 @@ function plainValue(value, limit = 200) {
   return String(value);
 }
 
+// plugins/provider-codex/src/runtimeSkills.ts
+var MAX_SKILLS = 120;
+var TOKEN = /(^|[\s(])([$/])([A-Za-z0-9_][\w:.-]*)/g;
+function skillCommands(value) {
+  const seen = /* @__PURE__ */ new Set();
+  const commands = [];
+  for (const raw of list(object2(value).data).flatMap((entry) => list(object2(entry).skills))) {
+    const skill = object2(raw);
+    const name = text2(skill.name)?.trim(), path = text2(skill.path);
+    if (!name || !path || skill.enabled === false || seen.has(name) || name.length > 200 || commands.length >= MAX_SKILLS) continue;
+    seen.add(name);
+    const description = text2(object2(skill.interface).shortDescription) ?? text2(skill.shortDescription) ?? text2(skill.description);
+    commands.push({ name: `$${name}`, description: oneLine(description, 300), path });
+  }
+  return commands;
+}
+function skillInputs(ctx, message) {
+  const known = new Map((ctx.settings.commands ?? []).flatMap((command) => command.path ? [[command.name, command.path]] : []));
+  const found = /* @__PURE__ */ new Map();
+  if (known.size) for (const match of message.matchAll(TOKEN)) {
+    if (match[2] === "/" && match.index !== 0) continue;
+    const name = [match[3], match[3].replace(/[.:-]+$/, "")].find((candidate) => known.has(`$${candidate}`));
+    if (name) found.set(name, known.get(`$${name}`));
+  }
+  return [...found].map(([name, path]) => ({ type: "skill", name, path }));
+}
+function namedInputs(parts, message) {
+  return parts.flatMap((part2) => {
+    const name = text2(part2.name)?.trim();
+    if (!name || part2.type !== "skill" && part2.type !== "mention" || ["$", "/", "@"].some((sign) => message.includes(sign + name))) return [];
+    return [(part2.type === "skill" ? "$" : "@") + name];
+  });
+}
+
 // plugins/provider-codex/src/runtimeToolWords.ts
 var ARGUMENT_LIMIT = 4e3;
 function nameWords(name) {
@@ -1886,7 +1920,9 @@ function runtimeItem(raw, seq, previous) {
   switch (item.type) {
     case "userMessage": {
       row3.type = "user";
-      row3.content = list(item.content).map(object2).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+      const parts = list(item.content).map(object2);
+      const words = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n");
+      row3.content = [namedInputs(parts, words).join(" "), words].filter(Boolean).join("\n");
       const attachments = list(item.content).map(object2).flatMap((p, index) => {
         if (p.type !== "image" && p.type !== "localImage") return [];
         const url = text2(p.url);
@@ -5108,6 +5144,10 @@ function runtimeReduce(ctx, raw, frames) {
       }
       continue;
     }
+    if (frame.kind === "notification" && frame.method === "skills/changed") {
+      if (ctx.threadId) events.push({ kind: "commandsChanged", threadId: ctx.threadId });
+      continue;
+    }
     if (frame.kind === "notification" && frame.method === "configWarning") {
       const words = configWarningWords(params);
       const held = state.configWarnings ?? (state.configWarnings = { words: [], shown: 0 });
@@ -5403,6 +5443,7 @@ function turnParams(ctx, op) {
     else if (attachment.path) input.push({ type: "localImage", path: attachment.path });
     else fail3("invalid_schema", "Attachment has no image source");
   }
+  input.push(...skillInputs(ctx, op.input.text));
   return {
     threadId: op.threadId,
     clientUserMessageId: op.sendId,
@@ -5539,6 +5580,7 @@ function planOperation(ctx, op) {
         return params ? request("thread/approveGuardianDeniedAction", params) : fail3("invalid_schema", "This blocked action is no longer available to approve");
       }
       if (op.action === "serviceTiers") return request("model/list", { includeHidden: true, limit: 100 }, { stage: "serviceTiers", models: [], cursors: [] });
+      if (op.action === "commands") return request("skills/list", { cwds: [ctx.cwd] }, { stage: "commands" });
       if (op.action === "restoreContext") return request("thread/inject_items", { threadId: thread, items: restoreContextItems(op.value) });
       if (!["model", "effort", "mode", "settings"].includes(op.action)) fail3("unsupported", `Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? { ...ctx.settings, ...object2(op.value) } : { ...ctx.settings, [op.action]: op.value };
@@ -5681,6 +5723,8 @@ function respondOperation(ctx, op, raw, reply) {
         }
         return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
       }
+      if (op.action === "commands")
+        return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { commands: skillCommands(value) } }] };
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
         return { kind: "complete", result: { kind: "done" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId) };

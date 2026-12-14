@@ -950,6 +950,7 @@ pub fn validate_runtime_reduction(
             | AgentRuntimeEvent::Question { thread_id, .. }
             | AgentRuntimeEvent::ContextCompacted { thread_id, .. }
             | AgentRuntimeEvent::ThreadReverted { thread_id }
+            | AgentRuntimeEvent::CommandsChanged { thread_id }
             | AgentRuntimeEvent::SessionTitle { thread_id, .. }
             | AgentRuntimeEvent::PromptCache { thread_id, .. }
             | AgentRuntimeEvent::PromptSuggestion { thread_id, .. } => thread_id,

@@ -183,6 +183,9 @@ pub struct RuntimeCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub argument_hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
@@ -913,6 +916,9 @@ pub enum AgentRuntimeEvent {
         item_id: String,
     },
     ThreadReverted {
+        thread_id: String,
+    },
+    CommandsChanged {
         thread_id: String,
     },
     SessionTitle {

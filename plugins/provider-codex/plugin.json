@@ -160,7 +160,8 @@
           "model/list",
           "configRequirements/read",
           "thread/sample",
-          "thread/approveGuardianDeniedAction"
+          "thread/approveGuardianDeniedAction",
+          "skills/list"
         ],
         "backgroundProcesses": [
           "thread/backgroundTerminals/list",
@@ -203,7 +204,8 @@
         "configWarning",
         "hook/completed",
         "modelProvider/authRecoveryStarted",
-        "modelProvider/authRecoveryCompleted"
+        "modelProvider/authRecoveryCompleted",
+        "skills/changed"
       ],
       "login": {
         "methods": [

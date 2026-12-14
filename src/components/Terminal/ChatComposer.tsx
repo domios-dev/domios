@@ -27,7 +27,7 @@ import { useChatDeliveryComposer } from "./chatDeliveryComposer";
 import { useTouchOptimizedUi } from "../../hooks/useTouchOptimizedUi";
 import { classifyComposerDevice, composerEnterIntent, isComposerEnterKey } from "./composerKeyboard";
 import { createDelayedMessage, deleteDelayedMessage, listDelayedMessages, listSystemHeartbeats, sendDelayedMessageNow, updateDelayedMessage, type DelayedMessage, type RecurrenceRule } from "./delayedSend";
-import { filterSlashCommands, type SlashCommandSuggestion } from "../../lib/slashCommands";
+import { commandSuggestions, filterSlashCommands, type SlashCommandSuggestion } from "../../lib/slashCommands";
 import type { PendingPrompt } from "../../lib/types";
 import type { QueuedSendItem } from "./composerQueueModel";
 import { SlotContent } from "../shared/SlotContent";
@@ -408,7 +408,7 @@ function ChatComposerImpl({
   const commands = useMuxSelector(useLatestCallback(state => {
     const tab = state.tabs[tabId];
     const base = tab?.agent_runtime_state?.controls?.commands !== undefined
-      ? (tab.agent_runtime_state.controls.commands ?? []).map(command => ({name:`/${command.name}`,description:command.description,argumentHint:command.argumentHint}))
+      ? commandSuggestions(tab.agent_runtime_state.controls.commands ?? [])
       : cachedSlashCommands(tab?.provider_signals?.capabilities ?? (tab?.backing?.kind === "chat_backend" ? {status:"unavailable",reason:"Commands not declared"} : undefined));
     return runtimeSlashCommands(tab, provider, base);
   }, [tabId, provider]), slashCommandsEqual);
@@ -511,7 +511,7 @@ function ChatComposerImpl({
   useLayoutEffect(() => { recordComposerPaint(); }, [input]);
 
   useEffect(() => {
-    setPickerOpen(firstLine.startsWith("/") && suggestions.length > 0);
+    setPickerOpen(suggestions.length > 0);
     setPickerHighlight(0);
   }, [firstLine, suggestions.length]);
 

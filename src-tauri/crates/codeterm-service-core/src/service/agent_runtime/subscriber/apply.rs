@@ -920,6 +920,9 @@ fn apply(
             svc.clear_prompt_suggestion(&context.tab_id);
             super::super::idle_compaction::reset(session);
         }
+        RuntimeEvent::CommandsChanged { thread_id } if owned(&thread_id) => {
+            super::super::provider_commands::refresh(svc, session);
+        }
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
             apply_session_description(svc, &context.tab_id, &title);
         }

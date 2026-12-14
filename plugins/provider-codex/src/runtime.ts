@@ -25,6 +25,7 @@ import { restoreContextItems } from "./runtimeContext";
 import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexEffectiveSettings, codexWorkspaceWriteConfirmed, codexWritableRootsConfirmed, codexNeedsSplitWindowsRoots, codexNeedsWindowsSandboxSelection, codexWindowsSandboxOverride, codexManagedMxcRefusal, codexRestrictedCliConfig, codexValidateCliTrust, codexRestrictedCliInstructions, codexNeighborReplyMcpConfig, codexNeighborReadInstructions } from "./runtimeSettings";
 import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtimeServiceTiers";
 import { liveModels } from "./liveModels";
+import { skillCommands, skillInputs } from "./runtimeSkills";
 export { runtimeReduce } from "./runtimeReduce";
 
 function fail(code: RuntimeFailure["code"], message: string): never {
@@ -63,6 +64,7 @@ function turnParams(ctx: RuntimeContext, op: Extract<Operation,{kind:"submitTurn
     else if (attachment.path) input.push({type:"localImage",path:attachment.path});
     else fail("invalid_schema","Attachment has no image source");
   }
+  input.push(...skillInputs(ctx,op.input.text));
   return {threadId:op.threadId,clientUserMessageId:op.sendId,input,cwd:ctx.cwd,
     ...codexRuntimePolicy(op.settings),...codexServiceTier(op.settings),model:op.settings.model,effort:op.settings.effort};
 }
@@ -177,6 +179,7 @@ function planOperation(ctx: RuntimeContext, op: Operation): RuntimePlan {
         return params ? request("thread/approveGuardianDeniedAction",params) : fail("invalid_schema","This blocked action is no longer available to approve");
       }
       if (op.action === "serviceTiers") return request("model/list",{includeHidden:true,limit:100},{stage:"serviceTiers",models:[],cursors:[]});
+      if (op.action === "commands") return request("skills/list",{cwds:[ctx.cwd]},{stage:"commands"});
       if (op.action === "restoreContext") return request("thread/inject_items",{threadId:thread,items:restoreContextItems(op.value)});
       if (!["model","effort","mode","settings"].includes(op.action)) fail("unsupported",`Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? {...ctx.settings,...object(op.value)} : {...ctx.settings,[op.action]:op.value};
@@ -328,6 +331,8 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
         }
         return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
       }
+      if (op.action === "commands")
+        return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{commands:skillCommands(value)}}]};
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
         return {kind:"complete",result:{kind:"done"},events:rateLimitEvents(value.rateLimits,value.rateLimitResetCredits,value.rateLimitsByLimitId)};
