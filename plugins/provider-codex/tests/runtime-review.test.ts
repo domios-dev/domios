@@ -177,29 +177,19 @@ assert.equal(
   const afterExit = stepReduce(exited(FINDINGS));
   assert.ok(afterExit.some(event => event.kind === "controlTurn" && event.turnId === "r" && !event.controlTurnId));
   assert.equal(activeTurns[0].controlTurnId,undefined);
-  // 4. Fallback: if Codex still answers "expected active turn id X but found Y" (with or without backticks),
-  // retry ONCE with Y and NEVER a second time.
+  // 4. Turn X ends while Stop is on its way and turn Y starts: Codex answers
+  // "expected active turn id X but found Y". Stop must refuse without retrying
+  // against Y, so Y runs on untouched.
   for (const mismatchMessage of [
-    "expected active turn id r but found r-sub",
-    "expected active turn id `r` but found `r-sub`",
+    "expected active turn id r but found next-turn-y",
+    "expected active turn id `r` but found `next-turn-y`",
   ]) {
     const staleCtx: RuntimeContext = {...ctx,activeTurnId:"r",activeTurns:[{threadId:"root",turnId:"r"}]};
     const first = plain(hooks.runtimePlan(staleCtx,interruptOp));
-    const retry = plain(hooks.runtimeResponse(staleCtx,interruptOp,first.state,{
+    const step = plain(hooks.runtimeResponse(staleCtx,interruptOp,first.state,{
       kind:"error",error:{code:-32600,message:mismatchMessage},
     }));
-    assert.equal(retry.kind,"continue");
-    if (retry.kind === "continue") {
-      assert.equal(retry.plan.action.kind,"request");
-      if (retry.plan.action.kind === "request") {
-        assert.deepEqual(retry.plan.action.call.params,{threadId:"root",turnId:"r-sub"});
-        assert.deepEqual(retry.plan.action.call.target,{threadId:"root",turnId:"r"});
-      }
-      const secondRefusal = plain(hooks.runtimeResponse(staleCtx,interruptOp,retry.plan.state,{
-        kind:"error",error:{code:-32600,message:"expected active turn id r-sub but found r-sub-2"},
-      }));
-      assert.equal(secondRefusal.kind,"refused");
-    }
+    assert.equal(step.kind,"refused");
   }
 }
 // A genuinely new turn after the review finishes still opens and completes normally.

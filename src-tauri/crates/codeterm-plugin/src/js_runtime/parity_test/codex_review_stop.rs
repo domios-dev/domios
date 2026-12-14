@@ -1,7 +1,8 @@
 //! Native/JS parity for stopping and steering Codex inline `/review` across
 //! all three lifecycle phases: before the inner review sub-turn starts, during
 //! the inner sub-turn, and after the inner sub-turn ends before the outer review
-//! turn completes, plus the single expected-active-turn retry guard.
+//! turn completes, plus refusing a mismatched active turn without killing a
+//! subsequent turn.
 
 use super::*;
 use crate::agent_runtime::{
@@ -50,7 +51,7 @@ fn apply_control_events(ctx: &mut RuntimeContext, events: &[AgentRuntimeEvent]) 
 }
 
 #[tokio::test]
-async fn codex_review_stop_addresses_inner_turn_only_while_active_and_retries_once() {
+async fn codex_review_stop_addresses_inner_turn_only_while_active_and_never_kills_next_turn() {
     if require_plugins().is_none() {
         return;
     }
@@ -219,55 +220,26 @@ async fn codex_review_stop_addresses_inner_turn_only_while_active_and_retries_on
         other => panic!("expected request action, got {other:?}"),
     }
 
-    // 4. Expected-active-turn mismatch retries once with Codex's named turn id, never twice.
+    // 4. Turn X ends while Stop is in flight and turn Y starts: Codex answers
+    // "expected active turn id r but found next-turn-y". Stop must refuse
+    // immediately without retrying against Y, leaving Y untouched.
     let stale_ctx = review_context(None);
     let initial = provider
         .runtime_plan(&stale_ctx, &interrupt)
         .await
         .expect("plan initial stop");
-    let first_error = RpcReply::Error {
+    let mismatch_error = RpcReply::Error {
         error: RpcFailure {
             code: -32600,
-            message: "expected active turn id r but found r-sub".into(),
+            message: "expected active turn id r but found next-turn-y".into(),
             data: None,
         },
     };
-    let retry_step = provider
-        .runtime_response(&stale_ctx, &interrupt, &initial.state, &first_error)
+    let step = provider
+        .runtime_response(&stale_ctx, &interrupt, &initial.state, &mismatch_error)
         .await
-        .expect("retry response");
-    validate_runtime_step(&cap, &stale_ctx, &interrupt, &first_error, &retry_step)
-        .expect("valid single retry step");
-    let retry_plan = match retry_step {
-        RuntimeStep::Continue { plan, .. } => plan,
-        other => panic!("expected retry continue step, got {other:?}"),
-    };
-    match &retry_plan.action {
-        RuntimeAction::Request { call } => {
-            assert_eq!(call.method, "turn/interrupt");
-            assert_eq!(call.params, json!({ "threadId": "root", "turnId": "r-sub" }));
-            assert_eq!(
-                call.target,
-                Some(RuntimeCallTarget {
-                    thread_id: "root".into(),
-                    turn_id: Some("r".into()),
-                })
-            );
-        }
-        other => panic!("expected retry request, got {other:?}"),
-    }
-    let second_error = RpcReply::Error {
-        error: RpcFailure {
-            code: -32600,
-            message: "expected active turn id r-sub but found r-sub-2".into(),
-            data: None,
-        },
-    };
-    let second_step = provider
-        .runtime_response(&stale_ctx, &interrupt, &retry_plan.state, &second_error)
-        .await
-        .expect("second mismatch refuses");
-    validate_runtime_step(&cap, &stale_ctx, &interrupt, &second_error, &second_step)
+        .expect("mismatch refuses without targeting next turn");
+    validate_runtime_step(&cap, &stale_ctx, &interrupt, &mismatch_error, &step)
         .expect("valid refusal step");
-    assert!(matches!(second_step, RuntimeStep::Refused { .. }));
+    assert!(matches!(step, RuntimeStep::Refused { .. }));
 }

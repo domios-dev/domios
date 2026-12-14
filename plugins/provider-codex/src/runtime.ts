@@ -5,7 +5,7 @@ import type {
   RuntimeContext, Operation, RuntimePlan, RuntimeStep, RpcReply, RuntimeSettings,
   RuntimeFailure, OperationResult, JsonValue, ChatMsg, OpenItem, RuntimeHistoryQuestion,
 } from "@codeterm/plugin-sdk";
-import { object, text, list, userThread, steerRefused, expectedActiveTurnMismatch, archivedResume, missingRollout } from "./runtimeProtocol";
+import { object, text, list, userThread, steerRefused, archivedResume, missingRollout } from "./runtimeProtocol";
 import { HISTORY_CHUNK_BYTES, serializedBytes, sanitizeHistory, historyItem } from "./runtimeHistoryBounds";
 import { json } from "./runtimeMessages";
 import { pagedHistoryPlan, pagedHistoryResponse, pagedGoalPlan } from "./runtimeHistoryPager";
@@ -44,19 +44,14 @@ function request(method: string, params: unknown, state: unknown = {stage:method
 function controlTurnIdFor(ctx: RuntimeContext, threadId: string, turnId: string): string {
   return ctx.activeTurns.find(turn => turn.threadId === threadId && turn.turnId === turnId)?.controlTurnId ?? turnId;
 }
-function interruptRequest(
-  target: {threadId:string;turnId:string;controlTurnId?:string},
-  remaining: unknown[],
-  wireTurnId = target.controlTurnId ?? target.turnId,
-  retriedExpectedTurnId = false,
-): RuntimePlan {
+function interruptRequest(target: {threadId:string;turnId:string;controlTurnId?:string}, remaining: unknown[]): RuntimePlan {
   return {
     action:{kind:"request",call:{
       method:"turn/interrupt",
-      params:json({threadId:target.threadId,turnId:wireTurnId}),
+      params:json({threadId:target.threadId,turnId:target.controlTurnId ?? target.turnId}),
       target:{threadId:target.threadId,turnId:target.turnId},
     }},
-    state:json({stage:"interrupt",current:{threadId:target.threadId,turnId:target.turnId},wireTurnId,retriedExpectedTurnId,remaining}),
+    state:json({stage:"interrupt",remaining}),
   };
 }
 function settingsParams(ctx: RuntimeContext, settings: RuntimeSettings, instructions?: string, windowsSandbox?: "mxc"): Record<string,unknown> {
@@ -289,15 +284,6 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
     if (op.kind === "readHistory" && state.stage === "goal") return historyComplete(op,state);
     if (op.kind === "readHistory" && ["turns","items"].includes(String(state.stage)) && reply.error.code === -32601)
       return historyComplete(op,{items:[],openItems:[]});
-    if (op.kind === "interrupt" && state.stage === "interrupt" && state.retriedExpectedTurnId !== true) {
-      const current = object(state.current);
-      const currentThread = text(current.threadId);
-      const currentTurn = text(current.turnId);
-      const sentTurn = text(state.wireTurnId) ?? currentTurn;
-      const actualTurn = currentThread && currentTurn && sentTurn ? expectedActiveTurnMismatch(reply.error,sentTurn) : undefined;
-      if (actualTurn && currentThread && currentTurn)
-        return continuation(interruptRequest({threadId:currentThread,turnId:currentTurn},list(state.remaining),actualTurn,true));
-    }
     const steerExpectedTurn = text(state.expectedTurnId) ?? (op.kind === "submitTurn" ? op.activeTurnId : undefined);
     if (op.kind === "submitTurn" && state.stage === "turn/steer" && steerExpectedTurn && steerRefused(reply.error,steerExpectedTurn))
       return continuation(request("turn/start",turnParams(ctx,op)),true);

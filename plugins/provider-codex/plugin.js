@@ -1562,12 +1562,6 @@ function userThread(value, expected) {
 function steerRefused(error, turn) {
   return error.code === -32600 && error.data == null && (error.message === "no active turn to steer" || error.message.startsWith(`expected active turn id \`${turn}\` but found \``) && error.message.endsWith("`"));
 }
-function expectedActiveTurnMismatch(error, expectedTurn) {
-  if (error.code !== -32600) return void 0;
-  const match = /^expected active turn id `?([^`\s]+)`? but found `?([^`\s]+)`?$/i.exec(error.message.trim());
-  if (!match || match[1] !== expectedTurn || !match[2] || match[2] === expectedTurn) return void 0;
-  return match[2];
-}
 function archivedResume(message) {
   const words = message.toLowerCase().split(/\s+/).map((word) => word.replace(/^[`"']+|[`"'.:;,]+$/g, ""));
   return words.some((word, index) => word === "codex" && words[index + 1] === "unarchive" || word === "session" && !!words[index + 1] && words[index + 2] === "is" && words[index + 3] === "archived");
@@ -5848,14 +5842,14 @@ function request(method, params, state = { stage: method }) {
 function controlTurnIdFor(ctx, threadId, turnId) {
   return ctx.activeTurns.find((turn) => turn.threadId === threadId && turn.turnId === turnId)?.controlTurnId ?? turnId;
 }
-function interruptRequest(target, remaining, wireTurnId = target.controlTurnId ?? target.turnId, retriedExpectedTurnId = false) {
+function interruptRequest(target, remaining) {
   return {
     action: { kind: "request", call: {
       method: "turn/interrupt",
-      params: json({ threadId: target.threadId, turnId: wireTurnId }),
+      params: json({ threadId: target.threadId, turnId: target.controlTurnId ?? target.turnId }),
       target: { threadId: target.threadId, turnId: target.turnId }
     } },
-    state: json({ stage: "interrupt", current: { threadId: target.threadId, turnId: target.turnId }, wireTurnId, retriedExpectedTurnId, remaining })
+    state: json({ stage: "interrupt", remaining })
   };
 }
 function settingsParams(ctx, settings, instructions, windowsSandbox) {
@@ -6105,15 +6099,6 @@ function respondOperation(ctx, op, raw, reply) {
     if (op.kind === "readHistory" && state.stage === "goal") return historyComplete(op, state);
     if (op.kind === "readHistory" && ["turns", "items"].includes(String(state.stage)) && reply.error.code === -32601)
       return historyComplete(op, { items: [], openItems: [] });
-    if (op.kind === "interrupt" && state.stage === "interrupt" && state.retriedExpectedTurnId !== true) {
-      const current = object2(state.current);
-      const currentThread = text2(current.threadId);
-      const currentTurn = text2(current.turnId);
-      const sentTurn = text2(state.wireTurnId) ?? currentTurn;
-      const actualTurn = currentThread && currentTurn && sentTurn ? expectedActiveTurnMismatch(reply.error, sentTurn) : void 0;
-      if (actualTurn && currentThread && currentTurn)
-        return continuation(interruptRequest({ threadId: currentThread, turnId: currentTurn }, list(state.remaining), actualTurn, true));
-    }
     const steerExpectedTurn = text2(state.expectedTurnId) ?? (op.kind === "submitTurn" ? op.activeTurnId : void 0);
     if (op.kind === "submitTurn" && state.stage === "turn/steer" && steerExpectedTurn && steerRefused(reply.error, steerExpectedTurn))
       return continuation(request("turn/start", turnParams(ctx, op)), true);
