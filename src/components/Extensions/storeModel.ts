@@ -478,7 +478,7 @@ export function partitionPluginsForAll(
     const loadFailure = Boolean(entry.loadError && !entry.loadError.keptPrevious);
     const updatable = entry.installed && options.hasUpdate(entry);
     const setupNeeded = entry.installed && options.needsSetup(entry);
-    if (updatable || setupNeeded || loadFailure) {
+    if (updatable || setupNeeded || loadFailure || entry.fallback) {
       needsAttention.push(entry);
       attentionIds.add(entry.id);
     }

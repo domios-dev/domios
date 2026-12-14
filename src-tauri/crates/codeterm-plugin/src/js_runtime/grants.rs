@@ -9,9 +9,9 @@ use codeterm_util::plugin_grants::PluginGrants;
 
 use super::manifest::PermissionsConfig;
 
-/// The per-plugin persisted-grants file.
+/// The per-plugin persisted-grants file. A bundled stand-in obeys the installed plugin's grants.
 pub fn grants_path(bundle_dir: &Path) -> PathBuf {
-    bundle_dir.join("grants.yaml")
+    codeterm_plugins::system_fallback::state_dir(bundle_dir).join("grants.yaml")
 }
 
 const TOGGLEABLE: [&str; 8] = [

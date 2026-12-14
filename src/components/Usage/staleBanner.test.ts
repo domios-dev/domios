@@ -3,10 +3,11 @@ import test from "node:test";
 import {
   staleBannerCopy,
   STALE_CAUSE_CAPABILITY_DENIED,
+  STALE_CAUSE_PLUGIN_UNAVAILABLE,
   STALE_CAUSE_PROBE_FAILED,
   STALE_CAUSE_UNKNOWN,
 } from "./staleBanner";
-import { CAPABILITY_DENIED_KIND } from "./UsageTable";
+import { CAPABILITY_DENIED_KIND, PLUGIN_UNAVAILABLE_KIND, SOURCE_UNAVAILABLE_KIND } from "./UsageTable";
 import type { UsageSnapshot } from "../../types/usage";
 
 const row = (failure_reason: string | null): UsageSnapshot =>
@@ -27,6 +28,13 @@ test("an ordinary probe failure is a distinct cause from a confined plugin", () 
     staleBannerCopy(row(`${CAPABILITY_DENIED_KIND}: denied`)).cause,
     "an upstream failure must not read as confinement",
   );
+});
+
+test("a provider that cannot be read shows the recorded reason", () => {
+  const unloaded = staleBannerCopy(row(`${PLUGIN_UNAVAILABLE_KIND}: parse: opaque: cause`));
+  assert.equal(unloaded.cause, STALE_CAUSE_PLUGIN_UNAVAILABLE);
+  assert.ok(unloaded.detail?.includes("parse: opaque: cause"));
+  assert.ok(staleBannerCopy(row(`${SOURCE_UNAVAILABLE_KIND}: opaque cause`)).detail?.includes("opaque cause"));
 });
 
 test("staleness with no recorded failure stays the plain outdated notice", () => {

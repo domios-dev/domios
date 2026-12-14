@@ -30,16 +30,17 @@ pub(super) fn list_installed() -> Result<serde_json::Value, String> {
                 .as_ref()
                 .and_then(|manifest| manifest.version.as_deref()),
         );
-        let update = installed_update_status(
-            &id,
-            provenance.version.as_deref(),
-            provenance.source.as_ref(),
-        );
+        let fallback = crate::system_fallback::active(&path);
+        let version = fallback
+            .as_ref()
+            .map(|fallback| fallback.running_version.clone())
+            .or(provenance.version);
+        let update = installed_update_status(&id, version.as_deref(), provenance.source.as_ref());
         rows.push(InstalledPluginRow {
             update: Some(update),
             id: id.clone(),
             metadata: crate::snapshot_contracts::Metadata {
-                version: provenance.version,
+                version,
                 display_name: manifest.and_then(|m| m.display_name),
                 ..Default::default()
             },
@@ -59,6 +60,7 @@ pub(super) fn list_installed() -> Result<serde_json::Value, String> {
             source: Some(provenance.source),
             system: provenance.system,
             removable: !provenance.system,
+            fallback,
             ..Default::default()
         });
     }

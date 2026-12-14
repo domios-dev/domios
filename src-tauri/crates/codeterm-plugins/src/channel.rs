@@ -297,8 +297,9 @@ pub(crate) fn diff_channel_rows(ch: &ChannelRecord) -> Result<Vec<ChannelDiffRow
         }
         let record = read_install_record(&plugin.id).ok();
         let provenance = effective_install_source(&plugin.id, record.as_ref().map(|r| &r.source));
+        let running_version = crate::system_fallback::running_version(&local_dir);
         let decision = update_availability(
-            local_version.as_deref(),
+            running_version.as_deref(),
             update_source(provenance.as_ref()),
             Some(UpdateOffer {
                 channel: &ch.name,
@@ -309,7 +310,7 @@ pub(crate) fn diff_channel_rows(ch: &ChannelRecord) -> Result<Vec<ChannelDiffRow
         );
         let availability = AvailabilityItem::plugin(
             &plugin.id,
-            local_version.as_deref(),
+            running_version.as_deref(),
             remote_version.as_deref(),
             Some(&ch.name),
             compatible,

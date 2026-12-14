@@ -25,7 +25,10 @@ fn scan_plugin_manifests_in(
     if same_data_root(data_root, &codeterm_service_core::paths::data_dir()) {
         scan_plugin_manifests_from(plugin_roots())
     } else {
-        scan_plugin_manifests_from(vec![data_root.join("plugins")])
+        scan_plugin_manifests_from(vec![
+            codeterm_plugins::system_fallback::bundled_root(data_root),
+            data_root.join("plugins"),
+        ])
     }
 }
 
@@ -39,6 +42,9 @@ fn scan_plugin_manifests_from(
         };
         for e in entries.flatten() {
             let dir = e.path();
+            if codeterm_plugins::system_fallback::is_set_aside(&dir) {
+                continue;
+            }
             let manifest_path = dir.join("plugin.json");
             let Ok(text) = std::fs::read_to_string(&manifest_path) else {
                 continue;

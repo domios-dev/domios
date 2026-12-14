@@ -60,6 +60,19 @@ fn failure_kind_for(error: &super::probe::ProbeError) -> UsageFailureKind {
     }
 }
 
+/// A provider without a usage source often lost it with its plugin; that failure is the real cause.
+fn name_probe_failure(
+    error: &super::probe::ProbeError,
+    plugin_load_failure: Option<String>,
+) -> (UsageFailureKind, String) {
+    match (failure_kind_for(error), plugin_load_failure) {
+        (UsageFailureKind::SourceUnavailable, Some(reason)) => {
+            (UsageFailureKind::PluginUnavailable, reason)
+        }
+        (kind, _) => (kind, error.to_string()),
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct TabActivity {
     inner: Arc<Mutex<HashMap<String, Instant>>>,
@@ -517,8 +530,11 @@ async fn run_probe_for(inner: Arc<UsagePollerInner>, key: AccountKey) -> Result<
             }
         }
         Err(e) => {
-            let msg = e.to_string();
-            let failure_kind = failure_kind_for(&e);
+            let load_failure = crate::plugin::js_runtime::plugin_load_errors()
+                .into_iter()
+                .find(|error| error.id == key.provider && !error.kept_previous)
+                .map(|error| error.message);
+            let (failure_kind, msg) = name_probe_failure(&e, load_failure);
             let _ = inner.store.insert_failure_kind(
                 &key.provider,
                 key.account_id.as_deref(),

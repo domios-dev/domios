@@ -239,6 +239,17 @@ pub(crate) fn compose_observed(
                 );
             }
         }
+        for (id, fallback) in plugin::embedded::select_running_copies(
+            &user_plugins,
+            codeterm_build_info::installed_version(),
+        ) {
+            log::warn!(
+                "[plugin/fallback] {id}: running bundled {} because installed {} cannot load: {}",
+                fallback.running_version,
+                fallback.installed_version.as_deref().unwrap_or("unknown"),
+                fallback.reason
+            );
+        }
         log::debug!(
             "[boot-operation] embedded plugin bootstrap/extraction elapsed_ms={}",
             bootstrap_started.elapsed().as_millis()
