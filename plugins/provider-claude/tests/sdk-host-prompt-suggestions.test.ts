@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { DIRECT_LOCAL_OWNER_ORIGIN, PINNED_SDK_VERSION } from "../sdk-host/environment.mjs";
 import { ClaudeSdkSessionManager } from "../sdk-host/sessionManager.mjs";
+import { storeTranscript } from "./scripted-session";
 
 function makeProbeQuery(accountInfo: any) {
   const gen: any = (async function* () {})();
@@ -47,19 +48,18 @@ function createInteractiveQueryHarness({
   initModel = "claude-haiku-4-5-20251001",
   initPermissionMode = "default",
   onTurn,
-  getSessionMessages,
+  replayUsers = true,
 }: {
   sid: string;
   initModel?: string;
   initPermissionMode?: string;
   onTurn: (turnIndex: number, userMsg: any, ctx: { emit: (m: any) => void; endStream: () => void; options: any; queryIndex: number }) => Promise<void>;
-  getSessionMessages?: () => Promise<unknown[]>;
+  replayUsers?: boolean;
 }) {
   const queries: FakeQueryHandle[] = [];
   const sdkLoader = async () => ({
     version: PINNED_SDK_VERSION,
     module: {
-      getSessionMessages,
       query: ({ prompt, options }: any) => {
         if (options.persistSession === false) {
           return makeProbeQuery({ email: "api@example.test", apiKeySource: "user", tokenSource: "api_key" });
@@ -97,7 +97,7 @@ function createInteractiveQueryHarness({
                   permissionMode: initPermissionMode,
                 });
               }
-              if (!getSessionMessages) {
+              if (replayUsers) {
                 emitOut({
                   type: "user",
                   isReplay: true,
@@ -424,24 +424,26 @@ try {
 
   {
     const evs: any[] = [];
-    const historyRead = defer<unknown[]>();
+    const historyRead = defer();
     const historyReadStarted = defer();
-    let userUuid: string;
+    const open = fs.promises.open;
+    fs.promises.open = async (...args) => {
+      historyReadStarted.resolve();
+      await historyRead.promise;
+      return open(...args);
+    };
     const harness = createInteractiveQueryHarness({
       sid,
-      getSessionMessages: () => {
-        historyReadStarted.resolve();
-        return historyRead.promise;
-      },
+      replayUsers: false,
       onTurn: async (_turn, user, { emit, endStream }) => {
-        userUuid = user.uuid;
+        storeTranscript(tmpDir, tmpDir, sid, [{ type: "user", uuid: user.uuid }]);
         emit({ type: "result", subtype: "success", is_error: false, session_id: sid });
         emit({ type: "prompt_suggestion", session_id: sid, suggestion: "Inspect the patch" });
         endStream();
       },
     });
     const mgr = new ClaudeSdkSessionManager({
-      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
+      env: { DOMIOS_CLAUDE_EXECUTABLE: fakeClaudeBin, CLAUDE_CONFIG_DIR: tmpDir, HOME: "/home/owner", DOMIOS_RUNTIME_BILLING_METHOD: "api" },
       nodeVersion: "v22.14.0",
       emit: (msg: any) => evs.push(msg),
       sdkLoader: harness.sdkLoader,
@@ -457,8 +459,9 @@ try {
     await expectEvent(historyReadStarted.promise, "SDK history check started");
     await expectEvent(harness.queries[0].onClose.promise, "SDK EOF before history read completes");
     assert.equal(evs.some((e) => e.method === "prompt/suggestion"), false);
-    historyRead.resolve([{ type: "user", uuid: userUuid! }]);
+    historyRead.resolve();
     await submit;
+    fs.promises.open = open;
     const tailEvents = evs.filter((e) => e.params?.turnId === "t-eof").slice(-3);
     assert.deepEqual(tailEvents.map((e) => e.method), [
       "turn/completed", "prompt/suggestion", "prompt/suggestionDiagnostic",

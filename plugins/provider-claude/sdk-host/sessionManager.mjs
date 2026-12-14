@@ -35,7 +35,6 @@ import {
   createStderrTail,
   createTurnPromptChannel,
   mapHistoryMessages,
-  paginateHistoryItems,
   sanitizeUserAttachmentsForHistory,
 } from "./messages.mjs";
 import {
@@ -76,6 +75,7 @@ import {
 import { executeForkSession } from "./forkCursor.mjs";
 import { createPlanUsageReader } from "./planUsage.mjs";
 import { proveTranscriptAbsent } from "./transcriptStore.mjs";
+import { StaleHistoryCursor, holdsConversation, holdsUserMessage, readHistoryPage } from "./transcriptWindow.mjs";
 
 const CONTROL_PROBE_TIMEOUT_MS = 15_000;
 const DEFAULT_CONTROL_REQUEST_TIMEOUT_MS = 120_000;
@@ -441,25 +441,18 @@ export class ClaudeSdkSessionManager {
     // The daemon re-reads a bound thread after a bookkeeping failure; that must not end its running turn.
     if (this.#runsTurnFor(threadId)) return this.#resumedSessionView();
 
-    if (typeof this.sdk.getSessionMessages !== "function") {
-      this.#fail(
-        RPC_ERROR.RUNTIME_UNAVAILABLE,
-        "SDK getSessionMessages() is unavailable; cannot prove session exists for resume",
-      );
-    }
-    let existingMessages;
+    let recorded;
     try {
-      existingMessages = await this.sdk.getSessionMessages(threadId, { dir: cwd });
+      recorded = await holdsConversation(this.env, { cwd, sessionId: threadId });
     } catch (error) {
       this.#fail(
         RPC_ERROR.RUNTIME_UNAVAILABLE,
         `Cannot resume unproven Claude session '${threadId}': ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    if (!Array.isArray(existingMessages) || existingMessages.length === 0) {
+    if (!recorded) {
       const configDir = this.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude");
       const ownerScope =
-        Array.isArray(existingMessages) &&
         this.launchScope.subscriptionScope === OWNER_SUBSCRIPTION_SCOPE &&
         !this.launchScope.configDirConflict &&
         path.resolve(cwd) === path.resolve(this.launchScope.cwd) &&
@@ -558,30 +551,25 @@ export class ClaudeSdkSessionManager {
       return { threadId, items: [], nextCursor: null };
     }
 
-    let rawMessages;
-    if (isKnownChild) {
-      if (typeof this.sdk.getSubagentMessages !== "function") {
-        return { threadId, items: [], nextCursor: null };
-      }
-      rawMessages = await this.sdk.getSubagentMessages(this.session.sessionId, threadId, { dir: this.session.cwd });
-    } else {
-      if (typeof this.sdk.getSessionMessages !== "function") {
-        this.#fail(RPC_ERROR.RUNTIME_UNAVAILABLE, "SDK getSessionMessages() is unavailable");
-      }
-      rawMessages = await this.sdk.getSessionMessages(threadId, { dir: this.session.cwd });
+    let page;
+    try {
+      page = await readHistoryPage(this.env, {
+        cwd: this.session.cwd,
+        sessionId: this.session.sessionId,
+        agentId: isKnownChild ? threadId : null,
+        cursor: params.cursor,
+        rows: HISTORY_PAGE_LIMIT,
+      });
+    } catch (error) {
+      if (error instanceof StaleHistoryCursor) this.#fail(RPC_ERROR.INVALID_PARAMS, error.message);
+      throw error;
     }
-    if (!Array.isArray(rawMessages)) {
-      this.#fail(RPC_ERROR.INTERNAL_ERROR, "SDK history reader returned an invalid transcript");
-    }
-
-    const mapped = mapHistoryMessages(rawMessages, {
+    const items = mapHistoryMessages(page.records, {
       isSubagent: isKnownChild,
       secrets: this.secrets,
       expectedSessionId: isRoot ? threadId : null,
     });
-    const paged = paginateHistoryItems(mapped, params, HISTORY_PAGE_LIMIT);
-    if (!paged.ok) this.#fail(RPC_ERROR.INVALID_PARAMS, paged.reason);
-    return { threadId, items: paged.items, nextCursor: paged.nextCursor };
+    return { threadId, items, nextCursor: page.nextCursor };
   }
 
   #buildCanUseTool(turnId, controller) {
@@ -801,14 +789,9 @@ export class ClaudeSdkSessionManager {
   }
 
   async #verifyTranscriptUserAppend(expectedUuid) {
-    if (!this.session || !expectedUuid || typeof this.sdk?.getSessionMessages !== "function") {
-      return false;
-    }
+    if (!this.session || !expectedUuid) return false;
     try {
-      const messages = await this.sdk.getSessionMessages(this.session.sessionId, { dir: this.session.cwd });
-      return Array.isArray(messages) && messages.some(
-        (entry) => entry && typeof entry === "object" && entry.type === "user" && entry.uuid === expectedUuid,
-      );
+      return await holdsUserMessage(this.env, this.session, expectedUuid);
     } catch {
       return false;
     }

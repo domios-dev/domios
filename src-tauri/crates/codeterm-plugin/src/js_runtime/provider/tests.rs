@@ -10,6 +10,7 @@ use std::time::Duration;
 mod descriptor;
 mod live_model_command;
 mod session_failures;
+mod session_root;
 
 fn load(manifest_json: &str, plugin_js: &str) -> JsProvider {
     let mut m: PluginManifest = serde_json::from_str(manifest_json).expect("parse manifest");

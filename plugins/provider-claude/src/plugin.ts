@@ -10,7 +10,7 @@ import { buildClaudeLaunchCommand, buildClaudeLaunchSpec, claudeShellProgram, ho
 
 import { writeClaudeLaunchPrompt } from "./launchPrompt";
 import { isImageDisplayMetadata } from "./imageMetadata";
-import { unansweredTurnReplies } from "./syntheticReply";
+import { unansweredTurnReplies } from "../sdk-host/transcriptRecords.mjs";
 import { shouldParseClaudeRecord } from "./recordPrefix";
 import { checkClaudeUpdate } from "./update";
 import { claudeTrustRecord } from "./preTrust";

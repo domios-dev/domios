@@ -157,6 +157,44 @@ fn read_window(path: &Path, before: Option<u64>) -> Result<(String, u64, u64), S
     Ok((records, start, page.end))
 }
 
+fn store_environment(
+    svc: &ServiceContext,
+    tab: &crate::multiplexer::types::Tab,
+    provider_id: &str,
+) -> Option<std::sync::Arc<std::collections::BTreeMap<String, Option<String>>>> {
+    use crate::service::agent_runtime::session_store;
+    session_store::overlay_for_binding(
+        tab.restorable_launch
+            .session_store
+            .as_ref()
+            .filter(|store| tab.agent_type.as_deref() == Some(store.provider.as_str())),
+    )
+    .or_else(|| session_store::default_overlay_for_provider(svc, provider_id))
+}
+
+/// Whether a chat attach of this tab can page `session` from disk. A bounded live cache
+/// relies on it: rows the cache leaves out stay reachable only through those pages.
+pub(crate) fn readable(
+    svc: &ServiceContext,
+    tab_id: &str,
+    provider: &dyn AgentProvider,
+    cwd: &str,
+    session: &str,
+) -> bool {
+    let Some(tab) = svc.mux.read().get_tab(tab_id).cloned() else {
+        return false;
+    };
+    let store_env = store_environment(svc, &tab, provider.id());
+    codeterm_plugin::provider_account::with_context(None, || {
+        codeterm_plugin::provider_account::with_store_environment(store_env, || {
+            provider.runtime_stored_history_available(cwd, session)
+                && provider
+                    .session_file_path_checked(cwd, session)
+                    .is_ok_and(|path| path.is_some_and(|path| path.is_file()))
+        })
+    })
+}
+
 fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Option<Window>, String> {
     let tab = svc
         .mux
@@ -181,18 +219,7 @@ fn read(svc: &ServiceContext, tab_id: &str, before: Option<u64>) -> Result<Optio
     else {
         return Ok(None);
     };
-    let store_env = crate::service::agent_runtime::session_store::overlay_for_binding(
-        tab.restorable_launch
-            .session_store
-            .as_ref()
-            .filter(|store| tab.agent_type.as_deref() == Some(store.provider.as_str())),
-    )
-    .or_else(|| {
-        crate::service::agent_runtime::session_store::default_overlay_for_provider(
-            svc,
-            provider.id(),
-        )
-    });
+    let store_env = store_environment(svc, &tab, provider.id());
     let Some(mut stored) =
         codeterm_plugin::provider_account::with_store_environment(store_env, || {
             read_stored_window(

@@ -110,6 +110,75 @@ pub(super) fn runtime_stored_history_available(cwd: &str, session_id: &str) -> b
     stored_history_available_from_head(session_id, &head)
 }
 
+fn is_command_text(text: &str) -> bool {
+    let text = text.trim_start();
+    text.starts_with("<local-command-") || text.starts_with("<command-")
+}
+
+/// Native twin of `withQueuedPrompt` in the plugin's `sdk-host/transcriptRecords.mjs`.
+fn with_queued_prompt(mut raw: Value) -> Value {
+    let attachment = &raw["attachment"];
+    let mode = &attachment["commandMode"];
+    let prompt = &attachment["prompt"];
+    let has_prompt = prompt.as_str().is_some_and(|text| !text.is_empty())
+        || prompt.as_array().is_some_and(|blocks| !blocks.is_empty());
+    if raw["type"] != "attachment"
+        || attachment["type"] != "queued_command"
+        || !(mode.is_null() || mode == "prompt")
+        || !has_prompt
+    {
+        return raw;
+    }
+    let message = json!({ "role": "user", "content": prompt });
+    let sent_as = non_empty_str(attachment.get("source_uuid")).map(str::to_owned);
+    if let Some(record) = raw.as_object_mut() {
+        record.remove("attachment");
+        record.insert("type".into(), "user".into());
+        record.insert("message".into(), message);
+        if let Some(uuid) = sent_as {
+            record.insert("uuid".into(), uuid.into());
+        }
+    }
+    raw
+}
+
+/// Native twin of `unansweredTurnReplies` in the plugin's `sdk-host/transcriptRecords.mjs`.
+#[derive(Default)]
+struct UnansweredTurnReplies {
+    commands: std::collections::HashSet<String>,
+}
+
+impl UnansweredTurnReplies {
+    fn hides(&mut self, raw: &Value) -> bool {
+        let kind = raw["type"].as_str();
+        let content = &raw["message"]["content"];
+        let command = kind == Some("system")
+            || kind == Some("user")
+                && match content {
+                    Value::String(text) => is_command_text(text),
+                    Value::Array(blocks) => blocks
+                        .iter()
+                        .any(|block| block["text"].as_str().is_some_and(is_command_text)),
+                    _ => false,
+                };
+        if command {
+            self.commands
+                .extend(raw["uuid"].as_str().map(str::to_owned));
+            return false;
+        }
+        let message = &raw["message"];
+        kind == Some("assistant")
+            && message["model"] == "<synthetic>"
+            && raw["isApiErrorMessage"] == false
+            && raw["error"].is_null()
+            && message["usage"]["input_tokens"] == 0
+            && message["usage"]["output_tokens"] == 0
+            && !raw["parentUuid"]
+                .as_str()
+                .is_some_and(|parent| self.commands.contains(parent))
+    }
+}
+
 pub(super) fn runtime_stored_history(
     session_id: &str,
     records: &str,
@@ -120,6 +189,7 @@ pub(super) fn runtime_stored_history(
     let mut seen_uuid_block_by_msg: HashMap<(String, String), usize> = HashMap::new();
     let mut seq: i64 = 0;
     let mut child_ordinal: u64 = 0;
+    let mut unanswered = UnansweredTurnReplies::default();
 
     for (idx, line) in records.lines().enumerate() {
         let trimmed = line.trim();
@@ -129,6 +199,7 @@ pub(super) fn runtime_stored_history(
         let Ok(raw) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
+        let raw = with_queued_prompt(raw);
         let Some(obj) = raw.as_object() else {
             continue;
         };
@@ -141,6 +212,7 @@ pub(super) fn runtime_stored_history(
         }
         if obj.get("isSidechain").and_then(Value::as_bool) == Some(true)
             || obj.get("isMeta").and_then(Value::as_bool) == Some(true)
+            || unanswered.hides(&raw)
         {
             continue;
         }
