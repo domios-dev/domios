@@ -403,7 +403,7 @@ fn notification_created_event_includes_snake_case_tab_condition() {
             caller_tab_id: Some("asking-tab".into()),
             target: NotificationTarget {
                 tab_id: Some("asking-tab".into()),
-                message_id: Some("msg-1".into()),
+                chat_message_id: Some("msg-1".into()),
             },
             ..Default::default()
         },

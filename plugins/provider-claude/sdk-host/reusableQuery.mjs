@@ -102,6 +102,7 @@ export function createReusableQuerySession({
   onStoppedInput = null,
   suggestionTimeoutMs = DEFAULT_SUGGESTION_TAIL_TIMEOUT_MS,
   idleTtlMs = DEFAULT_IDLE_QUERY_TTL_MS,
+  onModels = null,
   onDead = () => {},
 }) {
   const iterator = queryHandle[Symbol.asyncIterator]();
@@ -109,7 +110,10 @@ export function createReusableQuerySession({
   let initAck = typeof queryHandle?.initializationResult === "function" ? "pending" : "unsupported";
   if (initAck === "pending") {
     Promise.resolve(queryHandle.initializationResult()).then(
-      () => { initAck = "ok"; },
+      (init) => {
+        initAck = "ok";
+        if (init?.models) onModels?.(init.models);
+      },
       () => { initAck = "error"; },
     );
   }

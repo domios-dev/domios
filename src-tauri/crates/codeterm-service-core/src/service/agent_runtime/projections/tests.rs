@@ -748,3 +748,99 @@ fn compaction_threshold_carries_only_for_omitted_or_identical_positive_window() 
         );
     }
 }
+
+#[test]
+fn merge_settings_clears_chosen_flags_so_later_fallback_cannot_persist() {
+    let prior = RuntimeSettings {
+        model: Some("model-initial".into()),
+        effort: Some("low".into()),
+        ..Default::default()
+    };
+    let merged = merge_settings(
+        &prior,
+        RuntimeSettings {
+            model: Some("model-chosen".into()),
+            effort: Some("high".into()),
+            chosen_model: Some(true),
+            chosen_effort: Some(true),
+            ..Default::default()
+        },
+    );
+    assert_eq!(merged.model.as_deref(), Some("model-chosen"));
+    assert_eq!(merged.effort.as_deref(), Some("high"));
+    assert_eq!(merged.chosen_model, None);
+    assert_eq!(merged.chosen_effort, None);
+}
+
+#[test]
+fn controls_persists_chosen_in_session_model_and_keeps_fallback_display_only() {
+    let (fixture, tab, _peer, _cleanup) = super::super::engine::test_support::runtime_fixture();
+    let session = super::super::engine::for_tab(&tab).unwrap();
+    {
+        let mut mux = fixture.service.mux.write();
+        let target = mux.get_tab_mut(&tab).unwrap();
+        target.reported_session_binding_nonce = target.session_binding_nonce.clone();
+        target.agent_requested_model = Some("model-initial".into());
+        target.restorable_launch.requested_model = Some("model-initial".into());
+        target.restorable_launch.model = Some("model-initial".into());
+        target.agent_runtime_config =
+            Some(serde_json::json!({"model": "model-initial", "effort": "low"}));
+    }
+
+    controls(
+        &fixture.service,
+        &session,
+        RuntimeSettings {
+            model: Some("model-chosen".into()),
+            chosen_model: Some(true),
+            ..Default::default()
+        },
+    );
+    {
+        let settings = session.context.lock().settings.clone();
+        assert_eq!(settings.model.as_deref(), Some("model-chosen"));
+        assert_eq!(settings.chosen_model, None);
+        let mux = fixture.service.mux.read();
+        let target = mux.get_tab(&tab).unwrap();
+        assert_eq!(target.agent_session_model.as_deref(), Some("model-chosen"));
+        assert_eq!(
+            target.agent_requested_model.as_deref(),
+            Some("model-chosen")
+        );
+        assert_eq!(
+            target.restorable_launch.model.as_deref(),
+            Some("model-chosen")
+        );
+        assert_eq!(
+            target.agent_runtime_config.as_ref().unwrap()["model"],
+            "model-chosen"
+        );
+    }
+
+    controls(
+        &fixture.service,
+        &session,
+        RuntimeSettings {
+            model: Some("model-fallback".into()),
+            ..Default::default()
+        },
+    );
+    let mux = fixture.service.mux.read();
+    let target = mux.get_tab(&tab).unwrap();
+    assert_eq!(
+        target.agent_session_model.as_deref(),
+        Some("model-fallback")
+    );
+    assert_eq!(
+        target.agent_requested_model.as_deref(),
+        Some("model-chosen")
+    );
+    assert_eq!(
+        target.restorable_launch.model.as_deref(),
+        Some("model-chosen")
+    );
+    assert_eq!(
+        target.agent_runtime_config.as_ref().unwrap()["model"],
+        "model-chosen"
+    );
+}
