@@ -133,6 +133,15 @@ describe("hostApprovalsChoice", () => {
     expect(hostApprovalsChoice(descriptor(hostApprovals), config, controls)).toBe(expected);
   });
 
+  it("is absent where the runtime mode is the switch, whatever was stored before", () => {
+    const provider = { ...descriptor(true), agent_runtime: { hostApprovals: true, runtimeModes: [{ id: "approval-required", displayName: "Approval required" }, { id: "full-access", displayName: "Full access" }] } } as unknown as ProviderDescriptor;
+    for (const hostApprovals of [undefined, "allow_all", "ask"]) {
+      const choice = hostApprovalsChoice(provider, { hostApprovals }, undefined);
+      expect(choice).toBeUndefined();
+      expect(pickerSections({ descriptor: provider, runtimeMode: "approval-required", hostApprovals: choice }).map(section => section.label)).toEqual(["Runtime mode"]);
+    }
+  });
+
   it("is absent without a descriptor", () => {
     expect(hostApprovalsChoice(undefined, { launchProfile: "plain" }, undefined)).toBeUndefined();
   });

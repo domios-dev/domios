@@ -144,3 +144,32 @@ fn stop_planning_and_session_rebind_enforce_exact_incarnation_and_retire_exited_
     assert!(tracked.entries.is_empty());
     assert_eq!(tracked.thread_id.as_deref(), Some("thread-b"));
 }
+
+#[test]
+fn an_agent_that_reports_its_own_background_work_is_the_only_source_for_it() {
+    use crate::{multiplexer::state::MultiplexerState, service::test_fixture::ServiceFixture};
+    use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
+    let (mux, _) = MultiplexerState::new();
+    let fixture = ServiceFixture::new(mux);
+    for (id, source) in [
+        (
+            "reporting-fixture",
+            "module.exports={tracksBackgroundWork(){return true;}}",
+        ),
+        ("silent-fixture", "module.exports={}"),
+    ] {
+        let manifest = PluginManifest::from_json_str(
+            &serde_json::json!({"id":id,"version":"1.0.0","displayName":"Fixture",
+                "capabilities":{"agentProvider":true}})
+            .to_string(),
+        )
+        .unwrap();
+        let vm = Arc::new(PluginVm::from_source(id, source.into()).unwrap());
+        fixture
+            .service
+            .agent_registry
+            .register_provider(Box::new(JsProvider::new(manifest, vm)));
+    }
+    assert!(!looks_at_processes(&fixture.service, "reporting-fixture"));
+    assert!(looks_at_processes(&fixture.service, "silent-fixture"));
+}

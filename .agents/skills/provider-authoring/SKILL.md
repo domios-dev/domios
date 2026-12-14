@@ -825,7 +825,8 @@ mode is the tab's single switch. The owner's choice of mode is persisted and rea
 `sessionMode`, which it enters on every open and resume ahead of `fullAccessMode`, because agents
 rebuild their own default on load. The host decides from that choice and never from the agent's
 live mode: an agent can ask in its approve-all mode, and must not lift its own Ask by changing
-mode. Mode changes on the controls route are owner only. A profile with no such mode gets the
+mode. A provider that declares `runtimeModes` works the same way: the chosen runtime mode alone
+decides, only `full-access` answers for the owner. Mode changes on the controls route are owner only. A profile with no such mode gets the
 picker's Permissions row (`POST .../agent/runtime/host-approvals`).
 
 What a session reports as its mode is one value, `RuntimeSettings::effective_mode`: a mode config
