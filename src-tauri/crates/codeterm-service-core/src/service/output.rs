@@ -23,6 +23,8 @@ mod model_candidates;
 mod permission_event;
 mod structured;
 pub(crate) use manual_update::observation_revision as manual_update_observation_revision;
+#[path = "output/legacy_prompt.rs"]
+mod legacy_prompt;
 #[path = "output/prompt_steps.rs"]
 mod prompt_steps;
 #[path = "output/shell_markers.rs"]
@@ -31,6 +33,10 @@ mod shell_markers;
 mod stable_prompt;
 #[path = "output/trust_launch_detection.rs"]
 mod trust_launch_detection;
+#[cfg(test)]
+use legacy_prompt::screen_ends_in_shell_prompt;
+use legacy_prompt::{decide_agent_output_lifecycle, default_prompt_response};
+pub(super) use legacy_prompt::{legacy_auto_approve_response, AgentOutputLifecycleDecision};
 #[cfg(test)]
 pub(super) use manual_update::parse_manual_update_prompt;
 pub(super) use manual_update::{
@@ -509,6 +515,13 @@ impl ServiceContext {
                 .filter(|tab| !self.model_command_owns_prompt(tab))
             {
                 self.staged_model_turn_started(tab_id);
+                let at_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                if let Some(tab) = self.mux.write().get_tab_mut(tab_id) {
+                    super::kpi_hooks::stamp_tab_turn_started(&mut tab.agent_runtime_state, at_ms);
+                }
             }
         }
         if agent_type.is_some() {
@@ -763,12 +776,20 @@ impl ServiceContext {
             if resume_mark_changed {
                 self.schedule_session_persist_debounced();
             }
-            if became_idle {
-                self.apply_staged_model_switch_on_idle(&tab_id);
-                // The turn boundary, not a status value: the pass itself runs on the
-                // ledger thread, never here.
-                self.on_agent_turn_settled(&tab_id);
+        }
+        if became_idle {
+            self.apply_staged_model_switch_on_idle(&tab_id);
+            let at_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            if let Some(tab) = self.mux.write().get_tab_mut(&tab_id) {
+                super::kpi_hooks::settle_tab_turn_duration(&mut tab.agent_runtime_state, at_ms);
             }
+            // Turn boundary drives KPI ingest even when structured ownership or an
+            // identical store write left `changed` false — Workers must not settle
+            // into spawn/report-only rows while Orchestrator gets token_usage.
+            self.on_agent_turn_settled(&tab_id);
         }
     }
 
@@ -1078,8 +1099,22 @@ impl ServiceContext {
             }
             AgentEvent::TurnStarted => {
                 self.mark_agent_turn_started(tab_id);
+                let at_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                if let Some(tab) = self.mux.write().get_tab_mut(tab_id) {
+                    super::kpi_hooks::stamp_tab_turn_started(&mut tab.agent_runtime_state, at_ms);
+                }
             }
             AgentEvent::TaskComplete => {
+                let at_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64;
+                if let Some(tab) = self.mux.write().get_tab_mut(tab_id) {
+                    super::kpi_hooks::settle_tab_turn_duration(&mut tab.agent_runtime_state, at_ms);
+                }
                 self.mark_agent_turn_complete(tab_id);
                 if prev_status == TabStatus::Working {
                     let title = self.mux.read().get_tab(tab_id).map(|p| p.title.clone());
@@ -1096,84 +1131,6 @@ impl ServiceContext {
                 }
             }
         }
-    }
-}
-
-pub(super) struct LegacyAutoApproveResponse {
-    kind: &'static str,
-    bytes: Vec<u8>,
-}
-
-pub(super) fn legacy_auto_approve_response(
-    prompt: &crate::multiplexer::types::PendingPrompt,
-    directory_trust_prompt: bool,
-) -> Option<LegacyAutoApproveResponse> {
-    if directory_trust_prompt {
-        return None;
-    }
-    let is_yes_no = prompt.options.iter().any(|o| {
-        let v = o.value.to_lowercase();
-        v == "y" || v == "yes"
-    });
-    if is_yes_no {
-        return Some(LegacyAutoApproveResponse {
-            kind: "yes/no",
-            bytes: b"y\r".to_vec(),
-        });
-    }
-
-    let is_numbered_yes = prompt
-        .options
-        .first()
-        .map(|o| o.label.to_lowercase().starts_with("yes"))
-        .unwrap_or(false);
-    if is_numbered_yes {
-        Some(LegacyAutoApproveResponse {
-            kind: "numbered-yes",
-            bytes: b"\r".to_vec(),
-        })
-    } else {
-        None
-    }
-}
-
-fn default_prompt_response(option_index: usize) -> Vec<Vec<u8>> {
-    let mut steps = Vec::new();
-    for _ in 0..option_index {
-        steps.push(b"\x1b[B".to_vec());
-    }
-    steps.push(b"\r".to_vec());
-    steps
-}
-
-/// Does the screen's last non-empty line look like a bare shell prompt? Combined
-/// with "no agent markers", this is what makes a frame suspect the agent exited.
-fn screen_ends_in_shell_prompt(screen: &str) -> bool {
-    screen
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .map(|l| {
-            let t = l.trim();
-            t.ends_with('>') || t.ends_with('$') || t.ends_with('%') || t.ends_with('#')
-        })
-        .unwrap_or(false)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AgentOutputLifecycleDecision {
-    PreserveIdentity,
-    PreserveIdentityAndLogShellLikeFrame,
-}
-
-fn decide_agent_output_lifecycle(
-    screen: &str,
-    has_agent_markers: bool,
-) -> AgentOutputLifecycleDecision {
-    if !screen.is_empty() && !has_agent_markers && screen_ends_in_shell_prompt(screen) {
-        AgentOutputLifecycleDecision::PreserveIdentityAndLogShellLikeFrame
-    } else {
-        AgentOutputLifecycleDecision::PreserveIdentity
     }
 }
 

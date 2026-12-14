@@ -72,6 +72,8 @@ pub mod input_transport;
 pub mod instance_env;
 pub mod integration_silence;
 pub mod kpi_hooks;
+mod kpi_usage_bindings;
+mod kpi_usage_follow;
 pub mod lane_git_queue;
 pub mod lane_removal;
 pub mod lane_settle;

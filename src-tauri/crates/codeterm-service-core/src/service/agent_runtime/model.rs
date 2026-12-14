@@ -599,9 +599,13 @@ impl RuntimeState {
     }
     pub fn completed(&mut self, at: u64, completed_at: Option<u64>) {
         if let Some(start) = self.active_turn_started_at_ms.take() {
-            self.last_turn_duration_ms = Some(completed_at.unwrap_or(at).saturating_sub(start));
+            let ms = completed_at.unwrap_or(at).saturating_sub(start);
+            if ms > 0 {
+                self.last_turn_duration_ms = Some(ms);
+            }
         }
     }
+
     pub fn begin(&mut self) -> u64 {
         self.epoch = self.epoch.wrapping_add(1);
         self.failure_code = None;

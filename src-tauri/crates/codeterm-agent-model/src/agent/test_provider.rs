@@ -77,6 +77,7 @@ pub struct MockProvider {
     launch_permissions: Option<codeterm_plugin::provider::LaunchPermissionCapability>,
     execution_sandbox: Option<codeterm_plugin::provider::ExecutionSandboxCapability>,
     model_switch: codeterm_plugin::provider::ModelSwitchMode,
+    session_file_turn_boundary: Option<codeterm_plugin::provider::SessionFileTurnBoundary>,
 }
 
 impl MockProvider {
@@ -157,7 +158,16 @@ impl MockProvider {
             sandboxed_linux_launch: None,
             launch_permissions: None,
             model_switch: codeterm_plugin::provider::ModelSwitchMode::Unsupported,
+            session_file_turn_boundary: None,
         }
+    }
+
+    pub fn with_session_file_turn_boundary(
+        mut self,
+        boundary: codeterm_plugin::provider::SessionFileTurnBoundary,
+    ) -> Self {
+        self.session_file_turn_boundary = Some(boundary);
+        self
     }
 
     pub fn with_model_switch(mut self, mode: codeterm_plugin::provider::ModelSwitchMode) -> Self {
@@ -530,6 +540,12 @@ impl AgentProvider for MockProvider {
 
     fn model_switch(&self) -> codeterm_plugin::provider::ModelSwitchMode {
         self.model_switch
+    }
+
+    fn session_file_turn_boundary(
+        &self,
+    ) -> Option<codeterm_plugin::provider::SessionFileTurnBoundary> {
+        self.session_file_turn_boundary.clone()
     }
 
     fn sandboxed_linux_launch_capability(

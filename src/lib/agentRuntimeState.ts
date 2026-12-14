@@ -181,7 +181,7 @@ export function runtimeStateFromSnapshot(
 ): AgentRuntimeState | null {
   if (!next) return current?.history === "complete" ? current : null;
   if (current && next.epoch < current.epoch) return current;
-  if (current?.epoch === next.epoch) {
+  if (current && current.epoch === next.epoch) {
     if (current.notice && next.notice === undefined) next = { ...next, notice: current.notice };
     if (current.history === "complete" && next.history !== "complete") {
       next = { ...next, history: current.history, historyPages: current.historyPages, historyError: undefined };

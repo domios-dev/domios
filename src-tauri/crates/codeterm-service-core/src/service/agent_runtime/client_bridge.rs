@@ -1099,6 +1099,13 @@ pub(super) fn begin_turn(context: &RuntimeContext) {
         state.approvals.clear();
         state.session_grants.bind(context);
     }
+    if let Some(session) = engine::for_tab(&context.tab_id) {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        session.state.lock().working(false, at, None);
+    }
 }
 
 pub(super) async fn cancel_all(

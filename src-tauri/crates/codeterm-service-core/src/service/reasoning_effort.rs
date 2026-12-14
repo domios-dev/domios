@@ -127,6 +127,54 @@ pub(crate) fn apply_session_owned_actual(
 }
 
 impl ServiceContext {
+    /// A launch that requested no effort still runs with the provider/model default; record
+    /// it as `resolved` so the first usage fact carries a real effort.
+    pub(crate) fn ensure_launch_effort_resolved(&self, tab_id: &str) {
+        let Some((agent_id, model)) = self.mux.read().get_tab(tab_id).and_then(|tab| {
+            let identity = &tab.reasoning_effort_identity;
+            let unset = identity.actual.is_none()
+                && identity.resolved.is_none()
+                && identity.requested.is_none();
+            unset.then(|| {
+                tab.agent_type.clone().map(|agent| {
+                    let model = tab
+                        .agent_provider_resolved_model
+                        .clone()
+                        .or_else(|| tab.agent_requested_model.clone());
+                    (agent, model)
+                })
+            })?
+        }) else {
+            return;
+        };
+        let default = self
+            .agent_registry
+            .with_provider(&agent_id, |provider| {
+                model
+                    .as_deref()
+                    .and_then(|model| {
+                        provider
+                            .available_models()
+                            .into_iter()
+                            .find(|info| info.id.eq_ignore_ascii_case(model))
+                            .and_then(|info| info.default_reasoning_effort)
+                    })
+                    .or_else(|| provider.default_reasoning_effort())
+            })
+            .flatten()
+            .and_then(|effort| normalized(Some(&effort)));
+        let Some(default) = default else { return };
+        if let Some(tab) = self.mux.write().get_tab_mut(tab_id) {
+            let identity = &mut tab.reasoning_effort_identity;
+            if identity.resolved.is_none() && identity.requested.is_none() {
+                identity.resolved = Some(default);
+                identity
+                    .actual_source
+                    .get_or_insert_with(|| UNVERIFIED.to_string());
+            }
+        }
+    }
+
     pub(crate) fn refresh_session_reasoning_effort_once(
         &self,
         tab_id: &str,

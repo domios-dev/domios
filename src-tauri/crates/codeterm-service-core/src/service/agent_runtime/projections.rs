@@ -386,7 +386,15 @@ pub fn usage(svc: &ServiceContext, session: &Session, usage: TokenUsage, at: u64
     }
     let context = session.context.lock().clone();
     if let Some(thread_id) = &context.thread_id {
-        svc.record_kpi_runtime_usage(&context.tab_id, &session.provider, thread_id, &usage, at);
+        let turn_started_at_ms = session.state.lock().active_turn_started_at_ms;
+        svc.record_kpi_runtime_usage(
+            &context.tab_id,
+            &session.provider,
+            thread_id,
+            &usage,
+            at,
+            turn_started_at_ms,
+        );
     }
     if !publishes_usage(svc, session) {
         return;

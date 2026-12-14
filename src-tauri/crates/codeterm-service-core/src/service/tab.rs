@@ -396,6 +396,9 @@ impl ServiceContext {
         ) -> Result<(), String>,
         cleanup: TabCloseCleanup,
     ) -> Result<(), String> {
+        // Hookless providers can still be appending usage when the tab goes away.
+        self.read_bound_usage_to_eof(tab_id);
+        self.disarm_usage_follow(tab_id);
         let (pre_focus, reservation, provider_id, canonical_tab_id, session_id) = {
             let mut mux = self.mux.write();
             let canonical_tab_id = tab_id.to_string();

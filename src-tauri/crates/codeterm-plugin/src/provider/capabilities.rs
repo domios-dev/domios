@@ -336,6 +336,52 @@ impl ModelSwitchTurnCompletion {
     }
 }
 
+/// Session-file turn boundary for consumers that must not follow model-switch execution.
+/// Present only when `turnCompletion.source` is `session_file`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionFileTurnBoundary {
+    pub event_pointer: String,
+    pub event_value: String,
+    pub session_pointer: String,
+}
+
+impl SessionFileTurnBoundary {
+    pub fn from_commands(commands: &ModelSwitchCommands) -> Option<Self> {
+        let completion = commands.turn_completion.as_ref()?;
+        if completion.source != ModelSwitchCompletionSource::SessionFile {
+            return None;
+        }
+        if completion.event_pointer.is_empty()
+            || completion.event_value.is_empty()
+            || completion.session_pointer.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            event_pointer: completion.event_pointer.clone(),
+            event_value: completion.event_value.clone(),
+            session_pointer: completion.session_pointer.clone(),
+        })
+    }
+
+    /// A newly appended session-file slice contains this session's turn completion.
+    pub fn matches_append(&self, session_id: &str, bytes: &[u8]) -> bool {
+        bytes.split(|byte| *byte == b'\n').any(|line| {
+            let Ok(record) = serde_json::from_slice::<serde_json::Value>(line) else {
+                return false;
+            };
+            record
+                .pointer(&self.event_pointer)
+                .and_then(serde_json::Value::as_str)
+                == Some(self.event_value.as_str())
+                && record
+                    .pointer(&self.session_pointer)
+                    .and_then(serde_json::Value::as_str)
+                    == Some(session_id)
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ModelSwitchConfirmationSource {

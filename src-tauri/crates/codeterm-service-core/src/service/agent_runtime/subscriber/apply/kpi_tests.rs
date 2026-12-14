@@ -119,6 +119,7 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
         let ledger = Arc::new(KpiLedger::open(directory.path()).unwrap());
         fixture.service.kpi = KpiRecorder::with_ledger(ledger.clone());
         let session = engine::for_tab(&tab).unwrap();
+        session.state.lock().active_turn_started_at_ms = Some(122_000);
         let context = session.context.lock().clone();
         if mode == "transcript" && bound_mode == "runtime_turn" {
             let prefix = &tab[..8];
@@ -178,6 +179,11 @@ fn runtime_usage_contract_archives_only_declared_runtime_responses_once() {
         if expected > 0 {
             assert_eq!(rows[0].tokens.unwrap().uncached_input, 15);
             assert_eq!(rows[0].timestamp, 123);
+            assert_eq!(
+                rows[0].duration_ms,
+                Some(1_000),
+                "turn start to usage stamp"
+            );
         }
         fixture.service.kpi.rebuild_usage().unwrap();
         assert_eq!(ledger.list_all().unwrap(), rows);

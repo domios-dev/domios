@@ -475,7 +475,19 @@ pub fn usage_sources_from_session_file<P: AgentProvider + ?Sized>(
     cwd: &str,
     session_id: &str,
 ) -> Vec<UsageSourceSpec> {
-    let Some(main) = provider.session_file_path(cwd, session_id) else {
+    // The cwd-derived path is a guess: a session started elsewhere (e.g. a temp dir) lives
+    // under another project, which the provider's own exact-id lookup finds.
+    let Some(main) = provider
+        .session_file_path(cwd, session_id)
+        .filter(|path| path.is_file())
+        .or_else(|| {
+            provider
+                .find_session(session_id)
+                .filter(|session| session.session_id == session_id)
+                .map(|session| PathBuf::from(session.file_path))
+                .filter(|path| path.is_file())
+        })
+    else {
         return Vec::new();
     };
     std::iter::once(UsageSourceSpec::file(main.clone()))

@@ -130,7 +130,8 @@ fn analytics_mixed_provider_transcripts_keep_team_task_and_role_after_rebuild() 
 
 #[test]
 fn analytics_includes_runtime_turn_acp_usage_and_leaves_unreported_uncounted() {
-    use codeterm_plugin::agent_runtime::{RuntimeContext, RuntimeSettings, TokenUsage};
+    use crate::agent::kpi_ledger::TokenCounts;
+    use codeterm_plugin::agent_runtime::{RuntimeContext, RuntimeSettings};
     use codeterm_plugin::js_runtime::{JsProvider, PluginManifest, PluginVm};
 
     let (mux, _) = crate::multiplexer::state::MultiplexerState::new();
@@ -245,39 +246,45 @@ fn analytics_includes_runtime_turn_acp_usage_and_leaves_unreported_uncounted() {
     let (silent_tab, _silent_task) = make_tab("acp-silent", "silent-session", None);
 
     let turn_at_ms = 1_780_000_000_000u64;
-    svc.record_kpi_runtime_usage(
-        &acp_tab,
-        "acp",
-        "acp-session",
-        &TokenUsage {
-            response_id: Some("turn-1".into()),
-            cost_micros: Some(4_523),
-            input_tokens: 25_368,
-            output_tokens: 33,
-            cache_read_tokens: Some(25_088),
-            cache_write_tokens: Some(0),
-            used_tokens: None,
-            window_tokens: None,
-            compaction_threshold_tokens: None,
+    // RuntimeTurn usage has no response timestamps, so these rows are seeded with an
+    // explicit response duration instead of going through record_kpi_runtime_usage.
+    let seed = |response: &str, tokens: TokenCounts, at_ms: u64, duration_ms: u64| {
+        let mut attribution = svc.kpi_attribution(&acp_tab).unwrap();
+        attribution.duration_ms = Some(duration_ms);
+        attribution.mark_quota_stamped();
+        svc.kpi.record_runtime_usage(
+            crate::agent::kpi_ledger::UsageCandidate {
+                event: attribution.token_event_at(
+                    tokens,
+                    at_ms / 1000,
+                    format!("usage:runtime:{response}"),
+                ),
+                session_id: Some("acp-session".into()),
+                response_id: Some(response.into()),
+                ts_end_ms: None,
+            },
+            None,
+        );
+    };
+    seed(
+        "turn-1",
+        TokenCounts {
+            input: 25_368,
+            uncached_input: 280,
+            output: 33,
         },
         turn_at_ms,
+        900,
     );
-    svc.record_kpi_runtime_usage(
-        &acp_tab,
-        "acp",
-        "acp-session",
-        &TokenUsage {
-            response_id: Some("turn-2".into()),
-            cost_micros: Some(42_000),
-            input_tokens: 36_000,
-            output_tokens: 17_000,
-            cache_read_tokens: Some(5_000),
-            cache_write_tokens: Some(1_000),
-            used_tokens: None,
-            window_tokens: None,
-            compaction_threshold_tokens: None,
+    seed(
+        "turn-2",
+        TokenCounts {
+            input: 36_000,
+            uncached_input: 31_000,
+            output: 17_000,
         },
         turn_at_ms + 5_000,
+        1_200,
     );
     svc.record_kpi_event(&silent_tab, KpiEventKind::Send, 128);
     svc.kpi.drain();

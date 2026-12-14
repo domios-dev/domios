@@ -436,12 +436,17 @@ pub(super) fn dispatch(
             }
             qa_authority::consume_qa_review_grant(svc, &from, &plan_id, &task_id);
             if recorded {
+                // Bounce bumps review_round before returning; KPI keys the round under review.
+                let bounce_round =
+                    codeterm_service_core::agent::kpi_ledger::review_bounce_kpi_round(
+                        result.review_round,
+                    );
                 svc.record_kpi_review_verdict(
                     from.tab_id.as_deref().unwrap_or("unknown"),
                     &plan_id,
                     &task_id,
                     codeterm_service_core::agent::kpi_ledger::KpiEventKind::Bounce,
-                    result.review_round,
+                    bounce_round,
                     note(p).len(),
                 );
             }

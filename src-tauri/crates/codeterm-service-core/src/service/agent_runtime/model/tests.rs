@@ -428,6 +428,19 @@ fn timing_survives_snapshot_restore_and_completion_is_recorded_once() {
 }
 
 #[test]
+fn last_turn_duration_ms_skips_zero_and_positive_turn_wall_filters() {
+    let mut state = RuntimeState::unloaded(Some("own".into()));
+    state.working(false, 1000, None);
+    state.completed(1000, Some(1000));
+    assert!(state.active_turn_started_at_ms.is_none());
+    assert!(state.last_turn_duration_ms.is_none());
+
+    state.working(false, 1000, None);
+    state.completed(1500, None);
+    assert_eq!(state.last_turn_duration_ms, Some(500));
+}
+
+#[test]
 fn autonomous_following_turn_is_allowed_and_old_completion_cannot_stop_it() {
     use codeterm_plugin::agent_runtime::RuntimeTurnState;
     assert!(accepts_turn_transition(

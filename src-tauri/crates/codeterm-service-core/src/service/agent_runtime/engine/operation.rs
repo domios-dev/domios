@@ -293,6 +293,7 @@ async fn run_inner(
     {
         session.prompts_cancelled.store(false, Ordering::Release);
         super::super::client_bridge::begin_turn(&context);
+        super::publish(svc, &context.tab_id, session);
         let snapshot = process.begin_turn().await;
         #[cfg(debug_assertions)]
         submit_stages("process_identity_snapshot");

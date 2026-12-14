@@ -399,10 +399,9 @@ fn silent_written_submit_releases_transport_gate_and_interrupts() {
     );
     let context = session.context.lock().clone();
     let request_start = started_at(&session, &context, Some("turn")).unwrap();
-    assert_eq!(
-        session.state.lock().active_turn_started_at_ms,
-        Some(request_start)
-    );
+    // begin_turn stamps the turn before the request is built; Working keeps that earlier stamp.
+    let turn_start = session.state.lock().active_turn_started_at_ms.unwrap();
+    assert!(turn_start <= request_start);
     assert!(super::super::controls::interrupt(&fixture.service, &tab).unwrap());
     assert!(session.context.lock().active_turn_id.is_none());
     assert!(session.context.lock().active_turns.is_empty());

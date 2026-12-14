@@ -265,3 +265,39 @@ fn test_session_exists_default_via_file_path() {
 
     let _ = std::fs::remove_file(&real_path);
 }
+
+#[test]
+fn usage_sources_locate_a_session_started_outside_the_tab_cwd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = codeterm_util::test_env::EnvGuard::lock();
+    env.set(
+        crate::session_evidence::EVIDENCE_DIR_ENV,
+        tmp.path().join("store"),
+    );
+    env.set("CLAUDE_CONFIG_DIR", tmp.path().join("claude"));
+    let sid = "ffff6666-temp-4fff-8fff-ffffffffffff";
+    let elsewhere = tmp
+        .path()
+        .join("claude")
+        .join("projects")
+        .join("-tmp-elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let transcript = elsewhere.join(format!("{sid}.jsonl"));
+    std::fs::write(&transcript, "{\"cwd\":\"/tmp/elsewhere\"}\n").unwrap();
+
+    let provider = super::super::ClaudeProvider::new();
+    let sources = provider.usage_sources("/repo/tab-cwd", sid);
+    assert_eq!(
+        sources
+            .first()
+            .map(|source| source.path.canonicalize().unwrap()),
+        Some(transcript.canonicalize().unwrap()),
+        "the cwd guess is missing, so the provider's own lookup supplies the file"
+    );
+    assert!(
+        provider
+            .usage_sources("/repo/tab-cwd", "eeee7777-none-4eee-8eee-eeeeeeeeeeee")
+            .is_empty(),
+        "no transcript anywhere names no source instead of a missing file"
+    );
+}

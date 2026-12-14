@@ -39,6 +39,11 @@ describe("agent runtime state", () => {
     expect(runtimeStateFromSnapshot(null, { state, epoch: 1, reason: "saved" })?.state).toBe(state);
   });
 
+  it("does not read notice when the previous snapshot is null and the next epoch is missing", () => {
+    const next = { state: "loaded" as const } as AgentRuntimeState;
+    expect(runtimeStateFromSnapshot(null, next)?.state).toBe("loaded");
+  });
+
   it.each(states)("rejects an old epoch's %s event", (state) => {
     const current: AgentRuntimeState = { state: "loaded", epoch: 4 };
     expect(runtimeStateFromEvent(current, authority, {
@@ -89,6 +94,12 @@ describe("agent runtime state", () => {
     const failed = { state: "degraded" as const, epoch: 2, reason: "ProcessExited: runtime exited" };
     expect(runtimeResponseDeadlinePending(failed)).toBe(false);
     expect(runtimeStatusPresentation(failed)).toMatchObject({ severity: "action_needed", canRetry: true });
+  });
+
+  it("hydrates a first snapshot when current is null even if epoch is omitted", () => {
+    const snapshot = { state: "loaded" } as AgentRuntimeState;
+    expect(() => runtimeStateFromSnapshot(null, snapshot)).not.toThrow();
+    expect(runtimeStateFromSnapshot(null, snapshot)?.state).toBe("loaded");
   });
 
   it("keeps non-runtime tabs silent and reports missing fault reasons honestly", () => {

@@ -47,6 +47,18 @@ impl ServiceContext {
         crate::service::provider_update::tab_became_idle(self, tab_id);
         self.apply_staged_model_switch_on_idle(tab_id);
         if changed {
+            let at_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            if let Some(tab) = self.mux.write().get_tab_mut(tab_id) {
+                crate::service::kpi_hooks::settle_tab_turn_duration(
+                    &mut tab.agent_runtime_state,
+                    at_ms,
+                );
+            }
+            // Forced idle is still a turn boundary (stop suppress / recovery).
+            self.on_agent_turn_settled(tab_id);
             self.record_turn_resume_edge(tab_id);
             crate::service::folder_trust_carryover::tab_became_idle(self.clone(), tab_id);
             self.emit_state_changed(MuxEmitCause::TabStatus);
