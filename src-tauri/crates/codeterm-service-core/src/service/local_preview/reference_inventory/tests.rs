@@ -552,10 +552,13 @@ fn an_unnamed_own_board_opens_without_vouching_for_outside_items() {
 #[test]
 fn the_source_of_an_own_svg_opens_once_the_chat_names_it() {
     let (fixture, tab, _) = fixture();
-    let root = codeterm_local_preview::html_preview::preview_test_root(fixture.temp.path());
+    let work = tempfile::tempdir().unwrap();
+    let root = codeterm_local_preview::html_preview::preview_test_root(work.path());
+    fixture.service.mux.write().get_tab_mut(&tab).unwrap().cwd =
+        Some(root.to_string_lossy().into_owned());
     let icon = root.join("icon.svg");
     std::fs::write(&icon, "<svg/>").unwrap();
-    let log = fixture.temp.path().join("own.jsonl");
+    let log = root.join("own.jsonl");
     append(&log, "nothing named yet");
     let open = |kind: &str| {
         super::super::read(

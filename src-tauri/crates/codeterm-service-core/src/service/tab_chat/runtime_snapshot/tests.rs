@@ -627,9 +627,12 @@ fn disk_transcript_survives_restart_without_replay_and_with_resume_refusal() {
         ));
         if refuse_resume {
             let failure = result.unwrap_err();
-            assert!(failure.to_string().contains(
-                "Opaque agent could not resume the session: ProviderRefused: opaque resume cause"
-            ));
+            let message = failure.to_string();
+            assert!(
+                message.contains("Opaque agent could not resume the session: opaque resume cause"),
+                "{message}"
+            );
+            assert!(!message.contains("ProviderRefused"), "{message}");
             let epoch = session.context.lock().epoch;
             session.state.lock().degrade(epoch, &failure);
         } else {
