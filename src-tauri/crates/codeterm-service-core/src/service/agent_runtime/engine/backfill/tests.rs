@@ -1,4 +1,5 @@
 use super::*;
+use crate::lock_hold::TimedMutex;
 use crate::service::agent_runtime::model::{ItemCache, RuntimeState};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -10,30 +11,33 @@ fn session() -> (Session, u64) {
     let mut state = RuntimeState::unloaded(Some(THREAD.into()));
     let epoch = state.begin();
     let session = Session {
-        account: Mutex::new("default".into()),
+        account: TimedMutex::new("session.account", "default".into()),
         invocation: Mutex::new(None),
         recovery: Default::default(),
         update_generation: std::sync::atomic::AtomicU64::new(0),
         update_recovery_available: std::sync::atomic::AtomicBool::new(false),
         provider: "fixture".into(),
         adapter: Mutex::new(None),
-        context: Mutex::new(RuntimeContext {
-            restricted_cli: None,
-            host_owned: Default::default(),
-            epoch,
-            tab_id: "tab".into(),
-            binding_nonce: "nonce".into(),
-            thread_id: Some(THREAD.into()),
-            ..Default::default()
-        }),
+        context: TimedMutex::new(
+            "session.context",
+            RuntimeContext {
+                restricted_cli: None,
+                host_owned: Default::default(),
+                epoch,
+                tab_id: "tab".into(),
+                binding_nonce: "nonce".into(),
+                thread_id: Some(THREAD.into()),
+                ..Default::default()
+            },
+        ),
         controls_confirmation: Mutex::new(None),
         control_changes: tokio::sync::watch::channel(()).0,
         reverted_thread: Mutex::new(None),
         completions: Mutex::new(Default::default()),
-        state: Mutex::new(state),
+        state: TimedMutex::new("session.state", state),
         cache: Mutex::new(ItemCache::default()),
         auth: Mutex::new(RuntimeAuthState::SignedIn),
-        login: Mutex::new(Default::default()),
+        login: TimedMutex::new("session.login", Default::default()),
         credential_stamp: Mutex::new(None),
         thread_loaded: std::sync::atomic::AtomicBool::new(false),
         stream_progress: tokio::sync::watch::channel(0).0,

@@ -565,7 +565,8 @@ fn complete(
             return;
         }
         let result = result.and_then(|outcome| {
-            let target = operation.target.lock();
+            // `target_launched` takes this lock under mux, so it is never held while waiting for mux.
+            let target = operation.target.lock().clone();
             let current = svc.mux.read();
             let bound = current.get_tab(&state.tab_id).is_some_and(|tab| {
                 outcome.tab_id == state.tab_id && outcome.provider == state.provider

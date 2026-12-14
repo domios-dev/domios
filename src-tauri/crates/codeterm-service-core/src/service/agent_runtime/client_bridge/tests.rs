@@ -797,7 +797,7 @@ fn client_refusal_rpc_data_carries_provider_neutral_reason_without_changing_mess
 fn write_commit_releases_context_and_reports_committed_supersession_honestly() {
     let (_temp, root) = root();
     let expected = context(&root);
-    let current = Mutex::new(expected.clone());
+    let current = TimedMutex::new("session.context", expected.clone());
     let path = root.join("committed");
     current.lock().active_turn_id = Some("foreign".into());
     assert!(commit_scoped_write(&current, &expected, &mut || {
@@ -837,7 +837,7 @@ fn superseded_unix_write_syncs_parent_before_reporting_committed() {
     let (_temp, root) = root();
     let handle = open_root(&root);
     let expected = context(&root);
-    let current = Mutex::new(expected.clone());
+    let current = TimedMutex::new("session.context", expected.clone());
     let syncs = std::cell::Cell::new(0);
     let relative = Path::new("durable");
     let message = fs::write_with_sync(
@@ -922,7 +922,7 @@ fn unix_committed_sync_failure_reports_written_even_when_superseded() {
         let (_temp, root) = root();
         let handle = open_root(&root);
         let expected = context(&root);
-        let current = Mutex::new(expected.clone());
+        let current = TimedMutex::new("session.context", expected.clone());
         let message = fs::write_with_sync(
             &root,
             &handle,
