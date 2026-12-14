@@ -64,8 +64,13 @@ export function sentAnswerText(content: string): string | undefined {
   return lines.join("\n");
 }
 
+/** One question in one line, so that the answer is never read as part of it. */
+export function askedQuestionLine({ question, answer }: AskedQuestion): string {
+  return answer ? `${question} → ${answer}` : question;
+}
+
 export function askedQuestionLabel(event: ToolEvent): string | undefined {
   return askedQuestions(event)
-    ?.map(({ question, answer }) => answer ? `${question} ${answer}` : question)
+    ?.map(askedQuestionLine)
     .join(" · ");
 }

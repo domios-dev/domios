@@ -117,6 +117,14 @@ fn an_answer_a_button_cannot_carry_opens_the_tab() {
 }
 
 #[test]
+fn a_long_plan_is_shortened_at_a_line_end() {
+    assert_eq!(opening(" short plan\n"), "short plan");
+    let text = opening(&"step → done\n".repeat(200));
+    assert!(text.chars().count() < 700);
+    assert!(text.lines().rev().skip(1).all(|line| line == "step → done"));
+}
+
+#[test]
 fn request_keys_name_one_request() {
     assert_eq!(request_key("one"), request_key("one"));
     assert_ne!(request_key("one"), request_key("two"));

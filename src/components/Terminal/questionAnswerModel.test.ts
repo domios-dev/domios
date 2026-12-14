@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PromptQuestionItem } from "../../lib/types";
 import {
-  answersOnClick, answerWithText, isTypedAnswer, optionDetail, questionAnswerPayload, toggleAnswer, type QuestionDrafts,
+  answersOnClick, answerWithText, isTypedAnswer, namesCommand, numberedOption, optionDetail, questionAnswerPayload, questionPlaceholder, removeCustom,
+  toggleAnswer, type QuestionDrafts,
 } from "./questionAnswerModel";
 
 const color: PromptQuestionItem = { id: "color", header: "Color", question: "Which color?", options: [{ label: "Red" }, { label: "Blue" }] };
@@ -56,11 +57,36 @@ test("composer text reaches a secret question only as a hidden answer, after the
   assert.equal(questionAnswerPayload([secret, color], typed([secret, color], both, "Blue")), payload({ key: "hunter2", color: "Blue" }));
 });
 
-test("files, quotes and commands are messages, a path is an answer", () => {
-  const draft = { text: "Green", attachments: 0, quoted: false, hasCapsules: false };
+test("a lone number means the option with that number, when there is one", () => {
+  assert.equal(questionAnswerPayload([color], typed([color], {}, "2")), payload({ color: "Blue" }));
+  assert.equal(questionAnswerPayload([color], typed([color], {}, "3")), payload({ color: "3" }));
+  assert.equal(questionAnswerPayload([sizes], typed([sizes], toggleAnswer({}, sizes, "S"), "2")), payload({ sizes: ["S", "M"] }));
+  const counts: PromptQuestionItem = { id: "n", header: "N", question: "How many?", options: [{ label: "2" }, { label: "1" }] };
+  assert.equal(questionAnswerPayload([counts], typed([counts], {}, "1")), payload({ n: "1" }));
+  assert.equal(numberedOption(color, "0"), undefined);
+});
+
+test("where several choices are allowed every typed text is one more choice", () => {
+  const both = typed([sizes], typed([sizes], toggleAnswer({}, sizes, "S"), "XL"), "XXL");
+  assert.equal(questionAnswerPayload([sizes], both), payload({ sizes: ["S", "XL", "XXL"] }));
+  assert.equal(questionAnswerPayload([sizes], removeCustom(both, sizes, "XL")), payload({ sizes: ["S", "XXL"] }));
+});
+
+test("the placeholder offers own words only where they are accepted", () => {
+  assert.equal(questionPlaceholder([{ ...color, allowCustom: false }]), "Choose above");
+  assert.equal(questionPlaceholder([{ ...color, allowCustom: false }, sizes]), "Choose above or type your answer");
+});
+
+test("only a command the agent has counts as one", () => {
+  const commands = [{ name: "/compact" }, { name: "/review" }];
+  assert.equal(namesCommand("/compact now", commands), true);
+  for (const text of ["/README.md", "/tmp/out", "compact", "/unknown"]) assert.equal(namesCommand(text, commands), false);
+});
+
+test("files, quotes and commands are messages", () => {
+  const draft = { text: "Green", attachments: 0, quoted: false, hasCapsules: false, command: false };
   assert.equal(isTypedAnswer(draft), true);
-  assert.equal(isTypedAnswer({ ...draft, text: "/tmp/out" }), true);
-  assert.equal(isTypedAnswer({ ...draft, text: "/compact now" }), false);
+  assert.equal(isTypedAnswer({ ...draft, command: true }), false);
   assert.equal(isTypedAnswer({ ...draft, attachments: 1 }), false);
   assert.equal(isTypedAnswer({ ...draft, quoted: true }), false);
   assert.equal(isTypedAnswer({ ...draft, hasCapsules: true }), false);

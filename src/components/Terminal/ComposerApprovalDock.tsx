@@ -281,7 +281,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
     return <UrlElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />;
   }
   if (prompt.elicitation?.mode === "questions") {
-    return <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} onRespond={onRespond} />;
+    return <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} active={active} onRespond={onRespond} />;
   }
 
   const diffs = prompt.file_diffs?.length ? prompt.file_diffs : undefined;

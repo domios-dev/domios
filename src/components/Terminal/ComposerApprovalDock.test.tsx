@@ -188,7 +188,7 @@ test("several questions toggle their options and one button sends them once", as
   try {
     await act(async () => root.render(<ComposerApprovalDock prompt={prompt} tabId="q-tab" active onRespond={async (v) => { calls.push(v); }} />));
     assert.equal(host.querySelectorAll("input").length, 0);
-    const button = (label: string) => [...host.querySelectorAll("button")].find((item) => item.textContent?.startsWith(label))!;
+    const button = (label: string) => [...host.querySelectorAll("button")].find((item) => item.textContent?.includes(label))!;
     assert.equal([...host.querySelectorAll("button")].some((item) => /^(Submit|Cancel)$/.test(item.textContent ?? "")), false);
     assert.equal(button("Answer").disabled, true);
     await act(async () => button("Alpha").click());

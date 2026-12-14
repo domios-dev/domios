@@ -114,6 +114,46 @@ fn a_restored_condition_whose_tab_is_gone_resolves() {
 }
 
 #[test]
+fn questions_of_the_previous_run_end_once_and_their_channel_message_closes() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(persist::FILE_NAME);
+    let tab_link = vec![NotificationAction::Url {
+        label: "Open tab".into(),
+        value: "domios://tab/tab-live".into(),
+    }];
+    let asked: Vec<String> = {
+        let mut store = NotificationStore::open_persisted(path.clone(), 10);
+        sticky_prompt(&mut store, "tab-live");
+        [prompt_actions(), tab_link]
+            .into_iter()
+            .map(|actions| {
+                let id = store.add_ext(
+                    "opaque title".into(),
+                    None,
+                    NotificationSeverity::Warning,
+                    provenance("tab-live"),
+                    Ask::about(TabCondition::AgentQuestion, Some(actions)),
+                    Some(true),
+                    Some(NotifyLevel::ActionNeeded),
+                );
+                store.remember_channel_placement(&id, "telegram", &id);
+                id
+            })
+            .collect()
+    };
+
+    let mut restarted = NotificationStore::open_persisted(path, 10);
+    assert_eq!(restarted.end_restored_questions(), 2);
+    assert_eq!(restarted.list(true).len(), 1, "a screen prompt stays");
+    assert_eq!(restarted.take_ended_questions(), asked);
+    assert!(restarted.take_ended_questions().is_empty());
+    for id in &asked {
+        assert!(restarted.notification(id).unwrap().resolved);
+        assert!(restarted.spent_question(id).is_some());
+    }
+}
+
+#[test]
 fn an_unreadable_store_is_kept_aside_not_overwritten() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(persist::FILE_NAME);

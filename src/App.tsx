@@ -505,6 +505,7 @@ function AppInner() {
       const detail = (e as CustomEvent<{ tabId?: string; workspaceId?: string }>).detail;
       const tabId = detail?.tabId;
       if (!tabId) return;
+      if (stateRef.current.tabs[tabId]?.hidden) workerFocusStore.focus(tabId);
       setExtensionsOpen(false);
       const workspaceId = detail.workspaceId ?? stateRef.current.workspaces.find((ws) => ws.tabs.includes(tabId))?.id;
       if (workspaceId) selectAiHelperTab(workspaceId, tabId, setActiveTab, setFocusedTab);

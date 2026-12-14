@@ -439,7 +439,7 @@ function ChatComposerImpl({
     return restored;
   }, []);
   const prewriteRefusal = useComposerPrewriteRefusal({ tabId, input, restoreDraft: restoreRefusedDraft, accountRecheckKey, onRefusal: flagComposerError });
-  const openQuestion = useComposerQuestion({ tabId, input, textareaRef, restore: restoreRefusedDraft, prepend: setInput, remember: recall.remember, onWillSendMessage, addOptimistic, observeChatSendStatus, showComposerError });
+  const openQuestion = useComposerQuestion({ tabId, input, commands, textareaRef, restore: restoreRefusedDraft, prepend: setInput, remember: recall.remember, onWillSendMessage, addOptimistic, observeChatSendStatus, showComposerError });
   useComposerInsertions(tabId, capsules.insertContext);
   const reply = useComposerReply(tabId, flagComposerError, refocusComposer, keepReplyInline);
   const hasDraftContent = input.length > 0
@@ -613,20 +613,20 @@ function ChatComposerImpl({
     if (!sendPolicy.allowed) return;
     const draft = buildDraft(extraAttachments, canonical);
     if (sendUnavailableReason) { if (draft) flagComposerError(sendUnavailableReason); return; }
-    if (!draft) return;
+    if (!draft) { openQuestion.submit(); return; }
     const { text, allAttachments, recordedVoiceAttachments, quoted } = draft;
-    if (openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null)) {
+    const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
+      text,
+      hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
+      hasReply: quoted !== null,
+    });
+    if (openQuestion.take(text, allAttachments.length + recordedVoiceAttachments.length, quoted !== null, compactAction.kind !== "none")) {
       setExpandedEditor(false); setInput(""); if (textareaRef.current) textareaRef.current.value = ""; refocusComposer();
       return; }
     const target = { expectedRecipient: sendPolicy.recipient };
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
     if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
-    const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
-      text,
-      hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
-      hasReply: quoted !== null,
-    });
     if (compactAction.kind === "refused") { flagComposerError(compactAction.reason); return; }
     if (compactAction.kind === "compact") {
       const portable = capsules.toPortable(text);
@@ -660,7 +660,7 @@ function ChatComposerImpl({
     if (duplicate) return;
     lastSendRef.current = { text: dupKey, at: Date.now() };
     pendingDraftsRef.current.add(dupKey);
-    secureInput.notePlainChatSubmitted();
+    secureInput.notePlainChatSubmitted(); openQuestion.passedBy();
     onWillSendMessage(text);
     const voicePendingContent = recordedVoiceAttachments.map(path => formatAttachmentMarker(path, "voice", "voice")).join("\n");
     const replyPreview = quoted

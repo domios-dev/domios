@@ -21,7 +21,7 @@ afterEach(async () => { await cleanup?.(); cleanup = null; });
 
 const flush = () => act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
 
-async function mount(elicitation: Questions, onRespond: RespondPrompt) {
+async function mount(elicitation: Questions, onRespond: RespondPrompt, attachments: string[] = []) {
   const sent: string[] = [];
   __setInvokeForTest((async (command: string, args?: Record<string, unknown>) => {
     if (command === "chat_send_text") sent.push(String((args?.request as { text?: string } | undefined)?.text ?? args?.text));
@@ -40,10 +40,10 @@ async function mount(elicitation: Questions, onRespond: RespondPrompt) {
     const [open, setOpen] = useState(true);
     close = () => setOpen(false);
     return <MuxStateStoreContext.Provider value={store}>
-      <ChatComposer tabId={tab.id} tabProvider={null} pendingPrompt={null} attachments={[]} addAttachments={() => {}} removeAttachment={() => {}}
+      <ChatComposer tabId={tab.id} tabProvider={null} pendingPrompt={null} attachments={attachments} addAttachments={() => {}} removeAttachment={() => {}}
         clearAttachments={() => {}} handlePasteEvent={() => {}} onWillSendMessage={() => {}} addOptimistic={() => "o"} updateOptimistic={() => {}}
         observeChatSendStatus={() => {}} showComposerError={() => {}}
-        promptDock={open ? <QuestionElicitationDock elicitation={elicitation} tabId={tab.id} onRespond={onRespond} /> : null} />
+        promptDock={open ? <QuestionElicitationDock elicitation={elicitation} tabId={tab.id} active onRespond={onRespond} /> : null} />
     </MuxStateStoreContext.Provider>;
   }
   await act(async () => root.render(<Harness />));
@@ -55,15 +55,22 @@ async function mount(elicitation: Questions, onRespond: RespondPrompt) {
     __setListenForTest(null);
   };
   const el = host.querySelector<HTMLTextAreaElement>('[data-testid="chat-composer"]')!;
+  const write = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  /** True when the digit was taken as an answer instead of text. */
+  const press = async (digit: string) => {
+    const event = new KeyboardEvent("keydown", { key: digit, code: `Digit${digit}`, bubbles: true, cancelable: true });
+    await act(async () => { el.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
   const type = async (text: string) => {
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await write(text);
     await act(async () => { el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })); });
     await flush();
   };
-  return { el, host, sent, type, close: () => act(async () => close()) };
+  return { el, host, sent, type, write, press, close: () => act(async () => close()) };
 }
 
 it("sends typed text as the answer to the open question, and as a message once it closed", async () => {
@@ -143,6 +150,41 @@ it("keeps typed text in the first open question until every question has an answ
   await chat.type("Green");
   expect(answers).toEqual([]);
   expect(chat.host.querySelector('[aria-label="Question"]')?.textContent).toContain("Green");
+  await chat.type("");
+  expect(answers).toEqual([]);
   await chat.type("XL");
+  expect(answers).toEqual([]);
+  await chat.type("");
   expect(answers).toEqual([JSON.stringify({ action: "answer", answers: { q: "Green", r: "XL" } })]);
+});
+
+it("adds typed text as one more choice and waits for the person to send", async () => {
+  const answers: string[] = [];
+  const sizes: Questions = { ...color, questions: [{ id: "s", header: "Sizes", question: "Which sizes?", multiSelect: true, options: [{ label: "S" }, { label: "M" }] }] };
+  const chat = await mount(sizes, async (value) => { answers.push(value); });
+  await chat.press("2");
+  await chat.type("XL");
+  expect(answers).toEqual([]);
+  await chat.type("");
+  expect(answers).toEqual([JSON.stringify({ action: "answer", answers: { s: ["M", "XL"] } })]);
+});
+
+it("takes a digit in the empty composer as the option with that number, and in a draft as text", async () => {
+  const answers: string[] = [];
+  const chat = await mount(color, async (value) => { answers.push(value); });
+  expect(await chat.press("3")).toBe(false);
+  await chat.write("top ");
+  expect(await chat.press("2")).toBe(false);
+  expect(answers).toEqual([]);
+  await chat.write("");
+  expect(await chat.press("2")).toBe(true);
+  expect(answers).toEqual([JSON.stringify({ action: "answer", answers: { q: "Blue" } })]);
+});
+
+it("sends a message with a file its normal way and says that the question is still open", async () => {
+  const answers: string[] = [];
+  const chat = await mount(color, async (value) => { answers.push(value); }, ["/w/a.txt"]);
+  await chat.type("See this file");
+  expect(answers).toEqual([]);
+  expect(chat.host.querySelector('[aria-label="Question"] [role="status"]')?.textContent).toContain("still open");
 });

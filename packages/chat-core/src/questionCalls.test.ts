@@ -24,7 +24,7 @@ test("each answer is taken from beside its own question", () => {
     { question: "Which color?", answer: 'Red, "dark"' }, { question: "Which size?", answer: "Small" },
   ]);
   assert.equal(askedQuestionLabel(call({ ...two, answers: { "Which color?": "Blue", "Which size?": ["S", "M"] } })),
-    "Which color? Blue · Which size? S, M");
+    "Which color? → Blue · Which size? → S, M");
 });
 
 test("a secret answer never shows, whichever way the provider marks the question", () => {

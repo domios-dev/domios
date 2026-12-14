@@ -798,7 +798,8 @@ impl ServiceContext {
     }
 }
 
-const QUESTION_CLOSED: &str = "This question is already closed. Open the tab to see the answer.";
+const QUESTION_CLOSED: &str =
+    "This question is already closed, so your answer was not used. Open the tab to see what the agent does now.";
 
 /// What a channel must say when the tap did not answer the question.
 fn channel_refusal(label: &str, result: &serde_json::Value) -> Option<String> {

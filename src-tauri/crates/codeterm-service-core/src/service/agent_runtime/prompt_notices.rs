@@ -133,6 +133,10 @@ impl Opened {
             Some(questions) => question_answers::question_text(questions),
             None => self.prompt.question.clone(),
         };
+        let asked = match &self.document {
+            Some(document) => format!("{asked}\n\n{}", opening(document)),
+            None => asked,
+        };
         if answerable {
             asked
         } else if self.secret() {
@@ -167,6 +171,18 @@ impl Opened {
             None => format!("{}: {asked}", self.title()),
         }
     }
+}
+
+/// The start of a plan, cut at a line end; the whole text is in the tab.
+fn opening(document: &str) -> String {
+    const LIMIT: usize = 600;
+    let document = document.trim();
+    let Some((end, _)) = document.char_indices().nth(LIMIT) else {
+        return document.to_owned();
+    };
+    let start = &document[..end];
+    let start = start.rfind('\n').map_or(start, |line| &start[..line]);
+    format!("{}\n… Open the tab to read all of it.", start.trim_end())
 }
 
 /// A short name for one open request, so a late answer cannot reach the next one.

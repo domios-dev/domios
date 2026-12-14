@@ -53,7 +53,7 @@ impl ServiceContext {
             title,
             Some(body),
             Some("warning"),
-            Ask::offering(Some(actions)),
+            Ask::about(TabCondition::AgentQuestion, Some(actions)),
             Some(true),
             NotificationOrigin::local_tab(tab_id.into()),
             PushIntent {
@@ -70,6 +70,12 @@ impl ServiceContext {
         if closed {
             self.announce_resolved(&[id.to_owned()]);
         }
+    }
+
+    /// Rewrites the messages of questions that a restart ended, now that a channel can.
+    pub(crate) fn close_ended_questions(&self) {
+        let ended = self.notif.lock().take_ended_questions();
+        self.announce_resolved(&ended);
     }
 
     pub fn reconcile_notification_questions(&self) {

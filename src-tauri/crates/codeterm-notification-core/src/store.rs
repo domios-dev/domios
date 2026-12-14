@@ -216,6 +216,7 @@ pub struct NotificationStore {
     conditions: ConditionLedger,
     answer_claims: HashMap<String, AnswerClaim>,
     superseded: Vec<String>,
+    ended_questions: Vec<String>,
     persistence: Option<Persistence>,
 }
 
@@ -264,6 +265,7 @@ impl NotificationStore {
             conditions: ConditionLedger::default(),
             answer_claims: HashMap::new(),
             superseded: Vec::new(),
+            ended_questions: Vec::new(),
             persistence: None,
         }
     }
@@ -382,6 +384,8 @@ impl NotificationStore {
         title: &str,
         body: Option<&str>,
     ) -> Option<String> {
+        // Two questions may be open at once, even with the same words.
+        let condition = condition.filter(|condition| *condition != TabCondition::AgentQuestion);
         let (Some(condition), Some(tab_id)) = (condition, provenance.tab_id.clone()) else {
             return None;
         };
@@ -451,6 +455,29 @@ impl NotificationStore {
             .into_iter()
             .flat_map(|(tab_id, condition)| self.resolve_tab_condition(&tab_id, condition))
             .collect()
+    }
+
+    /// The agents that asked these questions stopped with the previous daemon.
+    /// Their channel messages are closed by `take_ended_questions`.
+    pub fn end_restored_questions(&mut self) -> usize {
+        let mut tabs: Vec<String> = self
+            .notifications
+            .iter()
+            .filter(|n| !n.resolved && n.condition == Some(TabCondition::AgentQuestion))
+            .filter_map(|n| n.tab_id.clone())
+            .collect();
+        tabs.sort_unstable();
+        tabs.dedup();
+        for tab in tabs {
+            let ended = self.resolve_tab_condition(&tab, TabCondition::AgentQuestion);
+            self.ended_questions.extend(ended);
+        }
+        self.ended_questions.len()
+    }
+
+    /// Once a channel is connected; a second call finds none.
+    pub fn take_ended_questions(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.ended_questions)
     }
 
     /// Latch for a condition routed away from the user: only the first
