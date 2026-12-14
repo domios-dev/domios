@@ -77,6 +77,12 @@ An epoch change drops the maps. Downstream readers use the maps and the events, 
 
 History reconcile updates the maps. It does not confirm a send and it does not replay a failed batch.
 
+### Finished rows
+
+The host owns every finished row: its content, its place, and whether a later event repeats it. It drops an unchanged repeat, updates a changed row in place, and refuses to show a finished tool as running again. This also holds for a row that left the live cache, within the identity budget.
+
+Plugin state holds only what is unfinished: the active turn, open text, running tools and background work, and unresolved requests. Beside these it may keep bounded identities that later events depend on: ended turn ids, delivery evidence, child chats, and text offsets within the current turn. When running work does not fit, the plugin drops the payload and keeps the identity; an update then leaves out the dropped fields and the host keeps the ones it has. Work is never reported as failed or interrupted because the state was full.
+
 ## Batch mapping
 
 ```
@@ -115,6 +121,7 @@ Bounds are per tab and per runtime epoch. Overflow is amortized: the host trunca
 | Plugin state blob, until `mapFrames` | 256 KiB per batch | Bookkeeping failure. A per-row text cap is not a total budget |
 | Scratch, once `mapFrames` owns mapping | 64 KiB | Bookkeeping failure. The host keeps the previous scratch |
 | Item maps | 1000 live items or 8 MiB of item text, first reached | Heavy text keeps its tail. The oldest closed items retire. The process stays up |
+| Remembered identities of rows that left the cache | 8192 | The oldest is forgotten. A later repeat of it is shown as a new row |
 | Outstanding server requests | 64 | The excess request gets an immediate protocol error. The process stays up |
 
 This contract introduces the broadcast floor and the total serialized budget: the plugin keeps the state blob at 192 KiB so a batch stays under the 256 KiB host ceiling, until `mapFrames` removes the blob. A runtime epoch emits at most one visible bookkeeping warning, even when successful batches separate failures.
