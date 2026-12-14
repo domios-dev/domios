@@ -153,14 +153,19 @@ function uniqueRows<T extends NormalizedChatMessage>(
   return [...known.values()];
 }
 
+/** One batch in the order the server gave it; a missing sequence never moves a row. */
+export function inServerOrder<T extends NormalizedChatMessage>(rows: readonly T[]): T[] {
+  return rows.every(row => row.seq != null)
+    ? [...rows].sort((left, right) => left.seq! - right.seq!) : [...rows];
+}
+
 /** Known IDs keep their slot; a new row lands before the next incoming row already merged. */
 export function mergeById<T extends NormalizedChatMessage>(
   prev: T[],
   incoming: T[],
   mode: ReconcileMode = "delta",
 ): T[] {
-  const ordered = uniqueRows(incoming, mode)
-    .sort((left, right) => left.seq != null && right.seq != null ? left.seq - right.seq : 0);
+  const ordered = inServerOrder(uniqueRows(incoming, mode));
   return mergeBatchesById([prev, ordered], (index) => (index === 0 ? "delta" : mode));
 }
 

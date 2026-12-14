@@ -620,6 +620,18 @@
             ],
             [
               "isMeta"
+            ],
+            [
+              "isCompactSummary"
+            ],
+            [
+              "apiBlockIndex"
+            ],
+            [
+              "message"
+            ],
+            [
+              "attachment"
             ]
           ]
         }

@@ -1,0 +1,101 @@
+import { act, useRef, type MutableRefObject } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, it } from "vitest";
+import { transcriptRowCount, transcriptRows, type NormalizedChatMessage, type TimelineItem } from "@codeterm/chat-core";
+import { timelineSourceIds } from "./chatPagingModel";
+import { clearTranscriptWindows, commitTranscriptBatch, readTranscriptWindow, useTranscriptWindow } from "./transcriptStore";
+import { useChatWindowView } from "./useChatWindowView";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const MB = 1024 * 1024;
+const KEY = "huge:session";
+const authority = { sourceSessionId: "huge", sessionBindingNonce: "nonce" };
+let root: Root | undefined;
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = undefined;
+  clearTranscriptWindows();
+});
+
+/** Every page boundary falls inside a run of the same tool, so an older page always extends a shown row. */
+const storedPage = (index: number): NormalizedChatMessage[] => Array.from({ length: 20 }, (_, at) => {
+  const id = `p${index}-${at}`;
+  return at < 2 || at > 17
+    ? { id, type: "tool_call", content: "", toolId: id, toolName: "Bash", toolKind: "command", toolSummary: id, toolInput: { command: id } }
+    : { id, type: at % 2 ? "assistant" : "user", content: id };
+});
+
+async function mount(pages: number, pageAt = storedPage) {
+  let view!: ReturnType<typeof useChatWindowView>;
+  let followTail!: MutableRefObject<boolean>;
+  let reads = 0;
+  commitTranscriptBatch(KEY, { kind: "snapshot", authority, range: { start: (pages - 1) * MB, end: pages * MB }, rows: pageAt(pages - 1) });
+  const loadOlderPage = async (before: number) => {
+    reads++;
+    const start = before - MB;
+    const rows = pageAt(start / MB);
+    const outcome = commitTranscriptBatch(KEY, { kind: "backfill", authority, range: { start, end: before }, rows }, !followTail.current);
+    return outcome === "adopted"
+      ? { cursor: start, consumedBytes: MB, rows: rows.length, messages: transcriptRows(readTranscriptWindow(KEY).transcript) } : null;
+  };
+  function Harness() {
+    followTail = useRef(true);
+    const { anchorKey, transcript } = useTranscriptWindow(KEY);
+    view = useChatWindowView({ tabId: "huge", windowKey: KEY, transcript, anchorKey, followTailRef: followTail, loadOlderPage });
+    return null;
+  }
+  root = createRoot(document.createElement("div"));
+  await act(async () => root!.render(<Harness />));
+  const step = async (run: () => unknown) => {
+    reads = 0;
+    await act(async () => { await run(); });
+    return reads;
+  };
+  return { view: () => view, step };
+}
+
+const shownIds = (view: ReturnType<typeof useChatWindowView>) => view.enrichedMessages.map(entry => entry.msg.id);
+const sources = (view: ReturnType<typeof useChatWindowView>) =>
+  timelineSourceIds(view.enrichedMessages.map(entry => entry.item as TimelineItem));
+
+it("pages to the first message and back in bounded steps with bounded memory and every row once", async () => {
+  const pages = 120;
+  const chat = await mount(pages);
+  const seen = sources(chat.view());
+  let steps = 0;
+  while (chat.view().hasHiddenOlder || chat.view().canBackfillOlder) {
+    const first = shownIds(chat.view())[0];
+    expect(await chat.step(() => chat.view().loadOlder())).toBeLessThanOrEqual(8);
+    const shown = shownIds(chat.view());
+    expect(shown).toContain(first);
+    expect(new Set(shown).size).toBe(shown.length);
+    expect(transcriptRowCount(readTranscriptWindow(KEY).transcript)).toBeLessThan(1_200);
+    for (const id of sources(chat.view())) seen.add(id);
+    expect(++steps).toBeLessThan(pages);
+  }
+  expect(seen.size).toBe(pages * 20);
+  expect(sources(chat.view()).has("p0-0")).toBe(true);
+
+  const down = sources(chat.view());
+  for (let index = 0; chat.view().hasNewerMessages && index < pages; index++) {
+    expect(await chat.step(() => { chat.view().revealNewer(); })).toBeLessThanOrEqual(8);
+    expect(transcriptRowCount(readTranscriptWindow(KEY).transcript)).toBeLessThan(1_200);
+    for (const id of sources(chat.view())) down.add(id);
+  }
+  expect(down.size).toBe(pages * 20);
+  expect(sources(chat.view()).has(`p${pages - 1}-19`)).toBe(true);
+});
+
+it("stops after one bounded step over silent history and continues from the cursor", async () => {
+  // Pages 10-39 hold no rows at all.
+  const chat = await mount(50, index => index >= 10 && index < 40 ? [] : storedPage(index));
+  const reads: number[] = [];
+  let rested = false;
+  while (!sources(chat.view()).has("p9-10") && reads.length < 12) {
+    reads.push(await chat.step(() => chat.view().loadOlder()));
+    rested ||= chat.view().backfillNotice === "limit";
+  }
+  expect(Math.max(...reads)).toBeLessThanOrEqual(8);
+  expect(rested).toBe(true);
+  expect(sources(chat.view()).has("p9-10")).toBe(true);
+});

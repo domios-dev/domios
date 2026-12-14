@@ -172,6 +172,7 @@ export {
   type TranscriptSegment,
   type TranscriptState,
 } from "./transcript";
+export { releaseReadHistory, transcriptHole, trimReadingHistory, type TranscriptHole } from "./transcriptReading";
 export { attachToolResults, isRenderableChatMessage } from "./toolResults";
 export { countAddedLines, countRemovedLines, countAdded, countRemoved, type EditPair } from "./toolNormalize";
 export { parseCodexPatch, patchTextFromToolInput, type ParsedPatchFile } from "./toolPatches";
@@ -212,7 +213,7 @@ export {
   type UnwrappedShellCommand,
 } from "./shellComposition";
 export { type AgentActivityTree, type AgentMessageEdge, type AgentNode } from "./agentActivity";
-export { stabilizeTimelineItems } from "./timelineStability";
+export { keepShownRowIds, stabilizeTimelineItems } from "./timelineStability";
 export { buildToolPreview, type ToolPreview } from "./toolPreview";
 export {
   isSessionResetMessage,

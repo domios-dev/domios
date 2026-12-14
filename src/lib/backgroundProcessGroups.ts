@@ -16,6 +16,11 @@ export interface BackgroundProcessGroup {
   itemIds: string[];
 }
 
+/** The host saw this process by itself; no provider names the command that started it. */
+export function isObservedProcess(processId: string): boolean {
+  return processId.startsWith("os:");
+}
+
 const PLUMBING_EXECUTABLES = new Set([
   "tee",
   "cat",

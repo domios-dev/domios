@@ -33,6 +33,30 @@ fn queued(uuid: &str, mode: &str) -> Value {
 }
 
 #[test]
+fn a_result_without_its_call_reads_the_same_natively_and_in_js() {
+    if require_plugins().is_none() {
+        return;
+    }
+    let (native, js) = pair();
+    let jsonl = json!({
+        "type": "user", "sessionId": SESSION, "uuid": "r-1", "timestamp": "2026-01-01T00:00:00Z",
+        "message": { "role": "user", "content": [
+            { "type": "tool_result", "tool_use_id": "call-1", "content": "opaque", "is_error": true },
+        ]},
+    })
+    .to_string();
+    let rows = native.runtime_stored_history(SESSION, &jsonl).unwrap();
+    assert_eq!(
+        serde_json::to_value(&rows).unwrap(),
+        serde_json::to_value(js.runtime_stored_history(SESSION, &jsonl).unwrap()).unwrap()
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "call-1:result");
+    assert_eq!(rows[0].tool_id.as_deref(), Some("call-1"));
+    assert_eq!(rows[0].tool_result.as_deref(), Some("opaque"));
+}
+
+#[test]
 fn unanswered_turns_and_queued_prompts_read_the_same_natively_and_in_js() {
     if require_plugins().is_none() {
         return;
@@ -64,6 +88,65 @@ fn unanswered_turns_and_queued_prompts_read_the_same_natively_and_in_js() {
             "command",
             "command-output:text:0",
             "q-1-sent"
+        ]
+    );
+}
+
+#[test]
+fn notices_the_cli_wrote_read_the_same_natively_and_in_js_and_quotes_stay_messages() {
+    if require_plugins().is_none() {
+        return;
+    }
+    const NOTICE: &str = "<task-notification>\n<status>completed</status>\n</task-notification>";
+    const STOPPED: &str = "[Request interrupted by user]";
+    let named = |uuid: &str, content: &str, field: &str, value: Value| {
+        let mut record = user(uuid, content);
+        record[field] = value;
+        record
+    };
+    let mut beside = user("beside", "");
+    beside["message"]["content"] = json!([
+        { "type": "tool_result", "tool_use_id": "t", "content": "denied", "is_error": true },
+        { "type": "text", "text": "[Request interrupted by user for tool use]" },
+    ]);
+    let (native, js) = pair();
+    let jsonl = [
+        named(
+            "notice",
+            NOTICE,
+            "origin",
+            json!({ "kind": "task-notification" }),
+        ),
+        user("old-notice", NOTICE),
+        named("typed-notice", NOTICE, "promptSource", json!("sdk")),
+        user("quote", &format!("What is {NOTICE}?")),
+        user("stopped", STOPPED),
+        named("typed-stop", STOPPED, "origin", json!({ "kind": "human" })),
+        beside,
+    ]
+    .map(|record| record.to_string())
+    .join("\n");
+    let native_rows = native.runtime_stored_history(SESSION, &jsonl).unwrap();
+    let js_rows = js.runtime_stored_history(SESSION, &jsonl).unwrap();
+    assert_eq!(
+        serde_json::to_value(&native_rows).unwrap(),
+        serde_json::to_value(&js_rows).unwrap()
+    );
+    let kinds: Vec<_> = native_rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.kind.as_str()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("notice", "status"),
+            ("old-notice", "status"),
+            ("typed-notice", "user"),
+            ("quote", "user"),
+            ("stopped", "system"),
+            ("typed-stop", "user"),
+            ("t:result", "tool_result"),
+            ("beside:interrupted", "system"),
         ]
     );
 }

@@ -75,3 +75,16 @@ test("retrying a message the agent never got sends it once and keeps one bubble"
   const fresh = { id: "host-2", type: "user" as const, content: "opaque" };
   assert.deepEqual(visibleDeliveryRows([row, fresh], readChatSends(tab)), [fresh]);
 });
+
+test("a refused message with an attachment shows once, whatever path the host wrote in its row", async () => {
+  const { createTranscriptState, reduceTranscript, projectTranscript } = await import("@codeterm/chat-core");
+  const { deliveryProjectionSends } = await import("./chatDeliveryModel");
+  const refused: DeliverySend = { id: "bubble", correlationId: "first", content: "[image: shot.png] opaque", sentAtMs: 1700000000000,
+    status: { ...status, send_id: "host-1", state: "failed", error: "runtime_rejected_before_write: opaque" } };
+  const transcript = reduceTranscript(createTranscriptState(), {
+    kind: "snapshot", authority: { sourceSessionId: "session", sessionBindingNonce: "nonce" }, range: { start: 0, end: 100 },
+    rows: [{ id: "host-1", type: "user", content: "[image: /pad/shot-1.png] opaque", timestamp: "1700000000001" }],
+  }).state;
+  const projected = projectTranscript(transcript, deliveryProjectionSends([refused]));
+  assert.deepEqual(visibleDeliveryRows(projected.rows, [refused], projected.echoes).map((row) => row.id), ["bubble"]);
+});

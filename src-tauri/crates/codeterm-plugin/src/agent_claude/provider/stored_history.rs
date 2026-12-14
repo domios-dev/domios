@@ -4,6 +4,10 @@ use std::io::Read;
 use codeterm_types::agent::chat_types::{ChatAttachment, ChatMsg};
 use serde_json::{json, Value};
 
+use super::cli_notices::{
+    interruption_in, is_task_notification, task_notification_label, Interruption,
+};
+
 const HEAD_BYTES: u64 = 262_144;
 const MAX_TOOL_RESULT_CHARS: usize = 32_768;
 
@@ -131,10 +135,14 @@ fn with_queued_prompt(mut raw: Value) -> Value {
     }
     let message = json!({ "role": "user", "content": prompt });
     let sent_as = non_empty_str(attachment.get("source_uuid")).map(str::to_owned);
+    let named_mode = !mode.is_null();
     if let Some(record) = raw.as_object_mut() {
         record.remove("attachment");
         record.insert("type".into(), "user".into());
         record.insert("message".into(), message);
+        if named_mode {
+            record.insert("promptSource".into(), "queued".into());
+        }
         if let Some(uuid) = sent_as {
             record.insert("uuid".into(), uuid.into());
         }
@@ -179,6 +187,26 @@ impl UnansweredTurnReplies {
     }
 }
 
+fn interrupted_row(
+    id: String,
+    seq: i64,
+    interruption: &Interruption,
+    timestamp: Option<String>,
+) -> ChatMsg {
+    ChatMsg {
+        id,
+        seq,
+        kind: "system".into(),
+        system_subtype: Some("turn_interrupted".into()),
+        tool_input: interruption
+            .reason
+            .as_ref()
+            .map(|reason| json!({ "reason": reason })),
+        timestamp,
+        ..Default::default()
+    }
+}
+
 pub(super) fn runtime_stored_history(
     session_id: &str,
     records: &str,
@@ -199,6 +227,8 @@ pub(super) fn runtime_stored_history(
         let Ok(raw) = serde_json::from_str::<Value>(trimmed) else {
             continue;
         };
+        // A prompt queued during a turn is a person's text, whatever it says.
+        let written = raw["type"] == "user";
         let raw = with_queued_prompt(raw);
         let Some(obj) = raw.as_object() else {
             continue;
@@ -272,7 +302,32 @@ pub(super) fn runtime_stored_history(
                 }
                 continue;
             }
+            let interruption = msg
+                .get("content")
+                .filter(|_| written)
+                .and_then(|content| interruption_in(&raw, content));
+            if let Some(interruption) = interruption
+                .as_ref()
+                .filter(|found| found.beside_block.is_none())
+            {
+                seq += 1;
+                rows.push(interrupted_row(base_id, seq, interruption, timestamp));
+                continue;
+            }
             if let Some(content) = msg.get("content").and_then(Value::as_str) {
+                if is_task_notification(&raw, content) {
+                    seq += 1;
+                    rows.push(ChatMsg {
+                        id: base_id,
+                        seq,
+                        kind: "status".into(),
+                        system_subtype: Some("task_notification".into()),
+                        content: task_notification_label(content),
+                        timestamp,
+                        ..Default::default()
+                    });
+                    continue;
+                }
                 if content.is_empty() || is_image_display_metadata(content) {
                     continue;
                 }
@@ -293,7 +348,11 @@ pub(super) fn runtime_stored_history(
             let mut text_parts = Vec::new();
             let mut attachments = Vec::new();
             let mut image_index = 0usize;
-            for block in blocks {
+            let skipped = interruption.as_ref().and_then(|found| found.beside_block);
+            for (index, block) in blocks.iter().enumerate() {
+                if Some(index) == skipped {
+                    continue;
+                }
                 let Some(block_obj) = block.as_object() else {
                     continue;
                 };
@@ -302,17 +361,31 @@ pub(super) fn runtime_stored_history(
                         if let Some(tool_use_id) =
                             block_obj.get("tool_use_id").and_then(Value::as_str)
                         {
-                            if let Some(&row_idx) = tool_index_by_id.get(tool_use_id) {
-                                let is_err = block_obj.get("is_error").and_then(Value::as_bool)
-                                    == Some(true);
-                                let target = &mut rows[row_idx];
-                                target.tool_result =
-                                    Some(extract_tool_result_text(block_obj.get("content")));
-                                target.tool_error = Some(is_err);
-                                target.tool_status =
-                                    Some(if is_err { "error" } else { "completed" }.into());
-                                target.tool_pairing = Some("paired".into());
-                            }
+                            let is_err =
+                                block_obj.get("is_error").and_then(Value::as_bool) == Some(true);
+                            let row_idx = match tool_index_by_id.get(tool_use_id) {
+                                Some(&row_idx) => row_idx,
+                                None => {
+                                    // The call is in an earlier window; the chat joins them by tool id.
+                                    seq += 1;
+                                    rows.push(ChatMsg {
+                                        id: format!("{tool_use_id}:result"),
+                                        seq,
+                                        kind: "tool_result".into(),
+                                        tool_id: Some(tool_use_id.to_owned()),
+                                        timestamp: timestamp.clone(),
+                                        ..Default::default()
+                                    });
+                                    rows.len() - 1
+                                }
+                            };
+                            let target = &mut rows[row_idx];
+                            target.tool_result =
+                                Some(extract_tool_result_text(block_obj.get("content")));
+                            target.tool_error = Some(is_err);
+                            target.tool_status =
+                                Some(if is_err { "error" } else { "completed" }.into());
+                            target.tool_pairing = Some("paired".into());
                         }
                     }
                     Some("text") => {
@@ -355,14 +428,19 @@ pub(super) fn runtime_stored_history(
             if !content.is_empty() || !attachments.is_empty() {
                 seq += 1;
                 rows.push(ChatMsg {
-                    id: base_id,
+                    id: base_id.clone(),
                     seq,
                     kind: "user".into(),
                     content,
                     attachments: (!attachments.is_empty()).then_some(attachments),
-                    timestamp,
+                    timestamp: timestamp.clone(),
                     ..Default::default()
                 });
+            }
+            if let Some(interruption) = &interruption {
+                seq += 1;
+                let id = format!("{base_id}:interrupted");
+                rows.push(interrupted_row(id, seq, interruption, timestamp));
             }
             continue;
         }

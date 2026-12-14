@@ -1,5 +1,6 @@
 import type { ChatAttachment, ChatMsg, JsonValue, ParsedSessionRecord } from "@codeterm/plugin-sdk";
 import { isImageDisplayMetadata } from "./imageMetadata";
+import { storedNotice } from "../sdk-host/cliNotices.mjs";
 import type { ClaudeEntry } from "./session";
 import { unansweredTurnReplies, withQueuedPrompt } from "../sdk-host/transcriptRecords.mjs";
 
@@ -160,10 +161,12 @@ export function runtimeStoredRecords(
 ): ChatMsg[] {
   const normalized: StoredRecord[] = [];
   for (const record of records) {
-    if (record.oversized) {
+    const value = asObject(record.value);
+    // The host keeps a large record's message with its long strings cut; without one only a placeholder is left.
+    if (record.oversized && !value.message && !value.attachment) {
       normalized.push({
         row: record.row,
-        value: { uuid: `oversized-${record.offset}`, ...asObject(record.value), type: "oversized_record" },
+        value: { uuid: `oversized-${record.offset}`, ...value, type: "oversized_record" },
       });
     } else {
       normalized.push({ row: record.row, value: record.value });
@@ -448,6 +451,11 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
         }
         continue;
       }
+      const notice = storedNotice(raw, msg.content, baseId, timestamp);
+      if (notice.row) {
+        rows.push({ ...notice.row, seq: ++seq });
+        continue;
+      }
       if (typeof msg.content === "string") {
         if (!msg.content || isImageDisplayMetadata(toClaudeEntry(raw, msg.content))) continue;
         rows.push({
@@ -463,16 +471,27 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
       const textParts: string[] = [];
       const attachments: ChatAttachment[] = [];
       let imageIndex = 0;
-      for (const entry of msg.content) {
+      for (const [index, entry] of msg.content.entries()) {
+        if (index === notice.skipIndex) continue;
         const block = asObject(entry);
         if (block.type === "tool_result" && typeof block.tool_use_id === "string") {
-          const target = toolRowsById.get(block.tool_use_id);
-          if (target) {
-            target.toolResult = extractToolResultText(block.content);
-            target.toolError = block.is_error === true;
-            target.toolStatus = block.is_error === true ? "error" : "completed";
-            target.toolPairing = "paired";
+          let target = toolRowsById.get(block.tool_use_id);
+          if (!target) {
+            // The call is in an earlier window; the chat joins them by tool id.
+            target = {
+              id: `${block.tool_use_id}:result`,
+              seq: ++seq,
+              type: "tool_result",
+              content: "",
+              toolId: block.tool_use_id,
+              ...(timestamp ? { timestamp } : {}),
+            };
+            rows.push(target);
           }
+          target.toolResult = extractToolResultText(block.content);
+          target.toolError = block.is_error === true;
+          target.toolStatus = block.is_error === true ? "error" : "completed";
+          target.toolPairing = "paired";
           continue;
         }
         if (block.type === "text" && typeof block.text === "string") {
@@ -504,6 +523,7 @@ function projectClaudeRecords(sessionId: string, records: readonly StoredRecord[
           ...(timestamp ? { timestamp } : {}),
         });
       }
+      if (notice.after) rows.push({ ...notice.after, seq: ++seq });
       continue;
     }
 

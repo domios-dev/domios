@@ -32,7 +32,7 @@ import { useNeighborStatus } from "./neighborStatusStore";
 import { NeighborReceiveHere } from "./NeighborReceiveHere";
 import { grantSummary, useReceiverGrants } from "./neighborReceiverGrants";
 import { agentModelForBadge } from "../../lib/agentLabel";
-import { matchesModel } from "../Terminal/statusLinePickerModel";
+import { findCatalogueModel } from "../../lib/agentModelName";
 
 function conciergeState(status: ConciergeStatus | null, bound: boolean): { label: string; tone: "green" | "amber" | "muted" | "accent" } {
   if (conciergeNeedsAttention(status)) return { label: conciergeStatusLine(status), tone: "amber" };
@@ -95,7 +95,7 @@ export function NeighborFriendPage({ friend, locked, enabled, pending, section, 
   const provider = gateway?.agent_type ? providers.find(entry => entry.id === gateway.agent_type) : undefined;
   const model = gateway ? agentModelForBadge({ sessionModel: gateway.agent_session_model,
     providerResolvedModel: gateway.agent_provider_resolved_model, requestedModel: gateway.agent_requested_model }) : null;
-  const modelName = provider?.available_models.find(entry => matchesModel(entry, model))?.display_name ?? model;
+  const modelName = findCatalogueModel(provider?.available_models, model)?.display_name ?? model;
 
   const conciergeCard = useRef<HTMLDivElement>(null);
   useEffect(() => {

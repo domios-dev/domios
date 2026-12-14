@@ -1,10 +1,12 @@
+import { withoutRepeatedCommands } from "./commandEcho";
 import { projectTranscriptParts } from "./messageParts";
 import { placePendingSends } from "./sendPlacement";
 import { placeQueuedRows } from "./queuedPlacement";
-import { mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
+import { inServerOrder, mergeBatchesById, mergeById, reconcileRow, type ReconcileMode } from "./merge";
 import { reconcileSends, type ChatSend, type SendEcho, type UnloadedHistoryWindow } from "./sendOrder";
 import { timestampMs } from "./time";
 import { orderTimelineItems } from "./timelineOrder";
+import { refillShedPage } from "./transcriptReading";
 import type { NormalizedChatMessage } from "./types";
 
 /** Half-open source window; byte boundaries align to complete records. */
@@ -30,6 +32,10 @@ export interface TranscriptSegment {
   placement?: "oldest";
   /** Holds history the user paged in behind a gap; the retention bound never trims it. */
   pinned?: boolean;
+  /** Where the server put live rows that another segment's rows follow, by row id. */
+  places?: ReadonlyMap<string, ServerPlace>;
+  /** The rows went back to disk while older history is read; `range` says which page brings them back. */
+  shed?: boolean;
   rows: NormalizedChatMessage[];
 }
 
@@ -130,6 +136,106 @@ function orderedSegments(segments: TranscriptSegment[]): TranscriptSegment[] {
   });
 }
 
+/** A live user row keeps its send id and names the stored copy of the same message. */
+function storedTwinId(row: NormalizedChatMessage): string | undefined {
+  return row.type === "user" && row.runtimeSourceItemId && row.runtimeSourceItemId !== row.id
+    ? row.runtimeSourceItemId : undefined;
+}
+
+/** A row's place in one batch of the server: everything from `next` on in `order` comes after it. */
+interface ServerPlace {
+  order: readonly string[];
+  next: number;
+}
+
+/** Notes for each of `kept` what the server put after it, when that includes a row another segment holds. */
+function serverPlaces(
+  ordered: readonly NormalizedChatMessage[],
+  kept: readonly NormalizedChatMessage[],
+  isHeld: (id: string) => boolean,
+  previous?: ReadonlyMap<string, ServerPlace>,
+): ReadonlyMap<string, ServerPlace> | undefined {
+  const order: string[] = [];
+  const next = new Map<string, number>();
+  let lastHeld = -1;
+  for (const row of ordered) {
+    for (const id of [storedTwinId(row), row.id]) {
+      if (id === undefined) continue;
+      if (isHeld(id)) lastHeld = order.length;
+      order.push(id);
+    }
+    next.set(row.id, order.length);
+  }
+  const places = new Map<string, ServerPlace>();
+  for (const row of kept) {
+    const at = next.get(row.id);
+    const place = at !== undefined && at <= lastHeld ? { order, next: at } : previous?.get(row.id);
+    if (place) places.set(row.id, place);
+  }
+  return places.size > 0 ? places : undefined;
+}
+
+function isLiveSegment(segment: TranscriptSegment): boolean {
+  return segment.range == null && segment.placement !== "oldest";
+}
+
+/** Puts each live row before the nearest loaded row the server ordered after it. */
+function placeLiveRows(
+  rows: NormalizedChatMessage[],
+  segments: readonly TranscriptSegment[],
+): NormalizedChatMessage[] {
+  const live = segments.filter(isLiveSegment);
+  if (live.length === 0 || live.length === segments.length) return rows;
+  const held = segmentRowIds(segments.filter(segment => !isLiveSegment(segment)));
+  const slots = new Map<string, number>();
+  const results = new Map<string, number>();
+  rows.forEach((row, slot) => {
+    if (!held.has(row.id)) return;
+    slots.set(row.id, slot);
+    if (row.type === "tool_result" && row.toolId) results.set(row.toolId, slot);
+  });
+  const nearest = new Map<readonly string[], number[]>();
+  const slotAfter = (place: ServerPlace | undefined): number => {
+    if (!place) return Number.POSITIVE_INFINITY;
+    let found = nearest.get(place.order);
+    if (!found) {
+      found = new Array<number>(place.order.length + 1).fill(Number.POSITIVE_INFINITY);
+      for (let index = place.order.length - 1; index >= 0; index -= 1) {
+        found[index] = slots.get(place.order[index]) ?? found[index + 1];
+      }
+      nearest.set(place.order, found);
+    }
+    return found[place.next];
+  };
+  const target = new Map<string, number>();
+  for (const segment of live) {
+    let following = Number.POSITIVE_INFINITY;
+    for (let index = segment.rows.length - 1; index >= 0; index -= 1) {
+      const row = segment.rows[index];
+      const twin = storedTwinId(row);
+      const loaded = slots.get(row.id);
+      const copy = (twin ? slots.get(twin) : undefined)
+        ?? (row.type === "tool_call" && row.toolId ? results.get(row.toolId) : undefined);
+      following = loaded ?? copy ?? Math.min(following, slotAfter(segment.places?.get(row.id)));
+      if (loaded === undefined && Number.isFinite(following)) target.set(row.id, following);
+    }
+  }
+  if (target.size === 0) return rows;
+  const placed = new Map<number, NormalizedChatMessage[]>();
+  const rest: Array<{ row: NormalizedChatMessage; slot: number }> = [];
+  rows.forEach((row, slot) => {
+    const at = target.get(row.id);
+    if (at === undefined) {
+      rest.push({ row, slot });
+      return;
+    }
+    const group = placed.get(at);
+    if (group) group.push(row);
+    else placed.set(at, [row]);
+  });
+  return rest.flatMap(({ row, slot }) => [...(placed.get(slot) ?? []), row]);
+}
+
 const sourceRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 const orderedRowsCache = new WeakMap<TranscriptState, NormalizedChatMessage[]>();
 
@@ -142,10 +248,10 @@ export function transcriptSourceRows(state: TranscriptState): NormalizedChatMess
   const batches = expanded
     ? segments.map((segment) => segment.rows.filter((row) => !expanded.has(row.id)))
     : segments.map((segment) => segment.rows);
-  const rows = mergeBatchesById(
+  const rows = withoutRepeatedCommands(placeLiveRows(mergeBatchesById(
     batches,
     (index) => (segments[index].kind === "snapshot" ? "snapshot" : "delta"),
-  );
+  ), segments));
   sourceRowsCache.set(state, rows);
   return rows;
 }
@@ -170,7 +276,7 @@ function holdsHistoryGap(segment: TranscriptSegment): boolean {
 
 /** Ranged segments stay whole so the paging cursor cannot skip evicted rows;
  *  gap-paged segments stay whole so their gap row stays reachable. */
-function withRetentionBound(state: TranscriptState, limit: number): TranscriptState {
+function withRetentionBound(state: TranscriptState, limit: number, reading = false): TranscriptState {
   let evicted = 0;
   let kept = orderedSegments(state.segments).map((segment) => {
     if (segment.range != null || segment.rows.length <= limit || holdsHistoryGap(segment)) return segment;
@@ -179,7 +285,8 @@ function withRetentionBound(state: TranscriptState, limit: number): TranscriptSt
     return { ...segment, rows: segment.rows.slice(overflow) };
   });
   let total = kept.reduce((count, segment) => count + segment.rows.length, 0);
-  while (kept.length > 1 && total > limit) {
+  // A detached reader looks at those oldest windows; `trimReadingHistory` bounds them around the view instead.
+  while (!reading && kept.length > 1 && total > limit) {
     const oldest = kept[0];
     if (holdsHistoryGap(oldest) || total - oldest.rows.length < limit) break;
     total -= oldest.rows.length;
@@ -195,9 +302,10 @@ function committed(
   segments: TranscriptSegment[],
   outcome: TranscriptOutcome,
   limit: number,
+  reading = false,
 ): TranscriptResult {
   return {
-    state: withRetentionBound({ ...state, segments: orderedSegments(segments) }, limit),
+    state: withRetentionBound({ ...state, segments: orderedSegments(segments) }, limit, reading),
     outcome,
   };
 }
@@ -254,9 +362,12 @@ function applyUnrangedRows(
   if (targetIncoming.length === 0) return updatedSegments;
   const merged = mergeById(unrangedRows(state, placement), targetIncoming, mode);
   const pinned = state.segments.some((segment) => isTarget(segment) && segment.pinned === true);
+  const previous = new Map(state.segments.filter(isTarget).flatMap((segment) => [...(segment.places ?? [])]));
+  const places = placement === "oldest" ? undefined
+    : serverPlaces(inServerOrder(incoming), merged, (id) => externalIds.has(id), previous);
   return [
     ...updatedSegments.filter((segment) => !isTarget(segment)),
-    { kind, range: null, placement, rows: merged, ...(pinned ? { pinned } : {}) },
+    { kind, range: null, placement, rows: merged, ...(pinned ? { pinned } : {}), ...(places ? { places } : {}) },
   ];
 }
 
@@ -295,7 +406,8 @@ function stripUnrangedCovered(
       continue;
     }
     const rows = segment.rows.filter((row) => !coveredIds.has(row.id));
-    if (rows.length > 0) out.push({ ...segment, rows });
+    const places = serverPlaces(segment.rows, rows, (id) => coveredIds.has(id), segment.places);
+    if (rows.length > 0) out.push({ ...segment, rows, ...(places ? { places } : {}) });
   }
   return out;
 }
@@ -342,8 +454,15 @@ function collectUnsupersededLiveTail(
     evicted = rows.length - limit;
     rows = rows.slice(evicted);
   }
+  const places = serverPlaces(
+    mergeBatchesById([mismatchedRows, liveRows]), rows, (id) => coveredIds.has(id),
+    new Map(unrangedLive.flatMap((segment) => [...(segment.places ?? [])])),
+  );
   return {
-    segment: { kind: "delta", range: null, rows, ...(hasPinned ? { pinned: true } : {}) },
+    segment: {
+      kind: "delta", range: null, rows,
+      ...(hasPinned ? { pinned: true } : {}), ...(places ? { places } : {}),
+    },
     evicted,
   };
 }
@@ -532,6 +651,10 @@ function supersedeRows(
   let anchorStart = Number.POSITIVE_INFINITY;
   let anchorEnd = 0;
   for (const segment of segments) {
+    if (segment.shed) {
+      preserved.push(segment);
+      continue;
+    }
     const rows = segment.rows.every(row => incomingIds.has(row.id)) ? [] : segment.rows;
     if (rows.length > 0) {
       preserved.push({ ...segment, rows });
@@ -552,6 +675,7 @@ function reduceDelta(
   state: TranscriptState,
   batch: TranscriptBatch,
   limit: number,
+  reading: boolean,
 ): TranscriptResult {
   if (!isRange(batch.range)) {
     const incoming = reconcileSnapshotRows(state, ownedRows(batch.authority, batch.rows), "delta");
@@ -560,6 +684,7 @@ function reduceDelta(
       applyUnrangedRows(state, "delta", incoming, undefined, "delta"),
       "adopted",
       limit,
+      reading,
     );
   }
   const range = batch.range;
@@ -581,6 +706,7 @@ function reduceDelta(
     [...preserved, { kind: "delta", range, rows: incoming }],
     "adopted",
     limit,
+    reading,
   );
 }
 
@@ -591,8 +717,12 @@ function reduceBackfill(state: TranscriptState, batch: TranscriptBatch): Transcr
   if (state.segments.some((segment) => segment.range != null && rangeUnit(segment.range) !== unit)) {
     return { state, outcome: "rejected_range" };
   }
+  const refilled = refillShedPage(state.segments,
+    { kind: "backfill", range, rows: ownedRows(batch.authority, batch.rows) });
+  if (refilled) return { state: { ...state, segments: refilled }, outcome: "adopted" };
   const oldest = transcriptBackfillCursor(state);
-  if (oldest != null && range.end > oldest) return { state, outcome: "rejected_range" };
+  // A page must join the loaded rows: the tail may have moved on while it was being read.
+  if (oldest != null && range.end !== oldest) return { state, outcome: "rejected_range" };
   // Paging older never evicts: the bound applies to tail growth only.
   return {
     state: {
@@ -627,11 +757,13 @@ export function expandTranscriptGap(
   };
 }
 
-/** Byte ranges decide window adoption; source IDs decide row identity. */
+/** Byte ranges decide window adoption; source IDs decide row identity. While `reading` older
+ *  history, tail growth never evicts the loaded pages the reader is looking at. */
 export function reduceTranscript(
   state: TranscriptState,
   batch: TranscriptBatch,
   limit: number = TRANSCRIPT_RETENTION_LIMIT,
+  reading = false,
 ): TranscriptResult {
   if (batch.range != null && !isRange(batch.range)) {
     return { state, outcome: "rejected_range" };
@@ -673,7 +805,7 @@ export function reduceTranscript(
     return reduceItems(based, batch, limit);
   }
   if (batch.kind === "snapshot") return reduceSnapshot(based, batch, limit);
-  if (batch.kind === "delta") return reduceDelta(based, batch, limit);
+  if (batch.kind === "delta") return reduceDelta(based, batch, limit, reading);
   return reduceBackfill(based, batch);
 }
 

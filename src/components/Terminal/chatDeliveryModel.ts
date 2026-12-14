@@ -374,6 +374,11 @@ export function visibleDeliveryRows(
   rows: readonly NormalizedChatMessage[], sends: readonly DeliverySend[], echoes?: ReadonlyMap<string, SendEcho>,
 ): NormalizedChatMessage[] {
   const retired = new Set(sends.flatMap((send) => send.retiredSendIds ?? []));
+  // The host withdraws the row of a send that failed, so the send's own bubble stands alone.
+  for (const send of sends) {
+    const written = send.status?.send_id;
+    if (written && written !== send.id && deliveryState(send) === "failed" && rows.some((row) => row.id === send.id)) retired.add(written);
+  }
   if (retired.size > 0) rows = rows.filter((row) => !retired.has(row.id));
   if (sends.length === 0 || !sends.some((send) => send.dismissed)) return rows as NormalizedChatMessage[];
   const reconciled = echoes ? sends.map((send) => ({ ...send, echo: send.echo ?? echoes.get(send.id) })) : sends;

@@ -250,7 +250,7 @@ export function useChatSession({
     authority: { sourceSessionId: string | null; sessionBindingNonce: string | null },
     range: TranscriptRange | null,
     rows: ChatMessage[],
-  ) => commitTranscriptBatch(windowKeyRef.current, { kind, authority, range, rows }), []);
+  ) => commitTranscriptBatch(windowKeyRef.current, { kind, authority, range, rows }, !followTailRef.current), [followTailRef]);
 
   // Only the attach read may leave echo stamps pending: its snapshot is still on the way. Other reads stamp what is loaded.
   const runSendReconcile = useCallback(async (rememberAbsent: boolean) => {
@@ -369,7 +369,7 @@ export function useChatSession({
     snapshotOnNextLiveEventRef.current = false;
     const outcome = snapshot
       ? reconcileTranscriptWindow(windowKeyRef.current, { ...batch, kind: "snapshot" })
-      : commitTranscriptBatch(windowKeyRef.current, batch);
+      : commitTranscriptBatch(windowKeyRef.current, batch, !followTailRef.current);
     rememberCursor(payload, outcome);
     // A row whose base this window does not hold can only be restored by a full row.
     return appended?.verdicts.includes("mismatch") ? "recover_gap" : outcome;
@@ -983,6 +983,7 @@ export function useChatSession({
     hasHiddenOlder: view.hasHiddenOlder,
     evictedOlder: view.evictedOlder,
     olderMessageLabel: view.olderMessageLabel,
+    olderProgressLabel: view.olderProgressLabel,
     historyGapLabel: view.historyGapLabel,
     historyGapScope: view.historyGapScope,
     newerMessageCount: view.newerMessageCount,

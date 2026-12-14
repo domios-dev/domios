@@ -4,7 +4,9 @@ import {
   expandTranscriptGap,
   matchesMatchedRow,
   reduceTranscript,
+  releaseReadHistory,
   resolveLiveRowAppends,
+  trimReadingHistory,
   type LiveRowAppend,
   type LiveRowAppendResult,
   type LiveRowHashCache,
@@ -99,14 +101,30 @@ function publish(key: string, next: TranscriptWindow, coalesce = false): void {
 
 /** Reduce one batch into the stored window and report what the reducer decided;
  *  `recover_gap` / `rotated` are the recovery signals. */
-export function commitTranscriptBatch(key: string, batch: TranscriptBatch): TranscriptOutcome {
+export function commitTranscriptBatch(key: string, batch: TranscriptBatch, reading = false): TranscriptOutcome {
   const current = readTranscriptWindow(key);
-  const { state, outcome } = reduceTranscript(current.transcript, batch);
+  const { state, outcome } = reduceTranscript(current.transcript, batch, undefined, reading);
   if (state !== current.transcript) {
     publish(key, { ...current, transcript: state }, batch.kind === "delta");
     stampLandedEchoes(key, batch.rows, batch.authority.sourceSessionId);
   }
   return outcome;
+}
+
+function updateTranscript(key: string, update: (state: TranscriptState) => TranscriptState): void {
+  const current = readTranscriptWindow(key);
+  const transcript = update(current.transcript);
+  if (transcript !== current.transcript) publish(key, { ...current, transcript });
+}
+
+/** Bounds the pages loaded around a reader of older history; the far side is the one the reader moves away from. */
+export function trimTranscriptReading(key: string, visibleIds: ReadonlySet<string>, side: "newer" | "older"): void {
+  updateTranscript(key, (state) => trimReadingHistory(state, visibleIds, side));
+}
+
+/** The reader is back at the tail: older pages that no longer join it are forgotten. */
+export function releaseTranscriptReading(key: string): void {
+  updateTranscript(key, releaseReadHistory);
 }
 
 /** Resolves live row appends against this window's stored rows. Rows held under another

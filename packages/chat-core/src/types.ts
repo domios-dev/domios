@@ -194,8 +194,9 @@ export interface NormalizedChatMessage extends Omit<Partial<ChatMsg>, "pluginIco
   toolEcho?: boolean;
   /** Exact source row identity for a call/result link, when the source proves one. */
   toolCallSourceId?: string;
-  /** Result-link evidence state; unavailable evidence must not use positional pairing. */
-  toolPairing?: "exact" | "unavailable";
+  /** Result-link evidence state; unavailable evidence must not use positional pairing. A `paired` result is the
+   *  stored copy of the call's outcome, so it never adds to a result the call already shows. */
+  toolPairing?: "exact" | "unavailable" | "paired";
   /** Source-provided command outcome facts. Missing facts stay absent. */
   toolExitCode?: number;
   toolDurationMs?: number;

@@ -3,7 +3,7 @@ import { Bot } from "lucide-react";
 import { AgentIcon } from "../AgentIcon";
 import { agentModelForBadge } from "../../lib/agentLabel";
 import { useAgentDescriptor } from "../../lib/useAgentDescriptor";
-import { matchesModel } from "../Terminal/statusLinePickerModel";
+import { findCatalogueModel } from "../../lib/agentModelName";
 import { ActiveTabPill } from "../Sidebar/ActiveTabPill";
 import type { ProviderDescriptor, Tab } from "../../lib/types";
 import { useAccount } from "../Settings/useAccount";
@@ -176,7 +176,7 @@ export function conciergeModelLine(tab: Tab, descriptor?: Pick<ProviderDescripto
     requestedModel: tab.agent_requested_model,
   });
   const effort = tab.reasoning_effort_identity?.actual ?? tab.reasoning_effort_identity?.resolved ?? tab.reasoning_effort_identity?.requested;
-  const name = descriptor?.available_models.find(candidate => matchesModel(candidate, model))?.display_name ?? model ?? tab.agent_type ?? "Concierge";
+  const name = findCatalogueModel(descriptor?.available_models, model)?.display_name ?? model ?? tab.agent_type ?? "Concierge";
   return effort ? `${name} · ${effort}` : name;
 }
 

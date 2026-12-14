@@ -39,7 +39,7 @@ export interface ToolEvent {
   result?: string;
   error?: boolean;
   callSourceId?: string;
-  pairing?: "exact" | "unavailable";
+  pairing?: "exact" | "unavailable" | "paired";
   exitCode?: number;
   durationMs?: number;
   interrupted?: boolean;
@@ -194,7 +194,8 @@ function settledToolStatus(
 }
 
 function mergeResult(call: ToolEvent, result: ToolEvent): ToolEvent {
-  const resultText = firstNonEmpty(result.result, result.summary);
+  const repeatsOutcome = result.pairing === "paired" && Boolean(call.result);
+  const resultText = repeatsOutcome ? undefined : firstNonEmpty(result.result, result.summary);
   const fileDiffs = result.fileDiffs ?? call.fileDiffs;
   const locations = result.locations ?? call.locations;
   const richResult = result.richResult ?? call.richResult;

@@ -20,6 +20,7 @@ import { UI_BUTTON } from "../shared/design";
 import { AgentIcon } from "../AgentIcon";
 import { ProviderGlyph } from "../ProviderGlyph";
 import { runtimeAgentLabel } from "../../lib/tabProvider";
+import { findCatalogueModel } from "../../lib/agentModelName";
 import { selectRuntimeControl, setHostApprovals } from "../../lib/runtimeDeclaredControls";
 import { declaredAskScope, hostApprovalsChoice, hostFullAccessOverride, pickerSections, pickerDescriptor, type HostApprovalsValue } from "../../lib/pickerSettings";
 import { PickerSettingSection } from "./PickerSettingSection";
@@ -220,7 +221,7 @@ export function StatusLineModelPicker({
   const pending: PickerSelection | undefined = pendingSelection ? { model: pendingSelection.model, effort: pendingSelection.effort ?? undefined } : undefined;
   const selection = (restartBased ? applied : null) ?? pending ?? applied
     ?? { model: currentModel ?? "", effort: currentEffort, ...(descriptor?.agent_runtime?.serviceTiers ? { serviceTier: currentServiceTier } : {}), ...(descriptor?.agent_runtime?.runtimeModes?.length ? { runtimeMode: currentRuntimeMode } : {}) };
-  const modelName = descriptor?.available_models.find((model) => matchesModel(model, selection.model))?.display_name
+  const modelName = findCatalogueModel(descriptor?.available_models, selection.model)?.display_name
     || selection.model;
   const afterTurn = Boolean(pendingSelection);
   const confirmedModelName = modelName;
