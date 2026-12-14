@@ -56,6 +56,12 @@ impl Drop for FixtureDir {
             return;
         };
         let path = dir.path().to_path_buf();
+        // A detached task can outlive the test; its blocking write must not recreate the dir.
+        let writes_finished =
+            super::data_dir_writes::seal(&path, std::time::Duration::from_secs(5));
+        if !std::thread::panicking() {
+            assert!(writes_finished, "fixture data dir writes finish");
+        }
         match dir.close() {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -985,6 +991,29 @@ mod tests {
         drop(holder.join().expect("clone holder thread"));
         drop(storage);
         assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn a_surviving_service_clone_cannot_recreate_the_removed_fixture_dir() {
+        let fixture = ServiceFixture::new(MultiplexerState::new().0);
+        let path = fixture.temp.path().to_path_buf();
+        let lingering = fixture.service.clone();
+        lingering.installation_id().await.unwrap();
+        assert!(path.join("state/account/installation.json").is_file());
+        drop(fixture);
+        assert!(lingering.installation_id().await.is_err());
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn sealing_a_dir_waits_for_admitted_writes_and_refuses_later_ones() {
+        use crate::service::data_dir_writes::{admit, seal};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state/file");
+        let no_wait = std::time::Duration::ZERO;
+        assert_eq!(admit(&file, || seal(dir.path(), no_wait)), Some(false));
+        assert!(seal(dir.path(), no_wait));
+        assert_eq!(admit(&file, || ()), None);
     }
 
     #[test]
