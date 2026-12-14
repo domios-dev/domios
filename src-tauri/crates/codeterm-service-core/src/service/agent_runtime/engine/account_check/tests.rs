@@ -188,9 +188,11 @@ async fn stop_ends_a_start_that_waits_for_another_tabs_check() {
     ));
     assert!(matches!(
         session.state.lock().phase,
-        crate::service::agent_runtime::model::RuntimePhase::Degraded { .. }
+        crate::service::agent_runtime::model::RuntimePhase::Unloaded { reason: None }
     ));
     assert_eq!(session.gate.available_permits(), 1);
+    session.adapter.lock().take();
+    assert!(super::super::validate_restart_binding(svc, &session).is_ok());
 }
 
 #[tokio::test]

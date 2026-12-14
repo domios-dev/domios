@@ -737,6 +737,9 @@ impl super::ServiceContext {
     }
 
     pub fn wake_user_owner(&self, tab_id: &str, reason: UserWake) {
+        if reason == UserWake::Admission {
+            super::agent_runtime::engine::clear_person_stop(tab_id);
+        }
         let owner = self.pending_delivery_payloads.user_sends.tab(tab_id);
         if reason != UserWake::Housekeeping {
             let generation = owner.dispatch_generation.fetch_add(1, Ordering::AcqRel) + 1;

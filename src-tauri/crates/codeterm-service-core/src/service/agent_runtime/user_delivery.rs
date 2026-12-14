@@ -342,6 +342,11 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     settle_held_sends(svc, tab)?;
                     return Ok(UserDrain::Idle);
                 }
+                let pending_reason = if engine::is_person_stop(&reason) {
+                    "awaiting_agent_ready".to_owned()
+                } else {
+                    reason.to_string()
+                };
                 for record in store.queued(tab)? {
                     trace_stage(
                         &record.send_id,
@@ -357,7 +362,7 @@ pub(crate) fn drain(svc: &ServiceContext, tab: &str) -> Result<UserDrain, String
                     );
                     if let Some(status) = svc
                         .chat_send_ledger
-                        .set_user_pending_reason(&record.send_id, Some(&reason.to_string()))
+                        .set_user_pending_reason(&record.send_id, Some(&pending_reason))
                     {
                         svc.ui.emit(
                             "chat-send-status",

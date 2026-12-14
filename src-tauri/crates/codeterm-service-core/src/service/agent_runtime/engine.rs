@@ -56,6 +56,7 @@ pub(crate) fn recovering(tab: &str) -> bool {
 pub(crate) fn cancel_recovery_for_stop(tab: &str) -> bool {
     for_tab(tab).is_some_and(|session| session.recovery.cancel_for_stop())
 }
+pub(crate) use recovery::{clear_person_stop, is_person_stop, person_stopped};
 pub(super) fn all_sessions() -> Vec<(String, Arc<Session>)> {
     SESSIONS
         .lock()
@@ -278,6 +279,11 @@ async fn ensure_scoped(
             "Tab is sleeping; open or address it to wake".into(),
         ));
     }
+    if let Some(reason) =
+        recovery::stopped_session_terminal(svc, tab, expected_nonce.as_deref(), original.as_ref())
+    {
+        return Err(reason);
+    }
     let restored = super::restore::tab_expected(svc, tab, expected_nonce.as_deref());
     check_expected_nonce(svc, tab, expected_nonce.as_deref())?;
     restored.map_err(RuntimeFailure::Refused)?;
@@ -479,6 +485,8 @@ async fn ensure_scoped(
             .map_err(RuntimeFailure::Refused)?;
     }
     let cancellation = session.recovery.observe();
+    let _waiting_start = (!account_check::running(&session))
+        .then(|| recovery::WaitingStart::enter(&session.recovery));
     // Before the shared account check, so a download never keeps other tabs waiting for it.
     let prepared = super::host_runtime::prepare(svc, tab, &session).await;
     let (permit, check) = if prepared.is_ok() {
@@ -505,16 +513,11 @@ async fn ensure_scoped(
     }
     .map_err(|reason| super::restore::refusal(svc, &session, saved_state.as_ref(), reason));
     if let Err(reason) = result {
-        if !matches!(reason, RuntimeFailure::Superseded) {
-            launch::retire_refused_start(svc, &session, &reason).await;
-            let epoch = session.state.lock().epoch;
-            recovery::apply_degraded(&session, epoch, &reason);
-            publish(svc, tab, &session);
-            super::lost_session::schedule(svc, &session, &reason);
-        }
+        recovery::handle_ensure_failure(svc, tab, &session, &reason).await;
         return Err(reason);
     }
     drop(permit);
+    svc.wake_user_owner_on_state_change(tab);
     Ok(session)
 }
 

@@ -127,7 +127,7 @@ fn starts(svc: &ServiceContext, session: &Arc<Session>) -> bool {
     !running(session) || super::super::login::billing_choice_changed(svc, session)
 }
 
-fn running(session: &Session) -> bool {
+pub(super) fn running(session: &Session) -> bool {
     session.process.lock().as_ref().is_some_and(|process| {
         process.ended.borrow().is_none() && process.client.ended().borrow().is_none()
     })

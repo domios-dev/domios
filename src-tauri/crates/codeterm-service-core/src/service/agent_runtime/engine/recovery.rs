@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::{sync::watch, time::Instant};
 
 #[cfg(test)]
@@ -56,6 +56,7 @@ pub(in crate::service::agent_runtime) struct Control {
     exhausted: Mutex<Option<(u32, u32)>>,
     recovering: Mutex<Option<model::RuntimeRestoreState>>,
     starting: AtomicBool,
+    waiting_start: AtomicUsize,
     /// The stored chat is large, or only its agent knows its size.
     may_be_large: AtomicBool,
     /// The chat is known to be large, or it already takes as long as one.
@@ -105,11 +106,22 @@ impl Control {
 
     pub(in crate::service::agent_runtime) fn cancel_for_stop(&self) -> bool {
         self.cancelled.send_replace(true);
-        self.starting.load(Ordering::Acquire)
+        self.starting.load(Ordering::Acquire) || self.waiting_start.load(Ordering::Acquire) > 0
     }
 
     pub(super) fn active(&self) -> bool {
         self.active.load(Ordering::Acquire)
+    }
+
+    pub(super) fn terminal_failure(&self) -> Option<RuntimeFailure> {
+        self.terminal.lock().clone()
+    }
+
+    pub(in crate::service::agent_runtime) fn clear_person_stop(&self) {
+        let mut terminal = self.terminal.lock();
+        if terminal.as_ref().is_some_and(is_person_stop) {
+            *terminal = None;
+        }
     }
 
     pub(in crate::service::agent_runtime) fn reset(&self) {
@@ -206,6 +218,83 @@ async fn stopped_by_person(svc: &ServiceContext, session: &Arc<Session>) -> Runt
     reason
 }
 
+pub(crate) fn is_person_stop(reason: &RuntimeFailure) -> bool {
+    matches!(
+        reason,
+        RuntimeFailure::ProcessExited {
+            requested: true,
+            ..
+        }
+    )
+}
+
+pub(crate) fn person_stopped(tab: &str) -> bool {
+    for_tab(tab)
+        .and_then(|session| session.recovery.terminal_failure())
+        .is_some_and(|reason| is_person_stop(&reason))
+}
+
+pub(crate) fn clear_person_stop(tab: &str) {
+    if let Some(session) = for_tab(tab) {
+        session.recovery.clear_person_stop();
+    }
+}
+
+pub(super) fn stopped_session_terminal(
+    svc: &ServiceContext,
+    tab: &str,
+    expected_nonce: Option<&str>,
+    original: Option<&crate::multiplexer::types::Tab>,
+) -> Option<RuntimeFailure> {
+    let session = for_tab(tab)?;
+    let terminal = session.recovery.terminal_failure()?;
+    if !is_person_stop(&terminal) {
+        return None;
+    }
+    let (provider, account, nonce) = {
+        let mux = svc.mux.read();
+        let target = mux.get_tab(tab)?;
+        if expected_nonce
+            .is_some_and(|nonce| target.session_binding_nonce.as_deref() != Some(nonce))
+            || original
+                .is_some_and(|expected| !accounts::account_authority_matches(expected, target))
+        {
+            return None;
+        }
+        (
+            target.agent_type.clone()?,
+            crate::service::provider_accounts::selected_account(target).to_owned(),
+            target.session_binding_nonce.clone()?,
+        )
+    };
+    let invocation = codeterm_plugin::provider_account::current();
+    let matches_session = session.provider == provider
+        && *session.account.lock() == account
+        && session.context.lock().binding_nonce == nonce
+        && session
+            .invocation
+            .lock()
+            .as_ref()
+            .map(|context| context.cache_key())
+            == invocation.as_ref().map(|context| context.cache_key());
+    matches_session.then_some(terminal)
+}
+
+pub(super) struct WaitingStart<'a>(&'a Control);
+
+impl<'a> WaitingStart<'a> {
+    pub(super) fn enter(control: &'a Control) -> Self {
+        control.waiting_start.fetch_add(1, Ordering::AcqRel);
+        Self(control)
+    }
+}
+
+impl Drop for WaitingStart<'_> {
+    fn drop(&mut self) {
+        self.0.waiting_start.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Stop for a start that still waits for another tab: no later message starts it by itself.
 pub(super) async fn stopped_while_waiting(
     svc: &ServiceContext,
@@ -218,9 +307,55 @@ pub(super) async fn stopped_while_waiting(
     let reason = stopped_by_person(svc, session).await;
     let tab = session.context.lock().tab_id.clone();
     let epoch = session.state.lock().epoch;
-    apply_degraded(session, epoch, &reason);
-    publish(svc, &tab, session);
+    finish_failure(svc, &tab, session, epoch, &reason);
     reason
+}
+
+pub(super) fn apply_stopped_by_person(session: &Session, epoch: u64) {
+    session.recovery.recovering.lock().take();
+    let mut state = session.state.lock();
+    if state.epoch != epoch {
+        return;
+    }
+    state.failure_code = None;
+    state.store_mismatch = None;
+    state.restore_state = None;
+    state.active_turn_started_at_ms = None;
+    state.phase = RuntimePhase::Unloaded { reason: None };
+}
+
+pub(super) fn finish_failure(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Session,
+    epoch: u64,
+    reason: &RuntimeFailure,
+) {
+    if is_person_stop(reason) {
+        apply_stopped_by_person(session, epoch);
+        publish(svc, tab, session);
+        svc.emit_state_changed(MuxEmitCause::TabLifecycle);
+    } else {
+        apply_degraded(session, epoch, reason);
+        publish(svc, tab, session);
+    }
+}
+
+pub(super) async fn handle_ensure_failure(
+    svc: &ServiceContext,
+    tab: &str,
+    session: &Arc<Session>,
+    reason: &RuntimeFailure,
+) {
+    if matches!(reason, RuntimeFailure::Superseded) {
+        return;
+    }
+    launch::retire_refused_start(svc, session, reason).await;
+    let epoch = session.state.lock().epoch;
+    finish_failure(svc, tab, session, epoch, reason);
+    if !is_person_stop(reason) {
+        super::super::lost_session::schedule(svc, session, reason);
+    }
 }
 
 pub(super) fn apply_degraded(session: &Session, epoch: u64, reason: &RuntimeFailure) {
@@ -342,6 +477,12 @@ pub(super) async fn ensure(
     mut check: Option<super::account_check::Entry>,
 ) -> Result<(), RuntimeFailure> {
     if cancelled.has_changed().unwrap_or(true) {
+        if cancelled.has_changed().is_ok_and(|changed| changed)
+            && *cancelled.borrow_and_update()
+            && !account_check::running(session)
+        {
+            return Err(stopped_by_person(svc, session).await);
+        }
         return Err(RuntimeFailure::Superseded);
     }
     if let Some(reason) = session.recovery.terminal.lock().clone() {
@@ -575,9 +716,10 @@ pub(in crate::service::agent_runtime) fn after_idle_exit(
             if let Err(reason) = result {
                 if !matches!(reason, RuntimeFailure::Superseded) {
                     let epoch = session.context.lock().epoch;
-                    apply_degraded(&session, epoch, &reason);
-                    publish(&svc, tab, &session);
-                    svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+                    finish_failure(&svc, tab, &session, epoch, &reason);
+                    if !is_person_stop(&reason) {
+                        svc.emit_state_changed(MuxEmitCause::RuntimeSignal);
+                    }
                 }
             }
         });

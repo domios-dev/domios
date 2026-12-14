@@ -72,7 +72,7 @@ fn validate_binding_inner(
     ) {
         return Err(RuntimeFailure::Superseded);
     }
-    if session.adapter.lock().is_none()
+    if (require_thread && session.adapter.lock().is_none())
         || svc.agent_registry.provider_arc(&session.provider).is_none()
     {
         return Err(RuntimeFailure::Superseded);
