@@ -97,6 +97,8 @@ function serialize(input: unknown): string {
 interface UnpackedError {
   raw: string;
   code: string;
+  className?: string;
+  path?: string;
   status: unknown;
   message: string;
   cause?: string;
@@ -106,6 +108,16 @@ interface UnpackedError {
   promptQuestion?: string;
   promptKind?: string;
   recoveryCapability?: string;
+}
+
+export interface MissingFolderFailure {
+  path: string | null;
+}
+
+function parseJsonObject(text: string): Record<string, unknown> | null {
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  try { return record(JSON.parse(text.slice(start))); } catch { return null; }
 }
 
 const TERMINAL_PROMPT_TITLE = "Waiting for an answer in the terminal";
@@ -151,23 +163,47 @@ function unpack(input: unknown): UnpackedError {
   const raw = input == null ? "" : typeof input === "string" ? input : typeof object?.body === "string" ? object.body
     : input instanceof Error ? input.message : typeof object?.raw === "string" ? object.raw
     : typeof object?.message === "string" ? object.message : serialize(input);
-  let parsed = object;
-  const start = raw.indexOf("{");
-  if (start >= 0) {
-    try { parsed = record(JSON.parse(raw.slice(start))) ?? object; } catch { /* Transport messages may not be JSON. */ }
-  }
-  const detail = record(parsed?.error) ?? parsed;
-  const recovery = record(object?.recovery) ?? record(detail?.recovery);
-  return { raw, code: String(object?.code ?? object?.kind ?? detail?.code ?? detail?.kind ?? ""), status: detail?.status ?? object?.status,
-    message: typeof detail?.message === "string" ? detail.message : raw,
-    cause: typeof detail?.cause === "string" ? detail.cause : undefined,
+  const parsed = parseJsonObject(raw) ?? object;
+  const errorField = parsed?.error;
+  const errorObject = record(errorField) ?? (typeof errorField === "string" ? parseJsonObject(errorField) : null);
+  const detail = errorObject ?? parsed;
+  const nestedDetail = typeof detail?.detail === "string" ? parseJsonObject(detail.detail) : null;
+  const outerCode = nonEmptyString(object?.code) ?? nonEmptyString(object?.kind);
+  const detailCode = nonEmptyString(detail?.code) ?? nonEmptyString(detail?.kind);
+  const effectiveDetail = !outerCode && (!detailCode || detailCode === "tab_busy_refused") && nestedDetail ? nestedDetail : detail;
+  const recovery = record(object?.recovery) ?? record(effectiveDetail?.recovery) ?? record(detail?.recovery);
+  return { raw,
+    code: String(outerCode ?? effectiveDetail?.code ?? effectiveDetail?.kind ?? detail?.code ?? detail?.kind ?? ""),
+    className: nonEmptyString(object?.class) ?? nonEmptyString(effectiveDetail?.class) ?? nonEmptyString(detail?.class),
+    path: nonEmptyString(object?.path) ?? nonEmptyString(effectiveDetail?.path) ?? nonEmptyString(detail?.path),
+    status: detail?.status ?? object?.status,
+    message: typeof effectiveDetail?.message === "string" ? effectiveDetail.message : typeof detail?.message === "string" ? detail.message : raw,
+    cause: typeof effectiveDetail?.cause === "string" ? effectiveDetail.cause : typeof detail?.cause === "string" ? detail.cause : undefined,
     detailRaw: typeof detail?.raw === "string" ? detail.raw : undefined,
-    reported: typeof detail?.message === "string" ? detail.message : undefined,
+    reported: typeof effectiveDetail?.message === "string" ? effectiveDetail.message : typeof detail?.message === "string" ? detail.message : undefined,
     tabState: nonEmptyString(object?.tab_state) ?? nonEmptyString(detail?.tab_state),
     promptQuestion: nonEmptyString(object?.prompt_question) ?? nonEmptyString(detail?.prompt_question)
       ?? nonEmptyString(object?.question) ?? nonEmptyString(detail?.question),
     promptKind: nonEmptyString(object?.prompt_kind) ?? nonEmptyString(detail?.prompt_kind),
     recoveryCapability: nonEmptyString(recovery?.capability) };
+}
+
+/** Recognizes typed missing-folder refusals (`workspace_cwd_missing` / `requires_workspace_repair`), including double-encoded transport bodies. */
+export function parseMissingFolderFailure(input: unknown, fallbackPath?: string | null): MissingFolderFailure | null {
+  if (input == null || input === "") return null;
+  const unpacked = unpack(input);
+  const kind = unpacked.code.toLowerCase();
+  const className = unpacked.className?.toLowerCase();
+  if (kind !== "workspace_cwd_missing" && className !== "requires_workspace_repair") return null;
+  return { path: unpacked.path ?? nonEmptyString(fallbackPath) ?? null };
+}
+
+export function findMissingFolderFailure(inputs: readonly unknown[], fallbackPath?: string | null): MissingFolderFailure | null {
+  for (const input of inputs) {
+    const parsed = parseMissingFolderFailure(input, fallbackPath);
+    if (parsed) return parsed;
+  }
+  return null;
 }
 
 export function describeRuntimeConnectionError(input: unknown): ErrorDescription {
@@ -332,9 +368,11 @@ export function describeError(input: unknown, context: ErrorContext = {}): Error
   if (kind === "close_failed" || inferred && /close|closing|still open/i.test(context.operation ?? "")) {
     return result("The workspace or Team could not close", "Some resources may still be open. Review the details and retry to finish closing.", ["retry"]);
   }
-  if (kind === "workspace_cwd_missing" || inferred && spawn && /os error (?:267|3)\b|enotdir|cwd.*(?:not found|no such|does not exist)/i.test(raw)) {
-    return result("The tab's folder no longer exists", context.cwd
-      ? `This tab was started in ${context.cwd}, which is no longer available. Choose its new location to continue.`
+  if (kind === "workspace_cwd_missing" || unpacked.className?.toLowerCase() === "requires_workspace_repair"
+    || inferred && spawn && /os error (?:267|3)\b|enotdir|cwd.*(?:not found|no such|does not exist)/i.test(raw)) {
+    const missingPath = unpacked.path ?? context.cwd;
+    return result("The tab's folder no longer exists", missingPath
+      ? `This tab was started in ${missingPath}, which is no longer available. Choose its new location to continue.`
       : "The tab's starting folder is no longer available. Choose its new location to continue.", ["choose-folder"]);
   }
   if (["attachment_too_large", "payload_too_large"].includes(kind) || inferred && (status === 413 || /HTTP 413\b/.test(raw))) {

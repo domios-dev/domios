@@ -216,7 +216,7 @@ export const ChatTranscriptRow = memo(function ChatTranscriptRow({ entry, daySep
             userFooter={deliverySend ? <>
               {pendingDelivery && <ChatDeliveryState state={deliveryView} error={error} queuedBehindTurn={deliveryBehindTurn} onRetry={onRetry} onRemove={onRemove} onEdit={onEdit} resendWithCli={resendWithCli} quietFailure={Boolean(remoteFailure)} />}
               <div className="mt-1.5 min-w-0 break-words empty:hidden">
-              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} />
+              <UnreadMessageNotice state={deliveryView} error={error} onResend={onRetry} onEdit={onEdit} quietFailure={Boolean(remoteFailure)} />
               {transcriptionFailed && <TranscriberSetupAction reason={error!} />}
               <DroppedUploadNotice tabId={context.tabId} id={deliverySend.id} names={deliverySend.droppedUploads} />
               </div>

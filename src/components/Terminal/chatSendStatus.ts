@@ -13,7 +13,7 @@ import { beginChatSendDeletion, chatSendTabHydrationState, endChatSendDeletion, 
   failChatSendRequest, observeChatSendDismissal, observeDeliveryStatus,
   reconcileChatSendAdmission, reconcileDeliveryStatuses, readChatSends, recordChatSendAdmissionFailure, recordRemoteChatSendFailure,
   persistLocalChatSendDismissal, type ChatSendDismissal } from "./chatSendStore";
-import { authoredCause } from "../../lib/describeError";
+import { authoredCause, describeError, parseMissingFolderFailure } from "../../lib/describeError";
 import { formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal } from "./prewriteAuthRefusal";
 import { needsAdmissionEvidence, type AdmissionEvidence } from "./chatDeliveryModel";
 import { EVENT_STREAM_READY } from "../../lib/eventStreamReady";
@@ -238,6 +238,8 @@ export async function sendTrackedChatMessage(
       failChatSendRequest(tabId, messageId, authoredCause(formatPrewriteAuthRefusal(error)));
     } else if (isProvenAdmissionRefusal(error)) {
       failChatSendRequest(tabId, messageId, error);
+    } else if (!peer && isProvenZeroWriteRefusal(error)) {
+      failChatSendRequest(tabId, messageId, formatProvenZeroWriteRefusal(error));
     } else if (peer) {
       const state = remoteChatState(undefined, parsedFailure)!;
       recordRemoteChatSendFailure(tabId, messageId, { ...parsedFailure, raw: parsedFailure.raw.slice(0, 4096), state });
@@ -265,6 +267,45 @@ function hadDaemonResponse(error: unknown): boolean {
   if (error instanceof TypeError) return false;
   const name = typeof error === "object" && error !== null ? (error as { name?: unknown }).name : undefined;
   return name !== "TimeoutError" && name !== "AbortError";
+}
+
+function refusalBodyText(error: unknown): string {
+  const object = error && typeof error === "object" ? error as { body?: unknown; message?: unknown } : null;
+  if (typeof object?.body === "string") return object.body;
+  if (error instanceof Error) return error.message;
+  return typeof error === "string" ? error : "";
+}
+
+/** True only when the server explicitly proved zero bytes were written (`bytes_written: false`). */
+export function isProvenZeroWriteRefusal(error: unknown): boolean {
+  const raw = refusalBodyText(error);
+  if (!raw || raw.includes("admission_unknown:")) return false;
+  const start = raw.indexOf("{");
+  if (start < 0) return false;
+  try {
+    const parsed = JSON.parse(raw.slice(start)) as {
+      admission?: unknown;
+      bytes_written?: unknown;
+      error?: { bytes_written?: unknown; code?: unknown };
+    };
+    if (parsed.admission === "unknown" || parsed.error?.code === "admission_unknown") return false;
+    return parsed.error?.bytes_written === false || parsed.bytes_written === false;
+  } catch {
+    return false;
+  }
+}
+
+export function formatProvenZeroWriteRefusal(error: unknown): string {
+  if (parseMissingFolderFailure(error)) return "Not sent — the folder of this chat is gone.";
+  const raw = refusalBodyText(error);
+  for (const marker of ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"]) {
+    if (raw.includes(marker)) return raw.slice(raw.indexOf(marker));
+  }
+  const described = describeError(error, { operation: "sending this message" });
+  if (described.title && !described.title.startsWith("Something went wrong")) {
+    return `Not sent — ${described.title}`;
+  }
+  return "Not sent.";
 }
 
 export function isProvenAdmissionRefusal(error: unknown): boolean {

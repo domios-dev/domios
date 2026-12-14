@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { nativeBridge, nativeFolderDialog } from "../../lib/nativeBridge";
 import type { Workspace } from "../../lib/types";
-import { useMultiplexer } from "../../store/multiplexer/hooks";
+import { MultiplexerActionsContext } from "../../store/multiplexer/context";
 
-export function useFolderRecovery(workspace: Workspace, onRelocate?: (path: string) => Promise<unknown>) {
-  const { setWorkspaceCwd } = useMultiplexer();
+export function useFolderRecovery(
+  workspace: Pick<Workspace, "id" | "name"> & Partial<Pick<Workspace, "cwd">>,
+  onRelocate?: (path: string) => Promise<unknown>,
+) {
+  const mux = useContext(MultiplexerActionsContext);
   const [busy, setBusy] = useState(false);
   const [remotePicker, setRemotePicker] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -15,7 +18,7 @@ export function useFolderRecovery(workspace: Workspace, onRelocate?: (path: stri
     setError(null);
     try {
       if (onRelocate) await onRelocate(path);
-      else await setWorkspaceCwd(workspace.id, path);
+      else if (mux) await mux.setWorkspaceCwd(workspace.id, path);
     } catch (error) {
       setError(error);
     } finally {
