@@ -42,13 +42,13 @@ fn only_a_newer_copy_the_host_cannot_load_gives_way_to_the_bundle() {
 #[test]
 fn a_recorded_fallback_holds_until_the_installed_manifest_changes() {
     let root = tempfile::tempdir().unwrap();
-    let installed = root.path().join("plugins").join("claude");
+    let installed = root.path().join("plugins").join("sample");
     let stand_in = bundled_dir(&installed).unwrap();
     for (dir, version) in [(&installed, "1.15.0"), (&stand_in, "1.14.0")] {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(
             dir.join("plugin.json"),
-            format!(r#"{{"id":"claude","version":"{version}"}}"#),
+            format!(r#"{{"id":"sample","version":"{version}"}}"#),
         )
         .unwrap();
     }
@@ -68,7 +68,7 @@ fn a_recorded_fallback_holds_until_the_installed_manifest_changes() {
 
     std::fs::write(
         installed.join("plugin.json"),
-        r#"{"id":"claude","version":"1.15.1"}"#,
+        r#"{"id":"sample","version":"1.15.1"}"#,
     )
     .unwrap();
     assert_eq!(active(&installed), None);
