@@ -37,6 +37,15 @@ pub(super) const PRIVATE_HOME_FOLDERS: &[&str] = &[
     "Library/Application Support/Google",
 ];
 
+/// Private agent homes whose `worktrees/<checkout>` subdirectories hold ordinary project checkouts.
+const AGENT_CHECKOUT_HOMES: &[&str] = &[".claude", ".codex"];
+
+pub(super) fn is_agent_checkout_home(place: &str) -> bool {
+    place
+        .rsplit_once('/')
+        .is_some_and(|(_, name)| AGENT_CHECKOUT_HOMES.contains(&name))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SecretFolder {
     /// Also an ordinary name for a feature, such as `src/password`, so program code stays open.

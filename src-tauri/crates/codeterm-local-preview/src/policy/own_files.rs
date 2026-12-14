@@ -5,7 +5,9 @@ use super::{below, denial_key, is_domios_instance_dir, within};
 use crate::html_preview::checked_path;
 
 mod names;
-use names::{is_sensitive, secret_folder, SecretFolder, PRIVATE_HOME_FOLDERS};
+use names::{
+    is_agent_checkout_home, is_sensitive, secret_folder, SecretFolder, PRIVATE_HOME_FOLDERS,
+};
 
 /// A folder whose files open without a chat reference.
 pub(super) struct OwnFolder {
@@ -149,7 +151,7 @@ fn in_provisioned_workspace(relative: &str) -> bool {
 
 /// Agents keep ordinary project checkouts under their own private homes.
 fn is_agent_checkout(key: &str, place: &str) -> bool {
-    (place.ends_with("/.claude") || place.ends_with("/.codex"))
+    is_agent_checkout_home(place)
         && below(key, place)
             .and_then(|relative| relative.strip_prefix("worktrees/"))
             .is_some_and(|checkout| !checkout.is_empty())
