@@ -54,7 +54,9 @@ assert.doesNotMatch(reason,/abc|pw|xyz|\n/);
 assert.equal(byName.get("silent")!.error,"Connection failed");
 assert.deepEqual([...byName.values()].filter(server => server.canSignIn).map(server => server.name),["remote"]);
 
-assert.deepEqual(run({action:"reload"},[{}, {nextCursor:null,data:[]}]).calls,["config/mcpServer/reload","mcpServerStatus/list"]);
+// The host reads the list itself, so a slow server cannot keep the reload, and the messages behind it, waiting.
+const reloaded = run({action:"reload"},[{}]);
+assert.deepEqual([reloaded.calls,reloaded.result],[["config/mcpServer/reload"],{kind:"done"}]);
 
 const signedOut = {nextCursor:null,data:[entry("remote",{...remote,authStatus:"notLoggedIn"})]};
 const signIn = run({action:"signIn",serverName:"remote"},[{authorizationUrl:"https://signin.example/authorize?state=1",loginId:"login"},signedOut]);
@@ -85,17 +87,31 @@ for (const [words,shown] of [
   ["connect postgres://admin:hunter2@db.internal:5432/app failed","connect postgres://db.internal:5432 failed"],
   ["redis://:pw@cache refused","redis://cache refused"],
   ["wss://mcp.example/sse?api_key=live closed","wss://mcp.example closed"],
-  ["cannot read file:///Users/jo/creds.json today","cannot read file:// today"],
+  ["cannot read file:///Users/jo/creds.json today","cannot read ~/creds.json today"],
   ["sent Authorization: Token abc def","sent Authorization: [hidden]"],
-  ["X-Api-Thing: abc","X-Api-Thing: [hidden]"],
+  ["X-Api-Key: abc","X-Api-Key: [hidden]"],
   ["used ApiKey abc1 here","used ApiKey [hidden] here"],
   ["DB_PASS=hunter2 npx server","DB_PASS=[hidden] npx server"],
-  [`npm_${tail} glpat-${tail} hf_${tail} 550e8400-e29b-41d4-a716-446655440000`,"[hidden] [hidden] [hidden] [hidden]"],
+  [`npm_${tail} glpat-${tail} hf_${tail}`,"[hidden] [hidden] [hidden]"],
   ["spawn C:\\Users\\Jo Doe ENOENT","spawn ~ ENOENT"],["open 'C:\\Users\\Jo Doe'","open '~'"],["in C:\\Users\\Jo van Doe\\x","in ~\\x"],
+  // Keys without digits, in short pieces, and passwords or names that contain a separator.
+  [`slack error: ${"xoxb"}-1234567890-1234567890-AbCdEfGhIjKlMnOpQrStUvWx`,"slack error: [hidden]"],
+  [`rejected ${"ghp"}_AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGhIj`,"rejected [hidden]"],
+  [`invalid key ${"sk"}-proj-AbCdEfGhIjKlMnOpQrStUvWxYz`,"invalid key [hidden]"],
+  [`invalid key ${"sk"}-abc12345-def12345-ghi12345-jkl12345`,"invalid key [hidden]"],
+  ["Token AbCdEfGhIjKlMnOpQrSt failed","Token [hidden] failed"],
+  ["dsn: user=alice pwd=MySuperSecretPassword","dsn: user=alice pwd=[hidden]"],
+  ["connect postgres://admin:p/ass@db.internal:5432/prod failed","connect postgres://db.internal:5432 failed"],
+  ["see https://a.example/x,\"postgres://u:p/w@db/x\" now","see https://a.example\"postgres://db\" now"],
+  ["failed reading file:///C:/Users/Jane Doe/app/mcp.json","failed reading ~/app/mcp.json"],
+  ["cannot read C:\\Users\\jane doe","cannot read ~"],
+  ["get https://registry.example/@scope/server@1.0 failed","get https://registry.example failed"],
 ]) assert.equal(said(words),shown);
 // The sentence that says what went wrong stays whole.
 for (const plainWords of ["Token expired, sign in again","npx -y @modelcontextprotocol/server-filesystem@2.1.0 exited with code 1","Cannot find module './dist/index.js'",
-  "ERR_MODULE_NOT_FOUND in StreamableHttpClientTransport","listen EADDRINUSE 127.0.0.1:3000","spawn uvx ENOENT","/home/jo failed to read src/main.py".replace("/home/jo","It")])
+  "x-request-id: req-12345 was refused","PORT=3000 NODE_ENV=production npx server","session 445d1dfb-ea9d-415f-8cb2-80a23f63aa07 ended",
+  "at commit 24d32f3672a391eb00ecf9757d633f61892803a3","since 1765732753123","since 20261214T171913Z","npx @modelcontextprotocol/server-filesystem1234 exited",
+  "basic connectivity check failed","ERR_MODULE_NOT_FOUND in StreamableHttpClientTransport","listen EADDRINUSE 127.0.0.1:3000","spawn uvx ENOENT","/home/jo failed to read src/main.py".replace("/home/jo","It")])
   assert.equal(said(plainWords),plainWords);
 assert.doesNotMatch(String(said(`${" ".repeat(3990)}ghp_${tail}`)),/ghp_/);
 assert.throws(() => hooks.runtimePlan(ctx,control({action:"toggle",serverName:"remote",enabled:false})));

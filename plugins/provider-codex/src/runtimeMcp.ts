@@ -28,9 +28,8 @@ export function mcpCall(threadId: string, value: unknown): Call | undefined {
     ? {method:"mcpServer/oauth/login",params:{name:serverName,threadId},stage:{stage:"mcpSignIn",serverName}} : undefined;
 }
 
-/** The list that follows a reload or a sign-in request; undefined once the list itself has arrived. */
+/** The list that follows a sign-in request; undefined once the list itself has arrived. */
 export function mcpNextCall(threadId: string, state: Record<string,unknown>, value: Record<string,unknown>): Call | undefined {
-  if (state.stage === "mcpReload") return listCall(threadId);
   const serverName = text(state.serverName), url = text(value.authorizationUrl);
   return state.stage === "mcpSignIn" ? listCall(threadId,serverName && url ? {serverName,signInUrl:url} : {}) : undefined;
 }

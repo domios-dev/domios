@@ -352,6 +352,7 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
       }
       if (op.action === "mcp") {
         const thread = op.threadId ?? ctx.threadId!;
+        if (state.stage === "mcpReload") return {kind:"complete",result:{kind:"done"}};
         const next = mcpNextCall(thread,state,value);
         return next ? continuation(request(next.method,next.params,next.stage)) : {kind:"complete",result:mcpResult(ctx,thread,state,value)};
       }

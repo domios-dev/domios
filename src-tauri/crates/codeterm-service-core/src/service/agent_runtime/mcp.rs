@@ -530,13 +530,11 @@ pub async fn operate(
     };
 
     // Outside the SDK host a list can wait for a slow server, and a message the person sends
-    // meanwhile needs the gate.
-    let _permit = capability
-        .sdk_runtime
-        .is_some()
+    // meanwhile needs the gate. A reload holds it, so no turn and no other reload starts beside it.
+    let permit = (capability.sdk_runtime.is_some() || request.action == McpControlAction::Reload)
         .then(|| session.gate.try_acquire())
         .transpose()
-        .map_err(|_| "Runtime operation already in progress.".to_owned())?;
+        .map_err(|_| super::declared_controls::RUNTIME_BUSY_MESSAGE.to_owned())?;
 
     let context = session.context.lock().clone();
     if let Some(reason) = reload_refusal(request.action, &context) {
@@ -564,7 +562,23 @@ pub async fn operate(
         crate::service::messenger::WorkOrigin::DirectOwner,
     )
     .await;
-    let result = result.map_err(|error| safe_runtime_error(&error).to_owned())?;
+    let mut result = result.map_err(|error| safe_runtime_error(&error).to_owned())?;
+    if request.action == McpControlAction::Reload && matches!(result, RuntimeResult::Done) {
+        drop(permit);
+        let status = McpRequest {
+            action: McpControlAction::Status,
+            ..request.clone()
+        };
+        let (listed, _) = engine::run_submit_with_origin(
+            svc,
+            &session,
+            &process,
+            build_operation(&binding, &status, expected_generation),
+            crate::service::messenger::WorkOrigin::DirectOwner,
+        )
+        .await;
+        result = listed.map_err(|error| safe_runtime_error(&error).to_owned())?;
+    }
 
     if !engine::for_tab(tab).is_some_and(|current| Arc::ptr_eq(&current, &session)) {
         return Err("Session changed while MCP control was in flight.".into());

@@ -4571,25 +4571,33 @@ function retiredModel(models, chosen) {
 // plugins/provider-codex/src/redact.ts
 var HIDDEN = "[hidden]";
 var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
-var SECRET = "(?:token|secret|api[_-]?key|password|passwd|credential|session[_-]?key)";
+var SECRET = "(?:token|secret|api[_-]?key|access[_-]?key|session[_-]?key|(?<![a-z])key|pass(?:word|wd|phrase)?|pwd|credential)";
+var FOLDER = String.raw`[^\s\\/:*?"'<>|,;)]+`;
 var RULES = [
-  [/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s/?#"'<>]*@)?([^\s/?#"'<>)]*)[^\s"'<>)]*/gi, "$1$2"],
-  [/\b((?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]+)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
-  [/\b(bearer|basic|digest)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
-  [/\b(token|api-?key|pat)\s+(?=[^\s"'<>,;]*[\d=+/_])[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [/\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
+  [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
   [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
   [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
-  [new RegExp(`\\b([A-Z][A-Z0-9_]+=)${VALUE}`, "g"), `$1${HIDDEN}`],
-  // A name may have spaces; at the end of a path only capitalised words after it can belong to it.
-  [/(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+[^\s\\/:*?"'<>|,;)]+(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])/g, "~"],
-  [/(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+[^\s\\/:*?"'<>|,;)]+(?: [A-Z][a-z][\w-]*){0,2}/g, "~"],
-  [/(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+[^\s\\/:*?"'<>|,;)]+/g, "~"]
+  [/\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|AIza[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)/g, HIDDEN],
+  // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
+  [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}`, "g"), "~"]
 ];
-function random(word) {
-  return word.split(/[^A-Za-z0-9+=]+/).some((part2) => part2.length >= 12 && /\d/.test(part2));
+var PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
+function cutAddresses(value) {
+  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
+    const address = PLAIN_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
+    const host2 = /^[^/?#"'<>)]*/.exec(address)[0];
+    return scheme + host2 + cutAddresses(address.slice(/^[^"'<>)]*/.exec(address)[0].length));
+  });
+}
+function hideSpokenKeys(value) {
+  return value.replace(/\b(token|api-?key|pat|basic|digest)\s+([^\s"'<>,;]{4,})/gi, (all, name, word) => /[\d=+_]|[a-z][A-Z]/.test(word) || word.length >= 20 ? `${name} ${HIDDEN}` : all);
 }
 function withoutSecrets(value) {
-  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), value).replace(/[^\s"'<>,;:()[\]{}|]{12,}/g, (word) => random(word) ? HIDDEN : word);
+  const paths = value.replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
+  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), hideSpokenKeys(cutAddresses(paths)));
 }
 
 // plugins/provider-codex/src/runtimeMcp.ts
@@ -4615,7 +4623,6 @@ function mcpCall(threadId, value) {
   return request2.action === "signIn" && serverName ? { method: "mcpServer/oauth/login", params: { name: serverName, threadId }, stage: { stage: "mcpSignIn", serverName } } : void 0;
 }
 function mcpNextCall(threadId, state, value) {
-  if (state.stage === "mcpReload") return listCall(threadId);
   const serverName = text2(state.serverName), url = text2(value.authorizationUrl);
   return state.stage === "mcpSignIn" ? listCall(threadId, serverName && url ? { serverName, signInUrl: url } : {}) : void 0;
 }
@@ -5944,6 +5951,7 @@ function respondOperation(ctx, op, raw, reply) {
       }
       if (op.action === "mcp") {
         const thread = op.threadId ?? ctx.threadId;
+        if (state.stage === "mcpReload") return { kind: "complete", result: { kind: "done" } };
         const next = mcpNextCall(thread, state, value);
         return next ? continuation(request(next.method, next.params, next.stage)) : { kind: "complete", result: mcpResult(ctx, thread, state, value) };
       }
