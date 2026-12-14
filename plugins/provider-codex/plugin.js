@@ -4335,6 +4335,134 @@ function tierAvailable(settings, tier) {
   return tier.id === null || !!settings.serviceTierAvailability?.[settings.model ?? ""]?.some((option) => option.id === tier.id && !option.unavailableReason);
 }
 
+// plugins/provider-codex/src/effortWords.ts
+var EFFORTS = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+  ultra: "Ultra"
+};
+function effortWords(id) {
+  if (Object.prototype.hasOwnProperty.call(EFFORTS, id)) return EFFORTS[id];
+  const words = id.replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : id;
+}
+
+// plugins/provider-codex/src/models.ts
+function* discoverCodexModels() {
+  return yield* discoverCodexModelsFromCache();
+}
+function codexModelsCachePath() {
+  const home = host.homeDir();
+  const sep = host.platform() === "windows" ? "\\" : "/";
+  return effectiveReadPath(host.envGet("CODEX_HOME"), home ? home + sep + ".codex" + sep + "models_cache.json" : null, "models_cache.json", sep);
+}
+function* discoverCodexModelsFromCache() {
+  const path = codexModelsCachePath();
+  if (!path || !(yield* host.io.fs.fileExists(path))) return null;
+  const cache = yield* host.io.fs.readJson(path);
+  const raw = cache && cache.models;
+  if (!Array.isArray(raw)) return null;
+  const kept = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    const id = typeof item.slug === "string" ? item.slug.trim() : "";
+    if (!id) continue;
+    if (item.visibility === "hide") continue;
+    if (isNonChatModel(id)) continue;
+    kept.push(item);
+  }
+  kept.sort((a, b) => {
+    const visibilityOrder = Number(a.visibility === "none") - Number(b.visibility === "none");
+    return visibilityOrder || priorityOf(a) - priorityOf(b);
+  });
+  const models = [];
+  for (let i = 0; i < kept.length; i++) {
+    const item = kept[i];
+    const id = item.slug.trim();
+    models.push({
+      id,
+      displayName: typeof item.display_name === "string" && item.display_name.trim() ? item.display_name.trim() : displayNameFromId(id),
+      description: typeof item.description === "string" && item.description.trim() ? item.description.trim() : void 0,
+      reasoningEfforts: reasoningEffortsFrom(item.supported_reasoning_levels),
+      defaultReasoningEffort: defaultEffortFrom(item)
+    });
+  }
+  return models.length ? models : null;
+}
+function defaultEffortFrom(model) {
+  const effort = typeof model.default_reasoning_level === "string" ? model.default_reasoning_level.trim() : "";
+  return effort || void 0;
+}
+function reasoningEffortsFrom(levels) {
+  if (!Array.isArray(levels)) return void 0;
+  const efforts = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const level of levels) {
+    const id = typeof level.effort === "string" ? level.effort.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    efforts.push({
+      id,
+      displayName: effortWords(id),
+      description: typeof level.description === "string" && level.description.trim() ? level.description.trim() : void 0
+    });
+  }
+  return efforts.length ? efforts : void 0;
+}
+function priorityOf(m) {
+  return typeof m.priority === "number" ? m.priority : 1e9;
+}
+var NON_CHAT_TOKENS = ["embed", "embedding", "embeddings", "tts", "whisper", "moderation", "rerank", "dall", "dalle"];
+function isNonChatModel(id) {
+  const leaf = (id.split("/").pop() || id).toLowerCase();
+  const toks = leaf.split(/[-_.]/);
+  for (let i = 0; i < toks.length; i++) {
+    if (NON_CHAT_TOKENS.indexOf(toks[i]) !== -1) return true;
+  }
+  return false;
+}
+function displayNameFromId(id) {
+  const parts = id.split("/");
+  const leaf = parts[parts.length - 1] || id;
+  return leaf.split("-").filter(Boolean).map(capitalizeToken).join(" ");
+}
+function capitalizeToken(token) {
+  return token ? token.charAt(0).toUpperCase() + token.substring(1) : token;
+}
+
+// plugins/provider-codex/src/liveModels.ts
+function liveModels(models) {
+  const seen = /* @__PURE__ */ new Set();
+  const offered = [];
+  for (const raw of list(models)) {
+    const model = object2(raw);
+    const id = (text2(model.model) ?? text2(model.id))?.trim();
+    if (!id || seen.has(id) || model.hidden === true || isNonChatModel(id)) continue;
+    seen.add(id);
+    const efforts = list(model.supportedReasoningEfforts).map(object2).flatMap((option) => {
+      const effort = text2(option.reasoningEffort);
+      const description2 = text2(option.description);
+      return effort ? [{ id: effort, displayName: effortWords(effort), ...description2 ? { description: description2 } : {} }] : [];
+    });
+    const description = text2(model.description)?.trim();
+    const defaultEffort = text2(model.defaultReasoningEffort);
+    offered.push({
+      id,
+      displayName: text2(model.displayName)?.trim() || id,
+      ...description ? { description } : {},
+      ...efforts.length ? { reasoningEfforts: efforts } : {},
+      ...defaultEffort ? { defaultReasoningEffort: defaultEffort } : {},
+      ...model.isDefault === true ? { badge: "Recommended" } : {}
+    });
+  }
+  return offered;
+}
+
 // plugins/provider-codex/src/runtimeErrors.ts
 function statusCode(value) {
   if (typeof value === "number" && Number.isInteger(value)) return value;
@@ -5134,6 +5262,10 @@ function pendingStatus(state, threadId) {
 function fail3(code, message) {
   throw { code, message };
 }
+function modelsResult(read) {
+  const models = liveModels(read);
+  return models.length ? { kind: "models", models } : { kind: "done" };
+}
 function request(method, params, state = { stage: method }) {
   const target = method === "turn/interrupt" ? { threadId: String(object2(params).threadId), turnId: String(object2(params).turnId) } : void 0;
   return { action: { kind: "request", call: { method, params: json(params), ...target ? { target } : {} } }, state: json(state) };
@@ -5361,7 +5493,7 @@ function respondOperation(ctx, op, raw, reply) {
       return continuation(threadPlan(ctx, op, void 0, state.unarchived === true));
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && missingRollout(reply.error, op.threadId))
       return { kind: "refused", reason: { code: "thread_not_found", message: "The provider's saved conversation rollout is unavailable." }, beforeAcceptance: true };
-    if (op.kind === "control" && op.action === "serviceTiers") return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: {} } }] };
+    if (op.kind === "control" && op.action === "serviceTiers") return { kind: "complete", result: state.stage === "tierRequirements" ? modelsResult(state.models) : { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: {} } }] };
     const smaller = object2(reply.error.data).historyPageLimit;
     if (op.kind === "readHistory" && state.stage === "items" && reply.error.code === -32097 && typeof smaller === "number" && Number.isSafeInteger(smaller) && smaller >= 1 && smaller < Number(state.historyItemLimit ?? 100))
       return historyItems(op, { ...state, historyItemLimit: smaller }, text2(state.cursor));
@@ -5444,7 +5576,7 @@ function respondOperation(ctx, op, raw, reply) {
           if (cursor) return continuation(request("model/list", { includeHidden: true, limit: 100, cursor }, { stage: "serviceTiers", models, cursors: [...cursors, cursor] }));
           return continuation(request("configRequirements/read", {}, { stage: "tierRequirements", models }));
         }
-        return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
+        return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
       }
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
@@ -6367,89 +6499,6 @@ function codexToolOutputText(output) {
     return output.map((item) => item.text).join("");
   }
   return typeof output === "object" ? canonicalJson(output) : String(output);
-}
-
-// plugins/provider-codex/src/models.ts
-function* discoverCodexModels() {
-  return yield* discoverCodexModelsFromCache();
-}
-function codexModelsCachePath() {
-  const home = host.homeDir();
-  const sep = host.platform() === "windows" ? "\\" : "/";
-  return effectiveReadPath(host.envGet("CODEX_HOME"), home ? home + sep + ".codex" + sep + "models_cache.json" : null, "models_cache.json", sep);
-}
-function* discoverCodexModelsFromCache() {
-  const path = codexModelsCachePath();
-  if (!path || !(yield* host.io.fs.fileExists(path))) return null;
-  const cache = yield* host.io.fs.readJson(path);
-  const raw = cache && cache.models;
-  if (!Array.isArray(raw)) return null;
-  const kept = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    const id = typeof item.slug === "string" ? item.slug.trim() : "";
-    if (!id) continue;
-    if (item.visibility === "hide") continue;
-    if (isNonChatModel(id)) continue;
-    kept.push(item);
-  }
-  kept.sort((a, b) => {
-    const visibilityOrder = Number(a.visibility === "none") - Number(b.visibility === "none");
-    return visibilityOrder || priorityOf(a) - priorityOf(b);
-  });
-  const models = [];
-  for (let i = 0; i < kept.length; i++) {
-    const item = kept[i];
-    const id = item.slug.trim();
-    models.push({
-      id,
-      displayName: typeof item.display_name === "string" && item.display_name.trim() ? item.display_name.trim() : displayNameFromId(id),
-      description: typeof item.description === "string" && item.description.trim() ? item.description.trim() : void 0,
-      reasoningEfforts: reasoningEffortsFrom(item.supported_reasoning_levels),
-      defaultReasoningEffort: defaultEffortFrom(item)
-    });
-  }
-  return models.length ? models : null;
-}
-function defaultEffortFrom(model) {
-  const effort = typeof model.default_reasoning_level === "string" ? model.default_reasoning_level.trim() : "";
-  return effort || void 0;
-}
-function reasoningEffortsFrom(levels) {
-  if (!Array.isArray(levels)) return void 0;
-  const efforts = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const level of levels) {
-    const id = typeof level.effort === "string" ? level.effort.trim() : "";
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    efforts.push({
-      id,
-      displayName: id,
-      description: typeof level.description === "string" && level.description.trim() ? level.description.trim() : void 0
-    });
-  }
-  return efforts.length ? efforts : void 0;
-}
-function priorityOf(m) {
-  return typeof m.priority === "number" ? m.priority : 1e9;
-}
-var NON_CHAT_TOKENS = ["embed", "embedding", "embeddings", "tts", "whisper", "moderation", "rerank", "dall", "dalle"];
-function isNonChatModel(id) {
-  const leaf = (id.split("/").pop() || id).toLowerCase();
-  const toks = leaf.split(/[-_.]/);
-  for (let i = 0; i < toks.length; i++) {
-    if (NON_CHAT_TOKENS.indexOf(toks[i]) !== -1) return true;
-  }
-  return false;
-}
-function displayNameFromId(id) {
-  const parts = id.split("/");
-  const leaf = parts[parts.length - 1] || id;
-  return leaf.split("-").filter(Boolean).map(capitalizeToken).join(" ");
-}
-function capitalizeToken(token) {
-  return token ? token.charAt(0).toUpperCase() + token.substring(1) : token;
 }
 
 // plugins/provider-codex/src/prompt.ts

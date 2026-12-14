@@ -75,6 +75,9 @@ pub async fn refresh_live(
         crate::js_runtime::forget_resolved_bins();
         let inputs = discovery_stamp(provider.as_ref());
         endpoints::refresh(provider.as_ref(), &inputs);
+        if let Some(models) = reported::current(provider.id(), &inputs) {
+            return Ok(models);
+        }
         let models = futures_executor::block_on(provider.discover_models())
             .ok_or(RefreshFailure::NoLiveList)?;
         let was_empty = models.is_empty();

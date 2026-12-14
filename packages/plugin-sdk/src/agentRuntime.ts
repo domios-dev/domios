@@ -47,7 +47,8 @@ export type RuntimeAction = RuntimeAuthoringView<import("./gen/RuntimeAction").R
 export type RuntimePlan = Omit<import("./gen/RuntimePlan").RuntimePlan, "action"> & {action: RuntimeAction};
 export type RuntimeGoalAction = import("./gen/RuntimeGoalAction").RuntimeGoalAction;
 export type OperationResult =
-  | Exclude<RuntimeAuthoringView<import("./gen/RuntimeResult").RuntimeResult>, {kind: "initialized"}>
+  | Exclude<RuntimeAuthoringView<import("./gen/RuntimeResult").RuntimeResult>, {kind: "initialized"} | {kind: "models"}>
+  | {kind: "models"; models: readonly import("./capabilities").ModelInfo[]}
   | (Omit<Extract<RuntimeAuthoringView<import("./gen/RuntimeResult").RuntimeResult>, {kind: "initialized"}>, "sessionCapabilities"> & {sessionCapabilities?: RuntimeSessionCapabilities; midTurnReply?: import("./midTurn").RuntimeMidTurnReply});
 export type RuntimeStep = (Omit<Extract<import("./gen/RuntimeStep").RuntimeStep, {kind: "continue"}>, "beforeAcceptance" | "history" | "plan"> & {plan: RuntimePlan; beforeAcceptance?: boolean; history?: Extract<OperationResult, {kind: "historyPage"}>}) | (Omit<Extract<import("./gen/RuntimeStep").RuntimeStep, {kind: "complete"}>, "result" | "events"> & {result: OperationResult; events?: readonly AgentEvent[]}) | Extract<import("./gen/RuntimeStep").RuntimeStep, {kind: "refused"}>;
 export type AgentEvent =

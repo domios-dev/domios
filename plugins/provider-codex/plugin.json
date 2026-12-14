@@ -728,8 +728,7 @@
   "icon": "icon.svg",
   "cliCompatibility": {
     "supported": [
-      "=0.159.0",
-      "=0.160.0"
+      ">=0.159.0, <=0.177.4"
     ],
     "breaking": []
   },

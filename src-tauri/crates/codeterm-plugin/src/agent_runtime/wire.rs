@@ -662,6 +662,10 @@ pub enum RuntimeResult {
     ResetCreditConsumed {
         outcome: ResetCreditOutcome,
     },
+    /// The models the running agent offers this account.
+    Models {
+        models: Vec<crate::js_runtime::SerdeModelInfo>,
+    },
     Done,
 }
 

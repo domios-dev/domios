@@ -710,6 +710,11 @@ fn validate_runtime_result(
         (RuntimeOperation::Control { action, .. }, RuntimeResult::ResetCreditConsumed { .. }) => {
             action == "redeemResetCredit"
         }
+        (RuntimeOperation::Control { action, .. }, RuntimeResult::Models { models }) => {
+            action == "serviceTiers"
+                && models.len() <= MAX_RUNTIME_BATCH
+                && models.iter().all(|model| identifier(&model.id))
+        }
         (
             RuntimeOperation::Control { action, .. },
             RuntimeResult::SessionsListed {

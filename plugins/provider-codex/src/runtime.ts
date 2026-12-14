@@ -3,7 +3,7 @@ import { initializedResult, runtimeBinaryVersion } from "./runtimeVersion";
 import { threadStatus } from "./runtimeTurnStatus";
 import type {
   RuntimeContext, Operation, RuntimePlan, RuntimeStep, RpcReply, RuntimeSettings,
-  RuntimeFailure, JsonValue, ChatMsg, OpenItem, RuntimeHistoryQuestion,
+  RuntimeFailure, OperationResult, JsonValue, ChatMsg, OpenItem, RuntimeHistoryQuestion,
 } from "@codeterm/plugin-sdk";
 import { object, text, list, userThread, steerRefused, archivedResume, missingRollout } from "./runtimeProtocol";
 import { HISTORY_CHUNK_BYTES, serializedBytes, sanitizeHistory, historyItem } from "./runtimeHistoryBounds";
@@ -24,10 +24,16 @@ import { approveDeniedParams } from "./runtimeAutoReviews";
 import { restoreContextItems } from "./runtimeContext";
 import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexEffectiveSettings, codexWorkspaceWriteConfirmed, codexWritableRootsConfirmed, codexNeedsSplitWindowsRoots, codexNeedsWindowsSandboxSelection, codexWindowsSandboxOverride, codexManagedMxcRefusal, codexRestrictedCliConfig, codexValidateCliTrust, codexRestrictedCliInstructions, codexNeighborReplyMcpConfig, codexNeighborReadInstructions } from "./runtimeSettings";
 import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtimeServiceTiers";
+import { liveModels } from "./liveModels";
 export { runtimeReduce } from "./runtimeReduce";
 
 function fail(code: RuntimeFailure["code"], message: string): never {
   throw {code,message} satisfies RuntimeFailure;
+}
+/** An empty list says nothing, so the host keeps its last good one. */
+function modelsResult(read: unknown): OperationResult {
+  const models = liveModels(read);
+  return models.length ? {kind:"models",models} : {kind:"done"};
 }
 function request(method: string, params: unknown, state: unknown = {stage:method}): RuntimePlan {
   const target = method === "turn/interrupt" ? {threadId:String(object(params).threadId),turnId:String(object(params).turnId)} : undefined;
@@ -237,7 +243,7 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
       return continuation(threadPlan(ctx,op,undefined,state.unarchived === true));
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && missingRollout(reply.error,op.threadId))
       return {kind:"refused",reason:{code:"thread_not_found",message:"The provider's saved conversation rollout is unavailable."},beforeAcceptance:true};
-    if (op.kind === "control" && op.action === "serviceTiers") return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:{}}}]};
+    if (op.kind === "control" && op.action === "serviceTiers") return {kind:"complete",result:state.stage === "tierRequirements" ? modelsResult(state.models) : {kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:{}}}]};
     const smaller = object(reply.error.data).historyPageLimit;
     if (op.kind === "readHistory" && state.stage === "items" && reply.error.code === -32097
       && typeof smaller === "number" && Number.isSafeInteger(smaller) && smaller >= 1 && smaller < Number(state.historyItemLimit ?? 100))
@@ -320,7 +326,7 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
           if (cursor) return continuation(request("model/list",{includeHidden:true,limit:100,cursor},{stage:"serviceTiers",models,cursors:[...cursors,cursor]}));
           return continuation(request("configRequirements/read",{}, {stage:"tierRequirements",models}));
         }
-        return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
+        return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
       }
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");

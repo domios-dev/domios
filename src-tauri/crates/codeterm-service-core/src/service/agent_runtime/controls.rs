@@ -639,12 +639,39 @@ pub(crate) async fn refresh_service_tiers(
     )
     .await?;
     engine::validate_binding(svc, session)?;
-    if !matches!(result, RuntimeResult::Done) {
-        return Err(RuntimeFailure::Refused(
-            "Service tier catalogue unavailable".into(),
-        ));
+    match result {
+        RuntimeResult::Done => {}
+        RuntimeResult::Models { models } => publish_models(svc, session, &models).await,
+        _ => {
+            return Err(RuntimeFailure::Refused(
+                "Service tier catalogue unavailable".into(),
+            ));
+        }
     }
     Ok(())
+}
+
+/// The picker of the session's own account shows what its running agent offers.
+async fn publish_models(
+    svc: &ServiceContext,
+    session: &engine::Session,
+    models: &[codeterm_plugin::js_runtime::SerdeModelInfo],
+) {
+    let Some(adapter) = session.adapter.lock().clone() else {
+        return;
+    };
+    let invocation = session.invocation.lock().clone();
+    let tab_id = session.context.lock().tab_id.clone();
+    let store_overlay = super::session_store::overlay_for_tab_or_default(svc, &tab_id);
+    let models = models.iter().map(Into::into).collect();
+    codeterm_plugin::provider_account::scope_store_environment(
+        store_overlay,
+        codeterm_plugin::provider_account::scope(
+            invocation,
+            crate::agent::model_catalog::publish_reported(adapter, models),
+        ),
+    )
+    .await;
 }
 
 #[cfg(test)]
