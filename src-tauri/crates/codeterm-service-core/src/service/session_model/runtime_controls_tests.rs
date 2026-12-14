@@ -92,10 +92,34 @@ fn a_restart_follows_the_live_mode_only_out_of_planning() {
             tab.restorable_launch.structured_runtime_mode.as_deref(),
             Some(restored)
         );
-        assert_eq!(
-            tab.agent_runtime_config.as_ref().unwrap()["mode"],
-            restored
+        assert_eq!(tab.agent_runtime_config.as_ref().unwrap()["mode"], restored);
+    }
+}
+
+#[test]
+fn the_mode_before_planning_is_kept_until_planning_ends() {
+    let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    for (live, before, kept) in [
+        ("plan", Some("full-access"), Some("full-access")),
+        ("plan", None, Some("full-access")),
+        ("auto-accept-edits", None, None),
+    ] {
+        apply_runtime_controls(
+            tab,
+            "thread",
+            &codeterm_plugin::agent_runtime::RuntimeSettings {
+                mode: Some(live.into()),
+                plan_return_mode: before.map(str::to_owned),
+                ..Default::default()
+            },
         );
+        let config = tab
+            .agent_runtime_config
+            .clone()
+            .unwrap_or(serde_json::Value::Null);
+        let saved = crate::service::agent_runtime::model::settings_from_config(&config);
+        assert_eq!(saved.plan_return_mode.as_deref(), kept);
     }
 }
 

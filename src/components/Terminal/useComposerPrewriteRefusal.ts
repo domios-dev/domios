@@ -1,15 +1,22 @@
 import { useEffect, useRef } from "react";
+import { authoredCause } from "../../lib/describeError";
 import { useLatestCallback } from "../../hooks/useLatestCallback";
 import { removeChatSend, subscribePrewriteAuthRefusal } from "./chatSendStore";
+import { sameComposerReply, type ComposerReply } from "./composerReply";
 import { accountAccessKind, formatPrewriteAuthRefusal, isProvenPrewriteAuthRefusal, type AccountAccessIssue } from "./prewriteAuthRefusal";
 
 const MAX_TRACKED_SENDS = 8;
+
+/** What a message carries besides its text. `attachments` includes the voice recordings. */
+export interface DraftExtras { attachments: string[]; voice: string[]; reply: ComposerReply | null }
+const NO_EXTRAS: DraftExtras = { attachments: [], voice: [], reply: null };
 
 export interface TrackedDraftEntry {
   portable: string;
   editSeq: number;
   accountRecheckKey?: string;
   startedAt?: number;
+  extras?: DraftExtras;
 }
 
 export function shouldRestoreRefusedDraft(
@@ -75,6 +82,7 @@ export function trackPrewriteSend(
   portable: string,
   submittedInput: string,
   accountRecheckKey?: string,
+  extras = NO_EXTRAS,
 ): void {
   // Record the pending submit clear immediately so fast refusals arriving before
   // React commits `setInput("")` still see an empty, unedited composer.
@@ -84,7 +92,7 @@ export function trackPrewriteSend(
   state.restoringValue = null;
   state.pending.delete(sendKey);
   state.latestSend = sendKey;
-  state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey, startedAt: performance.now() });
+  state.pending.set(sendKey, { portable, editSeq: state.editSeq, accountRecheckKey, startedAt: performance.now(), extras });
   while (state.pending.size > MAX_TRACKED_SENDS) {
     const oldest = state.pending.keys().next().value;
     if (oldest == null) break;
@@ -142,10 +150,18 @@ export function markPrewriteDraftRestored(
   state.restoringValue = restoredInput;
 }
 
+/** Nothing newer is in the composer; what the sent message itself left there is no conflict. */
+function onlyHolds(held: Omit<DraftExtras, "voice">, sent: DraftExtras): boolean {
+  return held.attachments.every(path => sent.attachments.includes(path))
+    && (!held.reply || sameComposerReply(held.reply, sent.reply));
+}
+
 interface UseComposerPrewriteRefusalOptions {
   tabId: string;
   input: string;
-  restoreDraft: (portable: string) => string | void;
+  restoreDraft: (portable: string, extras: DraftExtras) => string | void;
+  /** The attachments and quote the composer holds now. */
+  held: () => Omit<DraftExtras, "voice">;
   accountRecheckKey?: string;
   onRefusal: (message: string, access?: AccountAccessIssue) => void;
 }
@@ -153,12 +169,13 @@ interface UseComposerPrewriteRefusalOptions {
 /**
  * Retains the submitted draft and surfaces real pre-write auth/scope denials beside
  * the composer on both preflight rejections and late zero-write status failures,
- * without clobbering newer edits or leaving a retryable bubble behind.
+ * without clobbering newer edits. A message that cannot return to the composer keeps its bubble and Retry.
  */
 export function useComposerPrewriteRefusal({
   tabId,
   input,
   restoreDraft,
+  held,
   accountRecheckKey,
   onRefusal,
 }: UseComposerPrewriteRefusalOptions) {
@@ -182,30 +199,36 @@ export function useComposerPrewriteRefusal({
   const applyRefusal = useLatestCallback((sendKey: string, reason: unknown, serverSendId?: string) => {
     const tracker = trackerRef.current!;
     const refusal = resolvePrewriteRefusalDraft(tracker, sendKey, serverSendId);
-    const { resolvedKey, restorePortable } = refusal;
+    const { resolvedKey } = refusal;
+    const extras = refusal.entry?.extras ?? NO_EXTRAS;
+    const restorePortable = onlyHolds(held(), extras) ? refusal.restorePortable : null;
     if (restorePortable !== null) {
-      const restored = restoreDraft(restorePortable);
+      const restored = restoreDraft(restorePortable, extras);
       markPrewriteDraftRestored(tracker, typeof restored === "string" ? restored : restorePortable);
-    }
-    removeChatSend(tabId, resolvedKey);
-    if (serverSendId && serverSendId !== resolvedKey) {
-      removeChatSend(tabId, serverSendId);
+      removeChatSend(tabId, resolvedKey);
+      if (serverSendId && serverSendId !== resolvedKey) removeChatSend(tabId, serverSendId);
     }
     const kind = accountAccessKind(reason);
-    if (!kind) {
-      onRefusal(formatPrewriteAuthRefusal(reason));
-    } else if (resolvedKey === tracker.latestSend && refusal.entry?.accountRecheckKey && refusal.entry.startedAt !== undefined) {
+    if (!kind || !refusal.entry?.accountRecheckKey) {
+      onRefusal(authoredCause(formatPrewriteAuthRefusal(reason)));
+    } else if (resolvedKey === tracker.latestSend && refusal.entry.startedAt !== undefined) {
       onRefusal("", { kind, key: refusal.entry.accountRecheckKey, startedAt: refusal.entry.startedAt });
     }
-  }, [tabId, restoreDraft, onRefusal]);
+  }, [tabId, restoreDraft, held, onRefusal]);
 
   useEffect(() => subscribePrewriteAuthRefusal(tabId, (status) => {
     applyRefusal(status.correlationId ?? status.send_id, status.error, status.send_id);
   }), [tabId, applyRefusal]);
 
-  const trackSend = useLatestCallback((sendKey: string, portable: string) => {
-    trackPrewriteSend(trackerRef.current!, sendKey, portable, input, accountRecheckKey);
+  const trackSend = useLatestCallback((sendKey: string, portable: string, extras?: DraftExtras) => {
+    trackPrewriteSend(trackerRef.current!, sendKey, portable, input, accountRecheckKey, extras);
   }, [input, accountRecheckKey]);
+
+  /** The text with every upload finished, so a refusal gives back files and not empty places. */
+  const trackReady = useLatestCallback((sendKey: string, portable: string) => {
+    const entry = trackerRef.current!.pending.get(sendKey);
+    if (entry) entry.portable = portable;
+  }, []);
 
   const bindSendId = useLatestCallback((sendKey: string, serverSendId: string) => {
     bindPrewriteSendId(trackerRef.current!, sendKey, serverSendId);
@@ -217,5 +240,5 @@ export function useComposerPrewriteRefusal({
     return true;
   }, [applyRefusal]);
 
-  return { trackSend, bindSendId, handleRequestError };
+  return { trackSend, trackReady, bindSendId, handleRequestError };
 }

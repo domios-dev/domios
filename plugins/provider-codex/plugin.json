@@ -160,7 +160,12 @@
           "model/list",
           "configRequirements/read",
           "thread/sample",
-          "thread/approveGuardianDeniedAction"
+          "thread/approveGuardianDeniedAction",
+          "skills/list",
+          "mcpServerStatus/list",
+          "config/mcpServer/reload",
+          "mcpServer/oauth/login",
+          "review/start"
         ],
         "backgroundProcesses": [
           "thread/backgroundTerminals/list",
@@ -199,7 +204,16 @@
         "serverRequest/resolved",
         "error",
         "item/autoApprovalReview/completed",
-        "guardianWarning"
+        "guardianWarning",
+        "configWarning",
+        "hook/completed",
+        "modelProvider/authRecoveryStarted",
+        "modelProvider/authRecoveryCompleted",
+        "skills/changed",
+        "mcpServer/oauthLogin/completed",
+        "windows/worldWritableWarning",
+        "deprecationNotice",
+        "mcpServer/startupStatus/updated"
       ],
       "login": {
         "methods": [
@@ -752,8 +766,7 @@
   "icon": "icon.svg",
   "cliCompatibility": {
     "supported": [
-      "=0.159.0",
-      "=0.160.0"
+      ">=0.159.0, <=0.177.4"
     ],
     "breaking": []
   },

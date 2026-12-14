@@ -147,7 +147,7 @@ describe("web results", () => {
     await click(toggle(row));
     expect(field(row, "query")).toBe(webEnd.query);
     expect(field(row, "results")).toBe("3");
-    expect(field(row, "action")).toBe("search");
+    expect(field(row, "action")).toBe("Search");
     expect(view.textContent).not.toContain("Opaque result title");
   });
 
@@ -167,7 +167,7 @@ describe("web results", () => {
     expect(row.querySelector('[data-testid="chat-rich-result-count"]')?.textContent).toBe("1 result");
     await click(toggle(row));
     expect(field(row, "query")).toBe(extensionItem.query);
-    expect(field(row, "action")).toBe("openPage");
+    expect(field(row, "action")).toBe("Open a page");
     expect(field(row, "url")).toBe(extensionItem.action.url);
     expect(view.querySelector("img")).toBeNull();
     expect(view.innerHTML).not.toContain("images.example.test");

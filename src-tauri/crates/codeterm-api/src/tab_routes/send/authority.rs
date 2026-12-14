@@ -6,15 +6,6 @@ use codeterm_service_core::service::messenger::WorkOrigin;
 #[derive(Clone, Copy, Debug)]
 pub struct SenderOrigin(pub WorkOrigin);
 
-/// A paired machine with full access is the owner's own; any other one is not.
-pub(super) fn is_limited_peer(caller: &crate::auth::CallerIdentity) -> bool {
-    matches!(
-        caller,
-        crate::auth::CallerIdentity::Peer { access_level, .. }
-            if *access_level != codeterm_service_core::mesh::types::AccessLevel::Full
-    )
-}
-
 impl axum::extract::FromRequestParts<AppState> for SenderOrigin {
     type Rejection = std::convert::Infallible;
 
@@ -25,7 +16,7 @@ impl axum::extract::FromRequestParts<AppState> for SenderOrigin {
         if parts
             .extensions
             .get::<crate::auth::CallerIdentity>()
-            .is_some_and(is_limited_peer)
+            .is_some_and(crate::auth::is_limited_caller)
         {
             return Ok(Self(WorkOrigin::LimitedPeer));
         }

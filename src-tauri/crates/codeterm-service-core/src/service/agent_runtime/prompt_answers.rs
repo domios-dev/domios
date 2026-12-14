@@ -1,6 +1,7 @@
 use super::{
     engine::{self, Session},
     model::{self, RuntimeFailure},
+    prompt_notices::Opened,
 };
 use crate::service::{tab::RespondPromptOutcome, ServiceContext};
 use codeterm_plugin::agent_runtime::{PromptAnswer, RpcId, RuntimeContext, RuntimeOperation};
@@ -8,7 +9,7 @@ use codeterm_types::pty::{PendingPrompt, PromptIdentity, PromptKind};
 use parking_lot::Mutex;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 #[derive(Clone)]
@@ -21,6 +22,11 @@ struct Entry {
     kind: PromptKind,
     detail: Option<serde_json::Value>,
     claimed: bool,
+    notice: Option<String>,
+    /// Kept while the person had the tab in front of them, so leaving it can still interrupt.
+    quiet: Option<Arc<Opened>>,
+    /// The agent that was asked instead of the person, and what it was asked.
+    told: Option<(String, Arc<Opened>)>,
 }
 
 impl Entry {
@@ -40,6 +46,216 @@ static PROMPTS: LazyLock<Mutex<HashMap<String, VecDeque<Entry>>>> =
 
 fn request_token(context: &RuntimeContext, request: &RpcId) -> String {
     serde_json::json!([context.epoch, context.binding_nonce, request]).to_string()
+}
+
+fn has_token(entry: &Entry, token: &str) -> bool {
+    entry.prompt.request_id.as_deref() == Some(token)
+}
+
+pub(super) fn is_open(tab: &str, token: &str) -> bool {
+    PROMPTS
+        .lock()
+        .get(tab)
+        .is_some_and(|queue| queue.iter().any(|entry| has_token(entry, token)))
+}
+
+/// Returns the notice to close: the one this replaces, or this one when the
+/// request closed before its notification existed.
+pub(super) fn attach_notice(opened: &Arc<Opened>, notice: String, quiet: bool) -> Option<String> {
+    let mut prompts = PROMPTS.lock();
+    let entry = prompts.get_mut(&opened.tab_id).and_then(|queue| {
+        queue
+            .iter_mut()
+            .find(|entry| has_token(entry, &opened.token))
+    });
+    let Some(entry) = entry else {
+        return Some(notice);
+    };
+    entry.quiet = quiet.then(|| opened.clone());
+    entry
+        .notice
+        .replace(notice.clone())
+        .filter(|replaced| *replaced != notice)
+}
+
+/// The open requests that interrupted nobody yet; a second call finds none.
+/// One being answered stays: it either closes or comes back in `release_claim`.
+pub(super) fn take_quiet(tab: &str) -> Vec<Arc<Opened>> {
+    PROMPTS
+        .lock()
+        .get_mut(tab)
+        .map(|queue| {
+            queue
+                .iter_mut()
+                .filter(|entry| !entry.claimed)
+                .filter_map(|entry| entry.quiet.take())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn told(opened: &Arc<Opened>, agent: &str) {
+    let mut prompts = PROMPTS.lock();
+    let entry = prompts.get_mut(&opened.tab_id).and_then(|queue| {
+        queue
+            .iter_mut()
+            .find(|entry| has_token(entry, &opened.token))
+    });
+    if let Some(entry) = entry {
+        entry.told = Some((agent.to_owned(), opened.clone()));
+    }
+}
+
+/// Every open request this agent was asked; a second call finds none.
+pub(super) fn take_told(agent: &str) -> Vec<Arc<Opened>> {
+    PROMPTS
+        .lock()
+        .values_mut()
+        .flatten()
+        .filter_map(|entry| entry.told.take_if(|(told, _)| told.as_str() == agent))
+        .map(|(_, opened)| opened)
+        .collect()
+}
+
+/// This one request, if it is still open and the person has not heard of it yet.
+pub(super) fn take_told_request(tab: &str, token: &str) -> Option<Arc<Opened>> {
+    PROMPTS
+        .lock()
+        .get_mut(tab)?
+        .iter_mut()
+        .find(|entry| has_token(entry, token))?
+        .told
+        .take()
+        .map(|(_, opened)| opened)
+}
+
+/// Ends a request nobody can answer, so the run goes on instead of hanging.
+pub(super) async fn decline_unanswered(svc: &ServiceContext, tab: &str, token: &str) {
+    let Some(session) = engine::for_tab(tab) else {
+        return;
+    };
+    let Ok(_permit) = session.gate.acquire().await else {
+        return;
+    };
+    let Some(process) = session.process.lock().clone() else {
+        return;
+    };
+    let entry = {
+        let mut prompts = PROMPTS.lock();
+        prompts
+            .get_mut(tab)
+            .and_then(|queue| queue.iter_mut().find(|entry| has_token(entry, token)))
+            .filter(|entry| !entry.claimed)
+            .map(|entry| {
+                entry.claimed = true;
+                entry.clone()
+            })
+    };
+    let Some(entry) = entry else {
+        return;
+    };
+    log::info!("[runtime-prompt] tab={tab} declined: nobody to ask");
+    let answer = PromptAnswer::Cancel;
+    let settled = match super::client_bridge::answer(
+        svc,
+        &session,
+        &process,
+        &entry.request,
+        &answer,
+    )
+    .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => engine::run(
+            svc,
+            &session.provider,
+            &session,
+            &process,
+            RuntimeOperation::Answer {
+                request_id: entry.request.clone(),
+                answer,
+            },
+        )
+        .await
+        .map(|_| ()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = settled {
+        log::warn!("[runtime-prompt] tab={tab} could not be declined: {error}");
+        release_claim(tab, &entry);
+    }
+    if !session.prompts.lock().contains_key(&entry.request) {
+        resolve(svc, &session, &entry.request);
+    }
+}
+
+/// The open request a report named, or `None` once it is closed.
+pub fn identity_for_key(tab: &str, key: &str) -> Option<PromptIdentity> {
+    PROMPTS
+        .lock()
+        .get(tab)?
+        .iter()
+        .find(|entry| {
+            entry
+                .prompt
+                .request_id
+                .as_deref()
+                .is_some_and(|token| super::prompt_notices::request_key(token) == key)
+        })
+        .map(Entry::identity)
+}
+
+/// The request a tab shows now, so an unnamed answer cannot slip to the next one.
+pub fn shown_identity(tab: &str) -> Option<PromptIdentity> {
+    PROMPTS.lock().get(tab)?.front().map(Entry::identity)
+}
+
+/// `None` when this runtime holds no such request. Only a request that came
+/// with its own question form is a question; the rest asks for a permission.
+pub(crate) fn asks_permission(tab: &str, request: Option<&str>) -> Option<bool> {
+    let prompts = PROMPTS.lock();
+    let queue = prompts.get(tab)?;
+    let entry = match request {
+        Some(token) => queue.iter().find(|entry| has_token(entry, token)),
+        None => queue.front(),
+    }?;
+    Some(entry.kind != PromptKind::Structured || elicitation(entry).is_none())
+}
+
+/// Without a named request, any open secret counts: the answer could reach it.
+pub(crate) fn asks_for_secret(tab: &str, request: Option<&str>) -> bool {
+    PROMPTS.lock().get(tab).is_some_and(|queue| {
+        queue
+            .iter()
+            .filter(|entry| request.is_none_or(|token| has_token(entry, token)))
+            .any(|entry| super::question_answers::asks_for_secret(entry.detail.as_ref()))
+    })
+}
+
+fn elicitation(entry: &Entry) -> Option<&serde_json::Value> {
+    entry
+        .detail
+        .as_ref()?
+        .get("elicitation")
+        .filter(|form| !form.is_null())
+}
+
+/// What a caller must be told when its answer names no request.
+pub fn name_the_request(tab: &str) -> String {
+    let open: Vec<String> = PROMPTS
+        .lock()
+        .get(tab)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let key = super::prompt_notices::request_key(entry.prompt.request_id.as_deref()?);
+            Some(format!("{key}: {}", entry.prompt.question))
+        })
+        .collect();
+    format!(
+        "A permission answer must name its request. Add --request KEY to the command. Open now:\n{}",
+        open.join("\n")
+    )
 }
 
 pub fn publish(
@@ -65,8 +281,7 @@ pub fn publish_with_detail(
     super::client_bridge::approvals::remember(&context, &request);
     let token = request_token(&context, &request);
     prompt.request_id = Some(token.clone());
-    let has_elicitation = elicitation.is_some();
-    let detail = if file_diffs.is_some() || has_elicitation {
+    let detail = if file_diffs.is_some() || elicitation.is_some() {
         Some(serde_json::json!({
             "requestId": token,
             "fileDiffs": file_diffs,
@@ -75,7 +290,9 @@ pub fn publish_with_detail(
     } else {
         None
     };
-    let (changed, head_detail, notify_permission) = {
+    let automatic = super::client_bridge::pending(&context, &request)
+        && automatic_bridge_enabled(svc, &context.tab_id);
+    let (changed, head_detail, opened) = {
         let mut prompts = PROMPTS.lock();
         if !session.prompts.lock().contains_key(&request) {
             return;
@@ -111,22 +328,26 @@ pub fn publish_with_detail(
                 kind,
                 detail: detail.clone(),
                 claimed: false,
+                notice: None,
+                quiet: None,
+                told: None,
             });
         }
-        let notify = (newly_inserted
-            && kind == PromptKind::Permission
-            && !has_elicitation
-            && prompt.multi_select != Some(true)
-            && !prompt.options.is_empty())
-        .then(|| {
-            (
-                tab_title,
-                prompt.clone(),
-                PromptIdentity::new(kind, &prompt),
-            )
-        });
+        let opened = newly_inserted
+            .then(|| {
+                let identity = PromptIdentity::new(kind, &prompt);
+                Opened::new(
+                    &context.tab_id,
+                    tab_title,
+                    token,
+                    prompt,
+                    identity,
+                    detail.as_ref(),
+                )
+            })
+            .flatten();
         let head_detail = queue.front().and_then(|entry| entry.detail.clone());
-        (set_visible(tab, queue.front()), head_detail, notify)
+        (set_visible(tab, queue.front()), head_detail, opened)
     };
     {
         let mut state = session.state.lock();
@@ -137,44 +358,11 @@ pub fn publish_with_detail(
         }
     }
     emit_visible(svc, &context.tab_id, changed);
-    if let Some((tab_title, prompt, identity)) = notify_permission {
-        emit_permission_notification(svc, &context.tab_id, &tab_title, &token, &prompt, &identity);
+    if let Some(opened) = opened {
+        super::prompt_notices::announce(svc, opened, automatic);
     }
     svc.mark_agent_waiting(&context.tab_id);
     auto_confirm_bridge(svc, &context.tab_id);
-}
-
-fn emit_permission_notification(
-    svc: &ServiceContext,
-    tab_id: &str,
-    tab_title: &str,
-    token: &str,
-    prompt: &PendingPrompt,
-    identity: &PromptIdentity,
-) {
-    use codeterm_notification_core::contract::NotificationAction;
-    let actions = prompt
-        .options
-        .iter()
-        .map(|option| NotificationAction::RespondPromptOption {
-            label: option.label.clone(),
-            value: option.value.clone(),
-            identity: identity.clone(),
-        })
-        .collect();
-    let _ = svc.create_notification_actions_reported(
-        format!("{tab_title} needs permission"),
-        Some(prompt.question.clone()),
-        Some("warning"),
-        crate::notification::store::Ask::offering(Some(actions)),
-        Some(true),
-        crate::service::notification::NotificationOrigin::local_tab(tab_id.into()),
-        crate::service::notification::PushIntent {
-            level: Some(crate::notification::push::NotifyLevel::ActionNeeded),
-            event_key: Some(format!("runtime-permission:{token}")),
-        },
-        None,
-    );
 }
 
 pub fn resolve(svc: &ServiceContext, session: &Session, request: &RpcId) {
@@ -244,6 +432,7 @@ fn emit_visible(
 
 fn remove(svc: &ServiceContext, context: &RuntimeContext, request: Option<&RpcId>) {
     super::client_bridge::approvals::forget(context, request);
+    let mut notices = Vec::new();
     let (removed_identities, next_detail, changed) = {
         let mut prompts = PROMPTS.lock();
         let Some(queue) = prompts.get_mut(&context.tab_id) else {
@@ -259,6 +448,7 @@ fn remove(svc: &ServiceContext, context: &RuntimeContext, request: Option<&RpcId
                 && request.is_none_or(|request| &entry.request == request);
             if matches {
                 removed_identities.push(entry.identity());
+                notices.extend(entry.notice.clone());
             }
             !matches
         });
@@ -288,6 +478,9 @@ fn remove(svc: &ServiceContext, context: &RuntimeContext, request: Option<&RpcId
         }
         for identity in &removed_identities {
             svc.resolve_prompt_notifications(&context.tab_id, identity);
+        }
+        for notice in &notices {
+            svc.close_runtime_prompt_notice(notice);
         }
         emit_visible(svc, &context.tab_id, changed);
         auto_confirm_bridge(svc, &context.tab_id);
@@ -373,6 +566,18 @@ fn answer(prompt: &PendingPrompt, value: &str) -> Result<PromptAnswer, RuntimeFa
     };
     model::validate_prompt_answer(prompt, &answer)?;
     Ok(answer)
+}
+
+fn release_claim(tab: &str, claimed: &Entry) {
+    let mut prompts = PROMPTS.lock();
+    let entry = prompts.get_mut(tab).and_then(|queue| {
+        queue
+            .iter_mut()
+            .find(|entry| entry.prompt.request_id == claimed.prompt.request_id)
+    });
+    if let Some(entry) = entry {
+        entry.claimed = false;
+    }
 }
 
 pub async fn respond(
@@ -506,21 +711,25 @@ async fn respond_inner(
             {
                 return Ok(RespondPromptOutcome::StalePrompt);
             }
-            let answer = match answer(&entry.prompt, value) {
+            let questions = super::question_answers::asked(entry.detail.as_ref());
+            let value = match &questions {
+                Some(questions) => match super::question_answers::reply_for(questions, value) {
+                    Some(reply) => reply,
+                    None => return Ok(RespondPromptOutcome::InvalidOption),
+                },
+                None => value.to_owned(),
+            };
+            let answer = match answer(&entry.prompt, &value) {
                 Ok(answer) => answer,
                 Err(_) => return Ok(RespondPromptOutcome::InvalidOption),
             };
-            let chosen_option_index = if entry.kind == PromptKind::Permission {
-                match &answer {
-                    PromptAnswer::Choice { values } if values.len() == 1 => entry
-                        .prompt
-                        .options
-                        .iter()
-                        .position(|option| option.value == values[0]),
-                    _ => None,
+            // The button this answer equals, so the notification shows what was chosen elsewhere.
+            let tapped = match (&questions, &answer) {
+                (Some(questions), _) => super::question_answers::tapped(questions, &value),
+                (None, PromptAnswer::Choice { values }) if values.len() == 1 => {
+                    Some(values[0].clone())
                 }
-            } else {
-                None
+                _ => None,
             };
             let _permit =
                 tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
@@ -564,8 +773,8 @@ async fn respond_inner(
                     .await
                     .map_err(|error| error.to_string())?;
             if bridged {
-                if let Some(index) = chosen_option_index {
-                    svc.answer_prompt_notifications(tab, &snapshot_identity, index, "tab_respond");
+                if let Some(tapped) = &tapped {
+                    svc.answer_prompt_value(tab, &snapshot_identity, tapped, "tab_respond");
                 }
                 return Ok(RespondPromptOutcome::Structured);
             }
@@ -586,8 +795,8 @@ async fn respond_inner(
             )
             .await;
             if result.is_ok() {
-                if let Some(index) = chosen_option_index {
-                    svc.answer_prompt_notifications(tab, &snapshot_identity, index, "tab_respond");
+                if let Some(tapped) = &tapped {
+                    svc.answer_prompt_value(tab, &snapshot_identity, tapped, "tab_respond");
                 }
             }
             if !session.prompts.lock().contains_key(&entry.request) {
@@ -595,6 +804,9 @@ async fn respond_inner(
             }
             if let Err(error) = result {
                 if matches!(&error, RuntimeFailure::ReplyRefused { .. }) {
+                    // The provider took nothing, so the same request can still be answered.
+                    release_claim(tab, &entry);
+                    super::prompt_notices::renotify_if_unwatched(svc, tab);
                     return Err(error.to_string());
                 }
                 session.state.lock().degrade(captured.epoch, &error);

@@ -21,6 +21,8 @@ pub fn of_tab(tab: &crate::multiplexer::types::Tab) -> Option<String> {
 
 pub(super) struct ResolvedLaunch {
     pub binary: PathBuf,
+    /// The provider CLI that answers: `binary`, or the one its SDK host starts.
+    pub cli: PathBuf,
     pub capability: AgentRuntimeCapability,
     pub env: BTreeMap<String, String>,
     pub extra_bin_dirs: Vec<PathBuf>,
@@ -35,6 +37,7 @@ impl ResolvedLaunch {
     pub(super) fn unprofiled(binary: &str, capability: AgentRuntimeCapability) -> Self {
         Self {
             binary: PathBuf::from(binary),
+            cli: PathBuf::from(binary),
             capability,
             env: BTreeMap::new(),
             extra_bin_dirs: Vec::new(),
@@ -206,18 +209,21 @@ fn authorize_binary(
     }
 }
 
+/// The program to start, and the provider CLI that answers: the same one unless an SDK host starts it.
 fn resolve_sdk_runtime(
     svc: &crate::service::ServiceContext,
     tab: &str,
     adapter: &dyn AgentProvider,
     binary: Option<PathBuf>,
     selected: &mut SelectedLaunch,
-) -> Result<PathBuf, RuntimeFailure> {
+) -> Result<(PathBuf, PathBuf), RuntimeFailure> {
     let Some(sdk) = selected.capability.sdk_runtime.clone() else {
-        return binary.ok_or_else(|| RuntimeFailure::SpawnFailed {
+        let binary = binary.ok_or_else(|| RuntimeFailure::SpawnFailed {
             reason: format!("{} executable is unavailable", adapter.display_name()),
-        });
+        })?;
+        return Ok((binary.clone(), binary));
     };
+    let mut cli = None;
     super::sdk_runtime_preflight::verify_plugin_trust(adapter)
         .map_err(|reason| RuntimeFailure::SpawnFailed { reason })?;
     let bundle_dir = adapter
@@ -285,6 +291,7 @@ fn resolve_sdk_runtime(
             sdk.executable_env.clone(),
             codeterm_paths::strip_verbatim_prefix(&resolved_cli.to_string_lossy()),
         );
+        cli = Some(resolved_cli);
     }
     let (binary, host_version) = super::host_runtime::select(
         binary,
@@ -319,15 +326,14 @@ fn resolve_sdk_runtime(
             profile_name.to_owned(),
         );
     }
-    let (account_id, billing_method, subscription_scope, owner_chat) = {
+    let (account_id, billing_answer, subscription_scope, owner_chat) = {
         let mux = svc.mux.read();
         mux.get_tab(tab)
             .map(|target| {
                 let account =
                     crate::service::provider_accounts::selected_account(target).to_owned();
-                let billing = crate::service::provider_accounts::selected_billing_method(
+                let billing = crate::service::provider_accounts::selected_billing_answer(
                     svc,
-                    target,
                     adapter.id(),
                     &account,
                     selected.profile.as_deref(),
@@ -343,10 +349,13 @@ fn resolve_sdk_runtime(
             .env
             .insert("DOMIOS_RUNTIME_ACCOUNT_ID".into(), account_id);
     }
-    if let Some(method) = billing_method {
+    if let Some(answer) = billing_answer {
         selected
             .env
-            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), method);
+            .insert("DOMIOS_RUNTIME_BILLING_METHOD".into(), answer.method);
+        selected
+            .env
+            .insert("DOMIOS_RUNTIME_BILLING_BINDING".into(), answer.binding);
     }
     // The subscription scope is host-owned and derived from live tab and capability state.
     selected.env.insert(
@@ -357,7 +366,8 @@ fn resolve_sdk_runtime(
         "DOMIOS_RUNTIME_OWNER_CHAT".into(),
         if owner_chat { "1" } else { "0" }.into(),
     );
-    Ok(binary)
+    let cli = cli.unwrap_or_else(|| binary.clone());
+    Ok((binary, cli))
 }
 
 pub(super) fn resolve(
@@ -414,7 +424,7 @@ pub(super) fn resolve(
     } else {
         authorize_binary(adapter, authority, &selected)?
     };
-    let binary = resolve_sdk_runtime(svc, tab, adapter, binary, &mut selected)?;
+    let (binary, cli) = resolve_sdk_runtime(svc, tab, adapter, binary, &mut selected)?;
     let working_directory = match (selected.profile.as_deref(), profile) {
         (Some(name), Some(profile)) => {
             super::working_directory::resolve(&authority.binding().provider_id, name, profile)?
@@ -438,6 +448,7 @@ pub(super) fn resolve(
     let extra_bin_dirs = adapter.cli_install_dirs(crate::agent::provider::current_platform_tag());
     Ok(ResolvedLaunch {
         binary,
+        cli,
         capability: selected.capability,
         env: selected.env,
         extra_bin_dirs,

@@ -41,6 +41,25 @@ test("two quick changes are made one after the other", async () => {
   await t.mgr.close();
 });
 
+test("an account check waits until the message before it has started", async () => {
+  const t = await settingsTurn();
+  await t.endFirst();
+  let finish = () => {};
+  t.answer.setModel = () => new Promise<void>((resolve) => { finish = resolve; });
+  const starting = t.begin({ model: "sonnet" });
+  await tick();
+  let checked = false;
+  const check = t.mgr.handle("account/read").then(() => { checked = true; });
+  await tick();
+  assert.equal(checked, false);
+  finish();
+  const next = await starting;
+  await check;
+  await next.end();
+  assert.equal(t.queries.length, 1);
+  await t.mgr.close();
+});
+
 test("a message waits for the change made just before it", async () => {
   const t = await settingsTurn();
   await t.endFirst();

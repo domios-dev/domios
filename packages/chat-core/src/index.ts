@@ -179,7 +179,8 @@ export { countAddedLines, countRemovedLines, countAdded, countRemoved, type Edit
 export { parseCodexPatch, patchTextFromToolInput, type ParsedPatchFile } from "./toolPatches";
 export { proposedPlan, type ProposedPlan } from "./planCalls";
 export { aggregateCommandBatch } from "./commandBatches";
-export { askedQuestions, sentAnswerText, type AskedQuestion } from "./questionCalls";
+export { askedQuestionLine, askedQuestions, sentAnswerText, type AskedQuestion } from "./questionCalls";
+export { planProgress, planSteps, type PlanStep } from "./planSteps";
 export {
   agentActionStream,
   materializeToolEvent,

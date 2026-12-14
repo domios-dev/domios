@@ -196,6 +196,15 @@ fn partial_confirmation_preserves_other_runtime_controls() {
     );
 }
 
+#[test]
+fn the_words_of_a_retired_model_stay_until_others_arrive() {
+    let info = |id: &str| reported(serde_json::json!({"modelInfo":{"id":id,"displayName":id}}));
+    let kept = merge_settings(&info("old"), RuntimeSettings::default());
+    assert_eq!(kept.model_info.unwrap().id, "old");
+    let replaced = merge_settings(&info("old"), info("new"));
+    assert_eq!(replaced.model_info.unwrap().id, "new");
+}
+
 fn mode_option(current: &str) -> serde_json::Value {
     serde_json::json!({
         "id": "opaque-mode",

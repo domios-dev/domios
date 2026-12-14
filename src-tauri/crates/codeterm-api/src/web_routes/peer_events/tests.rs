@@ -484,3 +484,33 @@ fn browser_install_peer_event_is_owner_scoped_and_filtered() {
     assert_eq!(payload["phase"], "failed");
     assert!(payload.get("secret").is_none());
 }
+
+#[test]
+fn a_limited_peer_never_receives_the_account_in_a_live_event() {
+    let data = serde_json::json!({"tab_id": "t", "state": {"authAuthority": {
+        "accountLabel": "owner@example.test", "billingMode": "api", "cliAuth": "authenticated"}}});
+    let frame = serde_json::json!({"seq": 7, "event_type": "agent-runtime-state", "data": data});
+    let bytes = frame.to_string();
+    let event = SeqEvent {
+        seq: 7,
+        event: SystemEvent::Generic {
+            event_type: "agent-runtime-state".into(),
+            data,
+        },
+        frame: std::sync::Arc::new(crate::events::EncodedFrame {
+            seq: 7,
+            event_type: "agent-runtime-state".into(),
+            size: bytes.len(),
+            bytes: std::sync::Arc::new(bytes),
+        }),
+        public: true,
+    };
+    assert!(shown(&event, false)
+        .frame
+        .bytes
+        .contains("owner@example.test"));
+    let limited = shown(&event, true);
+    assert!(!limited.frame.bytes.contains("owner@example.test"));
+    assert!(limited.frame.bytes.contains("\"seq\":7"));
+    assert!(!format!("{:?}", limited.event).contains("owner@example.test"));
+}

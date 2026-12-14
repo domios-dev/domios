@@ -173,7 +173,8 @@ export function buildQuestionPromptEvent(
     mode: "questions",
     message: headline,
     questions,
-    ...(markdown ? { document: { title: asText(document.title) ?? "Document", markdown } } : {}),
+    // Claude waits when a plan is not approved, so a plan offers "Keep planning" instead of Skip.
+    ...(markdown ? { document: { title: asText(document.title) ?? "Document", markdown } } : { canSkip: true }),
   });
 
   return [

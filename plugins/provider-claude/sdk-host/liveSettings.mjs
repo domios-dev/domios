@@ -31,7 +31,8 @@ export const canTakeLive = (reusable, next) => liveChanges(reusable, next) !== n
 export async function leaveFullAccess(reusable, session, emit, timeoutMs = LEAVE_TIMEOUT_MS) {
   if (reusable.isDead()) return null;
   reusable.setChanging(true);
-  const answer = await withTimeout(
+  // A process that missed a change before is not asked again.
+  const answer = reusable.isDistrusted() ? null : await withTimeout(
     Promise.resolve().then(() => reusable.queryHandle.setPermissionMode(session.permissionMode)),
     Math.min(timeoutMs, LEAVE_TIMEOUT_MS), "settings",
   ).catch(() => null);
@@ -43,7 +44,7 @@ export async function leaveFullAccess(reusable, session, emit, timeoutMs = LEAVE
     return mode;
   }
   announceLostBackgroundWork(emit, session, reusable);
-  notify(emit, session, "Claude did not confirm that it left Full access, so Domios stopped it. A message starts it again without Full access.");
+  notify(emit, session, "It is not certain that Claude left Full access, so Domios stopped it. A message starts it again without Full access.");
   void reusable.close("cancelled");
   return null;
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::service::prompt_authority::AskedFor;
 
 fn prompt() -> PendingPrompt {
     serde_json::from_value(serde_json::json!({"question":"opaque", "options":[{"label":"Allow", "value":"native-yes"},{"label":"Reject", "value":"native-no"}]})).unwrap()
@@ -55,6 +56,9 @@ fn exact_request_identity_rejects_epoch_binding_and_typed_id_changes() {
         kind: PromptKind::Structured,
         detail: None,
         claimed: false,
+        notice: None,
+        quiet: None,
+        told: None,
     };
     assert!(matching_entry(&entry, &context, &identity));
     assert!(!matching_entry(
@@ -269,6 +273,333 @@ fn pending_requests_cancelled_before_interrupt_and_prompts_resolved() {
         }
         assert!(ids.contains(&serde_json::json!(11)));
         assert!(ids.contains(&serde_json::json!("opaque-id")));
+    });
+}
+
+const ANSWERING: &str = r#"module.exports = {
+    runtimePlan(ctx, op) {
+        return {action:{kind:'reply',requestId:op.requestId,result:{kind:'success',value:{text:op.answer.text}}},state:null};
+    },
+    runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
+    runtimeReduce() { return {state:null,events:[]}; }
+};"#;
+
+fn ask(svc: &ServiceContext, session: &Session, id: &str) -> RpcId {
+    let which = serde_json::json!({"mode":"questions","message":"Which?","questions":[
+        {"id":"q","question":"Which?","options":[{"label":"A","description":""},{"label":"B","description":""}]}]});
+    ask_with(svc, session, id, which)
+}
+
+fn ask_with(
+    svc: &ServiceContext,
+    session: &Session,
+    id: &str,
+    elicitation: serde_json::Value,
+) -> RpcId {
+    let request = RpcId::String(id.into());
+    let shown: PendingPrompt =
+        serde_json::from_value(serde_json::json!({"question":"Which?","options":[]})).unwrap();
+    session.prompts.lock().insert(
+        request.clone(),
+        engine::OutstandingRequest {
+            request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
+                request_id: request.clone(),
+                method: "question/request".into(),
+                params: serde_json::json!({"threadId":"own-thread"}),
+            },
+            prompt: Some(shown.clone()),
+            permission: None,
+        },
+    );
+    publish_with_detail(
+        svc,
+        session,
+        request.clone(),
+        shown,
+        PromptKind::Structured,
+        None,
+        Some(elicitation),
+    );
+    request
+}
+
+#[test]
+fn a_question_interrupts_once_and_only_after_the_person_leaves_its_tab() {
+    use super::super::{prompt_notices::person_left, window_presence::tests::set};
+    use codeterm_notification_core::contract::NotifyLevel;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let open = || -> Vec<Option<NotifyLevel>> {
+            let store = svc.notif.lock();
+            store
+                .list(false)
+                .into_iter()
+                .filter(|notice| notice.tab_id.as_deref() == Some(tab.as_str()) && !notice.resolved)
+                .map(|notice| notice.level)
+                .collect()
+        };
+
+        set(&tab, 1, Some(&tab));
+        let answered = ask(svc, &session, "answered-in-front");
+        assert_eq!(open(), [None], "the bell keeps it, nothing interrupts");
+        resolve(svc, &session, &answered);
+        let waiting = ask(svc, &session, "left-open");
+        assert_eq!(open(), [None]);
+
+        set(&tab, 2, None);
+        person_left(svc, &tab)
+            .expect("the open question interrupts")
+            .join()
+            .unwrap();
+        assert_eq!(open(), [Some(NotifyLevel::ActionNeeded)]);
+        assert!(person_left(svc, &tab).is_none(), "once");
+        resolve(svc, &session, &waiting);
+        assert!(open().is_empty());
+
+        ask(svc, &session, "nobody-there");
+        assert_eq!(open(), [Some(NotifyLevel::ActionNeeded)]);
+    });
+}
+
+#[test]
+fn a_question_whose_orchestrator_went_away_reaches_the_person() {
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let lead = {
+            let mut mux = svc.mux.write();
+            let workspace = mux.find_workspace_for_tab(&tab).unwrap();
+            let lead = mux.create_tab(&workspace).unwrap();
+            mux.get_tab_mut(&lead).unwrap().frozen = true;
+            let asking = mux.get_tab_mut(&tab).unwrap();
+            asking.audience = crate::multiplexer::types::TabAudience::Automation;
+            asking.parent_tab_id = Some(lead.clone());
+            lead
+        };
+        let told_person = || {
+            let store = svc.notif.lock();
+            store
+                .list(false)
+                .into_iter()
+                .filter(|notice| notice.tab_id.as_deref() == Some(tab.as_str()) && !notice.resolved)
+                .count()
+        };
+        ask(svc, &session, "asleep");
+        assert_eq!(told_person(), 1, "a sleeping agent hears nothing");
+        assert!(take_told(&lead).is_empty());
+
+        let opened = {
+            let prompts = PROMPTS.lock();
+            let entry = prompts[&tab].front().unwrap();
+            Arc::new(
+                Opened::new(
+                    &tab,
+                    "Worker".into(),
+                    entry.prompt.request_id.clone().unwrap(),
+                    entry.prompt.clone(),
+                    entry.identity(),
+                    entry.detail.as_ref(),
+                )
+                .unwrap(),
+            )
+        };
+        told(&opened, &lead);
+        assert!(take_told("another").is_empty());
+        assert_eq!(take_told(&lead).len(), 1);
+        assert!(take_told(&lead).is_empty(), "once");
+    });
+}
+
+#[test]
+fn a_question_its_orchestrator_leaves_unanswered_reaches_the_person_once() {
+    use super::super::prompt_notices::unanswered_by_agent;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let notices = || {
+            let store = svc.notif.lock();
+            store
+                .list(false)
+                .into_iter()
+                .filter(|notice| notice.tab_id.as_deref() == Some(tab.as_str()))
+                .count()
+        };
+        let asked_agent = |id: &str| {
+            let request = ask(svc, &session, id);
+            let prompts = PROMPTS.lock();
+            let entry = prompts[&tab].back().unwrap();
+            let opened = Opened::new(
+                &tab,
+                "Worker".into(),
+                entry.prompt.request_id.clone().unwrap(),
+                entry.prompt.clone(),
+                entry.identity(),
+                entry.detail.as_ref(),
+            );
+            drop(prompts);
+            let opened = Arc::new(opened.unwrap());
+            told(&opened, "lead");
+            (request, opened)
+        };
+
+        {
+            // A hidden run tells nobody by itself, so every notice below comes from the limit.
+            let mut mux = svc.mux.write();
+            let asking = mux.get_tab_mut(&tab).unwrap();
+            asking.audience = crate::multiplexer::types::TabAudience::Automation;
+            asking.hidden = true;
+        }
+        let (request, answered) = asked_agent("answered");
+        resolve(svc, &session, &request);
+        unanswered_by_agent(svc, &answered);
+        assert_eq!(notices(), 0, "an answered question tells nobody");
+
+        let (_, waiting) = asked_agent("waiting");
+        unanswered_by_agent(svc, &answered);
+        assert_eq!(notices(), 0);
+        for _ in 0..2 {
+            unanswered_by_agent(svc, &waiting);
+            assert_eq!(notices(), 1, "once");
+        }
+    });
+}
+
+#[test]
+fn an_answer_is_bound_to_a_request_and_a_permission_must_name_it() {
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        let question = ask(svc, &session, "question");
+        let unnamed = svc.answered_request(&tab, None, None).unwrap();
+        assert!(unnamed.asked == AskedFor::Answer && unnamed.refusal.is_none());
+        assert!(unnamed.identity.is_some(), "bound to the one shown now");
+
+        let permission = RpcId::String("permission".into());
+        session.prompts.lock().insert(
+            permission.clone(),
+            engine::OutstandingRequest {
+                request: codeterm_plugin::agent_runtime::PendingRuntimeRequest {
+                    request_id: permission.clone(),
+                    method: "permission/request".into(),
+                    params: serde_json::json!({"threadId":"own-thread"}),
+                },
+                prompt: Some(prompt()),
+                permission: None,
+            },
+        );
+        publish(svc, &session, permission, prompt(), PromptKind::Permission);
+        resolve(svc, &session, &question);
+
+        let unnamed = svc.answered_request(&tab, None, None).unwrap();
+        let token = unnamed.identity.unwrap().request_id.unwrap();
+        let key = super::super::prompt_notices::request_key(&token);
+        assert_eq!(unnamed.asked, AskedFor::Permission);
+        assert!(unnamed.refusal.unwrap().contains(&key));
+        let named = svc.answered_request(&tab, Some(&key), None).unwrap();
+        assert!(named.asked == AskedFor::Permission && named.refusal.is_none());
+        assert!(svc.answered_request(&tab, Some("closed"), None).is_none());
+    });
+}
+
+#[test]
+fn a_password_is_asked_of_the_person_only_whichever_form_it_comes_in() {
+    crate::async_runtime::block_on(async {
+        for secret in [
+            serde_json::json!({"mode":"questions","message":"Token?","questions":[
+                {"id":"q","question":"Token?","secret":true,"options":[]}]}),
+            serde_json::json!({"mode":"form","message":"Token?","fields":[
+                {"name":"token","type":"string","format":"password"}]}),
+        ] {
+            let (fixture, tab, _peer, _cleanup) =
+                engine::test_support::runtime_fixture_with(ANSWERING);
+            let svc = &fixture.service;
+            let session = engine::for_tab(&tab).unwrap();
+            let plain = ask(svc, &session, "plain");
+            let first = shown_identity(&tab).unwrap().request_id.unwrap();
+            ask_with(svc, &session, "secret", secret);
+            assert_eq!(svc.prompt_asks_for(&tab, Some(&first)), AskedFor::Answer);
+            assert_eq!(svc.prompt_asks_for(&tab, None), AskedFor::Secret);
+            resolve(svc, &session, &plain);
+            let answered = svc.answered_request(&tab, None, None).unwrap();
+            assert_eq!(answered.asked, AskedFor::Secret);
+        }
+    });
+}
+
+#[test]
+fn a_request_nobody_can_answer_is_declined_and_leaves_nothing_open() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    const DECLINING: &str = r#"module.exports = {
+        runtimePlan(ctx, op) {
+            return {action:{kind:'reply',requestId:op.requestId,result:{kind:'success',value:{kind:op.answer.kind}}},state:null};
+        },
+        runtimeResponse() { return {kind:'complete',result:{kind:'done'}}; },
+        runtimeReduce() { return {state:null,events:[]}; }
+    };"#;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, peer, _cleanup) = engine::test_support::runtime_fixture_with(DECLINING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        ask(svc, &session, "unanswered");
+        let token = shown_identity(&tab).unwrap().request_id.unwrap();
+        decline_unanswered(svc, &tab, &token).await;
+        assert!(!is_open(&tab, &token));
+        let mut line = String::new();
+        BufReader::new(peer).read_line(&mut line).await.unwrap();
+        let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(frame["result"], serde_json::json!({"kind":"cancel"}));
+    });
+}
+
+#[test]
+fn one_answer_closes_the_question_and_its_notification_and_a_late_one_is_refused() {
+    use codeterm_notification_core::contract::NotificationAction;
+    crate::async_runtime::block_on(async {
+        let (fixture, tab, _peer, _cleanup) = engine::test_support::runtime_fixture_with(ANSWERING);
+        let svc = &fixture.service;
+        let session = engine::for_tab(&tab).unwrap();
+        ask(svc, &session, "question-1");
+        let (notice, value, identity) = {
+            let store = svc.notif.lock();
+            let notice = store
+                .list(false)
+                .into_iter()
+                .find(|notice| notice.tab_id.as_deref() == Some(tab.as_str()))
+                .expect("the question reaches the person")
+                .clone();
+            let Some(NotificationAction::RespondPromptOption {
+                value, identity, ..
+            }) = notice.actions.as_ref().and_then(|actions| actions.get(1))
+            else {
+                panic!("the options are buttons: {:?}", notice.actions);
+            };
+            (notice.id.clone(), value.clone(), identity.clone())
+        };
+
+        let first = respond(svc, &tab, &value, Some(&identity))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(first, RespondPromptOutcome::Structured));
+        {
+            let store = svc.notif.lock();
+            let closed = store.notification(&notice).unwrap();
+            assert!(closed.resolved);
+            assert_eq!(
+                closed.answer.as_ref().unwrap().answered.as_deref(),
+                Some("B")
+            );
+        }
+        let late = respond(svc, &tab, "1", Some(&identity))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(late, RespondPromptOutcome::StalePrompt));
     });
 }
 

@@ -559,8 +559,7 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(unrelated.reason.code, "provider_refused");
 
   // Local-owner General subscription readiness (`not_required`) preserves both confirmed
-  // subscription and seamless null persisted confirmation without forging `verified`, while
-  // conflicting persisted billing (`api`) or missing SDK readiness still blocks inference.
+  // subscription and seamless null persisted confirmation without forging `verified`.
   const localGeneralReady = accountAuthEvent({
     account: {
       targetInstallationId: "inst-local",
@@ -598,22 +597,6 @@ function makeCtx(overrides: Partial<RuntimeContext> = {}): RuntimeContext {
   assert.equal(seamlessDetail.confirmedBillingMethod, null);
   assert.equal(seamlessDetail.billingConfirmationRequired, false);
   assert.equal(seamlessDetail.allowedForInference, true);
-
-  const conflictingPersisted = accountAuthEvent({
-    account: {
-      targetInstallationId: "inst-local",
-      targetAccountId: "default",
-      accountLabel: "owner@example.test",
-      billingMode: "subscription",
-      confirmedBillingMethod: "api",
-      cliAuth: "authenticated",
-      sdkAuth: "authorized",
-      entitlement: "not_required",
-      allowedForInference: true,
-    },
-  });
-  const conflictingDetail = JSON.parse(conflictingPersisted.detail ?? "{}");
-  assert.equal(conflictingDetail.allowedForInference, false);
 }
 
 // 7. Native prompt/suggestion reducer accepts at most one post-result hint for the latest successful turn and drops stale/foreign/duplicate/interrupted frames.

@@ -62,7 +62,11 @@ export function promptRefusalText(reason: string): string | null {
 
 export function promptAnswerError(error: unknown): string {
   const known = promptRefusalText(promptRefusal(error) ?? "");
-  return known ?? (error instanceof Error ? error.message : String(error));
+  if (known) return known;
+  if (!(error instanceof TransportError)) return error instanceof Error ? error.message : String(error);
+  // The host says in plain words who may answer; anything else is a code the person cannot use.
+  const words = error.status === 403 || error.status === 409 ? error.body.trim() : "";
+  return words && !/^[[{<]/.test(words) ? words : "Your answer did not reach the agent. Try again.";
 }
 
 /** A typed answer is always fenced to the prompt the owner saw. */

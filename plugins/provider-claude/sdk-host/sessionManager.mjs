@@ -12,15 +12,14 @@ import {
   buildScopedSdkEnv,
   classifyAccountProbe,
   evaluateAuthAndEntitlement,
-  hasConflictingAmbientSecrets,
   normalizeBillingMethod,
   normalizeSubscriptionScope,
   sdkPromptSuggestionsOptedOut,
   validateExecutablePath,
   validateScopedConfigDir,
-  validateSubscriptionEndpoint,
   validateTurnScopeAndAuthority,
 } from "./environment.mjs";
+import { accountIdentityFields, adoptSharedCheck, resolveAccountChoice, sharedCheckFields, sharedCheckFromEnv } from "./accountChoice.mjs";
 import { defaultSdkLoader } from "./runtimeResolution.mjs";
 import {
   RPC_ERROR,
@@ -42,6 +41,7 @@ import {
   liveAnswerHandlers,
   executeLiveMcpControl,
   normalizeRuntimeModeToSdk,
+  normalizeSdkModeToRuntime,
   probeQueryAccountAndCommands,
   validateRequestedModel,
 } from "./controls.mjs";
@@ -160,7 +160,9 @@ export class ClaudeSdkSessionManager {
   #emitSessionUpdated() {
     if (!this.session || this.closed) return;
     const { mode, ...settings } = shownSettings(this.session);
+    const planReturnMode = mode === "plan" && normalizeSdkModeToRuntime(this.session.modeBeforePlan);
     this.emit(makeRpcNotification("session/updated", {
+      ...(planReturnMode ? { planReturnMode } : {}),
       sessionId: this.session.sessionId, ...settings,
       ...(mode ? { mode } : {}), permissionMode: this.session.permissionMode,
       ...(this.cachedCommands.length > 0 ? { commands: this.cachedCommands } : {}),
@@ -204,7 +206,8 @@ export class ClaudeSdkSessionManager {
     }
     switch (method) {
       case "initialize": return this.initialize(params);
-      case "account/read": return this.readAccount();
+      // In order too: a check must not change the account between a turn's own check and its start.
+      case "account/read": return this.#inOrder(() => this.readAccount(params));
       case "commands/list": return this.listCommands();
       case "session/start": return this.startSession(params);
       case "session/resume": return this.resumeSession(params);
@@ -239,11 +242,8 @@ export class ClaudeSdkSessionManager {
     const isolatedAccount = accountId !== "default";
     const configDirCheck = validateScopedConfigDir(this.env.CLAUDE_CONFIG_DIR || null, isolatedAccount);
     const endpoint = this.env.ANTHROPIC_BASE_URL || null;
-    const endpointCheck = validateSubscriptionEndpoint(endpoint);
     const selectedBillingMethod = normalizeBillingMethod(this.env.DOMIOS_RUNTIME_BILLING_METHOD);
     const subscriptionScope = normalizeSubscriptionScope(this.env.DOMIOS_RUNTIME_SUBSCRIPTION_SCOPE);
-    const ambientSecretConflict =
-      !isolatedAccount && !selectedBillingMethod && hasConflictingAmbientSecrets(this.env);
 
     this.sdk = sdk;
     this.sdkVersion = sdkVersion;
@@ -255,18 +255,18 @@ export class ClaudeSdkSessionManager {
       configDir: configDirCheck.ok ? configDirCheck.configDir : null,
       configDirConflict: configDirCheck.ok ? null : configDirCheck.reason,
       endpoint,
-      endpointConflict: endpointCheck.ok ? null : endpointCheck.reason,
-      ambientSecretConflict,
       cwd: typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd(),
       isolatedAccount,
       allowInheritedApiKey: false,
       selectedBillingMethod,
+      billingBinding: this.env.DOMIOS_RUNTIME_BILLING_BINDING || null,
       subscriptionScope,
+      useSubscription: false,
     };
     this.ownerChat = this.env.DOMIOS_RUNTIME_OWNER_CHAT === "1";
     this.initialized = true;
 
-    const account = await this.readAccount();
+    const account = await this.readAccount({ sharedCheck: sharedCheckFromEnv(this.env) });
     return {
       agentName: "Claude Code",
       binaryVersion: this.sdkVersion,
@@ -286,14 +286,14 @@ export class ClaudeSdkSessionManager {
     };
   }
 
-  async #probeQueryAccountAndCommands() {
+  async #probeQueryAccountAndCommands(useSubscription = this.launchScope.useSubscription) {
     const activeQuery = this.activeTurn?.query || null;
     return probeQueryAccountAndCommands({
       sdk: this.sdk,
       activeQuery,
       cwd: this.session?.cwd || this.launchScope.cwd,
       executablePath: this.executablePath,
-      scopedEnv: buildScopedSdkEnv(this.env, this.launchScope),
+      scopedEnv: buildScopedSdkEnv(this.env, { ...this.launchScope, useSubscription }),
       timeoutMs: CONTROL_PROBE_TIMEOUT_MS,
       withTimeout,
       normalizeCommandsList,
@@ -304,29 +304,37 @@ export class ClaudeSdkSessionManager {
     });
   }
 
-  async readAccount() {
+  async readAccount({ sharedCheck = null } = {}) {
     this.#requireInitialized();
     const sessionBefore = this.session;
     const reusableBefore = this.reusableQuery;
-    let info = null;
-    let probeVerified = false;
+    let choice = null;
     try {
-      info = await this.#probeQueryAccountAndCommands();
-      probeVerified = Boolean(info && typeof info === "object");
+      if (this.activeTurn) {
+        const info = await this.#probeQueryAccountAndCommands();
+        choice = info ? { ...this.accountChoice, ...classifyAccountProbe(info, true) } : null;
+      } else {
+        const shared = adoptSharedCheck({ env: this.env, scope: this.launchScope, shared: sharedCheck });
+        if (shared && this.cachedCommands.length === 0) this.cachedCommands = shared.commands;
+        choice = shared !== undefined ? shared : await resolveAccountChoice({
+          env: this.env, scope: this.launchScope, fsPort: this.fsPort,
+          probe: (useSubscription) => this.#probeQueryAccountAndCommands(useSubscription),
+        });
+        if (choice) this.accountChoice = choice;
+        if (choice) this.launchScope.useSubscription = choice.useSubscription;
+      }
     } catch {
-      info = null;
-      probeVerified = false;
+      choice = null;
     }
 
-    const { billingMode, ambiguousBilling, accountLabel, cliStatus, sdkStatus } = classifyAccountProbe(info, probeVerified);
+    const { billingMode, apiProvider, accountLabel, cliStatus, sdkStatus } = choice ?? classifyAccountProbe(null, false);
     this.authState = evaluateAuthAndEntitlement({
       cliAuth: { status: cliStatus }, sdkAuth: { status: sdkStatus },
-      billingMode, selectedBillingMethod: this.launchScope.selectedBillingMethod,
+      billingMode, apiProvider, choiceRequired: choice?.choiceRequired === true,
+      selectedBillingMethod: choice?.selectedBillingMethod ?? null, identity: accountIdentityFields(choice),
       subscriptionScope: this.launchScope.subscriptionScope,
       configDirConflict: this.launchScope.configDirConflict,
-      endpointConflict: this.launchScope.endpointConflict,
-      ambientSecretConflict: this.launchScope.ambientSecretConflict,
-      ambiguousBilling, targetInstallationId: this.launchScope.installationId,
+      targetInstallationId: this.launchScope.installationId,
       targetAccountId: this.launchScope.accountId, accountLabel,
     });
 
@@ -334,7 +342,7 @@ export class ClaudeSdkSessionManager {
       await this.#cancelSuggestionTail("authority_lost");
     }
     this.emit(makeRpcNotification("account/updated", { account: this.authState }));
-    return this.authState;
+    return { ...this.authState, shared: sharedCheckFields(this.env, this.launchScope, this.cachedCommands) };
   }
 
   // A failed or timed-out probe proves nothing about access, so it blocks the next turn, not the running one.
@@ -376,7 +384,7 @@ export class ClaudeSdkSessionManager {
       model,
       effort: typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : null,
       permissionMode: sdkMode,
-      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+      modeBeforePlan: normalizeRuntimeModeToSdk(params.planReturnMode),
       allowedTools: params.allowedTools,
       disallowedTools: params.disallowedTools,
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",
@@ -429,7 +437,7 @@ export class ClaudeSdkSessionManager {
       model,
       effort: typeof params.effort === "string" && params.effort.trim() ? params.effort.trim() : null,
       permissionMode: sdkMode,
-      allowDangerouslySkipPermissions: sdkMode === "bypassPermissions",
+      modeBeforePlan: normalizeRuntimeModeToSdk(params.planReturnMode),
       allowedTools: params.allowedTools,
       disallowedTools: params.disallowedTools,
       systemPrompt: typeof params.systemPrompt === "string" ? params.systemPrompt : "",

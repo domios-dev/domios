@@ -40,6 +40,7 @@ import {
   type ModelFallbackPresentation,
   type PickerSelection,
   type StatusLineTabFacts,
+  withRetiredModel,
 } from "./statusLinePickerModel";
 import { AnchoredPopover } from "../shared/AnchoredPopover";
 import { DropdownGroupLabel } from "../shared/DropdownMenu";
@@ -72,6 +73,7 @@ function AccountStatusLineModelPicker(props: TabPickerProps & { descriptor: Prov
 function TabModelIdentity({ tab, label, descriptor, account, triggerLabel, unavailableModel }: TabPickerProps & { descriptor: ProviderDescriptor | undefined; account?: ProviderAccountRow | null }) {
   const effort = tab.reasoning_effort_identity;
   const unavailable = [...(tab.agent_runtime_state?.unavailableModels ?? []), ...(account?.unavailableModels ?? [])];
+  descriptor = withRetiredModel(descriptor, tab.agent_runtime_state?.controls);
   if (descriptor && (unavailable.length || unavailableModel)) {
     const available_models = descriptor.available_models.map(model =>
       unavailable.includes(model.id) || model.id === unavailableModel

@@ -191,6 +191,8 @@ pub struct PushRequest {
     pub severity: NotificationSeverity,
     pub provenance: NotificationProvenance,
     pub per_scope_limit: u32,
+    /// Stays until somebody deals with it, also across a restart.
+    pub sticky: Option<bool>,
     /// A levelled notification carries its question too: an escalation that
     /// asks must be answerable on the channel it reached.
     pub ask: Ask,
@@ -216,6 +218,7 @@ pub struct NotificationStore {
     conditions: ConditionLedger,
     answer_claims: HashMap<String, AnswerClaim>,
     superseded: Vec<String>,
+    ended_questions: Vec<String>,
     persistence: Option<Persistence>,
 }
 
@@ -264,6 +267,7 @@ impl NotificationStore {
             conditions: ConditionLedger::default(),
             answer_claims: HashMap::new(),
             superseded: Vec::new(),
+            ended_questions: Vec::new(),
             persistence: None,
         }
     }
@@ -382,6 +386,8 @@ impl NotificationStore {
         title: &str,
         body: Option<&str>,
     ) -> Option<String> {
+        // Two questions may be open at once, even with the same words.
+        let condition = condition.filter(|condition| *condition != TabCondition::AgentQuestion);
         let (Some(condition), Some(tab_id)) = (condition, provenance.tab_id.clone()) else {
             return None;
         };
@@ -451,6 +457,31 @@ impl NotificationStore {
             .into_iter()
             .flat_map(|(tab_id, condition)| self.resolve_tab_condition(&tab_id, condition))
             .collect()
+    }
+
+    /// The agents that asked these questions stopped with the previous daemon.
+    /// Their channel messages are closed by `take_ended_questions`.
+    pub fn end_restored_questions(&mut self) -> usize {
+        for condition in [TabCondition::AgentQuestion, TabCondition::PendingPrompt] {
+            let mut tabs: Vec<String> = self
+                .notifications
+                .iter()
+                .filter(|n| !n.resolved && n.condition == Some(condition))
+                .filter_map(|n| n.tab_id.clone())
+                .collect();
+            tabs.sort_unstable();
+            tabs.dedup();
+            for tab in tabs {
+                let ended = self.resolve_tab_condition(&tab, condition);
+                self.ended_questions.extend(ended);
+            }
+        }
+        self.ended_questions.len()
+    }
+
+    /// Once a channel is connected; a second call finds none.
+    pub fn take_ended_questions(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.ended_questions)
     }
 
     /// Latch for a condition routed away from the user: only the first
@@ -589,6 +620,7 @@ impl NotificationStore {
             severity,
             provenance,
             per_scope_limit,
+            sticky,
             ask,
         } = request;
 
@@ -615,7 +647,7 @@ impl NotificationStore {
         let is_supersede = reused.is_some();
         let id = match reused {
             Some(id) => id,
-            None => self.add_ext(title, body, severity, provenance, ask, None, Some(level)),
+            None => self.add_ext(title, body, severity, provenance, ask, sticky, Some(level)),
         };
 
         self.remember_question(scope.clone(), event_key.clone(), &id);
@@ -797,7 +829,7 @@ impl NotificationStore {
         }
     }
 
-    pub(crate) fn resolve_id(&mut self, id: &str) -> bool {
+    pub fn resolve_id(&mut self, id: &str) -> bool {
         let Some(notification) = self
             .notifications
             .iter_mut()
@@ -885,16 +917,14 @@ impl NotificationStore {
         resolved
     }
 
-    pub fn answer_prompt_notifications(
+    /// Records the offered choice whose value was sent from another surface.
+    pub fn answer_prompt_value(
         &mut self,
         tab_id: &str,
         identity: &PromptIdentity,
-        option_index: usize,
+        chosen: &str,
         answered_via: &str,
     ) -> Vec<String> {
-        let Some(option) = identity.options.get(option_index) else {
-            return Vec::new();
-        };
         let mut answered = Vec::new();
         for notification in &mut self.notifications {
             if notification.tab_id.as_deref() != Some(tab_id) || notification.resolved {
@@ -913,7 +943,7 @@ impl NotificationStore {
                 matches!(
                     action,
                     NotificationAction::RespondPromptOption { identity: offered, value, .. }
-                        if offered == identity && value == &option.value
+                        if offered == identity && value == chosen
                 )
             });
             let Some(action) = action else {

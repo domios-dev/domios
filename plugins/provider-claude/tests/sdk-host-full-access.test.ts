@@ -50,6 +50,17 @@ for (const [how, answer] of Object.entries(noProof)) {
   });
 }
 
+test("a process that missed an earlier change is stopped when the person leaves Full access", async () => {
+  const { t, turn } = await inFullAccess();
+  t.answer.setModel = () => { throw new Error("no"); };
+  await assert.rejects(t.set({ model: "sonnet" }), /no/);
+  t.calls.length = 0;
+  assert.equal((await t.set({ mode: "approval-required" })).mode, "approval-required");
+  assert.deepEqual([t.calls, turn.live.closed], [[], true]);
+  assert.ok(!t.notices().some((text) => /next message\./.test(text)));
+  await t.mgr.close();
+});
+
 test("a message that leaves Full access gets a new process when Claude does not confirm it", async () => {
   const { t, turn } = await inFullAccess();
   await turn.end();

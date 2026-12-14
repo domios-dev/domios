@@ -476,10 +476,11 @@ enum ClearAction {
 }
 
 #[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ClearRequest {
     #[serde(rename = "action")]
     _action: ClearAction,
+    thread_id: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -488,6 +489,7 @@ enum ControlRequest {
     Clear(ClearRequest),
     Compact(codeterm_service_core::service::agent_runtime::compact::Request),
     ApproveDenied(codeterm_service_core::service::agent_runtime::denied_action::Request),
+    Review(codeterm_service_core::service::agent_runtime::review::Request),
     Selection(codeterm_service_core::service::agent_runtime::declared_controls::Selection),
 }
 
@@ -509,18 +511,28 @@ async fn controls(
             .map(Json)
             .map_err(|reason| (StatusCode::CONFLICT, reason));
         }
-        ControlRequest::Clear(_) => {
+        ControlRequest::Clear(request) => {
             require_permission_authority(&state, &headers)?;
             let svc = state.svc.clone();
-            return tokio::task::spawn_blocking(move || svc.clear_conversation(&tab))
-                .await
-                .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+            return tokio::task::spawn_blocking(move || {
+                svc.clear_conversation(&tab, request.thread_id.as_deref())
+            })
+            .await
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
                 .map(|()| Json(serde_json::json!({"ok": true})))
                 .map_err(|reason| (StatusCode::CONFLICT, reason));
         }
         ControlRequest::ApproveDenied(request) => {
             require_permission_authority(&state, &headers)?;
             return codeterm_service_core::service::agent_runtime::denied_action::operate(
+                &state.svc, &tab, request,
+            )
+            .await
+            .map(Json)
+            .map_err(|reason| (StatusCode::CONFLICT, reason));
+        }
+        ControlRequest::Review(request) => {
+            return codeterm_service_core::service::agent_runtime::review::operate(
                 &state.svc, &tab, request,
             )
             .await

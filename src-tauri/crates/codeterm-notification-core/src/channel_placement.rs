@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::channel_ask::PushMessage;
+use super::dedupe::TabCondition;
 use super::push;
 use super::store::{Notification, NotificationProvenance};
 
@@ -65,8 +66,8 @@ pub fn placements(notifications: &[Notification], id: &str) -> Vec<ChannelPlacem
 pub struct SpentQuestion {
     pub placements: Vec<ChannelPlacement>,
     content: push::PushContent,
+    /// The answer that took effect; `None` when it closed some other way.
     label: Option<String>,
-    resolved: bool,
     record: String,
 }
 
@@ -74,19 +75,11 @@ impl SpentQuestion {
     /// The rewrite one channel receives, bounded by that channel. Its final
     /// status line is reserved out of the budget so appending it cannot overrun.
     pub fn message_for(&self, bounds: push::PushBounds) -> PushMessage {
-        let status = self
-            .label
-            .as_deref()
-            .map(|label| format!("Answered: {}", label.trim()))
-            .unwrap_or_else(|| "Resolved in tab".to_string());
+        let status = spent_status(self.label.as_deref());
         let reserved = status.chars().count() + 2;
         let carried = self.content.render(bounds.reserving(reserved));
         PushMessage {
-            text: if self.resolved {
-                resolved_text(&carried)
-            } else {
-                spent_text(&carried, self.label.as_deref().unwrap_or_default())
-            },
+            text: format!("{}\n\n{status}", carried.trim_end()),
             choices: Vec::new(),
             record: self.record.clone(),
             origin_tab: None,
@@ -101,9 +94,16 @@ pub fn spent_question(notifications: &[Notification], id: &str) -> Option<SpentQ
     if target.placements.is_empty() {
         return None;
     }
-    let answer = target.answer.as_ref()?;
-    let resolved = target.resolved;
-    if answer.answered.is_none() && !resolved {
+    // A question that only offered to open its tab has no slot, but it closes too.
+    if target.answer.is_none() && target.condition != Some(TabCondition::AgentQuestion) {
+        return None;
+    }
+    let answered = target
+        .answer
+        .as_ref()
+        .filter(|slot| !target.resolved || slot.delivered)
+        .and_then(|slot| slot.answered.clone());
+    if answered.is_none() && !target.resolved {
         return None;
     }
     Some(SpentQuestion {
@@ -119,21 +119,17 @@ pub fn spent_question(notifications: &[Notification], id: &str) -> Option<SpentQ
                 peer_name: target.peer_name.clone(),
             },
         },
-        label: answer.answered.clone(),
-        resolved,
+        label: answered,
         record: target.id.clone(),
     })
 }
 
-/// What a spent question leaves in the chat: the question as it was carried,
-/// and the decision it now records. Same meaning the in-app card carries, so
-/// the two surfaces do not describe one answer in two vocabularies.
-pub fn spent_text(carried: &str, label: &str) -> String {
-    format!("{}\n\nAnswered: {}", carried.trim_end(), label.trim())
-}
-
-pub fn resolved_text(carried: &str) -> String {
-    format!("{}\n\nResolved in tab", carried.trim_end())
+/// The line a spent question ends with: the answer, or that none is needed.
+/// It may have been answered elsewhere, cancelled, or cut off by a restart.
+fn spent_status(label: Option<&str>) -> String {
+    label
+        .map(|label| format!("Answered: {}", label.trim()))
+        .unwrap_or_else(|| "Closed. This no longer needs an answer.".to_string())
 }
 
 #[cfg(test)]
@@ -223,9 +219,33 @@ mod tests {
     }
 
     #[test]
-    fn spent_question_text_names_the_chosen_label() {
-        let text = spent_text("[action needed] Deploy?", "Ship it");
-        assert!(text.contains("Ship it"));
-        assert!(text.contains("Deploy?"));
+    fn a_closed_question_names_only_an_answer_that_took_effect() {
+        for delivered in [false, true] {
+            let mut store = NotificationStore::new(10);
+            let id = store.add_ext(
+                "Deploy?".into(),
+                None,
+                NotificationSeverity::Info,
+                NotificationProvenance {
+                    tab_id: Some("tab-asking".into()),
+                    ..Default::default()
+                },
+                crate::store::Ask::offering(Some(adopt_caller_actions(
+                    answer_actions(&["Ship it".to_string(), "Hold".to_string()])
+                        .expect("legal set"),
+                ))),
+                None,
+                Some(crate::push::NotifyLevel::ActionNeeded),
+            );
+            store.remember_channel_placement(&id, "telegram", "5:9");
+            store.record_answer(&id, "Ship it");
+            if delivered {
+                store.mark_answer_delivered(&id);
+            }
+            store.resolve_id(&id);
+            let text = store.spent_question(&id).unwrap().message_for(BOUNDS).text;
+            assert_eq!(text.contains("Ship it"), delivered);
+            assert!(text.contains("Deploy?"));
+        }
     }
 }

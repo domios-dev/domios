@@ -16,7 +16,6 @@ async function connectorsSeen(ownerChat: string | undefined, origin: string | un
     nodeVersion: "v22.14.0",
     env: {
       HOME: root,
-      ANTHROPIC_API_KEY: "fixture-key",
       DOMIOS_CLAUDE_EXECUTABLE: cli,
       DOMIOS_RUNTIME_INSTALLATION_ID: "inst-local",
       DOMIOS_RUNTIME_ACCOUNT_ID: "default",

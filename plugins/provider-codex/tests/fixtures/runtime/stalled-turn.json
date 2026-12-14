@@ -199,7 +199,10 @@
           "seq": 2,
           "type": "system",
           "content": "Turn interrupted by a new turn",
-          "systemSubtype": "turn_abandoned",
+          "systemSubtype": "turn_interrupted",
+          "toolInput": {
+            "reason": "a new turn started"
+          },
           "toolFlowId": "turn-stalled"
         }
       },

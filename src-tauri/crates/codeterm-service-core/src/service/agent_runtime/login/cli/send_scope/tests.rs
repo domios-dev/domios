@@ -5,7 +5,9 @@ use crate::{
     service::{
         agent_runtime::{capacity_retry::AUTH_AUTHORITY_BLOCKED_STOP_REASON, transport},
         delivery_error::DeliveryError,
-        provider_accounts::{confirm_billing_selection, BillingConfirmationRequest},
+        provider_accounts::{
+            confirm_billing_selection, confirmed_billing_method, BillingConfirmationRequest,
+        },
         test_fixture::ServiceFixture,
     },
 };
@@ -153,8 +155,8 @@ fn owner_subscription_classification_is_capability_and_confirmation_bound() {
     assert_eq!(missing_sdk["allowedForInference"], false);
     assert!(auth_authority_blocks_inference(Some(&missing_sdk)));
 
-    // Conflicting persisted billing mode (e.g. api) always blocks even on local General.
-    let conflicting = classify_auth_authority_for_scope(
+    // A key the owner confirmed earlier never blocks the subscription the CLI uses now.
+    let subscription_again = classify_auth_authority_for_scope(
         &sub_obs,
         Some("inst-local"),
         "default",
@@ -162,9 +164,32 @@ fn owner_subscription_classification_is_capability_and_confirmation_bound() {
         true,
         true,
     );
-    assert_eq!(conflicting["entitlement"], "blocked_unverified");
-    assert_eq!(conflicting["allowedForInference"], false);
-    assert!(auth_authority_blocks_inference(Some(&conflicting)));
+    assert_eq!(subscription_again["allowedForInference"], true);
+
+    // The owner's own key serves the owner unasked, unless the owner chose the subscription.
+    let key = CliAuthObservation {
+        auth_method: Some("api".into()),
+        subscription_type: None,
+        ..sub_obs.clone()
+    };
+    for (confirmed, owner_tab, allowed) in [
+        (None, true, true),
+        (Some("api"), true, true),
+        (Some("subscription"), true, false),
+        (None, false, false),
+        (Some("api"), false, true),
+    ] {
+        let authority = classify_auth_authority_for_scope(
+            &key,
+            Some("inst-local"),
+            "default",
+            confirmed,
+            true,
+            owner_tab,
+        );
+        assert_eq!(authority["allowedForInference"], allowed, "{confirmed:?}");
+        assert_eq!(auth_authority_blocks_inference(Some(&authority)), !allowed);
+    }
 
     // Confirmed subscription + live SDK readiness on eligible local General yields honest not_required.
     let ready = classify_auth_authority_for_scope(
@@ -328,6 +353,35 @@ fn preflight_allows_seamless_null_confirmed_local_general_without_mutating_confi
         conflict_err.starts_with(AUTH_REFUSED_BEFORE_WRITE),
         "{conflict_err}"
     );
+}
+
+#[tokio::test]
+async fn an_unread_account_is_temporary_and_paid_access_of_a_limited_peer_needs_the_owner() {
+    let (fixture, tab, _peer, _cleanup) = engine::sync_fixture::sdk_subscription_general_fixture(
+        engine::sync_fixture::RUNTIME_FIXTURE_SOURCE,
+    );
+    let svc = &fixture.service;
+    let unread = json!({"cliAuth": "unknown", "sdkAuth": "missing", "allowedForInference": false});
+    let refused = account_refusal(&unread, "default", None, None, None).unwrap();
+    assert!(refused.starts_with("access_temporary:"), "{refused}");
+    let session = engine::for_tab(&tab).unwrap();
+    for (mode, refused) in [("subscription", false), ("api", true), ("sso", true)] {
+        session.login.lock().auth_authority = Some(json!({
+            "billingMode": mode, "cliAuth": "authenticated", "sdkAuth": "authorized",
+            "allowedForInference": true,
+        }));
+        assert_eq!(
+            refuse_unconfirmed_paid_access(svc, &tab).await.is_err(),
+            refused,
+            "{mode}"
+        );
+    }
+    // An account nobody has read yet is no permission to spend.
+    for unknown in [None, Some(unread)] {
+        session.login.lock().auth_authority = unknown;
+        let refused = refuse_unconfirmed_paid_access(svc, &tab).await.unwrap_err();
+        assert!(refused.contains("access_temporary:"), "{refused}");
+    }
 }
 
 #[test]

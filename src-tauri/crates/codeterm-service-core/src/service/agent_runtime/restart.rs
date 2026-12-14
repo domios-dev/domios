@@ -39,7 +39,8 @@ pub struct ModelSelection {
 pub enum RestartSelection<'a> {
     Account(&'a crate::service::agent_lifecycle::AccountRestartTarget),
     Model(&'a ModelSelection),
-    Clear,
+    /// Names the conversation to leave, so a second window cannot clear the one that follows it.
+    Clear(Option<&'a str>),
 }
 
 pub struct AccountRestartResult {
@@ -58,7 +59,11 @@ pub async fn restart_with_selection(
     retry_refused_start: bool,
     requested: Option<RestartSelection<'_>>,
 ) -> AccountRestartResult {
-    if let Some(session) = engine::for_tab(tab) {
+    let clear = match requested {
+        Some(RestartSelection::Clear(thread)) => Some(thread),
+        _ => None,
+    };
+    if let Some(session) = engine::for_tab(tab).filter(|_| clear.is_none()) {
         session.recovery.cancel();
     }
     if svc
@@ -76,16 +81,15 @@ pub async fn restart_with_selection(
             account_refusal_nonce: None,
         };
     }
-    let clear = matches!(requested, Some(RestartSelection::Clear));
     let (account, selection) = match requested {
         Some(RestartSelection::Account(account)) => (Some(account), None),
         Some(RestartSelection::Model(model)) => (None, Some(model)),
-        Some(RestartSelection::Clear) | None => (None, None),
+        Some(RestartSelection::Clear(_)) | None => (None, None),
     };
     let trigger = if let Some(selection) = selection {
         Trigger::Model(selection)
-    } else if clear {
-        Trigger::Clear
+    } else if let Some(thread) = clear {
+        Trigger::Clear(thread)
     } else if retry_refused_start {
         Trigger::RetryRefused
     } else {
@@ -173,7 +177,7 @@ pub async fn restart_with_selection(
         .get_tab(tab)
         .is_none_or(|target| target.session_binding_nonce.as_deref() != Some(old_nonce));
     if let Err(reason) = &result {
-        if (account.is_some() || selection.is_some() || clear) && !changed {
+        if (account.is_some() || selection.is_some() || clear.is_some()) && !changed {
             svc.clear_runtime_restart_binding(tab);
             return AccountRestartResult {
                 session: result,
@@ -341,7 +345,7 @@ pub(crate) async fn restart_attached_transcript_epoch(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trigger<'a> {
     Model(&'a ModelSelection),
-    Clear,
+    Clear(Option<&'a str>),
     IdleUpdate,
     Request,
     /// Only this trigger retires a retained provider refusal, so it relaunches.
@@ -381,6 +385,13 @@ async fn restart_inner(
     let idle_only = trigger == Trigger::IdleUpdate;
     let session = engine::for_tab(tab);
     let _permit = match &session {
+        // Whoever holds the gate is sending, starting or reconnecting.
+        Some(session) if matches!(trigger, Trigger::Clear(_)) => Some(
+            session
+                .gate
+                .try_acquire()
+                .map_err(|_| RuntimeFailure::Refused(super::clear::WORKING.into()))?,
+        ),
         Some(session) => Some(
             tokio::time::timeout(std::time::Duration::from_secs(30), session.gate.acquire())
                 .await
@@ -423,8 +434,10 @@ async fn restart_inner(
             "RestartResume requires an idle runtime".into(),
         ));
     }
-    if trigger == Trigger::Clear && session.as_deref().is_some_and(model_restart_busy) {
-        return Err(RuntimeFailure::Refused(super::clear::WORKING.into()));
+    if let Trigger::Clear(thread) = trigger {
+        if let Some(reason) = super::clear::refusal(svc, tab, session.as_deref(), thread) {
+            return Err(RuntimeFailure::Refused(reason.into()));
+        }
     }
     let fresh = fresh_restart.is_some();
     if account.is_some() && (fresh || trigger != Trigger::Request) {
@@ -432,7 +445,10 @@ async fn restart_inner(
             "Account restart cannot start a fresh conversation".into(),
         ));
     }
-    if let Some((snapshot, force)) = fresh_restart {
+    // `/clear` leaves a live chat, and a reopened one, on purpose; its own check is above.
+    if let Some((snapshot, force)) =
+        fresh_restart.filter(|_| !matches!(trigger, Trigger::Clear(_)))
+    {
         svc.lifecycle_port()
             .require_fresh_restart_allowed(snapshot, force)
             .map_err(|_| {

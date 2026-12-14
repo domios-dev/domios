@@ -244,6 +244,7 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
         account_id: None,
         installation_id: None,
         billing_method: None,
+        billing_binding: None,
         subscription_scope: None,
         timeout_ms: 15_000,
     };
@@ -318,6 +319,7 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
         account_id: Some("work".into()),
         installation_id: Some("inst-1".into()),
         billing_method: Some("subscription".into()),
+        billing_binding: None,
         subscription_scope: Some("owner".into()),
         timeout_ms: 15_000,
     };
@@ -367,6 +369,7 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
     // 4. API billing without a verified scoped credential still strips ambient inherited API keys.
     let api_unscoped = SdkRerankTarget {
         billing_method: Some("api".into()),
+        billing_binding: None,
         scoped_env: BTreeMap::from([
             (
                 "PROVIDER_CONFIG_DIR".into(),
@@ -400,6 +403,7 @@ fn prepare_sdk_command_clears_inherited_authority_and_injects_only_verified_scop
     // 5. API billing with an explicit verified scoped credential injects only that verified value.
     let api_verified = SdkRerankTarget {
         billing_method: Some("api".into()),
+        billing_binding: None,
         scoped_env: BTreeMap::from([
             (
                 "PROVIDER_CONFIG_DIR".into(),

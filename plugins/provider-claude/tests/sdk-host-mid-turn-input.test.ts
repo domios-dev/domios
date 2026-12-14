@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { DIRECT_LOCAL_OWNER_ORIGIN, LIMITED_PEER_ORIGIN } from "../sdk-host/environment.mjs";
+import { createMidTurnInput, steerRunningTurn } from "../sdk-host/midTurnInput.mjs";
 import { MAX_RECORD_BYTES } from "../sdk-host/transcriptWindow.mjs";
 import { SID, cleanup, liveTurn } from "./fixtures/live-turn";
 
@@ -67,6 +68,25 @@ async function runningTurn({
 const declined = (promise: Promise<any>) => assert.rejects(promise, (error: any) => error.rpcCode === -32096);
 
 try {
+  // 0. The order of sending holds, also when a later message is prepared first.
+  {
+    const written: string[] = [];
+    const turn: any = { turnId: "t", midTurn: createMidTurnInput({ capability: { note() {}, proven: async () => true } as any }) };
+    turn.push = (message: any) => { written.push(message.text); return true; };
+    let first = () => {};
+    const marks = [new Promise<void>((resolve) => { first = resolve; }), Promise.resolve()];
+    const steer = (prompt: string) => steerRunningTurn({
+      params: { threadId: "s", turnId: "t", sendId: prompt, prompt }, getTurn: () => turn, session: { sessionId: "s" },
+      buildMessage: (text: string) => ({ text }), describeAttachments: () => [], markTranscript: () => marks.shift(),
+      decline: (reason: string) => { throw new Error(reason); },
+    } as any);
+    const sent = [steer("a"), steer("b")];
+    await flush();
+    first();
+    await Promise.all(sent);
+    assert.deepEqual(written, ["a", "b"]);
+  }
+
   // 1. Two messages reach the CLI at once, in order; only their own echoes deliver them, each once.
   {
     const t = await runningTurn();

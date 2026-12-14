@@ -93,6 +93,9 @@ pub enum RuntimeEvent {
     ThreadReverted {
         thread_id: String,
     },
+    CommandsChanged {
+        thread_id: String,
+    },
     SessionTitleUpdated {
         thread_id: String,
         title: String,
@@ -626,6 +629,9 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::ThreadReverted { thread_id } => RuntimeEvent::ThreadReverted {
             thread_id: thread_id.clone(),
         },
+        AgentRuntimeEvent::CommandsChanged { thread_id } => RuntimeEvent::CommandsChanged {
+            thread_id: thread_id.clone(),
+        },
         AgentRuntimeEvent::SessionTitle { thread_id, title } => RuntimeEvent::SessionTitleUpdated {
             thread_id: thread_id.clone(),
             title: title.clone(),
@@ -750,6 +756,7 @@ pub fn fold(maps: &mut RuntimeMaps, epoch: u64, event: &RuntimeEvent) {
             upsert_item(maps, thread_id, item);
         }
         RuntimeEvent::ThreadReverted { .. }
+        | RuntimeEvent::CommandsChanged { .. }
         | RuntimeEvent::SessionTitleUpdated { .. }
         | RuntimeEvent::PromptSuggestionOffered { .. }
         | RuntimeEvent::PromptCacheUpdated { .. } => {}

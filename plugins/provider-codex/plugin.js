@@ -341,7 +341,7 @@ function clip(value) {
 }
 function unwrapCommand(command, depth = 0) {
   let parsed;
-  if (Array.isArray(command) && command.length > 0 && command.every((part) => typeof part === "string")) {
+  if (Array.isArray(command) && command.length > 0 && command.every((part2) => typeof part2 === "string")) {
     parsed = argvParsed(command);
   } else if (typeof command === "string") {
     parsed = tokenize(unquoteWhole(command).replace(/^&\s+/, ""));
@@ -1699,7 +1699,7 @@ function legacyItem(record7) {
     case "message":
       return payload.role === "assistant" ? { type: "agentMessage", id: id("assistant"), text: codexToolOutputText(payload.content) } : void 0;
     case "reasoning": {
-      const summary = list(payload.summary).map((part) => text2(object2(part).text)).filter(Boolean);
+      const summary = list(payload.summary).map((part2) => text2(object2(part2).text)).filter(Boolean);
       return summary.length ? { type: "reasoning", id: id("reasoning"), summary } : void 0;
     }
     case "function_call":
@@ -1962,7 +1962,7 @@ function reconcileHistoryQuestions(threadId, raw, previous) {
     return [...previous.filter((existing) => existing.itemId !== itemId), question];
   }
   if (item.type !== "userMessage") return [...previous];
-  const content = list(item.content).map(object2).filter((part) => part.type === "text").map((part) => part.text).join("\n");
+  const content = list(item.content).map(object2).filter((part2) => part2.type === "text").map((part2) => part2.text).join("\n");
   let answer;
   try {
     answer = object2(JSON.parse(content));
@@ -2038,20 +2038,212 @@ function parsedCommandFields(raw) {
   return {};
 }
 
+// plugins/provider-codex/src/plainText.ts
+function readable(value, limit = 1024) {
+  if (typeof value !== "string") return "";
+  const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim();
+  if (clean.length <= limit) return clean;
+  const cut = /[\uD800-\uDBFF]/.test(clean[limit - 1]) ? limit - 1 : limit;
+  return `${clean.slice(0, cut)}\u2026 (${clean.length - cut} more characters)`;
+}
+function oneLine(value, limit = 200) {
+  return readable(typeof value === "string" ? value.replace(/\s+/g, " ") : value, limit);
+}
+function plainValue(value, limit = 200) {
+  if (value === null || value === void 0) return "none";
+  if (typeof value === "string") return oneLine(value, limit);
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (Array.isArray(value)) return oneLine(value.map((entry) => plainValue(entry, limit)).join(", "), limit);
+  if (typeof value === "object") return oneLine(Object.entries(object2(value)).sort(([a], [b]) => a < b ? -1 : 1).map(([key, entry]) => `${key}: ${plainValue(entry, limit)}`).join(", "), limit);
+  return String(value);
+}
+
+// plugins/provider-codex/src/runtimeSkills.ts
+var MAX_SKILLS = 120;
+function skillCommands(value) {
+  const seen = /* @__PURE__ */ new Set();
+  const commands = [];
+  for (const raw of list(object2(value).data).flatMap((entry) => list(object2(entry).skills))) {
+    const skill = object2(raw);
+    const name = text2(skill.name)?.trim(), path = text2(skill.path);
+    if (!name || !path || skill.enabled === false || seen.has(name) || name.length > 200 || commands.length >= MAX_SKILLS) continue;
+    seen.add(name);
+    const description = text2(object2(skill.interface).shortDescription) ?? text2(skill.shortDescription) ?? text2(skill.description);
+    commands.push({ name: `$${name}`, description: oneLine(description, 300), path });
+  }
+  return commands;
+}
+function skillInputs(ctx, message) {
+  const name = /^\s*[$/](\S+)/.exec(message)?.[1];
+  const path = name && ctx.settings.commands?.find((command) => command.name === `$${name}`)?.path;
+  return path ? [{ type: "skill", name, path }] : [];
+}
+function says(message, word) {
+  return message.split(/[\s,;()[\]"'`]+/).some((part2) => part2 === word || part2.replace(/[.:!?]+$/, "") === word);
+}
+function namedInputs(parts, message) {
+  return parts.flatMap((part2) => {
+    const name = text2(part2.name)?.trim();
+    if (!name || part2.type !== "skill" && part2.type !== "mention" || ["$", "/", "@"].some((sign) => says(message, sign + name))) return [];
+    return [(part2.type === "skill" ? "$" : "@") + name];
+  });
+}
+
+// plugins/provider-codex/src/runtimeReview.ts
+var NO_RESULT = "Reviewer failed to output a response.";
+var SAID_LIMIT = 200;
+var REVIEW_COMMAND = {
+  name: "review",
+  description: "Review your uncommitted changes, a branch or a commit",
+  argumentHint: "[branch NAME | commit SHA | your own instructions]"
+};
+function reviewTarget(argument) {
+  const instructions = argument.trim();
+  if (!instructions) return { type: "uncommittedChanges" };
+  const [kind, name, ...more] = instructions.split(/\s+/);
+  if (/^branch$/i.test(kind)) return name && !more.length ? { type: "baseBranch", branch: name } : "To compare with a branch, send only its name, for example /review branch main";
+  const sha = !name || /^(?:[0-9a-f]{4,64}|HEAD(?:[~^]\d*)*)$/i.test(name);
+  if (/^commit$/i.test(kind) && sha) return name && !more.length ? { type: "commit", sha: name, title: null } : "To review one commit, send only its number, for example /review commit 1a2b3c4";
+  return { type: "custom", instructions };
+}
+function isReviewTurn(error) {
+  return error.message === "cannot steer a review turn" || object2(object2(object2(error.data).codexErrorInfo).activeTurnNotSteerable).turnKind === "review";
+}
+function findings(item) {
+  const said = text2(item.review)?.trim() || text2(object2(item.reviewOutput).overallExplanation ?? object2(item.reviewOutput).overall_explanation)?.trim();
+  return item.type === "exitedReviewMode" && said && said !== NO_RESULT ? said : void 0;
+}
+function reviewWords(item) {
+  if (item.type === "exitedReviewMode") return findings(item) || Object.keys(object2(item.reviewOutput)).length ? "Review finished" : "The review ended without a result";
+  const hint = oneLine(item.review ?? item.userFacingHint, 300);
+  return hint ? `Review started: ${hint}` : "Review started";
+}
+function saidStart(item) {
+  return item.type === "agentMessage" ? text2(item.text)?.trim().slice(0, SAID_LIMIT) : void 0;
+}
+function findingsRow(item, seq, next) {
+  const content = findings(item), id = text2(item.id);
+  if (!content || !id || next?.startsWith(content.slice(0, SAID_LIMIT).trim())) return void 0;
+  return { id: `${id}:findings`, seq, type: "assistant", content };
+}
+
+// plugins/provider-codex/src/runtimeToolWords.ts
+var ARGUMENT_LIMIT = 4e3;
+function nameWords(name) {
+  const words = oneLine(name).replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : "";
+}
+function valueLines(value) {
+  if (value === null || value === void 0) return "";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map((entry) => plainValue(entry, ARGUMENT_LIMIT)).join("\n");
+  if (typeof value !== "object") return plainValue(value);
+  const fields = object2(value);
+  return Object.keys(fields).sort().map((key) => {
+    const entry = fields[key];
+    return `${key}: ${typeof entry === "string" ? readable(entry, ARGUMENT_LIMIT) : plainValue(entry, ARGUMENT_LIMIT)}`;
+  }).join("\n");
+}
+function imagePart(url) {
+  if (url?.startsWith("data:")) return { type: "image_url", image_url: { url } };
+  return { type: "text", text: url?.startsWith("[") ? url : url ? `Image: ${url}` : "Image" };
+}
+function part(raw) {
+  const item = object2(raw);
+  switch (item.type) {
+    case "text":
+    case "inputText":
+    case "input_text":
+      return { type: "text", text: text2(item.text) ?? "" };
+    case "image": {
+      const data = text2(item.data);
+      return imagePart(data?.startsWith("[") ? data : data ? `data:${item.mimeType};base64,${data}` : void 0);
+    }
+    case "inputImage":
+      return imagePart(text2(item.imageUrl));
+    case "input_image":
+      return imagePart(text2(item.image_url));
+    case "audio":
+    case "inputAudio":
+    case "input_audio":
+      return { type: "text", text: "Audio" };
+    case "encrypted_content":
+      return void 0;
+    case "resource": {
+      const resource = object2(item.resource);
+      return { type: "text", text: text2(resource.text) ?? `File: ${oneLine(resource.uri, 1024)}` };
+    }
+    case "resource_link":
+      return { type: "text", text: [oneLine(item.title) || oneLine(item.name), oneLine(item.uri, 1024)].filter(Boolean).join(": ") };
+    default:
+      return { type: "text", text: valueLines(raw) };
+  }
+}
+function toolOutput(value) {
+  if (typeof value === "string") return value;
+  const result = object2(value);
+  const raw = Array.isArray(value) ? value : list(result.content);
+  const parts = raw.map(part).filter((entry) => !!entry && (entry.type !== "text" || !!entry.text.trim()));
+  if (parts.some((entry) => entry.type === "image_url")) return canonicalJson(parts);
+  if (parts.length) return parts.map((entry) => entry.type === "text" ? entry.text : "").join("\n");
+  return Array.isArray(value) ? "" : valueLines(result.structuredContent);
+}
+function toolError(value) {
+  return text2(object2(value).message) ?? (valueLines(value) || "The tool failed and gave no reason.");
+}
+function waitWords(milliseconds) {
+  const total = Number(milliseconds);
+  if (!Number.isFinite(total) || total < 0) return "";
+  if (total < 1e3) return "less than a second";
+  const unit = (count3, name) => count3 ? `${count3} ${name}${count3 === 1 ? "" : "s"}` : "";
+  const seconds = Math.round(total / 1e3);
+  return [unit(Math.floor(seconds / 3600), "hour"), unit(Math.floor(seconds / 60) % 60, "minute"), unit(seconds % 60, "second")].filter(Boolean).join(" ");
+}
+function webActionWords(type) {
+  switch (type) {
+    case "search":
+      return "Search";
+    case "openPage":
+    case "open_page":
+      return "Open a page";
+    case "findInPage":
+    case "find_in_page":
+      return "Find on a page";
+    default:
+      return void 0;
+  }
+}
+function webResults(results) {
+  return list(results).map((entry) => {
+    if (typeof entry === "string") return readable(entry, ARGUMENT_LIMIT);
+    const result = object2(entry);
+    const lines2 = [oneLine(result.title), oneLine(result.url ?? result.link, 1024), readable(result.snippet ?? result.text ?? result.description, 500)].filter(Boolean);
+    return lines2.length ? lines2.join("\n") : plainValue(entry, 500);
+  }).filter(Boolean).join("\n\n");
+}
+var AGENT_TOOLS = {
+  spawnAgent: "Start an agent",
+  sendInput: "Message an agent",
+  sendMessage: "Message an agent",
+  followupTask: "Give an agent more work",
+  resumeAgent: "Resume an agent",
+  wait: "Wait for agents",
+  closeAgent: "Close an agent",
+  interruptAgent: "Stop an agent",
+  listAgents: "List agents"
+};
+function rerouteWords(params) {
+  const from = oneLine(params.fromModel);
+  const why = params.reason === "highRiskCyberActivity" ? " because it looked like high-risk cybersecurity work" : "";
+  return `Codex moved this request${from ? ` from ${from}` : ""} to ${oneLine(params.toModel)}${why}. You can choose the model again in the model menu.`;
+}
+function agentToolWords(tool) {
+  return AGENT_TOOLS[String(tool)] ?? (nameWords(tool) || "Agent activity");
+}
+
 // plugins/provider-codex/src/runtimeMessages.ts
 function json(value) {
   return JSON.parse(JSON.stringify(value));
-}
-function toolOutput(value) {
-  const result = json(value);
-  const parts = Array.isArray(result) ? result : list(object2(result).content);
-  const mapped = parts.map((part) => {
-    const item = object2(part);
-    if (item.type === "image") return typeof item.data === "string" && item.data.startsWith("[image omitted:") ? { type: "text", text: item.data } : { type: "image_url", image_url: { url: `data:${item.mimeType};base64,${item.data}` } };
-    if (item.type === "inputImage") return { type: "image_url", image_url: { url: item.imageUrl } };
-    return part;
-  });
-  return display(Array.isArray(result) ? mapped : parts.length ? { ...object2(result), content: mapped } : result);
 }
 function display(value) {
   return typeof value === "string" ? value : canonicalJson(value, 2);
@@ -2065,7 +2257,9 @@ function runtimeItem(raw, seq, previous) {
   switch (item.type) {
     case "userMessage": {
       row3.type = "user";
-      row3.content = list(item.content).map(object2).filter((p) => p.type === "text").map((p) => p.text).join("\n");
+      const parts = list(item.content).map(object2);
+      const words = parts.filter((p) => p.type === "text").map((p) => p.text).join("\n");
+      row3.content = [namedInputs(parts, words).join(" "), words].filter(Boolean).join("\n");
       const attachments = list(item.content).map(object2).flatMap((p, index) => {
         if (p.type !== "image" && p.type !== "localImage") return [];
         const url = text2(p.url);
@@ -2085,7 +2279,8 @@ function runtimeItem(raw, seq, previous) {
     case "sessionIntent":
       return { ...row3, type: "custom", sessionIntent: { ...text2(item.title) ? { title: String(item.title) } : {}, ...text2(item.objective) ? { goal: String(item.objective) } : {} } };
     case "sleep":
-      row3.toolSummary = `Wait ${item.durationMs} ms`;
+      row3.toolTitle = "Wait";
+      row3.toolSummary = waitWords(item.durationMs);
       break;
     case "agentMessage":
     case "plan":
@@ -2106,9 +2301,16 @@ function runtimeItem(raw, seq, previous) {
     case "error":
       return { ...row3, type: "system", content: String(item.message ?? ""), systemSubtype: "api_error" };
     case "hookPrompt":
+      return {
+        ...row3,
+        type: "system",
+        systemSubtype: "hookPrompt",
+        toolTitle: "Message from a hook",
+        content: list(item.fragments).map(object2).map((p) => p.text ?? "").join("\n")
+      };
     case "enteredReviewMode":
     case "exitedReviewMode":
-      return { ...row3, type: "system", systemSubtype: String(item.type), content: item.type === "hookPrompt" ? list(item.fragments).map(object2).map((p) => p.text ?? "").join("\n") : String(item.review ?? "") };
+      return { ...row3, type: "system", systemSubtype: String(item.type), toolTitle: "Review", content: reviewWords(item) };
     case "commandExecution":
       row3.toolKind = "command";
       row3.toolDetail = activityCommand({ toolInput: item });
@@ -2134,31 +2336,46 @@ function runtimeItem(raw, seq, previous) {
       row3.toolKind = "generic";
       row3.toolName = [prefix, text2(item.tool)].filter(Boolean).join(" \xB7 ");
       row3.toolInput = item.arguments ?? null;
-      row3.toolSummary = display(item.arguments);
-      row3.toolTitle = row3.toolName;
+      row3.toolTitle = [prefix, nameWords(item.tool)].filter(Boolean).join(" \xB7 ");
+      const args = valueLines(item.arguments);
+      if (args) {
+        row3.toolSummary = plainValue(item.arguments);
+        row3.toolDetail = args;
+      }
       if (item.result != null || item.contentItems != null) row3.toolResult = toolOutput(item.result ?? item.contentItems);
       if (item.error != null) {
-        row3.toolResult = display(item.error);
+        row3.toolResult = toolError(item.error);
         row3.toolError = true;
       }
       if (item.success === false || object2(item.result).isError === true) row3.toolError = true;
       break;
     }
     case "functionCallOutput":
-      return { ...row3, type: "tool_result", toolId: id, toolName: String(item.name ?? ""), toolResult: display(item.output) };
-    case "webSearch":
+      row3.toolKind = "generic";
+      row3.toolName = text2(item.name) ?? "input";
+      row3.toolTitle = nameWords(item.name) || "Input";
+      row3.toolResult = toolOutput(item.output);
+      row3.toolSummary = oneLine(row3.toolResult.startsWith("[{") ? "" : row3.toolResult);
+      row3.toolInput = json({ name: item.name, namespace: item.namespace });
+      row3.toolError = false;
+      break;
+    case "webSearch": {
+      const action = object2(item.action);
+      const query = text2(item.query) || text2(action.query) || list(action.queries).filter((entry) => typeof entry === "string").join(", ");
       row3.toolKind = "web";
-      row3.toolSummary = String(item.query ?? "");
+      row3.toolTitle = webActionWords(action.type) ?? "Web search";
+      row3.toolSummary = query || text2(action.url) || "";
       row3.toolRichResult = json({
         kind: "web",
-        query: item.query,
-        action: object2(item.action).type,
-        url: object2(item.action).url,
-        pattern: object2(item.action).pattern,
+        query: query || void 0,
+        action: webActionWords(action.type),
+        url: action.url ?? void 0,
+        pattern: action.pattern ?? void 0,
         resultCount: Array.isArray(item.results) ? item.results.length : void 0
       });
-      if (item.results != null) row3.toolResult = display(item.results);
+      if (item.results != null) row3.toolResult = webResults(item.results);
       break;
+    }
     case "imageView":
     case "imageGeneration":
       row3.toolKind = "image";
@@ -2172,6 +2389,7 @@ function runtimeItem(raw, seq, previous) {
         if (item.tool === "spawnAgent") return void 0;
         row3.toolKind = "generic";
         row3.toolName = text2(item.tool) ?? "collabAgentToolCall";
+        row3.toolTitle = agentToolWords(item.tool);
         break;
       }
       const agent = String(item.agentThreadId ?? list(item.receiverThreadIds)[0] ?? id);
@@ -2194,8 +2412,10 @@ function runtimeItem(raw, seq, previous) {
     }
     case "planUpdate":
       row3.toolName = "update_plan";
+      row3.toolTitle = "Plan";
       row3.toolSummary = String(item.explanation ?? "");
-      row3.toolResult = display(item.plan);
+      row3.toolInput = json({ plan: list(item.plan), explanation: item.explanation });
+      row3.toolResult = list(item.plan).map(object2).map((step) => `${{ completed: "\u2713", inProgress: "\u2192" }[String(step.status)] ?? "\u25CB"} ${step.step ?? ""}`).join("\n") || "No steps";
       break;
     default:
       return void 0;
@@ -2268,8 +2488,8 @@ function reasoningItemRow(item, ts, timestamp2) {
 }
 function reasoningResponseRow(payload, ts, timestamp2) {
   const parts = Array.isArray(payload.summary) ? payload.summary : [];
-  const summaries = parts.map((part) => {
-    const entry = record3(part);
+  const summaries = parts.map((part2) => {
+    const entry = record3(part2);
     return entry && entry.type === "summary_text" ? entry.text : void 0;
   });
   return thoughtRow(payload.id, summaries, ts, timestamp2);
@@ -2320,7 +2540,8 @@ function webFields(source) {
   const query = text6(source.query) || text6(action?.query);
   if (query) rich.query = query;
   const actionName = text6(source.action) || text6(action?.type);
-  if (actionName) rich.action = actionName;
+  const actionWords = webActionWords(actionName);
+  if (actionWords) rich.action = actionWords;
   if (text6(action?.url)) rich.url = text6(action?.url);
   if (text6(action?.pattern)) rich.pattern = text6(action?.pattern);
   if (Array.isArray(source.results)) rich.resultCount = source.results.length;
@@ -2500,9 +2721,10 @@ function storedHistoryAvailable(sessionId, head) {
     return false;
   }
 }
-function projectHistoryItem(raw, seq, turn, timestamp2, parent) {
+function projectHistoryItem(raw, seq, turn, timestamp2, parent, next) {
   const source = object2(raw);
-  const rows2 = source.historyTruncated === true ? [{ id: String(source.id), seq, type: "system", content: "[content truncated: history item exceeds display budget]" }] : boundHistoryRows(runtimeItems(historyItem(raw), seq));
+  const found = findingsRow(source, seq, next);
+  const rows2 = source.historyTruncated === true ? [{ id: String(source.id), seq, type: "system", content: "[content truncated: history item exceeds display budget]" }] : boundHistoryRows([...runtimeItems(historyItem(raw), seq), ...found ? [found] : []]);
   for (const row3 of rows2) {
     const spawn = source.type === "collabAgentToolCall" && source.tool === "spawnAgent" && source.senderThreadId === parent;
     const started = source.type === "subAgentActivity" && source.kind === "started" && (source.senderThreadId == null || source.senderThreadId === parent);
@@ -2530,12 +2752,12 @@ function recordedItem(raw) {
     const value = object2(change), kind = object2(value.kind);
     return { ...value, kind: { ...kind, ...typeof kind.type === "string" ? { type: kind.type.toLowerCase() } : {} } };
   });
-  if (Array.isArray(item.content)) item.content = item.content.map((part) => {
-    const value = object2(part);
+  if (Array.isArray(item.content)) item.content = item.content.map((part2) => {
+    const value = object2(part2);
     return { ...value, ...typeof value.type === "string" ? { type: value.type.replace(/^./, (letter) => letter.toLowerCase()) } : {} };
   });
   if (item.type === "agentMessage" && typeof item.text !== "string" && Array.isArray(item.content)) {
-    item.text = item.content.map(object2).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+    item.text = item.content.map(object2).filter((part2) => part2.type === "text" && typeof part2.text === "string").map((part2) => part2.text).join("\n");
   }
   return item;
 }
@@ -2577,6 +2799,7 @@ function unreadableNotice(sessionId, turn) {
 }
 function projectStoredRecords(sessionId, records, fromStart) {
   const rows2 = /* @__PURE__ */ new Map();
+  let review;
   let turn, started, unreadable = false, first = fromStart;
   const add = (projected) => {
     for (const row3 of projected) {
@@ -2600,7 +2823,12 @@ function projectStoredRecords(sessionId, records, fromStart) {
     } else if (record7.type === "event_msg" && payload.type === "item_completed" && payload.thread_id === sessionId) {
       const itemTurn = text2(payload.turn_id);
       if (!itemTurn || !text2(object2(payload.item).id)) throw new Error("Stored runtime item identity missing");
-      add(projectHistoryItem(recordedItem(payload.item), rows2.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId));
+      const item = recordedItem(payload.item), said = saidStart(item);
+      const projected = projectHistoryItem(item, rows2.size, itemTurn, payload.started_at_ms ?? payload.completed_at_ms, sessionId);
+      const found = review && said && `${review.id}:findings`;
+      if (found && rows2.get(found)?.toolFlowId === itemTurn && !findingsRow(review, 0, said)) rows2.delete(found);
+      review = item;
+      add(projected);
     } else if (legacy) {
       const at = Date.parse(String(record7.timestamp)), output = legacyOutputRow(record7), item = legacyItem(record7);
       if (output) add(boundHistoryRows([output]).map((row3) => ({ ...row3, ...turn ? { toolFlowId: turn } : {} })));
@@ -2794,13 +3022,14 @@ function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > value.data.length) failure("History item offset is invalid");
   for (let index = offset; index < value.data.length; index++) {
     const record7 = object2(value.data[index]), item = record7.item ?? record7;
-    const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId);
+    const rows2 = projectHistoryItem(item, 0, state.turn.id, record7.startedAtMs ?? record7.completedAtMs, op.threadId, state.next);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, item, questions);
     const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
     const opened = active ? rows2.map((item2) => ({ turnId: state.turn.id, item: item2 })) : [];
     const used = serializedBytes({ rows: rows2, opened, questions: nextQuestions });
     if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index }, state.ended);
     bytes2 += used;
+    state.next = saidStart(object2(item)) ?? "";
     items.unshift(...rows2);
     openItems.unshift(...opened);
     questions = nextQuestions;
@@ -2875,19 +3104,38 @@ function resetOutcome(raw) {
 }
 
 // plugins/provider-codex/src/runtimeUsage.ts
-function rateLimitEvents(raw, rawResets) {
-  const limits = object2(raw);
-  if (limits.limitId && limits.limitId !== "codex") return [];
-  const windows = ["primary", "secondary"].flatMap((window) => {
-    const value = object2(limits[window]);
+var MAX_SIDE_WINDOWS = 6;
+function isSideLimit(raw) {
+  const id = object2(raw).limitId;
+  return !!id && id !== "codex";
+}
+function limitWindows(limits, name) {
+  return ["primary", "secondary"].flatMap((slot) => {
+    const value = object2(limits[slot]);
     if (typeof value.usedPercent !== "number" || !Number.isFinite(value.usedPercent)) return [];
     return [{
-      window,
+      window: name(slot),
       usedPercent: Math.max(0, Math.min(100, value.usedPercent)),
       ...typeof value.resetsAt === "number" && value.resetsAt >= 0 ? { resetsAt: value.resetsAt * 1e3 } : {},
       ...typeof value.windowDurationMins === "number" && value.windowDurationMins > 0 ? { windowMinutes: value.windowDurationMins } : {}
     }];
   });
+}
+function sideWindows(raw) {
+  const limits = object2(raw);
+  const name = text2(limits.limitName)?.trim().replace(/#/g, "").slice(0, 80);
+  return isSideLimit(limits) && name ? limitWindows(limits, (slot) => slot === "primary" ? `model:${name}#primary` : `model:${name}`) : [];
+}
+function sideLimitEvents(raw, main) {
+  const windows = sideWindows(raw);
+  const accountCredits = parseAccountCredits(object2(main).credits) ?? parseAccountCredits(object2(raw).credits);
+  return windows.length ? [{ kind: "rateLimits", rateLimits: windows, ...accountCredits ? { accountCredits } : {} }] : [];
+}
+function rateLimitEvents(raw, rawResets, byLimitId) {
+  const limits = object2(raw);
+  if (isSideLimit(limits)) return [];
+  const sides = Object.entries(object2(byLimitId)).sort(([a], [b]) => a < b ? -1 : 1).flatMap(([limitId, side]) => sideWindows({ limitId, ...object2(side) })).slice(0, MAX_SIDE_WINDOWS);
+  const windows = [...limitWindows(limits, (slot) => slot), ...sides];
   const resets = resetCredits(rawResets);
   const accountCredits = parseAccountCredits(limits.credits);
   return windows.length || resets || accountCredits ? [{ kind: "rateLimits", rateLimits: windows, ...resets ? { resets } : {}, ...accountCredits ? { accountCredits } : {} }] : [];
@@ -3578,26 +3826,6 @@ function unwrapShellLauncher(command, argv) {
   return unwrapped;
 }
 
-// plugins/provider-codex/src/plainText.ts
-function readable(value, limit = 1024) {
-  if (typeof value !== "string") return "";
-  const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim();
-  if (clean.length <= limit) return clean;
-  const cut = /[\uD800-\uDBFF]/.test(clean[limit - 1]) ? limit - 1 : limit;
-  return `${clean.slice(0, cut)}\u2026 (${clean.length - cut} more characters)`;
-}
-function oneLine(value, limit = 200) {
-  return readable(typeof value === "string" ? value.replace(/\s+/g, " ") : value, limit);
-}
-function plainValue(value, limit = 200) {
-  if (value === null || value === void 0) return "none";
-  if (typeof value === "string") return oneLine(value, limit);
-  if (typeof value === "boolean") return value ? "yes" : "no";
-  if (Array.isArray(value)) return oneLine(value.map((entry) => plainValue(entry, limit)).join(", "), limit);
-  if (typeof value === "object") return oneLine(Object.entries(object2(value)).map(([key, entry]) => `${key}: ${plainValue(entry, limit)}`).join(", "), limit);
-  return String(value);
-}
-
 // plugins/provider-codex/src/runtimeApprovals.ts
 var COMMAND_LIMIT = 8e3;
 function lines(...parts) {
@@ -3647,7 +3875,7 @@ function quoted(value) {
 }
 function rulePrefix(decision) {
   const prefix = list(object2(decision.acceptWithExecpolicyAmendment).execpolicy_amendment).map(String);
-  if (!prefix.length || prefix.some((part) => /[\r\n]/.test(part))) return void 0;
+  if (!prefix.length || prefix.some((part2) => /[\r\n]/.test(part2))) return void 0;
   return activityCommand({ toolInput: { command: prefix } }) || prefix.join(" ");
 }
 function commandChoices(data, sessionScope) {
@@ -3888,9 +4116,9 @@ Note: ${why} Decline to let Codex go on without it.`, options: [{ label: "Declin
 }
 function toolRequest(params) {
   const data = object2(params);
-  const server2 = oneLine(data.serverName, 80);
+  const server3 = oneLine(data.serverName, 80);
   const said = readable(data.message) || readable(data.description) || readable(data.title);
-  const message = server2 && !said.toLowerCase().includes(server2.toLowerCase()) ? `${server2}: ${said || "a tool needs your answer"}` : said || "A tool needs your answer";
+  const message = server3 && !said.toLowerCase().includes(server3.toLowerCase()) ? `${server3}: ${said || "a tool needs your answer"}` : said || "A tool needs your answer";
   if (data.mode === "url") {
     const link = safeLink(data.url);
     if (!link) return refusalOnly(message, "This link is missing or not safe to open from here.");
@@ -3967,6 +4195,7 @@ function runtimeElicitation(method, params) {
   });
 }
 function questionReply(params, answer) {
+  if (answer.kind === "cancel") return json({ answers: {} });
   if (answer.kind !== "text") fail2("Questions need an answer");
   let parsed;
   try {
@@ -4143,12 +4372,12 @@ function restoreContextItems(raw) {
 var windowsSandboxFeatures = ["prefer_mxc", "experimental_windows_sandbox", "enable_experimental_windows_sandbox", "elevated_windows_sandbox"];
 var neighborReplyMcp = "domios_neighbor_reply";
 function codexNeighborReplyMcpConfig(ctx) {
-  const server2 = ctx.hostMcp;
-  if (server2?.name !== neighborReplyMcp) return {};
+  const server3 = ctx.hostMcp;
+  if (server3?.name !== neighborReplyMcp) return {};
   return { [`mcp_servers.${neighborReplyMcp}`]: {
-    command: server2.command,
-    args: [...server2.args],
-    env: { ...server2.env ?? {} },
+    command: server3.command,
+    args: [...server3.args],
+    env: { ...server3.env ?? {} },
     env_vars: ["CODETERM_API_TOKEN"],
     required: true,
     enabled_tools: ["reply"],
@@ -4380,6 +4609,252 @@ function tierAvailable(settings, tier) {
   return tier.id === null || !!settings.serviceTierAvailability?.[settings.model ?? ""]?.some((option) => option.id === tier.id && !option.unavailableReason);
 }
 
+// plugins/provider-codex/src/effortWords.ts
+var EFFORTS = {
+  none: "None",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+  ultra: "Ultra"
+};
+function effortWords(id) {
+  if (Object.prototype.hasOwnProperty.call(EFFORTS, id)) return EFFORTS[id];
+  const words = id.replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : id;
+}
+
+// plugins/provider-codex/src/models.ts
+function* discoverCodexModels() {
+  return yield* discoverCodexModelsFromCache();
+}
+function codexModelsCachePath() {
+  const home = host.homeDir();
+  const sep = host.platform() === "windows" ? "\\" : "/";
+  return effectiveReadPath(host.envGet("CODEX_HOME"), home ? home + sep + ".codex" + sep + "models_cache.json" : null, "models_cache.json", sep);
+}
+function* discoverCodexModelsFromCache() {
+  const path = codexModelsCachePath();
+  if (!path || !(yield* host.io.fs.fileExists(path))) return null;
+  const cache = yield* host.io.fs.readJson(path);
+  const raw = cache && cache.models;
+  if (!Array.isArray(raw)) return null;
+  const kept = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    const id = typeof item.slug === "string" ? item.slug.trim() : "";
+    if (!id) continue;
+    if (item.visibility === "hide") continue;
+    if (isNonChatModel(id)) continue;
+    kept.push(item);
+  }
+  kept.sort((a, b) => {
+    const visibilityOrder = Number(a.visibility === "none") - Number(b.visibility === "none");
+    return visibilityOrder || priorityOf(a) - priorityOf(b);
+  });
+  const models = [];
+  for (let i = 0; i < kept.length; i++) {
+    const item = kept[i];
+    const id = item.slug.trim();
+    models.push({
+      id,
+      displayName: typeof item.display_name === "string" && item.display_name.trim() ? item.display_name.trim() : displayNameFromId(id),
+      description: typeof item.description === "string" && item.description.trim() ? item.description.trim() : void 0,
+      reasoningEfforts: reasoningEffortsFrom(item.supported_reasoning_levels),
+      defaultReasoningEffort: defaultEffortFrom(item)
+    });
+  }
+  return models.length ? models : null;
+}
+function defaultEffortFrom(model) {
+  const effort = typeof model.default_reasoning_level === "string" ? model.default_reasoning_level.trim() : "";
+  return effort || void 0;
+}
+function reasoningEffortsFrom(levels) {
+  if (!Array.isArray(levels)) return void 0;
+  const efforts = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const level of levels) {
+    const id = typeof level.effort === "string" ? level.effort.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    efforts.push({
+      id,
+      displayName: effortWords(id),
+      description: typeof level.description === "string" && level.description.trim() ? level.description.trim() : void 0
+    });
+  }
+  return efforts.length ? efforts : void 0;
+}
+function priorityOf(m) {
+  return typeof m.priority === "number" ? m.priority : 1e9;
+}
+var NON_CHAT_TOKENS = ["embed", "embedding", "embeddings", "tts", "whisper", "moderation", "rerank", "dall", "dalle"];
+function isNonChatModel(id) {
+  const leaf = (id.split("/").pop() || id).toLowerCase();
+  const toks = leaf.split(/[-_.]/);
+  for (let i = 0; i < toks.length; i++) {
+    if (NON_CHAT_TOKENS.indexOf(toks[i]) !== -1) return true;
+  }
+  return false;
+}
+function displayNameFromId(id) {
+  const parts = id.split("/");
+  const leaf = parts[parts.length - 1] || id;
+  return leaf.split("-").filter(Boolean).map(capitalizeToken).join(" ");
+}
+function capitalizeToken(token) {
+  return token ? token.charAt(0).toUpperCase() + token.substring(1) : token;
+}
+
+// plugins/provider-codex/src/liveModels.ts
+function read(raw) {
+  const model = object2(raw);
+  const id = (text2(model.model) ?? text2(model.id))?.trim();
+  if (!id || isNonChatModel(id)) return [];
+  const efforts = list(model.supportedReasoningEfforts).map(object2).flatMap((option) => {
+    const effort = text2(option.reasoningEffort);
+    const description2 = text2(option.description);
+    return effort ? [{ id: effort, displayName: effortWords(effort), ...description2 ? { description: description2 } : {} }] : [];
+  });
+  const description = text2(model.description)?.trim();
+  const defaultEffort = text2(model.defaultReasoningEffort);
+  return [{
+    id,
+    displayName: text2(model.displayName)?.trim() || id,
+    ...description ? { description } : {},
+    ...efforts.length ? { reasoningEfforts: efforts } : {},
+    ...defaultEffort ? { defaultReasoningEffort: defaultEffort } : {},
+    ...model.isDefault === true ? { badge: "Recommended" } : {},
+    hidden: model.hidden === true
+  }];
+}
+function liveModels(models) {
+  const seen = /* @__PURE__ */ new Set();
+  return list(models).flatMap(read).flatMap(({ hidden, ...model }) => {
+    if (hidden || seen.has(model.id)) return [];
+    seen.add(model.id);
+    return [model];
+  });
+}
+function retiredModel(models, chosen) {
+  const found = chosen ? list(models).flatMap(read).filter((model2) => model2.id === chosen) : [];
+  if (!found.length || found.some((model2) => !model2.hidden)) return void 0;
+  const { hidden: _, ...model } = found[0];
+  return model;
+}
+
+// plugins/provider-codex/src/redact.ts
+var HIDDEN = "[hidden]";
+var VALUE = String.raw`(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'<>,;]+)`;
+var SECRET = "(?:token|secret|api[_-]?key|access[_-]?key|session[_-]?key|(?<![a-z])key|pass(?:word|wd|phrase)?|pwd|credential)";
+var FOLDER = String.raw`[^\s\\/:*?"'<>|,;)]+`;
+var RULES = [
+  [/\b((?:proxy-)?authorization|(?:set-)?cookie)(["']?\s*[:=]\s*["']?)[^\r\n"']+/gi, `$1$2${HIDDEN}`],
+  [/\b(bearer)\s+(?!auth|token)[^\s"'<>,;]+/gi, `$1 ${HIDDEN}`],
+  [new RegExp(`("?[\\w.-]*${SECRET}"?\\s*[:=]\\s*)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [new RegExp(`(--(?:[a-z0-9-]*-)?(?:${SECRET}|auth)\\s+)${VALUE}`, "gi"), `$1${HIDDEN}`],
+  [/\b(?:sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w{16,}|xox[baprs]-[\w-]{10,}|AIza[\w-]{20,}|A[KS]IA[0-9A-Z]{16}|npm_[A-Za-z0-9]{16,}|glpat-[\w-]{16,}|hf_[A-Za-z0-9]{16,}|eyJ[\w-]{10,}(?:\.[\w-]+)+)/g, HIDDEN],
+  // A name may have spaces, so it runs to the next separator; without one only a likely name is taken.
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z]|[A-Za-z]:)?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}(?: [^\s\\/:*?"'<>|]+){0,3}(?=[\\/])`, "g"), "~"],
+  [new RegExp(String.raw`(?<!\w)[A-Za-z]:[\\/]+[Uu]sers[\\/]+${FOLDER}(?: [A-Z][a-z][\w-]*){0,2}(?: [a-z][\w-]*(?=$|["'\r\n,;:.)]))?`, "g"), "~"],
+  [new RegExp(String.raw`(?<![\w.~-])(?:(?:\/mnt)?\/[a-z])?[\\/]+(?:[Uu]sers|home)[\\/]+${FOLDER}`, "g"), "~"]
+];
+var PLAIN_HOST = /^(?:[\w-]+(?:\.[\w-]+)+|(?:localhost|\d+(?:\.\d+){3})(?::\d+)?)(?=[/?#])/;
+function cutAddresses(value) {
+  return value.replace(/\b([a-z][a-z0-9+.-]*:\/\/)(\S*)/gi, (_, scheme, rest) => {
+    const address = PLAIN_HOST.test(rest) ? rest : rest.slice(rest.lastIndexOf("@") + 1);
+    const host2 = /^[^/?#"'<>)]*/.exec(address)[0];
+    return scheme + host2 + cutAddresses(address.slice(/^[^"'<>)]*/.exec(address)[0].length));
+  });
+}
+function hideSpokenKeys(value) {
+  return value.replace(/\b(token|api-?key|pat|basic|digest)\s+([^\s"'<>,;]{4,})/gi, (all, name, word) => /[\d=+_]|[a-z][A-Z]/.test(word) || word.length >= 20 ? `${name} ${HIDDEN}` : all);
+}
+function withoutSecrets(value) {
+  const paths = value.replace(/\bfile:\/\/(?:\/(?=[a-z]:)|(?=\/))/gi, "");
+  return RULES.reduce((words, [pattern, safe]) => words.replace(pattern, safe), hideSpokenKeys(cutAddresses(paths)));
+}
+
+// plugins/provider-codex/src/runtimeMcp.ts
+var MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
+var MAX_SERVERS = 64;
+var RUNTIME_STATUS = {
+  connected: "connected",
+  starting: "pending",
+  notStarted: "pending",
+  authenticationRequired: "needs-auth",
+  failed: "failed",
+  cancelled: "failed",
+  disabled: "disabled"
+};
+function listCall(threadId, stage = {}) {
+  return { method: "mcpServerStatus/list", params: { threadId, limit: MAX_SERVERS, detail: "toolsAndAuthOnly" }, stage: { stage: "mcpList", ...stage } };
+}
+function mcpCall(threadId, value) {
+  const request2 = object2(value);
+  if (request2.action === "status") return listCall(threadId);
+  if (request2.action === "reload") return { method: "config/mcpServer/reload", params: null, stage: { stage: "mcpReload" } };
+  const serverName = text2(request2.serverName);
+  return request2.action === "signIn" && serverName ? { method: "mcpServer/oauth/login", params: { name: serverName, threadId }, stage: { stage: "mcpSignIn", serverName } } : void 0;
+}
+function mcpNextCall(threadId, state, value) {
+  const serverName = text2(state.serverName), url = text2(value.authorizationUrl);
+  return state.stage === "mcpSignIn" ? listCall(threadId, serverName && url ? { serverName, signInUrl: url } : {}) : void 0;
+}
+var SIGN_IN_PAGE = /^(?:https:\/\/[^\s/?#@\\]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d+))?)(?:[/?#]\S*)?$/i;
+function mcpReason(value) {
+  const words = text2(value) ?? "";
+  return oneLine(withoutSecrets(words.length > 4e3 ? words.slice(0, 4e3).replace(/\S*$/, "") : words), 240);
+}
+function serverInfo(value) {
+  const info = object2(value), name = text2(info.name), version = text2(info.version);
+  if (!name || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(name)) return void 0;
+  return { name, ...version && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/.test(version) ? { version } : {} };
+}
+function server(value) {
+  const item = object2(value), name = text2(item.name);
+  if (!name || name !== name.trim() || name.length > 128 || /[\x00-\x1f\x7f]/.test(name)) return void 0;
+  const remote = Boolean(text2(item.httpOrigin) ?? text2(item.httpUrl));
+  const signedOut = remote && item.authStatus === "notLoggedIn";
+  const tools = Object.keys(object2(item.tools)).length;
+  const reported = RUNTIME_STATUS[String(item.runtimeStatus)];
+  const status = reported === "disabled" || reported === "connected" ? reported : signedOut ? "needs-auth" : reported ?? (text2(item.toolsError) ? "failed" : "unknown");
+  const reason = status === "failed" ? mcpReason(item.toolsError) || "Connection failed" : void 0;
+  const info = serverInfo(item.serverInfo);
+  return {
+    name,
+    status,
+    transport: remote ? "http" : "stdio",
+    ...text2(item.pluginId) ? { scope: "plugin" } : {},
+    ...info ? { serverInfo: info } : {},
+    ...status === "connected" || tools ? { toolCount: Math.min(tools, 1024) } : {},
+    ...reason ? { error: reason } : {},
+    canReconnect: false,
+    canToggle: false,
+    ...remote && status === "needs-auth" ? { canSignIn: true } : {}
+  };
+}
+function mcpResult(ctx, threadId, state, value) {
+  const servers = /* @__PURE__ */ new Map();
+  for (const item of list(value.data)) {
+    const entry = server(item);
+    if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name, entry);
+  }
+  const url = text2(state.signInUrl), target = servers.get(text2(state.serverName) ?? "");
+  const page = url && url.length <= 8192 ? SIGN_IN_PAGE.exec(url) : null;
+  if (target && page && Number(page[1] ?? 0) <= 65535) target.signInUrl = url;
+  return { kind: "mcpServers", threadId, available: true, servers: [...servers.values()], generation: Math.max(1, ctx.epoch) };
+}
+function mcpSignInRow(params, seq) {
+  const name = oneLine(params.name, 128);
+  if (!name) return void 0;
+  const why = mcpReason(params.error);
+  return { id: `mcp-sign-in:${text2(params.loginId) ?? `${name}:${seq}`}`, seq, type: "system", systemSubtype: "runtime_warning", content: params.success === true ? `Signed in to ${name}. Codex can use its tools now.` : `One sign-in to ${name} did not finish${why ? `: ${why}` : ""}. If ${name} still needs it, open MCP servers in the tab menu and choose Sign in.` };
+}
+
 // plugins/provider-codex/src/runtimeErrors.ts
 function statusCode(value) {
   if (typeof value === "number" && Number.isInteger(value)) return value;
@@ -4433,6 +4908,81 @@ function retrySignal(code, status, limits) {
   return {};
 }
 
+// plugins/provider-codex/src/runtimeWarnings.ts
+var HOOK_MOMENTS = {
+  preModelRequest: "before a model request",
+  postModelRequest: "after a model request",
+  preToolUse: "before a tool ran",
+  permissionRequest: "when Codex asked for permission",
+  postToolUse: "after a tool ran",
+  preCompact: "before the chat was compacted",
+  postCompact: "after the chat was compacted",
+  sessionStart: "when the session started",
+  sessionEnd: "when the session ended",
+  userPromptSubmit: "when you sent a message",
+  subagentStart: "when a helper agent started",
+  subagentStop: "when a helper agent finished",
+  stop: "when Codex finished",
+  interrupt: "when Codex was stopped"
+};
+function warning(id, seq, content) {
+  return { id, seq, type: "system", systemSubtype: "runtime_warning", content };
+}
+function configWarningWords(params) {
+  const summary = oneLine(params.summary);
+  const path = oneLine(params.path, 400);
+  const settings = /^invalid configuration/i.test(summary);
+  const rules = /^error parsing rules/i.test(summary);
+  if (!settings && !rules) return void 0;
+  const line = object2(object2(params.range).start).line;
+  const where = path ? `${path}${typeof line === "number" ? `, line ${line}` : ""}` : "";
+  const details = oneLine(params.details, 300);
+  const effect = settings ? "Codex could not read its settings, so it is using the default ones." : "Codex could not read a rules file, so your own rules are not applied.";
+  return [effect, `Fix ${where || (settings ? "the Codex config.toml" : "the rules file")} and restart this agent.`, details && `Codex says: ${details}`].filter(Boolean).join(" ");
+}
+function setupWarningWords(method, params) {
+  if (method === "configWarning") return configWarningWords(params);
+  if (method === "windows/worldWritableWarning") {
+    const folders = list(params.samplePaths).map((path) => oneLine(path, 200)).filter(Boolean).slice(0, 3);
+    const more = typeof params.extraCount === "number" && params.extraCount > 0 ? " and others" : "";
+    return folders.length ? `Codex cannot protect folders that everyone on this computer may change: ${folders.join(", ")}${more}. To protect them, remove the write permission for Everyone in their Windows properties.` : void 0;
+  }
+  if (method === "deprecationNotice") {
+    const summary = oneLine(params.summary, 300), details = oneLine(params.details, 300);
+    return summary ? [`Codex will stop supporting something you use: ${summary}`, details].filter(Boolean).join(" ") : void 0;
+  }
+  const name = oneLine(params.name, 128);
+  if (method !== "mcpServer/startupStatus/updated" || params.status !== "failed" || !name) return void 0;
+  if (params.failureReason === "reauthenticationRequired") return `The MCP server ${name} needs you to sign in again, so its tools are missing. Open MCP servers in the tab menu and choose Sign in.`;
+  const why = mcpReason(params.error);
+  return `The MCP server ${name} did not start, so its tools are missing${why ? `: ${why.replace(/\.$/, "")}` : ""}. You can check it under MCP servers in the tab menu.`;
+}
+var SETUP_WARNINGS = ["configWarning", "windows/worldWritableWarning", "deprecationNotice", "mcpServer/startupStatus/updated"];
+function configWarningRow(words, turnId, index, seq) {
+  return warning(`${turnId}:config-warning:${index}`, seq, words);
+}
+function hookWarningRow(params, seq) {
+  const run = object2(params.run);
+  const id = text2(run.id);
+  const refusedMessage = run.status === "blocked" && run.eventName === "userPromptSubmit";
+  if (!id || run.status !== "failed" && run.status !== "stopped" && !refusedMessage) return void 0;
+  const moment = HOOK_MOMENTS[String(run.eventName)];
+  const said = list(run.entries).map(object2).filter((entry) => entry.kind !== "context" && entry.kind !== "warning").map((entry) => oneLine(entry.text, 300)).find(Boolean) || oneLine(run.statusMessage, 300);
+  const what = run.status === "failed" ? `A hook failed${moment ? ` ${moment}` : ""}.` : refusedMessage ? "A hook refused your message, so Codex did not get it." : `A hook stopped Codex${moment ? ` ${moment}` : ""}.`;
+  const source = oneLine(run.sourcePath, 400);
+  return warning(
+    `codex-hook:${text2(params.turnId) ?? "session"}:${id}`,
+    seq,
+    [what, source && `You can change it in ${source}.`, said && `It says: ${said}`].filter(Boolean).join(" ")
+  );
+}
+function signInRow(method, params, turnId, seq) {
+  const provider = oneLine(params.provider, 80) || "the model provider";
+  return warning(`${turnId ?? "thread"}:sign-in-recovery`, seq, method === SIGN_IN_STARTED ? `Your sign-in to ${provider} has expired. Codex is signing in again; if a browser window opens, finish there.` : `Signed in to ${provider} again. Codex is continuing.`);
+}
+var SIGN_IN_STARTED = "modelProvider/authRecoveryStarted";
+var SIGN_IN_COMPLETED = "modelProvider/authRecoveryCompleted";
+
 // plugins/provider-codex/src/runtimeAbandonedTurns.ts
 function pendingCall(state) {
   return Object.values(state.items).find((row3) => row3.toolFlowId === state.activeTurnId && row3.toolStatus === "running");
@@ -4453,7 +5003,7 @@ function abandonOpenTurn(state, threadId, nextTurnId) {
     state.items[row4.id] = abandoned;
     events.push({ kind: "chatItem", threadId, item: abandoned });
   }
-  const row3 = { id: `${previous}:abandoned`, seq: ++state.seq, type: "system", content: "Turn interrupted by a new turn", systemSubtype: "turn_abandoned", toolFlowId: previous };
+  const row3 = { id: `${previous}:abandoned`, seq: ++state.seq, type: "system", content: "Turn interrupted by a new turn", systemSubtype: "turn_interrupted", toolInput: { reason: "a new turn started" }, toolFlowId: previous };
   state.items[row3.id] = row3;
   events.push({ kind: "chatItem", threadId, item: row3 }, { kind: "turnState", threadId, turnId: previous, state: "idle", ...{ detail: "interrupted" } });
   return events;
@@ -4638,8 +5188,8 @@ function compactState(state) {
     else forget(state, id);
   }
   for (const parts of Object.values(state.reasoning ?? {})) {
-    parts.summary = parts.summary.map((part) => capText(part, STATE_TEXT_CAP));
-    parts.content = parts.content.map((part) => capText(part, STATE_TEXT_CAP));
+    parts.summary = parts.summary.map((part2) => capText(part2, STATE_TEXT_CAP));
+    parts.content = parts.content.map((part2) => capText(part2, STATE_TEXT_CAP));
   }
   state.completed = tail(state.completed);
   state.compacted = tail(state.compacted);
@@ -4663,8 +5213,8 @@ function fitTotal(state, agents) {
   for (let cap = STATE_TEXT_CAP / 2; size(state) > STATE_TOTAL_BUDGET && cap >= MIN_RUNNING_CAP; cap = Math.floor(cap / 2)) {
     for (const [id, row3] of Object.entries(state.items)) state.items[id] = capCopy(row3, cap);
     for (const parts of Object.values(state.reasoning ?? {})) {
-      parts.summary = parts.summary.map((part) => capText(part, cap));
-      parts.content = parts.content.map((part) => capText(part, cap));
+      parts.summary = parts.summary.map((part2) => capText(part2, cap));
+      parts.content = parts.content.map((part2) => capText(part2, cap));
     }
   }
   let excess = size(state) - STATE_TOTAL_BUDGET;
@@ -4740,6 +5290,7 @@ function budgetReduction(state, updates) {
 }
 
 // plugins/provider-codex/src/runtimeReduce.ts
+var FINDINGS_CAP = 64 * 1024;
 function copyReducerState(state) {
   const items = /* @__PURE__ */ Object.create(null);
   for (const [id, row3] of Object.entries(state.items)) items[id] = { ...row3 };
@@ -4750,7 +5301,10 @@ function copyReducerState(state) {
   }
   if (state.parents) copy.parents = Object.assign(/* @__PURE__ */ Object.create(null), state.parents);
   if (state.childEdits) copy.childEdits = { ...state.childEdits };
+  if (state.compactions) copy.compactions = { ...state.compactions };
+  if (state.review) copy.review = { ...state.review };
   if (state.childActive) copy.childActive = { ...state.childActive };
+  if (state.configWarnings) copy.configWarnings = { ...state.configWarnings, words: [...state.configWarnings.words] };
   if (state.agents) copy.agents = { ...state.agents, rows: Object.assign(/* @__PURE__ */ Object.create(null), state.agents.rows) };
   if (state.reasoning) copy.reasoning = Object.fromEntries(Object.entries(state.reasoning).map(([id, parts]) => [id, { summary: [...parts.summary], content: [...parts.content] }]));
   return copy;
@@ -4760,7 +5314,9 @@ function initial(ctx, raw) {
   if (state.epoch === ctx.epoch && state.bindingNonce === ctx.bindingNonce && state.threadId === ctx.threadId) {
     return copyReducerState(state);
   }
-  return { epoch: ctx.epoch, bindingNonce: ctx.bindingNonce, threadId: ctx.threadId, seq: 0, items: /* @__PURE__ */ Object.create(null), completed: [], compacted: [], evidenced: [], activeTurnId: ctx.activeTurnId };
+  const fresh = { epoch: ctx.epoch, bindingNonce: ctx.bindingNonce, threadId: ctx.threadId, seq: 0, items: /* @__PURE__ */ Object.create(null), completed: [], compacted: [], evidenced: [], activeTurnId: ctx.activeTurnId };
+  const early = state.epoch === ctx.epoch && !state.threadId ? state.configWarnings : void 0;
+  return early ? { ...fresh, configWarnings: { ...early, words: [...early.words] } } : fresh;
 }
 function timing(params) {
   const turn = object2(params.turn);
@@ -4946,9 +5502,29 @@ function runtimeReduce(ctx, raw, frames) {
       }
       continue;
     }
+    if (frame.kind === "notification" && frame.method === "skills/changed") {
+      if (ctx.threadId) events.push({ kind: "commandsChanged", threadId: ctx.threadId });
+      continue;
+    }
+    if (frame.kind === "notification" && frame.method === MCP_SIGN_IN_COMPLETED) {
+      const row3 = ctx.threadId && (params.threadId ?? ctx.threadId) === ctx.threadId ? mcpSignInRow(params, state.seq + 1) : void 0;
+      if (row3) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, row3, {}) });
+      continue;
+    }
+    if (frame.kind === "notification" && SETUP_WARNINGS.includes(frame.method)) {
+      const own = !params.threadId || !ctx.threadId || params.threadId === ctx.threadId;
+      const words = own ? setupWarningWords(frame.method, params) : void 0;
+      const held = state.configWarnings ?? (state.configWarnings = { words: [], shown: 0 });
+      if (words && held.words.length < 8 && !held.words.includes(words)) held.words.push(words);
+      if (ctx.threadId && state.activeTurnId) events.push(...heldWarnings(state, ctx.threadId, state.activeTurnId, {}));
+      continue;
+    }
     if (frame.kind === "notification" && frame.method === "account/rateLimits/updated") {
       const limits = object2(params.rateLimits);
-      if (limits.limitId && limits.limitId !== "codex") continue;
+      if (isSideLimit(limits)) {
+        events.push(...sideLimitEvents(limits, state.rateLimitSnapshot));
+        continue;
+      }
       state.rateLimitSnapshot = { ...state.rateLimitSnapshot, ...limits };
       events.push(...rateLimitEvents(state.rateLimitSnapshot, params.rateLimitResetCredits));
       continue;
@@ -4992,6 +5568,7 @@ function runtimeReduce(ctx, raw, frames) {
         const settings = codexReportedSettings({ ...params, ...object2(params.turn) }, ctx.settings);
         if (Object.keys(settings).length) events.push({ kind: "controlsConfirmed", threadId, settings });
         events.push({ kind: "turnState", threadId, turnId, state: "working", ...timing(params) });
+        events.push(...heldWarnings(state, threadId, turnId, params));
         break;
       }
       case "turn/completed": {
@@ -4999,6 +5576,9 @@ function runtimeReduce(ctx, raw, frames) {
         state.completed.push(turnId);
         if (state.activeTurnId && state.activeTurnId !== turnId) break;
         events.push(...interruptPendingCalls(state, threadId, turnId));
+        const found = state.review?.turnId === turnId ? missingFindings(state) : void 0;
+        if (found) events.push({ kind: "chatItem", threadId, item: stamp(state, found, { ...params, turnId }) });
+        delete state.review;
         delete state.activeTurnId;
         delete state.compacting;
         const failure2 = outputLimit(params.turn) ? object2(params.turn) : object2(object2(params.turn).error);
@@ -5046,7 +5626,7 @@ function runtimeReduce(ctx, raw, frames) {
         const model = text2(params.toModel);
         if (model) {
           events.push({ kind: "controlsConfirmed", threadId, settings: { model } });
-          events.push({ kind: "chatItem", threadId, item: stamp(state, { id: `${turnId ?? "thread"}:model-rerouted`, seq: state.seq + 1, type: "system", content: `Model changed to ${model}`, systemSubtype: "model_rerouted", toolInput: params }, params) });
+          events.push({ kind: "chatItem", threadId, item: stamp(state, { id: `${turnId ?? "thread"}:model-rerouted`, seq: state.seq + 1, type: "system", content: rerouteWords(params), systemSubtype: "runtime_warning" }, params) });
         }
         break;
       }
@@ -5069,11 +5649,18 @@ function runtimeReduce(ctx, raw, frames) {
         break;
       }
       case "thread/compacted": {
-        const itemId = text2(params.itemId) ?? `${turnId ?? "thread"}:compacted`;
-        if (!state.compacted.includes(itemId)) {
-          state.compacted.push(itemId);
-          events.push({ kind: "contextCompacted", threadId, itemId });
-        }
+        if (newCompaction(state, turnId, -1))
+          events.push({ kind: "contextCompacted", threadId, itemId: `${turnId ?? "thread"}:compacted:${++state.compactions.older}` });
+        break;
+      }
+      case "hook/completed": {
+        const row3 = hookWarningRow(params, state.seq + 1);
+        if (row3) events.push({ kind: "chatItem", threadId, item: stamp(state, row3, params) });
+        break;
+      }
+      case SIGN_IN_STARTED:
+      case SIGN_IN_COMPLETED: {
+        events.push({ kind: "chatItem", threadId, item: stamp(state, signInRow(frame.method, params, turnId, state.seq + 1), params) });
         break;
       }
       case AUTO_WARNING: {
@@ -5113,6 +5700,15 @@ function runtimeReduce(ctx, raw, frames) {
             events.push({ kind: "question", threadId, itemId, questions: runtimeQuestions(rawItem.questions), response: "message" });
           }
           continue;
+        }
+        if (rawItem.type === "enteredReviewMode" && turnId && !state.activeTurnId && !state.completed.includes(turnId)) {
+          state.activeTurnId = turnId;
+          events.push({ kind: "turnState", threadId, turnId, state: "working" });
+        }
+        if (frame.method === "item/completed" && turnId) {
+          const found = findingsRow(rawItem, 0);
+          if (found) state.review = { turnId, id: String(rawItem.id), findings: found.content.slice(0, FINDINGS_CAP) };
+          else if (state.review?.turnId === turnId && !missingFindings(state, saidStart(rawItem))) delete state.review;
         }
         const compactionId = rawItem.type === "contextCompaction" ? text2(rawItem.id) : void 0;
         if (compactionId && frame.method === "item/started" && state.activeTurnId && (!turnId || turnId === state.activeTurnId)) {
@@ -5161,7 +5757,7 @@ function runtimeReduce(ctx, raw, frames) {
           const id = text2(item.id);
           if (frame.method === "item/completed" && item.type === "contextCompaction" && id && !state.compacted.includes(id)) {
             state.compacted.push(id);
-            events.push({ kind: "contextCompacted", threadId, itemId: id });
+            if (newCompaction(state, turnId, 1)) events.push({ kind: "contextCompacted", threadId, itemId: id });
           }
         }
       }
@@ -5169,6 +5765,23 @@ function runtimeReduce(ctx, raw, frames) {
   }
   compactState(state);
   return budgetReduction(state, events);
+}
+function heldWarnings(state, threadId, turnId, params) {
+  const held = state.configWarnings, events = [];
+  for (; held && held.shown < held.words.length; held.shown++)
+    events.push({ kind: "chatItem", threadId, item: stamp(state, configWarningRow(held.words[held.shown], turnId, held.shown, state.seq + 1), { ...params, turnId }) });
+  return events;
+}
+function newCompaction(state, turnId, form) {
+  const seen = state.compactions ?? (state.compactions = { unpaired: 0, older: 0 });
+  if (turnId && seen.turnId && seen.turnId !== turnId) seen.unpaired = 0;
+  if (turnId) seen.turnId = turnId;
+  const twin = seen.unpaired * form < 0;
+  seen.unpaired += form;
+  return !twin;
+}
+function missingFindings(state, next) {
+  return state.review && findingsRow({ type: "exitedReviewMode", id: state.review.id, review: state.review.findings }, state.seq + 1, next);
 }
 function pendingStatus(state, threadId) {
   const statusLine = runningCallStatus(state);
@@ -5178,6 +5791,10 @@ function pendingStatus(state, threadId) {
 // plugins/provider-codex/src/runtime.ts
 function fail3(code, message) {
   throw { code, message };
+}
+function modelsResult(read2) {
+  const models = liveModels(read2);
+  return models.length ? { kind: "models", models } : { kind: "done" };
 }
 function request(method, params, state = { stage: method }) {
   const target = method === "turn/interrupt" ? { threadId: String(object2(params).threadId), turnId: String(object2(params).turnId) } : void 0;
@@ -5213,6 +5830,7 @@ function turnParams(ctx, op) {
     else if (attachment.path) input.push({ type: "localImage", path: attachment.path });
     else fail3("invalid_schema", "Attachment has no image source");
   }
+  input.push(...skillInputs(ctx, op.input.text));
   return {
     threadId: op.threadId,
     clientUserMessageId: op.sendId,
@@ -5344,11 +5962,21 @@ function planOperation(ctx, op) {
       if (op.action === "goal") return goalPlan(thread, op.value);
       if (op.action === "threadHistory") return threadHistoryPlan(ctx, thread, op.value);
       if (op.action === "compact") return request("thread/compact/start", { threadId: thread });
+      if (op.action === "review") {
+        if (ctx.activeTurnId) fail3("provider_refused", "Codex is still working. Wait until it finishes or stop it, then send /review again.");
+        const target = reviewTarget(text2(object2(op.value).argument) ?? "");
+        return typeof target === "string" ? fail3("provider_refused", target) : request("review/start", { threadId: thread, target, delivery: "inline" });
+      }
       if (op.action === "approveDenied") {
         const params = approveDeniedParams(thread, ctx.threadParents, op.value);
         return params ? request("thread/approveGuardianDeniedAction", params) : fail3("invalid_schema", "This blocked action is no longer available to approve");
       }
       if (op.action === "serviceTiers") return request("model/list", { includeHidden: true, limit: 100 }, { stage: "serviceTiers", models: [], cursors: [] });
+      if (op.action === "commands") return request("skills/list", { cwds: [ctx.cwd] }, { stage: "commands" });
+      if (op.action === "mcp") {
+        const call = mcpCall(thread, op.value);
+        return call ? request(call.method, call.params, call.stage) : fail3("unsupported", "Codex does not offer this MCP control");
+      }
       if (op.action === "restoreContext") return request("thread/inject_items", { threadId: thread, items: restoreContextItems(op.value) });
       if (!["model", "effort", "mode", "settings"].includes(op.action)) fail3("unsupported", `Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? { ...ctx.settings, ...object2(op.value) } : { ...ctx.settings, [op.action]: op.value };
@@ -5408,7 +6036,7 @@ function respondOperation(ctx, op, raw, reply) {
       return continuation(threadPlan(ctx, op, void 0, state.unarchived === true));
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && missingRollout(reply.error, op.threadId))
       return { kind: "refused", reason: { code: "thread_not_found", message: "The provider's saved conversation rollout is unavailable." }, beforeAcceptance: true };
-    if (op.kind === "control" && op.action === "serviceTiers") return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: {} } }] };
+    if (op.kind === "control" && op.action === "serviceTiers") return { kind: "complete", result: state.stage === "tierRequirements" ? modelsResult(state.models) : { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: {} } }] };
     const smaller = object2(reply.error.data).historyPageLimit;
     if (op.kind === "readHistory" && state.stage === "items" && reply.error.code === -32097 && typeof smaller === "number" && Number.isSafeInteger(smaller) && smaller >= 1 && smaller < Number(state.historyItemLimit ?? 100))
       return historyItems(op, { ...state, historyItemLimit: smaller }, text2(state.cursor));
@@ -5422,6 +6050,8 @@ function respondOperation(ctx, op, raw, reply) {
       return continuation(request("turn/start", turnParams(ctx, op)), true);
     if (op.kind === "resumeThread" && state.stage === "thread/resume" && !state.unarchived && archivedResume(reply.error.message))
       return continuation(request("thread/unarchive", { threadId: op.threadId }, { stage: "unarchive", ...state.windowsSandbox === "mxc" ? { windowsSandbox: "mxc" } : {} }));
+    if (op.kind === "submitTurn" && isReviewTurn(reply.error))
+      return refused("Codex is reviewing code and cannot take a message until the review ends. Send it again then, or stop the review.", true);
     return refused(reply.error.message, op.kind === "submitTurn" && state.stage === "turn/steer" && !!op.activeTurnId && steerRefused(reply.error, op.activeTurnId));
   }
   const value = object2(reply.value);
@@ -5443,7 +6073,7 @@ function respondOperation(ctx, op, raw, reply) {
         if (auth.billingMode === "subscription") return continuation(request("account/rateLimits/read", { excludeResetCreditDetails: true }, { ...state, stage: "initializeLimits", auth }));
         return { kind: "complete", result: initializedResult(state), events: [auth] };
       }
-      return { kind: "complete", result: initializedResult(state), events: [state.auth, ...rateLimitEvents(value.rateLimits, value.rateLimitResetCredits)] };
+      return { kind: "complete", result: initializedResult(state), events: [state.auth, ...rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId)] };
     case "openThread": {
       const threadId = userThread(value);
       if (!threadId) return refused("New thread identity unverified");
@@ -5494,14 +6124,28 @@ function respondOperation(ctx, op, raw, reply) {
           if (cursor) return continuation(request("model/list", { includeHidden: true, limit: 100, cursor }, { stage: "serviceTiers", models, cursors: [...cursors, cursor] }));
           return continuation(request("configRequirements/read", {}, { stage: "tierRequirements", models }));
         }
-        return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
+        const modelInfo = retiredModel(state.models, ctx.settings.model);
+        const settings = { serviceTierAvailability: modelServiceTiers(state.models, value), ...modelInfo ? { modelInfo } : {} };
+        return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings }] };
       }
+      if (op.action === "review") {
+        const threadId = op.threadId ?? ctx.threadId, turnId = text2(object2(value.turn).id);
+        return { kind: "complete", result: { kind: "done" }, ...turnId ? { events: [{ kind: "turnState", threadId, turnId, state: "working" }] } : {} };
+      }
+      if (op.action === "mcp") {
+        const thread = op.threadId ?? ctx.threadId;
+        if (state.stage === "mcpReload") return { kind: "complete", result: { kind: "done" } };
+        const next = mcpNextCall(thread, state, value);
+        return next ? continuation(request(next.method, next.params, next.stage)) : { kind: "complete", result: mcpResult(ctx, thread, state, value) };
+      }
+      if (op.action === "commands")
+        return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { commands: [REVIEW_COMMAND, ...skillCommands(value)] } }] };
       if (op.action === "readResetCredits") {
         if (!resetCredits(value.rateLimitResetCredits)) return refused("Reset credit allowance was not reported");
-        return { kind: "complete", result: { kind: "done" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits) };
+        return { kind: "complete", result: { kind: "done" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId) };
       }
       if (op.action === "redeemResetCredit") {
-        if (state.stage === "refreshResetCredits") return { kind: "complete", result: { kind: "resetCreditConsumed", outcome: "reset" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits) };
+        if (state.stage === "refreshResetCredits") return { kind: "complete", result: { kind: "resetCreditConsumed", outcome: "reset" }, events: rateLimitEvents(value.rateLimits, value.rateLimitResetCredits, value.rateLimitsByLimitId) };
         const outcome2 = resetOutcome(value);
         if (!outcome2) return refused("Unknown reset credit outcome");
         if (outcome2 === "reset") return continuation(request("account/rateLimits/read", { excludeResetCreditDetails: false }, { stage: "refreshResetCredits" }));
@@ -5564,7 +6208,8 @@ function collectHistoryItems(op, state, turn, entries) {
     const rawItem = historyItem(record7.item ?? record7);
     const nextQuestions = reconcileHistoryQuestions(op.threadId, rawItem, questions);
     const timestamp2 = record7.startedAtMs ?? record7.completedAtMs;
-    const rows2 = projectHistoryItem(rawItem, seq + 1, String(turn.id), timestamp2, op.threadId);
+    const following = object2(entries[index + 1]);
+    const rows2 = projectHistoryItem(rawItem, seq + 1, String(turn.id), timestamp2, op.threadId, saidStart(object2(following.item ?? following)));
     const active = turn.status === "inProgress" && turn.startedAt != null && record7.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(rawItem).status));
     const opened = active ? rows2.map((item) => ({ turnId: String(turn.id), item })) : [];
     const rowBytes = serializedBytes(rows2) + serializedBytes(opened) + serializedBytes(nextQuestions);
@@ -5632,7 +6277,7 @@ var authentication = [
 ];
 var usage2 = ["usageLimitExceeded", "usage_limit", "sessionBudgetExceeded"];
 var rate = ["429", "rate_limit", "rate_limit_error", "rateLimitExceeded"];
-var server = ["overloaded", "overloaded_error", "serverOverloaded", "server_overloaded", "internalServerError", "internal_server_error"];
+var server2 = ["overloaded", "overloaded_error", "serverOverloaded", "server_overloaded", "internalServerError", "internal_server_error"];
 function statusCode2(value) {
   if (typeof value === "number" && Number.isInteger(value)) return value;
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
@@ -5670,7 +6315,7 @@ function classifyAccessError(error, record7) {
   if (named(["authError"]) || prefixed("oauth_") || prefixed("authentication_") || status((code) => code === 401 || code === 403) || named(authentication)) return "authentication";
   if (named(usage2)) return "usage_limit";
   if (status((code) => code === 429) || named(rate)) return "rate_limit";
-  if (status((code) => code >= 500 && code <= 599) || named(server)) return "server_overloaded";
+  if (status((code) => code >= 500 && code <= 599) || named(server2)) return "server_overloaded";
   return "other";
 }
 function readRetry(value) {
@@ -5754,7 +6399,7 @@ function normalizedPath(value) {
 function isCodeTermProvisionedWorkspacePath(value) {
   const parts = normalizedPath(value).split(/[\\/]+/).filter(Boolean);
   return parts.some(
-    (part, index) => /^\.codeterm(?:-dev(?:-[a-z0-9-]+)?)?$/.test(part) && parts[index + 1] === "provisioned-workspaces"
+    (part2, index) => /^\.codeterm(?:-dev(?:-[a-z0-9-]+)?)?$/.test(part2) && parts[index + 1] === "provisioned-workspaces"
   );
 }
 function parseString(value) {
@@ -5781,19 +6426,19 @@ function parseDottedKey(value) {
   while (index < value.length) {
     while (/\s/.test(value[index] || "")) index++;
     if (index >= value.length) break;
-    let part;
+    let part2;
     if (value[index] === "'" || value[index] === '"') {
       const parsed = parseString(value.slice(index));
       if (!parsed) return null;
-      part = parsed.value;
+      part2 = parsed.value;
       index += parsed.next;
     } else {
       const match = /^[A-Za-z0-9_-]+/.exec(value.slice(index));
       if (!match) return null;
-      part = match[0];
-      index += part.length;
+      part2 = match[0];
+      index += part2.length;
     }
-    parts.push(part);
+    parts.push(part2);
     while (/\s/.test(value[index] || "")) index++;
     if (index === value.length) return parts;
     if (value[index] !== ".") return null;
@@ -6251,13 +6896,13 @@ function normalizeAbsolutePath(path, windows) {
   if (!prefix) return null;
   const tail2 = value.slice(prefix.length);
   const parts = [];
-  for (const part of tail2.split(/[\\/]+/)) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
+  for (const part2 of tail2.split(/[\\/]+/)) {
+    if (!part2 || part2 === ".") continue;
+    if (part2 === "..") {
       if (parts.length === 0) return null;
       parts.pop();
     } else {
-      parts.push(part);
+      parts.push(part2);
     }
   }
   const joined = `${prefix}${parts.join(windows ? "\\" : "/")}`;
@@ -6407,89 +7052,6 @@ function* releaseCodexProfile(host2, tabId, instanceId) {
     if (contents === null || codexProfileInstanceId(contents) !== instanceId || !(yield* removeProfileAfterTrustCarry(host2, path, contents))) released = false;
   }
   return released;
-}
-
-// plugins/provider-codex/src/models.ts
-function* discoverCodexModels() {
-  return yield* discoverCodexModelsFromCache();
-}
-function codexModelsCachePath() {
-  const home = host.homeDir();
-  const sep = host.platform() === "windows" ? "\\" : "/";
-  return effectiveReadPath(host.envGet("CODEX_HOME"), home ? home + sep + ".codex" + sep + "models_cache.json" : null, "models_cache.json", sep);
-}
-function* discoverCodexModelsFromCache() {
-  const path = codexModelsCachePath();
-  if (!path || !(yield* host.io.fs.fileExists(path))) return null;
-  const cache = yield* host.io.fs.readJson(path);
-  const raw = cache && cache.models;
-  if (!Array.isArray(raw)) return null;
-  const kept = [];
-  for (let i = 0; i < raw.length; i++) {
-    const item = raw[i];
-    const id = typeof item.slug === "string" ? item.slug.trim() : "";
-    if (!id) continue;
-    if (item.visibility === "hide") continue;
-    if (isNonChatModel(id)) continue;
-    kept.push(item);
-  }
-  kept.sort((a, b) => {
-    const visibilityOrder = Number(a.visibility === "none") - Number(b.visibility === "none");
-    return visibilityOrder || priorityOf(a) - priorityOf(b);
-  });
-  const models = [];
-  for (let i = 0; i < kept.length; i++) {
-    const item = kept[i];
-    const id = item.slug.trim();
-    models.push({
-      id,
-      displayName: typeof item.display_name === "string" && item.display_name.trim() ? item.display_name.trim() : displayNameFromId(id),
-      description: typeof item.description === "string" && item.description.trim() ? item.description.trim() : void 0,
-      reasoningEfforts: reasoningEffortsFrom(item.supported_reasoning_levels),
-      defaultReasoningEffort: defaultEffortFrom(item)
-    });
-  }
-  return models.length ? models : null;
-}
-function defaultEffortFrom(model) {
-  const effort = typeof model.default_reasoning_level === "string" ? model.default_reasoning_level.trim() : "";
-  return effort || void 0;
-}
-function reasoningEffortsFrom(levels) {
-  if (!Array.isArray(levels)) return void 0;
-  const efforts = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const level of levels) {
-    const id = typeof level.effort === "string" ? level.effort.trim() : "";
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    efforts.push({
-      id,
-      displayName: id,
-      description: typeof level.description === "string" && level.description.trim() ? level.description.trim() : void 0
-    });
-  }
-  return efforts.length ? efforts : void 0;
-}
-function priorityOf(m) {
-  return typeof m.priority === "number" ? m.priority : 1e9;
-}
-var NON_CHAT_TOKENS = ["embed", "embedding", "embeddings", "tts", "whisper", "moderation", "rerank", "dall", "dalle"];
-function isNonChatModel(id) {
-  const leaf = (id.split("/").pop() || id).toLowerCase();
-  const toks = leaf.split(/[-_.]/);
-  for (let i = 0; i < toks.length; i++) {
-    if (NON_CHAT_TOKENS.indexOf(toks[i]) !== -1) return true;
-  }
-  return false;
-}
-function displayNameFromId(id) {
-  const parts = id.split("/");
-  const leaf = parts[parts.length - 1] || id;
-  return leaf.split("-").filter(Boolean).map(capitalizeToken).join(" ");
-}
-function capitalizeToken(token) {
-  return token ? token.charAt(0).toUpperCase() + token.substring(1) : token;
 }
 
 // plugins/provider-codex/src/prompt.ts

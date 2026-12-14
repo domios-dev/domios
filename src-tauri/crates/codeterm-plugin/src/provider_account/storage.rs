@@ -14,6 +14,10 @@ pub struct AccountCapability {
     pub isolated_paths: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub credential_files: Vec<String>,
+    /// Settings beside the credentials that decide the account, as file name and dotted keys.
+    #[serde(default, skip_serializing)]
+    #[ts(skip)]
+    pub account_settings: Vec<AccountSettingsFile>,
     // Provisioning consumes this host-only manifest field.
     #[serde(default, skip_serializing)]
     #[ts(skip)]
@@ -25,6 +29,16 @@ pub struct AccountCapability {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_index_paths: Vec<String>,
     pub continuation: AccountContinuation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccountSettingsFile {
+    pub file: String,
+    pub keys: Vec<String>,
+    /// Read in the folder the agent works in instead of the account folder.
+    #[serde(default)]
+    pub project: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -94,6 +108,13 @@ impl AccountCapability {
             || self.credential_files.len() > 16
             || self.credential_files.iter().any(|path| {
                 !relative(path) || path.contains(['/', '\\']) || !self.isolated_paths.contains(path)
+            })
+            || self.account_settings.len() > 8
+            || self.account_settings.iter().any(|settings| {
+                !relative(&settings.file)
+                    || (!settings.project && settings.file.contains(['/', '\\']))
+                    || settings.keys.is_empty()
+                    || settings.keys.len() > 32
             })
             || self.onboarding_flag.as_ref().is_some_and(|flag| {
                 !relative(&flag.file)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { answerablePrompt, liveRuntimePrompt, promptMessagePart, isFreeTextPromptOption, promptResponseArgs } from "./promptAnswers";
+import { answerablePrompt, liveRuntimePrompt, promptAnswerError, promptMessagePart, isFreeTextPromptOption, promptResponseArgs } from "./promptAnswers";
+import { TransportError } from "./transportClient";
 import { tabActivity, type TabActivityInput } from "./tabActivity";
 import type { TabStatus } from "./types";
 
@@ -16,6 +17,15 @@ describe("answerablePrompt", () => {
     const descriptor = { supports_prompt_answers: true };
     expect(answerablePrompt(descriptor, prompt)).toBe(prompt);
     expect(answerablePrompt(descriptor, null)).toBeNull();
+  });
+});
+
+describe("promptAnswerError", () => {
+  it("shows the host's words and never a code or a body the person cannot use", () => {
+    expect(promptAnswerError(new TransportError(403, "/x", "Only its Orchestrator may answer."))).toBe("Only its Orchestrator may answer.");
+    for (const error of [new TransportError(409, "/x", '{"reason":"new_code"}'), new TransportError(500, "/x", "panic at"), new TransportError(403, "/x", "")]) {
+      expect(promptAnswerError(error)).not.toMatch(/HTTP|new_code|panic|\/x/);
+    }
   });
 });
 

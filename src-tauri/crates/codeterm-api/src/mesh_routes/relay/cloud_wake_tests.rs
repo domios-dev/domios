@@ -419,6 +419,41 @@ async fn cloud_wake_positive_usage_restores_exhausted_machine() {
 }
 
 #[tokio::test]
+async fn a_window_presence_report_neither_wakes_a_machine_nor_counts_as_using_it() {
+    crate::register_api_extensions();
+    let fixture = ServiceFixture::new(MultiplexerState::new().0);
+    let address = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 35), 7687);
+    let (home, _, _dir, controller, provisioning, channel) = setup_cloud_peer(
+        &fixture,
+        "home-presence",
+        CloudEndpoint::Direct(address),
+        CloudLifecycleState::Asleep,
+    );
+    let (status, reply) = post_relay_to(
+        routes::create_router_with_frontend(home, None),
+        "owner-secret",
+        &json!({
+            "target_peer_id": "cloud-sleeper",
+            "method": "POST",
+            "path": "/api/presence",
+            "body": {
+                "window": "6f0c3a52-8f0e-4c58-9a44-0d9f7c1b2a10",
+                "sequence": 1,
+                "tabs": ["cloud-tab-1"],
+            },
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["data"]["error"]["code"], "machine_sleeping");
+    assert!(channel.recorded().is_empty());
+    assert_eq!(provisioning.wakes.load(Ordering::SeqCst), 0);
+    let machine = controller.find_by_peer("cloud-sleeper-1").unwrap();
+    assert_eq!(machine.state, CloudLifecycleState::Asleep);
+    assert!(machine.last_owner_interaction_at_ms.is_none());
+}
+
+#[tokio::test]
 async fn cloud_wake_relay_preserves_backend_credit_refusal_without_admitting_send() {
     crate::register_api_extensions();
     let fixture = ServiceFixture::new(MultiplexerState::new().0);

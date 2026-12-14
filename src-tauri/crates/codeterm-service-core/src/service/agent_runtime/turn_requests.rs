@@ -1030,6 +1030,20 @@ pub(super) fn call_joins_turn(operation: &RuntimeOperation, call: &RpcCall) -> b
     )
 }
 
+/// Whether a refusal proves the running turn never got the input. A request that spans
+/// its whole turn can still echo the input later, so its refusal proves nothing.
+pub(super) fn refusal_is_final(session: &Session, operation: &RuntimeOperation) -> bool {
+    submit_joins_turn(session, operation)
+        || !submit_owns_turn(session)
+            && matches!(
+                operation,
+                RuntimeOperation::SubmitTurn {
+                    active_turn_id: Some(_),
+                    ..
+                }
+            )
+}
+
 pub(super) fn submit_owns_turn(session: &Session) -> bool {
     session
         .adapter

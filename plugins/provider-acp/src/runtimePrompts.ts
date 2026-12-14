@@ -209,7 +209,7 @@ function elicitationPrompt(data:Record<string,JsonValue>):PromptRequest|undefine
   if (!decoded) return undefined;
   const question=message || "Input requested";
   const questions=fieldQuestions(question,decoded.fields);
-  const elicitation:JsonValue=questions ? {mode:"questions",message:question,questions}
+  const elicitation:JsonValue=questions ? {mode:"questions",message:question,questions,canSkip:true}
     : {mode:"form",message:question,fields:decoded.fields as unknown as JsonValue,required:decoded.required};
   return {
     prompt:{

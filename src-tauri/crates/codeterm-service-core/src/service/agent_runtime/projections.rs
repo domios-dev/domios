@@ -232,9 +232,15 @@ fn merge_settings(previous: &RuntimeSettings, confirmed: RuntimeSettings) -> Run
         service_tier_availability: confirmed
             .service_tier_availability
             .or_else(|| previous.service_tier_availability.clone()),
+        model_info: confirmed
+            .model_info
+            .or_else(|| previous.model_info.clone()),
         model: confirmed.model.or_else(|| previous.model.clone()),
         effort: confirmed.effort.or_else(|| previous.effort.clone()),
         mode: confirmed.mode.or_else(|| previous.mode.clone()),
+        plan_return_mode: confirmed
+            .plan_return_mode
+            .or_else(|| previous.plan_return_mode.clone()),
         ..previous.clone()
     };
     match session_mode {
@@ -512,7 +518,7 @@ pub async fn rate_limits(
     Ok(())
 }
 
-/// Marks a limit on one model; the rest of the window name is the model to show.
+/// Marks a limit on one model; the rest is the model to show, and after `#` which of its windows.
 const MODEL_WINDOW: &str = "model:";
 
 fn rate_sample(
@@ -528,7 +534,7 @@ fn rate_sample(
         .map(|window| {
             serde_json::json!({
                 "kind": "weekly_scoped",
-                "label": format!("Weekly · {}", &window.window[MODEL_WINDOW.len()..]),
+                "label": limits::scoped_label(&window.window[MODEL_WINDOW.len()..], window.window_minutes),
                 "percent": window.used_percent,
                 "resets_at": window.resets_at,
             })

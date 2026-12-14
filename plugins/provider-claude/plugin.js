@@ -1347,12 +1347,27 @@ function authStatusProbe() {
 function object4(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
+var EXTERNAL_PROVIDERS = {
+  bedrock: "Amazon Bedrock",
+  vertex: "Google Vertex AI",
+  foundry: "Microsoft Foundry",
+  gateway: "Gateway",
+  anthropicAws: "Claude on AWS",
+  anthropicGoogleCloud: "Claude on Google Cloud",
+  mantle: "Mantle"
+};
+function externalProvider(record5) {
+  return typeof record5?.apiProvider === "string" ? EXTERNAL_PROVIDERS[record5.apiProvider] : void 0;
+}
 function accountIdentity(value) {
   const record5 = object4(value);
-  const email = record5?.email;
-  if (record5?.loggedIn !== true || typeof email !== "string" || !email.includes("@") || email.length > 320 || !/^[\u0021-\u007e]+$/u.test(email)) return null;
-  return { subject: email, label: email };
+  if (record5?.loggedIn !== true) return null;
+  const email = record5.email;
+  if (typeof email === "string" && email.includes("@") && email.length <= 320 && /^[\u0021-\u007e]+$/u.test(email)) return { subject: email, label: email };
+  const external = externalProvider(record5);
+  return external ? { subject: String(record5.apiProvider), label: external } : null;
 }
+var AUTH_METHODS = { api_key_helper: "api_key", oauth_token: "oauth" };
 function parseAuthStatus(value) {
   const record5 = object4(value);
   if (!record5 || typeof record5.loggedIn !== "boolean") return null;
@@ -1362,6 +1377,8 @@ function parseAuthStatus(value) {
     if (field2 !== void 0 && field2 !== null && (typeof field2 !== "string" || field2.length > 4096)) return null;
     result[key] = field2 ?? null;
   }
+  if (record5.loggedIn && externalProvider(record5)) result.authMethod = "api";
+  else if (typeof result.authMethod === "string") result.authMethod = AUTH_METHODS[result.authMethod] ?? result.authMethod;
   return result;
 }
 function billingRefusal(record5) {
@@ -1425,14 +1442,22 @@ function extractAuthAuthority(value) {
     entitlement = "blocked_unverified";
   }
   const skipLogin = cliAuth === "authenticated";
-  const billingConfirmationRequired = src.billingConfirmationRequired === true || skipLogin && (billingMode === "api" || billingMode === "sso") && confirmedBillingMethod === null && entitlement === "blocked_unverified";
-  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required" && (confirmedBillingMethod === null || confirmedBillingMethod === "subscription"));
-  const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "Claude account access could not be verified; check the account and billing method, then recheck access." : sdkAuth === "missing" ? "CLI sign-in is present, but SDK authorization is missing; configure an approved SDK credential without repeating CLI login." : cliAuth === "signed_out" ? "Sign in with Claude through the approved provider flow." : null : null);
+  const billingConfirmationRequired = src.billingConfirmationRequired === true;
+  const allowedForInference = !billingConfirmationRequired && (billingMode === "api" && sdkAuth === "authorized" && entitlement === "api_key_authorized" || billingMode === "sso" && sdkAuth === "authorized" && entitlement === "verified" || billingMode === "subscription" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required" || billingMode === "unknown" && cliAuth === "authenticated" && sdkAuth === "authorized" && entitlement === "not_required");
+  const recoveryAction = asText(src.recoveryAction) ?? (!allowedForInference ? entitlement === "blocked_unverified" ? "This Claude account can't be used here. Open Account settings to choose another one." : cliAuth === "signed_out" ? "You're signed out of Claude. Sign in here or in your terminal." : "Couldn't check your Claude account. Domios tries again by itself." : null);
+  const shared = asObject(src.shared);
+  const environment = asText(shared.environment);
   return {
     targetInstallationId: asText(src.targetInstallationId),
     targetAccountId: asText(src.targetAccountId),
     accountLabel: asText(src.accountLabel),
+    organization: asText(src.organization),
+    credentialFingerprint: asText(src.credentialFingerprint),
+    billingSubject: asText(src.billingSubject),
+    declinableKey: asText(src.declinableKey),
+    signInBillingMode: asText(src.signInBillingMode),
     billingMode,
+    apiProvider: asText(src.apiProvider),
     confirmedBillingMethod,
     billingConfirmationRequired,
     cliAuth,
@@ -1440,6 +1465,7 @@ function extractAuthAuthority(value) {
     entitlement,
     skipLogin,
     allowedForInference,
+    ...environment ? { shared: { environment, commands: Array.isArray(shared.commands) ? shared.commands : [] } } : {},
     recoveryAction
   };
 }
@@ -1450,14 +1476,21 @@ function structuredAuthAuthorityDetail(authority) {
     targetInstallationId: authority.targetInstallationId,
     targetAccount: authority.targetAccountId,
     accountLabel: authority.accountLabel,
+    organization: authority.organization,
+    credentialFingerprint: authority.credentialFingerprint,
+    billingSubject: authority.billingSubject,
+    declinableKey: authority.declinableKey,
+    signInBillingMode: authority.signInBillingMode,
     billingMode: authority.billingMode,
+    apiProvider: authority.apiProvider,
     confirmedBillingMethod: authority.confirmedBillingMethod,
     billingConfirmationRequired: authority.billingConfirmationRequired,
     cliAuth: authority.cliAuth,
     sdkAuth: authority.sdkAuth,
     entitlement: authority.entitlement,
     skipLogin: authority.skipLogin,
-    allowedForInference: authority.allowedForInference
+    allowedForInference: authority.allowedForInference,
+    ...authority.shared ? { shared: authority.shared } : {}
   });
 }
 function accountAuthEvent(value) {
@@ -1786,7 +1819,8 @@ function buildQuestionPromptEvent(threadId, requestId, params, turnId) {
     mode: "questions",
     message: headline,
     questions,
-    ...markdown ? { document: { title: asText2(document.title) ?? "Document", markdown } } : {}
+    // Claude waits when a plan is not approved, so a plan offers "Keep planning" instead of Skip.
+    ...markdown ? { document: { title: asText2(document.title) ?? "Document", markdown } } : { canSkip: true }
   });
   return [
     {
@@ -2850,6 +2884,7 @@ function runtimeReduce(ctx, raw, frames) {
         const model = asText4(params.model);
         const effort = asText4(params.effort);
         const mode = asText4(params.mode);
+        const planReturnMode = asText4(params.planReturnMode);
         const commands = normalizeCommands(params.commands);
         if (model || effort || mode || commands) {
           events.push({
@@ -2859,6 +2894,7 @@ function runtimeReduce(ctx, raw, frames) {
               ...model ? { model } : {},
               ...effort ? { effort } : {},
               ...mode ? { mode } : {},
+              ...planReturnMode ? { planReturnMode } : {},
               ...commands ? { commands } : {}
             }
           });
@@ -3666,6 +3702,10 @@ function validateBinding(ctx, op) {
     fail3("binding_mismatch", "Active turn differs from the bound Claude SDK turn");
   }
 }
+function planReturn(settings) {
+  const mode = asText5(asObject5(settings).planReturnMode);
+  return mode ? { planReturnMode: mode } : {};
+}
 function runtimePlan(ctx, op) {
   validateBinding(ctx, op);
   switch (op.kind) {
@@ -3676,6 +3716,7 @@ function runtimePlan(ctx, op) {
       });
     case "openThread":
       return rpcRequest("session/start", {
+        ...planReturn(op.settings),
         cwd: ctx.cwd,
         model: op.settings.model,
         effort: op.settings.effort,
@@ -3684,6 +3725,7 @@ function runtimePlan(ctx, op) {
       });
     case "resumeThread":
       return rpcRequest("session/resume", {
+        ...planReturn(op.settings),
         threadId: op.threadId,
         cwd: ctx.cwd,
         model: op.settings.model,
@@ -3789,7 +3831,7 @@ function runtimePlan(ctx, op) {
       fail3("unsupported", "Claude SDK answers AskUserQuestion in the same turn via structured prompt replies");
     case "control": {
       if (op.action === "auth") {
-        return rpcRequest("account/read", {}, { stage: "auth" });
+        return rpcRequest("account/read", op.value && typeof op.value === "object" ? op.value : {}, { stage: "auth" });
       }
       if (op.action === "compact") {
         return rpcRequest("session/compact", { threadId: op.threadId ?? ctx.threadId }, { stage: "compact" });

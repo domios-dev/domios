@@ -246,3 +246,28 @@ fn append_events_preserve_item_and_thread_authority() {
     }
     assert!(validate_runtime_reduction(&context, &reduction("foreign", "item")).is_err());
 }
+
+#[test]
+fn mcp_sign_in_links_are_https_or_local() {
+    for url in [
+        "https://signin.example/a?b=1",
+        "http://localhost:3000/a",
+        "http://127.0.0.1",
+        "http://[::1]:80/a",
+    ] {
+        assert!(super::mcp::valid_sign_in_url(url), "{url}");
+    }
+    for url in [
+        "file:///etc/passwd",
+        "http://signin.example/a",
+        "http://localhost.example/a",
+        "http://localhost@signin.example/a",
+        "http://localhost:x/a",
+        "http://localhost:/a",
+        "http://localhost:65536/a",
+        "https://",
+        "https://signin.example/a b",
+    ] {
+        assert!(!super::mcp::valid_sign_in_url(url), "{url}");
+    }
+}

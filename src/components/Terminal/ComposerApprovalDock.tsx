@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FileDiffPreview } from "@codeterm/chat-ui/FileDiffCards";
 import { ExternalLink } from "lucide-react";
 import { invoke } from "../../lib/bridge";
 import type { PendingPrompt, PromptElicitation, PromptElicitationField } from "../../lib/types";
+import { useSecretDraft } from "../../lib/usePersistentDraft";
 import { Button } from "../shared/Button";
 import { useApprovalAnswer } from "./useApprovalAnswer";
-import { approvalActions, permissionDetail, permissionHeaderTitle } from "./composerModels";
+import { approvalActions, approvalHotkey, permissionDetail, permissionHeaderTitle } from "./composerModels";
+import { OpenQuestionContext } from "./openQuestionContext";
 import { PromptDocumentView } from "./PromptDocumentView";
 import { QuestionElicitationDock, type RespondPrompt } from "./QuestionElicitationDock";
 
@@ -107,6 +109,21 @@ function FormElicitationDock({
     setValues(initialFormValues(elicitation.fields));
     setError(null);
   }, [elicitation]);
+
+  const secret = elicitation.fields.some((field) => field.type === "string" && field.format === "password");
+  useSecretDraft(tabId, secret);
+  const setOpenQuestion = useContext(OpenQuestionContext);
+  useLayoutEffect(() => {
+    if (!secret) return;
+    setOpenQuestion({
+      placeholder: "Fill in the form above",
+      keepsBack: () => { setError("This form asks for a password. Type it in the form above; nothing was sent."); return true; },
+      answerText: async () => "refused",
+      submit: () => {},
+      passedBy: () => {},
+    });
+    return () => setOpenQuestion(null);
+  }, [secret, setOpenQuestion]);
 
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -243,7 +260,7 @@ function FormElicitationDock({
   );
 }
 
-function UrlElicitationDock({
+export function UrlElicitationDock({
   elicitation,
   tabId,
   busy,
@@ -256,13 +273,19 @@ function UrlElicitationDock({
 }) {
   const [openError, setOpenError] = useState<string | null>(null);
 
+  const opening = useRef(false);
+
   const handleOpen = async () => {
+    if (opening.current) return;
+    opening.current = true;
     setOpenError(null);
     try {
       await invoke("open_url", { url: elicitation.url });
       await onAnswer("accept");
     } catch (error) {
       setOpenError(error instanceof Error ? error.message : String(error));
+    } finally {
+      opening.current = false;
     }
   };
 
@@ -307,12 +330,21 @@ function UrlElicitationDock({
 }
 
 export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { prompt: PendingPrompt; tabId: string; active: boolean; onRespond: RespondPrompt }) {
-  const { answer, busy } = useApprovalAnswer(prompt, tabId, active, onRespond);
   const [overflow, setOverflow] = useState(false);
+  const { answer, busy } = useApprovalAnswer(prompt, tabId, active, overflow, onRespond);
 
   const actions = useMemo(() => approvalActions(prompt), [prompt]);
-  const primary = actions.filter((option) => option.rank <= 2);
-  const extra = actions.filter((option) => option.rank > 2);
+  const primary = actions.filter((option) => !option.rare);
+  const extra = actions.filter((option) => option.rare);
+  // The numbers work only while the card has the focus, so they show only then.
+  const keyed = (option: (typeof actions)[number]) => (
+    <>
+      {approvalHotkey(prompt, option.hotkey, overflow) !== undefined && (
+        <span aria-hidden="true" className="hidden opacity-70 group-focus-within/card:inline">{option.hotkey}</span>
+      )}
+      {option.label}
+    </>
+  );
 
   if (prompt.elicitation?.mode === "form") {
     return <FormElicitationDock elicitation={prompt.elicitation} tabId={tabId} busy={busy} onAnswer={answer} />;
@@ -323,7 +355,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
   if (prompt.elicitation?.mode === "questions") {
     return <>
       {prompt.elicitation.document && <PromptDocumentView document={prompt.elicitation.document} />}
-      <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} onRespond={onRespond} />
+      <QuestionElicitationDock elicitation={prompt.elicitation} tabId={tabId} active={active} onRespond={onRespond} />
     </>;
   }
 
@@ -338,7 +370,8 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
       aria-label="Approval dock"
       data-approval-tab={tabId}
       data-dock-mode={diffs ? "permission-diff" : "permission"}
-      className="mb-2 rounded-lg border px-3.5 py-3"
+      tabIndex={-1}
+      className="group/card mb-2 rounded-lg border px-3.5 py-3"
       style={{ borderColor: "var(--ct-border)", background: "var(--ct-surface)", color: "var(--ct-fg)" }}
     >
       <div className="flex min-w-0 items-center justify-between gap-2 text-xs">
@@ -395,7 +428,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
             disabled={busy}
             onClick={() => void answer(option.value)}
           >
-            {option.label}
+            {keyed(option)}
           </Button>
         ))}
         {extra.length > 0 && (
@@ -420,7 +453,7 @@ export function ComposerApprovalDock({ prompt, tabId, active, onRespond }: { pro
             disabled={busy}
             onClick={() => void answer(option.value)}
           >
-            {option.label}
+            {keyed(option)}
           </Button>
         ))}
       </div>

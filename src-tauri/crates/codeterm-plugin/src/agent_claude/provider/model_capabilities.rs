@@ -46,7 +46,7 @@ pub(super) fn hydrate(mut model: ModelInfo) -> ModelInfo {
     model
 }
 pub(super) fn effort_args(model: Option<&str>, effort: &str) -> Vec<String> {
-    // A model only Claude knows takes the level Claude itself listed for it.
+    // A model missing here takes the level the provider itself listed for it.
     let mapped = match model.and_then(profile) {
         Some(profile) => profile.efforts.get(effort).map(String::as_str),
         None => Some(effort).filter(|effort| !effort.is_empty()),

@@ -573,7 +573,7 @@ fn task_bound_runtime_worker_preserves_attempt_and_ack_across_resume_and_fresh()
                 3,
             )
             .unwrap();
-        assert!(fixture.service.clear_conversation(&fixture.tab).is_err());
+        assert!(fixture.service.clear_conversation(&fixture.tab, None).is_err());
         let before = store.inspect_task_for_test(&task_id).unwrap().task;
         let attempt = before.execution_attempts[0].id.clone();
         store

@@ -142,8 +142,15 @@ fn now_ms() -> u64 {
 }
 
 pub(super) fn settle_restored_row(mut row: ChatMsg, at: u64) -> (ChatMsg, bool) {
+    // Whether it was already used may not have been saved, so an approval ends with its host run.
+    let expired = row.system_subtype.as_deref() == Some("action_denied")
+        && row
+            .tool_input
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+            .is_some_and(|input| input.remove("approval").is_some());
     if row.tool_status.as_deref() != Some("running") {
-        return (row, false);
+        return (row, expired);
     }
     row.tool_status = Some("interrupted".into());
     row.tool_interrupted = Some(true);

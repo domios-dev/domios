@@ -501,16 +501,30 @@ fn apply(
             let authority_changed = {
                 let mut login = session.login.lock();
                 let changed = login.auth_authority != authority;
-                if authority.is_some() {
-                    if login.auth_authority_seq == 0 && login.initial_auth_authority.is_none() {
-                        login.initial_auth_authority = authority.clone();
-                    }
+                if let Some(authority) = authority.as_ref() {
+                    super::super::login::account::observe(&mut login, authority);
                     login.auth_authority_seq = login.auth_authority_seq.saturating_add(1);
+                }
+                if authority.is_some() {
+                    if let Some(check) = super::super::login::shareable_check(detail.as_deref()) {
+                        login.shared_check = Some(check);
+                    }
                 }
                 login.auth_authority = authority;
                 changed
             };
             let previous = std::mem::replace(&mut *session.auth.lock(), state.clone());
+            let loaded = session
+                .thread_loaded
+                .load(std::sync::atomic::Ordering::Acquire);
+            if super::super::provider_commands::models_may_differ(
+                &previous,
+                &state,
+                authority_changed,
+                loaded,
+            ) {
+                super::super::provider_commands::refresh_models(svc, session);
+            }
             if matches!(state, RuntimeAuthState::SignedIn)
                 && matches!(previous, RuntimeAuthState::SignedOut)
             {
@@ -921,6 +935,9 @@ fn apply(
         RuntimeEvent::ThreadReverted { thread_id } if owned(&thread_id) => {
             svc.clear_prompt_suggestion(&context.tab_id);
             super::super::idle_compaction::reset(session);
+        }
+        RuntimeEvent::CommandsChanged { thread_id } if owned(&thread_id) => {
+            super::super::provider_commands::refresh(svc, session);
         }
         RuntimeEvent::SessionTitleUpdated { thread_id, title } if owned(&thread_id) => {
             apply_session_description(svc, &context.tab_id, &title);

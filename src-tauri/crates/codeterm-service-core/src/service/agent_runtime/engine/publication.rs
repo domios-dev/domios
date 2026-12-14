@@ -35,6 +35,7 @@ pub(in crate::service::agent_runtime) fn publish_controls(
 
 fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: bool) {
     let switch_launch = crate::service::messenger::switch_handoff::launch_authority(svc, tab);
+    let conversation_account = super::super::login::account::remembered(&session.login.lock());
     let context = session.context.lock().clone();
     let account = session.account.lock().clone();
     let mut value = serde_json::to_value(snapshot(session)).unwrap_or(Value::Null);
@@ -65,6 +66,10 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
         if let Some(auth_authority) = session.login.lock().auth_authority.clone() {
             snapshot.insert("authAuthority".into(), auth_authority);
         }
+        snapshot.insert(
+            "accountInUse".into(),
+            super::super::login::account::project(&session.login.lock()),
+        );
         snapshot.insert(
             "auth".into(),
             serde_json::to_value(session.auth.lock().clone()).unwrap_or(Value::Null),
@@ -222,6 +227,9 @@ fn publish_state(svc: &ServiceContext, tab: &str, session: &Session, lifecycle: 
             super::super::background::preserve_projection(previous, &mut value, &context);
         }
         target.agent_runtime_state = Some(value.clone());
+        if conversation_account.is_some() {
+            target.restorable_launch.conversation_account = conversation_account;
+        }
         if lifecycle {
             target.agent_booting = value["state"] == "loading";
         }

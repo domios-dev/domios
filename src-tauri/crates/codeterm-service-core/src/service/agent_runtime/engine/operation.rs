@@ -966,7 +966,7 @@ async fn run_inner(
                                 let candidate_id = candidate.id.clone();
                                 unavailable::replace_model(settings, candidate);
                                 fallback_settings = Some(settings.clone());
-                                unavailable::publish(svc, session, &context, "model_rerouted",
+                                unavailable::publish(svc, session, &context, "runtime_warning",
                                     format!("Model {model} is unavailable for this account. Trying {candidate_id}."), &candidate_id);
                                 next = plan(session, &context, operation).await?;
                                 continue;
@@ -996,7 +996,7 @@ async fn run_inner(
                 }
                 // Declined input never entered the turn, so it stays held for the next prompt.
                 if before_acceptance
-                    && super::super::turn_requests::submit_joins_turn(session, operation)
+                    && super::super::turn_requests::refusal_is_final(session, operation)
                 {
                     if reason.code == RuntimeFailureCode::AuthenticationRequired {
                         super::super::declared_controls::require_authentication(svc, session);
