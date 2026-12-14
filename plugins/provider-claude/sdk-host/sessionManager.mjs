@@ -359,11 +359,16 @@ export class ClaudeSdkSessionManager {
       targetAccountId: this.launchScope.accountId, accountLabel,
     });
 
-    if (!this.authState.allowedForInference && this.session === sessionBefore && this.reusableQuery === reusableBefore && reusableBefore !== null) {
+    if (!this.authState.allowedForInference && !this.#keepsTurnWhileAccountUnknown() && this.session === sessionBefore && this.reusableQuery === reusableBefore && reusableBefore !== null) {
       await this.#cancelSuggestionTail("authority_lost");
     }
     this.emit(makeRpcNotification("account/updated", { account: this.authState }));
     return this.authState;
+  }
+
+  // A failed or timed-out probe proves nothing about access, so it blocks the next turn, not the running one.
+  #keepsTurnWhileAccountUnknown() {
+    return Boolean(this.activeTurn) && this.authState?.cliAuth === "unknown";
   }
 
   async listCommands() {
@@ -1140,7 +1145,7 @@ export class ClaudeSdkSessionManager {
   }
 
   #onControlAuthorityLoss(anchor) {
-    if (this.closed || this.session !== anchor?.sessionRef) return;
+    if (this.closed || this.session !== anchor?.sessionRef || this.#keepsTurnWhileAccountUnknown()) return;
     const cur = this.reusableQuery;
     if (cur && (!anchor.queryHandle || cur.queryHandle === anchor.queryHandle)) {
       return this.#cancelSuggestionTail("authority_lost");

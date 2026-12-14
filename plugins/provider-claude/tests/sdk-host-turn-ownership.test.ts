@@ -117,6 +117,33 @@ try {
     await t.mgr.close();
   }
 
+  // 3. An account probe that fails, or a control refused because of it, leaves the running turn alone.
+  {
+    const t = await liveTurn();
+    await t.acceptUser();
+    t.setLiveAccount(async () => { throw new Error("probe timed out"); });
+    const account = await t.mgr.handle("account/read");
+    assert.equal(account.cliAuth, "unknown");
+    assert.equal(account.allowedForInference, false);
+    await assert.rejects(() => t.mgr.handle("session/mcpStatus", { threadId: SID, hostControlOrigin: DIRECT_LOCAL_OWNER_ORIGIN }));
+    assert.equal(t.live.closed, false);
+    assert.equal(await t.isSettled(), false);
+    t.ownResult();
+    assert.equal((await t.turn).value.status, "completed");
+    await t.mgr.close();
+  }
+
+  // 4. A proven sign-out or a different billing account still ends it.
+  for (const proven of [{ loggedIn: false }, { subscriptionType: "pro", tokenSource: "oauth" }]) {
+    const t = await liveTurn();
+    await t.acceptUser();
+    t.setLiveAccount(async () => proven);
+    await t.mgr.handle("account/read");
+    assert.equal(t.live.closed, true);
+    assert.equal((await t.turn).value.status, "failed");
+    await t.mgr.close();
+  }
+
   console.log("sdk-host-turn-ownership.test.ts: all assertions passed");
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
