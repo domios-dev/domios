@@ -248,7 +248,7 @@ fn removed_reused_and_unseeded_native_generations_never_become_fresh_rejections(
 }
 
 #[tokio::test]
-async fn observed_start_timeout_or_drop_keeps_retained_provisioning_unknown_and_never_continues() {
+async fn observed_start_timeout_or_drop_frees_the_turn_stays_unknown_and_never_continues() {
     use crate::service::provider_accounts::{provisioning, test_support as account_work};
     for cancel in [false, true] {
         let (fixture, source, _peer, _cleanup) =
@@ -281,6 +281,12 @@ async fn observed_start_timeout_or_drop_keeps_retained_provisioning_unknown_and_
         if cancel {
             drop(pending);
         } else {
+            // Observing the grant arms the run limit that the clock then passes.
+            std::future::poll_fn(|context| {
+                assert!(std::future::Future::poll(pending.as_mut(), context).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
             tokio::time::pause();
             tokio::time::advance(Duration::from_secs(61)).await;
             let mut outcome = pending.await;
@@ -288,16 +294,13 @@ async fn observed_start_timeout_or_drop_keeps_retained_provisioning_unknown_and_
             assert!(outcome.into_result().is_err());
             tokio::time::resume();
         }
-        let mut busy = ensure_expected_observed(
-            &fixture.service,
-            &original.id,
-            original.session_binding_nonce.as_deref().unwrap(),
-            None,
-        )
-        .await;
-        assert!(busy.take_rejection().is_none());
-        assert!(busy.into_result().is_err());
-        assert_eq!(provisioning::retained_count(&fixture.service), 1);
+        assert_eq!(provisioning::retained_count(&fixture.service), 0);
+        assert!(provisioning::start(&fixture.service, || Ok(None))
+            .unwrap()
+            .wait(Duration::from_secs(10))
+            .await
+            .unwrap()
+            .is_none());
         release.send(()).unwrap();
         account_work::settled(&mut receipt).await.unwrap();
         assert_eq!(provisioning::retained_count(&fixture.service), 0);

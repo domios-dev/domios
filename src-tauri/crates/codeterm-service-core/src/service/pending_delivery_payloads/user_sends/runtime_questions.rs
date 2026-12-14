@@ -80,6 +80,19 @@ impl UserSendStore {
         let loaded = self.load(&tab, &mut data)?;
         let mut next = loaded.index.clone();
         let mut changed = next.runtime_questions.update_status(status)?;
+        if status.state == crate::service::chat_send_transaction::ChatSendState::Failed
+            && status.error.as_deref()
+                == Some(crate::service::chat_send_transaction::RPC_WITHDRAWN_UNREAD)
+        {
+            for receipt in &mut next.receipts {
+                if receipt.send_id == status.send_id
+                    && receipt.state == continuity::ReceiptState::Uncertain
+                {
+                    receipt.state = continuity::ReceiptState::Withdrawn;
+                    changed = true;
+                }
+            }
+        }
         if status.state == crate::service::chat_send_transaction::ChatSendState::Sent {
             for receipt in &mut next.receipts {
                 if receipt.send_id == status.send_id

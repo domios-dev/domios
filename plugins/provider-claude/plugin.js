@@ -2573,6 +2573,14 @@ function runtimeReduce(ctx, raw, frames) {
         );
         break;
       }
+      case "user/withdrawn": {
+        const sendId = asText4(params.sendId);
+        if (!turnId || !sendId || state.evidencedSends.includes(sendId)) break;
+        if (!ctx.claimedSends.some((c) => c.sendId === sendId && c.threadId === threadId)) break;
+        rememberMarker(state.evidencedSends, sendId);
+        events.push({ kind: "sendWithdrawn", threadId, sendId, turnId });
+        break;
+      }
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         rememberMarker(state.completedTurns, turnId);
@@ -3333,6 +3341,20 @@ function runtimePlan(ctx, op) {
         { threadId: op.threadId }
       );
     case "submitTurn": {
+      if (op.activeTurnId) {
+        return rpcRequest(
+          "turn/steer",
+          {
+            threadId: op.threadId,
+            turnId: op.activeTurnId,
+            sendId: op.sendId,
+            prompt: op.input.text,
+            attachments: op.input.attachments
+          },
+          { stage: "turn/steer" },
+          { threadId: op.threadId, turnId: op.activeTurnId }
+        );
+      }
       const turnId = `${op.threadId}:turn:${op.sendId}`;
       return rpcRequest(
         "turn/start",
@@ -3516,6 +3538,7 @@ function runtimeResponse(ctx, op, rawState, reply) {
           ...asText5(value.binaryVersion) ? { binaryVersion: asText5(value.binaryVersion) } : {},
           ...asText5(value.agentName) ? { agentName: asText5(value.agentName) } : {},
           midTurnInput: value.midTurnInput === true,
+          ...value.midTurnInput === true ? { midTurnReply: "queued" } : {},
           sessionCapabilities: {
             compact: caps.compact === true,
             ...asText5(caps.compactCommand) ? { compactCommand: asText5(caps.compactCommand) } : {},
@@ -3599,6 +3622,12 @@ function runtimeResponse(ctx, op, rawState, reply) {
       };
     }
     case "submitTurn": {
+      if (state.stage === "turn/steer") {
+        if (value.queued !== true || value.threadId !== op.threadId || value.sendId !== op.sendId) {
+          return refused("Claude did not confirm it queued this message", "protocol_error", false);
+        }
+        return { kind: "complete", result: { kind: "turnAccepted", threadId: op.threadId, sendId: op.sendId } };
+      }
       const turnId = asText5(value.turnId) ?? asText5(state.turnId);
       return {
         kind: "complete",

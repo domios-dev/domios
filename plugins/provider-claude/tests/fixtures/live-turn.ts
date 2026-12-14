@@ -24,6 +24,8 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   let liveAccount: () => Promise<any> = async () => API_ACCOUNT;
   const waitingForUser: Array<(msg: any) => void> = [];
   const nextUser = () => new Promise<any>((resolve) => { waitingForUser.push(resolve); });
+  const written: any[] = [];
+  let history = () => [{ type: "user", uuid: "earlier" }];
   let delivered = () => {};
   const onDelivered = new Promise<void>((resolve) => { delivered = resolve; });
 
@@ -37,13 +39,13 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
       options,
       closed: false,
       interrupts: 0,
-      onInterrupt: async () => {},
+      onInterrupt: async (_options?: any): Promise<any> => {},
       emit: (msg: any) => { out.push({ session_id: SID, ...msg }); wake(); },
       end: (error: Error | null = null) => { failure = error; ended = true; wake(); },
     };
     if (!probe) {
       queries.push(handle);
-      void (async () => { for await (const msg of prompt) waitingForUser.shift()?.(msg); })();
+      void (async () => { for await (const msg of prompt) { written.push(msg); waitingForUser.shift()?.(msg); } })();
     }
     const gen: any = (async function* () {
       while (!probe) {
@@ -56,7 +58,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
     gen.initializationResult = async () => ({ commands: [] });
     gen.accountInfo = () => (probe ? Promise.resolve(API_ACCOUNT) : liveAccount());
     gen.supportedCommands = async () => [];
-    gen.interrupt = () => { handle.interrupts += 1; return handle.onInterrupt(); };
+    gen.interrupt = (options: any) => { handle.interrupts += 1; return handle.onInterrupt(options); };
     gen.close = async () => { handle.closed = true; handle.end(); };
     return gen;
   };
@@ -67,7 +69,7 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
     emit: (msg: any) => { events.push(msg); if (msg.method === "user/delivered") delivered(); },
     sdkLoader: async () => ({
       version: PINNED_SDK_VERSION,
-      module: { query },
+      module: { query, getSessionMessages: async () => history() },
     }),
     ...managerOptions,
   } as any);
@@ -85,7 +87,8 @@ export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   const user = await received;
   const live = queries[0];
   return {
-    mgr, events, queries, live, turn, user, nextUser,
+    mgr, events, queries, live, turn, user, nextUser, written,
+    setHistory: (rows: typeof history) => { history = rows; },
     setLiveAccount: (fn: () => Promise<any>) => { liveAccount = fn; },
     isSettled: async () => { await new Promise((resolve) => setImmediate(resolve)); return settled; },
     acceptUser: () => {

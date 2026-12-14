@@ -199,8 +199,25 @@ impl FailedLaunchExt for ServiceContext {
                 || tab.prior_session_binding_nonces.iter().any(|binding| {
                     binding.session_id.is_some() || binding.resume_target_session_id.is_some()
                 });
+            // The host assigns this id before launch, so it may name a session that never began.
+            let failed_before_start = tab.boot_stage == Some(BootStage::SpawnFailed);
+            let claimed_session_exists = failed_before_start
+                && !self.mux.read().tabs.values().any(|other| {
+                    other.id != tab.id
+                        && other.agent_session_id.is_some()
+                        && other.agent_session_id == tab.agent_session_id
+                })
+                && self.restart_session_exists(&tab, provider, tab.agent_session_id.as_deref())
+                    == Some(true);
+            let never_had_session = !tab.restored_from_snapshot
+                && tab.reported_session_binding_nonce.is_none()
+                && tab.prior_session_binding_nonces.iter().all(|binding| {
+                    binding.session_id.is_none() && binding.resume_target_session_id.is_none()
+                });
             let selected = match selected {
                 Ok(session) => Some(session),
+                Err(_) if claimed_session_exists => tab.agent_session_id.clone(),
+                Err(_) if failed_before_start && never_had_session => None,
                 Err(error) if requires_verified_session => return Err(error),
                 Err(_) => None,
             };

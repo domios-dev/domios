@@ -842,6 +842,11 @@ beyond it (DeepSeek Harness pins workspace-write + ask into each session at crea
 permission control over ACP). The switch stays live because the host still answers those questions.
 Read the agent's permission model before declaring it, and again when its pinned package moves.
 
+A launch profile's `midTurnPrompt` declares that the agent reads a `session/prompt` sent during a
+turn inside that turn: `minVersion` is the first release, by the agent's own `agentInfo.version`,
+where a live run proved it, and `replyBoundary` the `_meta` path on a usage update that ends one
+model reply. Record the raw frames first; acceptance of the prompt is not proof of reading.
+
 A launch profile's `limitsSource` names where its account limits come from:
 `{kind:"account",provider}` reuses that native provider's account meter,
 `{kind:"balance",reader,credentialEnv}` asks the plugin's `readProfileLimits({profile,source},nowMs)`
