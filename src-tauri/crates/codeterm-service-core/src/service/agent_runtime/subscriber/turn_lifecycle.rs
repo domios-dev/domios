@@ -77,7 +77,8 @@ pub(super) fn prepare(
 ) -> bool {
     if let RuntimeEvent::ItemUpdated { thread_id, item } = event {
         reconcile_finished_item(session, thread_id, item);
-        return true;
+        // Providers forget finished tools, so only the host can tell a late start from a new one.
+        return !session.cache.lock().reopens(item);
     }
     let RuntimeEvent::TurnUpdated {
         thread_id,

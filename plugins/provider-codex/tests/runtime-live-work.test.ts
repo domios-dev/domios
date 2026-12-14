@@ -82,7 +82,7 @@ check("a child thread's own items appear as actions on its agent row while the p
   assert.deepEqual(stranger,[]);
 });
 
-check("late outputDelta and reordered item/started cannot mutate or revive a completed command, while child turn failures stay distinct",()=>{
+check("late outputDelta cannot mutate a completed command, while child turn failures stay distinct",()=>{
   const cmdStart = {id:"cmd-done",type:"commandExecution",command:"cargo check",status:"inProgress",commandActions:[{type:"unknown",command:"cargo check"}]};
   const cmdEnd = {...cmdStart,status:"completed",exitCode:0,aggregatedOutput:"done\n"};
   const cmdFresh = {id:"cmd-fresh",type:"commandExecution",command:"cargo fmt",status:"inProgress",commandActions:[{type:"unknown",command:"cargo fmt"}]};
@@ -94,7 +94,6 @@ check("late outputDelta and reordered item/started cannot mutate or revive a com
     ],
     [
       note("item/commandExecution/outputDelta",{threadId:thread,turnId:"t-late",itemId:"cmd-done",delta:"late noise\n"}),
-      note("item/started",{threadId:thread,turnId:"t-late",item:cmdStart}),
     ],
     [
       note("item/started",{threadId:thread,turnId:"t-late",item:cmdFresh}),

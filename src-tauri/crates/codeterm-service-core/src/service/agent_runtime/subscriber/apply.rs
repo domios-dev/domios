@@ -595,10 +595,10 @@ fn apply(
             if let Some(maps) = &terminal_maps {
                 maps.project_terminal_output(&thread_id, &mut item);
             }
-            let item = session.cache.lock().reconcile_live(item, at);
-            if !public {
+            let shown = session.cache.lock().show_live(item, at);
+            let Some(item) = shown.filter(|_| public) else {
                 return;
-            }
+            };
             crate::flow_trace::SourceCursor::rpc(
                 &context.tab_id,
                 &session.provider,
