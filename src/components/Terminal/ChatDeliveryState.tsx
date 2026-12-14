@@ -16,7 +16,9 @@ const TURN_UNANSWERED = "agent_turn_unanswered:";
 const RESEND_WITH_CLI = "Resend with domios send.";
 /** The agent holds the written message unread, so a resend can reach it a second time. */
 const KEPT_BY_AGENT = "agent_kept_unread:";
-const REFUSED_WHILE_BUSY = "agent_refused_while_busy:";
+/** The agent worked on, or ended, without showing whether it read the message; the rest says which. */
+const MAY_HAVE_READ = "agent_may_have_read:";
+const REFUSED_WHILE_BUSY ="agent_refused_while_busy:";
 const EDIT_AND_RESEND = "Edit and resend";
 const RESEND_MAY_REPEAT = "Edit and resend (may arrive twice)";
 /** Stop took the message back before the agent read it. */
@@ -38,9 +40,10 @@ export function UnreadMessageNotice({ state, error, onResend, onEdit }: {
   // Without a reason the message may simply be waiting for the agent's next step.
   if (!withdrawn && (state !== "uncertain" || !reason)) return null;
   const kept = reason.startsWith(KEPT_BY_AGENT);
+  const unproven = reason.startsWith(MAY_HAVE_READ);
   const text = withdrawn ? NOT_READ : kept ? "Not read yet; the agent may still read it"
-    : reason.startsWith(REFUSED_WHILE_BUSY) ? "Not read; the agent was busy" : LABEL.uncertain;
-  const action = withdrawn ? { label: "Resend", run: onResend } : { label: kept ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: onEdit };
+    : unproven ? reason.slice(MAY_HAVE_READ.length).trim() : reason.startsWith(REFUSED_WHILE_BUSY) ? "Not read; the agent was busy" : LABEL.uncertain;
+  const action = withdrawn ? { label: "Resend", run: onResend } : { label: kept || unproven ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: onEdit };
   return <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--ct-muted-fg)]">
     <span>{text}</span>
     {action.run && <button type="button" className="underline hover:text-[var(--ct-fg)]" onClick={action.run}>{action.label}</button>}
@@ -53,7 +56,7 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   if (state === "delivered") return null;
   const trimmedError = error?.trim() ?? "";
   const refusalMarker = state === "failed" ? ["runtime_rejected_before_write:", "runtime_preflight_before_write:", "expired_not_delivered:"].find(marker => trimmedError.includes(marker))
-    : state === "uncertain" ? [REFUSED_WHILE_BUSY, KEPT_BY_AGENT].find(marker => trimmedError.includes(marker)) : null;
+    : state === "uncertain" ? [REFUSED_WHILE_BUSY, KEPT_BY_AGENT, MAY_HAVE_READ].find(marker => trimmedError.includes(marker)) : null;
   const unanswered = state === "uncertain" && trimmedError.startsWith(TURN_UNANSWERED)
     ? trimmedError.slice(TURN_UNANSWERED.length).trim() : "";
   const refusal = refusalMarker && trimmedError.includes(refusalMarker)
@@ -67,7 +70,7 @@ export function ChatDeliveryState({ state, error, onRetry, onRemove, onEdit, res
   const label = resendHint ? `${reason} ${RESEND_WITH_CLI}` : reason;
   const actions = state === "failed" || state === "uncertain"
     ? [{ label: "Retry", run: state === "failed" ? onRetry : undefined },
-      { label: refusalMarker === KEPT_BY_AGENT ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: state === "uncertain" ? onEdit : undefined },
+      { label: refusalMarker === KEPT_BY_AGENT || refusalMarker === MAY_HAVE_READ ? RESEND_MAY_REPEAT : EDIT_AND_RESEND, run: state === "uncertain" ? onEdit : undefined },
       { label: "Remove", run: onRemove }].filter(action => action.run)
     : [];
   return <span role="status" aria-live="polite" aria-label={label}

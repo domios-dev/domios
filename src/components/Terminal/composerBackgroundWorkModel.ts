@@ -56,10 +56,6 @@ export interface ComposerBackgroundWorkBubble {
   count: number;
   commandCount: number;
   subagentCount: number;
-  unknownCount: number;
-  /** Commands whose outcome is unknown; with the running ones they make the number on the button. */
-  unknownCommandCount: number;
-  unknownOnly: boolean;
   items: ComposerBackgroundWorkItem[];
 }
 
@@ -593,23 +589,19 @@ export function isRunningWork(item: ComposerBackgroundWorkItem): boolean {
   return item.status === "running" || item.status === "started";
 }
 
+/** The button and its list hold running work only; how other work ended is told by its own card in the chat. */
 export function composerBackgroundWorkBubble(items: readonly ComposerBackgroundWorkItem[]): ComposerBackgroundWorkBubble | null {
-  const unmatched = items.filter((item) => item.unmatched);
-  const running = items.filter((item) => isRunningWork(item) && !item.unmatched);
-  const unknown = items.filter((item) => item.status === "unknown");
+  const live = items.filter(isRunningWork);
+  if (live.length === 0) return null;
+  const unmatched = live.filter((item) => item.unmatched);
+  const running = live.filter((item) => !item.unmatched);
   const commandCount = running.filter((item) => item.kind === "terminal" || item.kind === "shell").length;
   const subagentCount = running.filter((item) => item.kind === "agent").length;
-  const count = running.length;
-  const unknownCount = unknown.length;
-  if (count === 0 && unknownCount === 0) return null;
   return {
-    count,
+    count: running.length,
     commandCount,
     subagentCount,
-    unknownCount,
-    unknownCommandCount: unknown.filter((item) => item.kind === "terminal" || item.kind === "shell").length,
-    unknownOnly: count === 0 && unknownCount > 0,
-    items: [...running, ...unknown, ...unmatched],
+    items: [...running, ...unmatched],
   };
 }
 

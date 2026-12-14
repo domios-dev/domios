@@ -31,8 +31,6 @@
 .ct-bg-row__state { font-size: 11px; color: var(--ct-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ct-bg-row__state[data-state="running"] { color: color-mix(in srgb, var(--ct-accent) 78%, var(--ct-fg)); }
 .ct-bg-row__state[data-state="unconfirmed"] { color: var(--ct-warn, #d99b26); }
-.ct-bg-row__state[data-state="finished"] { color: var(--ct-ok, #4caf50); }
-.ct-bg-row__state[data-state="failed"] { color: var(--ct-err, #e5534b); }
 .ct-bg-row__stop { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ct-muted-fg); cursor: pointer; }
 .ct-bg-row__stop:hover:not(:disabled) { background: color-mix(in srgb, var(--ct-fg) 8%, transparent); color: var(--ct-fg); }
 .ct-bg-row__stop:disabled { cursor: default; opacity: 0.45; }

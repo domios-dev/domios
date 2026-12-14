@@ -260,13 +260,13 @@ it("counts provider-declared subagents in the shared bubble and inspects every c
   }
 
   setAgentDescriptors([{ id: "codex", display_name: "Fixture Harness", supports_subagent_visibility: true }] as ProviderDescriptor[]);
-  const messages = [message, ...[2, 3, 4].map(index => fixtureMessage(`agent-${index}`, { ...message.toolInput as Record<string, unknown>, agent_id: `child-${index}`, agent_call_id: `call-${index}`, agent_description: `Task ${index}`, agent_state: "unknown" }))];
+  const messages = [message, ...[2, 3, 4].map(index => fixtureMessage(`agent-${index}`, { ...message.toolInput as Record<string, unknown>, agent_id: `child-${index}`, agent_call_id: `call-${index}`, agent_description: `Task ${index}` }))];
   const shown = harness(messages, inspect);
   try {
     await act(async () => { shown.render(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     const linked = shown.host.querySelector('[role="group"][aria-label="Linked to this tab"]');
-    const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label="Sub-agent · Inspect the launch path"]');
+    const bubble = linked?.querySelector<HTMLButtonElement>('button[aria-label="4 sub-agents"]');
     expect(bubble).not.toBeNull();
     expect(shown.host.querySelectorAll('button[aria-label^="Open transcript for "]')).toHaveLength(0);
     await act(async () => { bubble?.click(); });
@@ -296,7 +296,7 @@ it("counts provider-declared subagents in the shared bubble and inspects every c
 it("keeps mixed background work distinct from provider sub-agents", async () => {
   const process = { threadId: "root", processId: "process-mixed", itemId: "mixed-terminal", command: "node mixed.mjs", cwd: "C:/work", osPid: 43 };
   const command: NormalizedChatMessage = { id: process.itemId, type: "tool_call", toolKind: "command", toolStatus: "running", content: "", timestamp: new Date(Date.now() - 20_000).toISOString(), sourceSessionId: "root" };
-  const child = fixtureMessage("mixed-agent", { agent_id: "mixed-child", agent_parent_thread_id: "root", agent_state: "unknown", agent_description: "Child task" });
+  const child = fixtureMessage("mixed-agent", { agent_id: "mixed-child", agent_parent_thread_id: "root", agent_state: "running", agent_binding_nonce: authority.bindingNonce, agent_runtime_epoch: authority.epoch, agent_description: "Child task" });
   configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
   setAgentDescriptors([{ id: "codex", display_name: "Fixture Harness", supports_subagent_visibility: true, agent_runtime: { backgroundProcesses: true } }] as ProviderDescriptor[]);
   const inspect = vi.fn();
@@ -305,9 +305,9 @@ it("keeps mixed background work distinct from provider sub-agents", async () => 
   try {
     await act(async () => { view.render(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-    const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background command · mixed.mjs"]');
+    const bubble = view.host.querySelector<HTMLButtonElement>('button[aria-label="1 background command, 1 sub-agent"]');
     expect(bubble).not.toBeNull();
-    expect(bubble!.title).toContain("Background command · mixed.mjs");
+    expect(bubble!.title).toBe("");
     await act(async () => { bubble!.click(); });
     const panel = view.host.querySelector('[role="group"][aria-label="Background work"]');
     expect(panel?.querySelector('button[aria-label="Details for mixed.mjs"]')).not.toBeNull();
@@ -325,26 +325,14 @@ it("keeps mixed background work distinct from provider sub-agents", async () => 
   }
 });
 
-it("shows an icon-only button for work with an unknown outcome and lets user remove unknown rows", async () => {
+it("shows no button when nothing runs, whatever ended or has an unknown outcome", async () => {
   configureOrchestrationTransport(orchestrationTestClient(async <T,>() => [] as T));
   setAgentDescriptors([{ id: "codex", display_name: "Fixture Harness" }] as ProviderDescriptor[]);
-  const view = harness([], vi.fn(), { running: {}, unknown: { dropped: "Dropped task" }, ended: { completed: "Ended task" }, kinds: { bm76h90j0: "subagent", a2: "subagent", dropped: "subagent" } });
+  const view = harness([], vi.fn(), { running: {}, unknown: { dropped: "Dropped task" }, ended: { completed: "Ended task" }, kinds: { dropped: "shell", completed: "shell" } });
   try {
     await act(async () => { view.render(); });
-    expect(view.host.querySelector('button[aria-label^="0 background work"]')).toBeNull();
-    const chip = view.host.querySelector<HTMLButtonElement>('button[aria-label="Background work, outcome unknown"]');
-    expect(chip).not.toBeNull();
-    expect(chip?.textContent).toBe("");
-    await act(async () => { chip!.click(); });
-    const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
-    expect(panel.textContent).not.toContain("Ended task");
-    expect(panel.querySelector('button[aria-label^="Stop "]')).toBeNull();
-    const details = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for Dropped task"]')!;
-    await act(async () => { details.click(); });
-    const remove = Array.from(panel.querySelectorAll("button")).find(btn => btn.textContent === "Remove from list");
-    expect(remove).toBeDefined();
-    await act(async () => { remove!.click(); });
-    expect(view.host.querySelector('button[aria-label="Background work, outcome unknown"]')).toBeNull();
+    expect(view.host.querySelector('[data-kind="background"]')).toBeNull();
+    expect(view.host.textContent).not.toContain("Dropped task");
   } finally {
     await act(async () => view.root.unmount());
   }
@@ -363,14 +351,14 @@ it("renders each live task in a flat Iris row without decorative dots and with r
     const panel = view.host.querySelector<HTMLElement>('[role="group"][aria-label="Background work"]')!;
     expect(panel.querySelector(".ct-work-state__dot")).toBeNull();
     const states = Array.from(panel.querySelectorAll<HTMLElement>(".ct-bg-row__state"));
-    expect(states.map((node) => node.getAttribute("data-state"))).toEqual(["running", "running", "unknown"]);
+    expect(states.map((node) => node.getAttribute("data-state"))).toEqual(["running", "running"]);
     const internal = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for Sub-agent 1"]')!;
     expect(internal).not.toBeNull();
     expect(internal.textContent).not.toContain("bm76h90j0");
     expect(internal.getAttribute("aria-description")).toContain("Sub-agent 1, running");
     expect(internal.getAttribute("aria-description")).toContain("id bm76h90j0");
     expect(panel.textContent).toContain("Run the release gate");
-    expect(panel.querySelector('.ct-bg-row__state[data-state="unknown"]')?.textContent).toBe("outcome unknown");
+    expect(panel.textContent).not.toContain("Dropped task");
     expect(panel.textContent).not.toContain("Ended task");
   } finally {
     await act(async () => view.root.unmount());
@@ -488,15 +476,13 @@ it("renders one grouped card with helper badge, flat process list, stopping stat
     await act(async () => replacementDetails!.click());
     expect(panel.querySelector(".ct-background-command__proc--more")?.textContent).toBe("+2 more");
 
-    // Unknown shell item riding beside a live command explains restart uncertainty and offers removal.
+    // A command with an unknown outcome is not listed beside the live ones.
     await act(async () => view.setProviderRoster({
       running: {}, unknown: { "stale-shell": "cargo check" }, ended: {}, kinds: { "stale-shell": "shell" },
       overflow: false, history_incomplete: false, history_initialized: true,
     }));
-    const staleChevron = panel.querySelector<HTMLButtonElement>('button[aria-label="Details for cargo check"]')!;
-    expect(staleChevron).not.toBeNull();
-    await act(async () => staleChevron.click());
-    expect(panel.textContent).toContain("The agent restarted while this was running.");
+    expect(panel.querySelector('button[aria-label="Details for cargo check"]')).toBeNull();
+    expect(panel.querySelectorAll(".ct-bg-row")).toHaveLength(2);
   } finally {
     await act(async () => view.root.unmount());
     __setInvokeForTest(null);

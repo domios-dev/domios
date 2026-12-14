@@ -2621,13 +2621,15 @@ function runtimeReduce(ctx, raw, frames) {
       }
       continue;
     }
-    if (state.retryRow && ANSWER_FRAMES.has(frame.method)) {
+    const newThreadId = frame.method === "session/replaced" ? asText4(params.newThreadId) : void 0;
+    const method = newThreadId ? "turn/completed" : frame.method;
+    if (state.retryRow && ANSWER_FRAMES.has(method)) {
       const { id, turnId: retriedTurn } = state.retryRow;
       delete state.retryRow;
       const row = stampSettled(state, { id, seq: state.seq + 1, type: "system", content: "", systemSubtype: "provider_retry" }, retriedTurn);
       events.push({ kind: "chatItem", threadId, item: row });
     }
-    switch (frame.method) {
+    switch (method) {
       case "session/updated": {
         const model = asText4(params.model);
         const effort = asText4(params.effort);
@@ -3128,6 +3130,7 @@ function runtimeReduce(ctx, raw, frames) {
       default:
         break;
     }
+    if (newThreadId && newThreadId !== threadId) events.push({ kind: "threadReplaced", threadId, newThreadId });
   }
   boundItems(state);
   return {

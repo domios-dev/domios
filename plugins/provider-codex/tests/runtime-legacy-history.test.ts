@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import type { ChatMsg, JsonValue, RuntimeContext } from "@codeterm/plugin-sdk";
+import { loadRecordPlugin, plain, recordInput } from "../../provider-shared/tests/recordHookFixture";
+import { createTranscriptState, reduceTranscript, transcriptRows } from "../../../packages/chat-core/src/transcript";
+import { reduceToolEvents } from "../../../packages/chat-core/src/toolEvents";
+import type { NormalizedChatMessage } from "../../../packages/chat-core/src/types";
+import { runtimePlan, runtimeResponse } from "../src/runtime";
+import { runtimeStoredHistory } from "../src/runtimeStoredHistory";
+
+// Record shapes as Codex 0.177.4 writes them with historyMode "legacy"; the texts are synthetic.
+let second = 0;
+const record = (type: string, payload: unknown) => ({timestamp:new Date(Date.UTC(2026, 5, 1, 0, 0, second++)).toISOString(),type,payload});
+const meta = (id: string) => record("session_meta",{id,history_mode:"legacy"});
+const question = (message: string, client?: string) => record("event_msg",{type:"user_message",message,images:[],local_images:[],...(client ? {client_id:client} : {})});
+const answer = (id: string, text: string) => [record("event_msg",{type:"agent_message",message:text}),
+  record("response_item",{type:"message",id,role:"assistant",content:[{type:"output_text",text}]})];
+const call = (id: string, cmd: string) => record("response_item",{type:"function_call",id:`f-${id}`,call_id:id,name:"exec_command",arguments:JSON.stringify({cmd})});
+const output = (id: string, text: string) => record("response_item",{type:"function_call_output",call_id:id,output:text});
+const turn = (id: string, ...body: unknown[]) => [record("event_msg",{type:"task_started",turn_id:id}),...body.flat(),record("event_msg",{type:"task_complete",turn_id:id})];
+
+const chat = [meta("own"),...turn("t1",
+  record("response_item",{type:"message",role:"user",content:[{type:"input_text",text:"<environment_context>hidden</environment_context>"}]}),
+  question("First question","send-1"),call("c1","echo one"),output("c1","Process exited with code 3\nOutput:\none"),
+  record("event_msg",{type:"patch_apply_end",call_id:"p1",success:true,changes:{"a.txt":{type:"add",content:"new\n"}}}),
+  answer("m1","First answer")),
+...turn("t2",question("Typed in the terminal"),answer("m2","Second answer"))];
+const lines = (records: unknown[]) => records.map(entry => JSON.stringify(entry)).join("\n") + "\n";
+const bundle = loadRecordPlugin(fileURLToPath(new URL("..", import.meta.url)));
+const project = (records: unknown[], session = "own") => {
+  const input = recordInput(lines(records)), rows = runtimeStoredHistory(session,lines(records));
+  assert.deepEqual(plain(bundle.runtimeStoredRecords!(session,input.records,input.meta)),plain(rows));
+  return rows;
+};
+
+const rows = project(chat);
+assert.deepEqual(rows.map(row => [row.type,row.content || row.toolSummary || row.toolResult]),[
+  ["user","First question"],["tool_call","echo one"],["tool_result","Process exited with code 3\nOutput:\none"],
+  ["tool_call","a.txt"],["assistant","First answer"],["user","Typed in the terminal"],["assistant","Second answer"]]);
+assert.equal(rows.find(row => row.type === "tool_result")?.toolError,true);
+assert.deepEqual(project(chat),rows,"a page read again keeps its row ids");
+
+// The same messages arrive live under these ids, and an older page may end between a call and its output.
+const authority = {sourceSessionId:"own",sessionBindingNonce:"n"};
+const cut = chat.findIndex(entry => (entry.payload as {type?:string}).type === "function_call_output");
+let state = reduceTranscript(createTranscriptState(),{kind:"snapshot",authority,range:{start:100,end:200,unit:"bytes"},rows:project(chat.slice(cut)) as NormalizedChatMessage[]}).state;
+state = reduceTranscript(state,{kind:"backfill",authority,range:{start:0,end:100,unit:"bytes"},rows:project(chat.slice(0,cut)) as NormalizedChatMessage[]}).state;
+const live: ChatMsg[] = [{id:"send-1",seq:90,type:"user",content:"First question",runtimeSourceItemId:"live-uuid"},{id:"m1",seq:91,type:"assistant",content:"First answer"}];
+state = reduceTranscript(state,{kind:"delta",authority,range:null,rows:live as NormalizedChatMessage[]}).state;
+const shown = reduceToolEvents(transcriptRows(state));
+assert.equal(shown.filter(item => item.kind === "message").length,4);
+const command = shown.flatMap(item => item.kind === "message" ? [] : [item.event]).find(event => event.message.id === "c1");
+assert.match(JSON.stringify(command),/Process exited with code 3/);
+assert.equal(shown.length,6);
+
+const fork = [meta("fork"),...chat,...turn("t3",question("After the fork"),answer("m3","Fork answer"))];
+assert.equal(project(fork,"fork").length,rows.length + 2);
+assert.throws(() => runtimeStoredHistory("other",lines(chat)));
+
+const unknown = project([meta("own"),...turn("t9",record("event_msg",{type:"future_message",message:"unseen"}))]);
+assert.equal(unknown.length,1);
+assert.equal(unknown[0].type,"system");
+assert.match(unknown[0].content,/codex resume own/);
+assert.deepEqual(project([meta("own")]),[]);
+
+const ctx = {tabId:"t",cwd:"/w",threadId:"own",bindingNonce:"n",epoch:1,providerVersion:"0.177.4",activeTurns:[],claimedSends:[]} as unknown as RuntimeContext;
+const read = {kind:"readHistory" as const,threadId:"own",order:"desc" as const};
+const turns = runtimeResponse(ctx,read,runtimePlan(ctx,read).state,{kind:"success",value:{data:[{id:"t2",status:"completed"}],nextCursor:null} as JsonValue});
+assert.ok(turns.kind === "continue");
+const goal = runtimeResponse(ctx,read,turns.plan.state,{kind:"error",error:{code:-32601,message:"thread/items/list is not supported yet"}});
+assert.ok(goal.kind === "continue" && goal.plan.action.kind === "request");
+assert.equal(goal.plan.action.call.method,"thread/goal/get");
+console.log("PASS legacy history: content, page borders, live ids, forks, unreadable turns");
