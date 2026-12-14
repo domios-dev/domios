@@ -12,6 +12,7 @@ import { notificationAuth } from "./runtimeAuth";
 import { runtimeQuestions } from "./runtimeQuestions";
 import { runtimeElicitation, runtimePrompt } from "./runtimePrompts";
 import { rememberChildEdit, type EditedFiles } from "./runtimeApprovals";
+import { MCP_SIGN_IN_COMPLETED, mcpSignInRow } from "./runtimeMcp";
 import { SIGN_IN_COMPLETED, SIGN_IN_STARTED, configWarningRow, configWarningWords, hookWarningRow, signInRow } from "./runtimeWarnings";
 import { AUTO_REVIEW, AUTO_WARNING, autoReviewRow, autoWarningRow } from "./runtimeAutoReviews";
 import { codexReportedSettings } from "./runtimeSettings";
@@ -237,6 +238,11 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
     }
     if (frame.kind === "notification" && frame.method === "skills/changed") {
       if (ctx.threadId) events.push({kind:"commandsChanged",threadId:ctx.threadId});
+      continue;
+    }
+    if (frame.kind === "notification" && frame.method === MCP_SIGN_IN_COMPLETED) {
+      const row = ctx.threadId && (params.threadId ?? ctx.threadId) === ctx.threadId ? mcpSignInRow(params,state.seq+1) : undefined;
+      if (row) events.push({kind:"chatItem",threadId:ctx.threadId!,item:stamp(state,row,{})});
       continue;
     }
     if (frame.kind === "notification" && frame.method === "configWarning") {

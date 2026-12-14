@@ -1,7 +1,9 @@
-import type { ReactNode } from "react";
+import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
 import { Button } from "../shared/Button";
+import { UrlElicitationDock } from "./ComposerApprovalDock";
 import {
   mcpServerMeta,
+  mcpSignInHost,
   mcpStatusLabel,
   mcpUnavailableMessage,
   type McpServerStatus,
@@ -12,6 +14,8 @@ function pendingAnnouncement(pending: ReturnType<typeof useSessionMcp>["pending"
   if (!pending) return null;
   if (pending.kind === "load") return "Checking MCP servers...";
   if (pending.kind === "refresh") return "Refreshing MCP servers...";
+  if (pending.kind === "reload") return "Reloading MCP servers...";
+  if (pending.kind === "signIn") return `Asking ${pending.serverName} for its sign-in page...`;
   if (pending.kind === "reconnect") return `Reconnecting ${pending.serverName}...`;
   return `${pending.enabled ? "Enabling" : "Disabling"} ${pending.serverName}...`;
 }
@@ -32,7 +36,19 @@ export function SessionMcpDetails({
   headerActions?: ReactNode;
 }) {
   const mcp = useSessionMcp(tabId, true);
-  const statusText = pendingAnnouncement(mcp.pending) ?? mcp.notice;
+  const [signingIn, setSigningIn] = useState<string | null>(null);
+  const offered = mcp.snapshot?.servers.find((server) => mcpSignInHost(server.signInUrl) && server.name !== signingIn);
+  const statusText = pendingAnnouncement(mcp.pending)
+    ?? (signingIn ? `Finish signing in to ${signingIn} in the browser. The list refreshes when you come back.` : mcp.notice);
+  const returned = useEffectEvent(() => {
+    setSigningIn(null);
+    mcp.refresh();
+  });
+  useEffect(() => {
+    if (!signingIn) return;
+    window.addEventListener("focus", returned);
+    return () => window.removeEventListener("focus", returned);
+  }, [signingIn]);
   const unavailable = mcp.snapshot !== null && (!mcp.snapshot.supported || !mcp.snapshot.available);
   const canMutate = !mcp.busy && Boolean(mcp.snapshot?.binding && mcp.snapshot.binding.generation > 0);
 
@@ -50,9 +66,39 @@ export function SessionMcpDetails({
           >
             {mcp.pending?.kind === "refresh" ? "Refreshing..." : "Refresh"}
           </Button>
+          {mcp.snapshot?.canReload && (
+            <Button
+              variant="ghost"
+              size="compact"
+              disabled={!canMutate}
+              aria-label="Reload MCP servers from settings"
+              title="Read the settings file again and restart its servers"
+              onClick={mcp.reload}
+            >
+              {mcp.pending?.kind === "reload" ? "Reloading..." : "Reload"}
+            </Button>
+          )}
           {headerActions}
         </div>
       </div>
+
+      {offered?.signInUrl && (
+        <UrlElicitationDock
+          key={offered.name}
+          tabId={tabId}
+          busy={mcp.busy}
+          elicitation={{
+            mode: "url",
+            message: `Sign in to ${offered.name} to use its tools.`,
+            url: offered.signInUrl,
+            host: mcpSignInHost(offered.signInUrl) ?? "",
+          }}
+          onAnswer={async (answer) => {
+            if (answer === "accept") setSigningIn(offered.name);
+            else mcp.refresh();
+          }}
+        />
+      )}
 
       {statusText && (
         <p role="status" aria-live="polite" className="text-[11px] text-[var(--ct-muted-fg)] break-words">
@@ -85,7 +131,8 @@ export function SessionMcpDetails({
             const meta = mcpServerMeta(server);
             const isReconnecting = mcp.pending?.kind === "reconnect" && mcp.pending.serverName === server.name;
             const isToggling = mcp.pending?.kind === "toggle" && mcp.pending.serverName === server.name;
-            const hasControls = server.canReconnect || server.canToggle;
+            const isSigningIn = mcp.pending?.kind === "signIn" && mcp.pending.serverName === server.name;
+            const hasControls = server.canReconnect || server.canToggle || server.canSignIn;
             return (
               <li
                 key={server.name}
@@ -123,6 +170,20 @@ export function SessionMcpDetails({
                 </div>
                 {hasControls && (
                   <div role="group" aria-label={`Controls for ${server.name}`} className="flex shrink-0 items-center gap-1">
+                    {server.canSignIn && (
+                      <Button
+                        variant="ghost"
+                        size="compact"
+                        disabled={!canMutate}
+                        aria-label={`Sign in to ${server.name}`}
+                        onClick={() => {
+                          setSigningIn(null);
+                          mcp.signIn(server.name);
+                        }}
+                      >
+                        {isSigningIn ? "Opening..." : "Sign in"}
+                      </Button>
+                    )}
                     {server.canReconnect && (
                       <Button
                         variant="ghost"

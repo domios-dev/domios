@@ -2,7 +2,7 @@ import type { ProviderDescriptor, Tab } from "../../lib/types";
 
 export type McpServerStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled" | "unknown";
 export type McpTransport = import("../../../gen/RuntimeMcpTransport").RuntimeMcpTransport;
-export type McpControlAction = "status" | "reconnect" | "toggle";
+export type McpControlAction = "status" | "reconnect" | "toggle" | "reload" | "signIn";
 export type McpOutcomeStatus = "verified" | "pending" | "failed";
 
 export interface McpServerInfo {
@@ -20,6 +20,8 @@ export interface McpServerEntry {
   error?: string;
   canReconnect: boolean;
   canToggle: boolean;
+  canSignIn?: boolean;
+  signInUrl?: string;
 }
 
 export interface McpBinding {
@@ -45,6 +47,7 @@ export interface McpServersSnapshot {
   reason?: string;
   binding?: McpBinding;
   outcome?: McpMutationOutcome;
+  canReload?: boolean;
   servers: readonly McpServerEntry[];
 }
 
@@ -65,7 +68,9 @@ export function liveMcpVisible(
 ): boolean {
   if (tab?.remote_peer_id) return false;
   const sdk = runtime?.sdkRuntime as SdkRuntimeMcpView | undefined;
-  return sdk?.liveMcpControls === true;
+  if (sdk) return sdk.liveMcpControls === true;
+  const methods = runtime?.requestMethods as Record<string, readonly string[]> | undefined;
+  return methods?.control?.includes("mcpServerStatus/list") === true;
 }
 
 export function mcpStatusLabel(status: McpServerStatus): string {
@@ -118,14 +123,21 @@ export function mcpUnavailableMessage(snapshot: McpServersSnapshot): string {
   return "MCP server controls are currently unavailable.";
 }
 
+/** The host of a sign-in page, or nothing when the server offered no web link. */
+export function mcpSignInHost(url: string | undefined): string | null {
+  const link = url && URL.canParse(url) ? new URL(url) : null;
+  return link && (link.protocol === "https:" || link.protocol === "http:") ? link.host : null;
+}
+
 export function buildMcpMutationRequest(
   snapshot: McpServersSnapshot | null,
-  action: "reconnect" | "toggle",
-  serverName: string,
+  action: "reconnect" | "toggle" | "reload" | "signIn",
+  serverName = "",
   enabled?: boolean,
 ): McpRequest | null {
   if (!snapshot?.supported || !snapshot.available || !snapshot.binding) return null;
   if (!Number.isSafeInteger(snapshot.binding.generation) || snapshot.binding.generation <= 0) return null;
+  if (action === "reload") return { action, binding: snapshot.binding };
   const trimmed = serverName.trim();
   if (!trimmed || trimmed !== serverName) return null;
   if (action === "toggle") {
@@ -135,8 +147,12 @@ export function buildMcpMutationRequest(
   return { action, binding: snapshot.binding, serverName };
 }
 
-export function staticMcpUiError(kind: "load" | "refresh" | "reconnect" | "toggle"): string {
+export function staticMcpUiError(kind: "load" | "refresh" | "reconnect" | "toggle" | "reload" | "signIn"): string {
   switch (kind) {
+    case "reload":
+      return "Could not reload MCP servers. Check the agent's settings file, then refresh.";
+    case "signIn":
+      return "Could not start the sign-in. Refresh the list, then try again.";
     case "load":
     case "refresh":
       return "Could not load MCP server status. Refresh to check again.";
@@ -148,21 +164,27 @@ export function staticMcpUiError(kind: "load" | "refresh" | "reconnect" | "toggl
 }
 
 export function evaluateMcpOutcome(
-  action: "refresh" | "reconnect" | "toggle",
+  action: "refresh" | "reconnect" | "toggle" | "reload" | "signIn",
   snapshot: McpServersSnapshot,
   serverName?: string,
   enabled?: boolean,
 ): { kind: McpOutcomeStatus; text: string } | null {
-  if (action === "refresh") {
+  if (action === "signIn") {
+    const offered = snapshot.servers.find((server) => server.name === serverName);
+    // The link dock itself says what to do next.
+    return mcpSignInHost(offered?.signInUrl) ? null : { kind: "failed", text: `${serverName} did not offer a sign-in page.` };
+  }
+  if (action === "refresh" || action === "reload") {
     if (!snapshot.supported || !snapshot.available) {
       return null;
     }
     const count = snapshot.servers.length;
+    const done = action === "reload" ? "Reloaded" : "Refreshed";
     return {
       kind: "verified",
       text: count === 0
-        ? "Refreshed: no MCP servers configured."
-        : `Refreshed ${count} MCP ${count === 1 ? "server" : "servers"}.`,
+        ? `${done}: no MCP servers configured.`
+        : `${done} ${count} MCP ${count === 1 ? "server" : "servers"}.`,
     };
   }
 

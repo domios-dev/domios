@@ -3905,9 +3905,9 @@ Note: ${why} Decline to let Codex go on without it.`, options: [{ label: "Declin
 }
 function toolRequest(params) {
   const data = object2(params);
-  const server2 = oneLine(data.serverName, 80);
+  const server3 = oneLine(data.serverName, 80);
   const said = readable(data.message) || readable(data.description) || readable(data.title);
-  const message = server2 && !said.toLowerCase().includes(server2.toLowerCase()) ? `${server2}: ${said || "a tool needs your answer"}` : said || "A tool needs your answer";
+  const message = server3 && !said.toLowerCase().includes(server3.toLowerCase()) ? `${server3}: ${said || "a tool needs your answer"}` : said || "A tool needs your answer";
   if (data.mode === "url") {
     const link = safeLink(data.url);
     if (!link) return refusalOnly(message, "This link is missing or not safe to open from here.");
@@ -4160,12 +4160,12 @@ function restoreContextItems(raw) {
 var windowsSandboxFeatures = ["prefer_mxc", "experimental_windows_sandbox", "enable_experimental_windows_sandbox", "elevated_windows_sandbox"];
 var neighborReplyMcp = "domios_neighbor_reply";
 function codexNeighborReplyMcpConfig(ctx) {
-  const server2 = ctx.hostMcp;
-  if (server2?.name !== neighborReplyMcp) return {};
+  const server3 = ctx.hostMcp;
+  if (server3?.name !== neighborReplyMcp) return {};
   return { [`mcp_servers.${neighborReplyMcp}`]: {
-    command: server2.command,
-    args: [...server2.args],
-    env: { ...server2.env ?? {} },
+    command: server3.command,
+    args: [...server3.args],
+    env: { ...server3.env ?? {} },
     env_vars: ["CODETERM_API_TOKEN"],
     required: true,
     enabled_tools: ["reply"],
@@ -4516,6 +4516,81 @@ function liveModels(models) {
     });
   }
   return offered;
+}
+
+// plugins/provider-codex/src/runtimeMcp.ts
+var MCP_SIGN_IN_COMPLETED = "mcpServer/oauthLogin/completed";
+var MAX_SERVERS = 64;
+var RUNTIME_STATUS = {
+  connected: "connected",
+  starting: "pending",
+  notStarted: "pending",
+  authenticationRequired: "needs-auth",
+  failed: "failed",
+  cancelled: "failed",
+  disabled: "disabled"
+};
+function listCall(threadId, stage = {}) {
+  return { method: "mcpServerStatus/list", params: { threadId, limit: MAX_SERVERS, detail: "toolsAndAuthOnly" }, stage: { stage: "mcpList", ...stage } };
+}
+function mcpCall(threadId, value) {
+  const request2 = object2(value);
+  if (request2.action === "status") return listCall(threadId);
+  if (request2.action === "reload") return { method: "config/mcpServer/reload", params: null, stage: { stage: "mcpReload" } };
+  const serverName = text2(request2.serverName);
+  return request2.action === "signIn" && serverName ? { method: "mcpServer/oauth/login", params: { name: serverName, threadId }, stage: { stage: "mcpSignIn", serverName } } : void 0;
+}
+function mcpNextCall(threadId, state, value) {
+  if (state.stage === "mcpReload") return listCall(threadId);
+  const serverName = text2(state.serverName), url = text2(value.authorizationUrl);
+  return state.stage === "mcpSignIn" ? listCall(threadId, serverName && url ? { serverName, signInUrl: url } : {}) : void 0;
+}
+function mcpReason(value) {
+  return oneLine(oneLine(value, 2e3).replace(/\b(https?:\/\/)(?:[^\s/@]*@)?([^\s/?#"')]+)[^\s"')]*/gi, "$1$2").replace(/\b(bearer|basic)\s+\S+/gi, "$1 [hidden]").replace(/\b([\w-]*(?:token|secret|password|api[-_]?key|authorization))(["']?\s*[=:]\s*)(?!bearer |basic )\S+/gi, "$1$2[hidden]"), 240);
+}
+function serverInfo(value) {
+  const info = object2(value), name = text2(info.name), version = text2(info.version);
+  if (!name || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$/.test(name)) return void 0;
+  return { name, ...version && /^[A-Za-z0-9][A-Za-z0-9._+-]{0,31}$/.test(version) ? { version } : {} };
+}
+function server(value) {
+  const item = object2(value), name = text2(item.name);
+  if (!name || name !== name.trim() || name.length > 128 || /[\x00-\x1f\x7f]/.test(name)) return void 0;
+  const remote = Boolean(text2(item.httpOrigin) ?? text2(item.httpUrl));
+  const signedOut = remote && item.authStatus === "notLoggedIn";
+  const tools = Object.keys(object2(item.tools)).length;
+  const reported = RUNTIME_STATUS[String(item.runtimeStatus)];
+  const status = reported === "disabled" || reported === "connected" ? reported : signedOut ? "needs-auth" : reported ?? (text2(item.toolsError) ? "failed" : "unknown");
+  const reason = status === "failed" ? mcpReason(item.toolsError) || "Connection failed" : void 0;
+  const info = serverInfo(item.serverInfo);
+  return {
+    name,
+    status,
+    transport: remote ? "http" : "stdio",
+    ...text2(item.pluginId) ? { scope: "plugin" } : {},
+    ...info ? { serverInfo: info } : {},
+    ...status === "connected" || tools ? { toolCount: Math.min(tools, 1024) } : {},
+    ...reason ? { error: reason } : {},
+    canReconnect: false,
+    canToggle: false,
+    ...remote && status === "needs-auth" ? { canSignIn: true } : {}
+  };
+}
+function mcpResult(ctx, threadId, state, value) {
+  const servers = /* @__PURE__ */ new Map();
+  for (const item of list(value.data)) {
+    const entry = server(item);
+    if (entry && !servers.has(entry.name) && servers.size < MAX_SERVERS) servers.set(entry.name, entry);
+  }
+  const url = text2(state.signInUrl), target = servers.get(text2(state.serverName) ?? "");
+  if (target && url && url.length <= 8192 && /^https?:\/\/[^\s]+$/i.test(url)) target.signInUrl = url;
+  return { kind: "mcpServers", threadId, available: true, servers: [...servers.values()], generation: Math.max(1, ctx.epoch) };
+}
+function mcpSignInRow(params, seq) {
+  const name = oneLine(params.name, 128);
+  if (!name) return void 0;
+  const why = mcpReason(params.error);
+  return { id: `mcp-sign-in:${text2(params.loginId) ?? `${name}:${seq}`}`, seq, type: "system", systemSubtype: "runtime_warning", content: params.success === true ? `Signed in to ${name}. Codex can use its tools now.` : `Sign-in to ${name} did not finish${why ? `: ${why}` : ""}. To try again, open MCP servers in the tab menu and choose Sign in.` };
 }
 
 // plugins/provider-codex/src/runtimeErrors.ts
@@ -5148,6 +5223,11 @@ function runtimeReduce(ctx, raw, frames) {
       if (ctx.threadId) events.push({ kind: "commandsChanged", threadId: ctx.threadId });
       continue;
     }
+    if (frame.kind === "notification" && frame.method === MCP_SIGN_IN_COMPLETED) {
+      const row3 = ctx.threadId && (params.threadId ?? ctx.threadId) === ctx.threadId ? mcpSignInRow(params, state.seq + 1) : void 0;
+      if (row3) events.push({ kind: "chatItem", threadId: ctx.threadId, item: stamp(state, row3, {}) });
+      continue;
+    }
     if (frame.kind === "notification" && frame.method === "configWarning") {
       const words = configWarningWords(params);
       const held = state.configWarnings ?? (state.configWarnings = { words: [], shown: 0 });
@@ -5581,6 +5661,10 @@ function planOperation(ctx, op) {
       }
       if (op.action === "serviceTiers") return request("model/list", { includeHidden: true, limit: 100 }, { stage: "serviceTiers", models: [], cursors: [] });
       if (op.action === "commands") return request("skills/list", { cwds: [ctx.cwd] }, { stage: "commands" });
+      if (op.action === "mcp") {
+        const call = mcpCall(thread, op.value);
+        return call ? request(call.method, call.params, call.stage) : fail3("unsupported", "Codex does not offer this MCP control");
+      }
       if (op.action === "restoreContext") return request("thread/inject_items", { threadId: thread, items: restoreContextItems(op.value) });
       if (!["model", "effort", "mode", "settings"].includes(op.action)) fail3("unsupported", `Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? { ...ctx.settings, ...object2(op.value) } : { ...ctx.settings, [op.action]: op.value };
@@ -5723,6 +5807,11 @@ function respondOperation(ctx, op, raw, reply) {
         }
         return { kind: "complete", result: modelsResult(state.models), events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { serviceTierAvailability: modelServiceTiers(state.models, value) } }] };
       }
+      if (op.action === "mcp") {
+        const thread = op.threadId ?? ctx.threadId;
+        const next = mcpNextCall(thread, state, value);
+        return next ? continuation(request(next.method, next.params, next.stage)) : { kind: "complete", result: mcpResult(ctx, thread, state, value) };
+      }
       if (op.action === "commands")
         return { kind: "complete", result: { kind: "done" }, events: [{ kind: "controlsConfirmed", threadId: op.threadId ?? ctx.threadId, settings: { commands: skillCommands(value) } }] };
       if (op.action === "readResetCredits") {
@@ -5861,7 +5950,7 @@ var authentication = [
 ];
 var usage2 = ["usageLimitExceeded", "usage_limit", "sessionBudgetExceeded"];
 var rate = ["429", "rate_limit", "rate_limit_error", "rateLimitExceeded"];
-var server = ["overloaded", "overloaded_error", "serverOverloaded", "server_overloaded", "internalServerError", "internal_server_error"];
+var server2 = ["overloaded", "overloaded_error", "serverOverloaded", "server_overloaded", "internalServerError", "internal_server_error"];
 function statusCode2(value) {
   if (typeof value === "number" && Number.isInteger(value)) return value;
   if (typeof value === "string" && /^\d+$/.test(value)) return Number(value);
@@ -5899,7 +5988,7 @@ function classifyAccessError(error, record7) {
   if (named(["authError"]) || prefixed("oauth_") || prefixed("authentication_") || status((code) => code === 401 || code === 403) || named(authentication)) return "authentication";
   if (named(usage2)) return "usage_limit";
   if (status((code) => code === 429) || named(rate)) return "rate_limit";
-  if (status((code) => code >= 500 && code <= 599) || named(server)) return "server_overloaded";
+  if (status((code) => code >= 500 && code <= 599) || named(server2)) return "server_overloaded";
   return "other";
 }
 function readRetry(value) {

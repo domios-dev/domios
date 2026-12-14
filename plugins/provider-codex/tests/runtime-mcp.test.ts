@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
+import type { AgentRuntime, JsonValue, Operation, RuntimeContext } from "@codeterm/plugin-sdk";
+
+const sandbox = vm.createContext({module:{exports:{}},exports:{}});
+sandbox.exports = sandbox.module.exports;
+vm.runInContext(fs.readFileSync(new URL("../plugin.js",import.meta.url),"utf8"),sandbox);
+const hooks = sandbox.module.exports.default as AgentRuntime;
+const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const ctx: RuntimeContext = {epoch:3,cwd:"/work",hostVersion:"1",tabId:"tab",bindingNonce:"nonce",threadId:"root",
+  settings:{},providerSettings:{},claimedSends:[],activeTurns:[],threadParents:[]};
+
+const control = (value: JsonValue): Operation => ({kind:"control",threadId:"root",action:"mcp",value});
+const entry = (name: string, extra: Record<string,JsonValue> = {}) => ({name,environmentId:null,runtimeStatus:null,pluginId:null,httpOrigin:null,httpUrl:null,
+  serverInfo:null,serverCapabilities:null,toolListMeta:null,tools:{},toolsError:null,resources:[],resourceTemplates:[],authStatus:"unsupported",...extra});
+const remote = {httpOrigin:"https://mcp.example",httpUrl:"https://mcp.example/mcp"};
+
+/** Answers every call in turn and returns the called methods with the final result. */
+function run(value: JsonValue, replies: JsonValue[]) {
+  const op = control(value), calls: string[] = [], params: unknown[] = [];
+  let plan = hooks.runtimePlan(ctx,op);
+  for (const reply of replies) {
+    assert.ok(plan.action.kind === "request");
+    calls.push(plan.action.call.method);
+    params.push(plain(plan.action.call.params));
+    const step = hooks.runtimeResponse(ctx,op,plan.state,{kind:"success",value:reply});
+    if (step.kind === "complete") return {calls,params,result:plain(step.result)};
+    assert.ok(step.kind === "continue");
+    plan = step.plan;
+  }
+  throw new Error("No result");
+}
+
+const status = run({action:"status"},[{nextCursor:null,data:[
+  entry("files",{runtimeStatus:"connected",tools:{read:{},write:{}},serverInfo:{name:"Files",version:"1.2.0"}}),
+  entry("files",{runtimeStatus:"failed"}),
+  entry("broken",{runtimeStatus:"failed",toolsError:"request to https://me:pw@mcp.example/v1?token=abc failed:\n Bearer abc.def, api_key=xyz"}),
+  entry("silent",{runtimeStatus:"failed"}),
+  entry("remote",{...remote,runtimeStatus:"failed",authStatus:"notLoggedIn"}),
+  entry("off",{runtimeStatus:"disabled"}),entry("slow",{runtimeStatus:"starting"}),
+]}]);
+assert.deepEqual(status.calls,["mcpServerStatus/list"]);
+assert.ok(status.result.kind === "mcpServers");
+assert.equal(status.result.generation,3);
+const byName = new Map(status.result.servers.map(server => [server.name,server as Record<string,unknown>]));
+assert.equal(status.result.servers.length,6);
+assert.deepEqual([...byName].map(([name,server]) => [name,server.status]),
+  [["files","connected"],["broken","failed"],["silent","failed"],["remote","needs-auth"],["off","disabled"],["slow","pending"]]);
+assert.deepEqual([byName.get("files")!.toolCount,byName.get("files")!.serverInfo],[2,{name:"Files",version:"1.2.0"}]);
+const reason = String(byName.get("broken")!.error);
+assert.match(reason,/request to https:\/\/mcp\.example failed/);
+assert.doesNotMatch(reason,/abc|pw|xyz|\n/);
+assert.equal(byName.get("silent")!.error,"Connection failed");
+assert.deepEqual([...byName.values()].filter(server => server.canSignIn).map(server => server.name),["remote"]);
+
+assert.deepEqual(run({action:"reload"},[{}, {nextCursor:null,data:[]}]).calls,["config/mcpServer/reload","mcpServerStatus/list"]);
+
+const signedOut = {nextCursor:null,data:[entry("remote",{...remote,authStatus:"notLoggedIn"})]};
+const signIn = run({action:"signIn",serverName:"remote"},[{authorizationUrl:"https://signin.example/authorize?state=1",loginId:"login"},signedOut]);
+assert.deepEqual(signIn.calls,["mcpServer/oauth/login","mcpServerStatus/list"]);
+assert.deepEqual(signIn.params[0],{name:"remote",threadId:"root"});
+assert.ok(signIn.result.kind === "mcpServers");
+assert.equal((signIn.result.servers[0] as Record<string,unknown>).signInUrl,"https://signin.example/authorize?state=1");
+const unsafe = run({action:"signIn",serverName:"remote"},[{authorizationUrl:"file:///etc/passwd"},signedOut]).result;
+assert.ok(unsafe.kind === "mcpServers" && !("signInUrl" in unsafe.servers[0]));
+assert.throws(() => hooks.runtimePlan(ctx,control({action:"toggle",serverName:"remote",enabled:false})));
+
+const finished = (params: JsonValue) => plain(hooks.runtimeReduce(ctx,null,[{kind:"notification",method:"mcpServer/oauthLogin/completed",params}]).events)
+  .flatMap(event => event.kind === "chatItem" ? [event.item.content] : []);
+assert.deepEqual(finished({name:"remote",threadId:"root",loginId:"l",success:true}),["Signed in to remote. Codex can use its tools now."]);
+assert.match(String(finished({name:"remote",threadId:"root",loginId:"l",success:false,error:"timed out"})[0]),/did not finish: timed out\. .*choose Sign in/);
+assert.deepEqual(finished({name:"remote",threadId:"other",success:true}),[]);
+console.log("runtime MCP: passed");

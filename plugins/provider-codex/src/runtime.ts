@@ -26,6 +26,7 @@ import { codexServiceTier, codexRuntimePolicy, codexThreadConfig, codexEffective
 import { modelServiceTiers, serviceTierSelection, tierAvailable } from "./runtimeServiceTiers";
 import { liveModels } from "./liveModels";
 import { skillCommands, skillInputs } from "./runtimeSkills";
+import { mcpCall, mcpNextCall, mcpResult } from "./runtimeMcp";
 export { runtimeReduce } from "./runtimeReduce";
 
 function fail(code: RuntimeFailure["code"], message: string): never {
@@ -180,6 +181,10 @@ function planOperation(ctx: RuntimeContext, op: Operation): RuntimePlan {
       }
       if (op.action === "serviceTiers") return request("model/list",{includeHidden:true,limit:100},{stage:"serviceTiers",models:[],cursors:[]});
       if (op.action === "commands") return request("skills/list",{cwds:[ctx.cwd]},{stage:"commands"});
+      if (op.action === "mcp") {
+        const call = mcpCall(thread,op.value);
+        return call ? request(call.method,call.params,call.stage) : fail("unsupported","Codex does not offer this MCP control");
+      }
       if (op.action === "restoreContext") return request("thread/inject_items",{threadId:thread,items:restoreContextItems(op.value)});
       if (!["model","effort","mode","settings"].includes(op.action)) fail("unsupported",`Unsupported control: ${op.action}`);
       const settings = op.action === "settings" ? {...ctx.settings,...object(op.value)} : {...ctx.settings,[op.action]:op.value};
@@ -330,6 +335,11 @@ function respondOperation(ctx: RuntimeContext, op: Operation, raw: JsonValue, re
           return continuation(request("configRequirements/read",{}, {stage:"tierRequirements",models}));
         }
         return {kind:"complete",result:modelsResult(state.models),events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{serviceTierAvailability:modelServiceTiers(state.models,value)}}]};
+      }
+      if (op.action === "mcp") {
+        const thread = op.threadId ?? ctx.threadId!;
+        const next = mcpNextCall(thread,state,value);
+        return next ? continuation(request(next.method,next.params,next.stage)) : {kind:"complete",result:mcpResult(ctx,thread,state,value)};
       }
       if (op.action === "commands")
         return {kind:"complete",result:{kind:"done"},events:[{kind:"controlsConfirmed",threadId:op.threadId ?? ctx.threadId!,settings:{commands:skillCommands(value)}}]};

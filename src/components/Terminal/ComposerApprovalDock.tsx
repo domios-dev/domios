@@ -242,7 +242,7 @@ function FormElicitationDock({
   );
 }
 
-function UrlElicitationDock({
+export function UrlElicitationDock({
   elicitation,
   tabId,
   busy,

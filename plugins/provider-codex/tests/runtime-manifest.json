@@ -102,7 +102,10 @@
         "configRequirements/read",
         "thread/sample",
         "thread/approveGuardianDeniedAction",
-        "skills/list"
+        "skills/list",
+        "mcpServerStatus/list",
+        "config/mcpServer/reload",
+        "mcpServer/oauth/login"
       ],
       "backgroundProcesses": [
         "thread/backgroundTerminals/list",
@@ -146,7 +149,8 @@
       "hook/completed",
       "modelProvider/authRecoveryStarted",
       "modelProvider/authRecoveryCompleted",
-      "skills/changed"
+      "skills/changed",
+      "mcpServer/oauthLogin/completed"
     ],
     "login": {
       "methods": [

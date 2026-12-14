@@ -1,11 +1,15 @@
 use super::{engine, model::RuntimeFailure};
 use crate::service::ServiceContext;
 use codeterm_plugin::agent_runtime::{
-    RuntimeContext, RuntimeMcpServer, RuntimeMcpServerStatus, RuntimeOperation, RuntimeResult,
+    AgentRuntimeCapability, RuntimeContext, RuntimeMcpServer, RuntimeMcpServerStatus,
+    RuntimeOperation, RuntimeResult,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
+
+const LIST_METHOD: &str = "mcpServerStatus/list";
+const RELOAD_METHOD: &str = "config/mcpServer/reload";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +17,15 @@ pub enum McpControlAction {
     Status,
     Reconnect,
     Toggle,
+    Reload,
+    SignIn,
+}
+
+impl McpControlAction {
+    /// Reading and reloading concern the whole list; the other actions name one server.
+    fn whole_list(self) -> bool {
+        matches!(self, Self::Status | Self::Reload)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -64,6 +77,7 @@ pub struct McpServersSnapshot {
     pub binding: Option<McpBinding>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<McpMutationOutcome>,
+    pub can_reload: bool,
     pub servers: Vec<RuntimeMcpServer>,
 }
 
@@ -75,6 +89,7 @@ impl McpServersSnapshot {
             reason: Some(reason.into()),
             binding: None,
             outcome: None,
+            can_reload: false,
             servers: Vec::new(),
         }
     }
@@ -183,6 +198,31 @@ fn authorize_request(
             }
             Ok(Some(binding.generation))
         }
+        McpControlAction::Reload => {
+            if request.server_name.is_some() || request.enabled.is_some() {
+                return Err("MCP reload does not accept server fields.");
+            }
+            match request.binding.as_ref() {
+                Some(binding) if binding.generation > 0 => Ok(Some(binding.generation)),
+                _ => Err("MCP reload requires a current session binding."),
+            }
+        }
+        McpControlAction::SignIn => {
+            if request.enabled.is_some() {
+                return Err("MCP sign-in does not accept an enabled flag.");
+            }
+            if !request
+                .server_name
+                .as_deref()
+                .is_some_and(valid_server_name)
+            {
+                return Err("MCP sign-in requires a valid server name.");
+            }
+            match request.binding.as_ref() {
+                Some(binding) if binding.generation > 0 => Ok(Some(binding.generation)),
+                _ => Err("MCP sign-in requires a current session binding."),
+            }
+        }
         McpControlAction::Toggle => {
             let binding = request
                 .binding
@@ -213,6 +253,11 @@ fn build_operation(
 ) -> RuntimeOperation {
     let mut payload = match request.action {
         McpControlAction::Status => json!({ "action": "status" }),
+        McpControlAction::Reload => json!({ "action": "reload" }),
+        McpControlAction::SignIn => json!({
+            "action": "signIn",
+            "serverName": request.server_name.as_deref().unwrap_or_default(),
+        }),
         McpControlAction::Reconnect => json!({
             "action": "reconnect",
             "serverName": request.server_name.as_deref().unwrap_or_default(),
@@ -294,7 +339,17 @@ fn evaluate_target_outcome(request: &McpRequest, target: &RuntimeMcpServer) -> M
                 format!("Toggle for {name} was not confirmed."),
             ),
         },
-        McpControlAction::Status => (McpOutcomeStatus::Verified, format!("Refreshed {name}.")),
+        McpControlAction::SignIn if target.sign_in_url.is_some() => (
+            McpOutcomeStatus::Pending,
+            format!("Finish signing in to {name} in the browser."),
+        ),
+        McpControlAction::SignIn => (
+            McpOutcomeStatus::Failed,
+            format!("No sign-in page was offered for {name}."),
+        ),
+        McpControlAction::Status | McpControlAction::Reload => {
+            (McpOutcomeStatus::Verified, format!("Refreshed {name}."))
+        }
     };
     McpMutationOutcome {
         action: request.action,
@@ -342,7 +397,7 @@ fn parse_result(
     if expected_generation.is_some_and(|expected| expected != generation) {
         return Err("Live session handle changed during MCP control.");
     }
-    let outcome = if request.action != McpControlAction::Status {
+    let outcome = if !request.action.whole_list() {
         let target_name = request.server_name.as_deref().unwrap_or_default();
         let mut matches = servers.iter().filter(|server| server.name == target_name);
         let Some(target) = matches.next() else {
@@ -365,8 +420,25 @@ fn parse_result(
         reason: None,
         binding: Some(next_binding),
         outcome,
+        can_reload: false,
         servers,
     })
+}
+
+fn allows(capability: &AgentRuntimeCapability, method: &str) -> bool {
+    capability
+        .request_methods
+        .get("control")
+        .is_some_and(|methods| methods.iter().any(|allowed| allowed == method))
+}
+
+/// The embedded SDK host serves the controls itself; another runtime serves them by declaring the
+/// request that lists its servers.
+fn serves_live_mcp(capability: &AgentRuntimeCapability) -> bool {
+    match capability.sdk_runtime.as_ref() {
+        Some(sdk) => sdk.live_mcp_controls,
+        None => allows(capability, LIST_METHOD),
+    }
 }
 
 fn tab_supports_live_mcp(svc: &ServiceContext, tab: &str) -> Result<bool, &'static str> {
@@ -386,8 +458,7 @@ fn tab_supports_live_mcp(svc: &ServiceContext, tab: &str) -> Result<bool, &'stat
         .with_provider(&provider, |adapter| {
             adapter
                 .agent_runtime()
-                .and_then(|cap| cap.sdk_runtime)
-                .is_some_and(|sdk| sdk.live_mcp_controls)
+                .is_some_and(|cap| serves_live_mcp(&cap))
         })
         .unwrap_or(false))
 }
@@ -422,14 +493,12 @@ pub async fn operate(
 
     engine::validate_binding(svc, &session)
         .map_err(|error| safe_runtime_error(&error).to_owned())?;
-    let session_supports_mcp = session
+    let capability = session
         .adapter
         .lock()
         .as_ref()
-        .and_then(|adapter| adapter.agent_runtime())
-        .and_then(|cap| cap.sdk_runtime)
-        .is_some_and(|sdk| sdk.live_mcp_controls);
-    if !session_supports_mcp {
+        .and_then(|adapter| adapter.agent_runtime());
+    let Some(capability) = capability.filter(serves_live_mcp) else {
         return if request.action == McpControlAction::Status {
             Ok(McpServersSnapshot::unavailable(
                 false,
@@ -438,7 +507,7 @@ pub async fn operate(
         } else {
             Err("Live MCP server controls are unsupported by this runtime.".into())
         };
-    }
+    };
 
     let process = session.process.lock().clone().filter(|proc_handle| {
         proc_handle.ended.borrow().is_none() && proc_handle.client.ended().borrow().is_none()
@@ -454,9 +523,13 @@ pub async fn operate(
         };
     };
 
-    let _permit = session
-        .gate
-        .try_acquire()
+    // Outside the SDK host a list can wait for a slow server, and a message the person sends
+    // meanwhile needs the gate.
+    let _permit = capability
+        .sdk_runtime
+        .is_some()
+        .then(|| session.gate.try_acquire())
+        .transpose()
         .map_err(|_| "Runtime operation already in progress.".to_owned())?;
 
     let context = session.context.lock().clone();
@@ -501,7 +574,10 @@ pub async fn operate(
         return Err("Session binding or account changed while MCP control was in flight.".into());
     }
 
-    parse_result(result, &request, &binding, expected_generation).map_err(str::to_owned)
+    let mut snapshot =
+        parse_result(result, &request, &binding, expected_generation).map_err(str::to_owned)?;
+    snapshot.can_reload = snapshot.available && allows(&capability, RELOAD_METHOD);
+    Ok(snapshot)
 }
 
 #[cfg(test)]
