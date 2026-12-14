@@ -18,7 +18,7 @@ import {
   validateSubscriptionEndpoint,
 } from "./environment.mjs";
 import { collectSecrets, redactText } from "./protocol.mjs";
-import { defaultSdkLoader } from "./sessionManager.mjs";
+import { defaultSdkLoader } from "./runtimeResolution.mjs";
 import { validateRequestedModel } from "./controls.mjs";
 
 const MAX_STDIN_BYTES = 256 * 1024;

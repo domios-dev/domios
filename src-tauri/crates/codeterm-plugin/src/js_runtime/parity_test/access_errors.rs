@@ -45,22 +45,30 @@ fn parity_claude_fermi_org_disabled_access_fixture() {
     }
     let native = crate::agent_claude::ClaudeProvider::new();
     let js = load_js("claude");
-    let fixture = std::fs::read_to_string(
-        workspace_plugins_root().join("provider-claude/tests/fixtures/access-lost/fermi.jsonl"),
-    )
-    .unwrap();
-    let mut refusals = 0;
-    for line in fixture.lines() {
-        let record: serde_json::Value = serde_json::from_str(line).unwrap();
-        let observation = native.parse_session_observations(&record);
-        assert_eq!(observation, js.parse_session_observations(&record));
-        if record["isApiErrorMessage"] == true {
-            refusals += 1;
-            assert_eq!(
-                observation.unwrap().api_error,
-                Some(ApiErrorKind::Authentication)
-            );
+    let recorded =
+        workspace_plugins_root().join("provider-claude/tests/fixtures/access-lost/fermi.jsonl");
+    for (path, kind, page) in [
+        (recorded.clone(), ApiErrorKind::Authentication, None),
+        (
+            recorded.with_file_name("billing.json"),
+            ApiErrorKind::Billing,
+            Some("/settings/billing"),
+        ),
+    ] {
+        let fixture = std::fs::read_to_string(path).unwrap();
+        let mut refusals = 0;
+        for line in fixture.lines() {
+            let record: serde_json::Value = serde_json::from_str(line).unwrap();
+            let observation = native.parse_session_observations(&record);
+            assert_eq!(observation, js.parse_session_observations(&record));
+            if record["isApiErrorMessage"] == true {
+                refusals += 1;
+                let observation = observation.unwrap();
+                assert_eq!(observation.api_error, Some(kind));
+                assert_eq!(observation.action_url.is_some(), page.is_some());
+                assert!(page.is_none_or(|page| observation.action_url.unwrap().ends_with(page)));
+            }
         }
+        assert_eq!(refusals, 1);
     }
-    assert_eq!(refusals, 1);
 }

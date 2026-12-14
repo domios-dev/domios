@@ -1210,6 +1210,7 @@ function classifyAccessError(error, record3) {
     const code = statusCode(value);
     return code != null && match(code);
   });
+  if (named(["billing_error"])) return "billing";
   if (named(authExpiry)) return "auth_expiry";
   if (named(["authError"]) || prefixed("oauth_") || prefixed("authentication_") || status((code) => code === 401 || code === 403) || named(authentication)) return "authentication";
   if (named(usage)) return "usage_limit";
@@ -1334,6 +1335,13 @@ function parseAuthStatus(value) {
   }
   return result;
 }
+function billingRefusal(record3) {
+  const kind = classifyAccessError(record3.error, record3);
+  if (kind !== "billing" && kind !== "authentication") return null;
+  const content = object4(record3.message)?.content;
+  const page = (Array.isArray(content) ? content : []).map((part) => object4(part)).map((part) => part?.type === "text" && typeof part.text === "string" ? /https:\/\/[A-Za-z0-9.-]+\/settings\/billing/.exec(part.text)?.[0] : void 0).find((url) => url !== void 0);
+  return page ? { action_url: page } : kind === "billing" ? {} : null;
+}
 function parseSessionObservations(value) {
   const record3 = object4(value);
   if (!record3) return null;
@@ -1341,9 +1349,10 @@ function parseSessionObservations(value) {
   const permission_mode = typeof record3.permissionMode === "string" && modes.includes(record3.permissionMode) ? record3.permissionMode : null;
   const retry = retryError(record3);
   const isError = record3.isApiErrorMessage === true || retry.retry_error?.retryableKind === "output_limit";
-  const api_error = isError ? classifyAccessError(record3.error, record3) : null;
+  const billing = isError ? billingRefusal(record3) : null;
+  const api_error = billing ? "billing" : isError ? classifyAccessError(record3.error, record3) : null;
   const clears_api_error = record3.type === "assistant" && !isError && !!object4(record3.message);
-  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object4(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
+  return isError || permission_mode || clears_api_error ? { api_error, permission_mode, clears_api_error, ...observationExtras(record3.error, record3), ...billing, ...retry, ...clears_api_error && record3.isSidechain !== true && ["end_turn", "stop_sequence"].includes(String(object4(record3.message)?.stop_reason)) ? { retry_succeeded: true } : {} } : null;
 }
 
 // plugins/provider-claude/src/runtimeAuth.ts
@@ -2129,7 +2138,6 @@ function projectClaudeRecords(sessionId, records) {
 
 // plugins/provider-claude/src/runtimeReduce.ts
 var STREAM_ITEM_CAP = 256;
-var SETTLED_ROW_CAP = 128;
 var TURN_MARKER_CAP = 128;
 var ACTIVITY_STATE_BUDGET_BYTES = 64 * 1024;
 var ASCII_ONLY = /^[\x00-\x7f]*$/;
@@ -2143,17 +2151,6 @@ function utf8ByteLength(value) {
     bytes2 += code <= 2047 || code >= 55296 && code <= 56319 && match[0].length >= 2 ? match[0].length : match[0].length * 2;
   }
   return bytes2;
-}
-function textDigest(value) {
-  let a = 2166136261;
-  let b = 2135587861;
-  for (let i = 0; i < value.length; i++) {
-    const unit = value.charCodeAt(i);
-    a = Math.imul(a ^ unit, 16777619) >>> 0;
-    const mixed = Math.imul(b ^ unit, 2654435761) >>> 0;
-    b = (mixed ^ mixed >>> 15) >>> 0;
-  }
-  return `${a.toString(16).padStart(8, "0")}${b.toString(16).padStart(8, "0")}`;
 }
 function boundStreamItems(map) {
   const keys = Object.keys(map);
@@ -2174,29 +2171,13 @@ function boundStreamItems(map) {
     }
   }
 }
-function rowDigest(row) {
-  return textDigest(JSON.stringify([
-    row.type,
-    row.content,
-    row.toolStatus ?? null,
-    row.toolResult ?? null,
-    row.toolError ?? null,
-    row.fileDiffs ?? null
-  ]));
-}
 function isTerminalActivity(row) {
   const input = asObject4(row.toolInput);
   const status = input.background_status ?? input.agent_state;
   return status !== "running";
 }
 function boundItems(state) {
-  const settled = [];
-  const activity = [];
-  for (const [id, row] of Object.entries(state.items)) {
-    if (row.settledDigest !== void 0) settled.push(id);
-    else activity.push({ id, bytes: utf8ByteLength(JSON.stringify(row)) });
-  }
-  for (const id of settled.slice(0, Math.max(0, settled.length - SETTLED_ROW_CAP))) delete state.items[id];
+  const activity = Object.entries(state.items).map(([id, row]) => ({ id, bytes: utf8ByteLength(JSON.stringify(row)) }));
   let excess = activity.reduce((sum, row) => sum + row.bytes, 0) - ACTIVITY_STATE_BUDGET_BYTES;
   for (const { id, bytes: bytes2 } of activity) {
     if (excess <= 0) return;
@@ -2255,8 +2236,7 @@ function initState(ctx, raw) {
           type: kind,
           ...typeof s.turnId === "string" && s.turnId ? { turnId: s.turnId } : {},
           bytes: s.bytes,
-          finalized: s.finalized === true,
-          ...typeof s.finalDigest === "string" ? { finalDigest: s.finalDigest } : {}
+          finalized: s.finalized === true
         };
       }
     }
@@ -2278,7 +2258,6 @@ function initState(ctx, raw) {
       items,
       streamItems,
       completedTurns: Array.isArray(prev.completedTurns) ? [...prev.completedTurns] : [],
-      suggestedTurns: Array.isArray(prev.suggestedTurns) ? [...prev.suggestedTurns] : [],
       evidencedSends: Array.isArray(prev.evidencedSends) ? [...prev.evidencedSends] : [],
       children
     };
@@ -2292,7 +2271,6 @@ function initState(ctx, raw) {
     items: /* @__PURE__ */ Object.create(null),
     streamItems: /* @__PURE__ */ Object.create(null),
     completedTurns: [],
-    suggestedTurns: [],
     evidencedSends: [],
     children: /* @__PURE__ */ Object.create(null)
   };
@@ -2309,15 +2287,13 @@ function stamp(state, row, turnId) {
 }
 function stampSettled(state, row, turnId) {
   const stamped = stamp(state, row, turnId);
-  state.items[row.id] = {
-    id: stamped.id,
-    seq: stamped.seq,
-    type: stamped.type,
-    content: "",
-    ...stamped.toolFlowId ? { toolFlowId: stamped.toolFlowId } : {},
-    settledDigest: rowDigest(stamped)
-  };
+  delete state.items[row.id];
   return stamped;
+}
+function forgetTurnText(state, turnId) {
+  for (const [id, stream] of Object.entries(state.streamItems)) {
+    if (stream.turnId === turnId && stream.finalized) delete state.streamItems[id];
+  }
 }
 function normalizeCommands(raw) {
   if (!Array.isArray(raw)) return void 0;
@@ -2573,9 +2549,18 @@ function runtimeReduce(ctx, raw, frames) {
         );
         break;
       }
+      case "user/withdrawn": {
+        const sendId = asText4(params.sendId);
+        if (!turnId || !sendId || state.evidencedSends.includes(sendId)) break;
+        if (!ctx.claimedSends.some((c) => c.sendId === sendId && c.threadId === threadId)) break;
+        rememberMarker(state.evidencedSends, sendId);
+        events.push({ kind: "sendWithdrawn", threadId, sendId, turnId });
+        break;
+      }
       case "turn/completed": {
         if (!turnId || state.completedTurns.includes(turnId)) break;
         rememberMarker(state.completedTurns, turnId);
+        forgetTurnText(state, turnId);
         if (state.activeTurnId === turnId) {
           delete state.activeTurnId;
         }
@@ -2608,13 +2593,10 @@ function runtimeReduce(ctx, raw, frames) {
       }
       case "prompt/suggestion": {
         const suggestion = asText4(params.suggestion)?.trim();
-        if (!turnId || !suggestion || state.activeTurnId || state.lastSuccessfulTurnId !== turnId || state.suggestedTurns.includes(turnId)) {
+        if (!turnId || !suggestion || state.activeTurnId || state.lastSuccessfulTurnId !== turnId) {
           break;
         }
-        state.suggestedTurns.push(turnId);
-        if (state.suggestedTurns.length > 64) {
-          state.suggestedTurns.splice(0, state.suggestedTurns.length - 64);
-        }
+        delete state.lastSuccessfulTurnId;
         events.push({
           kind: "promptSuggestion",
           threadId,
@@ -2657,10 +2639,6 @@ function runtimeReduce(ctx, raw, frames) {
             events.push({ kind: "chatItem", threadId, item: row3 });
             break;
           }
-          const digest = textDigest(parsed.content);
-          if (stream?.finalized && stream.type === parsed.type && stream.bytes === bytes2 && stream.finalDigest === digest) {
-            break;
-          }
           const seq = stream?.seq ?? state.items[parsed.id]?.seq ?? ++state.seq;
           const ownerTurn = stream?.turnId ?? turnId;
           state.streamItems[parsed.id] = {
@@ -2668,9 +2646,9 @@ function runtimeReduce(ctx, raw, frames) {
             type: parsed.type,
             ...ownerTurn ? { turnId: ownerTurn } : {},
             bytes: bytes2,
-            finalized: true,
-            finalDigest: digest
+            finalized: true
           };
+          if (ownerTurn && state.completedTurns.includes(ownerTurn)) delete state.streamItems[parsed.id];
           boundStreamItems(state.streamItems);
           const row2 = {
             ...parsed,
@@ -2680,7 +2658,6 @@ function runtimeReduce(ctx, raw, frames) {
           events.push({ kind: "chatItem", threadId, item: row2 });
           break;
         }
-        if (state.items[parsed.id]?.settledDigest === rowDigest(parsed)) break;
         const row = stampSettled(state, parsed, turnId);
         events.push({ kind: "chatItem", threadId, item: row });
         break;
@@ -2978,12 +2955,14 @@ function runtimeReduce(ctx, raw, frames) {
         delete state.lastSuccessfulTurnId;
         const message = asText4(params.message) ?? asText4(asObject4(params.error).message);
         if (message) {
+          const billing = billingRefusal({ error: params.errorKind, message: { content: [{ type: "text", text: message }] } });
           const row = stampSettled(state, {
             id: `${turnId ?? "runtime"}:error`,
             seq: state.seq + 1,
             type: "system",
             content: message,
-            systemSubtype: "api_error"
+            systemSubtype: "api_error",
+            ...billing ? { toolInput: { apiError: "billing", ...billing.action_url ? { actionUrl: billing.action_url } : {} } } : {}
           }, turnId);
           events.push({ kind: "chatItem", threadId, item: row });
         }
@@ -3333,6 +3312,20 @@ function runtimePlan(ctx, op) {
         { threadId: op.threadId }
       );
     case "submitTurn": {
+      if (op.activeTurnId) {
+        return rpcRequest(
+          "turn/steer",
+          {
+            threadId: op.threadId,
+            turnId: op.activeTurnId,
+            sendId: op.sendId,
+            prompt: op.input.text,
+            attachments: op.input.attachments
+          },
+          { stage: "turn/steer" },
+          { threadId: op.threadId, turnId: op.activeTurnId }
+        );
+      }
       const turnId = `${op.threadId}:turn:${op.sendId}`;
       return rpcRequest(
         "turn/start",
@@ -3516,6 +3509,7 @@ function runtimeResponse(ctx, op, rawState, reply) {
           ...asText5(value.binaryVersion) ? { binaryVersion: asText5(value.binaryVersion) } : {},
           ...asText5(value.agentName) ? { agentName: asText5(value.agentName) } : {},
           midTurnInput: value.midTurnInput === true,
+          ...value.midTurnInput === true ? { midTurnReply: "queued" } : {},
           sessionCapabilities: {
             compact: caps.compact === true,
             ...asText5(caps.compactCommand) ? { compactCommand: asText5(caps.compactCommand) } : {},
@@ -3599,7 +3593,15 @@ function runtimeResponse(ctx, op, rawState, reply) {
       };
     }
     case "submitTurn": {
+      if (state.stage === "turn/steer") {
+        if (value.queued !== true || value.threadId !== op.threadId || value.sendId !== op.sendId) {
+          return refused("Claude did not confirm it queued this message", "protocol_error", false);
+        }
+        return { kind: "complete", result: { kind: "turnAccepted", threadId: op.threadId, sendId: op.sendId } };
+      }
       const turnId = asText5(value.turnId) ?? asText5(state.turnId);
+      const status = asText5(value.status);
+      const ended = status === "completed" || status === "interrupted" || status === "failed";
       return {
         kind: "complete",
         result: {
@@ -3607,7 +3609,17 @@ function runtimeResponse(ctx, op, rawState, reply) {
           threadId: op.threadId,
           sendId: op.sendId,
           ...turnId ? { turnId } : {}
-        }
+        },
+        // The SDK host answers a prompt only after its turn; the host drops an end it already has.
+        ...turnId && ended ? {
+          events: [{
+            kind: "turnState",
+            threadId: op.threadId,
+            turnId,
+            state: "idle",
+            ...status === "completed" ? {} : { detail: status }
+          }]
+        } : {}
       };
     }
     case "interrupt":

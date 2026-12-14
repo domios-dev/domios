@@ -20,13 +20,14 @@ pub(super) mod admission;
 mod frame;
 pub(super) mod http;
 use admission::{admit, Admission, AdmissionInput};
-use frame::{read_frame, Inbound, INBOUND_FRAME_LIMIT};
+use frame::{read_frame, Inbound, Origin, INBOUND_FRAME_LIMIT};
 
 pub type Reply = Result<Value, RpcFailure>;
 type Pending = oneshot::Sender<Result<TurnReply, RuntimeFailure>>;
 type PendingResponse = oneshot::Receiver<Result<TurnReply, RuntimeFailure>>;
 type WriteReceipt = oneshot::Receiver<Result<(), RuntimeFailure>>;
 
+#[derive(Clone)]
 pub(super) struct TurnReply {
     pub result: Reply,
     pub through: u64,
@@ -82,6 +83,11 @@ impl WriteWitness {
     /// Exact own-session echo of this request's prompt: admission proof independent of the reply.
     pub(super) fn own_echo(&self) {
         self.apply(AdmissionInput::OwnEcho);
+    }
+    /// The request's own reply already proved its write.
+    pub(super) fn prove_written(&self) {
+        self.begin(0);
+        self.finish(Ok(()));
     }
     fn finish(&self, result: Result<(), RuntimeFailure>) {
         self.apply(match result {
@@ -276,7 +282,25 @@ impl Client {
             loop {
                 let inbound = tokio::select! { _ = ended.changed() => break, frame = read_frame(&mut reader) => frame };
                 let frame = match inbound.and_then(|frame| frame.ok_or(RuntimeFailure::PipeEof)) {
-                    Ok(Inbound::Text(text)) => decode_redacted(&text, &credential),
+                    Ok(Inbound::Text(text)) => {
+                        match decode_redacted(&text, &credential) {
+                            Ok(frame) => Ok(frame),
+                            Err(reason) => {
+                                let origin = frame::origin(text.as_bytes());
+                                match receiver.skip_malformed(text.len(), origin, reason) {
+                                    Ok(()) => continue,
+                                    Err(reason) => Err(reason),
+                                }
+                            }
+                        }
+                    }
+                    Ok(Inbound::Malformed { bytes, origin }) => {
+                        let reason = RuntimeFailure::InvalidFrame("Line is not UTF-8".into());
+                        match receiver.skip_malformed(bytes, origin, reason) {
+                            Ok(()) => continue,
+                            Err(reason) => Err(reason),
+                        }
+                    }
                     Ok(Inbound::Oversized(Some(id))) => Ok(WireFrame::Response {
                         id,
                         result: Err(response_too_large(
@@ -352,6 +376,36 @@ impl Client {
         }
     }
 
+    /// Drops one unreadable line unless it may be a reply a caller still waits for.
+    fn skip_malformed(
+        &self,
+        bytes: usize,
+        origin: Origin,
+        reason: RuntimeFailure,
+    ) -> Result<(), RuntimeFailure> {
+        // An error without an id answers a request this client cannot name.
+        let origin = match reason {
+            RuntimeFailure::ProtocolError { .. } => Origin::Unclear,
+            _ => origin,
+        };
+        match origin {
+            Origin::Reply(id) => {
+                self.ingest(WireFrame::Response {
+                    id,
+                    result: Err(response_unreadable(bytes)),
+                });
+            }
+            Origin::Unclear if !self.0.state.lock().pending.is_empty() => return Err(reason),
+            Origin::Event | Origin::Unclear => self.note_stream_gap(),
+            Origin::Unrelated => {
+                log::debug!("[runtime-rpc] skipped {bytes} bytes outside the protocol");
+                return Ok(());
+            }
+        }
+        log::warn!("[runtime-rpc] skipped one malformed line of {bytes} bytes");
+        Ok(())
+    }
+
     fn note_stream_gap(&self) {
         let _ = self.0.events.send(Ingress {
             frame: None,
@@ -410,7 +464,7 @@ impl Client {
             .map_err(|_| RuntimeFailure::Deadline)?
             .map_err(|_| RuntimeFailure::PipeEof)?;
         drop(pending);
-        result.map(|reply| reply.result)
+        readable(result?.result)
     }
 
     pub(crate) async fn request_with_timeout(
@@ -424,7 +478,7 @@ impl Client {
             .map_err(|_| RuntimeFailure::Deadline)?
             .map_err(|_| RuntimeFailure::PipeEof)?;
         drop(pending);
-        result.map(|reply| reply.result)
+        readable(result?.result)
     }
 
     /// A launch is warm once one of its turn requests was admitted; until then the first prompt
@@ -606,6 +660,40 @@ impl Drop for PendingRequest {
 const EVENT_BUFFER: usize = 8192;
 const OUTBOUND_FRAME_LIMIT: usize = 16 * 1024 * 1024;
 const RESPONSE_TOO_LARGE: i64 = -32010;
+const RESPONSE_UNREADABLE: i64 = -32015;
+
+fn response_unreadable(bytes: usize) -> RpcFailure {
+    RpcFailure {
+        code: RESPONSE_UNREADABLE,
+        message: "Runtime reply could not be read".into(),
+        data: Some(json!({"kind":"response_unreadable","bytes":bytes})),
+    }
+}
+
+/// This host made the error itself: a reply arrived, but its content is lost.
+pub(super) fn unreadable(error: &RpcFailure) -> bool {
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data["kind"].as_str())
+        .is_some_and(|kind| {
+            [
+                "response_unreadable",
+                "response_too_large",
+                "reply_lost_after_evidence",
+            ]
+            .contains(&kind)
+        })
+}
+
+fn readable(reply: Reply) -> Result<Reply, RuntimeFailure> {
+    match reply {
+        Err(error) if error.code == RESPONSE_UNREADABLE && unreadable(&error) => {
+            Err(RuntimeFailure::InvalidFrame(error.message))
+        }
+        reply => Ok(reply),
+    }
+}
 
 fn response_too_large(boundary: &str, limit: usize, message: &str) -> RpcFailure {
     RpcFailure {

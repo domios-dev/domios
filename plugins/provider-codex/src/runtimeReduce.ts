@@ -14,7 +14,7 @@ import { codexReportedSettings } from "./runtimeSettings";
 import { abandonOpenTurn, interruptPendingCalls, runningCallStatus, stampToolLifecycle, type RuntimeItem } from "./runtimeAbandonedTurns";
 import { recordAgentAction, reduceRuntimeAgents, type RuntimeAgents } from "./runtimeAgents";
 import { threadStatus, turnOutcome, requestDetail, withDetail } from "./runtimeTurnStatus";
-import { compactState, isRetired, markClosed, markOpen } from "./runtimeStateBudget";
+import { canExtend, compactState, markClosed, markOpen } from "./runtimeStateBudget";
 import { budgetReduction } from "./runtimeBatchBudget";
 
 interface ReduceState {
@@ -37,13 +37,12 @@ interface ReduceState {
   agents?:RuntimeAgents;
   compacting?:string;
   open?:string[];
-  retired?:string[];
 }
 function copyReducerState(state: ReduceState): ReduceState {
   const items: Record<string,RuntimeItem> = Object.create(null);
   for (const [id,row] of Object.entries(state.items)) items[id] = {...row};
   const copy: ReduceState = {...state,items,completed:[...state.completed],compacted:[...state.compacted],evidenced:[...state.evidenced]};
-  for (const key of ["questions","abandoned","childCompleted","open","retired"] as const) {
+  for (const key of ["questions","abandoned","childCompleted","open"] as const) {
     const values = state[key];
     if (values) copy[key] = [...values];
   }
@@ -130,11 +129,9 @@ function mapItem(state: ReduceState, method: string, params: Record<string,unkno
   const raw = object(params.item);
   const id = text(raw.id) ?? text(params.itemId);
   if (!id) return undefined;
-  const stored = state.items[id];
-  const retired = isRetired(state,id);
-  const previous = retired ? undefined : stored;
+  const previous = state.items[id];
   if (method === "item/started" || method === "item/completed") {
-    if (method === "item/started" && stored?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(stored.toolStatus))) {
+    if (method === "item/started" && previous?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(previous.toolStatus))) {
       return undefined;
     }
     if (method === "item/started") markOpen(state,id); else markClosed(state,id);
@@ -142,9 +139,8 @@ function mapItem(state: ReduceState, method: string, params: Record<string,unkno
     return row ? stamp(state,stampToolLifecycle(row,previous,method,params),params) : undefined;
   }
   const delta = text(params.delta) ?? text(params.message);
-  if (!delta || retired || isClosedToolItem(previous)) return undefined;
-  markOpen(state,id);
-  const row: ChatMsg = previous ? {...previous} : {id,seq:state.seq + 1,type:"assistant",content:""};
+  if (!delta || !canExtend(state,id) || isClosedToolItem(previous)) return undefined;
+  const row: ChatMsg = {...previous};
   switch (method) {
     case "item/agentMessage/delta": case "item/plan/delta": row.type = "assistant"; row.content += delta; break;
     case "item/reasoning/textDelta": case "item/reasoning/summaryTextDelta": row.type = "thinking"; row.collapsed = true; row.content += delta; break;
@@ -280,7 +276,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
       }
       case "item/fileChange/patchUpdated": {
         const id = text(params.itemId);
-        if (!id || !Array.isArray(params.changes) || isRetired(state,id)) break;
+        if (!id || !Array.isArray(params.changes) || !canExtend(state,id)) break;
         const previous = state.items[id];
         const row = runtimeItem({id,type:"fileChange",changes:params.changes,status:"inProgress"},state.seq+1,previous);
         if (!row) break;
@@ -341,7 +337,12 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
           state.agents ??= {rows:Object.create(null),ordinal:0};
           const agents = reduceRuntimeAgents(state.agents,state.items,state.parents!,threadId,rawItem,state.seq+1);
           if (agents) {
-            for (const activity of agents) events.push({kind:"chatItem",threadId,item:stamp(state,activity,params)});
+            const owners = new Set(Object.values(state.agents.rows));
+            for (const activity of agents) {
+              events.push({kind:"chatItem",threadId,item:stamp(state,activity,params)});
+              if (frame.method === "item/completed") markClosed(state,activity.id);
+              else if (!owners.has(activity.id)) markOpen(state,activity.id);
+            }
             continue;
           }
         }
@@ -367,7 +368,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         }
         const reasoningId = text(rawItem.id) ?? text(params.itemId);
         if (reasoningId && (rawItem.type === "reasoning" || frame.method.startsWith("item/reasoning/"))) {
-          if (frame.method !== "item/completed" && isRetired(state,reasoningId)) continue;
+          if (frame.method.startsWith("item/reasoning/") && !canExtend(state,reasoningId)) continue;
           state.reasoning ??= {};
           const parts = state.reasoning[reasoningId] ?? {summary:[],content:[]};
           state.reasoning[reasoningId] = parts;

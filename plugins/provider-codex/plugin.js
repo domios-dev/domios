@@ -2554,20 +2554,34 @@ function nextCursor(value, previous) {
   if (next && (next.length > 4096 || next === previous)) failure("History RPC cursor did not advance");
   return next;
 }
-function finish(op, items, openItems, questions, next) {
-  return { kind: "complete", result: {
-    kind: "historyPage",
-    threadId: op.threadId,
-    order: "desc",
-    items,
-    openItems,
-    ...questions.length ? { questions } : {},
-    ...next ? { nextCursor: encode(next) } : {}
-  } };
+function finish(op, items, openItems, questions, next, ended) {
+  return {
+    kind: "complete",
+    result: {
+      kind: "historyPage",
+      threadId: op.threadId,
+      order: "desc",
+      items,
+      openItems,
+      ...questions.length ? { questions } : {},
+      ...next ? { nextCursor: encode({ ...next, ended: void 0 }) } : {}
+    },
+    ...ended ? { events: [{ kind: "turnState", threadId: op.threadId, turnId: ended.id, state: "idle", ...ended.detail ? { detail: ended.detail } : {} }] } : {}
+  };
 }
-function pagedHistoryResponse(op, raw, reply) {
+function endedTurn(state, turn, activeTurnId) {
+  if (state.cursor !== null || !activeTurnId || turn.id !== activeTurnId || !["completed", "interrupted", "failed"].includes(String(turn.status))) return void 0;
+  const detail = turnOutcome(turn);
+  return { id: activeTurnId, ...detail ? { detail } : {} };
+}
+function pagedHistoryResponse(op, raw, reply, activeTurnId) {
   const state = raw;
   if (state.thread !== op.threadId) failure("History checkpoint differs from bound thread");
+  if (state.confirm) {
+    const thread = reply.kind === "success" ? object2(object2(reply.value).thread) : {};
+    const idle = thread.id === op.threadId && threadStatus(thread.status)?.state === "idle";
+    return { kind: "continue", plan: pagedHistoryPlan({ ...op, cursor: encode({ ...state, confirm: void 0, ended: idle ? state.ended : void 0 }) }) };
+  }
   if (reply.kind === "error") {
     const smaller = object2(reply.error.data).historyPageLimit;
     if (state.stage === "items" && reply.error.code === -32097 && typeof smaller === "number" && Number.isSafeInteger(smaller) && smaller >= 1 && smaller < (state.historyItemLimit ?? 16)) {
@@ -2596,6 +2610,11 @@ function pagedHistoryResponse(op, raw, reply) {
       nextTurn: next,
       turn: { id: String(turn.id), status: turn.status === "inProgress" ? "inProgress" : "completed", startedAt: typeof turn.startedAt === "number" && Number.isFinite(turn.startedAt) ? turn.startedAt : null }
     };
+    const ended = endedTurn(state, turn, activeTurnId);
+    if (ended) return { kind: "continue", plan: {
+      action: { kind: "request", call: { method: "thread/read", params: { threadId: op.threadId, includeTurns: false } } },
+      state: { ...position2, ended, confirm: true }
+    } };
     return { kind: "continue", plan: pagedHistoryPlan({ ...op, cursor: encode(position2) }) };
   }
   if (value.data.length > (state.historyItemLimit ?? 16)) failure("History item page exceeds requested limit");
@@ -2610,14 +2629,14 @@ function pagedHistoryResponse(op, raw, reply) {
     const active = state.turn.status === "inProgress" && state.turn.startedAt != null && record6.completedAtMs == null && !["completed", "failed", "interrupted", "declined"].includes(String(object2(item).status));
     const opened = active ? rows2.map((item2) => ({ turnId: state.turn.id, item: item2 })) : [];
     const used = serializedBytes({ rows: rows2, opened, questions: nextQuestions });
-    if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index });
+    if (bytes2 + used > HISTORY_CHUNK_BYTES && index > offset) return finish(op, items, openItems, questions, { ...state, offset: index }, state.ended);
     bytes2 += used;
     items.unshift(...rows2);
     openItems.unshift(...opened);
     questions = nextQuestions;
   }
   const position = next ? { ...state, cursor: next, offset: 0 } : { pager: 1, thread: op.threadId, stage: state.nextTurn ? "turns" : "goal", cursor: state.nextTurn ?? null };
-  return finish(op, items, openItems, questions, position);
+  return finish(op, items, openItems, questions, position, state.ended);
 }
 
 // plugins/provider-codex/src/runtimeLogin.ts
@@ -3362,8 +3381,8 @@ function reduceRuntimeAgents(state, items, parents, parent, raw, seq) {
 var STATE_TEXT_CAP = 16 * 1024;
 var STATE_TOTAL_BUDGET = 192 * 1024;
 var EVENT_TEXT_CAP = 256 * 1024;
-var RETIRED_ROW_CAP = 256;
 var ID_LIST_CAP = 128;
+var FINISHED_AGENT_CAP = 32;
 var TRUNCATED = "[earlier output truncated]\n";
 var HEAVY = ["content", "toolResult", "toolDetail"];
 function capText(value, cap) {
@@ -3411,8 +3430,14 @@ function capRow(row3, cap) {
   }
   return capped ?? row3;
 }
-function isRetired(state, id) {
-  return !!state.retired?.includes(id);
+var KEPT = /* @__PURE__ */ new Set(["id", "seq", "type", "toolInput", ...HEAVY]);
+function capCopy(row3, cap) {
+  const capped = capRow(row3, cap);
+  const heavy = Object.keys(capped).filter((key) => !KEPT.has(key) && size(capped[key]) > cap);
+  if (!heavy.length) return capped;
+  const copy = { ...capped };
+  for (const key of heavy) delete copy[key];
+  return copy;
 }
 function markOpen(state, id) {
   if (!(state.open ?? (state.open = [])).includes(id)) state.open.push(id);
@@ -3421,17 +3446,14 @@ function markClosed(state, id) {
   if (state.open) state.open = state.open.filter((open) => open !== id);
   if (state.reasoning) delete state.reasoning[id];
 }
-function retire(row3) {
-  const slim = { id: row3.id, seq: row3.seq, type: row3.type, content: "" };
-  if (row3.timestamp) slim.timestamp = row3.timestamp;
-  if (row3.toolFlowId) slim.toolFlowId = row3.toolFlowId;
-  if (row3.toolStatus) slim.toolStatus = row3.toolStatus;
-  return slim;
+function canExtend(state, id) {
+  return !!state.open?.includes(id) && !!state.items[id];
 }
 function tail(values) {
   return values && values.length > ID_LIST_CAP ? values.slice(values.length - ID_LIST_CAP) : values;
 }
 function compactState(state) {
+  boundAgents(state);
   const agents = new Set(Object.values(state.agents?.rows ?? {}));
   const done = new Set(state.completed);
   const open = new Set((state.open ?? []).filter((id) => {
@@ -3439,20 +3461,11 @@ function compactState(state) {
     return row3 && (!row3.toolStatus || row3.toolStatus === "running") && !(row3.toolFlowId && done.has(row3.toolFlowId));
   }));
   state.open = [...open];
-  const retired = new Set(state.retired ?? []);
   for (const [id, row3] of Object.entries(state.items)) {
     if (agents.has(id)) continue;
-    if (row3.toolStatus === "running" || open.has(id)) {
-      state.items[id] = capRow(row3, STATE_TEXT_CAP);
-      retired.delete(id);
-    } else {
-      state.items[id] = retire(row3);
-      retired.add(id);
-    }
+    if (row3.toolStatus === "running" || open.has(id)) state.items[id] = capCopy(row3, STATE_TEXT_CAP);
+    else forget(state, id);
   }
-  const order = [...retired].filter((id) => state.items[id]).sort((a, b) => state.items[a].seq - state.items[b].seq);
-  for (const id of order.slice(0, Math.max(0, order.length - RETIRED_ROW_CAP))) delete state.items[id];
-  state.retired = order.slice(Math.max(0, order.length - RETIRED_ROW_CAP));
   for (const parts of Object.values(state.reasoning ?? {})) {
     parts.summary = parts.summary.map((part) => capText(part, STATE_TEXT_CAP));
     parts.content = parts.content.map((part) => capText(part, STATE_TEXT_CAP));
@@ -3463,25 +3476,48 @@ function compactState(state) {
   state.questions = tail(state.questions);
   state.abandoned = tail(state.abandoned);
   state.childCompleted = tail(state.childCompleted);
-  fitTotal(state);
+  const idle = Object.keys(state.parents ?? {}).filter((child) => !state.childActive?.[child]);
+  for (const child of idle.slice(0, Math.max(0, idle.length - ID_LIST_CAP))) delete state.parents[child];
+  fitTotal(state, agents);
 }
 var MIN_RUNNING_CAP = 1024;
-function fitTotal(state) {
-  if (utf8Bytes2(JSON.stringify(state)) <= STATE_TOTAL_BUDGET) return;
-  const retiredOrder = () => (state.retired ?? []).filter((id) => state.items[id]);
-  while (retiredOrder().length > 0 && utf8Bytes2(JSON.stringify(state)) > STATE_TOTAL_BUDGET) {
-    const drop = retiredOrder().slice(0, Math.max(1, Math.ceil(retiredOrder().length / 4)));
-    for (const id of drop) delete state.items[id];
-    state.retired = retiredOrder();
-  }
-  for (let cap = STATE_TEXT_CAP / 2; cap >= MIN_RUNNING_CAP; cap = Math.floor(cap / 2)) {
-    if (utf8Bytes2(JSON.stringify(state)) <= STATE_TOTAL_BUDGET) return;
-    for (const [id, row3] of Object.entries(state.items)) state.items[id] = capRow(row3, cap);
+var size = (value) => utf8Bytes2(JSON.stringify(value) ?? "");
+function forget(state, id) {
+  delete state.items[id];
+  if (state.open) state.open = state.open.filter((open) => open !== id);
+  if (state.reasoning) delete state.reasoning[id];
+}
+function fitTotal(state, agents) {
+  if (size(state) <= STATE_TOTAL_BUDGET) return;
+  for (let cap = STATE_TEXT_CAP / 2; size(state) > STATE_TOTAL_BUDGET && cap >= MIN_RUNNING_CAP; cap = Math.floor(cap / 2)) {
+    for (const [id, row3] of Object.entries(state.items)) state.items[id] = capCopy(row3, cap);
     for (const parts of Object.values(state.reasoning ?? {})) {
       parts.summary = parts.summary.map((part) => capText(part, cap));
       parts.content = parts.content.map((part) => capText(part, cap));
     }
   }
+  let excess = size(state) - STATE_TOTAL_BUDGET;
+  if (excess <= 0) return;
+  excess += STATE_TOTAL_BUDGET / 4;
+  const copies = Object.keys(state.items).filter((id) => !agents.has(id)).map((id) => ({ id, bytes: size({ [id]: state.items[id] }) + size(state.reasoning?.[id] ?? "") })).sort((a, b) => b.bytes - a.bytes);
+  for (const { id, bytes: bytes2 } of copies) {
+    if (excess <= 0) return;
+    forget(state, id);
+    excess -= bytes2;
+  }
+  for (const [agent, id] of Object.entries(state.agents?.rows ?? {})) {
+    if (excess <= 0) return;
+    excess -= size({ [id]: state.items[id], [agent]: id });
+    forgetAgent(state, agent, id);
+  }
+}
+function forgetAgent(state, agent, id) {
+  delete state.items[id];
+  delete state.agents.rows[agent];
+}
+function boundAgents(state) {
+  const finished = Object.entries(state.agents?.rows ?? {}).filter(([, id]) => ["completed", "failed", "interrupted", "closed"].includes(String(state.items[id]?.toolInput?.agent_state)));
+  for (const [agent, id] of finished.slice(0, Math.max(0, finished.length - FINISHED_AGENT_CAP))) forgetAgent(state, agent, id);
 }
 
 // plugins/provider-codex/src/runtimeBatchBudget.ts
@@ -3537,7 +3573,7 @@ function copyReducerState(state) {
   const items = /* @__PURE__ */ Object.create(null);
   for (const [id, row3] of Object.entries(state.items)) items[id] = { ...row3 };
   const copy = { ...state, items, completed: [...state.completed], compacted: [...state.compacted], evidenced: [...state.evidenced] };
-  for (const key of ["questions", "abandoned", "childCompleted", "open", "retired"]) {
+  for (const key of ["questions", "abandoned", "childCompleted", "open"]) {
     const values = state[key];
     if (values) copy[key] = [...values];
   }
@@ -3621,11 +3657,9 @@ function mapItem(state, method, params) {
   const raw = object2(params.item);
   const id = text2(raw.id) ?? text2(params.itemId);
   if (!id) return void 0;
-  const stored = state.items[id];
-  const retired = isRetired(state, id);
-  const previous = retired ? void 0 : stored;
+  const previous = state.items[id];
   if (method === "item/started" || method === "item/completed") {
-    if (method === "item/started" && stored?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(stored.toolStatus))) {
+    if (method === "item/started" && previous?.type === "tool_call" && TERMINAL_ITEM_STATUSES.has(String(previous.toolStatus))) {
       return void 0;
     }
     if (method === "item/started") markOpen(state, id);
@@ -3634,9 +3668,8 @@ function mapItem(state, method, params) {
     return row4 ? stamp(state, stampToolLifecycle(row4, previous, method, params), params) : void 0;
   }
   const delta = text2(params.delta) ?? text2(params.message);
-  if (!delta || retired || isClosedToolItem(previous)) return void 0;
-  markOpen(state, id);
-  const row3 = previous ? { ...previous } : { id, seq: state.seq + 1, type: "assistant", content: "" };
+  if (!delta || !canExtend(state, id) || isClosedToolItem(previous)) return void 0;
+  const row3 = { ...previous };
   switch (method) {
     case "item/agentMessage/delta":
     case "item/plan/delta":
@@ -3799,7 +3832,7 @@ function runtimeReduce(ctx, raw, frames) {
       }
       case "item/fileChange/patchUpdated": {
         const id = text2(params.itemId);
-        if (!id || !Array.isArray(params.changes) || isRetired(state, id)) break;
+        if (!id || !Array.isArray(params.changes) || !canExtend(state, id)) break;
         const previous = state.items[id];
         const row3 = runtimeItem({ id, type: "fileChange", changes: params.changes, status: "inProgress" }, state.seq + 1, previous);
         if (!row3) break;
@@ -3866,7 +3899,12 @@ function runtimeReduce(ctx, raw, frames) {
           state.agents ?? (state.agents = { rows: /* @__PURE__ */ Object.create(null), ordinal: 0 });
           const agents = reduceRuntimeAgents(state.agents, state.items, state.parents, threadId, rawItem, state.seq + 1);
           if (agents) {
-            for (const activity of agents) events.push({ kind: "chatItem", threadId, item: stamp(state, activity, params) });
+            const owners = new Set(Object.values(state.agents.rows));
+            for (const activity of agents) {
+              events.push({ kind: "chatItem", threadId, item: stamp(state, activity, params) });
+              if (frame.method === "item/completed") markClosed(state, activity.id);
+              else if (!owners.has(activity.id)) markOpen(state, activity.id);
+            }
             continue;
           }
         }
@@ -3892,7 +3930,7 @@ function runtimeReduce(ctx, raw, frames) {
         }
         const reasoningId = text2(rawItem.id) ?? text2(params.itemId);
         if (reasoningId && (rawItem.type === "reasoning" || frame.method.startsWith("item/reasoning/"))) {
-          if (frame.method !== "item/completed" && isRetired(state, reasoningId)) continue;
+          if (frame.method.startsWith("item/reasoning/") && !canExtend(state, reasoningId)) continue;
           state.reasoning ?? (state.reasoning = {});
           const parts = state.reasoning[reasoningId] ?? { summary: [], content: [] };
           state.reasoning[reasoningId] = parts;
@@ -4154,9 +4192,9 @@ function respondOperation(ctx, op, raw, reply) {
     return { kind: "complete", result: { kind: "historyPage", threadId: op.threadId, items: [], openItems: [], ...op.order ? { order: op.order } : {} } };
   }
   if (op.kind === "readHistory" && state.pager === 1) {
-    if (reply.kind === "error" && reply.error.code === -32601 && ["turns", "items"].includes(String(state.stage)))
+    if (reply.kind === "error" && reply.error.code === -32601 && !state.confirm && ["turns", "items"].includes(String(state.stage)))
       return historyComplete(op, { items: [], openItems: [] });
-    return pagedHistoryResponse(op, state, reply);
+    return pagedHistoryResponse(op, state, reply, ctx.activeTurnId);
   }
   if (reply.kind === "error") {
     const model = op.kind === "openThread" && state.stage === "thread/start" || op.kind === "resumeThread" && state.stage === "thread/resume" || op.kind === "submitTurn" && state.stage === "turn/start" ? op.settings.model : void 0;
@@ -4421,6 +4459,7 @@ function classifyAccessError(error, record6) {
     const code = statusCode2(value);
     return code != null && match(code);
   });
+  if (named(["billing_error"])) return "billing";
   if (named(authExpiry)) return "auth_expiry";
   if (named(["authError"]) || prefixed("oauth_") || prefixed("authentication_") || status((code) => code === 401 || code === 403) || named(authentication)) return "authentication";
   if (named(usage2)) return "usage_limit";

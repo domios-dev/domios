@@ -297,6 +297,9 @@ pub struct RuntimeState {
     /// Declared by this process at initialize: input may join its running turn.
     #[serde(skip)]
     pub mid_turn_input: bool,
+    /// What the reply to such joined input proves.
+    #[serde(skip)]
+    pub mid_turn_reply: codeterm_plugin::agent_runtime::RuntimeMidTurnReply,
     #[serde(
         default,
         rename = "sessionCapabilities",
@@ -533,6 +536,7 @@ impl RuntimeState {
             access_failure: None,
             pending_load_notice: None,
             mid_turn_input: false,
+            mid_turn_reply: Default::default(),
             session_capabilities: None,
             pending_prompt_detail: None,
             thread_id,
@@ -549,6 +553,7 @@ impl RuntimeState {
             binary_version,
             agent_name,
             mid_turn_input,
+            mid_turn_reply,
             session_capabilities,
         } = result
         else {
@@ -559,6 +564,7 @@ impl RuntimeState {
         self.binary_version = binary_version;
         self.agent_name = agent_name;
         self.mid_turn_input = mid_turn_input;
+        self.mid_turn_reply = mid_turn_reply;
         self.session_capabilities = session_capabilities.filter(|caps| !caps.is_empty());
         Ok(())
     }

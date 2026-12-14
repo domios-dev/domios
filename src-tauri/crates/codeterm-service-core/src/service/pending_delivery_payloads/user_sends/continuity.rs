@@ -11,6 +11,8 @@ pub(crate) enum ReceiptState {
     #[serde(alias = "RpcRefused")]
     Uncertain,
     Delivered,
+    /// Written, then given back by the agent with proof that the model never read it.
+    Withdrawn,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -300,7 +300,11 @@ fn provider_root(data_root: &Path, provider: &str) -> Result<PathBuf, String> {
     Ok(data_root.join("provider-accounts").join(provider))
 }
 
-fn home_path(data_root: &Path, provider: &str, account: &str) -> Result<PathBuf, String> {
+pub(super) fn home_path(
+    data_root: &Path,
+    provider: &str,
+    account: &str,
+) -> Result<PathBuf, String> {
     if !codeterm_types::config::provider_accounts::valid_account_id(account) || account == "default"
     {
         return Err("A named account requires a non-default portable identity".into());

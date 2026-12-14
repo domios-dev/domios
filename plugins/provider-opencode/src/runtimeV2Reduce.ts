@@ -1,20 +1,17 @@
 import type {AgentEvent, ChatMsg, JsonValue, RuntimeContext, RuntimeFrame, RuntimeReduction} from "@codeterm/plugin-sdk";
-import {fail, json, object, text, utf8Length} from "./runtimeProtocol";
+import {json, object, text, utf8Length} from "./runtimeProtocol";
 import {binding, modelContextLimit} from "./runtimeState";
 import {contentId, toolId, v2Content} from "./runtimeV2Projection";
 import {partialJsonObject} from "./runtimeLiveWork";
 import {v2Prompt} from "./runtimeV2Requests";
-import {tailUnits} from "../../provider-shared/textCut";
+import {boundParts, storedPart, withoutTrimmed, type V2Part} from "./runtimeV2Bounds";
 import {v2LoginEvents} from "./runtimeV2Auth";
 import {classifiedTurnError, runtimeTurnErrorEvents} from "./turnErrors";
 import {durableSequence, exactInput, executionEnded, executionStarted, inputEvents, inputState, inputWitness, joinedInput, observeDurable, promotedInputs, type V2InputState} from "./runtimeV2Input";
 
-// `raw` is the streamed argument text of a tool whose call has not started yet.
-interface Part {seq:number;bytes:number;turn?:string;timestamp?:number;finished:boolean;part:Record<string,unknown>;shell?:{id:string;message:string};raw?:string}
 interface RetryState {statusLine:string;seq?:number}
 const RAW_INPUT_BYTES=64*1024;
-const STATE_OUTPUT_CHARS=16*1024;
-interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;model?:string;compacting?:boolean;compactionId?:string;compactionExecution?:string;retry?:RetryState;retryFloor?:number;parts:Record<string,Part>;inputs:V2InputState}
+interface State {protocol:"v2";epoch:number;nonce:string;thread:string;seq:number;seen:string[];evidenced:string[];completed:string[];pendingPrompts:string[];turn?:string;model?:string;compacting?:boolean;compactionId?:string;compactionExecution?:string;retry?:RetryState;retryFloor?:number;parts:Record<string,V2Part>;inputs:V2InputState}
 function current(ctx:RuntimeContext, raw:JsonValue):State {
   const old=object(raw);
   if (old.protocol !== "v2" || old.epoch !== ctx.epoch || old.nonce !== ctx.bindingNonce || old.thread !== ctx.threadId) return {protocol:"v2",epoch:ctx.epoch,nonce:ctx.bindingNonce,thread:ctx.threadId!,seq:ctx.restoredRowOrdinal ?? 0,seen:[],evidenced:[],completed:[],pendingPrompts:[],parts:Object.create(null),inputs:inputState()};
@@ -71,12 +68,6 @@ function toolRow(message:string, part:Record<string,unknown>, seq:number, finish
   }
   return row;
 }
-// Running output is re-sent whole by each progress event; state keeps only its tail.
-function storedPart(part:Record<string,unknown>):Record<string,unknown> {
-  const state=object(part.state), metadata=object(state.metadata);
-  if (typeof metadata.output !== "string" || metadata.output.length <= STATE_OUTPUT_CHARS) return part;
-  return {...part,state:{...state,metadata:{...metadata,output:tailUnits(metadata.output,STATE_OUTPUT_CHARS)}}};
-}
 export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly RuntimeFrame[]):RuntimeReduction {
   const loginEvents=v2LoginEvents(ctx,frames);
   if (!ctx.threadId) return {state:raw,events:loginEvents};
@@ -95,7 +86,7 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       if (typeof deadline === "number" && deadline <= exitedAt) continue;
       known.part.time={...time,deadline:exitedAt};
       const row=toolRow(known.shell.message,known.part,known.seq,false,known.timestamp);
-      if (row) emit(row);
+      if (row) emit(known.trimmed ? withoutTrimmed(row) : row);
       continue;
     }
     if ((text(data.sessionID) ?? text(object(data.form).sessionID)) !== ctx.threadId) continue;
@@ -278,7 +269,7 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
       if (known?.finished || !known && !finished && type !== "session.tool.input.started") continue;
       if (type === "session.tool.input.delta" || type === "session.tool.input.ended") {
         const status=object(known?.part.state).status;
-        if (!known || status !== "pending" && status !== "streaming") continue;
+        if (!known || known.trimmed || status !== "pending" && status !== "streaming") continue;
         const raw=type === "session.tool.input.ended" && typeof data.text === "string" ? data.text
           : (known.raw ?? "")+(typeof data.delta === "string" ? data.delta : "");
         if (utf8Length(raw) > RAW_INPUT_BYTES) {delete known.raw;streamedInputs.delete(rowId);continue;}
@@ -323,10 +314,11 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
         } else {
           noteProgress(ctx,state,activeTurn,durable,hasDurable,true,events);
         }
-        if (!name) {delete row.toolName;delete row.toolInput;}
-        emit(row);
+        if (!name) {delete row.toolName;delete row.toolKind;}
+        const trimmed=!name || known?.trimmed === true && type !== "session.tool.called";
+        emit(trimmed ? withoutTrimmed(row) : row);
         const partTurn=known?.turn ?? turn;
-        state.parts[rowId]={seq,bytes:0,...(partTurn ? {turn:partTurn} : {}),...(timestamp !== undefined ? {timestamp} : {}),finished,part:finished ? {} : storedPart(part),...(!finished && shell ? {shell} : {})};
+        state.parts[rowId]={seq,bytes:0,...(partTurn ? {turn:partTurn} : {}),...(timestamp !== undefined ? {timestamp} : {}),finished,part:finished ? {} : storedPart(part),...(!finished && shell ? {shell} : {}),...(!finished && trimmed ? {trimmed} : {})};
       }
     }
   }
@@ -339,17 +331,6 @@ export function v2Reduce(ctx:RuntimeContext, raw:JsonValue, frames:readonly Runt
   }
   events.push(...promotedInputs(ctx,state.inputs,state.evidenced,()=>++state.seq));
   state.evidenced=state.evidenced.slice(-256);state.completed=state.completed.slice(-256);
-  const keys=Object.keys(state.parts);for (const key of keys.slice(0,Math.max(0,keys.length-256))) delete state.parts[key];
-  // Keep identities and offsets when a running tool's arguments exhaust the state budget.
-  let bytes=utf8Length(JSON.stringify(state));
-  for (const entry of Object.values(state.parts)) {
-    if (bytes <= 240*1024) break;
-    if (entry.raw !== undefined) {bytes-=utf8Length(JSON.stringify(entry.raw))+8;delete entry.raw;}
-    const partState=object(entry.part.state);
-    if (partState.input === undefined) continue;
-    bytes-=utf8Length(JSON.stringify(partState.input))-2;
-    entry.part.state={...partState,input:{}};
-  }
-  if (bytes > 240*1024) fail("size_limit","OpenCode reducer state exceeds its bounded budget");
+  boundParts(state);
   return {state:json(state),events};
 }

@@ -444,3 +444,146 @@ fn classify_health_depends_only_on_auth_and_api_error() {
         Some(screen_auth)
     );
 }
+
+#[test]
+fn only_own_input_after_the_refusal_arms_progress_and_a_new_refusal_disarms_it() {
+    use crate::agent::chat_types::RichMessage;
+    let row = |session: &str, role: &str, api_error| RichMessage {
+        role: role.into(),
+        provider_session_id: Some(session.into()),
+        provider_observations: Some(SessionObservations {
+            api_error,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let refused = Some(ApiErrorKind::Authentication);
+    let mut signals = ProviderSignals::default();
+    observe_records(
+        &mut signals,
+        "own",
+        &[
+            row("own", "user", None),
+            row("own", "assistant", refused),
+            row("foreign", "user", None),
+        ],
+        false,
+    );
+    assert!(!signals.input_since_error);
+    observe_records(&mut signals, "own", &[row("own", "user", None)], false);
+    assert!(signals.input_since_error);
+    assert!(signals.access_lost());
+    observe_records(
+        &mut signals,
+        "own",
+        &[row("own", "assistant", refused)],
+        false,
+    );
+    assert!(!signals.input_since_error);
+}
+
+#[test]
+fn billing_is_announced_once_for_the_account_and_resolves_when_one_tab_works() {
+    use crate::service::test_fixture::ServiceFixture;
+    use codeterm_notification_core::contract::NotificationAction;
+    let (mut mux, _) = crate::multiplexer::state::MultiplexerState::new();
+    let workspace = mux.create_workspace("Fixture".into(), None).id;
+    let tabs: Vec<String> = (0..3)
+        .map(|_| mux.create_tab(&workspace).unwrap())
+        .collect();
+    for id in &tabs {
+        let tab = mux.get_tab_mut(id).unwrap();
+        tab.agent_type = Some("fixture".into());
+        tab.agent_session_id = Some(format!("session-{id}"));
+        tab.session_binding_nonce = Some("nonce".into());
+    }
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let refuse = |id: &str| {
+        observe_refusal(
+            svc,
+            id,
+            &format!("session-{id}"),
+            "nonce",
+            SessionObservations {
+                api_error: Some(ApiErrorKind::Billing),
+                action_url: Some("https://provider.test/settings/billing".into()),
+                turn_id: Some("turn".into()),
+                ..Default::default()
+            },
+        );
+    };
+    tabs.iter().for_each(|id| refuse(id));
+    let open = || {
+        svc.notif
+            .lock()
+            .list(false)
+            .into_iter()
+            .filter(|notice| !notice.resolved)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let notices = open();
+    assert_eq!(notices.len(), 1);
+    let actions = notices[0].actions.clone().unwrap();
+    assert!(matches!(&actions[0], NotificationAction::Url { value, .. }
+        if value == "https://provider.test/settings/billing"));
+    assert!(matches!(actions[1], NotificationAction::Answer { .. }));
+    for id in &tabs {
+        let state = svc.mux.read().get_tab(id).unwrap().provider_signals.clone();
+        assert!(state.access_lost());
+        assert_eq!(
+            state.access_state().unwrap().subtype,
+            Some(codeterm_types::pty::QuestionSubtype::Error)
+        );
+        assert_ne!(
+            classify(&state, None).unwrap().state,
+            TabState::WaitingOnAuth
+        );
+    }
+    observe_progress(svc, &tabs[1], &format!("session-{}", tabs[1]), "nonce");
+    assert!(open().is_empty());
+    refuse(&tabs[1]);
+    assert_eq!(open().len(), 1);
+}
+
+#[test]
+fn received_output_clears_the_state_only_after_new_input_on_the_same_terminal() {
+    use crate::agent::offline_state_classifier::StatusLine;
+    use crate::service::test_fixture::ServiceFixture;
+    let (mut mux, id) = crate::multiplexer::state::MultiplexerState::new();
+    let tab = mux.get_tab_mut(&id).unwrap();
+    tab.agent_session_id = Some("own".into());
+    tab.session_binding_nonce = Some("nonce".into());
+    tab.pty_id = Some("pty".into());
+    tab.provider_signals.api_error = Some(ApiErrorKind::Authentication);
+    let fixture = ServiceFixture::new(mux);
+    let svc = &fixture.service;
+    let status = |line: &str| StatusLine {
+        line: line.into(),
+        phase: None,
+        elapsed_ms: None,
+    };
+    let received = status("Working… (2s · ↓ 5 tokens)");
+    let lost = || {
+        svc.mux
+            .read()
+            .get_tab(&id)
+            .unwrap()
+            .provider_signals
+            .access_lost()
+    };
+    observe_status(svc, &id, "pty", &received);
+    assert!(lost());
+    svc.mux
+        .write()
+        .get_tab_mut(&id)
+        .unwrap()
+        .provider_signals
+        .input_since_error = true;
+    observe_status(svc, &id, "pty", &status("Working… (2s)"));
+    observe_status(svc, &id, "other-pty", &received);
+    assert!(lost());
+    observe_status(svc, &id, "pty", &received);
+    assert!(!lost());
+}

@@ -15,18 +15,28 @@ pub struct ProviderSignals {
     pub permission_mode: Option<PermissionMode>,
     #[serde(skip, default)]
     pub admitted_provider_incidents: Vec<String>,
+    /// The session recorded new input after `api_error`, so later output is not the refused turn's.
+    #[serde(skip, default)]
+    pub input_since_error: bool,
 }
 
 impl ProviderSignals {
     pub fn access_lost(&self) -> bool {
-        self.api_error == Some(ApiErrorKind::Authentication)
+        matches!(
+            self.api_error,
+            Some(ApiErrorKind::Authentication | ApiErrorKind::Billing)
+        )
     }
 
     pub fn access_state(&self) -> Option<crate::pty::AgentLiveState> {
         self.access_lost().then(|| {
             crate::pty::TabVerdict {
                 state: crate::pty::TimelineState::Question,
-                subtype: Some(crate::pty::QuestionSubtype::Auth),
+                subtype: Some(if self.api_error == Some(ApiErrorKind::Billing) {
+                    crate::pty::QuestionSubtype::Error
+                } else {
+                    crate::pty::QuestionSubtype::Auth
+                }),
             }
             .into()
         })
@@ -39,10 +49,14 @@ impl ProviderSignals {
             }
         }
         if (incoming.api_error.is_some() && !self.access_lost())
-            || incoming.api_error == Some(ApiErrorKind::Authentication)
+            || matches!(
+                incoming.api_error,
+                Some(ApiErrorKind::Authentication | ApiErrorKind::Billing)
+            )
             || incoming.clears_api_error
         {
             self.api_error = incoming.api_error;
+            self.input_since_error = false;
         }
         if incoming.permission_mode.is_some() {
             self.permission_mode = incoming.permission_mode;

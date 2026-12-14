@@ -407,6 +407,20 @@ export function runtimePlan(ctx: RuntimeContext, op: Operation): RuntimePlan {
         { threadId: op.threadId },
       );
     case "submitTurn": {
+      if (op.activeTurnId) {
+        return rpcRequest(
+          "turn/steer",
+          {
+            threadId: op.threadId,
+            turnId: op.activeTurnId,
+            sendId: op.sendId,
+            prompt: op.input.text,
+            attachments: op.input.attachments,
+          },
+          { stage: "turn/steer" },
+          { threadId: op.threadId, turnId: op.activeTurnId },
+        );
+      }
       const turnId = `${op.threadId}:turn:${op.sendId}`;
       return rpcRequest(
         "turn/start",
@@ -611,6 +625,7 @@ export function runtimeResponse(
           ...(asText(value.binaryVersion) ? { binaryVersion: asText(value.binaryVersion) } : {}),
           ...(asText(value.agentName) ? { agentName: asText(value.agentName) } : {}),
           midTurnInput: value.midTurnInput === true,
+          ...(value.midTurnInput === true ? { midTurnReply: "queued" as const } : {}),
           sessionCapabilities: {
             compact: caps.compact === true,
             ...(asText(caps.compactCommand) ? { compactCommand: asText(caps.compactCommand) } : {}),
@@ -694,7 +709,16 @@ export function runtimeResponse(
       };
     }
     case "submitTurn": {
+      if (state.stage === "turn/steer") {
+        if (value.queued !== true || value.threadId !== op.threadId || value.sendId !== op.sendId) {
+          return refused("Claude did not confirm it queued this message", "protocol_error", false);
+        }
+        // No turn id: the CLI only queued it, and user/delivered proves when the model read it.
+        return { kind: "complete", result: { kind: "turnAccepted", threadId: op.threadId, sendId: op.sendId } };
+      }
       const turnId = asText(value.turnId) ?? asText(state.turnId);
+      const status = asText(value.status);
+      const ended = status === "completed" || status === "interrupted" || status === "failed";
       return {
         kind: "complete",
         result: {
@@ -703,6 +727,16 @@ export function runtimeResponse(
           sendId: op.sendId,
           ...(turnId ? { turnId } : {}),
         },
+        // The SDK host answers a prompt only after its turn; the host drops an end it already has.
+        ...(turnId && ended ? {
+          events: [{
+            kind: "turnState" as const,
+            threadId: op.threadId,
+            turnId,
+            state: "idle" as const,
+            ...(status === "completed" ? {} : { detail: status }),
+          }],
+        } : {}),
       };
     }
     case "interrupt":

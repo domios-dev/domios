@@ -51,6 +51,12 @@ pub(super) struct Decoder {
     size: usize,
     carriage: bool,
     comment: bool,
+    skipping: Option<Skip>,
+}
+
+/// Position inside an event that is dropped up to its closing blank line.
+struct Skip {
+    at_line_start: bool,
 }
 
 impl Decoder {
@@ -61,14 +67,31 @@ impl Decoder {
         }
         self.carriage = byte == b'\r';
         let end_of_line = matches!(byte, b'\r' | b'\n');
+        if let Some(skip) = &mut self.skipping {
+            if end_of_line && skip.at_line_start {
+                self.skipping = None;
+            } else {
+                skip.at_line_start = end_of_line;
+            }
+            return Ok(None);
+        }
         if self.comment || (self.line.is_empty() && byte == b':') {
             self.comment = !end_of_line;
             return Ok(None);
         }
         self.size += 1;
         if self.size > EVENT_LIMIT {
+            let event_type = self.event_name();
+            let ended = end_of_line && self.line.is_empty();
+            *self = Self {
+                carriage: self.carriage,
+                skipping: (!ended).then_some(Skip {
+                    at_line_start: end_of_line,
+                }),
+                ..Self::default()
+            };
             return Err(RuntimeFailure::SseEventTooLarge {
-                event_type: self.event_name(),
+                event_type,
                 limit_bytes: EVENT_LIMIT,
             });
         }
@@ -161,36 +184,45 @@ pub(super) async fn consume(
     declaration: &RuntimeHttpSse,
     password: &str,
     pending: &Mutex<requests::Requests>,
-) -> Result<(), RuntimeFailure> {
+) {
     let mut decoder = Decoder::default();
     while let Ok(Some(chunk)) = response.chunk().await {
         for byte in chunk {
-            let Some(data) = decoder.push(byte).map_err(|mut reason| {
-                if let RuntimeFailure::SseEventTooLarge { event_type, .. } = &mut reason {
-                    *event_type = event_type.replace(password, "[redacted]");
+            let data = match decoder.push(byte) {
+                Ok(Some(data)) => data,
+                Ok(None) => continue,
+                Err(reason) => {
+                    let reason = reason.to_string().replace(password, "[redacted]");
+                    skip_event(client, &reason);
+                    continue;
                 }
-                reason
-            })?
-            else {
-                continue;
             };
+            let bytes = data.len();
             let parse = |data: Vec<u8>, password: &str| -> Result<Value, RuntimeFailure> {
                 let mut params = parse_event(&data)?;
                 redact_value(&mut params, password);
                 Ok(params)
             };
-            let params = if data.len() <= INLINE_JSON_LIMIT {
-                parse(data, password)?
+            let params = if bytes <= INLINE_JSON_LIMIT {
+                parse(data, password)
             } else {
                 let password = password.to_owned();
                 tokio::task::spawn_blocking(move || parse(data, &password))
                     .await
-                    .map_err(|_| failure("SSE event task failed"))??
+                    .unwrap_or_else(|_| Err(failure("SSE event task failed")))
             };
-            if let Some(frame) = pending.lock().frame(client, declaration, params)? {
-                client.ingest(WireFrame::Event(frame));
+            let frame = params.and_then(|params| pending.lock().frame(client, declaration, params));
+            match frame {
+                Ok(Some(frame)) => client.ingest(WireFrame::Event(frame)),
+                Ok(None) => {}
+                Err(reason) => skip_event(client, &format!("{reason}, {bytes} bytes")),
             }
         }
     }
-    Ok(())
+}
+
+/// The stream carries no replies, so one bad event costs only itself and a history read.
+fn skip_event(client: &Client, reason: &str) {
+    log::warn!("[runtime-http] skipped one event: {reason}");
+    client.note_stream_gap();
 }

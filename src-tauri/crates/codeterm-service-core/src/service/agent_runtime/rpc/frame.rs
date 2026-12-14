@@ -7,6 +7,35 @@ pub(super) const INBOUND_FRAME_LIMIT: usize = 16 * 1024 * 1024;
 pub(super) enum Inbound {
     Text(String),
     Oversized(Option<RpcId>),
+    Malformed { bytes: usize, origin: Origin },
+}
+
+/// What an unreadable line could have been, judged by its top-level fields only.
+#[derive(Debug, PartialEq)]
+pub(super) enum Origin {
+    Reply(RpcId),
+    Event,
+    Unrelated,
+    Unclear,
+}
+
+pub(super) fn origin(line: &[u8]) -> Origin {
+    if line.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Origin::Unrelated;
+    }
+    let mut scan = Envelope::default();
+    scan.push(line);
+    // A cut line still names the field it was cut in.
+    let fields = scan.seen | scan.field.map_or(0, |field| field as u8);
+    let answers = fields & (Field::Result as u8 | Field::Error as u8) != 0;
+    if fields & Field::Method as u8 != 0 && !answers {
+        return Origin::Event;
+    }
+    match scan.safe_id() {
+        Some(id) if answers || scan.complete => Origin::Reply(id),
+        None if scan.complete && !answers => Origin::Unrelated,
+        _ => Origin::Unclear,
+    }
 }
 
 pub(super) async fn read_frame<R: AsyncBufRead + Unpin>(
@@ -53,9 +82,13 @@ pub(super) async fn read_frame<R: AsyncBufRead + Unpin>(
     if frame.is_empty() {
         return Ok(None);
     }
-    String::from_utf8(frame)
-        .map(|text| Some(Inbound::Text(text)))
-        .map_err(|error| RuntimeFailure::InvalidFrame(error.to_string()))
+    Ok(Some(match String::from_utf8(frame) {
+        Ok(text) => Inbound::Text(text),
+        Err(error) => Inbound::Malformed {
+            bytes: error.as_bytes().len(),
+            origin: origin(error.as_bytes()),
+        },
+    }))
 }
 
 // Scan top-level field boundaries only. JSON-RPC permits the ID after the payload.
@@ -215,6 +248,10 @@ impl Envelope {
         {
             return None;
         }
+        self.safe_id()
+    }
+
+    fn safe_id(&self) -> Option<RpcId> {
         self.id
             .filter(|id| id.unsigned_abs() <= 9_007_199_254_740_991)
             .map(RpcId::Number)

@@ -27,6 +27,51 @@ pub(in crate::service::agent_runtime) async fn publish_live_events(
     publish_with_origin(svc, session, epoch, events, at, true).await
 }
 
+/// Input the agent gave back unread: it failed for good, so only the person sends it again.
+async fn settle_withdrawn(
+    svc: &ServiceContext,
+    session: &Session,
+    context: &RuntimeContext,
+    thread_id: &str,
+    send_id: &str,
+    turn_id: &str,
+) {
+    if !super::super::turn_requests::evidence(session, send_id, thread_id, turn_id) {
+        return;
+    }
+    let Some(status) = svc.chat_send_ledger.withdraw_rpc_send(
+        &context.tab_id,
+        thread_id,
+        &context.binding_nonce,
+        send_id,
+    ) else {
+        return;
+    };
+    session
+        .context
+        .lock()
+        .claimed_sends
+        .retain(|claim| claim.send_id != send_id);
+    session.maps.lock().forget_input_claim(send_id);
+    svc.ui.emit(
+        "chat-send-status",
+        serde_json::to_value(status).unwrap_or_default(),
+    );
+    log::info!(
+        "[runtime-send] tab={} send_id={send_id} turn={turn_id} withdrawn unread",
+        context.tab_id
+    );
+    let (owner, send) = (svc.clone(), send_id.to_owned());
+    if let Err(reason) = tokio::task::spawn_blocking(move || {
+        super::super::inbound::persist_outcome(&owner, &send);
+    })
+    .await
+    {
+        log::error!("[runtime-send] withdrawn outcome task failed: {reason}");
+    }
+    session.control_changes.send_replace(());
+}
+
 async fn publish_with_origin(
     svc: &ServiceContext,
     session: &Arc<Session>,
@@ -40,7 +85,9 @@ async fn publish_with_origin(
         return Err(RuntimeFailure::Superseded);
     }
     engine::validate_binding(svc, session)?;
-    super::super::turn_requests::publish_written_inputs(svc, session, epoch).await?;
+    // Reported after the loop: one unsaved event must not drop the turn end behind it.
+    let mut incomplete =
+        super::super::turn_requests::publish_written_inputs(svc, session, epoch).await;
     session.maps.lock().sync_active_turn(&context);
     let evidence = super::super::model::validated_evidence(&context.claimed_sends, &events);
     bootstrap_origin::observe(&context, &session.provider, &events).await;
@@ -61,6 +108,15 @@ async fn publish_with_origin(
             return Err(RuntimeFailure::Superseded);
         }
         engine::validate_binding(svc, session)?;
+        if let AgentRuntimeEvent::SendWithdrawn {
+            thread_id,
+            send_id,
+            turn_id,
+        } = &event.event
+        {
+            settle_withdrawn(svc, session, &context, thread_id, send_id, turn_id).await;
+            continue;
+        }
         if matches!(&event.event, AgentRuntimeEvent::SendEvidence { send_id, item_id, .. } if !evidence.contains(&(send_id.clone(), item_id.clone())))
         {
             continue;
@@ -161,17 +217,20 @@ async fn publish_with_origin(
             };
             let owner = svc.clone();
             let tab = context.tab_id.clone();
-            let questions = tokio::task::spawn_blocking(move || {
+            let saved = tokio::task::spawn_blocking(move || {
                 owner
                     .pending_delivery_payloads
                     .user_sends
                     .persist_runtime_question(&tab, record)
             })
             .await
-            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?
-            .map_err(RuntimeFailure::HookFailed)?;
-            super::super::question_delivery::publish(svc, &context.tab_id, session, questions)
-                .map_err(RuntimeFailure::HookFailed)?;
+            .map_err(|reason| reason.to_string())
+            .and_then(|questions| questions)
+            .and_then(|questions| {
+                super::super::question_delivery::publish(svc, &context.tab_id, session, questions)
+            })
+            .map_err(RuntimeFailure::HookFailed);
+            incomplete = incomplete.and(saved);
         }
         if let RuntimeEvent::RateLimitsUpdated {
             rate_limits,
@@ -180,7 +239,7 @@ async fn publish_with_origin(
             ..
         } = &runtime
         {
-            super::super::projections::rate_limits(
+            let projected = super::super::projections::rate_limits(
                 svc,
                 session,
                 rate_limits.clone(),
@@ -188,7 +247,8 @@ async fn publish_with_origin(
                 account_credits.clone(),
                 at,
             )
-            .await?;
+            .await;
+            incomplete = incomplete.and(projected);
         }
         events::observe(&mut session.context.lock(), &runtime);
         super::super::projections::observe_rate_limit_reset(svc, session, &runtime, at);
@@ -224,7 +284,7 @@ async fn publish_with_origin(
             _ => None,
         };
         let chat_item = matches!(runtime, RuntimeEvent::ItemUpdated { .. });
-        retry?;
+        incomplete = incomplete.and(retry);
         let handling = match &runtime {
             RuntimeEvent::EvidenceUpdated {
                 thread_id,
@@ -328,7 +388,7 @@ async fn publish_with_origin(
             .and_then(|id| svc.chat_send_ledger.status(id))
         {
             let owner = svc.clone();
-            tokio::task::spawn_blocking(move || {
+            let saved = tokio::task::spawn_blocking(move || {
                 owner
                     .pending_delivery_payloads
                     .user_sends
@@ -336,8 +396,13 @@ async fn publish_with_origin(
                 super::super::envelope_delivery::record_write(&owner, &status)
             })
             .await
-            .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?
-            .map_err(RuntimeFailure::HookFailed)?;
+            .map_err(|reason| reason.to_string())
+            .and_then(|saved| saved)
+            .map_err(RuntimeFailure::HookFailed);
+            if saved.is_err() {
+                incomplete = incomplete.and(saved);
+                continue;
+            }
         }
         if let Some(head) = &send_id {
             super::super::inbound::confirm_digest_members(svc, session, &context, head).await;
@@ -357,14 +422,15 @@ async fn publish_with_origin(
         let owner = svc.clone();
         let session = Arc::clone(session);
         let tab_id = context.tab_id.clone();
-        tokio::task::spawn_blocking(move || {
+        let ingested = tokio::task::spawn_blocking(move || {
             let current_epoch = session.context.lock().epoch;
             if current_epoch == epoch && engine::validate_binding(&owner, &session).is_ok() {
                 owner.request_kpi_usage_ingest(&tab_id);
             }
         })
         .await
-        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()))?;
+        .map_err(|reason| RuntimeFailure::HookFailed(reason.to_string()));
+        incomplete = incomplete.and(ingested);
     } else if run_chat_item {
         super::super::transcript::archive_tick(session);
     }
@@ -380,7 +446,7 @@ async fn publish_with_origin(
         })
         .await;
     }
-    Ok(())
+    incomplete
 }
 
 fn apply(
@@ -529,10 +595,10 @@ fn apply(
             if let Some(maps) = &terminal_maps {
                 maps.project_terminal_output(&thread_id, &mut item);
             }
-            let item = session.cache.lock().reconcile_live(item, at);
-            if !public {
+            let shown = session.cache.lock().show_live(item, at);
+            let Some(item) = shown.filter(|_| public) else {
                 return;
-            }
+            };
             crate::flow_trace::SourceCursor::rpc(
                 &context.tab_id,
                 &session.provider,
@@ -571,12 +637,15 @@ fn apply(
                 &turn_id,
                 &session.provider,
             );
+            let row = item_id.or_else(|| {
+                super::super::turn_requests::joined::written_row(session, &thread_id, &send_id)
+            });
             if let Some(status) = svc.chat_send_ledger.confirm_rpc_send(
                 &context.tab_id,
                 &thread_id,
                 &context.binding_nonce,
                 &send_id,
-                item_id.as_deref(),
+                row.as_deref(),
             ) {
                 session
                     .context

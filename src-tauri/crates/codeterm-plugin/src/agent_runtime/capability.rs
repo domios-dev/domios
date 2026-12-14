@@ -70,6 +70,10 @@ pub struct RuntimeLaunchProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit_message: Option<RuntimeLimitMessage>,
+    /// Agent versions that read a prompt sent during a turn inside that turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub mid_turn_prompt: Option<RuntimeMidTurnPrompt>,
     /// The agent's own session mode that approves every action, applied to full-access launches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -93,6 +97,33 @@ pub struct RuntimeLimitMessage {
 pub enum RuntimeLimitReset {
     Duration,
     Time,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RuntimeMidTurnPrompt {
+    /// The first release, as the agent reports itself at initialize, that behaves this way.
+    pub min_version: String,
+    /// Dotted `_meta` path whose presence on a usage update marks the end of one model reply.
+    pub reply_boundary: String,
+}
+
+impl RuntimeMidTurnPrompt {
+    pub fn valid(&self) -> bool {
+        let version = self.min_version.split('.').collect::<Vec<_>>();
+        let path = self.reply_boundary.split('.').collect::<Vec<_>>();
+        version.len() == 3
+            && version.iter().all(|part| {
+                (1..=6).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+            })
+            && (1..=4).contains(&path.len())
+            && path.iter().all(|part| {
+                (1..=64).contains(&part.len())
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+            })
+    }
 }
 
 impl RuntimeLimitMessage {

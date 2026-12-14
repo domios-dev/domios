@@ -1,6 +1,6 @@
 {
   "id": "claude",
-  "version": "1.15.3",
+  "version": "1.15.4",
   "minCodeterm": "1.24.7",
   "hostApi": 2,
   "accounts": {
@@ -529,7 +529,8 @@
           "session/history"
         ],
         "submitTurn": [
-          "turn/start"
+          "turn/start",
+          "turn/steer"
         ],
         "interrupt": [
           "turn/interrupt"
@@ -555,6 +556,7 @@
         "session/updated",
         "turn/started",
         "user/delivered",
+        "user/withdrawn",
         "turn/completed",
         "item/started",
         "item/delta",
@@ -599,7 +601,28 @@
       "storedHistory": {
         "format": "jsonl",
         "filter": {},
-        "oversized": { "keep": [["type"], ["uuid"], ["sessionId"], ["timestamp"], ["isSidechain"], ["isMeta"]] }
+        "oversized": {
+          "keep": [
+            [
+              "type"
+            ],
+            [
+              "uuid"
+            ],
+            [
+              "sessionId"
+            ],
+            [
+              "timestamp"
+            ],
+            [
+              "isSidechain"
+            ],
+            [
+              "isMeta"
+            ]
+          ]
+        }
       }
     },
     "graphNodes": {

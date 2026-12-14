@@ -35,9 +35,8 @@ pub struct Session {
     pub(in crate::service::agent_runtime) turn_requests:
         Mutex<HashMap<String, Arc<super::super::turn_requests::PendingTurn>>>,
     pub maps: Mutex<super::super::events::RuntimeMaps>,
-    pub(in crate::service::agent_runtime) provider_operation_failures: std::sync::atomic::AtomicU32,
-    pub(in crate::service::agent_runtime) bookkeeping_warning_emitted:
-        std::sync::atomic::AtomicBool,
+    pub(in crate::service::agent_runtime) bookkeeping:
+        Mutex<super::super::subscriber::BookkeepingGap>,
     pub(in crate::service::agent_runtime) transcript_io: super::super::transcript::TranscriptIo,
     pub prompts: Mutex<HashMap<RpcId, OutstandingRequest>>,
     pub(in crate::service::agent_runtime) prompts_cancelled: std::sync::atomic::AtomicBool,

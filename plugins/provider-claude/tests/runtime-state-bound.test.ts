@@ -47,25 +47,23 @@ function session() {
   };
 }
 
-// 1. Large results reach Chat whole, stay out of the state, and an exact repeat is still dropped.
+// 1. Large parallel results reach Chat whole and leave nothing in the state.
 {
   const s = session();
-  for (let i = 0; i < 64; i++) {
-    const toolResult = `${i}:${"я".repeat(32_000)}`;
-    const done = tool(`big-${i}`, "t1", { toolStatus: "completed", toolResult });
-    s.send(tool(`big-${i}`, "t1", { toolStatus: "running" }));
-    const events = s.send(done);
-    assert.equal(events.length, 1);
+  const ids = Array.from({ length: 300 }, (_, index) => `big-${index}`);
+  for (const id of ids) s.send(tool(id, "t1", { toolStatus: "running", toolInput: { command: "я".repeat(30_000) } }));
+  for (const id of ids) {
+    const toolResult = `${id}:${"я".repeat(32_000)}`;
+    const events = s.send(tool(id, "t1", { toolStatus: "completed", toolResult }));
     assert.equal((events[0] as any).item.toolResult, toolResult);
-    assert.equal(s.send(done).length, 0, "an exact repeat must not be emitted again");
-    const changed = s.send(tool(`big-${i}`, "t1", { toolStatus: "completed", toolResult: `${toolResult}!` }));
-    assert.equal((changed[0] as any).item.seq, (events[0] as any).item.seq, "a revision keeps its order");
   }
+  assert.ok(s.peak() < 1024, `finished and running calls left ${s.peak()} bytes`);
 }
 
-// 2. Thousands of small rows, replies and turns in one session stay under the limit.
+// 2. Thousands of rows, replies and turns in one session leave only turn ids behind.
 {
   const s = session();
+  let half = 0;
   for (let turn = 0; turn < 600; turn++) {
     const turnId = `${THREAD}:turn:${String(turn).padStart(36, "0")}`;
     s.send(frame("turn/started", { turnId }));
@@ -78,7 +76,9 @@ function session() {
       );
     }
     s.send(frame("turn/completed", { turnId, status: "failed", error: "e".repeat(2000) }));
+    if (turn === 299) half = s.peak();
   }
+  assert.ok(s.peak() <= half + 256 && s.peak() < 24 * 1024, `state grew from ${half} to ${s.peak()} bytes`);
 }
 
 // 3. Background output previews cannot fill the state; running work outlives finished work.

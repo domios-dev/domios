@@ -324,6 +324,14 @@ check("bookkeeping can reestablish a lost mapper and page history in ascending o
   assert.deepEqual(call(second).params,{path:{sessionID:threadId},query:{limit:"40",cursor:"opaque-next"}});
   assert.equal(historyResponse(ctx,following,second,{data:[],cursor:{}}).result.kind,"historyPage");
 });
+check("the newest history page reports a lost turn end only when the session is not active",()=>{
+  const ctx=loaded("v2-lost-end"), threadId=ctx.threadId!, read:Operation={kind:"readHistory",threadId,order:"desc"};
+  const events=(active:unknown)=>historyResponse(ctx,read,runtimePlan(ctx,read),{data:fixture.history.data,cursor:{next:"older"}},active).events ?? [];
+  const ended=(active:unknown)=>events(active).filter(event=>event.kind === "turnState");
+  assert.deepEqual(ended({data:{}}),[{kind:"turnState",threadId,state:"idle"}]);
+  assert.deepEqual(ended({data:{[threadId]:{type:"running"}}}),[]);
+  assert.deepEqual(ended({data:null}),[],"an unreadable status proves nothing");
+});
 check("bookkeeping serializes untracked text and bounds retained tool payloads",()=>{
   const ctx=loaded("v2-bookkeeping-state");
   delete ctx.activeTurnId;

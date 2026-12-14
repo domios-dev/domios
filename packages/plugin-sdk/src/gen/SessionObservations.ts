@@ -3,4 +3,4 @@ import type { ApiErrorKind } from "./ApiErrorKind";
 import type { PermissionMode } from "./PermissionMode";
 import type { RuntimeErrorSignal } from "./RuntimeErrorSignal";
 
-export type SessionObservations = { retry_error?: RuntimeErrorSignal, retry_succeeded?: boolean, unavailable_model?: string, api_error: ApiErrorKind | null, permission_mode: PermissionMode | null, clears_api_error: boolean, retry_after_secs?: number, turn_id?: string, retrying: boolean, };
+export type SessionObservations = { retry_error?: RuntimeErrorSignal, retry_succeeded?: boolean, unavailable_model?: string, api_error: ApiErrorKind | null, permission_mode: PermissionMode | null, clears_api_error: boolean, retry_after_secs?: number, turn_id?: string, action_url?: string, retrying: boolean, };

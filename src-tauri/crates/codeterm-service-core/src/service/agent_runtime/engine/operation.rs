@@ -355,7 +355,10 @@ async fn run_inner(
         .clone()
         .ok_or(RuntimeFailure::Superseded)?;
     let capability = adapter.agent_runtime().ok_or(RuntimeFailure::Superseded)?;
-    if matches!(operation, RuntimeOperation::SubmitTurn { .. }) {
+    if matches!(
+        operation,
+        RuntimeOperation::SubmitTurn { .. } | RuntimeOperation::Initialize
+    ) {
         super::super::limit_message::attach(&mut context, &capability);
     }
     validate_runtime_operation(&context, operation)
@@ -733,7 +736,8 @@ async fn run_inner(
                 #[cfg(debug_assertions)]
                 submit_stages(&format!("rpc_dispatch:{}", call.method));
                 if (!super::super::turn_requests::call_joins_turn(operation, call)
-                    || super::super::turn_requests::completes_with_events(session))
+                    || super::super::turn_requests::completes_with_events(session)
+                    || super::super::turn_requests::joined::replies_with_turn(session))
                     && capability
                         .turn_scoped_requests
                         .iter()
@@ -764,7 +768,15 @@ async fn run_inner(
                 }
                 #[cfg(debug_assertions)]
                 submit_stages(&format!("rpc_reply:{}", call.method));
-                reply?
+                let reply = reply?;
+                if matches!(&*operation, RuntimeOperation::SubmitTurn { .. })
+                    && reply.as_ref().is_err_and(super::super::rpc::unreadable)
+                {
+                    return Err(RuntimeFailure::InvalidFrame(
+                        "The agent replied, but its reply could not be read".into(),
+                    ));
+                }
+                reply
             }
             RuntimeAction::Notification { notification } => {
                 if !super::model::permits(&capability, operation, &notification.method) {
