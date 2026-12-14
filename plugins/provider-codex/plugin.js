@@ -341,7 +341,7 @@ function clip(value) {
 }
 function unwrapCommand(command, depth = 0) {
   let parsed;
-  if (Array.isArray(command) && command.length > 0 && command.every((part) => typeof part === "string")) {
+  if (Array.isArray(command) && command.length > 0 && command.every((part2) => typeof part2 === "string")) {
     parsed = argvParsed(command);
   } else if (typeof command === "string") {
     parsed = tokenize(unquoteWhole(command).replace(/^&\s+/, ""));
@@ -1660,7 +1660,7 @@ function reconcileHistoryQuestions(threadId, raw, previous) {
     return [...previous.filter((existing) => existing.itemId !== itemId), question];
   }
   if (item.type !== "userMessage") return [...previous];
-  const content = list(item.content).map(object2).filter((part) => part.type === "text").map((part) => part.text).join("\n");
+  const content = list(item.content).map(object2).filter((part2) => part2.type === "text").map((part2) => part2.text).join("\n");
   let answer;
   try {
     answer = object2(JSON.parse(content));
@@ -1736,20 +1736,143 @@ function parsedCommandFields(raw) {
   return {};
 }
 
+// plugins/provider-codex/src/plainText.ts
+function readable(value, limit = 1024) {
+  if (typeof value !== "string") return "";
+  const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim();
+  if (clean.length <= limit) return clean;
+  const cut = /[\uD800-\uDBFF]/.test(clean[limit - 1]) ? limit - 1 : limit;
+  return `${clean.slice(0, cut)}\u2026 (${clean.length - cut} more characters)`;
+}
+function oneLine(value, limit = 200) {
+  return readable(typeof value === "string" ? value.replace(/\s+/g, " ") : value, limit);
+}
+function plainValue(value, limit = 200) {
+  if (value === null || value === void 0) return "none";
+  if (typeof value === "string") return oneLine(value, limit);
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  if (Array.isArray(value)) return oneLine(value.map((entry) => plainValue(entry, limit)).join(", "), limit);
+  if (typeof value === "object") return oneLine(Object.entries(object2(value)).sort(([a], [b]) => a < b ? -1 : 1).map(([key, entry]) => `${key}: ${plainValue(entry, limit)}`).join(", "), limit);
+  return String(value);
+}
+
+// plugins/provider-codex/src/runtimeToolWords.ts
+var ARGUMENT_LIMIT = 4e3;
+function nameWords(name) {
+  const words = oneLine(name).replace(/[_-]+/g, " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").trim().toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : "";
+}
+function valueLines(value) {
+  if (value === null || value === void 0) return "";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map((entry) => plainValue(entry, ARGUMENT_LIMIT)).join("\n");
+  if (typeof value !== "object") return plainValue(value);
+  const fields = object2(value);
+  return Object.keys(fields).sort().map((key) => {
+    const entry = fields[key];
+    return `${key}: ${typeof entry === "string" ? readable(entry, ARGUMENT_LIMIT) : plainValue(entry, ARGUMENT_LIMIT)}`;
+  }).join("\n");
+}
+function imagePart(url) {
+  if (url?.startsWith("data:")) return { type: "image_url", image_url: { url } };
+  return { type: "text", text: url?.startsWith("[") ? url : url ? `Image: ${url}` : "Image" };
+}
+function part(raw) {
+  const item = object2(raw);
+  switch (item.type) {
+    case "text":
+    case "inputText":
+    case "input_text":
+      return { type: "text", text: text2(item.text) ?? "" };
+    case "image": {
+      const data = text2(item.data);
+      return imagePart(data?.startsWith("[") ? data : data ? `data:${item.mimeType};base64,${data}` : void 0);
+    }
+    case "inputImage":
+      return imagePart(text2(item.imageUrl));
+    case "input_image":
+      return imagePart(text2(item.image_url));
+    case "audio":
+    case "inputAudio":
+    case "input_audio":
+      return { type: "text", text: "Audio" };
+    case "encrypted_content":
+      return void 0;
+    case "resource": {
+      const resource = object2(item.resource);
+      return { type: "text", text: text2(resource.text) ?? `File: ${oneLine(resource.uri, 1024)}` };
+    }
+    case "resource_link":
+      return { type: "text", text: [oneLine(item.title) || oneLine(item.name), oneLine(item.uri, 1024)].filter(Boolean).join(": ") };
+    default:
+      return { type: "text", text: valueLines(raw) };
+  }
+}
+function toolOutput(value) {
+  if (typeof value === "string") return value;
+  const result = object2(value);
+  const raw = Array.isArray(value) ? value : list(result.content);
+  const parts = raw.map(part).filter((entry) => !!entry && (entry.type !== "text" || !!entry.text.trim()));
+  if (parts.some((entry) => entry.type === "image_url")) return canonicalJson(parts);
+  if (parts.length) return parts.map((entry) => entry.type === "text" ? entry.text : "").join("\n");
+  return Array.isArray(value) ? "" : valueLines(result.structuredContent);
+}
+function toolError(value) {
+  return text2(object2(value).message) ?? (valueLines(value) || "The tool failed and gave no reason.");
+}
+function waitWords(milliseconds) {
+  const total = Number(milliseconds);
+  if (!Number.isFinite(total) || total < 0) return "";
+  if (total < 1e3) return "less than a second";
+  const unit = (count3, name) => count3 ? `${count3} ${name}${count3 === 1 ? "" : "s"}` : "";
+  const seconds = Math.round(total / 1e3);
+  return [unit(Math.floor(seconds / 3600), "hour"), unit(Math.floor(seconds / 60) % 60, "minute"), unit(seconds % 60, "second")].filter(Boolean).join(" ");
+}
+function webActionWords(type) {
+  switch (type) {
+    case "search":
+      return "Search";
+    case "openPage":
+    case "open_page":
+      return "Open a page";
+    case "findInPage":
+    case "find_in_page":
+      return "Find on a page";
+    default:
+      return void 0;
+  }
+}
+function webResults(results) {
+  return list(results).map((entry) => {
+    if (typeof entry === "string") return readable(entry, ARGUMENT_LIMIT);
+    const result = object2(entry);
+    const lines2 = [oneLine(result.title), oneLine(result.url ?? result.link, 1024), readable(result.snippet ?? result.text ?? result.description, 500)].filter(Boolean);
+    return lines2.length ? lines2.join("\n") : plainValue(entry, 500);
+  }).filter(Boolean).join("\n\n");
+}
+var AGENT_TOOLS = {
+  spawnAgent: "Start an agent",
+  sendInput: "Message an agent",
+  sendMessage: "Message an agent",
+  followupTask: "Give an agent more work",
+  resumeAgent: "Resume an agent",
+  wait: "Wait for agents",
+  closeAgent: "Close an agent",
+  interruptAgent: "Stop an agent",
+  listAgents: "List agents"
+};
+function rerouteWords(params) {
+  const from = oneLine(params.fromModel);
+  const why = params.reason === "highRiskCyberActivity" ? " because it looked like high-risk cybersecurity work" : "";
+  return `Codex moved this request${from ? ` from ${from}` : ""} to ${oneLine(params.toModel)}${why}. You can choose the model again in the model menu.`;
+}
+function agentToolWords(tool) {
+  return AGENT_TOOLS[String(tool)] ?? (nameWords(tool) || "Agent activity");
+}
+
 // plugins/provider-codex/src/runtimeMessages.ts
 function json(value) {
   return JSON.parse(JSON.stringify(value));
-}
-function toolOutput(value) {
-  const result = json(value);
-  const parts = Array.isArray(result) ? result : list(object2(result).content);
-  const mapped = parts.map((part) => {
-    const item = object2(part);
-    if (item.type === "image") return typeof item.data === "string" && item.data.startsWith("[image omitted:") ? { type: "text", text: item.data } : { type: "image_url", image_url: { url: `data:${item.mimeType};base64,${item.data}` } };
-    if (item.type === "inputImage") return { type: "image_url", image_url: { url: item.imageUrl } };
-    return part;
-  });
-  return display(Array.isArray(result) ? mapped : parts.length ? { ...object2(result), content: mapped } : result);
 }
 function display(value) {
   return typeof value === "string" ? value : canonicalJson(value, 2);
@@ -1783,7 +1906,8 @@ function runtimeItem(raw, seq, previous) {
     case "sessionIntent":
       return { ...row3, type: "custom", sessionIntent: { ...text2(item.title) ? { title: String(item.title) } : {}, ...text2(item.objective) ? { goal: String(item.objective) } : {} } };
     case "sleep":
-      row3.toolSummary = `Wait ${item.durationMs} ms`;
+      row3.toolTitle = "Wait";
+      row3.toolSummary = waitWords(item.durationMs);
       break;
     case "agentMessage":
     case "plan":
@@ -1804,9 +1928,18 @@ function runtimeItem(raw, seq, previous) {
     case "error":
       return { ...row3, type: "system", content: String(item.message ?? ""), systemSubtype: "api_error" };
     case "hookPrompt":
+      return {
+        ...row3,
+        type: "system",
+        systemSubtype: "hookPrompt",
+        toolTitle: "Message from a hook",
+        content: list(item.fragments).map(object2).map((p) => p.text ?? "").join("\n")
+      };
     case "enteredReviewMode":
-    case "exitedReviewMode":
-      return { ...row3, type: "system", systemSubtype: String(item.type), content: item.type === "hookPrompt" ? list(item.fragments).map(object2).map((p) => p.text ?? "").join("\n") : String(item.review ?? "") };
+    case "exitedReviewMode": {
+      const title = item.type === "enteredReviewMode" ? "Review started" : "Review finished";
+      return { ...row3, type: "system", systemSubtype: String(item.type), toolTitle: title, content: text2(item.review)?.trim() ? String(item.review) : title };
+    }
     case "commandExecution":
       row3.toolKind = "command";
       row3.toolDetail = activityCommand({ toolInput: item });
@@ -1832,31 +1965,46 @@ function runtimeItem(raw, seq, previous) {
       row3.toolKind = "generic";
       row3.toolName = [prefix, text2(item.tool)].filter(Boolean).join(" \xB7 ");
       row3.toolInput = item.arguments ?? null;
-      row3.toolSummary = display(item.arguments);
-      row3.toolTitle = row3.toolName;
+      row3.toolTitle = [prefix, nameWords(item.tool)].filter(Boolean).join(" \xB7 ");
+      const args = valueLines(item.arguments);
+      if (args) {
+        row3.toolSummary = plainValue(item.arguments);
+        row3.toolDetail = args;
+      }
       if (item.result != null || item.contentItems != null) row3.toolResult = toolOutput(item.result ?? item.contentItems);
       if (item.error != null) {
-        row3.toolResult = display(item.error);
+        row3.toolResult = toolError(item.error);
         row3.toolError = true;
       }
       if (item.success === false || object2(item.result).isError === true) row3.toolError = true;
       break;
     }
     case "functionCallOutput":
-      return { ...row3, type: "tool_result", toolId: id, toolName: String(item.name ?? ""), toolResult: display(item.output) };
-    case "webSearch":
+      row3.toolKind = "generic";
+      row3.toolName = text2(item.name) ?? "input";
+      row3.toolTitle = nameWords(item.name) || "Input";
+      row3.toolResult = toolOutput(item.output);
+      row3.toolSummary = oneLine(row3.toolResult.startsWith("[{") ? "" : row3.toolResult);
+      row3.toolInput = json({ name: item.name, namespace: item.namespace });
+      row3.toolError = false;
+      break;
+    case "webSearch": {
+      const action = object2(item.action);
+      const query = text2(item.query) || text2(action.query) || list(action.queries).filter((entry) => typeof entry === "string").join(", ");
       row3.toolKind = "web";
-      row3.toolSummary = String(item.query ?? "");
+      row3.toolTitle = webActionWords(action.type) ?? "Web search";
+      row3.toolSummary = query || text2(action.url) || "";
       row3.toolRichResult = json({
         kind: "web",
-        query: item.query,
-        action: object2(item.action).type,
-        url: object2(item.action).url,
-        pattern: object2(item.action).pattern,
+        query: query || void 0,
+        action: webActionWords(action.type),
+        url: action.url ?? void 0,
+        pattern: action.pattern ?? void 0,
         resultCount: Array.isArray(item.results) ? item.results.length : void 0
       });
-      if (item.results != null) row3.toolResult = display(item.results);
+      if (item.results != null) row3.toolResult = webResults(item.results);
       break;
+    }
     case "imageView":
     case "imageGeneration":
       row3.toolKind = "image";
@@ -1870,6 +2018,7 @@ function runtimeItem(raw, seq, previous) {
         if (item.tool === "spawnAgent") return void 0;
         row3.toolKind = "generic";
         row3.toolName = text2(item.tool) ?? "collabAgentToolCall";
+        row3.toolTitle = agentToolWords(item.tool);
         break;
       }
       const agent = String(item.agentThreadId ?? list(item.receiverThreadIds)[0] ?? id);
@@ -1968,8 +2117,8 @@ function reasoningItemRow(item, ts, timestamp2) {
 }
 function reasoningResponseRow(payload, ts, timestamp2) {
   const parts = Array.isArray(payload.summary) ? payload.summary : [];
-  const summaries = parts.map((part) => {
-    const entry = record3(part);
+  const summaries = parts.map((part2) => {
+    const entry = record3(part2);
     return entry && entry.type === "summary_text" ? entry.text : void 0;
   });
   return thoughtRow(payload.id, summaries, ts, timestamp2);
@@ -2186,7 +2335,8 @@ function webFields(source) {
   const query = text6(source.query) || text6(action?.query);
   if (query) rich.query = query;
   const actionName = text6(source.action) || text6(action?.type);
-  if (actionName) rich.action = actionName;
+  const actionWords = webActionWords(actionName);
+  if (actionWords) rich.action = actionWords;
   if (text6(action?.url)) rich.url = text6(action?.url);
   if (text6(action?.pattern)) rich.pattern = text6(action?.pattern);
   if (Array.isArray(source.results)) rich.resultCount = source.results.length;
@@ -2396,12 +2546,12 @@ function recordedItem(raw) {
     const value = object2(change), kind = object2(value.kind);
     return { ...value, kind: { ...kind, ...typeof kind.type === "string" ? { type: kind.type.toLowerCase() } : {} } };
   });
-  if (Array.isArray(item.content)) item.content = item.content.map((part) => {
-    const value = object2(part);
+  if (Array.isArray(item.content)) item.content = item.content.map((part2) => {
+    const value = object2(part2);
     return { ...value, ...typeof value.type === "string" ? { type: value.type.replace(/^./, (letter) => letter.toLowerCase()) } : {} };
   });
   if (item.type === "agentMessage" && typeof item.text !== "string" && Array.isArray(item.content)) {
-    item.text = item.content.map(object2).filter((part) => part.type === "text" && typeof part.text === "string").map((part) => part.text).join("\n");
+    item.text = item.content.map(object2).filter((part2) => part2.type === "text" && typeof part2.text === "string").map((part2) => part2.text).join("\n");
   }
   return item;
 }
@@ -3410,26 +3560,6 @@ function unwrapShellLauncher(command, argv) {
   return unwrapped;
 }
 
-// plugins/provider-codex/src/plainText.ts
-function readable(value, limit = 1024) {
-  if (typeof value !== "string") return "";
-  const clean = value.replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").trim();
-  if (clean.length <= limit) return clean;
-  const cut = /[\uD800-\uDBFF]/.test(clean[limit - 1]) ? limit - 1 : limit;
-  return `${clean.slice(0, cut)}\u2026 (${clean.length - cut} more characters)`;
-}
-function oneLine(value, limit = 200) {
-  return readable(typeof value === "string" ? value.replace(/\s+/g, " ") : value, limit);
-}
-function plainValue(value, limit = 200) {
-  if (value === null || value === void 0) return "none";
-  if (typeof value === "string") return oneLine(value, limit);
-  if (typeof value === "boolean") return value ? "yes" : "no";
-  if (Array.isArray(value)) return oneLine(value.map((entry) => plainValue(entry, limit)).join(", "), limit);
-  if (typeof value === "object") return oneLine(Object.entries(object2(value)).map(([key, entry]) => `${key}: ${plainValue(entry, limit)}`).join(", "), limit);
-  return String(value);
-}
-
 // plugins/provider-codex/src/runtimeApprovals.ts
 var COMMAND_LIMIT = 8e3;
 function lines(...parts) {
@@ -3479,7 +3609,7 @@ function quoted(value) {
 }
 function rulePrefix(decision) {
   const prefix = list(object2(decision.acceptWithExecpolicyAmendment).execpolicy_amendment).map(String);
-  if (!prefix.length || prefix.some((part) => /[\r\n]/.test(part))) return void 0;
+  if (!prefix.length || prefix.some((part2) => /[\r\n]/.test(part2))) return void 0;
   return activityCommand({ toolInput: { command: prefix } }) || prefix.join(" ");
 }
 function commandChoices(data, sessionScope) {
@@ -4278,7 +4408,7 @@ function abandonOpenTurn(state, threadId, nextTurnId) {
     state.items[row4.id] = abandoned;
     events.push({ kind: "chatItem", threadId, item: abandoned });
   }
-  const row3 = { id: `${previous}:abandoned`, seq: ++state.seq, type: "system", content: "Turn interrupted by a new turn", systemSubtype: "turn_abandoned", toolFlowId: previous };
+  const row3 = { id: `${previous}:abandoned`, seq: ++state.seq, type: "system", content: "Turn interrupted by a new turn", systemSubtype: "turn_interrupted", toolInput: { reason: "a new turn started" }, toolFlowId: previous };
   state.items[row3.id] = row3;
   events.push({ kind: "chatItem", threadId, item: row3 }, { kind: "turnState", threadId, turnId: previous, state: "idle", ...{ detail: "interrupted" } });
   return events;
@@ -4463,8 +4593,8 @@ function compactState(state) {
     else forget(state, id);
   }
   for (const parts of Object.values(state.reasoning ?? {})) {
-    parts.summary = parts.summary.map((part) => capText(part, STATE_TEXT_CAP));
-    parts.content = parts.content.map((part) => capText(part, STATE_TEXT_CAP));
+    parts.summary = parts.summary.map((part2) => capText(part2, STATE_TEXT_CAP));
+    parts.content = parts.content.map((part2) => capText(part2, STATE_TEXT_CAP));
   }
   state.completed = tail(state.completed);
   state.compacted = tail(state.compacted);
@@ -4488,8 +4618,8 @@ function fitTotal(state, agents) {
   for (let cap = STATE_TEXT_CAP / 2; size(state) > STATE_TOTAL_BUDGET && cap >= MIN_RUNNING_CAP; cap = Math.floor(cap / 2)) {
     for (const [id, row3] of Object.entries(state.items)) state.items[id] = capCopy(row3, cap);
     for (const parts of Object.values(state.reasoning ?? {})) {
-      parts.summary = parts.summary.map((part) => capText(part, cap));
-      parts.content = parts.content.map((part) => capText(part, cap));
+      parts.summary = parts.summary.map((part2) => capText(part2, cap));
+      parts.content = parts.content.map((part2) => capText(part2, cap));
     }
   }
   let excess = size(state) - STATE_TOTAL_BUDGET;
@@ -4871,7 +5001,7 @@ function runtimeReduce(ctx, raw, frames) {
         const model = text2(params.toModel);
         if (model) {
           events.push({ kind: "controlsConfirmed", threadId, settings: { model } });
-          events.push({ kind: "chatItem", threadId, item: stamp(state, { id: `${turnId ?? "thread"}:model-rerouted`, seq: state.seq + 1, type: "system", content: `Model changed to ${model}`, systemSubtype: "model_rerouted", toolInput: params }, params) });
+          events.push({ kind: "chatItem", threadId, item: stamp(state, { id: `${turnId ?? "thread"}:model-rerouted`, seq: state.seq + 1, type: "system", content: rerouteWords(params), systemSubtype: "runtime_warning" }, params) });
         }
         break;
       }
@@ -5574,7 +5704,7 @@ function normalizedPath(value) {
 function isCodeTermProvisionedWorkspacePath(value) {
   const parts = normalizedPath(value).split(/[\\/]+/).filter(Boolean);
   return parts.some(
-    (part, index) => /^\.codeterm(?:-dev(?:-[a-z0-9-]+)?)?$/.test(part) && parts[index + 1] === "provisioned-workspaces"
+    (part2, index) => /^\.codeterm(?:-dev(?:-[a-z0-9-]+)?)?$/.test(part2) && parts[index + 1] === "provisioned-workspaces"
   );
 }
 function parseString(value) {
@@ -5601,19 +5731,19 @@ function parseDottedKey(value) {
   while (index < value.length) {
     while (/\s/.test(value[index] || "")) index++;
     if (index >= value.length) break;
-    let part;
+    let part2;
     if (value[index] === "'" || value[index] === '"') {
       const parsed = parseString(value.slice(index));
       if (!parsed) return null;
-      part = parsed.value;
+      part2 = parsed.value;
       index += parsed.next;
     } else {
       const match = /^[A-Za-z0-9_-]+/.exec(value.slice(index));
       if (!match) return null;
-      part = match[0];
-      index += part.length;
+      part2 = match[0];
+      index += part2.length;
     }
-    parts.push(part);
+    parts.push(part2);
     while (/\s/.test(value[index] || "")) index++;
     if (index === value.length) return parts;
     if (value[index] !== ".") return null;
@@ -6071,13 +6201,13 @@ function normalizeAbsolutePath(path, windows) {
   if (!prefix) return null;
   const tail2 = value.slice(prefix.length);
   const parts = [];
-  for (const part of tail2.split(/[\\/]+/)) {
-    if (!part || part === ".") continue;
-    if (part === "..") {
+  for (const part2 of tail2.split(/[\\/]+/)) {
+    if (!part2 || part2 === ".") continue;
+    if (part2 === "..") {
       if (parts.length === 0) return null;
       parts.pop();
     } else {
-      parts.push(part);
+      parts.push(part2);
     }
   }
   const joined = `${prefix}${parts.join(windows ? "\\" : "/")}`;

@@ -957,7 +957,7 @@ async fn run_inner(
                                 let candidate_id = candidate.id.clone();
                                 unavailable::replace_model(settings, candidate);
                                 fallback_settings = Some(settings.clone());
-                                unavailable::publish(svc, session, &context, "model_rerouted",
+                                unavailable::publish(svc, session, &context, "runtime_warning",
                                     format!("Model {model} is unavailable for this account. Trying {candidate_id}."), &candidate_id);
                                 next = plan(session, &context, operation).await?;
                                 continue;

@@ -709,7 +709,7 @@ const MessageBubbleContent = React.memo(function MessageBubbleContent({ message,
         </div>
       );
     }
-    const label = message.tagName || message.systemSubtype || "system";
+    const label = message.tagName || message.toolTitle || message.systemSubtype || "system";
     const isCaveat = message.tagName === "local-command-caveat";
     const isSkillContext = message.systemSubtype === "skill_context";
     const isCompactSummary = message.systemSubtype === "compact_summary" || message.isCompactSummary === true;

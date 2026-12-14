@@ -19,6 +19,6 @@ export function plainValue(value: unknown, limit = 200): string {
   if (typeof value === "string") return oneLine(value,limit);
   if (typeof value === "boolean") return value ? "yes" : "no";
   if (Array.isArray(value)) return oneLine(value.map(entry => plainValue(entry,limit)).join(", "),limit);
-  if (typeof value === "object") return oneLine(Object.entries(object(value)).map(([key,entry]) => `${key}: ${plainValue(entry,limit)}`).join(", "),limit);
+  if (typeof value === "object") return oneLine(Object.entries(object(value)).sort(([a],[b]) => a < b ? -1 : 1).map(([key,entry]) => `${key}: ${plainValue(entry,limit)}`).join(", "),limit);
   return String(value);
 }

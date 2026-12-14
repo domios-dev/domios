@@ -237,12 +237,13 @@
           "toolInput": {
             "key": "value"
           },
-          "toolSummary": "{\n  \"key\": \"value\"\n}",
-          "toolTitle": "fixture \u00b7 lookup",
+          "toolSummary": "key: value",
+          "toolTitle": "fixture \u00b7 Lookup",
           "toolId": "tool-a",
-          "toolArgs": "{\n  \"key\": \"value\"\n}",
+          "toolArgs": "key: value",
           "collapsed": true,
           "toolFlowId": "turn-a",
+          "toolDetail": "key: value",
           "toolStatus": "running"
         }
       },
@@ -251,7 +252,7 @@
         "threadId": "thread-fixture",
         "turnId": "turn-a",
         "state": "working",
-        "statusLine": "fixture \u00b7 lookup"
+        "statusLine": "fixture \u00b7 Lookup"
       },
       {
         "kind": "chatItem",
@@ -266,10 +267,10 @@
           "toolInput": {
             "key": "value"
           },
-          "toolSummary": "{\n  \"key\": \"value\"\n}",
-          "toolTitle": "fixture \u00b7 lookup",
+          "toolSummary": "key: value",
+          "toolTitle": "fixture \u00b7 Lookup",
           "toolId": "tool-a",
-          "toolArgs": "{\n  \"key\": \"value\"\n}",
+          "toolArgs": "key: value",
           "collapsed": true,
           "toolFlowId": "turn-a",
           "toolDetail": "Looking up",
@@ -281,7 +282,7 @@
         "threadId": "thread-fixture",
         "turnId": "turn-a",
         "state": "working",
-        "statusLine": "fixture \u00b7 lookup"
+        "statusLine": "fixture \u00b7 Lookup"
       },
       {
         "kind": "chatItem",
@@ -296,13 +297,14 @@
           "toolInput": {
             "key": "value"
           },
-          "toolSummary": "{\n  \"key\": \"value\"\n}",
-          "toolTitle": "fixture \u00b7 lookup",
+          "toolSummary": "key: value",
+          "toolTitle": "fixture \u00b7 Lookup",
           "toolId": "tool-a",
-          "toolArgs": "{\n  \"key\": \"value\"\n}",
+          "toolArgs": "key: value",
           "collapsed": true,
           "toolFlowId": "turn-a",
-          "toolResult": "{\n  \"content\": [\n    {\n      \"text\": \"Found\",\n      \"type\": \"text\"\n    }\n  ],\n  \"isError\": false\n}",
+          "toolDetail": "key: value",
+          "toolResult": "Found",
           "toolError": false,
           "toolStatus": "completed"
         }

@@ -3,6 +3,7 @@ import type { RuntimeContext, JsonValue, RuntimeFrame, RuntimeReduction, AgentEv
 import { rateLimitEvents } from "./runtimeUsage";
 import { object, text, list, serverRequestMethods } from "./runtimeProtocol";
 import { json, runtimeItem } from "./runtimeMessages";
+import { rerouteWords } from "./runtimeToolWords";
 import { runtimeError } from "./runtimeErrors";
 import { modelRefusal } from "./modelRefusal";
 import {outputLimit} from "../../provider-shared/outputLimit";
@@ -318,7 +319,7 @@ export function runtimeReduce(ctx: RuntimeContext, raw: JsonValue, frames: reado
         const model = text(params.toModel);
         if (model) {
           events.push({kind:"controlsConfirmed",threadId,settings:{model}});
-          events.push({kind:"chatItem",threadId,item:stamp(state,{id:`${turnId ?? "thread"}:model-rerouted`,seq:state.seq+1,type:"system",content:`Model changed to ${model}`,systemSubtype:"model_rerouted",toolInput:params},params)});
+          events.push({kind:"chatItem",threadId,item:stamp(state,{id:`${turnId ?? "thread"}:model-rerouted`,seq:state.seq+1,type:"system",content:rerouteWords(params),systemSubtype:"runtime_warning"},params)});
         }
         break;
       }
