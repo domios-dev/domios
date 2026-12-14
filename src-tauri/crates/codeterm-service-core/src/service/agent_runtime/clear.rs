@@ -2,6 +2,7 @@ use super::engine::Session;
 use crate::service::ServiceContext;
 
 pub const WORKING: &str = "The agent is working. Stop it or wait, then clear.";
+pub const BACKGROUND_WORK: &str = "Background work is running. Stop it or wait, then clear.";
 pub const QUESTION: &str = "Answer the question first, then clear.";
 pub const MESSAGE: &str = "A message is still being sent. Wait for it, then clear.";
 pub const MOVED: &str =
@@ -14,6 +15,7 @@ pub const EXTRA_INPUT: &str = "/clear takes no text after it";
 pub fn refusal_code(reason: &str) -> Option<&'static str> {
     match reason {
         WORKING => Some("clear_agent_working"),
+        BACKGROUND_WORK => Some("clear_background_work"),
         QUESTION => Some("clear_waiting_for_answer"),
         MESSAGE => Some("clear_message_in_flight"),
         MOVED => Some("clear_conversation_moved"),
@@ -63,8 +65,11 @@ pub(super) fn refusal(
     if session.is_some_and(|session| !session.prompts.lock().is_empty()) {
         return Some(QUESTION);
     }
-    if background || session.is_some_and(super::restart::model_restart_busy) {
+    if session.is_some_and(super::restart::model_restart_busy) {
         return Some(WORKING);
+    }
+    if background {
+        return Some(BACKGROUND_WORK);
     }
     let held = svc
         .pending_delivery_payloads
@@ -82,6 +87,7 @@ mod tests {
     fn clear_refusals_keep_plain_text_and_map_to_typed_codes() {
         for (text, expected_code) in [
             (WORKING, "clear_agent_working"),
+            (BACKGROUND_WORK, "clear_background_work"),
             (QUESTION, "clear_waiting_for_answer"),
             (MESSAGE, "clear_message_in_flight"),
             (MOVED, "clear_conversation_moved"),

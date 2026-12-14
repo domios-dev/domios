@@ -11,7 +11,7 @@ pub use actions::{
     ask_stop, ask_stop_with_origin, read_output, read_output_with_origin, BackgroundWorkTarget,
 };
 pub use runtime_bridge::{
-    active_items, active_items_for_tab, has_active, has_active_for_tab,
+    active_items, active_items_for_tab, active_labels_for_tab, has_active, has_active_for_tab,
     has_active_runtime_background_processes, runtime_background_process_items,
 };
 pub(crate) use runtime_bridge::{invalidate_runtime_session, observe_runtime_item};
@@ -178,40 +178,46 @@ pub fn restart_guard(
 }
 
 pub fn running(svc: &ServiceContext, tab_id: &str) -> Vec<String> {
-    let (provider, mut items, history_initialized) = {
-        let mux = svc.mux.read();
-        let Some(tab) = mux.get_tab(tab_id) else {
-            return Vec::new();
-        };
-        (
-            tab.agent_type.clone(),
-            active_items_for_tab(tab),
-            tab.provider_signals.background.history_initialized,
-        )
-    };
+    let provider = svc
+        .mux
+        .read()
+        .get_tab(tab_id)
+        .and_then(|tab| tab.agent_type.clone());
     let Some(provider) = provider else {
-        return items;
+        return Vec::new();
     };
-    let fail_closed_unobserved = !history_initialized
-        && svc
-            .try_ext::<crate::config::ConfigState>()
-            .is_some_and(|config| {
-                config
-                    .lock()
-                    .agents
-                    .get(&provider)
-                    .and_then(|config| config.extra.get("background_work_guard"))
-                    .and_then(toml::Value::as_bool)
-                    == Some(true)
-            })
-        && svc
-            .agent_registry
-            .with_provider(&provider, |provider| provider.tracks_background_work())
-            .unwrap_or(false);
-    if fail_closed_unobserved {
-        items.push("background roster has not observed this session".into());
+    let enabled = svc
+        .try_ext::<crate::config::ConfigState>()
+        .is_some_and(|config| {
+            config
+                .lock()
+                .agents
+                .get(&provider)
+                .and_then(|config| config.extra.get("background_work_guard"))
+                .and_then(toml::Value::as_bool)
+                == Some(true)
+        });
+    if !enabled {
+        return Vec::new();
     }
-    items
+    let tracks_history = svc
+        .agent_registry
+        .with_provider(&provider, |provider| provider.tracks_background_work())
+        .unwrap_or(false);
+    svc.mux
+        .read()
+        .get_tab(tab_id)
+        .filter(|tab| tab.agent_type.as_deref() == Some(&provider))
+        .map(|tab| {
+            let mut items = if tracks_history {
+                tab.provider_signals.background.guarded_items()
+            } else {
+                tab.provider_signals.background.items()
+            };
+            items.extend(runtime_background_process_items(tab));
+            items
+        })
+        .unwrap_or_default()
 }
 
 pub fn apply(

@@ -188,7 +188,7 @@ fn drain(svc: &ServiceContext, tab_id: &str, cancelled: &Arc<Notify>) {
         if !boot_wait::wait_until(deadline, || {
             let state = tracker.lock();
             own_request(&state, tab_id, cancelled).is_none() || !state.model_switch_busy(tab_id)
-        }) || !wait_for_runtime_idle(svc, tab_id, cancelled, deadline)
+        }) || !wait_for_runtime_idle(tab_id, cancelled, deadline)
         {
             expire(svc, tab_id, cancelled);
             return;
@@ -254,25 +254,17 @@ fn drain(svc: &ServiceContext, tab_id: &str, cancelled: &Arc<Notify>) {
     }
 }
 
-fn wait_for_runtime_idle(
-    svc: &ServiceContext,
-    tab_id: &str,
-    cancelled: &Notify,
-    deadline: Instant,
-) -> bool {
+fn wait_for_runtime_idle(tab_id: &str, cancelled: &Notify, deadline: Instant) -> bool {
     let Some(session) = engine::for_tab(tab_id) else {
         return true;
     };
     let mut changes = session.control_changes.subscribe();
-    let is_busy = || {
-        model_restart_busy(&session) || crate::service::background_work::has_active(svc, tab_id)
-    };
-    if !is_busy() {
+    if !model_restart_busy(&session) {
         return true;
     }
     crate::async_runtime::block_on(async {
         tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), async {
-            while is_busy()
+            while model_restart_busy(&session)
                 && engine::for_tab(tab_id).is_some_and(|current| Arc::ptr_eq(&current, &session))
             {
                 tokio::select! {

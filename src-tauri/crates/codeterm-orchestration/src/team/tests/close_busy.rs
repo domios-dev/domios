@@ -128,7 +128,7 @@ fn working_worker_without_a_task_still_blocks_close() {
 }
 
 #[test]
-fn team_close_busy_flags_idle_worker_with_running_background_work() {
+fn team_close_busy_ignores_finished_worker_background_work() {
     let (mut mux, team_id, orchestrator, planner, worker) = team_members();
     {
         let tab = mux.get_tab_mut(&worker).unwrap();
@@ -142,11 +142,10 @@ fn team_close_busy_flags_idle_worker_with_running_background_work() {
         tab.provider_signals
             .background
             .running
-            .insert("bxsazcja0".into(), "sleep 30 && echo BG_SLEEP_DONE2".into());
+            .insert("bxsazcja0".into(), "npm run dev".into());
     }
-    let members = vec![orchestrator, planner, worker.clone()];
+    let members = vec![orchestrator, planner, worker];
     let busy = super::super::close_busy::team_close_busy(&mux, &[], &team_id, &members);
-    assert_eq!(busy.workers.len(), 1);
-    assert_eq!(busy.workers[0].tab_id, worker);
-    assert!(busy.workers[0].working);
+    assert!(busy.workers.is_empty());
+    assert!(busy.tasks.is_empty());
 }

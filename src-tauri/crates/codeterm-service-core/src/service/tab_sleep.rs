@@ -244,12 +244,6 @@ fn check_tab_activity(tab: &Tab) -> Result<(), TabSleepError> {
                 format!("Tab {} has an active agent turn", tab.id),
             ));
         }
-        if super::background_work::has_active_runtime_background_processes(tab) {
-            return Err(TabSleepError::busy(
-                TabSleepBusyReason::BackgroundWork,
-                format!("Tab {} has running background work", tab.id),
-            ));
-        }
     }
     if tab
         .agent_runtime_questions
@@ -275,7 +269,7 @@ fn check_tab_activity(tab: &Tab) -> Result<(), TabSleepError> {
     if super::background_work::has_active_for_tab(tab) {
         return Err(TabSleepError::busy(
             TabSleepBusyReason::BackgroundWork,
-            format!("Tab {} has running background work", tab.id),
+            format_background_work_sleep_message(tab),
         ));
     }
     if tab
@@ -289,6 +283,20 @@ fn check_tab_activity(tab: &Tab) -> Result<(), TabSleepError> {
         ));
     }
     Ok(())
+}
+
+fn format_background_work_sleep_message(tab: &Tab) -> String {
+    let labels = super::background_work::active_labels_for_tab(tab);
+    match labels.as_slice() {
+        [] => "Background work is running. Stop it or wait for it to finish before sleeping this tab.".into(),
+        [only] => format!(
+            "Background work is running ({only}). Stop it or wait for it to finish before sleeping this tab."
+        ),
+        [first, rest @ ..] => format!(
+            "Background work is running ({first} and {} more). Stop it or wait for it to finish before sleeping this tab.",
+            rest.len()
+        ),
+    }
 }
 
 fn check_live_busy_state(
@@ -332,7 +340,7 @@ fn check_live_busy_state(
     if !super::background_work::running(svc, tab_id).is_empty() {
         return Err(TabSleepError::busy(
             TabSleepBusyReason::BackgroundWork,
-            format!("Tab {tab_id} has running background work"),
+            "Background work is running. Stop it or wait for it to finish before sleeping this tab.",
         ));
     }
     if svc.chat_send_ledger.has_unsettled_update_input(tab_id) {

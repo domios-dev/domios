@@ -270,8 +270,8 @@ pub(crate) fn observe_runtime_item(
     changed
 }
 
-/// Clears running background-work marks when a runtime process exits, retires,
-/// or compacts so a gone or lost process never blocks guards forever.
+/// Clears running background-work marks when a runtime process exits or retires
+/// so a gone process never blocks guards forever.
 pub(crate) fn invalidate_runtime_session(
     svc: &ServiceContext,
     tab_id: &str,
@@ -353,6 +353,54 @@ pub fn runtime_background_process_items(tab: &Tab) -> Vec<String> {
             })
         })
         .collect()
+}
+
+fn clean_display_label(raw: &str) -> Option<String> {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    if collapsed.chars().count() <= 80 {
+        return Some(collapsed);
+    }
+    let truncated: String = collapsed.chars().take(77).collect();
+    Some(format!("{}...", truncated.trim_end()))
+}
+
+pub fn active_labels_for_tab(tab: &Tab) -> Vec<String> {
+    let mut labels = Vec::new();
+    for (id, label) in &tab.provider_signals.background.running {
+        if let Some(clean) = clean_display_label(label) {
+            labels.push(clean);
+        } else {
+            let fallback = match tab.provider_signals.background.kinds.get(id) {
+                Some(BackgroundWorkKind::Subagent) => "a background agent",
+                _ => "a background command",
+            };
+            labels.push(fallback.to_owned());
+        }
+    }
+    if let Some(processes) = verified_runtime_processes(tab) {
+        for entry in processes {
+            let process_id = entry
+                .get("processId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty());
+            if process_id
+                .is_some_and(|id| tab.provider_signals.background.running.contains_key(id))
+            {
+                continue;
+            }
+            let label = entry
+                .get("command")
+                .and_then(Value::as_str)
+                .and_then(clean_display_label)
+                .unwrap_or_else(|| "a background process".to_owned());
+            labels.push(label);
+        }
+    }
+    labels
 }
 
 pub fn active_items_for_tab(tab: &Tab) -> Vec<String> {

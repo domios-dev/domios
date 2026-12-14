@@ -919,14 +919,6 @@ fn apply(
         RuntimeEvent::CompactionUpdated { thread_id, item_id } if owned(&thread_id) => {
             svc.clear_prompt_suggestion(&context.tab_id);
             super::super::idle_compaction::reset(session);
-            if crate::service::background_work::invalidate_runtime_session(
-                svc,
-                &context.tab_id,
-                Some(&thread_id),
-                &context.binding_nonce,
-            ) {
-                session.control_changes.send_replace(());
-            }
             if session.compaction.lock().is_untyped_request(epoch) {
                 let provider = session.provider.clone();
                 let thread = thread_id.clone();

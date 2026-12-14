@@ -92,8 +92,7 @@ async fn monitor(
                 session.state.lock().phase,
                 RuntimePhase::Degraded { .. } | RuntimePhase::Unloaded { .. }
             );
-        let runtime_busy = busy(&session) || crate::service::background_work::has_active(&svc, &tab);
-        match decide(current, runtime_busy, failed, restarted, recovered) {
+        match decide(current, busy(&session), failed, restarted, recovered) {
             Decision::Stop => {
                 if session.update_generation.load(Ordering::Acquire) == generation {
                     session

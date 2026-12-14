@@ -1,7 +1,8 @@
 use super::fixtures::scene;
-use crate::multiplexer::types::TabBacking;
+use crate::multiplexer::types::{AgentRole, TabBacking};
 use crate::service::agent_runtime::clear;
 use crate::service::background_work;
+use crate::service::provider_update::ProviderUpdateHost;
 use crate::service::tab_sleep::{self, TabSleepError};
 use codeterm_plugin::agent_runtime::{AgentRuntimeEvent, RuntimeTurnState};
 use codeterm_types::agent::chat_types::ChatMsg;
@@ -155,7 +156,7 @@ fn bg_subagent_items(
 }
 
 #[tokio::test]
-async fn live_sdk_background_shell_blocks_every_guard_until_end_event() {
+async fn live_sdk_background_shell_blocks_sleep_clear_auto_actions_and_respects_guard_setting() {
     let (s, tab, epoch) = runtime_tab_scene();
     let svc = &s.fixture.service;
 
@@ -175,38 +176,80 @@ async fn live_sdk_background_shell_blocks_every_guard_until_end_event() {
     .await
     .unwrap();
 
-    // 1. Manual sleep refuses with tab_busy_background_work.
+    // 1. Manual sleep refuses with tab_busy_background_work, naming what runs and what to do.
     let sleep_err = svc.sleep_tab_async(&tab).await.unwrap_err();
     assert!(matches!(sleep_err, TabSleepError::Busy(_)), "{sleep_err}");
     assert_eq!(sleep_err.reason_code(), Some("tab_busy_background_work"));
+    assert!(
+        sleep_err
+            .message()
+            .contains("Start 30-second background sleep with echo"),
+        "{}",
+        sleep_err.message()
+    );
+    assert!(
+        sleep_err
+            .message()
+            .contains("Stop it or wait for it to finish before sleeping this tab."),
+        "{}",
+        sleep_err.message()
+    );
+    assert!(!sleep_err.message().contains(&tab), "{}", sleep_err.message());
 
     // 2. Idle compaction / require_idle refuses with tab_busy_background_work.
     let idle_err = tab_sleep::require_idle(svc, &tab).unwrap_err();
     assert_eq!(idle_err.reason_code(), Some("tab_busy_background_work"));
 
-    // 3. Cloud machine auto-sleep busy snapshot sees the running background job.
+    // 3. Cloud machine auto-sleep and automatic provider CLI update always wait.
     let busy = svc.cloud_peer_busy_snapshot(0);
     assert_eq!(busy.running_background_jobs, 1);
+    assert!(svc.provider_busy("runtime-subscriber-fixture"));
 
-    // 4. /clear refuses as working.
+    // 4. /clear refuses with a distinct background-work reason because /clear tears down the runtime.
     assert_eq!(
         clear::refusal(svc, &tab, Some(&s.session), Some("thread")),
-        Some(clear::WORKING)
+        Some(clear::BACKGROUND_WORK)
+    );
+    assert_eq!(
+        clear::refusal_code(clear::BACKGROUND_WORK),
+        Some("clear_background_work")
     );
 
-    // 5. Restart / account change / model change / provider update guard sees running work
-    //    even with default config (background_work_guard = false).
-    let running = background_work::running(svc, &tab);
-    assert_eq!(running.len(), 1, "{running:?}");
-    assert!(running[0].contains("bxsazcja0"), "{running:?}");
-    assert!(background_work::restart_guard(running, false).is_err());
+    // 5. Restart / account / model-switch guard respects background_work_guard (default OFF = allowed).
+    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(background_work::restart_guard(background_work::running(svc, &tab), false).is_ok());
 
-    // 6. Domios app update (require_idle = true) refuses.
+    // Enabling background_work_guard protects running work from restarts.
+    svc.ext::<crate::config::ConfigState>()
+        .lock()
+        .agents
+        .entry("runtime-subscriber-fixture".into())
+        .or_default()
+        .extra
+        .insert("background_work_guard".into(), toml::Value::Boolean(true));
+    let guarded = background_work::running(svc, &tab);
+    assert_eq!(guarded.len(), 1, "{guarded:?}");
+    assert!(guarded[0].contains("bxsazcja0"), "{guarded:?}");
+    assert!(background_work::restart_guard(guarded, false).is_err());
+    svc.ext::<crate::config::ConfigState>()
+        .lock()
+        .agents
+        .entry("runtime-subscriber-fixture".into())
+        .or_default()
+        .extra
+        .insert("background_work_guard".into(), toml::Value::Boolean(false));
+
+    // 6. Domios app update (require_idle = true) refuses; require_idle = false allows.
     let update_err = svc.require_update_ready(None, true).unwrap_err();
     assert!(update_err.contains("Background work is running"), "{update_err}");
+    assert!(svc.require_update_ready(None, false).is_ok());
 
-    // 7. Close warning requires confirmation before closing.
+    // 7. Close warning prompts once for a user tab.
     assert!(!svc.close_tab_as_owner_async(&tab, false).await.unwrap());
+    assert_eq!(
+        svc.tab_close_confirmation_message(&tab),
+        Some("Background work is running in this tab. Close anyway?")
+    );
 
     // End event (task_notification completed) clears the mark across every guard.
     super::publish_live_events(
@@ -225,16 +268,17 @@ async fn live_sdk_background_shell_blocks_every_guard_until_end_event() {
     .await
     .unwrap();
 
-    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(!background_work::has_active(svc, &tab));
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
     assert_eq!(svc.cloud_peer_busy_snapshot(0).running_background_jobs, 0);
+    assert!(!svc.provider_busy("runtime-subscriber-fixture"));
     assert_eq!(clear::refusal(svc, &tab, Some(&s.session), Some("thread")), None);
     assert!(svc.require_update_ready(None, true).is_ok());
     assert!(svc.sleep_tab_async(&tab).await.unwrap().frozen);
 }
 
 #[tokio::test]
-async fn live_sdk_background_subagent_blocks_every_guard_and_clears_on_stop_or_unknown() {
+async fn live_sdk_background_subagent_blocks_sleep_and_clears_on_stop_or_unknown() {
     let (s, tab, epoch) = runtime_tab_scene();
     let svc = &s.fixture.service;
 
@@ -264,13 +308,24 @@ async fn live_sdk_background_subagent_blocks_every_guard_and_clears_on_stop_or_u
 
     let sleep_err = svc.sleep_tab_async(&tab).await.unwrap_err();
     assert_eq!(sleep_err.reason_code(), Some("tab_busy_background_work"));
+    assert!(
+        sleep_err.message().contains("Run delayed echo in bash"),
+        "{}",
+        sleep_err.message()
+    );
     assert_eq!(
         clear::refusal(svc, &tab, Some(&s.session), Some("thread")),
-        Some(clear::WORKING)
+        Some(clear::BACKGROUND_WORK)
     );
-    assert!(!background_work::running(svc, &tab).is_empty());
+    assert!(background_work::has_active(svc, &tab));
+    assert!(background_work::running(svc, &tab).is_empty());
     assert!(svc.require_update_ready(None, true).is_err());
     assert!(!svc.close_tab_as_owner_async(&tab, false).await.unwrap());
+
+    // A finished Worker tab (no in-progress assignments) is never prompted for background work on close.
+    svc.mux.write().get_tab_mut(&tab).unwrap().role = Some(AgentRole::Worker);
+    assert_eq!(svc.tab_close_confirmation_message(&tab), None);
+    svc.mux.write().get_tab_mut(&tab).unwrap().role = None;
 
     // Stop event (task stopped) clears the mark.
     super::publish_live_events(
@@ -289,7 +344,7 @@ async fn live_sdk_background_subagent_blocks_every_guard_and_clears_on_stop_or_u
     )
     .await
     .unwrap();
-    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(!background_work::has_active(svc, &tab));
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
 
     // A second subagent whose membership drops (`background_status: "unknown"`) never blocks forever.
@@ -309,7 +364,7 @@ async fn live_sdk_background_subagent_blocks_every_guard_and_clears_on_stop_or_u
     )
     .await
     .unwrap();
-    assert!(!background_work::running(svc, &tab).is_empty());
+    assert!(background_work::has_active(svc, &tab));
 
     super::publish_live_events(
         svc,
@@ -327,12 +382,12 @@ async fn live_sdk_background_subagent_blocks_every_guard_and_clears_on_stop_or_u
     )
     .await
     .unwrap();
-    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(!background_work::has_active(svc, &tab));
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
 }
 
 #[tokio::test]
-async fn gone_process_and_compaction_clear_running_background_work_marks() {
+async fn gone_process_clears_running_background_work_but_compaction_keeps_it() {
     let (s, tab, epoch) = runtime_tab_scene();
     let svc = &s.fixture.service;
 
@@ -352,7 +407,7 @@ async fn gone_process_and_compaction_clear_running_background_work_marks() {
     )
     .await
     .unwrap();
-    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(!background_work::has_active(svc, &tab));
 
     // Real live task starts, then runtime process exits (invalidation).
     super::publish_live_events(
@@ -370,7 +425,7 @@ async fn gone_process_and_compaction_clear_running_background_work_marks() {
     )
     .await
     .unwrap();
-    assert!(!background_work::running(svc, &tab).is_empty());
+    assert!(background_work::has_active(svc, &tab));
 
     assert!(background_work::invalidate_runtime_session(
         svc,
@@ -378,10 +433,10 @@ async fn gone_process_and_compaction_clear_running_background_work_marks() {
         Some("thread"),
         "nonce"
     ));
-    assert!(background_work::running(svc, &tab).is_empty());
+    assert!(!background_work::has_active(svc, &tab));
     assert!(tab_sleep::require_idle(svc, &tab).is_ok());
 
-    // Compaction also clears any running task mark.
+    // Compaction keeps running background work alive, so sleep stays refused.
     super::publish_live_events(
         svc,
         &s.session,
@@ -397,7 +452,7 @@ async fn gone_process_and_compaction_clear_running_background_work_marks() {
     )
     .await
     .unwrap();
-    assert!(!background_work::running(svc, &tab).is_empty());
+    assert!(background_work::has_active(svc, &tab));
 
     super::publish_live_events(
         svc,
@@ -411,6 +466,14 @@ async fn gone_process_and_compaction_clear_running_background_work_marks() {
     )
     .await
     .unwrap();
-    assert!(background_work::running(svc, &tab).is_empty());
-    assert!(tab_sleep::require_idle(svc, &tab).is_ok());
+    assert!(background_work::has_active(svc, &tab));
+    let sleep_err = svc.sleep_tab_async(&tab).await.unwrap_err();
+    assert_eq!(sleep_err.reason_code(), Some("tab_busy_background_work"));
+    assert!(
+        sleep_err
+            .message()
+            .contains("Start 30-second background sleep with echo"),
+        "{}",
+        sleep_err.message()
+    );
 }
