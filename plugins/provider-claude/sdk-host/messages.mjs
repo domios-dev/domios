@@ -783,8 +783,6 @@ export function mapHistoryMessages(
   return rows;
 }
 
-export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export function extractMsgSessionId(msg) {
   return typeof msg?.session_id === "string" && msg.session_id.trim()
     ? msg.session_id.trim()

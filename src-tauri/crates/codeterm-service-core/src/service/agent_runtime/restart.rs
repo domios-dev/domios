@@ -39,6 +39,7 @@ pub struct ModelSelection {
 pub enum RestartSelection<'a> {
     Account(&'a crate::service::agent_lifecycle::AccountRestartTarget),
     Model(&'a ModelSelection),
+    Clear,
 }
 
 pub struct AccountRestartResult {
@@ -75,13 +76,16 @@ pub async fn restart_with_selection(
             account_refusal_nonce: None,
         };
     }
+    let clear = matches!(requested, Some(RestartSelection::Clear));
     let (account, selection) = match requested {
         Some(RestartSelection::Account(account)) => (Some(account), None),
         Some(RestartSelection::Model(model)) => (None, Some(model)),
-        None => (None, None),
+        Some(RestartSelection::Clear) | None => (None, None),
     };
     let trigger = if let Some(selection) = selection {
         Trigger::Model(selection)
+    } else if clear {
+        Trigger::Clear
     } else if retry_refused_start {
         Trigger::RetryRefused
     } else {
@@ -169,7 +173,7 @@ pub async fn restart_with_selection(
         .get_tab(tab)
         .is_none_or(|target| target.session_binding_nonce.as_deref() != Some(old_nonce));
     if let Err(reason) = &result {
-        if (account.is_some() || selection.is_some()) && !changed {
+        if (account.is_some() || selection.is_some() || clear) && !changed {
             svc.clear_runtime_restart_binding(tab);
             return AccountRestartResult {
                 session: result,
@@ -337,6 +341,7 @@ pub(crate) async fn restart_attached_transcript_epoch(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Trigger<'a> {
     Model(&'a ModelSelection),
+    Clear,
     IdleUpdate,
     Request,
     /// Only this trigger retires a retained provider refusal, so it relaunches.
@@ -417,6 +422,9 @@ async fn restart_inner(
         return Err(RuntimeFailure::Refused(
             "RestartResume requires an idle runtime".into(),
         ));
+    }
+    if trigger == Trigger::Clear && session.as_deref().is_some_and(model_restart_busy) {
+        return Err(RuntimeFailure::Refused(super::clear::WORKING.into()));
     }
     let fresh = fresh_restart.is_some();
     if account.is_some() && (fresh || trigger != Trigger::Request) {

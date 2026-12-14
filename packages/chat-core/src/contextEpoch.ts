@@ -67,16 +67,9 @@ export function projectContextEpochs<T extends NormalizedChatMessage>(
   let epoch = 0;
   const projected: NormalizedChatMessage[] = [];
   let awaitingPersistedBoundary = false;
-  let boundaryJustPassed = false;
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index];
     if (isSessionResetMessage(message)) {
-      // The new session records the command that opened it, right under the boundary it caused.
-      if (boundaryJustPassed) {
-        boundaryJustPassed = false;
-        projected.push(withContextEpoch(message, epoch));
-        continue;
-      }
       epoch += 1;
       projected.push(withContextEpoch(message, epoch));
       awaitingPersistedBoundary = false;
@@ -97,9 +90,6 @@ export function projectContextEpochs<T extends NormalizedChatMessage>(
     if (message.systemSubtype === "context_epoch_boundary") {
       if (!awaitingPersistedBoundary) epoch += 1;
       awaitingPersistedBoundary = false;
-      boundaryJustPassed = true;
-    } else if (message.type !== "system") {
-      boundaryJustPassed = false;
     }
     projected.push(withContextEpoch(message, epoch));
   }

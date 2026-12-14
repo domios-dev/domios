@@ -318,13 +318,11 @@ export function liveAnswerHandlers(getQuery) {
     // A sub-agent may work on after the answer that started it, so its questions belong to the process.
     canUseTool: async (toolName, input, options) => {
       const query = getQuery();
-      if (query?.moving) await query.moving;
       const handler = options?.agentID ? query?.agentToolHandler : query?.activeToolHandler;
       return handler?.(toolName, input, options) ?? { behavior: "deny", message: "No active turn for tool approval" };
     },
     onElicitation: async (...request) => {
       const query = getQuery();
-      if (query?.moving) await query.moving;
       const handler = query?.activeElicitationHandler ?? query?.agentElicitationHandler;
       return handler?.(...request) ?? { action: "cancel" };
     },

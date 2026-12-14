@@ -32,13 +32,26 @@ export interface CompactTarget {
   epoch?: number;
 }
 
+function isRuntimeChat(tab: Tab, descriptor: ProviderDescriptor | null | undefined): boolean {
+  return tab.backing?.kind === "chat_backend" && Boolean(tab.agent_runtime_state || descriptor?.agent_runtime);
+}
+
+/** `/clear` may name the conversation it starts. An agent's own `/new` or `/reset` command stays its own. */
+function clearsConversation(tab: Tab, descriptor: ProviderDescriptor | null | undefined, text: string): boolean {
+  const name = /^\s*\/(clear|new|reset)(?:\s|$)/i.exec(text)?.[1].toLowerCase();
+  if (!name || !isRuntimeChat(tab, descriptor)) return false;
+  return name === "clear" || !tab.agent_runtime_state?.controls?.commands?.some((command) => command.name === name);
+}
+
+export function clearConversation(tabId: string): Promise<unknown> {
+  return invoke("agent_runtime_controls", { tabId, request: { action: "clear" } });
+}
+
 export function compactTarget(tab: Tab, descriptor: ProviderDescriptor | null | undefined): CompactTarget | null {
   const threadId = tab.agent_session_id;
   const bindingNonce = tab.session_binding_nonce;
   if (!threadId || !bindingNonce || tab.reported_session_binding_nonce !== bindingNonce) return null;
-  const isAgentRuntime = tab.backing?.kind === "chat_backend"
-    && (Boolean(tab.agent_runtime_state) || Boolean(descriptor?.agent_runtime));
-  if (isAgentRuntime) {
+  if (isRuntimeChat(tab, descriptor)) {
     const state = tab.agent_runtime_state;
     const caps = state?.sessionCapabilities;
     const available = caps?.compact || caps?.compactCommand && state?.controls?.commands?.some(command => command.name === caps.compactCommand);
@@ -81,6 +94,9 @@ export function runtimeSlashCommands(
   descriptor: ProviderDescriptor | null | undefined,
   base: SlashCommandSuggestion[],
 ): SlashCommandSuggestion[] {
+  if (tab && clearsConversation(tab, descriptor, "/clear") && !base.some((entry) => entry.name.toLowerCase() === "/clear")) {
+    base = [...base, { name: "/clear", description: "Start a fresh conversation" }];
+  }
   if (!tab || tab.backing?.kind !== "chat_backend" || !compactTarget(tab, descriptor)) return base;
   const command = runtimeCompactCommand(tab, descriptor);
   if (!command || base.some((entry) => entry.name.toLowerCase() === command.toLowerCase())) return base;
@@ -89,6 +105,7 @@ export function runtimeSlashCommands(
 
 export type ComposerCompactResolution =
   | { kind: "none" }
+  | { kind: "clear" }
   | { kind: "compact"; target: CompactTarget }
   | { kind: "refused"; reason: string };
 
@@ -98,6 +115,7 @@ export function resolveComposerCompactCommand(
   draft: { text: string; hasAttachments: boolean; hasReply: boolean },
 ): ComposerCompactResolution {
   if (draft.hasAttachments || draft.hasReply) return { kind: "none" };
+  if (tab && clearsConversation(tab, descriptor, draft.text)) return { kind: "clear" };
   const command = runtimeCompactCommand(tab, descriptor);
   if (!command || draft.text.trim().toLowerCase() !== command.toLowerCase()) return { kind: "none" };
   if (tab?.agent_state?.phase === "compacting") {

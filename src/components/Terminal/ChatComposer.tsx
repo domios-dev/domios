@@ -35,7 +35,7 @@ import { ComposerContextHeader } from "./ComposerContextHeader";
 import { DelayedMessageModal, type DelayedModalTarget } from "./DelayedMessageModal";
 import { useMuxSelector } from "../../store/multiplexer/hooks";
 import { useMuxStateStore } from "../../store/multiplexer/selectorStore";
-import { compactRuntime, resolveComposerCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
+import { clearConversation, compactRuntime, resolveComposerCompactCommand, runtimeSlashCommands } from "../../lib/runtimeDeclaredControls";
 import { COMPOSER_MIN_HEIGHT, COMPOSER_MAX_HEIGHT } from "./composerAutosize";
 import { ComposerExpandHandle, ExpandedComposer } from "./ExpandedComposer";
 import { beginComposition, createCompositionGate, endComposition, isImeKeyEvent } from "./composerComposition";
@@ -622,13 +622,13 @@ function ChatComposerImpl({
     const attachmentError = composerAttachmentError(provider?.attachments, text, allAttachments,
       recordedVoiceAttachments, capsules.registryRef.current, quoted, provider?.transport === "chat_backend");
     if (tabProvider && attachmentError) { flagComposerError(authoredCause(attachmentError, attachmentError)); return; }
-    const compactAction = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
+    const control = resolveComposerCompactCommand(muxStore.getState().tabs[tabId], provider, {
       text,
       hasAttachments: allAttachments.length > 0 || recordedVoiceAttachments.length > 0,
       hasReply: quoted !== null,
     });
-    if (compactAction.kind === "refused") { flagComposerError(compactAction.reason); return; }
-    if (compactAction.kind === "compact") {
+    if (control.kind === "refused") { flagComposerError(control.reason); return; }
+    if (control.kind !== "none") {
       const portable = capsules.toPortable(text);
       setExpandedEditor(false);
       setInput("");
@@ -638,7 +638,7 @@ function ChatComposerImpl({
       reply.clearIfSent(quoted);
       setComposerInvalid(false);
       recall.remember(portable);
-      try { await compactRuntime(tabId, compactAction.target); }
+      try { await (control.kind === "clear" ? clearConversation(tabId) : compactRuntime(tabId, control.target)); }
       catch (error) { flagComposerError(error instanceof Error ? error.message : String(error)); }
       finally { refocusComposer(); }
       return;

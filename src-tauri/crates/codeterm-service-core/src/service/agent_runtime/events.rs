@@ -93,10 +93,6 @@ pub enum RuntimeEvent {
     ThreadReverted {
         thread_id: String,
     },
-    ThreadReplaced {
-        thread_id: String,
-        new_thread_id: String,
-    },
     SessionTitleUpdated {
         thread_id: String,
         title: String,
@@ -173,7 +169,6 @@ pub struct RuntimeMaps {
     rate_limits: HashMap<String, Vec<RuntimeRateLimit>>,
     auth: Option<RuntimeAuthState>,
     children: HashMap<String, codeterm_plugin::agent_runtime::RuntimeChild>,
-    replacing: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -337,28 +332,6 @@ impl RuntimeMaps {
             epoch,
             ..Self::default()
         };
-    }
-
-    pub(super) fn hold_for_replacement(&mut self, replacing: bool) {
-        self.replacing = replacing;
-    }
-
-    pub(super) fn replacing_thread(&self) -> bool {
-        self.replacing
-    }
-
-    /// Forgets the old thread's turns, rows and claims; what belongs to the account stays.
-    pub(super) fn replace_thread(&mut self, context: &RuntimeContext) {
-        let previous = std::mem::take(self);
-        *self = Self {
-            epoch: context.epoch,
-            authentication: previous.authentication,
-            rate_limits: previous.rate_limits,
-            auth: previous.auth,
-            replacing: previous.replacing,
-            ..Self::default()
-        };
-        self.sync_active_turn(context);
     }
 
     pub fn remember_refused_claim(&mut self, epoch: u64, send: &str, turn: &str) {
@@ -653,14 +626,6 @@ pub fn translate(event: &AgentRuntimeEvent) -> RuntimeEvent {
         AgentRuntimeEvent::ThreadReverted { thread_id } => RuntimeEvent::ThreadReverted {
             thread_id: thread_id.clone(),
         },
-        AgentRuntimeEvent::ThreadReplaced {
-            thread_id,
-            new_thread_id,
-            ..
-        } => RuntimeEvent::ThreadReplaced {
-            thread_id: thread_id.clone(),
-            new_thread_id: new_thread_id.clone(),
-        },
         AgentRuntimeEvent::SessionTitle { thread_id, title } => RuntimeEvent::SessionTitleUpdated {
             thread_id: thread_id.clone(),
             title: title.clone(),
@@ -785,7 +750,6 @@ pub fn fold(maps: &mut RuntimeMaps, epoch: u64, event: &RuntimeEvent) {
             upsert_item(maps, thread_id, item);
         }
         RuntimeEvent::ThreadReverted { .. }
-        | RuntimeEvent::ThreadReplaced { .. }
         | RuntimeEvent::SessionTitleUpdated { .. }
         | RuntimeEvent::PromptSuggestionOffered { .. }
         | RuntimeEvent::PromptCacheUpdated { .. } => {}

@@ -540,18 +540,14 @@ export function runtimeReduce(
     const threadId = ctx.threadId;
     const turnId = asText(params.turnId);
 
-    // Claude wants to leave this thread: the turn that asked for it ends here, then the thread does.
-    const moves = frame.kind === "request" && frame.method === "session/replaced";
-    const newThreadId = moves ? asText(params.newThreadId) : undefined;
-    if (frame.kind === "request" && !newThreadId) {
+    if (frame.kind === "request") {
       const build = PROMPT_EVENTS[frame.method];
       const prompt = build?.(threadId, frame.requestId, params, turnId) ?? [];
       events.push(...(params.outlivesTurn === true ? besideTurn(prompt) : prompt));
       continue;
     }
 
-    const method = newThreadId ? "turn/completed" : frame.method;
-    if (state.retryRow && ANSWER_FRAMES.has(method)) {
+    if (state.retryRow && ANSWER_FRAMES.has(frame.method)) {
       const { id, turnId: retriedTurn } = state.retryRow;
       delete state.retryRow;
       // Chat does not show a system row without text, so an empty one takes the line away.
@@ -559,7 +555,7 @@ export function runtimeReduce(
       events.push({ kind: "chatItem", threadId, item: row });
     }
 
-    switch (method) {
+    switch (frame.method) {
       case "session/updated": {
         const model = asText(params.model);
         const effort = asText(params.effort);
@@ -1122,9 +1118,6 @@ export function runtimeReduce(
       }
       default:
         break;
-    }
-    if (frame.kind === "request" && newThreadId && newThreadId !== threadId) {
-      events.push({ kind: "threadReplaced", threadId, newThreadId, requestId: frame.requestId } as AgentEvent);
     }
   }
 
