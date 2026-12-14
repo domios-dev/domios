@@ -154,6 +154,18 @@ async fn lag_reads_back_only_to_the_last_known_row() {
 }
 
 #[tokio::test]
+async fn an_empty_chat_takes_the_newest_page_without_walking_old_history() {
+    let mut scene = fixtures::scene();
+    let ids: Vec<String> = (0..40).map(|index| format!("m{index}")).collect();
+    *scene.probe.history.lock() = ids;
+    let step = run(&mut scene, Vec::new(), true, 1).await;
+    assert!(matches!(step, Step::Continue));
+    assert!(scene.session.cache.lock().get("m39").is_some());
+    assert_eq!(scene.probe.history_orders.lock().len(), 1);
+    assert_eq!(notices(&scene), 0);
+}
+
+#[tokio::test]
 async fn recovery_is_bounded_and_reports_one_notice_when_rows_stay_missing() {
     let mut scene = fixtures::scene();
     scene.session.cache.lock().reconcile_live(row("known"), 1);

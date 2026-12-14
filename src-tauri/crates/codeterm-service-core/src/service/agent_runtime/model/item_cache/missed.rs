@@ -31,8 +31,10 @@ impl ItemCache {
     }
 
     /// Whether `rows` go back to a row this cache already held at `floor`.
+    /// Without any known row the newest page is enough; the view pages older rows itself.
     pub fn reaches(&self, rows: &[ChatMsg], floor: i64) -> bool {
-        rows.iter().any(|row| self.known_before(row, floor))
+        (floor == i64::MIN && !rows.is_empty())
+            || rows.iter().any(|row| self.known_before(row, floor))
     }
 
     /// Whether a tool still shown as running at `floor` is missing from `rows`.
