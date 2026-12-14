@@ -6,6 +6,7 @@ use crate::service::chat_send_transaction::{
 };
 use crate::service::pending_delivery_payloads::user_sends::continuity::ReceiptState;
 use codeterm_plugin::agent_runtime::RuntimeMidTurnReply;
+use futures_util::FutureExt;
 
 fn source() -> String {
     SOURCE.replace(
@@ -53,7 +54,10 @@ fn until(session: &Session, what: &str, done: impl Fn() -> bool) {
 }
 
 fn accepted(session: &Session, record: &UserSendRecord) -> bool {
-    let window = crate::async_runtime::block_on(turn_requests::stream_window(session, Vec::new()));
+    // `until` calls this inside the runtime, where blocking again would panic.
+    let window = turn_requests::stream_window(session, Vec::new())
+        .now_or_never()
+        .expect("a window without frames waits for no write");
     window.turn_requests.iter().any(|request| {
         request.send_id == record.send_id && request.accepted_after_sequence.is_some()
     })
@@ -212,6 +216,11 @@ fn a_message_kept_from_a_stopped_turn_settles_on_the_next_turns_evidence_or_says
         assert!(
             accepted(&session, &unread),
             "the next turn's window still says when the agent took it in"
+        );
+        let kept = svc.chat_send_ledger.status(&unread.send_id).unwrap();
+        assert!(
+            kept.error.unwrap().starts_with(RPC_KEPT_BY_AGENT),
+            "only the next turn's evidence or its end changes the verdict"
         );
         if evidence {
             prove(svc, &session, &unread);
