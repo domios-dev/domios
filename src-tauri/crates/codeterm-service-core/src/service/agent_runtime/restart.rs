@@ -610,7 +610,6 @@ async fn restart_inner(
             if let Some(thread) = &old_thread {
                 target.archive_context_epoch(provider, thread);
             }
-            super::own_access::end_first_start(target);
             target.agent_session_id = None;
             target.agent_session_name = None;
             target.restored_from_snapshot = false;

@@ -1,7 +1,7 @@
 import { hasLiveBackgroundTasks } from "./backgroundTasks.mjs";
 import { normalizeSdkModeToRuntime, resolveNextSettings } from "./controls.mjs";
 import { applyLiveSettings, canTakeLive, notify } from "./liveSettings.mjs";
-import { FULL_ACCESS, grantsFullAccess, OWN_MODE, setSessionMode } from "./planMode.mjs";
+import { FULL_ACCESS, grantsFullAccess, setSessionMode } from "./planMode.mjs";
 import { RPC_ERROR } from "./protocol.mjs";
 
 const MODE_NAMES = Object.freeze({
@@ -9,7 +9,6 @@ const MODE_NAMES = Object.freeze({
   acceptEdits: "Auto accept edits",
   auto: "Auto",
   plan: "Plan",
-  dontAsk: "Don't ask",
   bypassPermissions: "Full access",
 });
 
@@ -39,8 +38,7 @@ export function sessionWith(session, { model, effort, mode }) {
 export function commitSettings(session, wanted, emit, mode = wanted.mode) {
   const { model, effort, permissionMode, modeBeforePlan, allowDangerouslySkipPermissions, nextMode } = session;
   Object.assign(session, { model: wanted.model, effort: wanted.effort });
-  // Claude may have named its mode while another setting was changed.
-  setSessionMode(session, mode === OWN_MODE ? permissionMode : mode);
+  setSessionMode(session, mode);
   if (mode !== wanted.mode) {
     notify(emit, session, `Claude did not switch to ${MODE_NAMES[wanted.mode] ?? wanted.mode}. It works in ${MODE_NAMES[mode] ?? mode}.`);
   }
@@ -52,9 +50,6 @@ export async function changeSettings(params, host) {
   if (!session) host.fail(RPC_ERROR.INVALID_PARAMS, "No active Claude SDK session");
   const wanted = requestedSettings(session, params);
   if (!wanted.ok) host.fail(RPC_ERROR.INVALID_PARAMS, wanted.reason);
-
-  // A choice made here comes before the mode of the person's own Claude settings.
-  if (wanted.mode !== OWN_MODE) session.awaitsLaunchMode = false;
 
   // An answer that started without Full access never gets it on the way.
   const told = session.nextMode === FULL_ACCESS;
@@ -71,8 +66,7 @@ export async function changeSettings(params, host) {
     host.fail(RPC_ERROR.INVALID_PARAMS, "Claude has to restart for this change, and that would stop its background work. Wait until the work is done or stop it, then try again.");
   }
 
-  const current = session.permissionMode === OWN_MODE ? "default" : session.permissionMode;
-  const now = waits ? current : wanted.mode;
+  const now = waits ? session.permissionMode : wanted.mode;
   let mode = now;
   if (!restarts || activeTurn || leaves) {
     const running = reusableQuery ?? activeTurn?.reusable;

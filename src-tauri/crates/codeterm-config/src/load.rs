@@ -209,10 +209,7 @@ fn create_default(
     )?;
     let toml_str = toml::to_string_pretty(&config).unwrap_or_else(|_| super::default_config_toml());
     match file.save(&toml_str) {
-        Ok(()) => {
-            log::info!("Default config created at {}", file.path().display());
-            super::access_origin::note_new_user(data_root);
-        }
+        Ok(()) => log::info!("Default config created at {}", file.path().display()),
         Err(error) => file.hold_after_error(&format!(
             "Cannot persist default config: {error}; runtime credential retained and writes held"
         )),

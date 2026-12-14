@@ -685,9 +685,7 @@ check("default model and effective effort survive thread start and resume verifi
   const resumed=hooks.runtimeResponse(context,resume,hooks.runtimePlan(context,resume).state,{kind:"success",value:effective});
   if(resumed.kind !== "continue")throw new Error("Expected identity verification");
   const verified=plain(hooks.runtimeResponse(context,resume,resumed.plan.state,{kind:"success",value:{thread:{id:ctx.threadId!,model:"stale-snapshot-model"}}}));
-  if(verified.kind !== "complete" || complete.kind !== "complete")throw new Error("Expected loaded settings");
-  assert.deepEqual(verified.result,complete.result);
-  assert.deepEqual(verified.events?.map(event=>event.kind),["notice"],"the person asked for Full access and got less");
+  assert.deepEqual(verified,complete);
   const omitted=hooks.runtimeResponse(context,resume,hooks.runtimePlan(context,resume).state,{kind:"success",value:{thread:{id:ctx.threadId!},model:null,reasoningEffort:null}});
   if(omitted.kind !== "continue")throw new Error("Expected verification");
   const fallback=plain(hooks.runtimeResponse(context,resume,omitted.plan.state,{kind:"success",value:{thread:{id:ctx.threadId!}}}));

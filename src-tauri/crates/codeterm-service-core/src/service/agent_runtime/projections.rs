@@ -187,7 +187,6 @@ pub fn controls(svc: &ServiceContext, session: &Session, mut settings: RuntimeSe
     *session.controls_confirmation.lock() = Some(settings.clone());
     let settings = merge_settings(&context.settings, settings);
     super::full_access::observe_confirmed(session, &settings);
-    super::own_access::settle(svc, &session.provider, &context, &settings);
     let model = settings.model.clone();
     session.context.lock().settings = settings;
     session.control_changes.send_replace(());

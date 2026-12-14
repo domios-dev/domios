@@ -169,10 +169,7 @@ fn runtime_agents_default_to_full_access_independently_of_global_choice_and_inte
                     let authorized = authorize(&fixture.service, &provider, Some(&params)).unwrap();
                     assert!(authorized.permission_bypass_requested(&provider));
                     assert_eq!(
-                        runtime_launch_mode(
-                            authorized.permission_bypass_requested(&provider),
-                            false
-                        ),
+                        runtime_launch_mode(authorized.permission_bypass_requested(&provider)),
                         "full-access"
                     );
                     assert!(crate::service::execution_sandbox::resolve_requested(

@@ -18,13 +18,6 @@ describe("provider settings sections", () => {
     expect(sections[3].options.map(value => value.label)).toEqual(["Default", "Fast"]);
   });
 
-  it("shows a mode of the person's own agent settings only while it runs", () => {
-    const descriptor = { ...native, agent_runtime: { runtimeModes: [{ id: "plan", displayName: "Plan" }, { id: "own", displayName: "As set in the agent", onlyCurrent: true }] } } as unknown as ProviderDescriptor;
-    const shown = (runtimeMode: string) => pickerSections({ descriptor, runtimeMode }).find(section => section.category === "mode")?.options.map(value => value.value);
-    expect(shown("own")).toEqual(["plan", "own"]);
-    expect(shown("plan")).toEqual(["plan"]);
-  });
-
   it("deduplicates declared mode against legacy and native modes and keeps generic extras in order", () => {
     const controls: RuntimeSettings = { configOptions: [option("Model", "model"), option("Fast mode"), option("Mode", "mode"), option("Ultracode"), option("Agent"), option("Other mode", "mode")], modes: [{ id: "legacy", name: "Legacy" }], mode: "legacy" };
     const sections = pickerSections({ descriptor: native, controls });

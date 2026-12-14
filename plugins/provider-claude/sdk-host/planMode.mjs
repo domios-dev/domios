@@ -1,6 +1,4 @@
 export const FULL_ACCESS = "bypassPermissions";
-/** No mode is sent, so Claude starts in the one the person's own settings name. */
-export const OWN_MODE = "cli-default";
 const PLAN = "plan";
 const PLAN_QUESTION_ID = "plan";
 const MAX_PLAN_CHARS = 100_000;
@@ -41,10 +39,6 @@ export function reportedMode(mode) {
 export function followMode(reported, session, { onObservedRuntimeState, onUnchosenFullAccess, isChangingSettings, onSessionUpdated }) {
   const mode = reportedMode(reported);
   if (!session || !mode || isChangingSettings?.()) return;
-  if (session.permissionMode === OWN_MODE) {
-    if (session.awaitsLaunchMode) return;
-    setSessionMode(session, "default");
-  }
   if (mode === FULL_ACCESS && session.permissionMode !== FULL_ACCESS) {
     onUnchosenFullAccess?.();
     return;
@@ -54,38 +48,6 @@ export function followMode(reported, session, { onObservedRuntimeState, onUnchos
   setSessionMode(session, mode);
   onSessionUpdated?.();
 }
-
-/**
- * Called for every new process. Only the first process of a chat opened without a mode starts with the
- * person's own Claude settings; any other one that would still have no mode asks before each change.
- */
-export function prepareLaunchMode(session, fingerprint, ownerTurn) {
-  if (session.permissionMode !== OWN_MODE) return;
-  session.awaitsLaunchMode = ownerTurn && session.awaitsLaunchMode === undefined;
-  if (session.awaitsLaunchMode) return;
-  setSessionMode(session, "default");
-  Object.assign(fingerprint, modeOf(session));
-}
-
-/**
- * The first `init` of such a process names the mode of the person's settings, Full access included.
- * Returns true when Claude did not keep the Full access it was started with.
- */
-export function followInit(reported, session, ctx) {
-  const mode = reportedMode(reported);
-  const first = session?.permissionMode === OWN_MODE && session.awaitsLaunchMode === true;
-  if (session) session.awaitsLaunchMode = false;
-  if (first && mode) {
-    setSessionMode(session, mode);
-    ctx.onLaunchMode?.(modeOf(session));
-    return false;
-  }
-  const hadFullAccess = session?.permissionMode === FULL_ACCESS;
-  followMode(reported, session, ctx);
-  return hadFullAccess && session.permissionMode !== FULL_ACCESS;
-}
-
-const modeOf = ({ permissionMode, allowDangerouslySkipPermissions }) => ({ permissionMode, allowDangerouslySkipPermissions });
 
 /** The one place that changes a session's mode, so the mode before planning is always known. */
 export function setSessionMode(session, mode) {

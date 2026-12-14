@@ -29,7 +29,7 @@ pub use model_identity::{
     SessionModelIdentity,
 };
 pub use restorable_launch::{
-    AccountContinuationNotice, AgentAccess, HostApprovalChoice, ReasoningEffortIdentity,
+    AccountContinuationNotice, HostApprovalChoice, ReasoningEffortIdentity,
     RestorableLaunchParameters, RestorableRuntimeLaunchOptions, RestorableWorkerTurn, TabAccount,
     WorkerRestartState,
 };

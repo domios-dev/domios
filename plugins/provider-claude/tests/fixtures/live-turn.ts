@@ -18,7 +18,7 @@ const transcripts = new Map([SID, OTHER_SID].map((sid) => [sid, storeTranscript(
 export const cleanup = () => fs.rmSync(tmpDir, { recursive: true, force: true });
 
 /** One live query whose frames the test writes by hand, so frame order is exact. */
-export async function liveTurn({ freshMode, ...managerOptions }: Record<string, unknown> = {}) {
+export async function liveTurn(managerOptions: Record<string, unknown> = {}) {
   const events: any[] = [];
   const queries: any[] = [];
   let liveAccount: () => Promise<any> = async () => API_ACCOUNT;
@@ -74,13 +74,7 @@ export async function liveTurn({ freshMode, ...managerOptions }: Record<string, 
     ...managerOptions,
   } as any);
   await mgr.handle("initialize", { cwd: tmpDir });
-  if (freshMode === undefined) await mgr.handle("session/resume", { threadId: SID, cwd: tmpDir });
-  else {
-    const allocate = (mgr as any).allocateSessionId;
-    (mgr as any).allocateSessionId = () => SID;
-    await mgr.handle("session/start", { cwd: tmpDir, mode: freshMode });
-    (mgr as any).allocateSessionId = allocate;
-  }
+  await mgr.handle("session/resume", { threadId: SID, cwd: tmpDir });
 
   const received = nextUser();
   let settled = false;

@@ -597,16 +597,6 @@
         {
           "id": "full-access",
           "displayName": "Full access"
-        },
-        {
-          "id": "cli-default",
-          "displayName": "As set in Claude",
-          "onlyCurrent": true
-        },
-        {
-          "id": "dont-ask",
-          "displayName": "Don't ask, refuse instead",
-          "onlyCurrent": true
         }
       ]
     },

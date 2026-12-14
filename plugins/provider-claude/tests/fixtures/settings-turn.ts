@@ -4,8 +4,8 @@ import { liveTurn } from "./live-turn";
 export const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A running turn whose Claude records every settings call; `answer` decides what each call returns. */
-export async function settingsTurn({ background = false, freshMode }: { background?: boolean; freshMode?: string } = {}) {
-  const t = await liveTurn({ freshMode });
+export async function settingsTurn({ background = false } = {}) {
+  const t = await liveTurn();
   const calls: any[] = [];
   const answer: Record<string, (value: any) => any> = { setPermissionMode: (mode) => ({ mode }) };
   const listen = (handle: any) => {

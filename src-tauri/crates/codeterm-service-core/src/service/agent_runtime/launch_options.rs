@@ -134,51 +134,25 @@ impl ServiceContext {
         let policy =
             crate::service::execution_sandbox::for_launch(self, tab_id, &provider, params, true)?;
         let granted = policy.is_none() && params.permission_bypass_requested(&provider);
-        let (own_mode, reported) = {
-            let mux = self.mux.read();
-            let launch = mux
-                .get_tab(tab_id)
-                .filter(|_| policy.is_none())
-                .map(|tab| &tab.restorable_launch);
-            (
-                launch.and_then(|launch| super::own_access::launch_mode(launch, &provider)),
-                launch
-                    .and_then(|launch| super::own_access::reported(launch, &provider))
-                    .cloned(),
-            )
-        };
-        let skip = match &own_mode {
-            Some((_, full_access)) => *full_access,
-            None => {
-                policy.is_none()
-                    && super::permission_policy::launch_full_access(self, tab_id, granted)
-            }
-        };
+        let skip =
+            policy.is_none() && super::permission_policy::launch_full_access(self, tab_id, granted);
         let requested = if skip == granted {
             params.skip_permissions
         } else {
             Some(skip)
         };
-        let mode = match (&policy, &own_mode) {
-            (Some(policy), _) => policy
+        let mode = match &policy {
+            Some(policy) => policy
                 .runtime_mode
                 .as_deref()
                 .ok_or("Execution sandbox runtime mapping absent")?,
-            (None, Some((mode, _))) => mode,
-            (None, None) => authorized_mode(requested, skip)?,
+            None => authorized_mode(requested, skip)?,
         };
         let pad = self.ensure_agent_pad(tab_id)?;
         let project =
             launch_session_detection::canonical_project_for_launch(self, tab_id, params, &cwd)?;
         let roots = if let Some(policy) = &policy {
             policy.writable_roots.iter().map(PathBuf::from).collect()
-        } else if let Some(access) = &reported {
-            access
-                .additional_directories
-                .iter()
-                .map(PathBuf::from)
-                .filter(|root| root.is_dir())
-                .collect()
         } else if self
             .mux
             .read()
@@ -220,8 +194,6 @@ impl ServiceContext {
             additional_directories: validate_host_directories(roots)?,
             network_access: if policy.is_some() {
                 Some(false)
-            } else if let Some(access) = &reported {
-                access.network_access
             } else {
                 launch_session_detection::host_network_access(
                     &self.agent_registry,

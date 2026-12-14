@@ -42,13 +42,6 @@ pub(super) fn start_main(
             return;
         }
     };
-    // A General on the person's own access settings keeps them; that is no change to restart for.
-    let own_access = crate::service::agent_runtime::own_access::applies(&tab, provider);
-    let permission_bypass = if own_access {
-        tab.auto_approve
-    } else {
-        permission_bypass
-    };
     let configured_profile = general_config
         .launch_profile
         .as_deref()
@@ -266,9 +259,6 @@ fn launch(
             &cwd,
         )
     });
-    let opens_own_access = session_id.is_none()
-        && unused_thread.is_none()
-        && crate::service::agent_runtime::own_access::offered(svc, provider);
     svc.set_agent_session_id(&tab_id, session_id.clone());
     let nonce = svc.ensure_session_binding_nonce(&tab_id);
     let pad = svc.ensure_agent_pad(&tab_id)?;
@@ -288,9 +278,6 @@ fn launch(
         tab.cwd = Some(cwd.clone());
         tab.provisioned_cwd = Some(cwd.clone());
         tab.auto_approve = permission_bypass;
-        if opens_own_access {
-            crate::service::agent_runtime::own_access::begin(tab, provider);
-        }
         if let Some(profile) = selection
             .launch_profile
             .as_deref()

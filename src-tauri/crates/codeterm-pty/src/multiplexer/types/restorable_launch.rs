@@ -127,22 +127,6 @@ pub struct RestorableLaunchParameters {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(skip)]
     pub session_store: Option<SessionStoreBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(skip)]
-    pub agent_access: Option<AgentAccess>,
-}
-
-/// A chat opened with the access mode of the person's own agent settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentAccess {
-    pub provider_id: String,
-    /// The first mode the agent reported, with the sandbox details it came with.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub additional_directories: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub network_access: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,7 +212,6 @@ impl RestorableLaunchParameters {
             && self.host_approval_choice.is_none()
             && self.selected_session_mode.is_none()
             && self.session_store.is_none()
-            && self.agent_access.is_none()
     }
 }
 

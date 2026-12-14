@@ -82,10 +82,6 @@ pub(crate) fn capture_tab_launch_parameters(
             .and_then(|launch| launch.session_store.as_ref())
             .filter(|store| store.provider == capture.provider_id)
             .cloned(),
-        agent_access: previous
-            .and_then(|launch| launch.agent_access.as_ref())
-            .filter(|access| access.provider_id == capture.provider_id)
-            .cloned(),
         captured: true,
         requested_model: capture.requested_model,
         model: capture.model,

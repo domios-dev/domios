@@ -66,7 +66,7 @@ import {
 import { createElicitationHandler } from "./elicitation.mjs";
 import { executeForkSession } from "./forkCursor.mjs";
 import { createMidTurnCapability, createMidTurnInput, steerRunningTurn } from "./midTurnInput.mjs";
-import { adoptMode, prepareLaunchMode } from "./planMode.mjs";
+import { adoptMode } from "./planMode.mjs";
 import { createPlanUsageReader } from "./planUsage.mjs";
 import {
   StaleHistoryCursor,
@@ -657,7 +657,6 @@ export class ClaudeSdkSessionManager {
     } else {
       announceLostBackgroundWork(this.emit, this.session, this.reusableQuery);
       await this.#cancelSuggestionTail();
-      prepareLaunchMode(this.session, fingerprint, retainLiveQuery);
       const sessionBindingOptions = {};
       if (this.session.persisted) {
         sessionBindingOptions.resume = this.session.sessionId;
@@ -791,7 +790,7 @@ export class ClaudeSdkSessionManager {
       onSessionUpdated: () => this.#emitSessionUpdated(),
       ...(reusable ? {
         onObservedRuntimeState: reusable.noteObservedState,
-        isChangingSettings: reusable.isChanging, onLaunchMode: reusable.adoptSettings,
+        isChangingSettings: reusable.isChanging,
         onUnchosenFullAccess: () => { void leaveFullAccess(reusable, this.session, this.emit); },
       } : {}),
     };
